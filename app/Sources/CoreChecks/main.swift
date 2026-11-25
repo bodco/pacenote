@@ -6763,7 +6763,7 @@ func callLinkPB117() {
 callLinkPB117()
 /// PB-14 (owner 25.11): the invitation email's Accept, pacenote://invite/<id>, brings the app to the open invites.
 func inviteLinkPB14() {
-    let id = "3f2a9c1e-7b4d-4e8a-9c0f-1a2b3c4d5e6f"
+    let id = "01234567-89ab-cdef-0123-456789abcdef"
     expect(InviteLink.url(id: id) == "pacenote://invite/\(id)", "PB-14: link of an invite")
     expect(URL(string: InviteLink.url(id: id)).flatMap { InviteLink.id(of: $0) } == id, "PB-14: the link parses back")
     expect(URL(string: "PACENOTE://Invite/\(id.uppercased())").flatMap { InviteLink.id(of: $0) } == id, "PB-14: any case, id lower-cased")
