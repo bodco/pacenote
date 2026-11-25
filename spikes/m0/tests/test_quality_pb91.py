@@ -85,6 +85,18 @@ def test_saved_call_gives_the_same_file_again(call, capsys):
     assert printed[0]["path"] == str(q) and "path" not in json.loads(first)
 
 
+def test_rerun_on_a_saved_call_keeps_the_app_facts(call):
+    """The docs' rerun (`--md <call> --write`, no flags) keeps what the app passed at the call's end."""
+    q = sidecar_of(call, ".quality.json")
+    quality.main(["--md", str(call), "--write", "--minutes", "11", "--type", "sales", "--brief", "auto", "--sheet", "expert"])
+    quality.main(["--md", str(call), "--write"])
+    d = json.loads(q.read_text(encoding="utf-8"))["call"]
+    assert {k: d[k] for k in ("minutes", "type", "brief", "sheet")} == \
+        {"minutes": 11, "type": "sales", "brief": "auto", "sheet": "expert"}
+    quality.main(["--md", str(call), "--write", "--brief", "late"])         # a flag given still wins
+    assert json.loads(q.read_text(encoding="utf-8"))["call"]["brief"] == "late"
+
+
 def test_works_offline(call, monkeypatch):
     def no_net(*a, **k):
         raise AssertionError("PB-91: the local metrics must not open a connection")

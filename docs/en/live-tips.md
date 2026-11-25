@@ -3362,7 +3362,8 @@ replayed call the same way:
 python -m livetips_m0.quality --md <project folder>/live/<date>-<title>/<call>.app.md [--write]
 ```
 
-Thresholds: `rules/quality.yaml > local`. The scoring by an AI judge and the analytics events come in later steps.
+A rerun with `--write` keeps the minutes, call type, brief and sheet the app wrote at the call's end. Thresholds:
+`rules/quality.yaml > local`. The scoring by an AI judge and the analytics events come in later steps.
 
 ### 14.4 Shortcuts
 

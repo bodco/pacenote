@@ -273,17 +273,29 @@ def main(argv=None) -> int:
     res = compute(a.md, a.tips, a.inbox, a.actions, a.me_label, r)
     call = res["call"]
     span = call.pop("span_min")
-    call["minutes"] = a.minutes if a.minutes is not None else span
+    target = call_layout.sidecar_of(a.md, ".quality.json")
+    # a rerun on a saved call keeps the facts the app passed at the call's end (minutes, type, brief, sheet)
+    old = {}
+    if a.write:
+        try:
+            old = json.loads(target.read_text(encoding="utf-8")).get("call") or {}
+        except (OSError, ValueError, AttributeError):
+            old = {}
+        if not isinstance(old, dict):
+            old = {}
+    minutes = a.minutes if a.minutes is not None else old.get("minutes")
+    call["minutes"] = minutes if isinstance(minutes, int) else span
     for k in ("type", "brief", "sheet"):
-        if getattr(a, k):
-            call[k] = getattr(a, k)
+        v = getattr(a, k) or old.get(k)
+        if v and isinstance(v, str):
+            call[k] = v
     if a.md.exists():          # the transcript's last write is the call's end, so a saved call gets the same value
         call["ended"] = _dt.datetime.fromtimestamp(a.md.stat().st_mtime, _dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     out = {"format_version": FORMAT_VERSION, "rules_version": r["rules_version"], "call": call, "local": res["local"]}
     if a.app_version:
         out["app_version"] = a.app_version
     if a.write:
-        out["path"] = str(write(call_layout.sidecar_of(a.md, ".quality.json"), {k: v for k, v in out.items() if k != "path"}))
+        out["path"] = str(write(target, {k: v for k, v in out.items() if k != "path"}))
     print(json.dumps(out, ensure_ascii=False, sort_keys=True))
     return 0
 
