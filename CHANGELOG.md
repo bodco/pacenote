@@ -5,6 +5,19 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Prompts in Settings: read every prompt and add your own instructions (PB-8).** Settings > General > Advanced >
+  During calls > Prompts has three collapsed groups: Before the call (Brief, Meeting Sheet),
+  During the call (Tips, Help now) and After the call (Notes, Summary, Recap, Follow-up email). Each row says Default
+  or Your additions (with the date) and has Open: the full default text, read only and copyable, and a Your additions
+  field with Save and Reset. Your additions go at the very end of that prompt on every AI (Claude, ChatGPT, Gemini,
+  the model on this Mac), after its safety and language rules, with a line that those rules win, so additions cannot
+  switch them off. Every brief, Meeting Sheet, notes, Summary, Recap and follow-up remembers which prompt wrote it
+  (default, or your additions of a date) and the call page shows that as a small line under the title. Each change is
+  logged on this Mac with its date and the old and new text; product analytics get only `prompt_additions` (which
+  prompt, and whether it now has additions), never the text. Without additions every prompt is exactly as before.
+  Catalog `rules/analytics.yaml`: new list `prompt_id` and event `prompt_additions`. **Deploy order:** copy the
+  catalog byte for byte to the server's `analytics_events.yaml` and deploy the server before this app version; an
+  older server drops the new event.
 - **Meeting Sheet: a Verbatim block for text that must stay word for word (PB-102).** + Add a block now offers
   Verbatim, as often as you need it in one call. In its Settings you give it a title, a source (a file of the call,
   any file, or pasted text) and, if you want only part of a Markdown file, sections such as 1-4 by heading. The

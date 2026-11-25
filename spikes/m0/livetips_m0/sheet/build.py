@@ -1513,6 +1513,8 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
             _write_json(str(CL.sidecar(base, f".sheet.v{n}.json")), sheet)
             _write_json(str(CL.sidecar(base, ".sheet.json")), sheet)
     _write_json(str(CL.sidecar(base, ".sheet.sources.json")), rep)
+    from .. import prompt_additions as PA
+    PA.write_stamps(base + ".md", ("sheet",))      # PB-8: which prompt wrote the sheet (copied to the call with it)
     _write_json(str(CL.sidecar(base, ".sheet.request.json")), {k: v for k, v in req.items() if k not in ("fake_answers", "_previous_labels")})
     from . import derive as D
     p_md = CL.sidecar(base, ".sheet.md")

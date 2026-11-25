@@ -22,7 +22,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import call_language, call_layout
+from . import call_language, call_layout, prompt_additions as PA
 from .transcript import hms_to_s, muted_spans
 from typing import List
 
@@ -229,7 +229,7 @@ def parse_meeting(notes: str) -> dict:
 def make_meeting(md: Path, notes: str, transcript: str, lang: str, ask, names: str = "") -> str:
     """One request: the readable ## Meeting notes from the full notes and the transcript with times."""
     L = call_language.language_name(lang)
-    sec = ask(MEETING_SYS.replace("{LANG}", L).replace("{NAMES}", names),
+    sec = ask(PA.append(PA.append(MEETING_SYS.replace("{LANG}", L).replace("{NAMES}", names), "summary"), "recap"),   # PB-8
               f"Call file: {md.name}.\n\n# FULL NOTES\n{notes[:60000]}\n\n# TRANSCRIPT\n{transcript[:150000]}", 5000)
     i = sec.find(MEETING_HEAD)
     return with_muted(sec[i:] if i >= 0 else MEETING_HEAD + "\n" + sec, muted_items(transcript, lang))
@@ -374,6 +374,7 @@ def make_meeting_only(md: Path, model: str, lang: str, provider=None, aliases: L
     notes = put_meeting(notes, make_meeting(md, notes, text, lang, ask, names_block(aliases or [], config)))
     _write_then_check(out, md, notes, text, lang, ask)
     _written_in(md, "meeting_notes", lang)
+    PA.write_stamps(md, ("summary", "recap"))      # PB-8: which prompt wrote them
     _register_tasks(md, notes, aliases)
     return {"ok": True, "path": str(out), "coverage": None, "cost_usd": round(usd[0], 4), "parts": 0, "error": None}
 
@@ -446,19 +447,20 @@ def make_notes(md: Path, model: str, lang: str, provider=None, aliases: List[str
     title = re.sub(r"^\d{4}-\d\d-\d\d-\d{4}-", "", md.stem.split(".")[0]).replace("-", " ")
     ps = parts(text)
     names = names_block(aliases or [], config)
-    part_notes = [ask(PART_SYS.format(LANG=L, NAMES=names), f"Call file: {md.name}. Part {i + 1} of {len(ps)}.\n\n{p}", 6000)
+    merge_sys = PA.append(PA.append(MERGE_SYS.format(LANG=L, TITLE=title), "notes"), "summary")   # PB-8: its ## Summary too
+    part_notes = [ask(PA.append(PART_SYS.format(LANG=L, NAMES=names), "notes"), f"Call file: {md.name}. Part {i + 1} of {len(ps)}.\n\n{p}", 6000)
                   for i, p in enumerate(ps)]
     notes = part_notes[0] if len(ps) == 1 else ask(
-        MERGE_SYS.format(LANG=L, TITLE=title),
+        merge_sys,
         f"Call file: {md.name}.\n\n" + "\n\n".join(f"## Part {i + 1}\n{n}" for i, n in enumerate(part_notes)), 12000)
     if len(ps) == 1:
-        notes = ask(MERGE_SYS.format(LANG=L, TITLE=title), f"Call file: {md.name}.\n\n## Part 1\n{notes}", 10000)
+        notes = ask(merge_sys, f"Call file: {md.name}.\n\n## Part 1\n{notes}", 10000)
     d = details(text)
     c = covered(notes, d)
     miss = [raw for k in ("numbers", "keys", "addresses", "questions") for raw in (c[k][2] if k != "questions" else c[k][2])]
     if miss:
         uniq = list(dict.fromkeys(miss))[:120]
-        notes = ask(FIX_SYS.format(LANG=L), "## Missing details (transcript lines)\n" + "\n".join(uniq) + "\n\n## The notes\n" + notes, 12000)
+        notes = ask(PA.append(FIX_SYS.format(LANG=L), "notes"), "## Missing details (transcript lines)\n" + "\n".join(uniq) + "\n\n## The notes\n" + notes, 12000)
         c = covered(notes, d)
     notes = notes.rstrip() + "\n\n" + coverage_line(c) + f". Made {time.strftime('%Y-%m-%d %H:%M')} by {model}.\n"
     failed: list = []
@@ -472,6 +474,7 @@ def make_notes(md: Path, model: str, lang: str, provider=None, aliases: List[str
     _written_in(md, "notes", lang)
     if "meeting_notes" not in failed:      # recorded only once written: a failed step stays "out of date" and can be retried
         _written_in(md, "meeting_notes", lang)
+    PA.write_stamps(md, ("notes", "summary") + (() if "meeting_notes" in failed else ("recap",)))   # PB-8
     _register_tasks(md, notes, aliases, rewrite)
     return {"ok": True, "path": str(out), "coverage": coverage_line(c), "cost_usd": round(usd[0], 4), "parts": len(ps),
             "error": None, "failed_steps": failed}

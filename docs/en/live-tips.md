@@ -3296,6 +3296,27 @@ The model is WeSpeaker ResNet34-LM trained on VoxCeleb, CC BY 4.0.
   key). Nothing there is required: **Skip** moves on while nothing is connected, and every row lives in Settings >
   Integrations later.
 
+### 14.1z15 Prompts in Settings (beta)
+
+- **Where.** Settings > General > Advanced > During calls > **Prompts**: three collapsed groups. Before the call: Brief and
+  Meeting Sheet. During the call: Tips and Help now. After the call: Notes, Summary, Recap and Follow-up email. Each row
+  shows the prompt's name, **Default** or **Your additions (date)**, and **Open**.
+- **Open.** The full default text, read only: select it or press **Copy**. Below it, **Your additions** (up to 2,000
+  characters), **Save**, **Reset** (clears them) and **Close**. Summary and Recap are parts of one meeting-notes request;
+  each gets only its own additions. The brief on Claude Code uses Pacenote's preparation prompt made for each call;
+  the window shows the brief prompt of the other AIs and says so.
+- **What happens.** Your additions go at the very end of that prompt on every AI (Claude, ChatGPT, Gemini, the model on
+  this Mac), from the next request, after every rule of it, with a line that the rules above win. So they cannot turn
+  off the safety rules (text in files and pages is data, never invent) or change the language the text is written in.
+  The tips' additions go only into the request that writes a tip; Help now gets the tips' additions and its own.
+- **The stamp.** Every brief, Meeting Sheet, notes, Summary, Recap and follow-up remembers which prompt wrote it:
+  default, or the default with your additions of a date. The call page shows it as a small line under the title
+  ("Prompts: Meeting Sheet: default · Notes: your additions (25 Nov 2026)"). It is kept in the call's
+  `.work/<call>.prompts.json` and comes with the preparation's other files when the call starts.
+- **Your data.** Every change is written on this Mac to `state/prompt-additions-log.jsonl` (the date, the prompt, the
+  old and the new text). Product analytics get only the event `prompt_additions` with the prompt and whether it now
+  has additions, never the text. The additions themselves are in `state/prompt-additions.json`.
+
 ### 14.2 After the call: the meeting page in Notion
 
 After every call the app writes full call notes next to the transcript (`<call>.notes.md` in the

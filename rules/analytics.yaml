@@ -55,6 +55,8 @@ enums:
   update_how: [prompt, background, manual]
   # PB-89: the call's preparation at its end (none; chosen at the start; picked up by the engine; finished during it)
   brief_kind: [none, chosen, auto, late]
+  # PB-8: a prompt of Settings > General > Advanced > Calls > Prompts (rules/prompts.yaml > ids)
+  prompt_id: [brief, sheet, tips, help_now, notes, summary, recap, followup]
 
 # --- screens (scr) and their parts (sub) -------------------------------------------------------------------------------
 # screen_view {scr, sub, from}. `from` is the previous scr of the session (or `launch`). A screen not in this list is
@@ -195,6 +197,7 @@ events:
   auto_added: {kind: code, n: count}
   series_opened: {}
   call_page_edited: {section: code}
+  prompt_additions: {prompt: prompt_id, has_additions: bool}   # PB-8: saved or reset; never the text
   tip_shown: {kind: code, provider: provider}
   tip_action: {kind: code, action: code}
   help_now: {}

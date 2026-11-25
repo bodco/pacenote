@@ -26,7 +26,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-from . import call_language, call_layout
+from . import call_language, call_layout, prompt_additions as PA
 
 NOTION = "https://api.notion.com/v1"
 NOTION_VERSION = "2025-09-03"
@@ -200,7 +200,7 @@ def claude_wrapup(transcript: str, brief: str, model: str, lang: str = "uk", pro
     from .routing import provider_from_env
     prov = provider or provider_from_env("after", timeout=180.0)
     user = (f"PREP BRIEF (may be empty):\n{brief[:14000]}\n\n" if brief else "") + f"TRANSCRIPT:\n{transcript[:120000]}"
-    c = prov.complete(model=model, system=[{"text": SYSTEM.replace("{LANG}", call_language.language_name(lang))}], user=user,
+    c = prov.complete(model=model, system=[{"text": PA.append(SYSTEM.replace("{LANG}", call_language.language_name(lang)), "summary")}], user=user,
                       max_tokens=2500, cache_ttl=None)
     if c.error:
         raise RuntimeError("summary request failed: " + str(c.error)[:200])

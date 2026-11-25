@@ -1563,6 +1563,7 @@ struct SettingsView: View {
                 .help(L("floating.settingHelp"))
                 .onChange(of: model.config.floatingCallControls) { (NSApp.delegate as? AppDelegate)?.refresh() }
                 .settingsAnchor("gen.floating")
+                PromptsSettingsSection()       // PB-8: Calls > Prompts
             } header: { Text(L("gen.group.calls")) }
             Section {
                 ShortcutRow(action: .help)

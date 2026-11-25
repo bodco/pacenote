@@ -240,6 +240,7 @@ enum AIRoute {
             env["LT_AI_CHAIN"] = s
         }
         env["LT_AI_STATE"] = statePath
+        env[PromptAdditions.env] = PromptsFile.path      // PB-8 (rules/prompts.yaml): the PM's additions, read by every prompt
         // 0.9.6 (owner): the monthly limits per provider (livetips_m0.cost.ProviderCaps); none set, none sent
         let caps = ProviderLimits.caps(c.providerBudgets)
         if !caps.isEmpty, let d = try? JSONSerialization.data(withJSONObject: caps), let s = String(data: d, encoding: .utf8) {

@@ -516,6 +516,22 @@ by hand and never lists `live/` directly.
   folder (`mkdir -p .work` first) and take paths only from `lt start` or `status.json`.
 - **Checks.** CoreChecks `callFolders`, `callFoldersB4`; pytest `spikes/m0/tests/test_call_folders.py`.
 
+## Prompts in Settings (PB-8)
+
+The PM's additions to a default prompt (Settings > General > Advanced > During calls > Prompts). The rules are in
+`rules/prompts.yaml`; `LiveTipsCore/PromptAdditions.swift` and `spikes/m0/livetips_m0/prompt_additions.py` implement it and
+are checked against it (CoreChecks `promptAdditionsPB8`, pytest `spikes/m0/tests/test_prompt_additions_pb8.py`).
+
+- **Store and transport.** `<app>/state/prompt-additions.json`; every engine child gets its path in `LT_PROMPT_ADDITIONS`
+  (`AIRoute.env`, `PrepRunner`, `SheetRunner`). A new spawn of the engine must set it too.
+- **Where it is added.** Always on the finished text (after `.format`), at the very end of the prompt, through
+  `prompt_additions.append` or `.block` (Swift: `PromptAdditions.append` for the Claude Code brief). A new prompt that a
+  user may change gets an id in `rules/prompts.yaml` and both twins.
+- **Stamp.** `<stem>.prompts.json` in `.work/` (`write_stamps` / `writeStamps`), copied with the prep files at the call
+  start (`CallEngine`, `lt adopt_prep`). **Log.** `state/prompt-additions-log.jsonl`, never sent. **Telemetry.**
+  `prompt_additions {prompt, has_additions}` only.
+- **Default text.** `python -m livetips_m0.prompt_additions --defaults` reads the live constants; Settings shows that.
+
 ## Build cache
 
 Every build uses one shared SwiftPM scratch folder, `~/Library/Caches/livetips-build`

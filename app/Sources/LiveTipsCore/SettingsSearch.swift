@@ -61,6 +61,7 @@ public enum SettingsSearch {
         .init("gen.stealth", "general", adv("general"), title: "set.hideTheTipsWindow", words: "stealth hide screen sharing tips window приховати вікно підказок"),
         .init("gen.tipsMode", "general", adv("general"), title: "set.tipsMode", words: "compact card camera tips window mode компактна картка камера вікно підказок"),
         .init("gen.floating", "general", adv("general"), title: "floating.setting", words: "floating controls call buttons кнопки дзвінка"),
+        .init("gen.prompts", "general", adv("general"), title: "prompts.title", words: "prompts prompt instructions additions AI промпти промпт інструкції доповнення"),
         .init("gen.shortcuts", "general", adv("general"), title: "set.shortcuts", words: "shortcuts hotkeys keys keyboard клавіші гарячі"),
         .init("gen.usage", "general", adv("general"), title: "usage.toggle", words: "usage log statistics статистика лог"),
         .init("gen.telemetry", "general", adv("general"), title: "telemetry.toggle", words: "telemetry share privacy телеметрія приватність"),

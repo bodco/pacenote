@@ -10,6 +10,7 @@ import json
 from typing import Dict, List, Optional
 
 from .. import call_language as CL
+from .. import prompt_additions as PA
 from . import standup as SU
 
 LANGS = {"uk": "Ukrainian", "en": "English", "es": "Spanish", "de": "German", "pl": "Polish", "ru": "Russian"}
@@ -101,8 +102,13 @@ def header_text(req: dict) -> str:
     return "\n".join(lines)
 
 
-def system(lang: str, call_langs: List[str]) -> str:
+def contract(lang: str, call_langs: List[str]) -> str:
     return CONTRACT.format(LANG=lang_name(lang), CALL_LANGS=", ".join(lang_name(c) for c in call_langs or [lang]))
+
+
+def system(lang: str, call_langs: List[str]) -> str:
+    """The packed routes' system prompt; PB-8: the PM's additions at its end, after every rule."""
+    return PA.append(contract(lang, call_langs), "sheet")
 
 
 def source_block(s: dict, text: str) -> str:
@@ -161,12 +167,13 @@ def agent_prompt(req: dict, blocks_text: str, sources: List[dict], files: Dict[s
         elif s.get("fetch") and s.get("uri"):
             lines.append(f"- {s['id']} (web page, {s.get('title', '')}): WebFetch {s['uri']} (this page only)")
     inline = [source_block(s, texts[s["id"]]) for s in sources if s["id"] not in files and texts.get(s["id"])]
-    return (system(lang, call_langs) + "\n\n## The meeting\n" + header_text(req) + "\n\n## Blocks to fill\n" + blocks_text
+    return (contract(lang, call_langs) + "\n\n## The meeting\n" + header_text(req) + "\n\n## Blocks to fill\n" + blocks_text
             + ("\n\n## The user's note for this meeting\n" + req["instructions"] if req.get("instructions") else "")
             + ("\n\n" + req["_previous_labels"] if req.get("_previous_labels") else "")
             + "\n\n## Sources to open (read each one fully; read nothing else)\n" + ("\n".join(lines) or "(none)")
             + ("\n\n## Sources given here\n" + "\n".join(inline) if inline else "")
-            + "\n\nDo not write any file. Your final message is the JSON object only.")
+            + "\n\nDo not write any file. Your final message is the JSON object only."
+            + PA.block("sheet"))         # PB-8: the PM's additions last, after every rule and the sources
 
 
 def as_json(text: str, want: str = "blocks") -> Optional[dict]:

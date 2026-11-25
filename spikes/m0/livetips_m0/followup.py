@@ -10,7 +10,7 @@ from . import call_layout
 
 import yaml
 
-from . import call_language, callinfo
+from . import call_language, callinfo, prompt_additions as PA
 from .oneshot import ask_json, emit
 from .rules import DEFAULT_RULES
 
@@ -85,6 +85,7 @@ def draft(md: Path, lang: str = "auto", model: str = "claude-sonnet-5-5", provid
     system = r.get("model_prompt", "Write a short follow-up email after a work call.").format(LANG=call_language.language_name(lang))
     if lessons.strip():                       # 0.8.5 (rules/learning.yaml): the PM's recurring corrections
         system += "\n\n" + lessons.strip()
+    system = PA.append(system, "followup")      # PB-8: the PM's additions last, after every rule
     obj, usd = ask_json(system, build_user(md), model, 1500, provider)
     obj = obj or {}
     body = str(obj.get("body") or "").replace(chr(0x2014), "-").strip()
@@ -96,6 +97,7 @@ def revise(md: Path, current: dict, instruction: str, lang: str = "auto", model:
     lang = resolve_language(md, lang)
     r = rules()
     system = r.get("revise_prompt", "Revise the email as the PM asks.").format(LANG=call_language.language_name(lang))
+    system = PA.append(system, "followup")      # PB-8
     user = "CURRENT DRAFT:\nSubject: {}\n\n{}\n\nTHE PM'S INSTRUCTION: {}\n\n{}".format(
         current.get("subject", ""), current.get("body", ""), instruction, build_user(md))
     obj, usd = ask_json(system, user, model, 1500, provider)
@@ -118,7 +120,10 @@ def main(argv=None) -> int:
             emit(dict(revise(a.md, json.loads(a.draft.read_text(encoding="utf-8")), a.instruction, a.lang, a.model), ok=True))
             return 0
         lessons = a.lessons.read_text(encoding="utf-8") if a.lessons and a.lessons.exists() else ""
-        emit(dict(draft(a.md, a.lang, a.model, lessons=lessons), ok=True))
+        res = draft(a.md, a.lang, a.model, lessons=lessons)
+        if a.md.exists():
+            PA.write_stamps(a.md, ("followup",))      # PB-8: which prompt wrote the draft (next to its call)
+        emit(dict(res, ok=True))
     except Exception as e:  # noqa: BLE001
         emit({"ok": False, "error": str(e)[:300]})
         return 1
