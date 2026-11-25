@@ -137,6 +137,96 @@ def test_an_unused_overlay_answer_fails_as_stale(bench, tmp_path):
             ctx["store"].close()
 
 
+def _v2_with_overlay(bench, tmp_path):
+    gold, gold2 = bench.load_gold(), bench.load_gold(bench.GOLD2)
+    ov = bench.prep_overlay()
+    ctx = bench.build_v2(tmp_path / "v", gold, gold2, False, None,
+                         extra={"files": bench.PREP_FIX / "files", "dates": ov["file_dates"]})
+    ctx["gold_sha256"] = hashlib.sha256(bench.GOLD2.read_bytes()).hexdigest()
+    return ctx, ov
+
+
+def test_overlay_replays_on_a_base_fixture_without_a_manifest(bench, tmp_path, monkeypatch):
+    """Fix round 1: a base fixture of item files and no manifest.json (the chunker test's copy) is valid; the
+    overlay's authored answers must not trip the 'gold unverifiable' guard meant for recorded model output."""
+    with bench.offline(), bench.store_env(tmp_path):
+        ctx, ov = _v2_with_overlay(bench, tmp_path)
+        try:
+            fx = tmp_path / "base"
+            fx.mkdir()
+            ov_uris = set(ov["answers"])
+            for r in ctx["store"].q("SELECT rv.id, s.uri FROM revision rv JOIN source s ON s.id=rv.source_id"
+                                    " WHERE rv.extract_state='pending'"):
+                if r["uri"] in ov_uris:
+                    continue
+                for seg in bench.SG.of_revision(ctx["store"], r["id"]):
+                    (fx / (seg["seg_hash"] + ".json")).write_text('{"extractor": "test", "items": {}}')
+            monkeypatch.setattr(bench, "EXTRACT", fx)
+            rep = bench.replay_prep_overlay(ctx, ov, tmp_path / "x")
+            assert rep["state"] == "ok" and rep["misses"] == 0 and rep["overlay_answers"] == len(ov_uris)
+        finally:
+            ctx["store"].close()
+
+
+def test_overlay_alone_is_not_a_recorded_fixture(bench, tmp_path, monkeypatch):
+    """With no base fixture recorded, the overlay's files do not make the run 'recorded', so the base segments are
+    misses (not recorded), not a 'fixture stale' exit."""
+    monkeypatch.setattr(bench, "EXTRACT", tmp_path / "none")
+    with bench.offline(), bench.store_env(tmp_path):
+        ctx, ov = _v2_with_overlay(bench, tmp_path)
+        try:
+            rep = bench.replay_prep_overlay(ctx, ov, tmp_path / "x")
+            assert rep["state"] == "not_recorded" and rep["recorded"] is False
+            assert rep["misses"] > 0 and rep["hits"] == rep["overlay_answers"] == len(ov["answers"])
+        finally:
+            ctx["store"].close()
+
+
+def test_a_recorded_answer_without_a_manifest_still_fails(bench, tmp_path, monkeypatch):
+    """The trust is only for the overlay's own files: a base answer file without manifest.json still exits."""
+    fx = tmp_path / "base"
+    fx.mkdir()
+    real = sorted(p for p in bench.EXTRACT.glob("*.json") if p.name != "manifest.json")
+    for p in real:
+        (fx / p.name).write_bytes(p.read_bytes())
+    monkeypatch.setattr(bench, "EXTRACT", fx)
+    with bench.offline(), bench.store_env(tmp_path):
+        ctx, ov = _v2_with_overlay(bench, tmp_path)
+        try:
+            with pytest.raises(SystemExit, match="gold unverifiable"):
+                bench.replay_prep_overlay(ctx, ov, tmp_path / "x")
+        finally:
+            ctx["store"].close()
+
+
+def test_a_and_b_skip_topics_and_report_a_broken_fixture(bench, tmp_path, monkeypatch):
+    gold, gold2 = bench.load_gold(), bench.load_gold(bench.GOLD2)
+    sha = hashlib.sha256(bench.GOLD2.read_bytes()).hexdigest()
+
+    def no_topics(ctx):
+        raise AssertionError("the topic step ran for A or B")
+    monkeypatch.setattr(bench, "prep_topic_step", no_topics)
+    with bench.offline(), bench.store_env(tmp_path):
+        ctx = bench.build_prep(tmp_path / "t", gold, gold2, sha, topics=False, strict=False)
+        ctx["store"].close()
+        assert ctx["prep_fixture"]["state"] == "ok" and "topics" not in ctx["prep_fixture"]
+        real = bench.replay_prep_overlay
+        for msg, swallowed in (("G0 C: fixture stale: test", True), ("G0 prep overlay stale: test", False)):
+            def broken(*a, **kw):
+                raise SystemExit(msg)
+            monkeypatch.setattr(bench, "replay_prep_overlay", broken)
+            if swallowed:
+                ctx = bench.build_prep(tmp_path / "a", gold, gold2, sha, topics=False, strict=False)
+                ctx["store"].close()
+                assert ctx["prep_fixture"]["state"] == "error" and "fixture stale" in ctx["prep_fixture"]["why"]
+                with pytest.raises(SystemExit, match="fixture stale"):     # C (strict) stops
+                    bench.build_prep(tmp_path / "c", gold, gold2, sha, topics=False)
+            else:                                                       # the overlay's own staleness stops A too
+                with pytest.raises(SystemExit, match="prep overlay stale"):
+                    bench.build_prep(tmp_path / "o", gold, gold2, sha, topics=False, strict=False)
+        monkeypatch.setattr(bench, "replay_prep_overlay", real)
+
+
 # ---------------------------------------------------------------- the gold against A's actual pack
 
 def test_in_a_facts_are_in_a_pack_and_expect_facts_are_not(prep):

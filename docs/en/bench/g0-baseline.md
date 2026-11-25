@@ -326,15 +326,20 @@ fails the load. The seed names and aliases join the check once `related` compute
 
 Results (`results/A-2026-11-25-pb53s2r2.json`, against `-s4r2`): **A unchanged** (every column equal, the
 per-target v1 prep column included; only live timings move: the run was made at a load average near 400 from other
-work on the Mac, so no time in it is a measurement). New `prep` block (114 s of the run's 242 s at that load; the time
-at normal load is not measured yet):
+work on the Mac, so no time in it is a measurement). New `prep` block. Its cost after fix round 1, the same A run
+three times in a row at a load average near 300: 30 s without the block, 50 s with it, 42 s without it again (before
+the fix, with the topic step in every variant: 49 s, 136 s, 80 s). The time at normal load is not measured yet:
 
 - The gold matches A's actual pack on all 4 targets: every `in_a` fact is in A's `## Sources`, no `expect` fact is.
   This check removed two authored `in_a` facts on the first run: A does not carry the notes-only calls of Nov 7
   (weekly) and Nov 6 (technical sync).
 - Overlay replay: 74 extraction fixture hits, 0 misses, 10 overlay answers, 357 items kept, 24 dropped (27 on the gold
   v2 project alone: the overlay's entities join the validator's catalog, so 3 frozen items now resolve; prep project
-  only); 17 topics, summarized by the same authored function `--record-topics` uses (no model).
+  only); 17 topics, summarized by the same authored function `--record-topics` uses (no model). Since fix round 1
+  the topic step runs only in C's prep block (only C-prep reads topics; it was most of the block's time), and an A or
+  B run reports a broken extraction fixture in `prep.fixture` (`state: error`) instead of stopping, since A and B do
+  not replay C's fixture anywhere else. The overlay's authored answers need no gold manifest; a recorded base answer
+  still does.
 - v1 prep facts on the gold v2 project with the prep overlay, A: 16 of 20 (labelled; the v1 column stays on the v1 project).
 - Spec 12.1 line: a B-style text search with the call title alone reaches 2 of A's 4 v1 misses on the gold v2 project
   with the prep overlay (k=6/12/24: 0/1/2).
@@ -344,8 +349,7 @@ at normal load is not measured yet):
 **Open before the gold is frozen:** the seed-name half of the load check (needs S1); rows 3 to 5 (PM choices,
  revoke, readiness) are draft with no evaluator and need a "present before" precondition; `rv-ledger` must be
  rewritten (its fact is stated by two overlay files, so hiding one leaves it, and the spec case hides a call); the
- run now takes minutes, not "7 to 12 seconds" (below), at least at the load measured, so the time at normal load is
- open.
+ run time at normal load with the `prep` block (the "7 to 12 seconds" below predates it) is open.
 
 **Not run yet:** B-prep, C-prep, their metrics and the gate of spec 12.4. They call `related.select` (PB-53 S1),
 which is not merged. `prep.gate.pass` is `null` with that reason.

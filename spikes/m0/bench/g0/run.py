@@ -807,13 +807,16 @@ def build_v2(base: Path, gold: dict, gold2: dict, scale: bool, embedder=None, af
     return ctx
 
 
-def replay_fixture(ctx: dict, fixture_dir: Path, small: bool) -> dict:
+def replay_fixture(ctx: dict, fixture_dir: Path, small: bool, trusted: frozenset = frozenset()) -> dict:
     """C's extraction (spec section 14.1): every segment of every revision to extract, keyed by its content-only
     seg_hash, replayed from fixture_dir/<seg_hash>.json through store.apply_extraction. Hits and misses are counted;
     a recorded fixture with a miss on the small set fails the run as "fixture stale" (a chunker, segmenter or client
-    label change moved seg_hash). No file at all = not recorded yet (S3 records it): C runs on its deterministic part."""
+    label change moved seg_hash). No file at all = not recorded yet (S3 records it): C runs on its deterministic part.
+    trusted (PB-53 S2): seg_hashes whose file the bench itself wrote from an authored source checked elsewhere (the
+    prep overlay); they need no gold manifest, and they alone do not make the fixture "recorded"."""
     st = ctx["store"]
-    recorded = fixture_dir.is_dir() and any(p.name != "manifest.json" for p in fixture_dir.glob("*.json"))
+    recorded = fixture_dir.is_dir() and any(p.name != "manifest.json" and p.stem not in trusted
+                                            for p in fixture_dir.glob("*.json"))
     manifest = fixture_dir / "manifest.json"
     gold_checked = False
     if recorded and manifest.is_file() and ctx.get("gold_sha256"):
@@ -844,7 +847,7 @@ def replay_fixture(ctx: dict, fixture_dir: Path, small: bool) -> dict:
             tokens += int(data.get("out_tokens") or 0)
             if "answers" in data:
                 # S3: raw model output (reviewed by deletion only) through the same validator as the worker
-                if not gold_checked:
+                if not gold_checked and seg["seg_hash"] not in trusted:
                     raise SystemExit("G0 C: gold unverifiable: the extraction fixture has recorded answers but no "
                                      "manifest.json with the gold v2 sha256; re-record it (run.py --extract <route>)")
                 view = EX.segment_view(st, r["id"], seg)
@@ -1594,7 +1597,7 @@ def replay_prep_overlay(ctx: dict, overlay: dict, work: Path) -> dict:
     for p in EXTRACT.glob("*.json"):
         shutil.copyfile(p, work / p.name)
     answers = {unicodedata.normalize("NFC", k): v for k, v in (overlay.get("answers") or {}).items()}
-    used = set()
+    used, trusted = set(), set()
     for r in st.q("SELECT rv.id, s.uri FROM revision rv JOIN source s ON s.id=rv.source_id WHERE rv.extract_state='pending'"
                   " ORDER BY rv.id"):
         uri = unicodedata.normalize("NFC", r["uri"])
@@ -1607,22 +1610,35 @@ def replay_prep_overlay(ctx: dict, overlay: dict, work: Path) -> dict:
             {"seg_hash": segs[0]["seg_hash"], "extractor": overlay.get("extractor"), "route": "authored", "base_line": 1,
              "answers": [json.dumps(answers[uri], ensure_ascii=False)], "in_tokens": 0, "out_tokens": 0}), encoding="utf-8")
         used.add(uri)
+        trusted.add(segs[0]["seg_hash"])
     unused = sorted(set(answers) - used)
     if unused:
         raise SystemExit("G0 prep overlay stale: answers no pending segment used: " + ", ".join(unused))
-    out = replay_fixture(ctx, work, True)
+    # the overlay's answers are authored and checked above (one per file, every one used); C's recorded fixture keeps
+    # its own manifest rule, and with no recorded fixture at all the base segments are misses, not "stale"
+    out = replay_fixture(ctx, work, True, frozenset(trusted))
     out["overlay_answers"] = len(used)
     return out
 
 
-def build_prep(base: Path, gold: dict, gold2: dict, gold2_sha: str, extract: bool = True) -> dict:
-    """The prep gold's project: gold v2 (small set) plus the overlay, the extraction and topic fixtures replayed."""
+def build_prep(base: Path, gold: dict, gold2: dict, gold2_sha: str, extract: bool = True, topics: bool = True,
+               strict: bool = True) -> dict:
+    """The prep gold's project: gold v2 (small set) plus the overlay, the extraction and topic fixtures replayed.
+    topics: the topic step (the slow part; only C-prep reads topics). strict=False (A and B runs): a broken extraction
+    fixture is reported in prep_fixture instead of ending the run, as A and B never replayed C's fixture before."""
     ov = prep_overlay()
     ctx = build_v2(base, gold, gold2, False, None, extra={"files": PREP_FIX / "files", "dates": ov.get("file_dates")})
     ctx["gold_sha256"] = gold2_sha
-    ctx["prep_fixture"] = replay_prep_overlay(ctx, ov, base / "extract") if extract else None
+    ctx["prep_fixture"] = None
+    if extract:
+        try:
+            ctx["prep_fixture"] = replay_prep_overlay(ctx, ov, base / "extract")
+        except SystemExit as e:
+            if strict or not str(e).startswith("G0 C:"):          # the prep overlay's own staleness always stops
+                raise
+            ctx["prep_fixture"] = {"state": "error", "why": str(e)}
     ctx["ready"] = ready_set()
-    if extract and "S4" in ctx["ready"]:
+    if topics and ctx["prep_fixture"] and ctx["prep_fixture"].get("state") != "error" and "S4" in ctx["ready"]:
         ctx["prep_fixture"]["topics"] = prep_topic_step(ctx)
     return ctx
 
@@ -1739,7 +1755,8 @@ def run_prep_gold(v, gold: dict, gold2: dict, gold2_sha: str, tmp: Path, site: s
     out = {"gold_version": gp.get("version"), "gold_sha256": hashlib.sha256(GOLD_PREP.read_bytes()).hexdigest(),
            "overlay_sha": tree_sha(PREP_FIX), "caveat": PREP_CAVEAT, "seeds_checked": False,
            "hop_facts": sum(1 for t in gp["targets"] for f in t["expect"] if f["via"] in HOP_VIAS)}
-    ctx = build_prep(tmp / "prep-small", gold, gold2, gold2_sha)
+    c = v.name == "C"           # A and B: no topic step and no exit on C's fixture state (their run time and failures)
+    ctx = build_prep(tmp / "prep-small", gold, gold2, gold2_sha, topics=c, strict=c)
     try:
         out["fixture"] = ctx["prep_fixture"]
         out["a_prep"] = a_prep_gold(ctx, gp, gold)
