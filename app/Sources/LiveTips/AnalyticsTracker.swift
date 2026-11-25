@@ -344,6 +344,24 @@ final class AnalyticsTracker {
         callEndedAt = Date()          // the organization stays for the call's late events (orgFor), until the next call
     }
 
+    /// PB-93 (CQ4, spec PB-90 8): a call's quality events from its <stem>.quality.json once the file is final
+    /// (CallQualityEvents), then `sent` written into it, so a call goes once. Called at the end of every live call
+    /// (after CQ2 wrote the file) and, for a judged call, by the judge of CQ3 when it ends. A missing, unfinished or
+    /// already sent file sends nothing. The organization is the call's own (its project), not the call running now.
+    func callQuality(transcript: String) {
+        let path = CallQualityEvents.path(transcript: transcript)
+        guard let d = FileManager.default.contents(atPath: path),
+              let q = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return }
+        let evs = CallQualityEvents.events(q, personalOn: personalOn, qualityOn: AppConfig.load(from: AppPaths.config).shareQuality)
+        guard !evs.isEmpty else { return }
+        let o = Self.orgFor(project: PyTool.project(of: transcript).project)
+        for x in evs { track(x.e, x.p, o: o) }
+        let out = CallQualityEvents.markSent(q, tipScored: evs.count - 1, now: Date())
+        if let data = try? JSONSerialization.data(withJSONObject: out, options: [.prettyPrinted, .sortedKeys]) {
+            try? data.write(to: URL(fileURLWithPath: path), options: .atomic)
+        }
+    }
+
     /// A line of the tips file reached the window: tip_shown for a finished card (never its text), first_tip once.
     /// Only cards count (review 17.11: the file also carries acks, the deal panel, notices, retractions and context
     /// resets); each card once, by its uid.

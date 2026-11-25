@@ -55,6 +55,14 @@ enums:
   update_how: [prompt, background, manual]
   # PB-89: the call's preparation at its end (none; chosen at the start; picked up by the engine; finished during it)
   brief_kind: [none, chosen, auto, late]
+  # PB-93 (CQ4, spec docs/specs/PB-90-cq1-call-quality.md 8): call and tip quality. 'off', 'yes' and 'no' stay quoted:
+  # yaml.safe_load reads them bare as booleans and the server would drop the event as bad_param.
+  quality_skip: [judged, 'off', analytics_off, short, few_tips, no_brief, call_type, few_lines, one_sided, muted,
+                 day_cap, week_cap, local_route, no_route, economy, near_limit, budget, expired, failed, partial]
+  quality_correct: ['yes', 'no', unknown]
+  quality_reason: [good, generic, redundant, off_topic, late, wrong_fact, too_long, noise, unclear]
+  quality_rated: [none, used, partly, not_useful]
+  quality_tip_kind: [tip, fact, answer]
 
 # --- screens (scr) and their parts (sub) -------------------------------------------------------------------------------
 # screen_view {scr, sub, from}. `from` is the previous scr of the session (or `launch`). A screen not in this list is
@@ -105,7 +113,8 @@ screens:
   console_inactive: []
   console_telemetry: []
   console_mail: []                                     # 0.24.1 (app F7): Platform > Mail
-  console_analytics: [overview, features, funnels, paths, errors, performance, retention, people, devices, explorer]
+  console_analytics: [overview, features, funnels, paths, errors, performance, retention, people, devices, explorer,
+                      quality]                         # PB-93: the Quality page of CQ5
   console_audit: []
   console_org: [overview, members, teams, invites, projects, policy, plan, usage, audit, export]
 
@@ -249,6 +258,15 @@ events:
   org_change_restored: {entity: code}
   org_setup_invites: {n: small}
   org_setup_done: {org_teams: bool}
+  # PB-93 (CQ4): from the call's <stem>.quality.json once its state is final. Only numbers and fixed codes: never the
+  # judge's reason text, a tip's text or uid. Judge fields only when judged; tip_scored only with the personal switches.
+  call_quality: {judged: bool, why: quality_skip, type: call_type, brief: brief_kind, minutes: minutes, tips: count,
+                 late: count, lag_p50: seconds, lag_p90: seconds, retracted: count, rated: count, used: count,
+                 not_useful: count, asks: count, asks_open: count, scored: count, useful_avg: score, timely_pct: score,
+                 correct_pct: score, concrete_pct: score, provider: provider, model: model, judge_s: seconds}
+  tip_scored: {kind: quality_tip_kind, type: call_type, brief: brief_kind, useful: small, timely: bool,
+               correct: quality_correct, concrete: bool, redundant: bool, reason: quality_reason, lag: seconds,
+               rated: quality_rated, provider: provider}
   # 6. errors and 7. speed
   error: {area: error_area, code: error_code, provider: provider, retry: small, fallback_to: provider, fatal: bool}
   perf: {what: perf_what, ms: ms, provider: provider, ok: bool}
