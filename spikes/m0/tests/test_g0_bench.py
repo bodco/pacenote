@@ -22,8 +22,11 @@ def bench():
 
 @pytest.fixture(scope="module")
 def result(bench):
-    t = time.time()
+    # CPU seconds of this process measure "fast" (the A run starts no worker processes); wall time on the shared
+    # gate machine grows with load, so it only guards against a hang.
+    t, c = time.time(), time.process_time()
     res = bench.run("A")
+    res["_cpu"] = time.process_time() - c
     res["_wall"] = time.time() - t
     return res
 
@@ -56,7 +59,8 @@ def test_fixture_register_is_what_the_app_writes(bench):
 
 
 def test_harness_runs_offline_in_time_and_reports_every_metric(bench, result):
-    assert result["_wall"] < 60
+    assert result["_cpu"] < 60, result["_cpu"]
+    assert result["_wall"] < 300, result["_wall"]
     assert result["blocked_connections"] == 0
     assert [t["id"] for t in result["targets"]] == sorted((t["id"] for t in bench.load_gold()["targets"]),
                                                           key=lambda i: re.search(r"\d{4}-\d\d-\d\d", i).group(0))
