@@ -6589,5 +6589,20 @@ func mutedMicNoticePB104() {
     expect(OpenAsks.questions([["what": "a", "type": "question"]]) == ["a"], "PB-104: no mute, no change")
 }
 mutedMicNoticePB104()
+
+/// PB-91 (CQ2): the call's quality file and the window's hide/pin list are service files of the call: in .work/ of a
+/// call folder (the path livetips_m0.quality writes), next to a legacy flat call, and a reassign moves them with it.
+func qualityFilesPB91() {
+    let md = "/p/live/2026-11-25-weekly-sync/2026-11-25-1000-weekly-sync.app.md"
+    expect(CallLayout.sidecar(of: md, ".quality.json") == "/p/live/2026-11-25-weekly-sync/.work/2026-11-25-1000-weekly-sync.app.quality.json",
+           "PB-91: quality.json in the call folder's .work/ (\(CallLayout.sidecar(of: md, ".quality.json")))")
+    expect(CallLayout.sidecar(of: md, ".actions.jsonl").hasSuffix("/.work/2026-11-25-1000-weekly-sync.app.actions.jsonl"), "PB-91: actions.jsonl in .work/")
+    expect(CallLayout.sidecar(of: "/p/live/2026-11-25-1000-weekly-sync.app.md", ".quality.json") == "/p/live/2026-11-25-1000-weekly-sync.app.quality.json",
+           "PB-91: a legacy flat call keeps it next to the transcript")
+    let k = CallReassign.key(md)
+    expect(CallReassign.belongs("2026-11-25-1000-weekly-sync.app.quality.json", key: k)
+           && CallReassign.belongs("2026-11-25-1000-weekly-sync.app.actions.jsonl", key: k), "PB-91: a reassign moves both with the call")
+}
+qualityFilesPB91()
 print("core checks: \(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

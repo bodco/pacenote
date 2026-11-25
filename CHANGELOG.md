@@ -5,6 +5,16 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Tip quality numbers on every call, on this Mac (PB-91, CQ2).** After each call Pacenote writes the call's quality
+  file (`<call>.app.quality.json` in the call folder's `.work/`): how late the tips came (lag from the line that
+  triggered them, p50 and p90, how many over 20 s, for every card and for the engine's own tips alone), how often a
+  topic came back (repeats per topic), what you did with
+  the tips (ratings, pinned, hidden, typed questions, HELP NOW) and the questions to you (open at the end, not heard
+  while muted). It is counted from the call's own files with no AI, no cost and no network, in the background after
+  the tips engine ends, so the notes do not wait for it. Nothing is sent: the file stays on this Mac and moves with the
+  call. The tips window now keeps a per-call list of the cards you hide or pin (`.actions.jsonl`, card id and time,
+  never the text). These are the "before" numbers for the live tips work; `python -m livetips_m0.quality --md <call>`
+  measures a saved or replayed call the same way. Nothing changes on screen.
 - **Meeting Sheet: a Verbatim block for text that must stay word for word (PB-102).** + Add a block now offers
   Verbatim, as often as you need it in one call. In its Settings you give it a title, a source (a file of the call,
   any file, or pasted text) and, if you want only part of a Markdown file, sections such as 1-4 by heading. The

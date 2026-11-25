@@ -1130,8 +1130,15 @@ extension PrompterController {
                 }
             default: break
             }
+        case "hide", "pin":
+            // PB-91 (CQ2): the window keeps them itself; one line per press in <stem>.actions.jsonl (card id and time,
+            // never the text) so the call's quality numbers count hidden and pinned cards. Stays on this Mac.
+            guard !args.demo, !stem.isEmpty, let id = d["id"] as? String, !id.isEmpty else { return }
+            var row: [String: Any] = ["t": nowHMS(), "action": act, "id": String(id.prefix(80))]
+            if act == "pin" { row["on"] = (d["pinned"] as? Bool) ?? true }
+            appendLine(jsonLine(row), to: CallLayout.sidecar(stem, ".actions.jsonl"))
         default:
-            break                                                  // pin, hide, present, ready: the window keeps them itself
+            break                                                  // present, ready: the window keeps them itself
         }
     }
 

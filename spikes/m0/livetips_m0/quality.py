@@ -1,0 +1,292 @@
+"""PB-91 (CQ2 of docs/specs/PB-90-cq1-call-quality.md, section 5): the local quality numbers of one call, from the
+call's own files, with no model and no network. They are the "before" numbers for the live tips work: how late the
+tips came (lag p50 and p90), how often a topic came back (repeats), what the PM did with the tips (adoption) and the
+questions to the PM (asks).
+
+    python -m livetips_m0.quality --md <call>.app.md            # prints {"call": ..., "local": ...}
+    python -m livetips_m0.quality --md <call>.app.md --write    # also merges them into <call>.app.quality.json
+
+Inputs, all next to the transcript (CallLayout sidecars): the transcript (lines, the other side's lines, PB-104 muted
+spans), `.tips.jsonl` (cards, retractions, situation rows with asks), `.inbox.jsonl` (the PM's typed questions,
+HELP NOW and ratings as tip_feedback settings, the last per card wins) and `.actions.jsonl` (hide and pin in the tips
+window, PB-91). The same files give the same numbers, so a saved call or a replayed one is measured the same way.
+Thresholds: rules/quality.yaml > local; topic sameness: rules/diet.yaml > topic_similarity_min (as the engine).
+"""
+import argparse
+import datetime as _dt
+import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+from typing import Dict, List, Optional
+
+import yaml
+
+from . import call_layout
+from .report import jl, pct
+from .situation import WORD
+from .transcript import load_call, hms_to_s, muted_spans
+
+RULES = Path(__file__).resolve().parents[3] / "rules"
+FORMAT_VERSION = 1
+NOT_CARDS = {"retract", "context_reset", "notice"}          # AnalyticsTracker.notCards: not a card the PM saw
+# rules/analytics.yaml > values > tip_shown.kind, used when the catalog cannot be read (never an empty list: 0 tips)
+SHOWN_KINDS = {"tip", "answer", "agenda", "coach_money", "coach_question", "commitment_done", "decision_conflict",
+               "interviewer_clarify", "observer_question", "presentation_qa", "risk", "speech", "wrapup"}
+TIP_KINDS = ("tip", "fact", "answer")       # judge.shown_tip: the tips the engine offers by itself from a trigger line
+VERDICTS = ("used", "partly", "not_useful")
+DAY = 86400
+
+
+_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)     # the C loader reads the catalog in ms, not half a second
+
+
+def _y(root: Path, name: str) -> dict:
+    p = root / name
+    return (yaml.load(p.read_text(encoding="utf-8"), Loader=_LOADER) or {}) if p.exists() else {}
+
+
+def load_rules(root: Path = RULES) -> dict:
+    """The few numbers this module needs, with the defaults of rules/quality.yaml when a file is missing."""
+    q = _y(root, "quality.yaml").get("local") or {}
+    cat = _y(root, "analytics.yaml")
+    kinds = ((cat.get("values") or {}).get("tip_shown.kind")) or []
+    version = (root / "VERSION").read_text(encoding="utf-8").strip() if (root / "VERSION").exists() else ""
+    return {"lag_cap_s": int(q.get("lag_cap_s", 600)), "late_lag_s": int(q.get("late_lag_s", 20)),
+            "topic_sim": float(_y(root, "diet.yaml").get("topic_similarity_min", 0.5)),
+            "shown_kinds": (set(kinds) - NOT_CARDS) or set(SHOWN_KINDS), "rules_version": version}
+
+
+def _secs(v) -> Optional[float]:
+    try:
+        return hms_to_s(str(v)[:8])
+    except (ValueError, AttributeError):
+        return None
+
+
+def _lag(src, at, cap: int) -> Optional[int]:
+    """Shown time minus trigger line time in whole seconds (over midnight too), capped; None when unknown."""
+    a, s = _secs(at), _secs(src)
+    if a is None or s is None:
+        return None
+    d = a - s
+    if d < -DAY / 2:
+        d += DAY
+    if d < 0:
+        return None
+    return int(min(d, cap))
+
+
+def shown_cards(recs: List[dict], kinds: set) -> List[dict]:
+    """Cards the PM saw, once per uid, in file order (the rule of AnalyticsTracker.tipLine, so the count equals
+    call_ended.tips): not partial, a kind of the catalog's tip_shown list, a uid. A card retracted later still counts."""
+    seen, out = set(), []
+    for r in recs:
+        kind, uid = r.get("kind"), r.get("uid")
+        if r.get("partial") or not uid or kind not in kinds or uid in seen:
+            continue
+        seen.add(uid)
+        out.append(r)
+    return out
+
+
+def _words(s: str) -> set:
+    return set(WORD.findall(s.lower()))
+
+
+def _jac(x: set, y: set) -> float:
+    """situation.jaccard on word sets made once per card (the engine's topic sameness)."""
+    return len(x & y) / len(x | y) if x and y else 0.0
+
+
+def repeats(cards: List[dict], sim: float) -> dict:
+    """Topics of the engine's own tips and how often one came back. A card with a topic joins the first earlier group whose topic is the
+    same for the engine (token Jaccard at or above topic_similarity_min) or whose gist is identical; otherwise it
+    starts a new group. repeats = cards that joined a group."""
+    groups: List[List[tuple]] = []
+    for c in cards:
+        topic, gist = str(c.get("topic") or "").strip(), str(c.get("gist") or "").strip()
+        if not topic:
+            continue
+        me = (_words(topic), gist)
+        for g in groups:
+            if any(_jac(me[0], w) >= sim or (gist and gist == og) for w, og in g):
+                g.append(me)
+                break
+        else:
+            groups.append([me])
+    n = len(groups)
+    rep = sum(len(g) - 1 for g in groups)
+    return {"topics": n, "repeats": rep, "repeats_per_topic": round(rep / n, 2) if n else 0.0,
+            "max_per_topic": max((len(g) for g in groups), default=0)}
+
+
+def asks(recs: List[dict]) -> dict:
+    """Questions to the PM from the situation rows (asks; an "update" is a turn, not a question). asks: distinct
+    questions over the call; asks_open and asks_muted: the last row, as the call page shows it (PB-104 OpenAsks: an
+    ask from a muted span is not heard, never open)."""
+    rows = [r for r in recs if r.get("kind") == "situation" and isinstance(r.get("asks"), list)]
+    seen = set()
+    for r in rows:
+        for a in r["asks"]:
+            if isinstance(a, dict) and a.get("type") != "update" and str(a.get("what") or "").strip():
+                seen.add(" ".join(str(a["what"]).lower().split()))
+    last = [a for a in (rows[-1]["asks"] if rows else []) if isinstance(a, dict) and a.get("type") != "update"
+            and str(a.get("what") or "").strip()]
+    return {"asks": len(seen), "asks_open": sum(1 for a in last if a.get("unheard") is not True),
+            "asks_muted": sum(1 for a in last if a.get("unheard") is True)}
+
+
+def adoption(inbox: List[dict], actions: List[dict]) -> dict:
+    """What the PM did with the tips. Ratings: tip_feedback settings, 'verdict|card key[|r=..][|c=..]', the last per
+    card wins (as the engine and CallSyncCore.analysis); Said is a 'used'. Typed questions and HELP NOW: the inbox's
+    text lines. Hidden and pinned: .actions.jsonl, a card counts once; a pin taken back does not count."""
+    verdicts: Dict[str, str] = {}
+    typed = help_now = 0
+    for o in inbox:
+        if o.get("kind") == "setting":
+            if o.get("key") != "tip_feedback":
+                continue
+            verdict, sep, rest = str(o.get("value") or "").partition("|")
+            if not sep or verdict not in VERDICTS:
+                continue
+            for mark in ("|c=", "|r="):
+                i = rest.rfind(mark)
+                if i >= 0:
+                    rest = rest[:i]
+            verdicts.pop(rest, None)
+            verdicts[rest] = verdict
+        elif o.get("kind") is None:
+            text = " ".join(str(o.get("text") or "").split()).lower()
+            if text == "sos":
+                help_now += 1
+            elif text:
+                typed += 1
+    hidden, pins = set(), {}
+    for a in actions:
+        card = str(a.get("id") or "")
+        if not card:
+            continue
+        if a.get("action") == "hide":
+            hidden.add(card)
+        elif a.get("action") == "pin":
+            pins[card] = a.get("on") is not False
+    v = list(verdicts.values())
+    return {"rated": len(v), "used": v.count("used"), "partly": v.count("partly"), "not_useful": v.count("not_useful"),
+            "pinned": sum(1 for on in pins.values() if on), "hidden": len(hidden), "typed": typed, "help_now": help_now}
+
+
+def call_numbers(md: Path, me_label: str) -> dict:
+    """lines, the other side's lines, muted seconds (an open span ends at the last line) and the span of the
+    transcript in minutes (used when the app does not pass the call's own minutes)."""
+    lines = load_call(md, me_label) if md.exists() else []
+    text = md.read_text(encoding="utf-8", errors="replace") if md.exists() else ""
+    times = [ln.t_s for ln in lines]
+    end = max(times) if times else None
+    muted = 0
+    for a, b in muted_spans(text):
+        s, e = _secs(a), _secs(b) if b else end
+        if s is not None and e is not None:
+            d = e - s if e >= s else e - s + DAY
+            muted += int(d)
+    span = int((max(times) - min(times)) // 60) if times else 0
+    return {"lines": len(lines), "other_lines": sum(1 for ln in lines if ln.speaker != "me"), "muted_s": muted,
+            "span_min": span}
+
+
+def compute(md: Path, tips: Optional[Path] = None, inbox: Optional[Path] = None, actions: Optional[Path] = None,
+            me_label: str = "Me", rules: Optional[dict] = None) -> dict:
+    """{"call": {...}, "local": {...}} of one call. Pure: files in, numbers out."""
+    r = rules or load_rules()
+    md = Path(md)
+    tips = Path(tips) if tips else call_layout.sidecar_of(md, ".tips.jsonl")
+    inbox = Path(inbox) if inbox else call_layout.sidecar_of(md, ".inbox.jsonl")
+    actions = Path(actions) if actions else call_layout.sidecar_of(md, ".actions.jsonl")
+    recs = jl(tips)
+    cards = shown_cards(recs, r["shown_kinds"])
+    retracted = {x.get("uid") for x in recs if x.get("kind") == "retract" and x.get("uid")}
+    by_kind: Dict[str, int] = {}
+    for c in cards:
+        by_kind[c["kind"]] = by_kind.get(c["kind"], 0) + 1
+    local = {"tips_shown": len(cards), "by_kind": dict(sorted(by_kind.items())),
+             "retracted": sum(1 for c in cards if c["uid"] in retracted)}
+    # lag_*: every shown card (the spec, equal to call_ended's scope); tip_lag_*: only the tips the engine offered from
+    # a trigger line (tip, fact, answer, not an answer to a typed question). The speech, wrap-up and similar cards carry
+    # their own shown time as the trigger, so they would pull the all-cards numbers down: tip_lag_* is the baseline.
+    tips_only = [c for c in cards if c.get("kind") in TIP_KINDS and not c.get("q")]
+    for prefix, group in (("", cards), ("tip_", tips_only)):
+        lags = [x for x in (_lag(c.get("src"), c.get("at"), r["lag_cap_s"]) for c in group) if x is not None]
+        p50, p90 = pct(lags, .5), pct(lags, .9)
+        local.update({prefix + "lag_n": len(lags), prefix + "lag_p50_s": None if p50 is None else int(round(p50)),
+                      prefix + "lag_p90_s": None if p90 is None else int(round(p90)),
+                      prefix + "late": sum(1 for x in lags if x > r["late_lag_s"])})
+    local.update(repeats(tips_only, r["topic_sim"]))
+    local.update(adoption(jl(inbox), jl(actions)))
+    local.update(asks(recs))
+    return {"call": call_numbers(md, me_label), "local": local}
+
+
+def write(path: Path, sections: dict) -> Path:
+    """Merges `sections` into the quality file: the sections other steps own (eligibility, judge, sent) stay as they
+    are. Atomic: a temp file in the same folder, then a rename."""
+    path = Path(path)
+    try:
+        old = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(old, dict):
+            old = {}
+    except (OSError, ValueError):
+        old = {}
+    old.update(sections)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".quality-", suffix=".part", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(old, f, ensure_ascii=False, indent=2, sort_keys=True)
+            f.write("\n")
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    return path
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--md", type=Path, required=True, help="the call's transcript (<stem>.app.md)")
+    ap.add_argument("--tips", type=Path, help="the tips file (default: the transcript's .tips.jsonl sidecar)")
+    ap.add_argument("--inbox", type=Path, help="the window's inbox (default: the .inbox.jsonl sidecar)")
+    ap.add_argument("--actions", type=Path, help="hide and pin in the window (default: the .actions.jsonl sidecar)")
+    ap.add_argument("--me-label", default="Me", help="how the PM's lines are labelled in the transcript")
+    ap.add_argument("--minutes", type=int, help="the call's minutes as call_ended has them (default: the transcript span)")
+    ap.add_argument("--type", default="", help="call_ended's call type (rules/analytics.yaml call_type)")
+    ap.add_argument("--brief", default="", help="call_ended.brief: none, chosen, auto, late")
+    ap.add_argument("--sheet", default="", help="call_started.sheet: quick, expert, none")
+    ap.add_argument("--app-version", default="")
+    ap.add_argument("--rules", type=Path, default=RULES)
+    ap.add_argument("--write", action="store_true", help="merge into <stem>.quality.json next to the call")
+    a = ap.parse_args(argv)
+    r = load_rules(a.rules)
+    res = compute(a.md, a.tips, a.inbox, a.actions, a.me_label, r)
+    call = res["call"]
+    span = call.pop("span_min")
+    call["minutes"] = a.minutes if a.minutes is not None else span
+    for k in ("type", "brief", "sheet"):
+        if getattr(a, k):
+            call[k] = getattr(a, k)
+    if a.md.exists():          # the transcript's last write is the call's end, so a saved call gets the same value
+        call["ended"] = _dt.datetime.fromtimestamp(a.md.stat().st_mtime, _dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    out = {"format_version": FORMAT_VERSION, "rules_version": r["rules_version"], "call": call, "local": res["local"]}
+    if a.app_version:
+        out["app_version"] = a.app_version
+    if a.write:
+        out["path"] = str(write(call_layout.sidecar_of(a.md, ".quality.json"), {k: v for k, v in out.items() if k != "path"}))
+    print(json.dumps(out, ensure_ascii=False, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -43,6 +43,8 @@ final class CallEngine {
     /// preparation finished during this call joined it (call_ended.brief = late).
     var startFrom = ""
     private var lateBrief = false
+    /// PB-91 (CQ2): what call_ended knew about the call (minutes, brief, type, sheet), for its quality.json.
+    private var qualityArgs: [String] = []
     private var stopAt: Date?
     private var loadingSince: Date?
     private var sawLoading = false, sawRecording = false
@@ -282,6 +284,7 @@ final class CallEngine {
                 // card; it is stopped only if it hangs (P2 26.10).
                 let sc = self.sidecar
                 DispatchQueue.main.asyncAfter(deadline: .now() + 25) { if sc?.isRunning == true { sc?.terminate() } }
+                if let file = st.file ?? self.lastFile { self.writeQuality(file: file, after: sc, facts: self.qualityArgs) }   // PB-91
                 IndexService.shared.resume()
                 LocalAIService.shared.holdForCall(false)   // 0.26.3: from now on it quits after its idle minutes
                 let f = DateFormatter(); f.dateFormat = "HH:mm"
@@ -841,6 +844,38 @@ final class CallEngine {
         do { try p.run(); judgeRunning = p } catch { judgeResult = L("eng.judgeFailed") }
     }
 
+    /// PB-91 (CQ2, rules/quality.yaml > local): the call's quality numbers (tip lag, repeated topics, ratings, pins and
+    /// hides, questions to the PM) into <stem>.quality.json, from the call's own files: no AI, no network, every call.
+    /// Starts once the tips engine has ended (it writes its last cards then, 25 s at most), in the background; the notes
+    /// and Notion never wait for it. Any failure only leaves a line in logs/quality.log.
+    func writeQuality(file: String, after engine: Process?, facts: [String]) {
+        let c = config
+        guard !c.engine.sidecarPython.isEmpty, !c.engine.sidecarDir.isEmpty else { return }
+        let core = (try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: (appRoot as NSString).appendingPathComponent("config.json"))))) as? [String: Any] ?? [:]
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+        var args = ["-m", "livetips_m0.quality", "--md", file, "--write", "--me-label", (core["me_label"] as? String) ?? "Me"] + facts
+        if !version.isEmpty { args += ["--app-version", version] }
+        let python = c.engine.sidecarPython, dir = c.engine.sidecarDir
+        let logPath = (appRoot as NSString).appendingPathComponent("logs/quality.log")
+        DispatchQueue.global(qos: .background).async {
+            var waited = 0
+            while engine?.isRunning == true, waited < 60 { Thread.sleep(forTimeInterval: 0.5); waited += 1 }
+            guard FileManager.default.fileExists(atPath: file) else { return }
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: python)
+            p.arguments = args
+            p.currentDirectoryURL = URL(fileURLWithPath: dir)
+            p.qualityOfService = .background
+            var env = ProcessInfo.processInfo.environment      // not AIRoute.env: no AI route and no key, nothing to send
+            env["PYTHONDONTWRITEBYTECODE"] = "1"
+            p.environment = env
+            let log = FileHandle.forAppending(path: logPath)
+            p.standardOutput = log
+            p.standardError = log
+            do { try p.run() } catch { AppLog.app("quality: not started (\(error.localizedDescription))") }
+        }
+    }
+
     /// 0.26.0 (block 1): a notice of the app (NoticeCenter), never a modal alert: a line in the tips window during a call,
     /// a banner in an open Pacenote window, otherwise a dot on the menu bar icon. One action at most: the link, a
     /// Settings tab or Try again.
@@ -882,6 +917,7 @@ final class CallEngine {
                 self.projectConfig = reg.projects.first { $0.slug == slug }?.config ?? ""
             }
             let api = ProjectRegistry.load(from: AppPaths.projects).projects.first { $0.slug == st.slug }?.apiAllowed ?? true
+            if saved { self.writeQuality(file: file, after: nil, facts: []) }     // PB-91: the call facts died with the old app
             if saved && api {
                 self.writeToNotion(file: file, lines: st.lines > 0 ? st.lines : nil)
                 self.runJudge(file: file)
@@ -1019,6 +1055,7 @@ final class CallEngine {
     /// 0.24.1 (F6, F7): the recorder ended. call_ended with the lines and the time from End call; with no line the
     /// reason goes next to the transcript (the call page shows "Nothing was recorded" with it).
     private func recorderEnded(file: String?) {
+        qualityArgs = []
         let stopMs = stopAt.map { Int(Date().timeIntervalSince($0) * 1000) }
         if let since = loadingSince {
             let secs = Int(Date().timeIntervalSince(since).rounded())
@@ -1032,7 +1069,9 @@ final class CallEngine {
             // PB-89: read now, before the hop to the main thread (an Up next switch may start the next call meanwhile)
             let brief = CallBriefSignal.atEnd(transcript: file, chosen: CallBriefSignal.chosen(callRequest), late: lateBrief)
             AnalyticsTracker.onMain { AnalyticsTracker.shared.callEnded(minutes: mins, recorded: CallRecorder.shared.state != "off", lines: lines, stopMs: stopMs, brief: brief) }
+            qualityArgs = ["--minutes", "\(min(max(mins, 0), 1440))", "--brief", brief]   // PB-91: the same values for quality.json
         }
+        qualityArgs += ["--type", Analytics.callType(callRequest["call_type"] as? String), "--sheet", CallBriefSignal.sheet(callRequest)]
         AppLog.app("call: ended, \(lines) lines" + (stopMs.map { ", \($0) ms after End call" } ?? ""))
         if lines == 0, let f = file {
             let why = NothingRecorded.reason(sawLoading: sawLoading, sawRecording: sawRecording)

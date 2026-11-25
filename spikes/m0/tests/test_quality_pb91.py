@@ -1,0 +1,162 @@
+"""PB-91 (CQ2 of docs/specs/PB-90-cq1-call-quality.md): after every call quality.json holds lag, repeats, adoption and
+asks numbers computed from the call's own files, with no model and no network, fast enough not to hold up the notes,
+and the same numbers again on a saved call."""
+import json
+import socket
+import time
+from pathlib import Path
+
+import pytest
+
+from livetips_m0 import quality
+from livetips_m0.call_layout import sidecar_of
+
+FIX = Path(__file__).parent / "fixtures" / "quality_pb91.json"
+
+
+def _jsonl(path: Path, rows) -> None:
+    path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+
+
+def make_call(root: Path, fx: dict = None) -> Path:
+    """The fixture call in the app's layout: live/<date>-<slug>/<stem>.md, its service files in .work/."""
+    fx = fx or json.loads(FIX.read_text(encoding="utf-8"))
+    d = root / "live" / fx["folder"]
+    (d / ".work").mkdir(parents=True)
+    md = d / (fx["stem"] + ".md")
+    md.write_text("\n".join(fx["transcript"]) + "\n", encoding="utf-8")
+    for part in ("tips", "inbox", "actions"):
+        _jsonl(sidecar_of(md, "." + part + ".jsonl"), fx[part])
+    return md
+
+
+@pytest.fixture
+def call(tmp_path):
+    return make_call(tmp_path)
+
+
+def test_fixture_call_numbers(call):
+    r = quality.compute(call)
+    loc = r["local"]
+    # shown once per uid, partial and notice lines not, a retracted card still counted (as call_ended.tips)
+    assert loc["tips_shown"] == 8 and loc["by_kind"] == {"agenda": 1, "answer": 2, "speech": 1, "tip": 4}
+    assert loc["retracted"] == 1
+    # all cards: 0 (speech: its own time), 20 (answer to a typed question), 5, 30, 8, 2, 630 capped at 600 (t4 has no
+    # trigger line); p50 8, p90 258; late (above 20 s): 2
+    assert (loc["lag_n"], loc["lag_p50_s"], loc["lag_p90_s"], loc["late"]) == (7, 8, 258, 2)
+    # the engine's own tips only (no speech, agenda or typed-question answer): 5, 30, 8, 600; p50 19, p90 429
+    assert (loc["tip_lag_n"], loc["tip_lag_p50_s"], loc["tip_lag_p90_s"], loc["tip_late"]) == (4, 19, 429, 2)
+    # repeats over those tips: "release date plan" and "pilot users count" come back to an earlier topic; the answer
+    # to the typed question on "pilot users" is not a repeat (the PM asked for it)
+    assert (loc["topics"], loc["repeats"], loc["repeats_per_topic"], loc["max_per_topic"]) == (3, 2, 0.67, 2)
+    # adoption: the last rating per card wins (a cross then a check is used); a pin taken back does not count
+    assert {k: loc[k] for k in ("rated", "used", "partly", "not_useful", "pinned", "hidden", "typed", "help_now")} == \
+        {"rated": 3, "used": 2, "partly": 1, "not_useful": 0, "pinned": 1, "hidden": 1, "typed": 1, "help_now": 1}
+    # asks: 2 distinct questions (whitespace and case do not split one), the muted one is not open (PB-104)
+    assert (loc["asks"], loc["asks_open"], loc["asks_muted"]) == (2, 1, 1)
+    assert r["call"] == {"lines": 10, "other_lines": 6, "muted_s": 90, "span_min": 12}
+
+
+def test_cli_writes_quality_json_and_keeps_other_sections(call):
+    q = sidecar_of(call, ".quality.json")
+    assert q.parent.name == ".work" and q.name == "2026-11-25-1000-weekly-sync.app.quality.json"
+    judge = {"state": "done", "tips_judged": 4}
+    q.write_text(json.dumps({"judge": judge, "local": {"old": True}}), encoding="utf-8")
+    assert quality.main(["--md", str(call), "--write", "--minutes", "11", "--type", "general", "--brief", "chosen",
+                         "--sheet", "quick", "--app-version", "0.28.0"]) == 0
+    d = json.loads(q.read_text(encoding="utf-8"))
+    assert d["judge"] == judge                                      # CQ3's section stays
+    assert "old" not in d["local"] and d["local"]["tips_shown"] == 8  # CQ2 owns local: replaced, not merged
+    assert d["format_version"] == 1 and d["rules_version"] and d["app_version"] == "0.28.0"
+    assert {k: d["call"][k] for k in ("minutes", "type", "brief", "sheet", "muted_s")} == \
+        {"minutes": 11, "type": "general", "brief": "chosen", "sheet": "quick", "muted_s": 90}
+    assert "span_min" not in d["call"] and d["call"]["ended"].endswith("Z")
+    assert sorted(p.name for p in q.parent.iterdir() if p.name.startswith(".quality-")) == []   # no temp file left
+
+
+def test_saved_call_gives_the_same_file_again(call, capsys):
+    """Reproducible: a second run on the same saved call writes the same bytes (the 'before' numbers stay comparable)."""
+    q = sidecar_of(call, ".quality.json")
+    quality.main(["--md", str(call), "--write"])
+    first = q.read_bytes()
+    quality.main(["--md", str(call), "--write"])
+    assert q.read_bytes() == first
+    printed = [json.loads(ln) for ln in capsys.readouterr().out.splitlines()]
+    assert printed[0]["path"] == str(q) and "path" not in json.loads(first)
+
+
+def test_works_offline(call, monkeypatch):
+    def no_net(*a, **k):
+        raise AssertionError("PB-91: the local metrics must not open a connection")
+    monkeypatch.setattr(socket, "socket", no_net)
+    monkeypatch.setattr(socket, "create_connection", no_net)
+    assert quality.main(["--md", str(call), "--write"]) == 0
+
+
+def test_a_call_without_tips_or_inbox(tmp_path):
+    """No tips engine (a project without AI) or nothing typed: zeros, no lag, still a file."""
+    fx = json.loads(FIX.read_text(encoding="utf-8"))
+    fx["tips"], fx["inbox"], fx["actions"] = [], [], []
+    md = make_call(tmp_path, fx)
+    sidecar_of(md, ".tips.jsonl").unlink()
+    loc = quality.compute(md)["local"]
+    assert loc["tips_shown"] == 0 and loc["lag_p50_s"] is None and loc["lag_p90_s"] is None and loc["late"] == 0
+    assert loc["repeats"] == 0 and loc["repeats_per_topic"] == 0.0 and loc["asks"] == 0 and loc["rated"] == 0
+
+
+def test_lag_over_midnight_cap_and_unknown():
+    assert quality._lag("23:59:50", "00:00:05", 600) == 15
+    assert quality._lag("10:00:00", "10:30:00", 600) == 600
+    assert quality._lag("10:00:10", "10:00:00", 600) is None          # shown before its line: not a lag
+    assert quality._lag(None, "10:00:00", 600) is None and quality._lag("x", "10:00:00", 600) is None
+
+
+def test_open_mute_span_ends_at_the_last_line(tmp_path):
+    md = tmp_path / "a.md"
+    md.write_text("[10:00:00] Me (en): hi\n--- microphone muted 10:01:00 ---\n[10:03:00] Other (en): still there?\n"
+                  "--- мікрофон вимкнено до кінця дзвінка 10:04:00 ---\n", encoding="utf-8")
+    assert quality.call_numbers(md, "Me")["muted_s"] == 180       # closed by the end-of-call marker
+    md.write_text("[10:00:00] Me (en): hi\n--- microphone muted 10:01:00 ---\n[10:03:00] Other (en): still there?\n",
+                  encoding="utf-8")
+    assert quality.call_numbers(md, "Me")["muted_s"] == 120       # still open: ends at the last line
+
+
+def test_thresholds_come_from_rules(tmp_path, call):
+    rules = quality.load_rules()
+    assert (rules["lag_cap_s"], rules["late_lag_s"], rules["topic_sim"]) == (600, 20, 0.5)
+    assert "tip" in rules["shown_kinds"] and not ({"retract", "notice", "context_reset"} & rules["shown_kinds"])
+    stricter = dict(rules, late_lag_s=5, lag_cap_s=60, topic_sim=0.9)
+    loc = quality.compute(call, rules=stricter)["local"]
+    # tips: 5, 30, 8, 60 (capped); late above 5 s: 3; p90 k=2.7: 30 + 30 * 0.7 = 51
+    assert loc["tip_late"] == 3 and loc["tip_lag_p90_s"] == 51 and loc["repeats"] == 0
+    bare = tmp_path / "bare"
+    bare.mkdir()
+    (bare / "VERSION").write_text("0.0.1\n", encoding="utf-8")
+    no_catalog = quality.load_rules(bare)                  # no analytics.yaml: the built-in list, never zero tips
+    assert no_catalog["shown_kinds"] == rules["shown_kinds"] and no_catalog["late_lag_s"] == 20
+    from livetips_m0.situation import jaccard          # the engine's topic sameness, word for word
+    for a, b in (("release date plan", "Release date"), ("Дата релізу", "дата релізу і план"), ("", "x"), ("a b", "c d")):
+        assert quality._jac(quality._words(a), quality._words(b)) == jaccard(a, b)
+
+
+def test_no_measurable_delay_on_a_long_call(tmp_path):
+    """A 3-hour call with 2,000 lines, 400 cards and 200 situation rows takes well under a second (the notes do not
+    wait for it anyway: the app starts it in the background after the tips engine ends)."""
+    fx = json.loads(FIX.read_text(encoding="utf-8"))
+    fx["transcript"] = ["[{:02d}:{:02d}:{:02d}] {} (en): line {}".format(10 + i * 5 // 3600, i * 5 // 60 % 60, i * 5 % 60,
+                                                                          "Me" if i % 3 == 0 else "Other [S1]", i)
+                        for i in range(2000)]
+    fx["tips"] = [{"uid": "u%d" % i, "kind": "tip", "src": "10:00:00", "at": "10:00:%02d" % (i % 60),
+                   "gist": "gist %d" % i, "topic": "topic %d words %d" % (i % 40, i % 7)} for i in range(400)]
+    fx["tips"] += [{"kind": "situation", "asks": [{"what": "question %d" % j, "type": "question"} for j in range(i % 8)]}
+                   for i in range(200)]
+    md = make_call(tmp_path, fx)
+    t0 = time.perf_counter()
+    loc = quality.compute(md)["local"]
+    assert time.perf_counter() - t0 < 1.0
+    assert loc["tips_shown"] == 400 and loc["topics"] + loc["repeats"] == 400
+
+
+def test_no_long_dash():
+    for f in (Path(quality.__file__), Path(__file__), FIX):
+        assert chr(0x2014) not in f.read_text(encoding="utf-8"), f.name
