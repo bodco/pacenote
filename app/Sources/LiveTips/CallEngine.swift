@@ -758,6 +758,7 @@ final class CallEngine {
                 }
                 if (d["ok"] as? Bool) == true, let url = d["url"] as? String {
                     self.notionResult = url; UsageLog.log("notion_page_written")
+                    IntegrationIssues.shared.clear(.notion)      // PB-13: a written page is a good answer
                     MainActor.assumeIsolated { CallHistory.shared.setNotion(file: file, url: url) }
                     // 2026-11-10 (owner): no modal on success; it stole focus after every call. The link is on the call page.
                 } else {
@@ -777,6 +778,7 @@ final class CallEngine {
     /// The raw text stays in logs/notion.log and app.log.
     func notionFailed(_ raw: String, file: String) {
         let k = NotionFailure.classify(raw)
+        if let p = IntegrationProblem.of(notion: k) { IntegrationIssues.shared.report(.notion, p) }     // PB-13
         AppLog.app("notion: failed (\(k.rawValue)) call=\(AppLog.stem(file)) \(raw.prefix(300))")
         notionResult = L(k == .tooShort ? "notion.tooShort" : "notion.err." + k.rawValue)
         switch k.fix {

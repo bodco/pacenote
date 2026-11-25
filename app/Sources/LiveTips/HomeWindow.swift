@@ -213,14 +213,18 @@ struct HomeView: View {
         .onAppear { tick(); cal.refresh(); history.scan(); upnext.pruneHeld(); upnext.adoptPreparedEvents(); register.importOnce(); ntasks.keepFresh()
                     runner.refreshAuth(); if acct.signedIn { Task { await acct.loadInvites() } }
                     if demo && Self.shotState == "coming" { showAllCalls = true }
-                    UpdateService.shared.maybePrompt() }      // 0.23.0: the update window, once Home is up
+                    UpdateService.shared.maybePrompt()       // 0.23.0: the update window, once Home is up
+                    PlatformHealthModel.shared.poll(); IntegrationHealthModel.shared.refresh() }     // PB-13
         .onDrop(of: [.fileURL], isTargeted: nil) { items in          // 0.8.6 (B): drop a recording on Home
             _ = items.first?.loadObject(ofClass: URL.self) { u, _ in
                 if let u = u, TranscribeWindow.accepts(u) { DispatchQueue.main.async { MainActor.assumeIsolated { TranscribeWindow.show(file: u) } } }
             }
             return true
         }
-        .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { _ in upnext.adoptPreparedEvents() }
+        .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { _ in
+            upnext.adoptPreparedEvents()
+            PlatformHealthModel.shared.poll(); IntegrationHealthModel.shared.refresh()     // PB-13: staff badge (15 min), fading rows
+        }
         .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in tick() }
     }
 
@@ -241,12 +245,19 @@ struct HomeView: View {
                 // 0.17.0: the console, for someone who runs something in an organization, or for staff
                 // 0.20.0 (B9, D47.2): the team's calls, for a team lead or C-level whose plan opens manager_view
                 if TeamStore.visible { navTab(L("team.tab"), selected: false) { nav.open(.team) } }
-                if acct.me?.showsConsole == true { navTab(L("console.tab"), selected: false) { nav.open(.console) } }
+                if acct.me?.showsConsole == true {
+                    // PB-13: staff see the Platform health check's Warning or Alarm as a dot after the title
+                    HStack(spacing: 5) {
+                        navTab(L("console.tab"), selected: false) { nav.open(.console) }
+                        if acct.me?.staff == true { PlatformHealthBadge() }
+                    }
+                }
             }
             .padding(.leading, 10)
             .frame(maxHeight: .infinity)
             orgFilter.padding(.leading, 10)
             Spacer(minLength: 8)
+            IntegrationHealthIcon()      // PB-13: Notion and HubSpot problems for this user, hidden while all is well
             statusPill
             ViewThatFits(in: .horizontal) { headerButtons(icons: false); headerButtons(icons: true) }
         }

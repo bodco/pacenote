@@ -5837,6 +5837,74 @@ func noticesB1() {
     expect(F.token.fix == .settings && F.network.fix == .retry && F.tooShort.fix == .none, "b1: one fix per cause")
 }
 
+/// PB-13: Notion and HubSpot problems for this user (the integrations status icon) and the staff Platform badge.
+func integrationHealthPB13() async {
+    typealias P = IntegrationProblem
+    // the answer's status: 401 expired, 429 rate limit, 5xx outage; a scope, sharing or layout error is not health
+    expect(P.of(status: 401) == .token && P.of(status: 429) == .rateLimit && P.of(status: 500) == .outage
+           && P.of(status: 503) == .outage && P.of(status: 599) == .outage, "pb13: status to problem")
+    expect([200, 204, 400, 403, 404, 409, 0].allSatisfy { P.of(status: $0) == nil }, "pb13: other statuses are not health problems")
+    // the Notion writer's causes; a network error is this Mac's connection, not a Notion outage
+    expect(P.of(notion: .token) == .token && P.of(notion: .busy) == .rateLimit && P.of(notion: .server) == .outage, "pb13: Notion causes")
+    expect([NotionFailure.network, .access, .layout, .noDatabase, .tooShort, .ai, .other].allSatisfy { P.of(notion: $0) == nil },
+           "pb13: no icon for the Mac's network, access or layout")
+    expect(P.of(notion: NotionFailure.classify("RuntimeError: POST https://api.notion.com/v1/pages -> 401: API token is invalid.")) == .token,
+           "pb13: a raw writer error to expired")
+    // one fix per problem
+    expect(P.token.fix == .reconnect && P.rateLimit.fix == .checkAgain && P.outage.fix == .statusPage, "pb13: one fix per problem")
+    expect(IntegrationService.notion.statusPage.host == "www.notion-status.com" && IntegrationService.hubspot.statusPage.host == "status.hubspot.com",
+           "pb13: provider status pages")
+
+    // the board: a failed answer sets, a good one clears, the change callback fires once per change
+    let b = IntegrationIssues()
+    final class Count: @unchecked Sendable { var n = 0 }
+    let c = Count()
+    b.onChange = { c.n += 1 }
+    let t0 = Date(timeIntervalSince1970: 1_790_000_000)
+    b.record(.hubspot, status: 401, now: t0)
+    b.record(.hubspot, status: 401, now: t0.addingTimeInterval(5))
+    expect(b.active(now: t0).map(\.problem) == [.token] && c.n == 1, "pb13: expired HubSpot key shows once")
+    b.record(.notion, status: 429, now: t0)
+    expect(b.active(now: t0).map(\.service) == [.notion, .hubspot] && c.n == 2, "pb13: Notion first, both listed")
+    b.record(.notion, status: 404, now: t0)
+    expect(b.active(now: t0).count == 2 && c.n == 2, "pb13: a 404 neither sets nor clears")
+    b.record(.hubspot, status: 200, now: t0)
+    expect(b.active(now: t0).map(\.service) == [.notion] && c.n == 3, "pb13: a good answer clears the problem")
+    // a rate limit fades after 10 min, an outage after 30, an expired token only on a good answer
+    expect(b.active(now: t0.addingTimeInterval(9 * 60)).count == 1 && b.active(now: t0.addingTimeInterval(10 * 60)).isEmpty, "pb13: rate limit fades")
+    b.report(.notion, .outage, now: t0)
+    expect(b.active(now: t0.addingTimeInterval(29 * 60)).map(\.problem) == [.outage] && b.active(now: t0.addingTimeInterval(30 * 60)).isEmpty,
+           "pb13: outage fades")
+    b.report(.notion, .token, now: t0)
+    expect(b.active(now: t0.addingTimeInterval(30 * 24 * 3600)).map(\.problem) == [.token], "pb13: expired stays until fixed")
+    b.clear(.notion)
+    expect(b.active(now: t0).isEmpty, "pb13: cleared")
+
+    // HubSpot: every answer through the connector reaches the shared board (a 429 only after the retries)
+    let sh = IntegrationIssues.shared
+    sh.clear(.hubspot)
+    _ = try? await HubSpotConnector(transport: FakeHubSpot([(401, [:], [:])]), sleep: { _ in }).call("GET", "/crm/v3/owners")
+    expect(sh.active().first { $0.service == .hubspot }?.problem == .token, "pb13: HubSpot 401 reaches the icon")
+    _ = try? await HubSpotConnector(transport: FakeHubSpot([(429, [:], [:]), (200, [:], [:])]), sleep: { _ in }).call("GET", "/crm/v3/owners")
+    expect(!sh.active().contains { $0.service == .hubspot }, "pb13: a 429 retried to success clears, not sets")
+    _ = try? await HubSpotConnector(transport: FakeHubSpot([(429, [:], [:]), (429, [:], [:]), (429, [:], [:]), (429, [:], [:])]), sleep: { _ in })
+        .call("GET", "/crm/v3/owners")
+    expect(sh.active().first { $0.service == .hubspot }?.problem == .rateLimit, "pb13: a 429 after every retry is a rate limit")
+    _ = try? await HubSpotConnector(transport: FakeHubSpot([(503, ["message": "down"], [:])]), sleep: { _ in }).call("GET", "/crm/v3/owners")
+    expect(sh.active().first { $0.service == .hubspot }?.problem == .outage, "pb13: HubSpot 5xx is an outage")
+    sh.clear(.hubspot)
+
+    // staff Platform badge: only a 200 with a known level; OK shows nothing
+    typealias H = PlatformHealth
+    let j = { (s: String) in Data(s.utf8) }
+    expect(H.parse(j(#"{"level":"alarm","alarms":2,"warnings":1}"#), status: 200) == H.Summary(level: .alarm, alarms: 2, warnings: 1), "pb13: summary")
+    expect(H.parse(j(#"{"level":"alarm"}"#), status: 200)?.badge == .alarm && H.parse(j(#"{"level":"warning"}"#), status: 200)?.badge == .warning
+           && H.parse(j(#"{"level":"ok"}"#), status: 200) != nil && H.parse(j(#"{"level":"ok"}"#), status: 200)?.badge == nil, "pb13: badge levels")
+    expect(H.parse(j(#"{"level":"alarm"}"#), status: 404) == nil && H.parse(j(#"{"level":"alarm"}"#), status: 403) == nil
+           && H.parse(j(#"{"level":"red"}"#), status: 200) == nil && H.parse(j("not json"), status: 200) == nil, "pb13: no badge without a clear answer")
+    expect(H.pollSeconds == 900 && H.summaryPath == "/v1/console/health/summary", "pb13: every 15 min, one path")
+}
+
 func asksB2() {
     expect(AskRules.place(origin: .tips, tipsVisible: true, windowVisible: true) == .tips, "b2: asked in the tips, shown there")
     expect(AskRules.place(origin: .tips, tipsVisible: false, windowVisible: true) == .panel, "b2: tips gone: the panel")
@@ -5916,6 +5984,7 @@ hotfixF2F6()
 decisionOwnersTP2()
 tipCardPlacementTP4()
 noticesB1()
+await integrationHealthPB13()
 asksB2()
 func notionINT3() {
     let t0 = Date(timeIntervalSince1970: 1_800_000_000)

@@ -4646,5 +4646,19 @@
  "mem.deleted": "Видалено.",
  "mem.orphans": "Файлів пам'яті проєктів, яких більше немає в Pacenote: {count}.",
  "mem.orphans.confirm": "Видалити пам'ять проєктів, яких більше немає в Pacenote ({count})? Проєкт, доданий знову, індексується з початку.",
- "mem.orphans.delete": "Видалити їх"
+ "mem.orphans.delete": "Видалити їх",
+ "inthealth.title": "Інтеграції: потребують уваги ({n})",
+ "inthealth.head": "Проблеми інтеграцій",
+ "inthealth.none": "Notion і HubSpot відповідають нормально.",
+ "inthealth.token": "Підключення {service} закінчилось або його відкликали. Підключіть знову.",
+ "inthealth.rateLimit": "{service} просить Pacenote сповільнитись (ліміт запитів). Pacenote повторить; перевірте ще раз за кілька хвилин.",
+ "inthealth.outage": "{service} зараз має збій на своєму боці. Ваші дані в безпеці; Pacenote повторить пізніше.",
+ "inthealth.short.token": "Підключення закінчилось",
+ "inthealth.short.rateLimit": "Ліміт запитів, повтор",
+ "inthealth.short.outage": "Збій сервісу",
+ "inthealth.fix.reconnect": "Підключити знову",
+ "inthealth.fix.check": "Перевірити ще раз",
+ "inthealth.fix.status": "Сторінка статусу",
+ "console.health.warning": "Стан платформи: попередження. Відкрийте Консоль > Platform > Health.",
+ "console.health.alarm": "Стан платформи: тривога. Відкрийте Консоль > Platform > Health."
 }

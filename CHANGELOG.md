@@ -5,6 +5,19 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Notion and HubSpot problems show on Home, staff see the Platform health on the Console tab (PB-13, app side).**
+  When Notion or HubSpot stops working for you, an orange triangle appears on Home's top bar (red for an expired
+  connection); hover it for one row per service and one action: an expired or revoked connection (401) has
+  Reconnect, a rate limit (429 after Pacenote's retries) has Check again, an outage (5xx) has Open status page. A
+  normal answer from the service takes the row away; a rate limit fades after 10 min and an outage after 30 min
+  without a new failure. The service's row in Settings > Integrations says the same; a disconnected service loses its
+  row. Scope, sharing and layout errors and this Mac's own network are not shown there, and the Notion local copy and
+  risk register do not feed it yet. Nothing of a token, key or reply is kept. For staff, the Console tab gets an orange (Warning) or red (Alarm) dot from the server's
+  health check of external services (`GET /v1/console/health/summary`, at most every 15 min); without that answer
+  there is no dot. **Not in this branch:** the server side of PB-13 (the 15-min check of Postmark, Notion, HubSpot,
+  the API and the backup; Platform > Health; the banner; the Slack alert; its pytest) lives in the server repository
+  and ships there; until it does, the staff dot never shows.
+
 - **Meeting Sheet: a Verbatim block for text that must stay word for word (PB-102).** + Add a block now offers
   Verbatim, as often as you need it in one call. In its Settings you give it a title, a source (a file of the call,
   any file, or pasted text) and, if you want only part of a Markdown file, sections such as 1-4 by heading. The
