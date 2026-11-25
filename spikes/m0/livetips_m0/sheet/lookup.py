@@ -45,7 +45,7 @@ let lets get got make made say said see seen need needs want right okay yes well
 GEN_SUFFIX = (".brief.md", ".brief.prev.md", ".brief.preverify.md", ".sheet.json", ".sheet.md", ".sheet.sources.json",
               ".sheet.request.json", ".cards.json", ".facts.json", ".agenda.json", ".slides.json", ".outline.json",
               ".verify.json", ".context.md", ".run.json", ".stdout", ".stderr", ".llm.jsonl", ".timing.jsonl",
-              ".context-correction.txt", ".npz", ".prompts.json")
+              ".context-correction.txt", ".npz", ".prompts.json", ".prompts.json.lock")
 GEN_RX = re.compile(r"\.sheet\.v\d+\.json$")
 DATE_RX = re.compile(r"(20\d\d)-(\d\d)-(\d\d)")
 WORD_RX = re.compile(r"[^\W_]+(?:['’][^\W_]+)?", re.U)

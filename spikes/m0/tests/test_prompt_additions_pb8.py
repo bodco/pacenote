@@ -275,6 +275,18 @@ def test_defaults_are_the_live_constants_and_never_any_additions(store, capsys):
 def test_the_stamp_file_is_never_read_as_a_source():
     from livetips_m0.sheet import lookup
     assert "x.prompts.json".endswith(lookup.GEN_SUFFIX)
+    assert "x.prompts.json.lock".endswith(lookup.GEN_SUFFIX)
+
+
+def test_no_stray_stamp_files_are_tracked():
+    """A test run must never leave a stamp next to the sources (x.prompts.json reached git once)."""
+    import subprocess
+    try:
+        out = subprocess.run(["git", "ls-files", "*.prompts.json", "*.prompts.json.lock"], cwd=ROOT,
+                             capture_output=True, text=True, timeout=20).stdout
+    except (OSError, subprocess.SubprocessError):
+        pytest.skip("git not available")
+    assert out.strip() == ""
 
 
 def test_lt_adopts_the_stamp_with_the_other_prep_files():
