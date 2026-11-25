@@ -32,6 +32,9 @@ final class CalendarService: ObservableObject {
         var meetCode: String? = nil  // 0.9.1: Google Meet code, finds the Meet record after the call
         var accounts: [String] = []  // 0.9.6: every connected account invited to this meeting (one row for all of them)
         var copies: [String] = []    // 0.9.6: ids of the same meeting in the other accounts, folded into this row
+        /// PB-115: private (Google visibility private or confidential), not private, or nil when it cannot be read
+        /// (macOS calendars: EventKit has no public privacy flag). Decides what the team calendar may share.
+        var privacy: Bool? = nil
         var fromGoogle: Bool { id.hasPrefix("g:") }
         /// This row or one of the copies folded into it (a plan saved before 0.9.6 may keep a copy's id).
         func has(_ other: String?) -> Bool { other.map { $0 == id || copies.contains($0) } ?? false }
@@ -159,6 +162,7 @@ final class CalendarService: ObservableObject {
         for (i, g) in p.enrich {
             rows[i].attachments = google[g].attachments
             rows[i].meetCode = google[g].meetCode ?? rows[i].meetCode
+            rows[i].privacy = TeamCalendar.privacy(rows[i].privacy, google[g].privacy)     // PB-115: the Google copy knows
             if rows[i].link == nil { rows[i].link = google[g].link }
         }
         return (rows + p.keepGoogle.map { google[$0] }).sorted { $0.start < $1.start }
@@ -180,6 +184,7 @@ final class CalendarService: ObservableObject {
                 k.link = k.link ?? c.link
                 k.meetCode = k.meetCode ?? c.meetCode
                 k.uid = k.uid ?? c.uid
+                k.privacy = TeamCalendar.privacy(k.privacy, c.privacy)       // PB-115
                 k.attachments += c.attachments.filter { !k.attachments.contains($0) }
                 k.attendees += c.attendees.filter { !k.attendees.contains($0) }
                 k.emails += c.emails.filter { !k.emails.contains($0) }
@@ -288,6 +293,8 @@ struct CalendarsPane: View {
     @AppStorage(MeetingEndWatch.defaultsKey) private var meetEndStop = true
     @AppStorage(MeetingLauncher.enabledKey) private var openMeeting = true
     @State private var launches = MeetingLauncher.shared.rememberedCount
+    @AppStorage(TeamCalendar.enabledKey) private var teamShare = true
+    @AppStorage(TeamCalendar.scopeKey) private var teamScope = TeamCalendar.Scope.pacenote.rawValue
 
     var body: some View {
         Form {
@@ -320,6 +327,18 @@ struct CalendarsPane: View {
                     else { Button(L("cal.refresh")) { cal.refresh() } }
                 }
             } header: { Text(L("cal.2Access")) }
+            // PB-115 (SX1, D58): on by default; outside the macOS access block, a Google account in Pacenote is enough
+            Section {
+                Toggle(L("teamcal.share"), isOn: $teamShare)
+                Picker(L("teamcal.scope"), selection: $teamScope) {
+                    ForEach(TeamCalendar.Scope.allCases) { Text(L("teamcal.scope." + $0.rawValue)).tag($0.rawValue) }
+                }
+                .disabled(!teamShare)
+            } header: { Text(L("teamcal.section")) } footer: {
+                Text(L("teamcal.footer")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
+            }
+            .onChange(of: teamShare) { _, _ in TeamCalendarSync.shared.soon() }
+            .onChange(of: teamScope) { _, _ in TeamCalendarSync.shared.soon() }
             if cal.access == .granted {
                 Section {
                     if cal.calendars.isEmpty {

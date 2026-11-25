@@ -140,6 +140,11 @@ struct HomeView: View {
     @AppStorage("callFilterOrg") private var filterOrg = ""
     @AppStorage("callFilterProject") private var filterProject = ""
     @ObservedObject private var acct = PacenoteAccount.shared
+    /// PB-115 (SX1): My calls / Team / All for a team lead; the team's part stays in memory (HomeTeamStore).
+    @AppStorage("homeCallFilter") private var callFilterRaw = TeamCalendar.Filter.mine.rawValue
+    @ObservedObject private var homeTeam = HomeTeamStore.shared
+    @AppStorage(TeamCalendar.noticeKey) private var teamCalNoticeSeen = false     // the Home line goes once seen
+    private var callFilter: TeamCalendar.Filter { TeamCalendar.filter(callFilterRaw, lead: TeamStore.visible) }
 
     private var live: Bool { CallEngine.shared.isRunning || ["recording", "standby", "loading_model"].contains(status.state) }
     private var demo: Bool { ProcessInfo.processInfo.environment["LT_SUPPORT_DIR"] != nil }
@@ -189,7 +194,7 @@ struct HomeView: View {
         if demo && Self.shotState == "banners" { return true }
         if !note.isEmpty || updates.newVersion != nil || (auto.suggestion != nil && !live) { return true }
         guard acct.signedIn else { return false }
-        if !acct.invites.isEmpty { return true }
+        if !acct.invites.isEmpty || (!teamCalNoticeSeen && TeamCalendarHomeLine.shows(acct)) { return true }
         let done = OrgSetupMemory.done
         return acct.me?.orgs.contains { OrgSetup.offered($0, done: done) } ?? false
     }
@@ -221,6 +226,10 @@ struct HomeView: View {
             return true
         }
         .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { _ in upnext.adoptPreparedEvents() }
+        .task(id: callFilter) { if callFilter.showsTeam { await homeTeam.load(force: true) } }      // PB-115
+        .onReceive(Timer.publish(every: 300, on: .main, in: .common).autoconnect()) { _ in
+            if callFilter.showsTeam { Task { await homeTeam.load() } }
+        }
         .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in tick() }
     }
 
@@ -377,6 +386,7 @@ struct HomeView: View {
             UpdateHomeLine()      // 0.23.0 (Bohdan 18.11): the update banner at the top
             InvitesHomeLine()     // 0.17.0 (B6b): "Mike invited you to Acme · Join…"
             OrgSetupHomeLine()    // 0.17.0 (5.3): "Acme is ready. Set it up…" for its owner
+            TeamCalendarHomeLine()   // PB-115: once, "Your team lead sees your calendar"
             if !note.isEmpty { Text(note).font(t.homeText(14)).foregroundStyle(PN.C.notreadyText) }
         }
         .padding(.horizontal, 32).padding(.top, 20)
@@ -1191,12 +1201,22 @@ struct HomeView: View {
         // must not filter either: the list would be empty under "All projects".
         let project = projects.contains { $0.root == filterProject } ? filterProject : ""
         let org = acct.me?.org(filterOrg) != nil ? filterOrg : ""
-        let rs = Array(CallFilter.apply(history.visible, org: org, project: project).prefix(5))
+        let f = callFilter
+        let rs = TeamCalendar.recent(mine: Array(CallFilter.apply(history.visible, org: org, project: project).prefix(5)),
+                                     team: homeTeam.calls, filter: f, limit: 5, mineDate: { $0.start }, teamDate: { $0.item.start })
         return VStack(alignment: .leading, spacing: 0) {
+            if f.showsTeam { HomeTeamCalendar(rows: homeTeam.shared).padding(.bottom, 24) }      // PB-115
             HStack(spacing: 14) {
                 Text(L("home.recentCalls")).pnSection().foregroundStyle(PN.C.text).accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)
-                if projects.count > 1 {
+                if TeamStore.visible {      // PB-115 (SX1): only a team lead or C-level has a team to show
+                    PNSegmented(selection: Binding(get: { f }, set: { callFilterRaw = $0.rawValue }), options: [
+                        (TeamCalendar.Filter.mine, L("teamcal.filter.mine")),
+                        (TeamCalendar.Filter.team, L("teamcal.filter.team")),
+                        (TeamCalendar.Filter.all, L("teamcal.filter.all"))
+                    ]).labelsHidden().fixedSize().accessibilityLabel(L("teamcal.filter"))
+                }
+                if projects.count > 1 && f.showsMine {
                     Menu {
                         Button(L("proj.filter.all")) { filterProject = "" }
                         Divider()
@@ -1214,7 +1234,12 @@ struct HomeView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .overlay(alignment: .top) { Rectangle().fill(PN.C.rule).frame(height: 1) }
             }
-            ForEach(rs) { r in HomeRecentRow(r: r) { history.hide(r) } }
+            ForEach(Array(rs.enumerated()), id: \.offset) { _, row in
+                switch row {
+                case .left(let r): HomeRecentRow(r: r) { history.hide(r) }
+                case .right(let c): HomeTeamCallRow(c: c)
+                }
+            }
         }
     }
 

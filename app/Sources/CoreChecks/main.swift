@@ -5521,7 +5521,108 @@ func briefSignalPB89() {
     }
 }
 
+/// PB-115 (SX1, D58): the team calendar. Which events a scope shares, that a private event never leaves, the only
+/// fields sent, off sends an empty set (removes), the lead's answer and the Home filter.
+func teamCalendarSX1() {
+    typealias C = TeamCalendar
+    let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+    func ev(_ title: String, people: Int = 0, link: String? = nil, privacy: Bool? = false, hidden: Bool = false, at: Double = 0) -> C.Source {
+        C.Source(title: title, start: t0.addingTimeInterval(at), end: t0.addingTimeInterval(at + 1800), attendees: people,
+                 link: link, privacy: privacy, hidden: hidden)
+    }
+    let call = ev("Orbit weekly", people: 3, link: "https://meet.google.com/abc-defg-hij")
+    let room = ev("Budget review", people: 2)
+    let solo = ev("Focus time")
+    let soloMac = ev("Doctor", privacy: nil)
+    let roomMac = ev("Lunch with Mike", people: 1, privacy: nil)
+    let privCall = ev("HR one to one", people: 1, link: "https://zoom.us/j/1", privacy: true)
+    let privSolo = ev("Dentist", privacy: true)
+    let hiddenCall = ev("Not mine", people: 2, link: "https://meet.google.com/xyz-abcd-efg", hidden: true)
+    let all = [call, room, solo, soloMac, roomMac, privCall, privSolo, hiddenCall]
+    func titles(_ s: C.Scope) -> [String] { C.select(all, on: true, scope: s).map(\.title) }
+
+    // acceptance 2: on by default, Pacenote calls by default, three scopes
+    expect(C.enabled(nil) && !C.enabled(false) && C.enabled(true), "sx1: sharing is on when never set")
+    expect(C.scope(nil) == .pacenote && C.scope("work") == .work && C.scope("allButPrivate") == .allButPrivate
+           && C.scope("junk") == .pacenote, "sx1: Pacenote calls only by default, an unknown value falls back to it")
+    expect(titles(.pacenote) == ["Orbit weekly"], "sx1: Pacenote calls only: events with a call link")
+    expect(titles(.work) == ["Orbit weekly", "Budget review", "Lunch with Mike"], "sx1: work events: a link or other people")
+    expect(titles(.allButPrivate) == ["Orbit weekly", "Budget review", "Focus time", "Lunch with Mike"],
+           "sx1: everything except private: a Google solo block goes, a macOS solo block of unknown privacy stays")
+    // acceptance 3: private never leaves, in any scope; a hidden event neither
+    for s in C.Scope.allCases {
+        let got = titles(s)
+        expect(!got.contains("HR one to one") && !got.contains("Dentist"), "sx1: a private event never leaves in \(s)")
+        expect(!got.contains("Not mine") && !got.contains("Doctor"), "sx1: hidden and unknown solo stay in \(s)")
+    }
+    expect(C.isPrivate(visibility: "private") && C.isPrivate(visibility: "Confidential") && !C.isPrivate(visibility: "default")
+           && !C.isPrivate(visibility: "public") && !C.isPrivate(visibility: nil), "sx1: Google visibility private or confidential")
+    let gp = GoogleEvent.parse(["id": "e1", "summary": "Dentist", "visibility": "private",
+                                "start": ["dateTime": "2026-11-26T10:00:00Z"], "end": ["dateTime": "2026-11-26T11:00:00Z"]])
+    let gd = GoogleEvent.parse(["id": "e2", "summary": "Sync", "start": ["dateTime": "2026-11-26T10:00:00Z"],
+                                "end": ["dateTime": "2026-11-26T11:00:00Z"]])
+    expect(gp?.isPrivate == true && gd?.isPrivate == false, "sx1: the Google event reads its visibility")
+    expect(C.privacy(nil, true) == true && C.privacy(false, true) == true && C.privacy(nil, false) == false
+           && C.privacy(nil, nil) == nil, "sx1: a folded copy that is private makes the meeting private")
+
+    // acceptance 3: only title, time, attendees count and link leave the Mac
+    let body = C.body(C.select(all, on: true, scope: .allButPrivate))
+    let o = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
+    let evs = (o?["events"] as? [[String: Any]]) ?? []
+    expect(Set(o?.keys.map { $0 } ?? []) == ["events"] && evs.count == 4, "sx1: the body is the events and nothing else")
+    expect(evs.allSatisfy { Set($0.keys) == C.fields }, "sx1: each event has exactly title, start, end, attendees, link")
+    expect(C.fields == ["title", "start", "end", "attendees", "link"], "sx1: the field list")
+    let orbit = evs.first { $0["title"] as? String == "Orbit weekly" }
+    expect(orbit?["attendees"] as? Int == 3 && orbit?["link"] as? String == "https://meet.google.com/abc-defg-hij"
+           && orbit?["start"] as? String == "2027-01-15T08:00:00Z", "sx1: count, link and ISO time")
+    let text = String(data: body, encoding: .utf8) ?? ""
+    expect(!text.contains("@") && !text.contains("Mike Johnson"), "sx1: no emails or names in the body")
+    expect(evs.contains { $0["link"] is NSNull }, "sx1: an event without a link sends null, not a missing key")
+    // acceptance 2: off sends an empty set (removes the lead's view); a change makes another hash (next sync sends)
+    expect(C.select(all, on: false, scope: .allButPrivate).isEmpty, "sx1: off shares nothing")
+    let empty = (try? JSONSerialization.jsonObject(with: C.body([]))) as? [String: Any]
+    expect((empty?["events"] as? [Any])?.isEmpty == true, "sx1: off sends an empty list, the server drops what it had")
+    let hp = C.hash(C.body(C.select(all, on: true, scope: .pacenote)))
+    expect(hp == C.hash(C.body(C.select(all.reversed(), on: true, scope: .pacenote))), "sx1: the same events, the same hash")
+    expect(hp != C.hash(C.body(C.select(all, on: true, scope: .work))) && hp != C.hash(C.body([])),
+           "sx1: a scope change or off makes a new hash, so the next sync sends it")
+    expect(C.sharePath == "/v1/calendar/shared" && C.notThereYet(404) && C.notThereYet(501) && !C.notThereYet(500),
+           "sx1: an older server without the endpoint is not an error")
+    // only with someone who sees my calls in a team organization
+    var team = PacenoteServer.Org(id: "o1", name: "Orbit", kind: "team", role: "member", plan: "team")
+    let personal = PacenoteServer.Org(id: "p", name: "Me", kind: "personal", role: "owner", plan: "solo")
+    expect(!C.hasLead([personal, team]), "sx1: nobody sees my calls: nothing is sent")
+    team.visibleTo = ["team_lead"]
+    expect(C.hasLead([personal, team]), "sx1: a team lead sees my calls: the share goes")
+
+    // acceptance 1: the lead's side
+    let path = C.teamPath(org: "o 1", from: t0, to: t0.addingTimeInterval(3600))
+    expect(path.hasPrefix("/v1/team/calendar?org_id=o%201&from=2027-01-15T08%3A00%3A00Z"), "sx1: the lead's path")
+    let ans = Data("""
+    {"items":[{"owner_id":"u2","owner_name":"Emily Clark","title":"Orbit weekly","start":"2026-11-26T10:00:00Z",
+    "end":"2026-11-26T10:30:00Z","attendees":4,"link":"https://meet.google.com/abc-defg-hij"},
+    {"owner_id":"u3","owner_name":"David Lee","title":"Demo","start":"2026-11-26T12:00:00Z","end":"2026-11-26T13:00:00Z",
+    "attendees":2,"link":"javascript:alert(1)"},{"title":"no time"}]}
+    """.utf8)
+    let sh = C.shared(ans, org: "o1") ?? []
+    expect(sh.count == 2 && sh[0].ownerName == "Emily Clark" && sh[0].attendees == 4 && sh[0].link?.host == "meet.google.com",
+           "sx1: the lead reads whose event, the count and the link")
+    expect(sh[1].link == nil, "sx1: only https Meet, Zoom or Teams links open")
+    expect(C.shared(Data("{}".utf8), org: "o1") == nil, "sx1: a broken answer is nil")
+    // the Home filter: My calls for someone with no team; mine, team or both, newest first
+    expect(C.filter("team", lead: false) == .mine && C.filter("team", lead: true) == .team && C.filter("x", lead: true) == .mine,
+           "sx1: the filter is My calls unless the person has a team")
+    let mine = [t0.addingTimeInterval(-100), t0.addingTimeInterval(-300)]
+    let theirs: [Date?] = [t0.addingTimeInterval(-200), nil]
+    func kinds(_ f: C.Filter) -> String {
+        C.recent(mine: mine, team: theirs, filter: f, limit: 3, mineDate: { $0 }, teamDate: { $0 })
+            .map { (e: C.Either<Date, Date?>) -> String in if case .left = e { return "m" } else { return "t" } }.joined()
+    }
+    expect(kinds(.mine) == "mm" && kinds(.team) == "tt" && kinds(.all) == "mtm", "sx1: My calls, Team and All, newest first, at most 3")
+}
+
 teamCallsB9()
+teamCalendarSX1()
 entitlementsB3()
 entitlementsB3UI()
 analyticsS4()

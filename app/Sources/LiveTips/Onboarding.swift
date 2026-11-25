@@ -316,6 +316,9 @@ struct OnboardingView: View {
                               note: L("onboarding.permissions.calendarsNote")) {
                     cal.connect()
                 }
+                // PB-115 (SX1): said once here; a person who joined a team before gets the Home line instead
+                Text(L("onboarding.teamcal")).font(PN.Font.caption).foregroundStyle(PN.C.text2)
+                    .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 12)
             }
         case .folder:
             VStack(alignment: .leading, spacing: 10) {
@@ -480,6 +483,7 @@ struct OnboardingView: View {
     /// Done: the onboarding never comes back by itself, and What's new for this version is not shown to a new person.
     func finish() {
         UserDefaults.standard.set(true, forKey: "onboardingDone")
+        UserDefaults.standard.set(true, forKey: TeamCalendar.noticeKey)     // PB-115: the calendars step told them
         AppLog.app("onboarding: done")
         if !settings.config.workRoot.isEmpty { SampleProjectMaker.makeOnce(settings) }    // 0.17.0 (5.1)
         WhatsNewStore.markSeen()
