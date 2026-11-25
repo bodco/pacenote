@@ -5647,6 +5647,58 @@ func callQualityPB93() {
            && Q.keptWhenSwitchedOff(route: "events", ["e": "tip_shown", "o": "T1"], on: ["t1"], defaultOrg: nil),
            "pb93: the organization rule as before (signed in, an organization that is on)")
     fq.clear()
+    // review round 7 (B1): the file turns final after the call ended; the launch and hourly sweep sends it once
+    let fm = FileManager.default
+    let live = fm.temporaryDirectory.appendingPathComponent("pn-pb93-live-\(UUID().uuidString)/live").path
+    let now = Date(timeIntervalSince1970: 1_795_000_000)            // 2026-11-18
+    let call = CallLayout.folder(live: live, date: "2026-11-16", slug: "acme-sync", create: true)
+    let transcript = (call as NSString).appendingPathComponent("2026-11-16-1000-acme-sync.app.md")
+    let qf = Q.path(transcript: transcript)
+    expect(qf.contains("/.work/") && Q.transcript(ofQuality: qf) == transcript, "pb93 sweep: the file in .work/ and back to its transcript")
+    var sentEvents: [String] = []
+    func sweep(mayGo: Bool = true) -> Int {
+        Q.recentFiles(live: live, now: now).reduce(0) { n, f in
+            n + Q.sendOnce(path: f, personalOn: true, qualityOn: true, mayGo: mayGo, now: now) { e, _ in sentEvents.append(e) }
+        }
+    }
+    expect(sweep() == 0 && sentEvents.isEmpty, "pb93 sweep: no quality file yet, nothing")
+    func write(_ obj: [String: Any], _ path: String) {
+        try? JSONSerialization.data(withJSONObject: obj).write(to: URL(fileURLWithPath: path))
+    }
+    write(queued, qf)
+    expect(sweep() == 0 && sentEvents.isEmpty, "pb93 sweep: an unfinished file, nothing")
+    write(skipped, qf)                                              // CQ2 decided after the call ended
+    expect(Q.recentFiles(live: live, now: now) == [qf] && sweep() == 1 && sentEvents == ["call_quality"],
+           "pb93 sweep: the final file goes once \(sentEvents)")
+    expect(sweep() == 0 && sentEvents == ["call_quality"], "pb93 sweep: a second sweep sends nothing")
+    let marked = (try? JSONSerialization.jsonObject(with: fm.contents(atPath: qf) ?? Data())) as? [String: Any] ?? [:]
+    expect(Q.alreadySent(marked) && (marked["eligibility"] as? [String: Any])?["why"] as? String == "short", "pb93 sweep: sent written, the rest kept")
+    // a writer that changes the file between read and write: not marked, not sent; the next sweep sends it
+    let call2 = CallLayout.folder(live: live, date: "2026-11-17", slug: "beta-review", create: true)
+    let qf2 = Q.path(transcript: (call2 as NSString).appendingPathComponent("2026-11-17-0900-beta-review.app.md"))
+    write(q, qf2); sentEvents = []
+    let raced = Q.sendOnce(path: qf2, personalOn: true, qualityOn: true, mayGo: true, now: now,
+                           beforeWrite: { write(failed, qf2) }) { e, _ in sentEvents.append(e) }
+    expect(raced == 0 && sentEvents.isEmpty && !Q.alreadySent((try? JSONSerialization.jsonObject(with: fm.contents(atPath: qf2) ?? Data())) as? [String: Any] ?? [:]),
+           "pb93 sweep: a file changed meanwhile is left as the writer made it")
+    expect(sweep() == 1 && sentEvents == ["call_quality"], "pb93 sweep: and goes on the next sweep")
+    // nothing may go (switch off, no organization on): the file is closed with no scores counted, nothing tracked
+    let call3 = CallLayout.folder(live: live, date: "2026-11-17", slug: "gamma-demo", create: true)
+    let qf3 = Q.path(transcript: (call3 as NSString).appendingPathComponent("2026-11-17-1100-gamma-demo.app.md"))
+    write(q, qf3); sentEvents = []
+    expect(sweep(mayGo: false) == 0 && sentEvents.isEmpty, "pb93 sweep: nothing tracked when nothing may go")
+    let closed = (try? JSONSerialization.jsonObject(with: fm.contents(atPath: qf3) ?? Data())) as? [String: Any] ?? [:]
+    expect(Q.alreadySent(closed) && (closed["sent"] as? [String: Any])?["tip_scored"] as? Int == 0 && sweep() == 0,
+           "pb93 sweep: closed with tip_scored 0, never sent later")
+    // older than the window, a legacy flat call in live/, and a file that is not a quality file
+    let oldCall = CallLayout.folder(live: live, date: "2026-10-01", slug: "old-call", create: true)
+    write(skipped, Q.path(transcript: (oldCall as NSString).appendingPathComponent("2026-10-01-1000-old-call.app.md")))
+    let flat = (live as NSString).appendingPathComponent("2026-11-15-1400-flat-call.app.quality.json")
+    write(skipped, flat)
+    let found = Q.recentFiles(live: live, now: now)
+    expect(!found.contains { $0.contains("old-call") } && found.contains(flat) && found.allSatisfy { $0.hasSuffix(Q.suffix) },
+           "pb93 sweep: the last 14 days only, both layouts")
+    try? fm.removeItem(atPath: (live as NSString).deletingLastPathComponent)
 }
 
 teamCallsB9()

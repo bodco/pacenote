@@ -1031,10 +1031,7 @@ final class CallEngine {
             UsageLog.log("call_ended", ["minutes": mins]); usageStart = nil
             // PB-89: read now, before the hop to the main thread (an Up next switch may start the next call meanwhile)
             let brief = CallBriefSignal.atEnd(transcript: file, chosen: CallBriefSignal.chosen(callRequest), late: lateBrief)
-            AnalyticsTracker.onMain {
-                AnalyticsTracker.shared.callEnded(minutes: mins, recorded: CallRecorder.shared.state != "off", lines: lines, stopMs: stopMs, brief: brief)
-                if let f = file { AnalyticsTracker.shared.callQuality(transcript: f) }   // PB-93: once quality.json is final
-            }
+            AnalyticsTracker.onMain { AnalyticsTracker.shared.callEnded(minutes: mins, recorded: CallRecorder.shared.state != "off", lines: lines, stopMs: stopMs, brief: brief) }
         }
         AppLog.app("call: ended, \(lines) lines" + (stopMs.map { ", \($0) ms after End call" } ?? ""))
         if lines == 0, let f = file {

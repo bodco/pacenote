@@ -97,8 +97,14 @@ def test_app_sends_from_quality_json():
     tracker = (SRC / "LiveTips" / "AnalyticsTracker.swift").read_text(encoding="utf-8")
     engine = (SRC / "LiveTips" / "CallEngine.swift").read_text(encoding="utf-8")
     core = (SRC / "LiveTipsCore" / "CallQualityEvents.swift").read_text(encoding="utf-8")
-    assert "func callQuality(transcript: String)" in tracker and "CallQualityEvents.events(" in tracker
-    assert "AnalyticsTracker.shared.callQuality(transcript: f)" in engine
+    assert "func callQuality(transcript: String)" in tracker and "CallQualityEvents.sendOnce(" in tracker
+    # review round 7 (B1): the file turns final after the call ended, so the launch and hourly sweep sends it; the end of
+    # the call is never the moment (the old hook there read the file before CQ2 had written it)
+    assert "CallQualityEvents.recentFiles(" in tracker
+    for why in ("hour", "launch"):
+        assert f'AnalyticsTracker.shared.sweepQuality(); await AnalyticsTracker.shared.flush(why: "{why}")' in tracker, why
+    assert "callQuality(" not in engine
+    assert "beforeWrite()" in core and "fm.contents(atPath: path) == d" in core   # sent only over the bytes read
     assert '".quality.json"' in core and '"reason_code"' in core
     assert 'p["reason"] = t["reason"]' not in core
 

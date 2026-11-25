@@ -120,6 +120,67 @@ public enum CallQualityEvents {
         }
     }
 
+    // MARK: the sweep (review round 7, B1)
+
+    /// How far back the sweep looks: calls of the last 14 days (a judge finishes or expires long before that).
+    public static let sweepDays = 14
+
+    /// The quality files of a live folder's recent calls, both layouts: `live/<date>-<slug>/.work/` and its top, and a
+    /// legacy flat call in live/ itself. Only folders and files whose date is within `days` are read, so the hourly sweep
+    /// stays a few directory listings. Called at launch and every hour: a quality file becomes final some time after
+    /// the call ended (CQ2 writes it after the tips engine stops; the judge of CQ3 much later), so the end of the call
+    /// is never the moment to send it.
+    public static func recentFiles(live: String, now: Date, days: Int = sweepDays, fm: FileManager = .default) -> [String] {
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd"
+        let cutoff = f.string(from: now.addingTimeInterval(-Double(days) * 86_400))
+        func recent(_ n: String) -> Bool {
+            n.range(of: #"^\d{4}-\d{2}-\d{2}-"#, options: .regularExpression) != nil && String(n.prefix(10)) >= cutoff
+        }
+        var out: [String] = []
+        for n in ((try? fm.contentsOfDirectory(atPath: live)) ?? []).sorted() where recent(n) {
+            let p = (live as NSString).appendingPathComponent(n)
+            if n.hasSuffix(suffix) { out.append(p); continue }
+            var isDir: ObjCBool = false
+            guard !n.contains("."), fm.fileExists(atPath: p, isDirectory: &isDir), isDir.boolValue else { continue }
+            for d in [p, (p as NSString).appendingPathComponent(CallLayout.workDir)] {
+                for c in ((try? fm.contentsOfDirectory(atPath: d)) ?? []).sorted() where c.hasSuffix(suffix) && recent(c) {
+                    out.append((d as NSString).appendingPathComponent(c))
+                }
+            }
+        }
+        return out
+    }
+
+    /// The transcript a quality file belongs to (`.work/X.app.quality.json` -> `<call folder>/X.app.md`), for its project.
+    public static func transcript(ofQuality path: String) -> String {
+        let name = (path as NSString).lastPathComponent
+        let stem = name.hasSuffix(suffix) ? String(name.dropLast(suffix.count)) : name
+        return CallLayout.place(stem + ".md", in: (path as NSString).deletingLastPathComponent)
+    }
+
+    /// Sends one quality file at most once. `sent` is written first, and only when the file is still the bytes that
+    /// were read (CQ2 or the judge may be rewriting it): a file that changed meanwhile is left for the next sweep, and
+    /// a failed write sends nothing. `mayGo` is the analytics rule for the call's organization; when it says no, the file
+    /// is still closed (with no tip_scored counted), so a call made with the switch off never goes after it is turned on.
+    /// Returns the events passed to `track`.
+    @discardableResult
+    public static func sendOnce(path: String, personalOn: Bool, qualityOn: Bool, mayGo: Bool, now: Date,
+                                fm: FileManager = .default, beforeWrite: () -> Void = {},
+                                track: (String, [String: Any]) -> Void) -> Int {
+        guard let d = fm.contents(atPath: path),
+              let q = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return 0 }
+        let evs = events(q, personalOn: personalOn, qualityOn: qualityOn)
+        guard !evs.isEmpty else { return 0 }
+        let out = markSent(q, tipScored: mayGo ? evs.count - 1 : 0, now: now)
+        guard let data = try? JSONSerialization.data(withJSONObject: out, options: [.prettyPrinted, .sortedKeys]) else { return 0 }
+        beforeWrite()   // tests: a writer that gets in between
+        guard fm.contents(atPath: path) == d,
+              (try? data.write(to: URL(fileURLWithPath: path), options: .atomic)) != nil else { return 0 }
+        guard mayGo else { return 0 }
+        for x in evs { track(x.e, x.p) }
+        return evs.count
+    }
+
     /// The file with `sent` filled in (the other sections as they were).
     public static func markSent(_ q: [String: Any], tipScored: Int, now: Date) -> [String: Any] {
         var out = q

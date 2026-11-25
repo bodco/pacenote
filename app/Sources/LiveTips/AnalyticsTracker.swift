@@ -58,10 +58,12 @@ final class AnalyticsTracker {
         }
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: Analytics.sendEvery, repeats: true) { _ in
-            Task { @MainActor in await AnalyticsTracker.shared.flush(why: "hour") }
+            Task { @MainActor in AnalyticsTracker.shared.sweepQuality(); await AnalyticsTracker.shared.flush(why: "hour") }
         }
         // what waited from the last run goes a minute after launch (sign-in and plan info are loaded by then)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 60) { Task { @MainActor in await AnalyticsTracker.shared.flush(why: "launch") } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 60) {
+            Task { @MainActor in AnalyticsTracker.shared.sweepQuality(); await AnalyticsTracker.shared.flush(why: "launch") }
+        }
     }
 
     /// Schema 1 names that became one v2 event with a parameter.
@@ -345,20 +347,38 @@ final class AnalyticsTracker {
     }
 
     /// PB-93 (CQ4, spec PB-90 8): a call's quality events from its <stem>.quality.json once the file is final
-    /// (CallQualityEvents), then `sent` written into it, so a call goes once. Called at the end of every live call
-    /// (after CQ2 wrote the file) and, for a judged call, by the judge of CQ3 when it ends. A missing, unfinished or
-    /// already sent file sends nothing. The organization is the call's own (its project), not the call running now.
+    /// (CallQualityEvents), with `sent` written into it first, so a call goes once. For the judge of CQ3 when it ends;
+    /// every other call is picked up by sweepQuality. A missing, unfinished or already sent file sends nothing. The
+    /// organization is the call's own (its project), not the call running now.
     func callQuality(transcript: String) {
-        let path = CallQualityEvents.path(transcript: transcript)
-        guard let d = FileManager.default.contents(atPath: path),
-              let q = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return }
-        let evs = CallQualityEvents.events(q, personalOn: personalOn, qualityOn: AppConfig.load(from: AppPaths.config).shareQuality)
-        guard !evs.isEmpty else { return }
-        let o = Self.orgFor(project: PyTool.project(of: transcript).project)
-        for x in evs { track(x.e, x.p, o: o) }
-        let out = CallQualityEvents.markSent(q, tipScored: evs.count - 1, now: Date())
-        if let data = try? JSONSerialization.data(withJSONObject: out, options: [.prettyPrinted, .sortedKeys]) {
-            try? data.write(to: URL(fileURLWithPath: path), options: .atomic)
+        sendQuality(path: CallQualityEvents.path(transcript: transcript), project: PyTool.project(of: transcript).project,
+                    qualityOn: AppConfig.load(from: AppPaths.config).shareQuality)
+    }
+
+    /// Review round 7 (B1): the quality file becomes final some time after the call (CQ2 writes it once the tips engine
+    /// stops, the judge later), so at launch and every hour the recent calls of every project are swept and each final,
+    /// unsent file goes once. Also covers a quit before sending. Waits while the account is settling.
+    func sweepQuality(now: Date = Date()) {
+        if SheetShots.active || settling { return }
+        // loaded once per sweep; a call's organization comes from the project whose live folder holds it (a workspace: none)
+        let reg = ProjectRegistry.load(from: AppPaths.projects), qualityOn = AppConfig.load(from: AppPaths.config).shareQuality
+        let roots: [(String, Project?)] = reg.projects.filter { $0.status != "archived" }.map { ($0.root, $0) }
+            + reg.workspaces.map { ($0.root, nil) }
+        var seen = Set<String>()
+        for (root, project) in roots where !root.isEmpty && seen.insert(root).inserted {
+            for f in CallQualityEvents.recentFiles(live: (root as NSString).appendingPathComponent("live"), now: now) {
+                sendQuality(path: f, project: project, qualityOn: qualityOn)
+            }
+        }
+    }
+
+    private func sendQuality(path: String, project: Project?, qualityOn: Bool) {
+        let o = Self.orgFor(project: project)
+        let me = PacenoteAccount.shared.me
+        let may = Analytics.mayGo(o: o, defaultOrg: me?.defaultOrg?.isPersonal == false ? me?.defaultOrg?.id : nil,
+                                  personalOn: personalOn, orgPolicy: policy)
+        CallQualityEvents.sendOnce(path: path, personalOn: personalOn, qualityOn: qualityOn, mayGo: may, now: Date()) { e, p in
+            track(e, p, o: o)
         }
     }
 
