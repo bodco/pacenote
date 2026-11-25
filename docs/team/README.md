@@ -126,7 +126,7 @@ a team lead can see the calls of the people they manage. The server is optional:
 | Meeting Sheet | yes | no | yes |
 | Summary, decisions, tasks | yes | no | yes |
 | Call details (title, time, length, type, project, participants, consent) | yes | no | yes |
-| Shared calendar events (PB-115: title, start, end, number of other people, call link; in a team, by the person's scope) | yes | no | yes, only the latest set |
+| Shared calendar events (PB-115: title, start, end, number of other people, call link; in a team, only the calendars the person ticked) | yes | no | yes, only the latest set |
 
 The Mac stays the source of truth for its own calls; the server holds a copy.
 
@@ -207,7 +207,7 @@ best.
 | `GET /v1/export` | Export everything | next |
 | `/v1/orgs/{id}/members`, `/departments`, `/teams`, `/invites`, `/policy` | Team structure and policy | later |
 | `GET /v1/team/calls`, `GET /v1/team/analysis` | The manager's overview | later |
-| `PUT /v1/calendar/shared` | PB-115: replace my shared calendar events with this set (`{"events": [{"title", "start", "end", "attendees", "link"}]}`, an empty list removes all); the server keeps exactly these five fields per event and nothing else, and drops a person's set when they leave the team or delete their data (the app cannot) | app ready, server next |
+| `PUT /v1/calendar/shared` | PB-115: replace my shared calendar events in this organization with this set (`{"org_id", "events": [{"title", "start", "end", "attendees", "link"}]}`, an empty list removes all); the caller must be a member of `org_id`; the server keeps exactly these five fields per event and nothing else, and drops a person's set when they leave the organization or delete their data (the app cannot). The app sends only with exactly one team organization where someone sees the person's calls, and first empties the previous organization's set when that changes | app ready, server next |
 | `GET /v1/team/calendar?org_id&from&to` | PB-115: the shared events of the people the caller sees by B9 and D36/D37 rights (`{"items": [{"owner_id", "owner_name", "title", "start", "end", "attendees", "link"}]}`) | app ready, server next |
 
 ### What changes in the Mac app

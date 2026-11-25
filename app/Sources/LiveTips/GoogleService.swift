@@ -330,7 +330,7 @@ final class GoogleService: ObservableObject {
         ev.uid = e.uid
         ev.attachments = e.attachments.map { $0.url }
         ev.meetCode = e.meetCode
-        ev.privacy = e.isPrivate      // PB-115: Google says whether it is private
+        ev.calKeys = [TeamCalendar.googleKey(c.id)]      // PB-115: which calendar, for Show to my team lead
         return ev
     }
 

@@ -288,8 +288,6 @@ public struct GoogleEvent: Equatable {
     public var attachments: [(title: String, url: String)]
     public var description: String
     public var location: String
-    /// PB-115: `visibility` private or confidential; such an event is never shared with the team lead.
-    public var isPrivate = false
 
     public static func == (a: GoogleEvent, b: GoogleEvent) -> Bool { a.id == b.id && a.start == b.start }
 
@@ -325,8 +323,7 @@ public struct GoogleEvent: Equatable {
             attendees: others.map { (($0["displayName"] as? String) ?? "", (($0["email"] as? String) ?? "").lowercased()) },
             link: link, meetCode: code,
             attachments: ((o["attachments"] as? [[String: Any]]) ?? []).compactMap { a in (a["fileUrl"] as? String).map { ((a["title"] as? String) ?? "", $0) } },
-            description: (o["description"] as? String) ?? "", location: (o["location"] as? String) ?? "",
-            isPrivate: TeamCalendar.isPrivate(visibility: o["visibility"] as? String))
+            description: (o["description"] as? String) ?? "", location: (o["location"] as? String) ?? "")
     }
 
     /// "abc-defg-hij" from a meet.google.com link.

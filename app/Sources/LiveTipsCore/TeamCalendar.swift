@@ -1,77 +1,59 @@
 import CryptoKit
 import Foundation
 
-/// PB-115 (SX1, D58): the team calendar. A person shares their calendar with their team lead (on by default, Settings >
-/// Integrations > Calendars) in one of three scopes; the lead sees the shared events and the team's calls on Home.
-/// Pure parts here (CoreChecks `teamCalendarSX1`): which events a scope shares, the only fields that leave the Mac, the
-/// request paths, the lead's answer and the Home filter. The lead's copy lives in memory only, like the Team tab (D47.9).
+/// PB-115 (SX1, owner decision 25.11): the team calendar. A person chooses, calendar by calendar, what their team lead
+/// sees (Settings > Integrations > Calendars > Team: every macOS calendar and every Google calendar connected in Pacenote
+/// has its own "Show to my team lead" box, off until ticked; the master switch is on by default). A ticked calendar shares
+/// all its events, an unticked one nothing. The lead sees the shared events and the team's calls on Home.
+/// Pure parts here (CoreChecks `teamCalendarSX1`): which events go, the only fields that leave the Mac, when a request is
+/// made at all, the request paths, the lead's answer and the Home filter. The lead's copy lives in memory only (D47.9).
 public enum TeamCalendar {
 
     // MARK: the setting
 
-    public static let enabledKey = "teamCalShare"        // Bool, on when missing
-    public static let scopeKey = "teamCalScope"          // Scope raw value, Pacenote calls when missing
-    public static let noticeKey = "teamCalNoticeSeen"    // the person was told once (onboarding or the Home line)
-
-    public enum Scope: String, CaseIterable, Identifiable {
-        case pacenote            // calls with a Meet, Zoom or Teams link
-        case work                // also meetings with other people and no link
-        case allButPrivate       // every event, except private ones
-        public var id: String { rawValue }
-    }
+    public static let enabledKey = "teamCalShare"          // Bool, on when missing
+    public static let calendarsKey = "teamCalCalendars"    // [String]: the ticked calendar keys (opt-in, none when missing)
+    public static let noticeKey = "teamCalNoticeSeen"      // the Home line was answered (OK or Choose calendars)
 
     public static func enabled(_ stored: Any?) -> Bool { (stored as? Bool) ?? true }
-    public static func scope(_ stored: Any?) -> Scope { (stored as? String).flatMap(Scope.init) ?? .pacenote }
+    public static func ticked(_ stored: Any?) -> Set<String> { Set((stored as? [String]) ?? []) }
+
+    /// The key of a macOS calendar (EventKit `calendarIdentifier`) and of a Google calendar connected in Pacenote
+    /// (`account|calendarID`). A calendar that shows up later has no key in the ticked set, so it starts off.
+    public static func macKey(_ calendarIdentifier: String) -> String { "ek:" + calendarIdentifier }
+    public static func googleKey(_ accountAndCalendar: String) -> String { "g:" + accountAndCalendar }
+
+    /// The calendar keys of one meeting folded from several copies (a macOS copy of a Google event, the same invite in
+    /// two accounts): all of them, in order, once.
+    public static func keys(_ a: [String], _ b: [String]) -> [String] { a + b.filter { !a.contains($0) } }
 
     // MARK: which events go
 
-    /// What the rules need to know about one calendar row. `privacy`: Google's visibility (`private` and `confidential`
-    /// are private); nil when it cannot be read (a macOS calendar with no Google copy in Pacenote: EventKit has no
-    /// public privacy flag).
+    /// What the rules need to know about one calendar row.
     public struct Source: Equatable {
         public var title: String
         public var start: Date
         public var end: Date
         public var attendees: Int          // other people, the person left out
         public var link: String?           // Meet, Zoom or Teams
-        public var privacy: Bool?          // true private, false not private, nil unknown
+        public var calendars: [String]     // the keys of the calendars this meeting is in (its copies too)
         public var hidden: Bool            // "Not my call" on Home
-        public init(title: String, start: Date, end: Date, attendees: Int, link: String?, privacy: Bool?, hidden: Bool = false) {
+        public init(title: String, start: Date, end: Date, attendees: Int, link: String?, calendars: [String], hidden: Bool = false) {
             self.title = title; self.start = start; self.end = end; self.attendees = attendees
-            self.link = link; self.privacy = privacy; self.hidden = hidden
+            self.link = link; self.calendars = calendars; self.hidden = hidden
         }
         var hasLink: Bool { !(link ?? "").isEmpty }
-        var isWork: Bool { hasLink || attendees > 0 }
     }
 
-    /// Google's `visibility`: private and confidential keep the event on the Mac; default and public do not.
-    public static func isPrivate(visibility: String?) -> Bool {
-        ["private", "confidential"].contains((visibility ?? "").lowercased())
-    }
-
-    /// Two copies of one meeting (folded rows): one copy private makes it private; otherwise a copy that knows it is not
-    /// private wins over unknown.
-    public static func privacy(_ a: Bool?, _ b: Bool?) -> Bool? {
-        if a == true || b == true { return true }
-        return (a == false || b == false) ? false : nil
-    }
-
-    /// One row of the share: a private event never goes, in any scope; a hidden one neither. Pacenote calls: a call
-    /// link. Work events: a link or other people. Everything except private: any event; one whose privacy cannot be
-    /// read goes only when it is a meeting with other people or a link, so a personal block on a macOS calendar
-    /// ("Doctor", "School run") stays on the Mac.
-    public static func shares(_ e: Source, scope: Scope) -> Bool {
-        if e.privacy == true || e.hidden { return false }
-        switch scope {
-        case .pacenote: return e.hasLink
-        case .work: return e.isWork
-        case .allButPrivate: return e.privacy == false || e.isWork
-        }
+    /// One row of the share: an event in a ticked calendar goes (if one copy of a meeting is in a ticked calendar, the
+    /// meeting goes); an event hidden with Not my call does not.
+    public static func shares(_ e: Source, ticked: Set<String>) -> Bool {
+        !e.hidden && e.calendars.contains { ticked.contains($0) }
     }
 
     /// The rows to send: none when sharing is off.
-    public static func select(_ rows: [Source], on: Bool, scope: Scope) -> [Source] {
-        on ? rows.filter { shares($0, scope: scope) } : []
+    public static func select(_ rows: [Source], on: Bool, ticked: Set<String>) -> [Source] {
+        on ? rows.filter { shares($0, ticked: ticked) } : []
     }
 
     // MARK: what leaves the Mac
@@ -89,12 +71,13 @@ public enum TeamCalendar {
         return o
     }
 
-    /// The body of `PUT /v1/calendar/shared`: the whole set replaces what the server had (an empty list removes
-    /// everything shared), so a scope change or switching off takes effect at the next sync. Sorted, so the same events
-    /// make the same bytes.
-    public static func body(_ rows: [Source]) -> Data {
+    /// The body of `PUT /v1/calendar/shared`: the organization whose lead sees it and the whole set, which replaces what
+    /// the server had for this person there (an empty list removes everything shared), so a change in Settings or
+    /// switching off takes effect at the next sync. Sorted, so the same events make the same bytes.
+    public static func body(_ rows: [Source], org: String) -> Data {
         let evs = rows.sorted { ($0.start, $0.title) < ($1.start, $1.title) }.map(event)
-        return (try? JSONSerialization.data(withJSONObject: ["events": evs], options: [.sortedKeys])) ?? Data("{\"events\":[]}".utf8)
+        let o: [String: Any] = ["org_id": org, "events": evs]
+        return (try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys])) ?? Data()
     }
 
     /// A short hash of a body: the sync sends only when it differs from the last one the server took.
@@ -104,14 +87,58 @@ public enum TeamCalendar {
 
     public static let sharePath = "/v1/calendar/shared"
 
-    /// The person has someone who sees their calls in a team organization (a team lead or C-level, D37): only then is
-    /// there a lead to share with.
-    public static func hasLead(_ orgs: [PacenoteServer.Org]) -> Bool {
-        orgs.contains { $0.kind == "team" && !$0.visibleTo.isEmpty }
+    /// The one team organization where someone sees my calls (a team lead or C-level, D37). None, or more than one
+    /// (which lead would see which calendar is not clear yet): nil, and nothing is shared.
+    public static func leadOrg(_ orgs: [PacenoteServer.Org]) -> String? {
+        let withLead = orgs.filter { $0.kind == "team" && !$0.visibleTo.isEmpty }
+        return withLead.count == 1 ? withLead[0].id : nil
     }
 
     /// A server that does not have the endpoint yet answers 404, 405 or 501: nothing is shared, nothing to show, no error.
     public static func notThereYet(_ status: Int) -> Bool { [404, 405, 501].contains(status) }
+
+    // MARK: when a request is made
+
+    /// What the server holds from this person, as this Mac last left it: the hash of a non-empty set, when, and for which
+    /// organization. Nil: the server holds nothing from here (never sent, or the last thing sent was an empty set).
+    public struct Sent: Equatable {
+        public var hash: String
+        public var at: Double
+        public var org: String
+        public init(hash: String, at: Double, org: String) { self.hash = hash; self.at = at; self.org = org }
+        public var stored: String { hash + "|" + String(Int(at)) + "|" + org }
+        public static func read(_ s: String?) -> Sent? {
+            let p = (s ?? "").split(separator: "|", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
+            guard p.count == 3, !p[0].isEmpty, !p[2].isEmpty, let at = Double(p[1]) else { return nil }
+            return Sent(hash: p[0], at: at, org: p[2])
+        }
+    }
+
+    public enum Action: Equatable {
+        case none
+        case clear(org: String)                      // PUT an empty set for an organization that is no longer the one
+        case send(org: String, empty: Bool)          // PUT the current set (empty: off or nothing ticked any more)
+    }
+
+    /// The one decision every sync path takes (the Settings change, the 5-minute timer, a calendar change, organizations
+    /// changed). No request at all while nothing is shared and the server holds nothing from this person: nothing ticked,
+    /// the notice only seen, the Settings button only opened, sharing off from the start. A set the server holds is
+    /// removed when it is emptied, or when the lead's organization changed or became more than one. The same set is sent
+    /// again only after 6 hours.
+    public static func plan(rows: Int, hash: String, org: String?, last: Sent?, now: Double) -> Action {
+        if let l = last, l.org != org { return .clear(org: l.org) }
+        guard let org else { return .none }
+        if rows == 0 { return last == nil ? .none : .send(org: org, empty: true) }
+        if let l = last, l.hash == hash, now - l.at < 6 * 3600 { return .none }
+        return .send(org: org, empty: false)
+    }
+
+    /// The answer to a `.clear`: the old organization's set is gone on success, and also when the server refuses for
+    /// good (the person left that organization, it is gone, an older server: 4xx other than 401, 408 and 429), so a
+    /// refusal there never holds back the new organization. A network error, 401, 408, 429 or 5xx: try again later.
+    public static func cleared(_ status: Int) -> Bool {
+        (200..<300).contains(status) || ((400..<500).contains(status) && ![401, 408, 429].contains(status))
+    }
 
     // MARK: the lead's side
 

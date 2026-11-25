@@ -9,18 +9,18 @@ Pacenote. Earlier versions are described in the commit messages and in
   gets **My calls / Team / All** next to Recent calls on Home. Team and All add **Team calendar** (the team's shared
   events of the next 36 hours with the person's name, the number of people and Join) and put the team's calls of the
   last 14 days into Recent calls, each with the person's name; a click opens the same read-only call page as the Team
-  tab, with what the role allows. Settings > Integrations > Calendars gets **Share my calendar with my team lead**, on
-  by default, with **Pacenote calls only** (events with a Meet, Zoom or Teams link; the default), **All work events**
-  (also meetings with other people) or **Everything except private**. Only the title, start and end, the number of
-  other people and the call link of a shared event leave the Mac. Private or Confidential in a Google calendar
-  connected in Pacenote never leaves (Pacenote now reads that mark). macOS calendars do not say whether an event is
-  private: there an event with no other people and no link stays, and a private meeting with people or a link is
-  shared like any other. Events hidden with Not my call stay too. Nothing is shared until the
-  person was told once: a line in onboarding, or a Home line for people already in a team. A change applies at the
-  next sync (within about 5 minutes), and off sends an empty set, which removes the person's events from the lead's
-  view. PRIVACY and TERMS say so (EN and UK). **Server:** needs `PUT /v1/calendar/shared` and `GET /v1/team/calendar`
-  in the server repository (contract in `docs/team/README.md`); until it has them the app shares nothing, shows an
-  empty Team calendar and reports no error.
+  tab, with what the role allows. Settings > Integrations > Calendars gets **Share my calendar with my team lead** (on
+  by default) and a list of every macOS calendar and every Google calendar connected in Pacenote, each with its own
+  **Show to my team lead** box. A ticked calendar shares all its events, an unticked one nothing, and every calendar
+  starts unticked, so nothing is shared until the person ticks one. Only the title, start and end, the number of other
+  people and the call link of a shared event leave the Mac. Events hidden with Not my call stay. Onboarding mentions it,
+  and people in a team get a Home line once whose **Choose calendars** opens the list; neither the line nor its
+  buttons send anything. Sharing works with exactly one team organization where someone sees the person's calls; with
+  two or more it shares nothing. A change applies at the next sync (within about 5 minutes), and off or unticking
+  everything sends one empty set, which removes the person's events from the lead's view. PRIVACY and TERMS say so
+  (EN and UK). **Server:** needs `PUT /v1/calendar/shared` (with `org_id`) and `GET /v1/team/calendar` in the server
+  repository (contract in `docs/team/README.md`); until it has them the app shares nothing, shows an empty Team
+  calendar and reports no error.
 - **Meeting Sheet: a Verbatim block for text that must stay word for word (PB-102).** + Add a block now offers
   Verbatim, as often as you need it in one call. In its Settings you give it a title, a source (a file of the call,
   any file, or pasted text) and, if you want only part of a Markdown file, sections such as 1-4 by heading. The

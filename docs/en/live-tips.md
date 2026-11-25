@@ -2971,16 +2971,17 @@ teams, organization projects and invites are managed in the Pacenote console, no
   looks for all its words in the titles, summaries, decisions, tasks and risks of the calls that are not private,
   in the period you picked (the latest 2000 calls; pick a shorter period for more). The team's calls are kept in
   memory only and never written to your Mac.
-- **Team calendar on Home.** Everyone in a team shares part of their calendar with whoever sees their calls
-  (Settings > Integrations > Calendars > Team: **Share my calendar with my team lead**, on by default). What is shared:
-  **Pacenote calls only** (events with a Meet, Zoom or Teams link; the default), **All work events** (also meetings
-  with other people) or **Everything except private**. Each shared event carries only its title, start and end, the
-  number of other people and the call link; never names, emails, the description or the calendar. Private or
-  Confidential in a Google calendar connected in Pacenote never leaves the Mac. macOS calendars do not say whether an
-  event is private: there an event with no other people and no link stays, and a private meeting with people or a
-  link is shared like any other. Events hidden with Not my
-  call are not shared. Nothing goes before Pacenote has said so once (in setup, or a line on Home for people already in
-  a team). A change applies at the next sync (within about 5 minutes); off removes your events from the lead's view.
+- **Team calendar on Home.** Everyone in a team can show calendars to whoever sees their calls (Settings >
+  Integrations > Calendars > Team). **Share my calendar with my team lead** is on by default; below it, every macOS
+  calendar and every Google calendar connected in Pacenote has its own **Show to my team lead** box. A ticked calendar
+  shares all its events, an unticked one nothing, and every calendar starts unticked (one that appears later too), so
+  nothing is shared until you tick one. Only calendars Pacenote reads have events to share (ticked in **3. Calendars with your
+  calls**, switched on in Settings > Integrations > Google). Each shared event carries only its title, start and end, the
+  number of other people and the call link; never names, emails, the description or the calendar. Events hidden with
+  Not my call are not shared. Pacenote says so once in setup, and once on Home when you are in a team (**Choose
+  calendars** opens the list; the line itself sends nothing). Sharing works when exactly one team organization has
+  someone who sees your calls; with two or more nothing is shared. A change applies at the next sync (within about 5
+  minutes); off or unticking removes your events from the lead's view.
   A team lead gets **My calls / Team / All** next to Recent calls on Home: Team and All add **Team calendar** (the
   shared events of the next 36 hours with the person's name, the number of people and **Join**) and the team's calls
   of the last 14 days in Recent calls, each with the person's name; a click opens the same read-only call page as the

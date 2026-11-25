@@ -32,9 +32,9 @@ final class CalendarService: ObservableObject {
         var meetCode: String? = nil  // 0.9.1: Google Meet code, finds the Meet record after the call
         var accounts: [String] = []  // 0.9.6: every connected account invited to this meeting (one row for all of them)
         var copies: [String] = []    // 0.9.6: ids of the same meeting in the other accounts, folded into this row
-        /// PB-115: private (Google visibility private or confidential), not private, or nil when it cannot be read
-        /// (macOS calendars: EventKit has no public privacy flag). Decides what the team calendar may share.
-        var privacy: Bool? = nil
+        /// PB-115: the calendars this meeting is in (its folded copies too), as TeamCalendar keys; an event goes to the
+        /// team lead when one of them is ticked in Settings > Integrations > Calendars > Team.
+        var calKeys: [String] = []
         var fromGoogle: Bool { id.hasPrefix("g:") }
         /// This row or one of the copies folded into it (a plan saved before 0.9.6 may keep a copy's id).
         func has(_ other: String?) -> Bool { other.map { $0 == id || copies.contains($0) } ?? false }
@@ -162,7 +162,7 @@ final class CalendarService: ObservableObject {
         for (i, g) in p.enrich {
             rows[i].attachments = google[g].attachments
             rows[i].meetCode = google[g].meetCode ?? rows[i].meetCode
-            rows[i].privacy = TeamCalendar.privacy(rows[i].privacy, google[g].privacy)     // PB-115: the Google copy knows
+            rows[i].calKeys = TeamCalendar.keys(rows[i].calKeys, google[g].calKeys)     // PB-115: its Google calendar too
             if rows[i].link == nil { rows[i].link = google[g].link }
         }
         return (rows + p.keepGoogle.map { google[$0] }).sorted { $0.start < $1.start }
@@ -184,7 +184,7 @@ final class CalendarService: ObservableObject {
                 k.link = k.link ?? c.link
                 k.meetCode = k.meetCode ?? c.meetCode
                 k.uid = k.uid ?? c.uid
-                k.privacy = TeamCalendar.privacy(k.privacy, c.privacy)       // PB-115
+                k.calKeys = TeamCalendar.keys(k.calKeys, c.calKeys)       // PB-115
                 k.attachments += c.attachments.filter { !k.attachments.contains($0) }
                 k.attendees += c.attendees.filter { !k.attendees.contains($0) }
                 k.emails += c.emails.filter { !k.emails.contains($0) }
@@ -232,6 +232,7 @@ final class CalendarService: ObservableObject {
                               color: e.calendar.color ?? .systemBlue, attendees: names, link: Self.meetingLink(in: text),
                               recurring: e.hasRecurrenceRules, emails: emails)
             ce.uid = e.calendarItemExternalIdentifier
+            ce.calKeys = [TeamCalendar.macKey(e.calendar.calendarIdentifier)]     // PB-115
             ce.meetCode = ce.link.flatMap(GoogleEvent.meetCode)
             out.append(ce)
         }
@@ -294,7 +295,6 @@ struct CalendarsPane: View {
     @AppStorage(MeetingLauncher.enabledKey) private var openMeeting = true
     @State private var launches = MeetingLauncher.shared.rememberedCount
     @AppStorage(TeamCalendar.enabledKey) private var teamShare = true
-    @AppStorage(TeamCalendar.scopeKey) private var teamScope = TeamCalendar.Scope.pacenote.rawValue
 
     var body: some View {
         Form {
@@ -327,18 +327,15 @@ struct CalendarsPane: View {
                     else { Button(L("cal.refresh")) { cal.refresh() } }
                 }
             } header: { Text(L("cal.2Access")) }
-            // PB-115 (SX1, D58): on by default; outside the macOS access block, a Google account in Pacenote is enough
+            // PB-115 (SX1, owner 25.11): the master switch is on by default; each calendar is off until ticked. Outside
+            // the macOS access block: a Google account in Pacenote is enough.
             Section {
                 Toggle(L("teamcal.share"), isOn: $teamShare)
-                Picker(L("teamcal.scope"), selection: $teamScope) {
-                    ForEach(TeamCalendar.Scope.allCases) { Text(L("teamcal.scope." + $0.rawValue)).tag($0.rawValue) }
-                }
-                .disabled(!teamShare)
+                TeamCalendarList().disabled(!teamShare)
             } header: { Text(L("teamcal.section")) } footer: {
                 Text(L("teamcal.footer")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
             }
             .onChange(of: teamShare) { _, _ in TeamCalendarSync.shared.soon() }
-            .onChange(of: teamScope) { _, _ in TeamCalendarSync.shared.soon() }
             if cal.access == .granted {
                 Section {
                     if cal.calendars.isEmpty {
@@ -407,6 +404,51 @@ struct CalendarList: View {
                     }
                     .toggleStyle(.pnCheckbox)
                 }
+            }
+        }
+    }
+}
+
+/// PB-115 (owner 25.11): every macOS calendar and every Google calendar connected in Pacenote, each with its own
+/// "Show to my team lead" box. Off until ticked; a calendar that shows up later starts off too.
+struct TeamCalendarList: View {
+    @ObservedObject var cal = CalendarService.shared
+    @ObservedObject var google = GoogleService.shared
+    @State private var ticked = TeamCalendarSync.ticked
+
+    var body: some View {
+        let mac = Dictionary(grouping: cal.calendars, by: { $0.source.title })
+        let goo = Dictionary(grouping: google.calendars, by: { $0.account })
+        VStack(alignment: .leading, spacing: 10) {
+            Text(L("teamcal.show")).font(PN.Font.caption.weight(.semibold)).foregroundStyle(PN.C.text2)
+            if mac.isEmpty && goo.isEmpty {
+                Text(L("teamcal.noCalendars")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
+            }
+            ForEach(mac.keys.sorted(), id: \.self) { acc in
+                group(acc, (mac[acc] ?? []).map { (TeamCalendar.macKey($0.calendarIdentifier), $0.title, Color(nsColor: $0.color ?? .systemBlue)) })
+            }
+            ForEach(goo.keys.sorted(), id: \.self) { acc in
+                group(L("teamcal.googleAccount", ["account": acc]),
+                      (goo[acc] ?? []).map { (TeamCalendar.googleKey($0.id), $0.title, Color(nsColor: NSColor(hex: $0.color) ?? .systemBlue)) })
+            }
+        }
+    }
+
+    private func group(_ title: String, _ rows: [(key: String, title: String, color: Color)]) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(PN.Font.caption.weight(.semibold)).foregroundStyle(PN.C.text3)
+            ForEach(rows, id: \.key) { r in
+                Toggle(isOn: Binding(get: { ticked.contains(r.key) }, set: { on in
+                    if on { ticked.insert(r.key) } else { ticked.remove(r.key) }
+                    TeamCalendarSync.ticked = ticked
+                })) {
+                    HStack(spacing: 6) {
+                        Circle().fill(r.color).frame(width: 8, height: 8)
+                        Text(r.title).lineLimit(1)
+                    }
+                }
+                .toggleStyle(.pnCheckbox)
+                .accessibilityLabel(L("teamcal.showOne", ["calendar": r.title]))
             }
         }
     }

@@ -5521,81 +5521,106 @@ func briefSignalPB89() {
     }
 }
 
-/// PB-115 (SX1, D58): the team calendar. Which events a scope shares, that a private event never leaves, the only
-/// fields sent, off sends an empty set (removes), the lead's answer and the Home filter.
+/// PB-115 (SX1, owner decision 25.11): the team calendar. A ticked calendar shares all its events, an unticked one
+/// nothing, calendars start unticked; the only fields sent and the organization; when a request is made at all (B2:
+/// nothing ticked, no request from the notice, Settings or the timer); off or unticking removes; the lead's answer and
+/// the Home filter.
 func teamCalendarSX1() {
     typealias C = TeamCalendar
     let t0 = Date(timeIntervalSince1970: 1_800_000_000)
-    func ev(_ title: String, people: Int = 0, link: String? = nil, privacy: Bool? = false, hidden: Bool = false, at: Double = 0) -> C.Source {
-        C.Source(title: title, start: t0.addingTimeInterval(at), end: t0.addingTimeInterval(at + 1800), attendees: people,
-                 link: link, privacy: privacy, hidden: hidden)
+    let work = C.macKey("EK-WORK"), home = C.macKey("EK-HOME")
+    let gWork = C.googleKey("mike@example.com|primary"), gFamily = C.googleKey("mike@example.com|family")
+    func ev(_ title: String, people: Int = 0, link: String? = nil, in cals: [String], hidden: Bool = false) -> C.Source {
+        C.Source(title: title, start: t0, end: t0.addingTimeInterval(1800), attendees: people, link: link, calendars: cals, hidden: hidden)
     }
-    let call = ev("Orbit weekly", people: 3, link: "https://meet.google.com/abc-defg-hij")
-    let room = ev("Budget review", people: 2)
-    let solo = ev("Focus time")
-    let soloMac = ev("Doctor", privacy: nil)
-    let roomMac = ev("Lunch with Mike", people: 1, privacy: nil)
-    let privCall = ev("HR one to one", people: 1, link: "https://zoom.us/j/1", privacy: true)
-    let privSolo = ev("Dentist", privacy: true)
-    let hiddenCall = ev("Not mine", people: 2, link: "https://meet.google.com/xyz-abcd-efg", hidden: true)
-    let all = [call, room, solo, soloMac, roomMac, privCall, privSolo, hiddenCall]
-    func titles(_ s: C.Scope) -> [String] { C.select(all, on: true, scope: s).map(\.title) }
+    let call = ev("Orbit weekly", people: 3, link: "https://meet.google.com/abc-defg-hij", in: [work])
+    let solo = ev("Focus time", in: [work])
+    let doctor = ev("Doctor", in: [home])
+    let gSync = ev("Budget review", people: 2, in: [gWork])
+    let school = ev("School run", in: [gFamily])
+    let folded = ev("Acme demo", people: 1, link: "https://zoom.us/j/1", in: [home, gWork])     // a macOS copy of a Google event
+    let hiddenCall = ev("Not mine", people: 2, link: "https://meet.google.com/xyz-abcd-efg", in: [work], hidden: true)
+    let noCal = ev("No calendar", people: 2, in: [])
+    let all = [call, solo, doctor, gSync, school, folded, hiddenCall, noCal]
+    func titles(_ t: Set<String>, on: Bool = true) -> [String] { C.select(all, on: on, ticked: t).map(\.title) }
 
-    // acceptance 2: on by default, Pacenote calls by default, three scopes
-    expect(C.enabled(nil) && !C.enabled(false) && C.enabled(true), "sx1: sharing is on when never set")
-    expect(C.scope(nil) == .pacenote && C.scope("work") == .work && C.scope("allButPrivate") == .allButPrivate
-           && C.scope("junk") == .pacenote, "sx1: Pacenote calls only by default, an unknown value falls back to it")
-    expect(titles(.pacenote) == ["Orbit weekly"], "sx1: Pacenote calls only: events with a call link")
-    expect(titles(.work) == ["Orbit weekly", "Budget review", "Lunch with Mike"], "sx1: work events: a link or other people")
-    expect(titles(.allButPrivate) == ["Orbit weekly", "Budget review", "Focus time", "Lunch with Mike"],
-           "sx1: everything except private: a Google solo block goes, a macOS solo block of unknown privacy stays")
-    // acceptance 3: private never leaves, in any scope; a hidden event neither
-    for s in C.Scope.allCases {
-        let got = titles(s)
-        expect(!got.contains("HR one to one") && !got.contains("Dentist"), "sx1: a private event never leaves in \(s)")
-        expect(!got.contains("Not mine") && !got.contains("Doctor"), "sx1: hidden and unknown solo stay in \(s)")
-    }
-    expect(C.isPrivate(visibility: "private") && C.isPrivate(visibility: "Confidential") && !C.isPrivate(visibility: "default")
-           && !C.isPrivate(visibility: "public") && !C.isPrivate(visibility: nil), "sx1: Google visibility private or confidential")
-    let gp = GoogleEvent.parse(["id": "e1", "summary": "Dentist", "visibility": "private",
-                                "start": ["dateTime": "2026-11-26T10:00:00Z"], "end": ["dateTime": "2026-11-26T11:00:00Z"]])
-    let gd = GoogleEvent.parse(["id": "e2", "summary": "Sync", "start": ["dateTime": "2026-11-26T10:00:00Z"],
-                                "end": ["dateTime": "2026-11-26T11:00:00Z"]])
-    expect(gp?.isPrivate == true && gd?.isPrivate == false, "sx1: the Google event reads its visibility")
-    expect(C.privacy(nil, true) == true && C.privacy(false, true) == true && C.privacy(nil, false) == false
-           && C.privacy(nil, nil) == nil, "sx1: a folded copy that is private makes the meeting private")
+    // the setting: master switch on by default, every calendar off until ticked
+    expect(C.enabled(nil) && !C.enabled(false) && C.enabled(true), "sx1: the master switch is on when never set")
+    expect(C.ticked(nil).isEmpty && C.ticked(["a", "b"]) == ["a", "b"] && C.ticked("junk").isEmpty,
+           "sx1: no calendar is ticked when never set")
+    expect(titles(C.ticked(nil)).isEmpty, "sx1: by default nothing is shared")
+    expect(C.macKey("X") != C.googleKey("X"), "sx1: a macOS and a Google calendar never share a key")
+    // a ticked calendar shares all its events, an unticked one nothing (macOS and Google alike)
+    expect(titles([work]) == ["Orbit weekly", "Focus time"], "sx1: a ticked macOS calendar shares every event, also a solo block")
+    expect(titles([gWork]) == ["Budget review", "Acme demo"], "sx1: a ticked Google calendar shares every event")
+    expect(titles([home]) == ["Doctor", "Acme demo"] && !titles([work, gWork]).contains("Doctor") && !titles([work, gWork]).contains("School run"),
+           "sx1: an unticked calendar shares nothing")
+    expect(!titles([work, home, gWork, gFamily]).contains("Not mine") && !titles([work, home, gWork, gFamily]).contains("No calendar"),
+           "sx1: an event hidden with Not my call stays, and so does an event of no known calendar")
+    expect(C.keys([home], [gWork, home]) == [home, gWork] && C.keys([], [gWork]) == [gWork],
+           "sx1: a folded meeting keeps the calendars of all its copies, once each")
 
-    // acceptance 3: only title, time, attendees count and link leave the Mac
-    let body = C.body(C.select(all, on: true, scope: .allButPrivate))
+    // only title, time, attendees count and link leave the Mac, with the organization
+    let body = C.body(C.select(all, on: true, ticked: [work, home, gWork, gFamily]), org: "o1")
     let o = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
     let evs = (o?["events"] as? [[String: Any]]) ?? []
-    expect(Set(o?.keys.map { $0 } ?? []) == ["events"] && evs.count == 4, "sx1: the body is the events and nothing else")
+    expect(Set(o?.keys.map { $0 } ?? []) == ["org_id", "events"] && o?["org_id"] as? String == "o1" && evs.count == 6,
+           "sx1: the body is the organization and the events, nothing else")
     expect(evs.allSatisfy { Set($0.keys) == C.fields }, "sx1: each event has exactly title, start, end, attendees, link")
     expect(C.fields == ["title", "start", "end", "attendees", "link"], "sx1: the field list")
     let orbit = evs.first { $0["title"] as? String == "Orbit weekly" }
     expect(orbit?["attendees"] as? Int == 3 && orbit?["link"] as? String == "https://meet.google.com/abc-defg-hij"
            && orbit?["start"] as? String == "2027-01-15T08:00:00Z", "sx1: count, link and ISO time")
     let text = String(data: body, encoding: .utf8) ?? ""
-    expect(!text.contains("@") && !text.contains("Mike Johnson"), "sx1: no emails or names in the body")
+    expect(!text.contains("@") && !text.contains("EK-WORK") && !text.contains("family"), "sx1: no emails or calendar ids in the body")
     expect(evs.contains { $0["link"] is NSNull }, "sx1: an event without a link sends null, not a missing key")
-    // acceptance 2: off sends an empty set (removes the lead's view); a change makes another hash (next sync sends)
-    expect(C.select(all, on: false, scope: .allButPrivate).isEmpty, "sx1: off shares nothing")
-    let empty = (try? JSONSerialization.jsonObject(with: C.body([]))) as? [String: Any]
-    expect((empty?["events"] as? [Any])?.isEmpty == true, "sx1: off sends an empty list, the server drops what it had")
-    let hp = C.hash(C.body(C.select(all, on: true, scope: .pacenote)))
-    expect(hp == C.hash(C.body(C.select(all.reversed(), on: true, scope: .pacenote))), "sx1: the same events, the same hash")
-    expect(hp != C.hash(C.body(C.select(all, on: true, scope: .work))) && hp != C.hash(C.body([])),
-           "sx1: a scope change or off makes a new hash, so the next sync sends it")
+    // off sends an empty set (removes the lead's view); a change makes another hash (next sync sends)
+    expect(C.select(all, on: false, ticked: [work, gWork]).isEmpty, "sx1: off shares nothing, whatever is ticked")
+    let empty = (try? JSONSerialization.jsonObject(with: C.body([], org: "o1"))) as? [String: Any]
+    expect((empty?["events"] as? [Any])?.isEmpty == true && empty?["org_id"] as? String == "o1",
+           "sx1: off sends an empty list for the organization, the server drops what it had")
+    let hw = C.hash(C.body(C.select(all, on: true, ticked: [work]), org: "o1"))
+    expect(hw == C.hash(C.body(C.select(all.reversed(), on: true, ticked: [work]), org: "o1")), "sx1: the same events, the same hash")
+    expect(hw != C.hash(C.body(C.select(all, on: true, ticked: [work, gWork]), org: "o1")) && hw != C.hash(C.body([], org: "o1"))
+           && hw != C.hash(C.body(C.select(all, on: true, ticked: [work]), org: "o2")),
+           "sx1: ticking another calendar, off or another organization makes a new hash")
     expect(C.sharePath == "/v1/calendar/shared" && C.notThereYet(404) && C.notThereYet(501) && !C.notThereYet(500),
            "sx1: an older server without the endpoint is not an error")
-    // only with someone who sees my calls in a team organization
+
+    // exactly one team organization with someone who sees my calls; more than one shares nothing
     var team = PacenoteServer.Org(id: "o1", name: "Orbit", kind: "team", role: "member", plan: "team")
     let personal = PacenoteServer.Org(id: "p", name: "Me", kind: "personal", role: "owner", plan: "solo")
-    expect(!C.hasLead([personal, team]), "sx1: nobody sees my calls: nothing is sent")
+    expect(C.leadOrg([personal, team]) == nil, "sx1: nobody sees my calls: no organization to share with")
     team.visibleTo = ["team_lead"]
-    expect(C.hasLead([personal, team]), "sx1: a team lead sees my calls: the share goes")
+    expect(C.leadOrg([personal, team]) == "o1", "sx1: a team lead sees my calls: that organization")
+    var other = PacenoteServer.Org(id: "o2", name: "Acme", kind: "team", role: "member", plan: "team")
+    expect(C.leadOrg([team, other]) == "o1", "sx1: a second team where nobody sees my calls does not count")
+    other.visibleTo = ["c_level"]
+    expect(C.leadOrg([team, other]) == nil, "sx1: two team organizations with a viewer: nothing is shared")
 
-    // acceptance 1: the lead's side
+    // B2: when a request is made at all (every path: the notice, Settings, the 5-minute timer, a calendar change)
+    let now = 2_000_000.0
+    let held = C.Sent(hash: "h1", at: now - 60, org: "o1")
+    expect(C.plan(rows: 0, hash: "e", org: "o1", last: nil, now: now) == .none,
+           "sx1 B2: nothing ticked and nothing on the server: no request, not even an empty set")
+    expect(C.plan(rows: 0, hash: "e", org: nil, last: nil, now: now) == .none && C.plan(rows: 3, hash: "h", org: nil, last: nil, now: now) == .none,
+           "sx1: no single lead organization: no request")
+    expect(C.plan(rows: 2, hash: "h1", org: "o1", last: nil, now: now) == .send(org: "o1", empty: false), "sx1: a ticked calendar goes")
+    expect(C.plan(rows: 2, hash: "h1", org: "o1", last: held, now: now) == .none, "sx1: the same set is not sent again")
+    expect(C.plan(rows: 2, hash: "h1", org: "o1", last: C.Sent(hash: "h1", at: now - 7 * 3600, org: "o1"), now: now)
+           == .send(org: "o1", empty: false), "sx1: the same set again after 6 hours")
+    expect(C.plan(rows: 2, hash: "h2", org: "o1", last: held, now: now) == .send(org: "o1", empty: false), "sx1: a changed set goes")
+    expect(C.plan(rows: 0, hash: "e", org: "o1", last: held, now: now) == .send(org: "o1", empty: true),
+           "sx1: off or everything unticked: one empty set removes the lead's view")
+    expect(C.plan(rows: 2, hash: "h1", org: "o2", last: held, now: now) == .clear(org: "o1")
+           && C.plan(rows: 2, hash: "h1", org: nil, last: held, now: now) == .clear(org: "o1"),
+           "sx1: the lead's organization changed or became two: the old organization's set is removed first")
+    expect(C.cleared(204) && C.cleared(403) && C.cleared(404) && !C.cleared(401) && !C.cleared(429) && !C.cleared(500) && !C.cleared(0),
+           "sx1: a refusal for good from the old organization counts as emptied, so the new one is not held back")
+    expect(C.Sent.read(held.stored) == held && C.Sent.read(nil) == nil && C.Sent.read("abc|12") == nil && C.Sent.read("|1|o") == nil,
+           "sx1: what the server holds is read back exactly, anything else is nothing")
+
+    // the lead's side
     let path = C.teamPath(org: "o 1", from: t0, to: t0.addingTimeInterval(3600))
     expect(path.hasPrefix("/v1/team/calendar?org_id=o%201&from=2027-01-15T08%3A00%3A00Z"), "sx1: the lead's path")
     let ans = Data("""
