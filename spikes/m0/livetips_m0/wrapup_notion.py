@@ -195,12 +195,12 @@ def parse_object(text: str) -> dict:
     return json.loads("".join(out))
 
 
-def claude_wrapup(transcript: str, brief: str, model: str, lang: str = "uk", provider=None) -> dict:
+def claude_wrapup(transcript: str, brief: str, model: str, lang: str = "uk", provider=None, pa_store=None) -> dict:
     """0.8.2: through the app's "After the call" route: the key, or Claude Code on the PM's Claude account."""
     from .routing import provider_from_env
     prov = provider or provider_from_env("after", timeout=180.0)
     user = (f"PREP BRIEF (may be empty):\n{brief[:14000]}\n\n" if brief else "") + f"TRANSCRIPT:\n{transcript[:120000]}"
-    c = prov.complete(model=model, system=[{"text": PA.append(SYSTEM.replace("{LANG}", call_language.language_name(lang)), "summary")}], user=user,
+    c = prov.complete(model=model, system=[{"text": PA.append(SYSTEM.replace("{LANG}", call_language.language_name(lang)), "summary", pa_store)}], user=user,
                       max_tokens=2500, cache_ttl=None)
     if c.error:
         raise RuntimeError("summary request failed: " + str(c.error)[:200])
@@ -908,10 +908,11 @@ def run(a, res: dict) -> int:
                                              a.md.read_text(encoding="utf-8", errors="replace"))
     lang = out_lang if out_lang in TXT else "en"
     m = wait_meeting(a.md, a.wait_notes)       # 0.9.5.2: the Meeting notes of the call notes
+    pa_store = PA.load()                        # PB-8: one snapshot of the PM's additions for the prompt and the stamp
     if a.page and m and m.get("tldr"):          # Regenerate keeps the page title: the fresh notes already supply body and Summary, no model request
         w = {}
     else:
-        w = claude_wrapup(plain, brief, a.model, out_lang)
+        w = claude_wrapup(plain, brief, a.model, out_lang, pa_store=pa_store)
     if m:
         blocks = meeting_blocks(m, a.md, stats, bool(brief), lang)
         w["summary"] = m.get("tldr") or w.get("summary", "")
@@ -936,6 +937,8 @@ def run(a, res: dict) -> int:
         res.update(write_to_page(page, sc, ids, a, w, blocks, plain, info, lang))
     else:
         res.update(create_page(sc, ids, a, w, blocks, plain, info, lang))
+    if not (m and m.get("tldr")):   # PB-8: the Summary on the page came from the wrap-up prompt, stamp it
+        PA.write_stamps(a.md, ("summary",), pa_store)
     if res.get("legacy_blocks"):    # part of the page is still in the old language: it stays "out of date"
         return None
     try:

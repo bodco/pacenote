@@ -193,6 +193,33 @@ def test_the_notion_summary_gets_the_summary_additions_last(store, monkeypatch):
     assert prov2.systems[0] == W.SYSTEM.replace("{LANG}", "English")
 
 
+@pytest.mark.parametrize("notes", [None, {"tldr": ""}, {"tldr": "From the call notes."}])
+def test_the_notion_wrapup_stamps_the_summary_only_when_its_prompt_wrote_it(tmp_path, store, monkeypatch, notes):
+    from livetips_m0 import wrapup_notion as W
+    md = tmp_path / "2026-11-25-1000-call.md"
+    md.write_text("[10:00:01] Me (en): Friday.", "utf-8")
+    used = {}
+    monkeypatch.setattr(W, "meeting_ids", lambda a: {"meetings_db": "db"})
+    monkeypatch.setattr(W, "schema", lambda db: {"date": "Date"})
+    monkeypatch.setattr(W, "call_material", lambda a: ({}, "plain", ""))
+    monkeypatch.setattr(W, "call_info", lambda a: {"start": "2026-11-25T10:00:00"})
+    monkeypatch.setattr(W, "wait_meeting", lambda md, wait: notes)
+    monkeypatch.setattr(W, "claude_wrapup", lambda *x, pa_store=None, **k: used.update(store=pa_store) or {"summary": "s"})
+    monkeypatch.setattr(W, "meeting_blocks", lambda *x: [])
+    monkeypatch.setattr(W, "wrapup_blocks", lambda *x: [])
+    monkeypatch.setattr(W, "charge", lambda c: None)
+    monkeypatch.setattr(W, "find_page", lambda *x: None)
+    monkeypatch.setattr(W, "create_page", lambda *x: {"ok": True})
+    a = types.SimpleNamespace(md=md, find_only=False, page=None, wait_notes=0, model="m", dry_run=False)
+    W.run(a, {})
+    stamps = PA.read_stamps(md)
+    if notes and notes["tldr"]:
+        assert "summary" not in stamps      # the call notes wrote it and stamp it themselves
+    else:
+        assert stamps["summary"] == {"version": "additions", "date": "2026-11-25T10:00:00Z"}
+        assert used["store"]["summary"]["text"] == ADD + " (summary)"   # the prompt and the stamp share one snapshot
+
+
 def test_followup_without_its_call_writes_no_stamp(tmp_path, monkeypatch, capsys):
     """A draft for a call file that is not there leaves no <stem>.prompts.json (or its lock) behind in the folder."""
     from livetips_m0 import followup

@@ -25,7 +25,7 @@ def call(tmp_path, monkeypatch):
     monkeypatch.setattr(W.subprocess, "run", lambda *a, **k: types.SimpleNamespace(stdout="log\n" + json.dumps(stats)))
     seen = {}
 
-    def wrap(plain, brief, model, lang):
+    def wrap(plain, brief, model, lang, pa_store=None):
         seen.update(plain=plain, brief=brief, lang=lang)
         return {"name": "Release plan", "summary": "We agreed.", "decisions": ["Ship Friday"], "_cost": 0.02}
     monkeypatch.setattr(W, "claude_wrapup", wrap)
