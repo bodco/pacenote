@@ -27,6 +27,9 @@ extension PNTheme {
     var labelWeight: Font.Weight { style == .roadbook || style == .volya ? .semibold : .regular }
     /// Tracking of the big numbers in em (board numLS).
     var numTrack: CGFloat { style == .broadsheet ? -0.075 : style == .classic ? -0.02 : 0 }
+    /// Size of a number set in the display face. PB-74 (Volya spec 4.2): no big highlighted numbers, so Volya caps
+    /// every number at its bigNum (title size); the other styles keep the size the call site asks for.
+    func numSize(_ size: CGFloat) -> CGFloat { style == .volya ? min(size, bigNum) : size }
     /// Side padding of text on the highlight plate (board hlPad).
     var plateInset: CGFloat { hlBg != nil ? 10 : 0 }
 

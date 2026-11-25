@@ -1242,7 +1242,7 @@ struct HomeView: View {
             HStack(alignment: .top, spacing: 0) {
                 ForEach(stats, id: \.1) { s in
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(s.0).font(t.homeDisplay(t.style == .classic ? 44 : 60, t.heroWeight)).tracking(t.numTrack * 60)
+                        Text(s.0).font(t.homeDisplay(t.numSize(t.style == .classic ? 44 : 60), t.heroWeight)).tracking(t.numTrack * 60)
                             .foregroundStyle(PN.C.text).lineLimit(1).minimumScaleFactor(0.5)
                         Text(t.caps ? s.1.uppercased() : s.1).font(t.homeMono(12, t.labelWeight)).foregroundStyle(PN.C.text3)
                     }

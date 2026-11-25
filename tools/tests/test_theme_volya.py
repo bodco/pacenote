@@ -194,8 +194,52 @@ def test_no_big_highlighted_numbers():
     assert "let big: CGFloat = th.style == .volya ? th.countdown.num : 56" in prep, "the Meeting Sheet size count is title-sized in Volya"
     assert "homeDisplay(56, th.heroWeight)" not in prep
     stats = (SRC / "StatsScreen.swift").read_text()
-    assert "let size: CGFloat = t.style == .volya ? t.bigNum : 40" in stats, "Statistics numbers are title-sized in Volya"
+    assert "let size = t.numSize(40)" in stats, "Statistics numbers are title-sized in Volya"
     assert "homeDisplay(40, numWeight)" not in stats
+    lay = (SRC / "HomeLayout.swift").read_text()
+    assert "func numSize(_ size: CGFloat) -> CGFloat { style == .volya ? min(size, bigNum) : size }" in lay
+
+
+# Titles (not numbers) set larger than 36 pt by a literal; keyed by their text, not by line.
+BIG_TITLES = ("sheet.ui.none",)
+
+
+def display_size_args(src):
+    """(size argument, rest of the call) of every homeDisplay( call, split at the first top-level comma."""
+    out = []
+    for m in re.finditer(r"homeDisplay\(", src):
+        i, depth, start = m.end(), 0, m.end()
+        while i < len(src):
+            ch = src[i]
+            if ch in "([":
+                depth += 1
+            elif ch in ")]":
+                if depth == 0:
+                    break
+                depth -= 1
+            elif ch == "," and depth == 0:
+                break
+            i += 1
+        line = src[src.rfind("\n", 0, m.start()) + 1:src.find("\n", i)]
+        out.append((src[start:i], line))
+    return out
+
+
+def test_every_big_literal_display_size_is_capped_in_volya():
+    """Sweep, not a list of known sites: a number set in the display face with a literal size above 36 pt must go
+    through PNTheme.numSize (title-sized in Volya). Titles (titleWeight or listed in BIG_TITLES) are not numbers.
+    Limit: only literal sizes inside homeDisplay( are seen; a size passed in a variable or parameter is not."""
+    bad, calls = [], []
+    for f in sorted(SRC.glob("*.swift")):
+        for arg, line in display_size_args(f.read_text()):
+            calls.append(arg)
+            if "numSize(" in arg or not any(int(n) > 36 for n in re.findall(r"\b\d+\b", arg)):
+                continue
+            if "titleWeight" in line or any(k in line for k in BIG_TITLES):
+                continue
+            bad.append(f.name + ": " + line.strip())
+    assert len(calls) > 20 and any("numSize(" in a for a in calls), "the sweep found too few homeDisplay( calls"
+    assert not bad, "big numbers not capped in Volya:\n" + "\n".join(bad)
 
 
 # --- acceptance: menu bar icon unchanged ---

@@ -477,7 +477,7 @@ struct StatsScreen: View {
             if m.this.isEmpty { Text(L("stats.empty")).font(t.homeText(15)).foregroundStyle(PN.C.text3).pageRow(10) } else {
                 ForEach(items, id: \.1) { n, label, sub in
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
-                        let size: CGFloat = t.style == .volya ? t.bigNum : 40   // PB-74: no big highlighted numbers in Volya
+                        let size = t.numSize(40)   // PB-74: no big highlighted numbers in Volya
                         Text(n).font(t.homeDisplay(size, numWeight)).tracking(numTrack * size).foregroundStyle(PN.C.text)
                             .lineLimit(1).minimumScaleFactor(0.6).frame(width: 96, alignment: .leading)
                         VStack(alignment: .leading, spacing: 1) {

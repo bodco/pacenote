@@ -1648,7 +1648,7 @@ the main button and a lighter one for links. "Not ready" is orange text with a m
 **Volya, the third style card (PB-74).** Settings > General > Appearance offers Volya next to Roadbook and Broadsheet,
 in every build, Light and Dark: deep blue and white grounds, a turquoise accent, rounded main buttons, Home card and
 status pills (other cards and fields round off in the next steps), round status dots, and no big highlighted numbers
-(the time to the next call on Home, the Meeting Sheet size count and the Statistics numbers are title-sized). Volya uses Hanken Grotesk for
+(the time to the next call on Home, the Meeting Sheet size count, the This week numbers on Home and the Statistics numbers are title-sized). Volya uses Hanken Grotesk for
 headings and Inter for text once their font files are added in a follow-up step; until then it shows the system font.
 The Pacenote mark keeps its shape in Volya colours (deep blue line in Light, white in Dark, the blue
 dot); the menu bar icon is the same in every style. Roadbook stays the default. This is the first of four steps:
