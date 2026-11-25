@@ -14,3 +14,4 @@ if _os.environ.get("LT_OWN_PGROUP") == "1":
         _os.setpgrp()
     except OSError:
         pass
+    _os.environ.pop("LT_OWN_PGROUP", None)   # a nested livetips_m0 child stays in this group, so it is ended with it

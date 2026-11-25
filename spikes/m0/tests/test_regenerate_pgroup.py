@@ -19,5 +19,15 @@ def test_own_group_when_the_app_asks():
     assert _run({"LT_OWN_PGROUP": "1"}) == "True"
 
 
+def test_a_nested_tool_child_stays_in_the_request_group():
+    probe = ("import os, subprocess, sys, livetips_m0; c = subprocess.run([sys.executable, '-c', "
+             "'import os, livetips_m0; print(os.getpgrp())'], capture_output=True, text=True, check=True); "
+             "print(int(c.stdout) == os.getpgrp() == os.getpid())")
+    env = {k: v for k, v in os.environ.items() if k != "LT_OWN_PGROUP"}
+    env["LT_OWN_PGROUP"] = "1"
+    out = subprocess.run([sys.executable, "-c", probe], cwd=ROOT, env=env, capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == "True"
+
+
 def test_no_own_group_otherwise():
     assert _run({}) == "False"
