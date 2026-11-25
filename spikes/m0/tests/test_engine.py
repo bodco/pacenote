@@ -133,7 +133,9 @@ def test_hedged_provider_second_request_wins_when_first_is_slow():
     hp = HedgedProvider(Slow(), {"m": 0.15}, on_extra=extra.append)
     c = hp.complete(model="m", system=[], user="u", max_tokens=10, cache_ttl=None)
     assert c.text == "fast" and c.hedge == "hedge"
-    time.sleep(0.7)
+    end = time.time() + 10                      # wait for the slow request, not a fixed 0.7 s (full-suite load)
+    while not extra and time.time() < end:
+        time.sleep(0.01)
     assert [x.text for x in extra] == ["slow"]
     assert hp.stats == {"calls": 1, "hedged": 1, "hedge_won": 1}
     # fast enough: one request, no hedge
