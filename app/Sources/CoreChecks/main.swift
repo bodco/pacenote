@@ -5931,6 +5931,27 @@ func integrationHealthPB13() async {
     expect(b.active(now: t0).map(\.service) == [.hubspot], "pb13: disconnected Notion loses its row")
     b.dropDisconnected(notion: false, hubspot: false)
     expect(b.active(now: t0).isEmpty, "pb13: disconnected HubSpot loses its row")
+    // the callback runs outside the lock: it may read the board and its own callback without a deadlock;
+    // setting it while answers arrive on other threads is safe
+    let r = IntegrationIssues()
+    let rc = Count()
+    let readBack: @Sendable () -> Void = {
+        let own = r.onChange
+        if own != nil { rc.n += r.active(now: t0).count }
+    }
+    r.onChange = readBack
+    r.report(.notion, .token, now: t0)
+    expect(rc.n == 1, "pb13: the change callback may read the board")
+    let quiet: @Sendable () -> Void = { }
+    let hammer: @Sendable (Int) -> Void = { (i: Int) in
+        if i % 4 == 0 { r.onChange = nil }
+        else if i % 2 == 0 { r.onChange = quiet }
+        else { r.report(IntegrationService.hubspot, i % 4 == 1 ? IntegrationProblem.token : IntegrationProblem.outage, now: t0) }
+    }
+    r.onChange = nil
+    DispatchQueue.concurrentPerform(iterations: 200, execute: hammer)
+    r.onChange = nil
+    expect(r.onChange == nil && r.active(now: t0).count == 2, "pb13: setting the callback while answers arrive is safe")
 
     // HubSpot: every answer through the connector reaches the shared board (a 429 only after the retries)
     let sh = IntegrationIssues.shared

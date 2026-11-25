@@ -102,8 +102,13 @@ public final class IntegrationIssues: @unchecked Sendable {
     public static let shared = IntegrationIssues()
     private let lock = NSLock()
     private var last: [IntegrationService: IntegrationIssue] = [:]
-    /// Called (on the reporting thread) when the set of problems changed; the app hops to the main thread.
-    public var onChange: (@Sendable () -> Void)?
+    private var _onChange: (@Sendable () -> Void)?
+    /// Called (on the reporting thread, outside the lock) when the set of problems changed; the app hops to the
+    /// main thread. Set and read under the lock, so a reporting thread never sees a half-written value.
+    public var onChange: (@Sendable () -> Void)? {
+        get { lock.withLock { _onChange } }
+        set { lock.withLock { _onChange = newValue } }
+    }
 
     public init() {}
 
