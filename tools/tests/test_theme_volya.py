@@ -238,13 +238,30 @@ def ps_name(path):
     return None
 
 
-@pytest.mark.xfail(not all((FONTS / f).exists() for f in FACES), strict=True,
-                   reason="PB-74: the Hanken Grotesk and Inter TTFs are not in Resources/Fonts yet (no network in the agent step)")
+FONTS_BUNDLED = all((FONTS / f).exists() for f in FACES)
+
+
+@pytest.mark.xfail(not FONTS_BUNDLED, strict=True,
+                   reason="Volya fonts follow-up (split from PB-74): the Hanken Grotesk and Inter TTFs and OFL texts "
+                          "are not in Resources/Fonts yet")
 def test_volya_font_files_are_bundled_with_their_licences():
     for f, ps in FACES.items():
         assert (FONTS / f).exists(), f
         assert ps_name(FONTS / f) == ps, f + ": PostScript name must match PNFonts.postScriptName"
     assert (FONTS / "OFL-hankengrotesk.txt").exists() and (FONTS / "OFL-inter.txt").exists()
+
+
+def test_texts_do_not_promise_fonts_that_are_not_bundled():
+    """Until the TTFs ship, CHANGELOG and docs EN/UK must say Volya falls back to the system font."""
+    if FONTS_BUNDLED:
+        pytest.skip("the Volya font files are bundled")
+    texts = {"CHANGELOG.md": "system font", "docs/en/live-tips.md": "system font",
+             "docs/uk/live-tips.md": "системний шрифт"}
+    for rel, phrase in texts.items():
+        t = (ROOT / rel).read_text()
+        para = t[t.index("**Volya,"):]
+        para = para[:para.index("\n- **")] if rel == "CHANGELOG.md" else para[:para.index("\n\n")]
+        assert "Hanken Grotesk" in para and phrase in para, rel + " must say the Volya fonts come later"
 
 
 # --- the generator: the Volya source is in the repo; --check passes where the Roadbook/Broadsheet source is present ---
