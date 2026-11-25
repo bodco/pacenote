@@ -382,6 +382,23 @@ screen offers Unlock (asked by itself once per start); nothing reaches the serve
 but cannot be read counts as on. It is a screen lock: the session item in the Keychain has no Touch ID access control
 (the combined secrets item would then ask for every key); a follow-up if that is wanted. CoreChecks `twoFactorPB12`.
 
+### Service emails (PB-14, owner 25.11)
+
+The emails (invitation, 2FA recovery code, security notices, inactive account warnings, plan request, new device
+sign-in) are sent by the server (`pacenote_server/mail.py`: capture mode, suppression list, `mail_log`, the Platform >
+Style look, EN and UK templates) and are built in the server repository. **They are not in this branch.** The app part
+is the invitation's Accept link; the contract the server email must follow:
+
+| What | Contract the app uses |
+|---|---|
+| Link | `pacenote://invite/<invite id>`, the id the lower-case UUID of `GET /v1/invites` `id` (`LiveTipsCore/CallLink.swift`, `InviteLink.url`). Anything else after `invite/` (not a UUID, a nested path) is not an invite link |
+| In the email | Accept points to a console page that tries the link and, without the app, offers the console sign-up; the app link is never the only way |
+| What the app does | Waits for sign-in and Home like a call link (`pendingInviteLink`, `CallLink.stillWanted`, 3 minutes), then `GET /v1/invites` (`PacenoteAccount.inviteLinkProblem`) and Settings > Account, where the open invite is on top with Join... It never accepts: any web page can open a `pacenote://` link, so joining stays a click in the app |
+| Not open | The id is not among the open invites after a good load: Home with the notice `org.invite.link.notOpen` (expired after 14 days, answered, withdrawn or sent to another email; ask for a new one). No answer from the server: Settings > Account, nothing is claimed |
+
+For the language of the emails the app sends `locale` (`en` or `uk`, the app language) only at register and forgot
+password; a later change of the app language does not reach the server. CoreChecks `inviteLinkPB14`.
+
 ## Plans and entitlements (0.19.0, B3; server 0.9.0, D41, D42)
 
 What a plan opens comes from the server signed; the app only shows it. Spec: `research/pacenote-b2-entitlements-spec-2026-11-17.md`

@@ -49,3 +49,29 @@ public enum CallLink {
             .max { $0.start < $1.start }?.file
     }
 }
+
+/// PB-14 (owner 25.11): `pacenote://invite/<invite id>`, the Accept of the invitation email (the server builds it).
+/// The link only brings the app to the open invites; it never accepts: any web page can open a pacenote:// link.
+public enum InviteLink {
+    public static let host = "invite"
+
+    /// The invite id of a `pacenote://invite/<id>` link; nil for any other link. The id is a server UUID, so anything
+    /// else (a path, an empty id, other characters) is not an invite link.
+    public static func id(of u: URL) -> String? {
+        guard CallLink.isPacenote(u), u.host?.lowercased() == host,
+              let raw = URLComponents(url: u, resolvingAgainstBaseURL: false)?.percentEncodedPath else { return nil }
+        let p = raw.hasPrefix("/") ? String(raw.dropFirst()) : raw
+        guard let uuid = UUID(uuidString: p) else { return nil }
+        return uuid.uuidString.lowercased()
+    }
+
+    public static func url(id: String) -> String { "\(CallLink.scheme)://\(host)/\(id.lowercased())" }
+
+    /// What the app says once the open invites are loaded: nil when the invite is among them (its line is the answer),
+    /// else the i18n key of "no longer open" (expired after 14 days, answered, revoked or sent to another email).
+    /// `loaded` false (no network, a server error): nothing is claimed about the invite.
+    public static func problem(id: String, open: [String], loaded: Bool) -> String? {
+        guard loaded, !open.contains(where: { $0.lowercased() == id.lowercased() }) else { return nil }
+        return "org.invite.link.notOpen"
+    }
+}

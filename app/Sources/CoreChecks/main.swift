@@ -6761,6 +6761,35 @@ func callLinkPB117() {
     }
 }
 callLinkPB117()
+/// PB-14 (owner 25.11): the invitation email's Accept, pacenote://invite/<id>, brings the app to the open invites.
+func inviteLinkPB14() {
+    let id = "3f2a9c1e-7b4d-4e8a-9c0f-1a2b3c4d5e6f"
+    expect(InviteLink.url(id: id) == "pacenote://invite/\(id)", "PB-14: link of an invite")
+    expect(URL(string: InviteLink.url(id: id)).flatMap { InviteLink.id(of: $0) } == id, "PB-14: the link parses back")
+    expect(URL(string: "PACENOTE://Invite/\(id.uppercased())").flatMap { InviteLink.id(of: $0) } == id, "PB-14: any case, id lower-cased")
+    // not an invite link: no id, not a UUID, a nested path, a call link, another scheme
+    for bad in ["pacenote://invite/", "pacenote://invite", "pacenote://invite/abc", "pacenote://invite/\(id)/accept",
+                "pacenote://invite/..", "pacenote://call/\(id)", "https://invite/\(id)"] {
+        expect(URL(string: bad).flatMap { InviteLink.id(of: $0) } == nil, "PB-14: \(bad) is not an invite link")
+    }
+    // a call link is still a call link, an invite link is not a call (it never gets the "not a call" notice)
+    expect(URL(string: "pacenote://call/2026-11-25-1455-acme-demo").flatMap { CallLink.id(of: $0) } == "2026-11-25-1455-acme-demo",
+           "PB-14: call links unchanged")
+    expect(URL(string: InviteLink.url(id: id)).flatMap { CallLink.id(of: $0) } == nil, "PB-14: an invite link is not a call link")
+    // what the app says after loading the open invites
+    expect(InviteLink.problem(id: id, open: [id.uppercased(), "other"], loaded: true) == nil, "PB-14: open invite: its line is the answer")
+    expect(InviteLink.problem(id: id, open: ["other"], loaded: true) == "org.invite.link.notOpen", "PB-14: expired or used: explain")
+    expect(InviteLink.problem(id: id, open: [], loaded: false) == nil, "PB-14: invites not loaded: claim nothing")
+    let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    for lang in ["en", "uk"] {
+        let d = (try? Data(contentsOf: dir.appendingPathComponent("Resources/i18n/\(lang).json")))
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: String] } ?? [:]
+        let t = d["org.invite.link.notOpen"] ?? ""
+        expect(t.contains("14"), "PB-14: \(lang) says the link works 14 days")
+        expect(!t.isEmpty && !t.contains("\u{2014}") && !t.contains("\u{2013}"), "PB-14: \(lang) text, no long dash")
+    }
+}
+inviteLinkPB14()
 // MARK: PB-12 (owner 25.11): two-factor sign-in, the app part (the server checks the codes)
 func twoFactorPB12() {
     typealias T = TwoFactor
