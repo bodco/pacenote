@@ -6950,5 +6950,6 @@ func keyRejectedPB97() {
 }
 keyRejectedPB97()
 accountAuthPB98()
+qualityJudgePB92()
 print("core checks: \(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

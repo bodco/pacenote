@@ -26,12 +26,12 @@ final class CallEngine {
     var notionResult = ""      // last post-call Notion write: link or error
     var appTipsFile: String?   // the tips file the tips engine writes (--tips-out), for the post-call judge
     var judgeRunning: Process?
-    /// Last post-call judge result, one line ("Last call: app 3.4/5 (12 tips), skill 2.9/5 (20 tips)").
-    var judgeResult: String {
-        get { (try? String(contentsOfFile: judgeResultPath, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
-        set { try? newValue.write(toFile: judgeResultPath, atomically: true, encoding: .utf8) }
-    }
-    var judgeResultPath: String { (appRoot as NSString).appendingPathComponent("state/last-judge.txt") }
+    /// PB-92 (CQ3): the calls waiting for the judge v2, one run at a time, never during a call. In memory: a queued
+    /// slot left by a quit app expires in the judge (rules/quality.yaml > eligibility.expire_hours).
+    var judgeQueue: [QualityJudge.Pending] = []
+    private var judgeStopWhy: String?
+    /// PB-92: what call_ended knew about the call (minutes, brief, type), for the judge's rules.
+    private var judgeFacts: [String] = []
     var sidecarRestarts = 0
     var projectRoot = ""
     /// 2026-10-23: a visible confirmation that the call ended and the transcript is saved (menu, tips window).
@@ -177,6 +177,7 @@ final class CallEngine {
         EditLog.callType = String(((request["call_type"] as? String) ?? "").prefix(20))   // 0.9.4: kept with every correction
         if isRunning { return "A call is already running" }
         if let first = problems().first { return first }
+        if judgeRunning?.isRunning == true { judgeRunning?.interrupt() }    // PB-92: never during a call; back to the queue once
         Task { @MainActor in SiteResearchSession.stopAll() }                    // PB-37: nothing of "Research this website" runs during a call
         verifyCore()
         if let err = ensureAudioHelper() { return err }
@@ -795,50 +796,88 @@ final class CallEngine {
         }
     }
 
-    /// After the call: the blind judge (Sonnet, at most 25 tips) rates the app's and the skill's tips in the
-    /// background and writes <transcript dir>/<stem>.judge/judge.summary.json. Optional (Settings > AI);
-    /// any failure only leaves a line in logs/judge.log.
+    /// PB-92 (CQ3, rules/quality.yaml): after the call the judge v2 may score up to 20 tips of a prepared call on the
+    /// user's own After the call AI (Settings > General > Privacy > Rate tips on some calls). The call joins the queue
+    /// now; the judge starts after the after-call jobs and when no call is running, and decides by itself whether the
+    /// call is judged (the skip reason goes into <stem>.quality.json). Any failure only leaves a line in logs/judge.log.
     func runJudge(file: String) {
-        let c = config
-        guard c.judgeAfterCall, judgeRunning?.isRunning != true else { return }
-        guard !c.engine.sidecarPython.isEmpty, !c.engine.sidecarDir.isEmpty else { return }
-        let cfgPath = (appRoot as NSString).appendingPathComponent("state/sidecar-config.json")
-        guard FileManager.default.fileExists(atPath: cfgPath) else { return }
-        guard AIRoute.canRun(job: "after", config: c) else { return }
-        let dir = (file as NSString).deletingLastPathComponent
-        var stem = (file as NSString).lastPathComponent
-        if stem.hasSuffix(".md") { stem = String(stem.dropLast(3)) }
-        let out = CallLayout.sidecar((dir as NSString).appendingPathComponent(stem), ".judge")
         let ct = ((callRequest["call_type"] as? String) ?? "").lowercased()
-        let callType = ct.contains("present") ? "presentation" : (ct.contains("interview") || ct.contains("hiring")) ? "interview" : "auto"
-        var args = ["-m", "livetips_m0.judge", "--config", cfgPath, "--md", file, "--call-type", callType, "--quick", "--out", out]
-        if let t = appTipsFile { args += ["--app-tips", t] }
-        if let r = callRequest["hiring_role"] as? String, !r.isEmpty { args += ["--role", r] }
+        var facts = judgeFacts.isEmpty
+            ? ["--brief", CallBriefSignal.atEnd(transcript: file, chosen: false, late: false)]     // an orphan call: no call_ended
+            : judgeFacts
+        judgeFacts = []
+        facts += ["--call-type", ct.contains("present") ? "presentation" : (ct.contains("interview") || ct.contains("hiring")) ? "interview" : "auto"]
+        if let r = callRequest["hiring_role"] as? String, !r.isEmpty { facts += ["--role", r] }
+        if let t = appTipsFile { facts += ["--app-tips", t] }
+        judgeQueue.removeAll { $0.file == file }
+        judgeQueue.append(QualityJudge.Pending(file: file, ended: Date(), facts: facts))
+        DispatchQueue.main.asyncAfter(deadline: .now() + QualityJudge.delayAfterCall) { [weak self] in self?.pumpJudge() }
+    }
+
+    /// Starts the judge for the first waiting call, unless one runs or a call is on.
+    func pumpJudge() {
+        guard judgeRunning?.isRunning != true, !isRunning, !judgeQueue.isEmpty else { return }
+        let c = AppConfig.load(from: AppPaths.config)        // the saved routes, never AIRoute.effective (spec section 7)
+        guard !c.engine.sidecarPython.isEmpty, !c.engine.sidecarDir.isEmpty else { judgeQueue.removeAll(); return }
+        let job = judgeQueue.removeFirst()
+        let stateDir = (AIRoute.statePath as NSString).deletingLastPathComponent
+        let route = MainActor.assumeIsolated { AIRoute.judgeRoute(config: c) }
+        let why = QualityJudge.appWhy(shareQuality: c.shareQuality, analytics: QualityJudge.analyticsOn(shareUsage: c.shareUsage, usageLog: c.usageLog),
+                                      route: route, economy: Economy.isOn(stateDir: stateDir))
+        let core = (try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: (appRoot as NSString).appendingPathComponent("config.json"))))) as? [String: Any] ?? [:]
         let p = Process()
         p.executableURL = URL(fileURLWithPath: c.engine.sidecarPython)
-        p.arguments = args
+        p.arguments = QualityJudge.args(job, appWhy: why, meLabel: (core["me_label"] as? String) ?? "Me", stateDir: stateDir)
         p.currentDirectoryURL = URL(fileURLWithPath: c.engine.sidecarDir)
         p.qualityOfService = .background
-        var env = AIRoute.env(job: "after", config: c)   // the key to the child only, never written or logged
-        env["LT_AI_STAGE"] = "judge"
+        // the keys go to the child only when the judge may send a request; a skip only writes the reason
+        var env = why.isEmpty ? AIRoute.judgeEnv(config: c) : ProcessInfo.processInfo.environment
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         p.environment = env
         let log = FileHandle.forAppending(path: (appRoot as NSString).appendingPathComponent("logs/judge.log"))
         p.standardOutput = log
         p.standardError = log
-        p.terminationHandler = { [weak self] _ in
-            let summary = (out as NSString).appendingPathComponent("judge.summary.json")
-            let d = (try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: summary)))) as? [String: Any] ?? [:]
-            var parts: [String] = []
-            for eng in ["app", "skill"] {
-                if let e = d[eng] as? [String: Any], let n = e["n"] as? Int, n > 0, let m = e["mean"] as? Double {
-                    parts.append(L("eng.judgeLine", ["eng": eng, "mean": String(format: "%.1f", m), "n": "\(n)"]))
+        p.terminationHandler = { [weak self] proc in
+            try? log?.close()
+            let status = proc.terminationStatus
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.judgeRunning = nil
+                if let w = self.judgeStopWhy {
+                    self.judgeStopWhy = nil
+                    self.markJudge(file: job.file, why: w, config: c)
+                } else if let again = QualityJudge.requeue(job, status: status) {
+                    self.judgeQueue.append(again)
                 }
+                self.pumpJudge()
             }
-            let line = parts.isEmpty ? L("eng.judgeNone") : L("eng.judge") + parts.joined(separator: ", ")
-            DispatchQueue.main.async { self?.judgeResult = line; self?.judgeRunning = nil }
         }
-        do { try p.run(); judgeRunning = p } catch { judgeResult = L("eng.judgeFailed") }
+        do { try p.run(); judgeRunning = p } catch {
+            try? log?.close()
+            AppLog.app("judge: not started (" + error.localizedDescription + ")")
+        }
+    }
+
+    /// PB-92: a Privacy switch was turned off ("off" or "analytics_off"): a running judge stops at once, sends no further
+    /// request and its scores are marked not to be sent. A call still waiting is skipped with that reason at its turn.
+    func stopJudge(why: String) {
+        guard let p = judgeRunning, p.isRunning else { return }
+        judgeStopWhy = why
+        p.terminate()
+    }
+
+    private func markJudge(file: String, why: String, config c: AppConfig) {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: c.engine.sidecarPython)
+        p.arguments = ["-m", "livetips_m0.quality_judge", "--md", file, "--mark", why,
+                       "--state-dir", (AIRoute.statePath as NSString).deletingLastPathComponent]
+        p.currentDirectoryURL = URL(fileURLWithPath: c.engine.sidecarDir)
+        var env = ProcessInfo.processInfo.environment
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        p.environment = env
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        try? p.run()
     }
 
     /// 0.26.0 (block 1): a notice of the app (NoticeCenter), never a modal alert: a line in the tips window during a call,
@@ -1032,6 +1071,8 @@ final class CallEngine {
             // PB-89: read now, before the hop to the main thread (an Up next switch may start the next call meanwhile)
             let brief = CallBriefSignal.atEnd(transcript: file, chosen: CallBriefSignal.chosen(callRequest), late: lateBrief)
             AnalyticsTracker.onMain { AnalyticsTracker.shared.callEnded(minutes: mins, recorded: CallRecorder.shared.state != "off", lines: lines, stopMs: stopMs, brief: brief) }
+            judgeFacts = ["--minutes", String(min(max(mins, 0), 1440)), "--brief", brief,                     // PB-92
+                          "--type", Analytics.callType(callRequest["call_type"] as? String)]
         }
         AppLog.app("call: ended, \(lines) lines" + (stopMs.map { ", \($0) ms after End call" } ?? ""))
         if lines == 0, let f = file {

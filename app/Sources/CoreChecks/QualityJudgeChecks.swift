@@ -1,0 +1,72 @@
+import Foundation
+import LiveTipsCore
+
+/// PB-92 (CQ3): the switch and its default, the app's rules in their order, the judge environment pinned to the saved
+/// route, the queue (one requeue after a call start) and expiry. The call's rules, the caps, the budget and the stops
+/// are checked by spikes/m0/tests/test_quality_judge_pb92.py.
+func qualityJudgePB92() {
+    // The Privacy switch: on by default, kept when saved off, the developer switch gone
+    expect(AppConfig().shareQuality == true, "PB-92: Rate tips on some calls is on by default")
+    let off = try? JSONDecoder().decode(AppConfig.self, from: Data(#"{"shareQuality": false, "judgeAfterCall": true}"#.utf8))
+    expect(off?.shareQuality == false, "PB-92: a saved off stays off (an old developer switch is ignored)")
+    let enc = (try? JSONEncoder().encode(AppConfig())).flatMap { String(data: $0, encoding: .utf8) } ?? ""
+    expect(enc.contains("\"shareQuality\"") && !enc.contains("judgeAfterCall"), "PB-92: the config saves shareQuality, no judgeAfterCall")
+    // The switch works only under Help improve Pacenote (the row is disabled otherwise)
+    expect(QualityJudge.analyticsOn(shareUsage: true, usageLog: true), "PB-92: analytics on")
+    expect(!QualityJudge.analyticsOn(shareUsage: true, usageLog: false) && !QualityJudge.analyticsOn(shareUsage: false, usageLog: true),
+           "PB-92: Help improve Pacenote off (or the usage log off) disables the switch")
+
+    // The app's rules in the spec's order (1, 2, 12 to 15)
+    typealias R = QualityJudge.Route
+    let ok = R(route: "api", available: true, due: true, rejected: false, nearLimit: false)
+    func why(_ q: Bool = true, _ a: Bool = true, r: R = ok, economy: Bool = false) -> String {
+        QualityJudge.appWhy(shareQuality: q, analytics: a, route: r, economy: economy)
+    }
+    expect(why() == "", "PB-92: every app rule passes")
+    expect(why(false, false) == "off" && why(true, false) == "analytics_off", "PB-92: off, then analytics_off")
+    expect(why(r: R(route: "local", available: true, due: true, rejected: false, nearLimit: false)) == "local_route", "PB-92: the model on this Mac is never the judge")
+    expect(why(r: R(route: "api", available: false, due: true, rejected: false, nearLimit: false)) == "no_route", "PB-92: no key, no route")
+    expect(why(r: R(route: "code", available: true, due: false, rejected: false, nearLimit: false)) == "no_route", "PB-92: an AI that is out, no route")
+    expect(why(r: R(route: "openai", available: true, due: true, rejected: true, nearLimit: false)) == "no_route", "PB-92: a rejected key (PB-97), no route")
+    expect(why(r: R(route: "", available: true, due: true, rejected: false, nearLimit: false)) == "no_route", "PB-92: nothing saved, no route")
+    expect(why(economy: true) == "economy", "PB-92: economy mode")
+    expect(why(r: R(route: "gemini", available: true, due: true, rejected: false, nearLimit: true)) == "near_limit", "PB-92: a metered provider near its limit")
+    expect(why(r: R(route: "code", available: true, due: true, rejected: false, nearLimit: true)) == "", "PB-92: plan routes have no limit rule")
+    expect(why(false, true, r: R(route: "local", available: false, due: false, rejected: true, nearLimit: true), economy: true) == "off",
+           "PB-92: the first failing rule is the reason")
+
+    // The judge environment: pinned to the saved route even when the base has auto, a chain and fallbacks on
+    let base = ["LT_AI_ROUTE": "code", "LT_AI_AUTO": "1", "LT_AI_CHAIN": "[\"code\",\"api\",\"local\"]", "LT_LOCAL_FALLBACK": "1",
+                "LT_GEMINI_FALLBACK": "1", "LT_OPENAI_MODEL": "gpt-6-luna", "CLAUDE_API": "k", "LT_AI_STATE": "/s/ai-routes.json"]
+    let env = QualityJudge.pinEnv(base, route: "openai", openaiModel: "gpt-6.1-sol", geminiModel: "gemini-3.8-flash")
+    expect(env["LT_AI_ROUTE"] == "openai" && env["LT_AI_AUTO"] == "0" && env["LT_AI_CHAIN"] == "[\"openai\"]",
+           "PB-92: one route, no automatic switch, a chain of that route only")
+    expect(env["LT_LOCAL_FALLBACK"] == "0" && env["LT_GEMINI_FALLBACK"] == "0", "PB-92: no model on this Mac, no Gemini plan B")
+    expect(env["LT_AI_STAGE"] == "judge" && env["LT_AI_JOB"] == "after", "PB-92: the ledger counts it as judge, the after job")
+    expect(env["LT_OPENAI_MODEL"] == "gpt-6.1-sol" && env["CLAUDE_API"] == "k" && env["LT_AI_STATE"] == "/s/ai-routes.json",
+           "PB-92: the saved model of After the call; keys and state kept for the child")
+
+    // The queue: a call start sends it back once, a second stop or a normal end does not; expiry after 24 h
+    let t0 = Date(timeIntervalSince1970: 1_790_000_000)
+    let job = QualityJudge.Pending(file: "/c/a.app.md", ended: t0, facts: ["--minutes", "42", "--brief", "chosen"])
+    let again = QualityJudge.requeue(job, status: QualityJudge.requeueExit)
+    expect(again?.stops == 1, "PB-92: a call start puts the run back once")
+    expect(again.flatMap { QualityJudge.requeue($0, status: QualityJudge.requeueExit) } == nil, "PB-92: never twice")
+    expect(QualityJudge.requeue(job, status: 0) == nil && QualityJudge.requeue(job, status: 1) == nil, "PB-92: a finished or failed run is not requeued")
+    expect(!QualityJudge.expired(job, now: t0.addingTimeInterval(23 * 3600)) && QualityJudge.expired(job, now: t0.addingTimeInterval(25 * 3600)),
+           "PB-92: a call waits 24 h at most")
+    let args = QualityJudge.args(job, appWhy: "economy", meLabel: "Me", stateDir: "/s")
+    expect(args.starts(with: ["-m", "livetips_m0.quality_judge", "--md", "/c/a.app.md"]) && args.contains("--ended")
+           && Array(args.suffix(4)) == ["--minutes", "42", "--brief", "chosen"], "PB-92: the judge gets the call, its end and its facts")
+    if let i = args.firstIndex(of: "--app-why") { expect(args[i + 1] == "economy", "PB-92: the app's reason goes to the judge") }
+    else { expect(false, "PB-92: --app-why is passed") }
+    // The i18n texts exist in both languages (the Settings row)
+    for lang in ["en", "uk"] {
+        let path = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Resources/i18n/\(lang).json")
+        let d = (try? JSONSerialization.jsonObject(with: Data(contentsOf: path))) as? [String: Any] ?? [:]
+        expect((d["quality.toggle"] as? String)?.isEmpty == false && (d["quality.toggle.sub"] as? String)?.isEmpty == false,
+               "PB-92: quality.toggle texts in \(lang)")
+        expect(d["set.rateTipsAfterEach"] == nil, "PB-92: the developer switch text is gone (\(lang))")
+    }
+}

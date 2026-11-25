@@ -5,6 +5,18 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Tip quality is scored on a few prepared calls, on your own AI (PB-92, CQ3).** New switch Settings > General >
+  Privacy > Rate tips on some calls, on by default and usable only with Help improve Pacenote on. It replaces the
+  developer switch Settings > AI > Rate tips after each call, which is gone. After a prepared call of 10 minutes or
+  more (enough tips and transcript, the other side speaking, not mostly muted), at most once a day and 3 times a week,
+  the After the call AI saved in Settings > AI scores up to 20 tips against the transcript (useful 1 to 5, on time,
+  correct, with "wrong fact" when the transcript contradicts a tip, concrete, repeated) and lists missed moments
+  where a tip was needed. It never moves to another AI or the model on this Mac; an AI that is out or has a rejected
+  key, economy mode or a provider near its limit skips the call. Budget guard on key routes: about $0.15 a call
+  (fewer tips when the estimate is higher) and $1.00 a month, the spend shows in Settings > Usage with the other after-call work. It never
+  runs during a call (a call that starts pauses it once) and stops at once when either switch is turned off. The
+  result and the reason a call was skipped stay in the call's `.quality.json` on this Mac; nothing is sent to
+  Pacenote yet (CQ4) and the scores are not shown in the app.
 - **A link to a call page (PB-117).** The "..." menu of a past call page has Copy link, next to Open in Notion: it
   copies `pacenote://call/<id>` (the id is the transcript's name, so the link survives moving the call to another
   project). Paste it in Notion, Slack or a task; opening it on a Mac with Pacenote brings Pacenote forward on that call

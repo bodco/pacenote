@@ -392,9 +392,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         m.later = Array(calls.dropFirst().prefix(2))
         m.monthSpend = month
         m.monthCap = cfg.budget.monthlyHardUSD
-        // 2026-10-26 (owner): the last call's cost; the tip rating only when that developer check is on.
-        let judge = cfg.judgeAfterCall ? (ce.judgeRunning != nil ? "rating the tips…" : ce.judgeResult) : ""
-        m.lastCallLine = [ce.lastCallLine, judge].filter { !$0.isEmpty }.joined(separator: " · ")
+        // 2026-10-26 (owner): the last call's cost. PB-92: the tip scores are not shown to the PM (spec Q8).
+        m.lastCallLine = ce.lastCallLine
         m.lastCallDetail = ce.lastCallDetail
         m.thisCallSpend = st.callSpentUSD
         // 0.9.6 Б1: the economy switch shows when there is something to save: any API key (or the agent, or economy on)
