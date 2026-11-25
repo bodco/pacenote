@@ -6,6 +6,7 @@ import hashlib
 import re
 from pathlib import Path
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -14,7 +15,7 @@ CAT = yaml.safe_load(CAT_FILE.read_text(encoding="utf-8"))
 SRC = ROOT / "app" / "Sources"
 
 ENUMS = {
-    "quality_skip": ["judged", "off", "analytics_off", "short", "few_tips", "no_brief", "call_type", "few_lines",
+    "quality_skip": ["judged", "off", "analytics_off", "call_type", "short", "no_brief", "few_tips", "few_lines",
                      "one_sided", "muted", "day_cap", "week_cap", "local_route", "no_route", "economy", "near_limit",
                      "budget", "expired", "failed", "partial"],
     "quality_correct": ["yes", "no", "unknown"],
@@ -57,6 +58,18 @@ def test_catalog_has_both_events_with_closed_types_only():
     assert "quality" in CAT["screens"]["console_analytics"]
 
 
+def test_catalog_equals_the_cq1_draft_when_present():
+    # rules/quality.yaml comes with CQ1 (PB-90); once it is here the catalog must carry exactly its draft
+    draft_file = ROOT / "rules" / "quality.yaml"
+    if not draft_file.exists():
+        pytest.skip("rules/quality.yaml is not merged yet (PB-90)")
+    draft = yaml.safe_load(draft_file.read_text(encoding="utf-8"))
+    for name, values in draft["new_enums"].items():
+        assert CAT["enums"][name] == values, name
+    for ev, params in draft["events"].items():
+        assert CAT["events"][ev] == params, ev
+
+
 def test_embedded_catalog_is_current():
     swift = (SRC / "LiveTipsCore" / "AnalyticsCatalog.swift").read_text(encoding="utf-8")
     assert hashlib.sha256(CAT_FILE.read_bytes()).hexdigest() in swift, "run tools/gen_analytics_catalog.py"
@@ -96,3 +109,7 @@ def test_privacy_and_terms_name_the_scores():
         text = (ROOT / f).read_text(encoding="utf-8")
         assert words in text and "Rate tips on some calls" in text, f
         assert chr(0x2014) not in text, f
+    # spec 10: the Rate tips switch stops only the scoring; the counts follow product analytics; provider and model go
+    en, uk = (ROOT / "PRIVACY.md").read_text(encoding="utf-8"), (ROOT / "PRIVACY.uk.md").read_text(encoding="utf-8")
+    assert "stops the scoring by the AI provider only" in en and "which AI provider and model gave the scores" in en
+    assert "зупиняє лише оцінювання провайдером ШІ" in uk and "провайдер і модель ШІ дали оцінки" in uk

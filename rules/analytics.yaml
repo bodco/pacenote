@@ -57,7 +57,7 @@ enums:
   brief_kind: [none, chosen, auto, late]
   # PB-93 (CQ4, spec docs/specs/PB-90-cq1-call-quality.md 8): call and tip quality. 'off', 'yes' and 'no' stay quoted:
   # yaml.safe_load reads them bare as booleans and the server would drop the event as bad_param.
-  quality_skip: [judged, 'off', analytics_off, short, few_tips, no_brief, call_type, few_lines, one_sided, muted,
+  quality_skip: [judged, 'off', analytics_off, call_type, short, no_brief, few_tips, few_lines, one_sided, muted,
                  day_cap, week_cap, local_route, no_route, economy, near_limit, budget, expired, failed, partial]
   quality_correct: ['yes', 'no', unknown]
   quality_reason: [good, generic, redundant, off_topic, late, wrong_fact, too_long, noise, unclear]
