@@ -444,17 +444,14 @@ final class AnalyticsTracker {
     }
 
     /// The personal switch is off but an organization keeps analytics on (D45): only that organization's events stay
-    /// (review 17.11: what was collected while the switch was on must not go after it is turned off).
+    /// (review 17.11: what was collected while the switch was on must not go after it is turned off). PB-93: the judge's
+    /// scores (tip_scored, a judged call_quality) never stay: only the personal switch allows them.
     private func keepOnlyOrgShared() {
         _ = queue.seal(header, now: Date())
         let on = Set(policy.filter { $0.value == "on" }.keys.map { $0.lowercased() })
         let me = PacenoteAccount.shared.me
         let def = me?.defaultOrg?.isPersonal == false ? me?.defaultOrg?.id.lowercased() : nil
-        queue.filter { route, ev in
-            guard route == "events" else { return false }
-            let o = (ev["o"] as? String)?.lowercased() ?? def
-            return o.map { on.contains($0) } ?? false
-        }
+        queue.filter { route, ev in CallQualityEvents.keptWhenSwitchedOff(route: route, ev, on: on, defaultOrg: def) }
     }
 
     /// Sign-out (review 17.11): what waits for this account goes now with its token; what could not go is dropped, so

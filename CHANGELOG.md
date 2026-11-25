@@ -13,7 +13,8 @@ Pacenote. Earlier versions are described in the commit messages and in
   kind, usefulness 1 to 5, on time, correct, concrete, repeated, a reason code, delay, the PM's own rating). Only
   numbers and fixed codes; the judge's written reason, the tip text and its id stay on the Mac. The scores go only
   with Help improve Pacenote and Rate tips on some calls both on (new setting, on by default; its Settings row comes
-  with the judge, CQ3); an organization's analytics policy sends the call's numbers, never the scores. Each call is
+  with the judge, CQ3); an organization's analytics policy sends the call's numbers, never the scores, and turning off Help improve
+  Pacenote drops scores still waiting in the queue even for such an organization. Each call is
   sent once (`sent` in the file). New lists `quality_skip`, `quality_correct`, `quality_reason`, `quality_rated`,
   `quality_tip_kind`, and the console sub-screen `console_analytics.quality` for CQ5. PRIVACY and TERMS (EN and UK)
   and the Help improve Pacenote text name the scores. Nothing writes `quality.json` yet: the events start once the

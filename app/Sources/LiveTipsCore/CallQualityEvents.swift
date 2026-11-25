@@ -25,6 +25,25 @@ public enum CallQualityEvents {
         return out
     }
 
+    /// A queued event (as the queue keeps it: `e`, `p`) that only Help improve Pacenote allows: a `tip_scored`, or a
+    /// `call_quality` with the judge's numbers (`judged`). An organization's analytics policy does not cover the judge
+    /// (spec 8.3), so these go when the personal switch is turned off, even for an organization that keeps analytics on.
+    public static func needsPersonal(_ ev: [String: Any]) -> Bool {
+        switch ev["e"] as? String {
+        case "tip_scored": return true
+        case "call_quality": return bool((ev["p"] as? [String: Any])?["judged"]) == true
+        default: return false
+        }
+    }
+
+    /// The switch went off while an organization keeps analytics on (D45): a sealed event stays only when it is signed
+    /// in, belongs to an organization in `on` (its own, else the default organization) and is not a judge event.
+    public static func keptWhenSwitchedOff(route: String, _ ev: [String: Any], on: Set<String>, defaultOrg: String?) -> Bool {
+        guard route == "events", !needsPersonal(ev) else { return false }
+        let o = (ev["o"] as? String)?.lowercased() ?? defaultOrg?.lowercased()
+        return o.map { on.contains($0) } ?? false
+    }
+
     /// Final: not eligible (the decision of CQ2), or the judge ended (done, partial, failed, expired).
     public static func isFinal(_ q: [String: Any]) -> Bool {
         if let j = q["judge"] as? [String: Any], let s = j["state"] as? String { return finalStates.contains(s) }

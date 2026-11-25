@@ -5620,6 +5620,33 @@ func callQualityPB93() {
     let off = try? JSONDecoder().decode(AppConfig.self, from: Data(#"{"shareQuality": false}"#.utf8))
     expect(off?.shareQuality == false, "pb93: Rate tips off is kept")
     expect(A.catalog.screens["console_analytics"]?.contains("quality") == true, "pb93: the console Quality page is in the catalog")
+    // review round 6: Help improve turned off while an organization keeps analytics on; the judge's scores already
+    // queued for that organization do not stay (the policy covers usage, not the judge), its other events do
+    let qd = FileManager.default.temporaryDirectory.appendingPathComponent("pn-pb93-q-\(UUID().uuidString)")
+    let fq = A.Queue(dir: qd), t0 = Date(timeIntervalSince1970: 1_795_000_000)
+    let hh = A.Header(install: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", machine: nil, appVersion: "0.28.0", build: "1",
+                      osVersion: "14.6", arch: "arm64", uiLang: "en", rulesVersion: "0.3.0")
+    let unjudged = Q.events(q, personalOn: false, qualityOn: true)[0].p
+    let queuedEvs: [(String, [String: Any], String?)] = [("call_quality", cq, "t1"), ("tip_scored", t1, "t1"),
+        ("call_quality", unjudged, "t1"), ("tip_shown", ["kind": "tip"], "t1"), ("tip_scored", t2, nil), ("tip_shown", ["kind": "tip"], "t2")]
+    for (i, x) in queuedEvs.enumerated() {
+        fq.append(A.Event(e: x.0, t: t0, s: "s1", seq: i + 1, scr: nil, p: x.1, ms: nil, o: x.2), signedIn: true)
+    }
+    _ = fq.seal(hh, now: t0)
+    let dropped = fq.filter { r, ev in Q.keptWhenSwitchedOff(route: r, ev, on: ["t1"], defaultOrg: "t1") }
+    let kept = fq.batches.compactMap { fq.read($0) }.flatMap { ($0.body["events"] as? [[String: Any]]) ?? [] }
+    let keptNames = kept.map { "\($0["e"] ?? "")" }
+    expect(dropped == 4 && keptNames == ["call_quality", "tip_shown"]
+           && (kept.first?["p"] as? [String: Any])?["judged"] as? Bool == false && (kept.first?["p"] as? [String: Any])?["useful_avg"] == nil,
+           "pb93: switch off with an organization on keeps no judge scores \(keptNames)")
+    expect(Q.needsPersonal(["e": "tip_scored"]) && Q.needsPersonal(["e": "call_quality", "p": ["judged": true]])
+           && !Q.needsPersonal(["e": "call_quality", "p": ["judged": false]]) && !Q.needsPersonal(["e": "tip_shown"]),
+           "pb93: only judge events need the personal switch")
+    expect(!Q.keptWhenSwitchedOff(route: "batch", ["e": "tip_shown", "o": "t1"], on: ["t1"], defaultOrg: nil)
+           && !Q.keptWhenSwitchedOff(route: "events", ["e": "tip_shown"], on: ["t1"], defaultOrg: nil)
+           && Q.keptWhenSwitchedOff(route: "events", ["e": "tip_shown", "o": "T1"], on: ["t1"], defaultOrg: nil),
+           "pb93: the organization rule as before (signed in, an organization that is on)")
+    fq.clear()
 }
 
 teamCallsB9()
