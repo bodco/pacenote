@@ -342,6 +342,27 @@ def test_a_failed_reconcile_leaves_the_log_uncompacted_and_is_retried(on, monkey
     st.close()
 
 
+def test_a_direct_hide_whose_reconcile_fails_is_logged_for_the_loader(on, monkeypatch):
+    # spec 13: exclude applied at once under the project lock, then the reconcile fails: the request goes to the log
+    # too, so the loader keeps dropping the call until the next writer reconciles and compacts
+    root, path = T.world(on)
+    select_and_write(root, path)
+    real = REL.reconcile_snapshots
+
+    def boom(store, now=None):
+        raise OSError("disk full")
+    monkeypatch.setattr(REL, "reconcile_snapshots", boom)
+    assert cli("exclude", "--store", path, "--hidden-calls", K)["status"] == "applied"
+    st = S.Store.open(path=path)
+    assert holds_k(snap(path)) and st.log_path.read_text().strip()
+    lo = REL.load_snapshot("", STEM, store_path=path)
+    assert lo and not k_items(lo) and not holds_k(lo)
+    monkeypatch.setattr(REL, "reconcile_snapshots", real)
+    assert cli("ingest", "--store", path, "--root", str(root), "--quiet-seconds", "0", "--no-embed")["ok"]
+    assert not st.log_path.read_text().strip() and not holds_k(snap(path))
+    st.close()
+
+
 # ---------------------------------------------------------------- moves and the guards (7.1)
 
 NEW_K = "2026-11-13-1400-acme-technical-sync"

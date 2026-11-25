@@ -173,6 +173,10 @@ def _state_request(a, kind: str, payload: dict) -> dict:
         if kind == "override" and a.root:
             IG.ingest_sidecars(st, a.root)
         applied = IG.apply_request(st, {"request_id": rid, "kind": kind, "payload": payload, "at": S.now_utc()})
+        if applied and not IG._reconcile(st):
+            # PB-53 G3 (13): the snapshots did not follow; the line in the log keeps the loader dropping it until the
+            # next writer reconciles (its request id is applied already, so that writer only reconciles and compacts)
+            st.append_request(kind, payload, rid)
     return {"ok": True, "status": "applied" if applied else "already applied", "request_id": rid}
 
 

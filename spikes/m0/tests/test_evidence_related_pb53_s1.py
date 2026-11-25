@@ -452,8 +452,14 @@ def test_no_block_quote_in_the_project_folder_except_a_cited_locator(env):
                 piece = " ".join(words[n:n + 21])
                 if len(words) > 20:
                     assert piece not in body, p
-    for p in root.rglob("*.sheet*.json"):
-        assert "snippet:" not in p.read_text(encoding="utf-8") and "claim:" not in p.read_text(encoding="utf-8")
+    keys = [i["item_key"] for i in _select(root, path)["items"]]
+    assert keys
+    for p in root.rglob("*"):                   # no plain item_key in any file under the project root
+        if p.is_file():
+            body = p.read_text(encoding="utf-8", errors="replace")
+            assert not any(k in body for k in keys), p
+            if ".sheet" in p.name:
+                assert not any(x in body for x in ("snippet:", "claim:", "edge:", "topic:")), p
 
 
 def test_incoming_ev_rows_are_dropped_and_ids_survive_a_reorder(env):
@@ -542,6 +548,14 @@ def test_a_kept_row_this_build_did_not_select_is_blanked_without_a_ledger(env):
     rows = json.loads(body)["sources"]
     assert all(s["title"] == "" for s in rows if s["id"].startswith("s-ev-") and s.get("reason") == REL.LINES["gone"])
     assert len({s["n"] for s in rows}) == len(rows)
+    # the keys the app's decoder needs (CoreChecks evidenceRowsPB53): every evidence row, also a blanked one, and
+    # every fact, also one citing an s-ev row
+    for s in rows:
+        if REL.is_ev_row(s):
+            assert {"id", "n", "type", "title", "access", "used"} <= set(s), s
+    facts = [f for b in json.loads(body)["blocks"] for f in b.get("facts") or []]
+    assert any(x["id"] in f.get("source_ids", []) for f in facts)
+    assert all({"id", "text", "source_ids", "status", "origin"} <= set(f) for f in facts)
 
 
 def test_topics_get_the_builds_scope(env, monkeypatch):
@@ -554,3 +568,237 @@ def test_topics_get_the_builds_scope(env, monkeypatch):
     assert req["_client_scope"]
     _select(root, path)
     assert seen and all(sc == req["_client_scope"] for sc in seen)
+
+
+# ---------------------------------------------------------------- walk, Tracker and ids (S1 acceptance gaps)
+
+def test_walk_skips_same_as_and_suggestions_and_needs_both_ends_visible(env):
+    root, path = world(env)
+    q = "Item 13 blocks the SSO integration."
+    st = S.Store.open(path=path)
+    extract(st, TECH, relations=[
+        {"from": "e-item-13", "rel": "same_as", "to": "e-twin", "modality": "statement", "quote": q},
+        {"from": "e-item-13", "rel": "depends_on", "to": "e-guess", "modality": "statement", "quote": q,
+         "suggestion": True}])
+    extract(st, CONTRACT, relations=[{"from": "e-item-13", "rel": "mentions", "to": "e-terms-doc",
+                                      "modality": "statement", "quote": "Payment terms are net 45."}])
+    contract = st.one("SELECT id FROM source WHERE uri=?", (CONTRACT,))[0]
+    st.close()
+    st = S.Store.open(path=path, readonly=True)
+    try:
+        def ends(items):
+            return {x for i in items if i.get("kind") == "edge" for x in (i.get("src"), i.get("dst"))}
+        got, _m, _s = REL.walk(st, ["e-item-13"], k=20, scope=None, as_of=None, exclude=(), suggestions=False)
+        assert {"e-sso", "e-terms-doc"} <= ends(got)
+        assert not any(i.get("rel") == "same_as" or i.get("status") == "suggestion" for i in got)
+        assert not {"e-twin", "e-guess"} & ends(got)
+        bench, _m, _s = REL.walk(st, ["e-item-13"], k=20, scope=None, as_of=None, exclude=())
+        assert any(i.get("status") == "suggestion" for i in bench)          # the bench's walk keeps suggestions
+        assert not any(i.get("rel") == "same_as" for i in bench)            # no walk ever follows same_as
+        # the far end visible only through a source the request excludes: no edge to it
+        hid, _m, _s = REL.walk(st, ["e-item-13"], k=20, scope=None, as_of=None, exclude=(contract,), suggestions=False)
+        assert "e-terms-doc" not in ends(hid) and "e-sso" in ends(hid)
+        SE.prepare(st, None, None, (contract,))
+        vis = {r[0] for r in st.q("SELECT id FROM _ent")}
+        assert ends(hid) <= vis                                             # both ends of every walked edge visible
+    finally:
+        st.close()
+
+
+def test_tracker_cap_and_twin_decide_what_is_taken(env, tmp_path):
+    from livetips_m0.sheet import tracker as TR
+    words = ("alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa quebec"
+             " romeo sierra tango uniform victor whiskey xray yankee zulu").split()
+    ev = [{"op": "add", "id": "c-me-{:02d}".format(i), "text": "Call " + w, "owner": "me", "project": "Reg",
+           "created": "2026-11-{:02d}".format(1 + i % 20), "due": "", "by": "me"} for i, w in enumerate(words)]
+    twin = {"op": "add", "text": "Confirm the IdP owner", "owner": "Mike", "project": "Reg", "due": "", "by": "me"}
+    # the same task in two registers (a folder added to the call twice): the Tracker lists it once
+    for name, evs in (("Reg", ev + [dict(twin, id="c-twin-a", created="2026-11-05")]),
+                      ("Other", [dict(twin, id="c-twin-b", created="2026-11-06")])):
+        (tmp_path / name / "live").mkdir(parents=True)
+        (tmp_path / name / "live" / "commitments.jsonl").write_text("".join(json.dumps(e) + "\n" for e in evs),
+                                                                     encoding="utf-8")
+    tr = TR.collect({"project": {"root": str(tmp_path / "Reg")}, "folders": [str(tmp_path / "Other")],
+                     "today": "2026-11-25"})
+    on_me = {i for x in tr["on_me"] for i in x["ids"]}
+    assert len(tr["on_me"]) == TR.ON_ME_MAX and len(on_me) == TR.ON_ME_MAX
+    cut = {e["id"] for e in ev[:26]} - on_me
+    assert len(cut) == 1                                   # the task the 25 cap cut is not taken
+    waiting = [x for x in tr["waiting"] if x["text"] == "Confirm the IdP owner"]
+    assert len(waiting) == 1 and set(waiting[0]["ids"]) == {"c-twin-a", "c-twin-b"}    # the deduped twin is taken
+    keep = REL.taken_test(set(), on_me | set(waiting[0]["ids"]), {})
+    assert not keep({"kind": "snippet", "source_ids": [1], "locator": {"event_id": "c-twin-b"}})
+    assert keep({"kind": "snippet", "source_ids": [1], "locator": {"event_id": cut.pop()}})
+
+
+def test_a_taken_task_still_seeds_the_walk(env):
+    root, path = world(env)
+    st = S.Store.open(path=path)
+    extract(st, TECH, relations=[{"from": "c-acme-13", "rel": "blocks", "to": "e-sso-mapping", "modality": "statement",
+                                  "quote": "Item 13 blocks the SSO integration."}])
+    st.close()
+    from livetips_m0.sheet import tracker as TR
+    req = CS.with_scope(G.request(root, "codex"))
+    inp = REL.build_inputs(req, [], TR.collect(req))
+    assert "c-acme-13" in inp["taken"]["tasks"]
+    st = S.Store.open(path=path, readonly=True)
+    try:
+        b = REL.select(st, meeting=inp["meeting"], scope=inp["scope"], as_of=inp["as_of"], taken=inp["taken"],
+                       root=str(root), stems=inp["stems"], prep=dict(REL.load_prep(), ms=0))
+    finally:
+        st.close()
+    assert any(s["id"] == "c-acme-13" for s in b["_seeds"])
+    assert any(i.get("root") == "c-acme-13" and "e-sso-mapping" in i["item_key"] for i in b["items"])
+
+
+def test_every_item_key_survives_a_store_rebuild(env):
+    from livetips_m0.evidence import __main__ as EM
+    root, path = world(env)
+    a = sorted(i["item_key"] for i in _select(root, path)["items"])
+    st = S.Store.open(path=path)
+    ids0 = {r[0] for r in st.q("SELECT id FROM claim")}
+    EM.rebuild(st, str(root), quiet_s=0, voices={})
+    _entity(st, "e-pad")
+    with st.conn:               # occupy the old row ids, so the extraction below comes back renumbered
+        for i in range(len(ids0) + 2):
+            st.conn.execute("INSERT INTO claim(subject_id, predicate, value, modality, said_at, status, origin, nkey)"
+                            " VALUES ('e-pad', 'said', ?, 'statement', '2026-01-01', 'accepted', 'llm', ?)",
+                            (str(i), "pad|" + str(i)))
+    # the extraction back as the worker brings it (from the files' text), under new row ids
+    extract(st, TECH, relations=[{"from": "e-item-13", "rel": "blocks", "to": "e-sso", "modality": "statement",
+                                  "quote": "Item 13 blocks the SSO integration."}],
+            claims=[{"subject": "e-idp", "predicate": "status", "value": "waiting", "modality": "statement",
+                     "quote": "Waiting for client confirmation on the IdP."}])
+    extract(st, "docs/shared/security.md", claims=[{"subject": "e-review", "predicate": "status", "value": "waiting",
+                                                    "modality": "statement", "quote": LONG}])
+    extract(st, CONTRACT, claims=[{"subject": "e-terms", "predicate": "value", "value": "net 45",
+                                   "modality": "statement", "quote": "Payment terms are net 45."}])
+    with st.conn:
+        st.conn.execute("DELETE FROM claim WHERE subject_id='e-pad'")
+        st.conn.execute("INSERT INTO run(kind, started_at, status) VALUES ('extract', ?, 'done')", (S.now_utc(),))
+    assert not ids0 & {r[0] for r in st.q("SELECT id FROM claim")}     # every claim row has a new id
+    st.close()
+    b = sorted(i["item_key"] for i in _select(root, path)["items"])
+    assert a == b
+
+
+def test_a_regenerated_topic_summary_with_the_same_text_keeps_its_key():
+    class _St:
+        def __init__(self, claims, edges):
+            self.claims, self.edges = claims, edges
+
+        def one(self, sql, args):
+            return (self.claims.get(args[0]),) if "FROM claim" in sql else self.edges.get(args[0])
+    first = _St({3: "e-terms|value|statement|3f04174b98"}, {5: ("e-item-13", "blocks", "e-sso", "statement")})
+    again = _St({41: "e-terms|value|statement|3f04174b98"}, {77: ("e-item-13", "blocks", "e-sso", "statement")})
+    t1 = {"kind": "topic", "id": 2, "text": "SSO: item 13 blocks it; terms are net 45.",
+          "cites": [{"kind": "claim", "id": 3}, {"kind": "edge", "id": 5}]}
+    t2 = dict(t1, id=9, cites=[{"kind": "edge", "id": 77}, {"kind": "claim", "id": 41}])
+    assert REL.item_key(t1, first) == REL.item_key(t2, again)               # renumbered rows, same text: same key
+    assert REL.item_key(dict(t2, text="SSO: changed."), again) != REL.item_key(t1, first)
+
+
+def test_the_calls_own_stems_exclude_its_brief_and_sheet_too(env):
+    root, path = world(env)
+    stem = "2026-11-12-1400-acme-technical-sync"
+    for ext, body in ((".brief.md", "# Brief\n\nThe brief names the SSO tenant.\n"),
+                      (".sheet.md", "# Sheet\n\nThe sheet names the SSO tenant.\n")):
+        G.put(root, "live/2026-11-12-acme-technical-sync/" + stem + ext, body, "2026-11-12")
+    st = S.Store.open(path=path)
+    IG.ingest(st, str(root), quiet_s=0, voices={})
+    st.close()
+    st = S.Store.open(path=path, readonly=True)
+    try:
+        own = {r[0] for r in st.q("SELECT id FROM source WHERE uri LIKE ?", ("live/2026-11-12-acme-technical-sync/%",))}
+        ids, _u, _m = REL.source_ids(st, [], root=str(root), stems=[stem])
+        assert own and own <= ids
+    finally:
+        st.close()
+
+
+def _also_elsewhere(root, path):
+    # a shared copy the call's words also reach ("Acme"): the same claim, stated in a second file
+    G.put(root, "docs/shared/terms-copy.md", "# Acme terms copy\n\nPayment terms are net 45.\n", "2026-11-14")
+    st = S.Store.open(path=path)
+    IG.ingest(st, str(root), quiet_s=0, voices={})
+    extract(st, "docs/shared/terms-copy.md", claims=[{"subject": "e-terms", "predicate": "value", "value": "net 45",
+                                                      "modality": "statement", "quote": "Payment terms are net 45."}])
+    st.close()
+
+
+def test_exclude_paths_from_the_request_hide_a_fact_stated_only_there(env):
+    root, path = world(env)
+    on, _s, _z = run(root, "codex", path)
+    assert "net 45" in "\n".join(ev_texts(on["prompt"]).values())
+    for form in _abs_forms(root, CONTRACT):
+        cap, _s, _z = run(root, "codex", path, evidence={"store": path, "exclude_paths": [form]})
+        assert "net 45" not in "\n".join(ev_texts(cap["prompt"]).values()), form
+
+
+def test_exclude_paths_keep_a_fact_also_stated_elsewhere(env):
+    root, path = world(env)
+    _also_elsewhere(root, path)
+    b = _select(root, path, exclude=[str(root / CONTRACT)])
+    hit = [i for i in b["items"] if "net 45" in i["text_rendered"]]
+    assert hit and all(q.get("source_id") != _sid(path, CONTRACT) for i in hit for q in REL._quotes(i))
+
+
+def _sid(path, uri):
+    st = S.Store.open(path=path, readonly=True)
+    try:
+        return st.one("SELECT id FROM source WHERE uri=?", (uri,))[0]
+    finally:
+        st.close()
+
+
+def test_a_stale_scope_says_scope_stale(env):
+    root, path = world(env)
+    assert CS.with_scope(G.request(root, "codex"))["_client_scope"]
+    assert _select(root, path)["scope_stale"] is False
+    st = S.Store.open(path=path)
+    with st.conn:
+        st.set_meta("label_universe", '["acme"]')       # the folder list changed after the last index (globex new)
+    st.close()
+    b = _select(root, path)
+    assert b["scope_stale"] is True
+    req = CS.with_scope(G.request(root, "codex"))
+    assert REL.LINES["scope_stale"].format(client="Acme") in REL.readiness_lines(b["readiness"], len(b["items"]),
+                                                                                  req["_client_scope"], True)
+
+
+def test_ms_stops_selection_inside_the_walk(env, monkeypatch):
+    root, path = world(env)
+    st = S.Store.open(path=path, readonly=True)
+    try:
+        calls = []
+        got, _m, stats = REL.walk(st, ["e-item-13", "e-sso"], k=20, scope=None, as_of=None, exclude=(),
+                                  deadline=lambda: calls.append(1) or len(calls) > 1)
+        assert stats["truncated"] and stats["cards"] == 1      # checked before every card, not only between roots
+    finally:
+        st.close()
+    real = SE.entity_card
+    monkeypatch.setattr(SE, "entity_card", lambda *a, **k: time.sleep(0.02) or real(*a, **k))
+    b = _select(root, path, prep=dict(REL.load_prep(), ms=1))
+    assert b["truncated"] is True
+
+
+def test_filter_text_drops_no_line_of_the_block_on_every_scope(env):
+    root, path = world(env)
+    scopes = []
+    for title, theirs in (("Acme weekly status", [{"name": "Emily Parker", "company": "Acme"}]),
+                          ("Globex weekly", [{"name": "Sarah Miller", "company": "Globex"}]),
+                          ("Northpoint planning", [])):
+        req = CS.with_scope(G.request(root, "codex", meeting={"title": title, "start": G.START},
+                                      participants={"ours": [{"name": "Mike Carter"}], "theirs": theirs}))
+        sc = req["_client_scope"]
+        scopes.append((sc or {}).get("client"))
+        inp = REL.build_inputs(req, [], None)
+        st = S.Store.open(path=path, readonly=True)
+        try:
+            b = REL.select(st, meeting=inp["meeting"], scope=inp["scope"], as_of=inp["as_of"], taken=inp["taken"],
+                           root=str(root), stems=inp["stems"], prep=dict(REL.load_prep(), ms=0))
+        finally:
+            st.close()
+        for k in REL.children(b):
+            assert CS.filter_text(sc, k["text"])[1] == 0, (title, k["id"])
+    assert {"acme", "globex"} <= {str(s).lower() for s in scopes if s}

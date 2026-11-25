@@ -2748,7 +2748,7 @@ func evidenceRowsPB53() {
       {"id":"s-ev-81f5e3dc433046d0","type":"evidence_item","title":"","auto":true,"parent":"s-evidence","reason":"its source is no longer available","why":[],"item_id":"81f5e3dc433046d0","n":2,"used":"skipped","access":"ok"},
       {"id":"s-evidence","type":"evidence","title":"Related evidence (project memory)","auto":true,"access":"ok","used":"full","reason":"Project memory: 1 related items.","why":["related evidence"],"readiness":"ready","n":3}],
      "blocks":[{"id":"b-my_focus","type":"my_focus","title":"My focus","visible":true,"only_if_data":false,"order":0,"edited_by_user":false,
-       "facts":[{"id":"f-1","text":"Payment terms are net 45.","source_ids":["s-ev-f7447b57d60a121d"],"status":"found"}]}]}
+       "facts":[{"id":"f-1","text":"Payment terms are net 45.","source_ids":["s-ev-f7447b57d60a121d"],"status":"found","origin":"model"}]}]}
     """
     if let s = try? MeetingSheetIO.decode(Data(json.utf8)), s.sources.count == 3 {
         expect(s.sources[0].type.rawValue == "evidence_item" && s.sources[0].parent == "s-evidence" && s.sources[0].used == .full
