@@ -2,7 +2,7 @@
  "schema": "pacenote.bench.g0/2",
  "variant": "C",
  "date": "2026-11-25",
- "commit": "7db3d3e",
+ "commit": "24ec5fd",
  "fixture_sha": "26d3ec6b228f19a9",
  "gold_sha": "180234bba3fef52c",
  "route": "codex",
@@ -121,10 +121,10 @@
     "answer_text_rate": 50.0,
     "answer_text": 2,
     "leaks": 0,
-    "p50_ms": 8.38,
-    "p95_ms": 10.32,
-    "index_build_ms": 83.7,
-    "cold_ms": 19.2
+    "p50_ms": 3.92,
+    "p95_ms": 6.0,
+    "index_build_ms": 71.6,
+    "cold_ms": 10.8
    },
    "after": {
     "duplicates": 3,
@@ -261,10 +261,10 @@
     "answer_text_rate": 100.0,
     "answer_text": 3,
     "leaks": 0,
-    "p50_ms": 6.5,
-    "p95_ms": 7.61,
-    "index_build_ms": 84.5,
-    "cold_ms": 19.2
+    "p50_ms": 3.7,
+    "p95_ms": 4.55,
+    "index_build_ms": 50.3,
+    "cold_ms": 9.5
    },
    "after": {
     "duplicates": 2,
@@ -393,10 +393,10 @@
     "answer_text_rate": 100.0,
     "answer_text": 3,
     "leaks": 0,
-    "p50_ms": 4.98,
-    "p95_ms": 16.95,
-    "index_build_ms": 97.2,
-    "cold_ms": 11.7
+    "p50_ms": 4.47,
+    "p95_ms": 4.85,
+    "index_build_ms": 53.9,
+    "cold_ms": 11.3
    },
    "after": {
     "duplicates": 0,
@@ -2113,10 +2113,10 @@
      ],
      "latency": {
       "engine": "evidence store",
-      "live_p50_ms": 9.69,
-      "live_p95_ms": 32.39,
-      "prep_p50_ms": 9.07,
-      "prep_p95_ms": 19.73
+      "live_p50_ms": 7.01,
+      "live_p95_ms": 13.69,
+      "prep_p50_ms": 6.72,
+      "prep_p95_ms": 12.56
      },
      "fixture": {
       "recorded": true,
@@ -3847,10 +3847,10 @@
      ],
      "latency": {
       "engine": "evidence store",
-      "live_p50_ms": 43.16,
-      "live_p95_ms": 69.32,
-      "prep_p50_ms": 41.74,
-      "prep_p95_ms": 67.11
+      "live_p50_ms": 29.28,
+      "live_p95_ms": 47.81,
+      "prep_p50_ms": 30.18,
+      "prep_p95_ms": 48.61
      },
      "fixture": {
       "recorded": true,
@@ -3952,27 +3952,27 @@
  "prep": {
   "gold_version": 1,
   "gold_sha256": "dd27b0eb4c325b14a7b90ffdc1ad7230beea63ebc9bc6025c162218c1b14ab0b",
-  "overlay_sha": "9f082c06cd940409",
-  "topics_sha": "e9723c7ea98f502c",
-  "code_sha": "b6c3ee8f4420b33c",
+  "overlay_sha": "34dd5c1d1863bbb4",
+  "topics_sha": "24c6d40e0b74c606",
+  "code_sha": "9bd9ab87401060c4",
   "tree_dirty": true,
   "caveat": "The prep gold and the overlay's extraction are authored by the team that knows the fixture (route: authored), not a real model's output: C-prep numbers measure selection, ranking, budget and access on that extraction, not extraction quality (spec 12.4, 12.5).",
   "seeds_checked": false,
   "hop_facts": 9,
   "fixture": {
    "recorded": true,
-   "hits": 74,
+   "hits": 75,
    "misses": 0,
    "tokens": 0,
    "extractors": [
     "g2-s3-1:b7b1324472",
     "g3-s2-prep:authored"
    ],
-   "items_kept": 357,
+   "items_kept": 358,
    "items_dropped": 24,
    "state": "ok",
    "generated_docs": 0,
-   "overlay_answers": 10,
+   "overlay_answers": 11,
    "topics": {
     "summarised": 17,
     "invalid": 0,
@@ -4279,26 +4279,143 @@
   "c_text_reach": {
    "k": 200,
    "seed_words": true,
-   "reached": 8,
+   "reached": 0,
    "total": 9,
    "per_target": {
+    "prep-acme-weekly-2026-11-17": [],
+    "prep-globex-weekly-2026-11-18": [],
+    "prep-acme-technical-2026-11-19": [],
+    "prep-initech-kickoff-2026-11-20": []
+   },
+   "seed_names": {
     "prep-acme-weekly-2026-11-17": [
-     "pw-security-thursdays",
-     "pw-cutover-window"
+     "Mike",
+     "send the pilot timeline to Mike",
+     "send Mike a short risk list every Monday",
+     "send Mike the updated rollout checklist",
+     "try to confirm the pilot user list",
+     "confirm the SSO user mapping for item 13 with the security team",
+     "share the revised rollout checklist with Mike",
+     "send mike a short risk list every monday",
+     "weekly risk list",
+     "share the revised rollout checklist with mike",
+     "pilot timeline",
+     "send the pilot timeline to mike",
+     "rollout checklist update",
+     "send mike the updated rollout checklist",
+     "confirm the sso user mapping for item 13 with the security team",
+     "Acme change freeze from December 15 to January 5: go-live must land before December 15.",
+     "acme change freeze",
+     "acme change freeze from december 15 to january 5: go-live must land before december 15.",
+     "change freeze",
+     "The pilot starts with 40 users from the Acme support team.",
+     "the pilot starts with 40 users from the acme support team.",
+     "The Acme go-live date of December 8 stays.",
+     "the acme go-live date of december 8 stays.",
+     "The Acme pilot grows from 40 to 60 users: the billing team joins.",
+     "the acme pilot grows from 40 to 60 users: the billing team joins.",
+     "Acme pilot training sessions",
+     "acme pilot training sessions",
+     "training sessions",
+     "mike",
+     "Acme archive purge",
+     "acme archive purge",
+     "archive purge",
+     "the archive purge",
+     "Acme item 13",
+     "acme item 13",
+     "item 13",
+     "sso user mapping",
+     "пункт 13",
+     "Renew the Acme staging TLS certificate",
+     "certificate renewal",
+     "renew the acme staging tls certificate",
+     "renew the staging tls certificate",
+     "Acme mobile rollout",
+     "acme mobile rollout",
+     "mobile rollout",
+     "the mobile rollout"
     ],
     "prep-globex-weekly-2026-11-18": [
-     "pg-countersign",
-     "pg-ledger-paused"
+     "Sarah",
+     "send a sample invoice file for item 13",
+     "Globex finance dashboard",
+     "send Sarah the invoice export mockup",
+     "invoice export mockup",
+     "send sarah the invoice export mockup",
+     "sample invoice file",
+     "Globex export is CSV only, no PDF.",
+     "globex export is csv only, no pdf.",
+     "Globex item 13: invoice export to CSV for the finance team.",
+     "globex item 13: invoice export to csv for the finance team.",
+     "sarah",
+     "Globex PDF export",
+     "globex pdf export",
+     "pdf export",
+     "the pdf export",
+     "Globex item 13",
+     "globex invoice export",
+     "globex item 13",
+     "invoice export",
+     "invoice export to csv",
+     "item 13",
+     "finance dashboard",
+     "globex finance dashboard",
+     "the finance dashboard",
+     "Globex March invoice run",
+     "globex march invoice run",
+     "march invoice run",
+     "the march invoice run"
     ],
     "prep-acme-technical-2026-11-19": [
-     "pt-vendor-support",
-     "pt-kyle-leave"
+     "Emily",
+     "Acme reporting module",
+     "send the IdP metadata file for item 13",
+     "send the idp metadata file for item 13",
+     "Acme SSO uses SAML, not OIDC.",
+     "acme sso uses saml, not oidc.",
+     "Acme pilot training sessions",
+     "acme pilot training sessions",
+     "training sessions",
+     "acme reporting module",
+     "reporting module",
+     "the reporting module",
+     "Acme technical sync 2026-11-12",
+     "acme technical sync",
+     "acme technical sync 2026-11-12",
+     "Acme archive purge",
+     "acme archive purge",
+     "archive purge",
+     "the archive purge",
+     "emily",
+     "Acme item 13",
+     "acme item 13",
+     "item 13",
+     "sso user mapping",
+     "пункт 13",
+     "Renew the Acme staging TLS certificate",
+     "certificate renewal",
+     "renew the acme staging tls certificate",
+     "renew the staging tls certificate",
+     "Acme mobile rollout",
+     "acme mobile rollout",
+     "mobile rollout",
+     "the mobile rollout",
+     "Item 13 blocks the SSO integration until the IdP metadata arrives.",
+     "item 13 blocks the sso integration until the idp metadata arrives."
     ],
     "prep-initech-kickoff-2026-11-20": [
-     "pi-tampa",
-     "pi-backups"
+     "Jessica",
+     "Initech",
+     "initech",
+     "Initech data migration",
+     "data migration",
+     "initech data migration",
+     "the data migration",
+     "jessica"
     ]
-   }
+   },
+   "reached_by": {}
   },
   "C_prep": {
    "status": "not_run",
@@ -4307,14 +4424,15 @@
   "checks": {
    "gold_matches_a": true,
    "fixture_ok": true,
-   "words_reach_no_hop_fact": true
+   "words_reach_no_hop_fact": true,
+   "seed_words_reach_no_hop_fact": true
   },
   "checks_pass": true,
   "gate": {
    "pass": null,
    "why": "B-prep and C-prep call related.select (PB-53 S1), which is not on this branch's base yet; the S2 gate of spec 12.4 is evaluated once S1 is merged"
   },
-  "seconds": 15.68
+  "seconds": 11.05
  },
  "blocked_connections": 0,
  "totals": {
@@ -4327,8 +4445,8 @@
   "live_total": 10,
   "live_answer_text_rate": 80.0,
   "live_leaks": 0,
-  "lookup_p50_ms": 6.5,
-  "lookup_p95_ms": 10.54,
+  "lookup_p50_ms": 3.95,
+  "lookup_p95_ms": 5.48,
   "duplicates": 5,
   "wrong_identity": 4,
   "suggested": 8,
@@ -4337,6 +4455,6 @@
   "false_agreed": 0,
   "false_proposal": 0
  },
- "seconds": 80.65,
+ "seconds": 55.13,
  "label": "pb53s2r3"
 }

@@ -1845,26 +1845,94 @@ def probe_v1_misses(ctx: dict, gold: dict, a_v1: List[dict], ks=(6, 12, 24)) -> 
                 reach[max(ks)], len(miss), "/".join(str(reach[k]) for k in ks))}
 
 
+def seed_names(st, t: dict) -> List[str]:
+    """The target's seed words, built by the bench without related (S1), each rule of spec 5.2 step 2 widened (any
+    status, any date, no count cap) and with every visible alias: the invite names and the hop facts' reason.seed names,
+    every person an invite name (or its first word) is an alias of, every register task of the series' calls, of the
+    target's client or whose text names it, every task, decision and risk a revision of the series carries, every task
+    entity of the client, and every entity a visible alias of which occurs in the title, the agenda or the note. Rules
+    as in S1's related.seeds at the time of writing, so a hop fact this query cannot reach is not reached by C's
+    seed names either; not related's own output, so seeds_checked stays false."""
+    out = [str(p.get("name") or "") for p in t.get("theirs") or []]
+    for f in t.get("expect") or []:
+        s = (f.get("reason") or {}).get("seed") if f.get("via") in HOP_VIAS else None
+        out += [str(x) for x in (s if isinstance(s, list) else [s]) if x]
+    ids = set()
+    for n in [x for x in out if x]:
+        ids |= {r[0] for r in st.q("SELECT a.entity_id FROM alias a JOIN entity e ON e.id=a.entity_id WHERE e.type="
+                                   "'person' AND a.alias_norm IN (?, ?) AND a.status<>'rejected'",
+                                   (ES.norm_alias(n), ES.norm_alias(n.split()[0])))}
+    # 5.2 step 2: tasks of the series or naming the client (here: every task of the client or naming it, open or not),
+    # decisions and risks of the series' calls (here: every one any revision of the series carries, any date)
+    clients = {norm(t.get("client") or "")} | {norm(c) for c in t.get("companies") or []}
+    clients.discard("")
+    series = t.get("series") or ""
+    for r in st.q("SELECT e.id, e.client, e.name, group_concat(a.alias_norm, ' ') FROM entity e LEFT JOIN alias a ON "
+                  "a.entity_id=e.id AND a.status<>'rejected' WHERE e.type='task' GROUP BY e.id"):
+        text = norm((r[2] or "") + " " + (r[3] or ""))
+        if norm(r[1] or "") in clients or any(re.search(r"(?<!\w)" + re.escape(c) + r"(?!\w)", text) for c in clients):
+            ids.add(r[0])
+    # register tasks (they carry no entity_rev): every one, any status and any client, whose add or joined call is of
+    # the series, whose client is the target's, or whose text names the client
+    for tid, it in IG.register_fold_at(st, ES.utc(t["as_of"]), passing=False).items():
+        calls = [str(it.get("call") or "")] + [str(h.get("call") or "") for h in it.get("history") or []]
+        hc = {norm(str(it.get("client") or ""))} | {norm(str(h.get("client") or "")) for h in it.get("history") or []}
+        text = str(it.get("text") or "")
+        if (series and (str(it.get("series") or "") == series or any(series in c for c in calls))) or hc & clients \
+                or any(c in text.lower() for c in clients):
+            out.append(text)
+            ids.add(tid)
+    if series:
+        ids |= {r[0] for r in st.q("SELECT DISTINCT er.entity_id FROM entity_rev er JOIN revision rv ON rv.id="
+                                   "er.revision_id JOIN source s ON s.id=rv.source_id JOIN entity e ON e.id=er.entity_id"
+                                   " WHERE e.type IN ('task','decision','risk') AND (instr(s.uri, ?) > 0 OR"
+                                   " substr(coalesce(s.call_key, ''), 17)=?)", (series, series))}
+    said = norm(" ".join([t.get("title") or "", t.get("note") or ""] + [str(a) for a in t.get("agenda") or []]))
+    for r in st.q("SELECT entity_id, alias_norm FROM alias WHERE status<>'rejected'"):
+        if r[1] and re.search(r"(?<!\w)" + re.escape(norm(r[1])) + r"(?!\w)", said):
+            ids.add(r[0])
+    for eid in sorted(ids):
+        out += [r[0] for r in st.q("SELECT name FROM entity WHERE id=?", (eid,))]
+        out += [r[0] for r in st.q("SELECT alias_norm FROM alias WHERE entity_id=? AND status<>'rejected' ORDER BY "
+                                   "alias_norm", (eid,))]
+    seen, uniq = set(), []
+    for x in out:
+        if x and x not in seen:
+            seen.add(x)
+            uniq.append(x)
+    return uniq
+
+
 def b_text_reach(ctx: dict, gp: dict, k: int = 200, seed_words: bool = False) -> dict:
     """The gold's independence from words, measured: a B-style search (snippets, mode prep, the call's title, agenda and
     note, its scope and as_of, k large enough that the cut hides nothing) and the hop facts its returned text holds.
-    The quote check of check_prep_gold cannot see a snippet's heading; this can. Reported; B-prep proper needs S1."""
-    st, hit, per = ctx["store"], 0, {}
-    # seed_words: C's query also carries the seed names; a superset of them, every task, decision and risk name in the
-    # store, so a heading cannot hand C a hop fact through a seed's words either
-    extra = [r[0] for r in st.q("SELECT name FROM entity WHERE type IN ('task','decision','risk') ORDER BY id")] \
-        if seed_words else []
+    The quote check of check_prep_gold cannot see a snippet's heading or the other lines of its file; this can.
+    seed_words: C's query (spec 12.2), B's query plus each target's own seed_names; must reach no hop fact either, else
+    "C at least B + 4" would count a word match as a graph hop. Gated in checks; B-prep proper needs S1."""
+    st, hit, per, words_of, by_name = ctx["store"], 0, {}, {}, {}
     for t in gp["targets"]:
+        extra = seed_names(st, t) if seed_words else []
         scope = scope_of(ctx, {"title": t["title"], "companies": t.get("companies") or []})
-        q = " ".join([t["title"]] + [str(a) for a in t.get("agenda") or []] + [t.get("note") or ""] + extra)
-        res = SE.search(st, q, scope=scope, as_of=ES.utc(t["as_of"]), exclude=ctx["pm_excluded"], kinds=("snippet",),
-                        mode="prep", budget=SE.Budget(k=k, chars=10 ** 9, ms=10 ** 9))
-        text = "\n".join(item_text(i) for i in res["items"])
-        got = [f["id"] for f in t["expect"] if f["via"] in HOP_VIAS and has_phrase(text, f["any"])]
+        base = [t["title"]] + [str(a) for a in t.get("agenda") or []] + [t.get("note") or ""]
+
+        def reached(words: List[str]) -> List[str]:
+            res = SE.search(st, " ".join(base + words), scope=scope, as_of=ES.utc(t["as_of"]), exclude=ctx["pm_excluded"],
+                            kinds=("snippet",), mode="prep", budget=SE.Budget(k=k, chars=10 ** 9, ms=10 ** 9))
+            text = "\n".join(item_text(i) for i in res["items"])
+            return [f["id"] for f in t["expect"] if f["via"] in HOP_VIAS and has_phrase(text, f["any"])]
+        got = reached(extra)
         per[t["id"]] = got
+        if seed_words:
+            words_of[t["id"]] = extra
+            for fid in got:          # which seed word alone reaches it (the fix is in that word's file)
+                by_name[fid] = [n for n in extra if fid in reached([n])]
         hit += len(got)
     total = sum(1 for t in gp["targets"] for f in t["expect"] if f["via"] in HOP_VIAS)
-    return {"k": k, "seed_words": seed_words, "reached": hit, "total": total, "per_target": per}
+    out = {"k": k, "seed_words": seed_words, "reached": hit, "total": total, "per_target": per}
+    if seed_words:
+        out["seed_names"] = words_of
+        out["reached_by"] = by_name
+    return out
 
 
 def run_prep_gold(v, gold: dict, gold2: dict, gold2_sha: str, tmp: Path, site: str) -> dict:
@@ -1895,7 +1963,8 @@ def run_prep_gold(v, gold: dict, gold2: dict, gold2_sha: str, tmp: Path, site: s
     fx = out.get("fixture") or {}
     out["checks"] = {"gold_matches_a": out.get("gold_matches_a") is True,
                      "fixture_ok": fx.get("state") != "error",
-                     "words_reach_no_hop_fact": (out.get("b_text_reach") or {}).get("reached") == 0}
+                     "words_reach_no_hop_fact": (out.get("b_text_reach") or {}).get("reached") == 0,
+                     "seed_words_reach_no_hop_fact": (out.get("c_text_reach") or {}).get("reached") == 0}
     out["checks_pass"] = all(out["checks"].values())
     out["gate"] = {"pass": None, "why": PREP_PENDING}
     out["seconds"] = round(time.time() - t0, 2)

@@ -304,14 +304,16 @@ case) and the four readiness cases.
 edge; extraction entities and people do (the one task with edges is Globex's "send a sample invoice file for item
 13"). Nearly every frozen hop quote also names its client or a word of the series' own
 tasks, so under the rule "a hop fact shares no content word with the call" it cannot count as a hop. The prep gold
-therefore runs on the gold v2 project plus `fixtures/prep/` (10 small files and their authored extraction in
+therefore runs on the gold v2 project plus `fixtures/prep/` (11 small files and their authored extraction in
 `overlay.yaml`), used only by the prep run. `fixtures/v2`, `fixtures/extract` and `fixtures/topics` are unchanged,
 and `prep/` is outside `fixture_sha`. 9 hop facts (2 Acme weekly, 2 Acme technical, 3 Globex, 2 Initech). Each chain
 starts at a person on the invite (Mike, Sarah, Jessica) or at an entity named in the call's note (reporting module,
 finance dashboard). Each row says which (`start`), so a fact that rests on the note is visible as such. The overlay's
 headings and lines name no client and no word of a target's title or note (the entity names keep the client), so a
 word search cannot reach a hop fact through a heading. `prep.b_text_reach` measures it: a B-style search with the
-title, agenda and note and no k cut (k=200) reaches 0 of the 9 hop facts. Before this rewrite it reached 6.
+title, agenda and note and no k cut (k=200) reaches 0 of the 9 hop facts. Before this rewrite it reached 6. A file
+that holds a hop fact also holds no seed name: since fix round 7 Jessica's owns edge is in its own file
+(`docs/initech/export-owner.md`), apart from the Tampa fact, as Globex item 13's edge already was.
 
 **Not independent.** The gold and the overlay's extraction were written by the team that knows the fixture (route
 `authored`). C-prep numbers will measure selection, ranking, budget and access on that extraction, not a real
@@ -325,19 +327,20 @@ A's actual pack (`a_prep_gold`): every target whose A Tracker text holds an open
 a person on its invite has a Tracker `in_a` fact (since fix round 3 this comes from the Tracker text, not from a fixed
 client list), worded as only the Tracker line is (in the Tracker source, nowhere else).
 
-Results (fix round 3, `results/{A,B,C}-2026-11-25-pb53s2r3.json`, against `-s4r2`; the earlier S2 result files
-`-pb53s2`, `-pb53s2r`, `-pb53s2r2` and `-s2base` are superseded and are to be removed before the merge): **A, B and C unchanged**. A deep diff of each against its `-s4r2` file, leaving out the `prep` block,
+Results (rerun in fix round 7 under the same name, `results/{A,B,C}-2026-11-25-pb53s2r3.json`, against `-s4r2`; the
+earlier S2 result files `-pb53s2`, `-pb53s2r`, `-pb53s2r2` and `-s2base` are superseded and are to be removed before
+the merge): **A, B and C unchanged**. A deep diff of each against its `-s4r2` file, leaving out the `prep` block,
 differs only in timing fields (`cold_ms`, `index_build_ms`, lookup times). The S2 gate (B) and the S2+S3+S4 gate (C)
 pass; C answers 10 live questions, as in `s4r2`. Each file records `prep.code_sha`, a hash of the bench, its golds and
 fixtures, the engine package and the shared rules, and `prep.tree_dirty`. The runs were made before the round's commit,
-so `commit` names its parent; `python3 bench/g0/run.py --code-sha` at the commit prints the same hash
-(`b6c3ee8f4420b33c`). Run time at a load average of 30 to 55: A 16 s (the `prep` block 5 s), B 31 s (7 s), C 81 s
-(16 s, with the topic step). Then:
+so `commit` names its parent and `tree_dirty` is true; `python3 bench/g0/run.py --code-sha` at the commit prints the
+same hash (`9bd9ab87401060c4`). Run time: A 19 s (the `prep` block 5 s), B 24 s (4 s), C 55 s (11 s, with the topic
+step). Then:
 
 - The gold matches A's actual pack on all 4 targets: every `in_a` fact is in A's `## Sources`, no `expect` fact is.
   This check removed two authored `in_a` facts on the first run: A does not carry the notes-only calls of Nov 7
   (weekly) and Nov 6 (technical sync).
-- Overlay replay: 74 extraction fixture hits, 0 misses, 10 overlay answers, 357 items kept, 24 dropped (27 on the gold
+- Overlay replay: 75 extraction fixture hits, 0 misses, 11 overlay answers, 358 items kept, 24 dropped (27 on the gold
   v2 project alone: the overlay's entities join the validator's catalog, so 3 frozen items now resolve; prep project
   only); 17 topics. Since fix round 3 the topic step replays fixtures, as spec 12.2 asks: 12 summary requests are
   answered from the frozen `fixtures/topics`, and 5 (the ones the overlay's claims change) from
@@ -351,11 +354,19 @@ so `commit` names its parent; `python3 bench/g0/run.py --code-sha` at the commit
 - v1 prep facts on the gold v2 project with the prep overlay, A: 16 of 20 (labelled; the v1 column stays on the v1 project).
 - Spec 12.1 line: a B-style text search with the call title alone reaches 2 of A's 4 v1 misses on the gold v2 project
   with the prep overlay (k=6/12/24: 0/1/2).
-- `prep.c_text_reach`, the same search with every task, decision and risk name of every client added (a loose
-  superset of C's seed words), reaches 8 of 9. Not gated (a test pins the number): the real check uses the seeds
-  `related` computes.
-- Prep checks (`prep.checks`): the gold matches A's pack, the extraction fixture replayed, and the word search reaches
-  no hop fact. A failing check makes the run exit with code 1 (the result is still saved). PASS on A, B and C.
+- `prep.c_text_reach`, C's query of spec 12.2: the same search with each target's own seed words added, reaches 0 of 9
+  (gated since fix round 7). The seed words follow the rules of spec 5.2 step 2 as S1's `related.seeds` applies them,
+  each widened (any status, any date, no count cap), and are built by the bench (`seed_names`), not by `related`, so
+  `prep.seeds_checked` stays false: the invite names and every `reason.seed`, the people those names are aliases of,
+  every register task of the series' calls, of the target's client or naming it, every task, decision and risk any
+  file of the series carries, and every entity whose alias occurs in the title, agenda or note, each with its visible
+  aliases. Its `reached_by` names
+  the seed words that alone reach a hop fact. On the round 6 fixture it reached 1 of 9 (`pi-tampa`,
+  by "Jessica", whose owns edge shared the Tampa fact's file); a test keeps that case failing. The round 3 version
+  added every task, decision and risk name of every client and reached 8 of 9, so it proved nothing.
+- Prep checks (`prep.checks`): the gold matches A's pack, the extraction fixture replayed, the word search reaches no
+  hop fact, and C's seed-word search reaches no hop fact. A failing check makes the run exit with code 1 (the result
+  is still saved). PASS on A, B and C.
 
 **Open before the gold is frozen:** the seed-name half of the load check (needs S1); rows 3 to 5 (PM choices,
  revoke, readiness) are draft with no evaluator and need a "present before" precondition; `rv-ledger` must be

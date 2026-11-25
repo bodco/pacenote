@@ -17,7 +17,9 @@
 # Headings and lines name no client and no word of a target's title or note (the entity names keep the client):
 # a B-style text search must not reach a hop fact through a heading (run.py b_text_reach reports it). The files that
 # hold a hop fact also avoid every word of the client's register tasks, decisions and risk (C's query adds the seed
-# names): the edge to Globex item 13 lives in its own file, apart from the tax engine's claim.
+# names, and run.py b_text_reach with seed_words gates it): the edge to Globex item 13 lives in its own file, apart from
+# the tax engine's claim, and Jessica's owns edge lives in docs/initech/export-owner.md, apart from the Tampa claim (a
+# seed name in the same file let C's text search reach the hop fact, review round 6).
 #
 # Dates: every file is older than the 7-day folder window of its target (FOLDER_DAYS), so A does not carry it.
 
@@ -33,6 +35,7 @@ file_dates:
   docs/globex/item-13-dependencies.md: 2026-11-03
   docs/globex/data-agreement.md: 2026-11-02
   docs/initech/legacy-export.md: 2026-11-03
+  docs/initech/export-owner.md: 2026-11-03
   docs/initech/mainframe.md: 2026-11-03
 
 answers:
@@ -98,15 +101,20 @@ answers:
   docs/initech/legacy-export.md:
     entities:
       - {ref: n1, type: system, name: Initech legacy export tool, aliases: [legacy export tool], quote: Legacy export tool, lines: [1, 1]}
-      - {ref: n2, type: person, name: Jessica, aliases: [], quote: Jessica, lines: [3, 3]}
-      - {ref: n3, type: system, name: Initech mainframe, aliases: [mainframe], quote: mainframe, lines: [5, 5]}
+      - {ref: n2, type: system, name: Initech mainframe, aliases: [mainframe], quote: mainframe, lines: [4, 4]}
     claims:
       - {subject: n1, predicate: value, value: runs only on the Tampa server, modality: statement, said_by: null, due: null,
-         quote: The tool runs only on the Tampa server., lines: [4, 4], confidence: 0.9}
+         quote: The tool runs only on the Tampa server., lines: [3, 3], confidence: 0.9}
     relations:
-      - {from: n2, rel: owns, to: n1, modality: statement, quote: Jessica owns the legacy export tool., lines: [3, 3], confidence: 0.9}
-      - {from: n1, rel: depends_on, to: n3, modality: statement, quote: The tool reads from the mainframe., lines: [5, 5],
+      - {from: n1, rel: depends_on, to: n2, modality: statement, quote: The tool reads from the mainframe., lines: [4, 4],
          confidence: 0.9}
+  docs/initech/export-owner.md:
+    entities:
+      - {ref: n1, type: person, name: Jessica, aliases: [], quote: Jessica, lines: [3, 3]}
+      - {ref: n2, type: system, name: Initech legacy export tool, aliases: [legacy export tool], quote: legacy export tool, lines: [3, 3]}
+    claims: []
+    relations:
+      - {from: n1, rel: owns, to: n2, modality: statement, quote: Jessica owns the legacy export tool., lines: [3, 3], confidence: 0.9}
   docs/initech/mainframe.md:
     entities:
       - {ref: n1, type: system, name: Initech mainframe, aliases: [mainframe], quote: Mainframe, lines: [1, 1]}

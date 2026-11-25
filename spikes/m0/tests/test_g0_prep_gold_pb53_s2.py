@@ -110,7 +110,7 @@ def test_the_overlay_stays_out_of_the_v1_fixture_hash(bench, tmp_path):
 def test_every_overlay_answer_is_replayed_and_builds_the_chains(prep):
     ctx = prep["ctx"]
     fx = ctx["prep_fixture"]
-    assert fx["misses"] == 0 and fx["state"] == "ok" and fx["overlay_answers"] == 10
+    assert fx["misses"] == 0 and fx["state"] == "ok" and fx["overlay_answers"] == 11
     st = ctx["store"]
     edges = {(r[0], r[1], r[2]) for r in st.q(
         "SELECT a.name, e.rel, b.name FROM edge e JOIN entity a ON a.id=e.src_id JOIN entity b ON b.id=e.dst_id"
@@ -251,12 +251,56 @@ def test_word_search_reaches_no_hop_fact(prep):
     k cut must reach none of the hop facts (else 'C at least B + 4' would measure headings, not the graph)."""
     r = prep["reach"]
     assert r["total"] >= 8 and r["reached"] == 0, r
-    c = prep["creach"]      # every task, decision and risk name of every client added: a loose superset of C's seeds
-    assert c["seed_words"] is True and c["total"] == r["total"]
-    # pinned (round 3): the superset reaches 8 of the 9 hop facts through headings and names, so it proves nothing
-    # about C's real seed words either way; the check with related's own seeds waits for S1 (seeds_checked false)
-    assert c["reached"] == 8 and sum(len(x) for x in c["per_target"].values()) == 8, c
+
+def test_seed_words_reach_no_hop_fact(prep):
+    """Fix round 7 (review r6 blocker 2): C's query adds the seed names (12.2). With each target's own superset of its
+    seeds (invite names, reason.seed, its client's tasks, decisions and risks, aliases said in the call) a word search
+    must still reach no hop fact. Before the fix 'Jessica owns the legacy export tool.' sat in the Tampa fact's file."""
+    c = prep["creach"]
+    assert c["seed_words"] is True and c["total"] == prep["reach"]["total"]
     assert set(c["per_target"]) == {t["id"] for t in prep["gp"]["targets"]}
+    names = c["seed_names"]["prep-initech-kickoff-2026-11-20"]
+    assert "Jessica" in names
+    assert c["reached"] == 0, "; ".join("{} by {}".format(f, " | ".join(n)) for f, n in c["reached_by"].items())
+    # the list is not vacuous: invite names, register tasks (no entity_rev), series decisions, note entities
+    acme = [n.lower() for n in c["seed_names"]["prep-acme-technical-2026-11-19"]]
+    assert "emily" in acme and any("send the idp metadata file" in n for n in acme), acme
+    assert "acme reporting module" in acme
+    weekly = [n.lower() for n in c["seed_names"]["prep-acme-weekly-2026-11-17"]]
+    assert any("change freeze" in n for n in weekly), weekly
+    globex = [n.lower() for n in c["seed_names"]["prep-globex-weekly-2026-11-18"]]
+    assert "send a sample invoice file for item 13" in globex and "sarah" in globex, globex
+    assert not any(n.startswith("[") for n in globex)                  # a list-valued reason.seed is split
+
+
+def test_a_seed_name_beside_a_hop_fact_fails_the_reach_check(bench, tmp_path, monkeypatch):
+    """The round 6 fixture: the owns line back in the Tampa fact's file. The seed-aware check must report pi-tampa,
+    reached by 'Jessica' (run_prep_gold turns that into a failed seed_words_reach_no_hop_fact check)."""
+    import shutil
+    pf = tmp_path / "prepfix"
+    shutil.copytree(bench.PREP_FIX, pf)
+    (pf / "files" / "docs" / "initech" / "export-owner.md").unlink()
+    (pf / "files" / "docs" / "initech" / "legacy-export.md").write_text(
+        "# Legacy export tool\n\n- Jessica owns the legacy export tool.\n- The tool runs only on the Tampa server.\n"
+        "- The tool reads from the mainframe.\n", encoding="utf-8")
+    ov = bench.load_gold(pf / "overlay.yaml")
+    del ov["answers"]["docs/initech/export-owner.md"]
+    del ov["file_dates"]["docs/initech/export-owner.md"]
+    monkeypatch.setattr(bench, "PREP_FIX", pf)
+    monkeypatch.setattr(bench, "prep_overlay", lambda: ov)
+    gold, gold2 = bench.load_gold(), bench.load_gold(bench.GOLD2)
+    gp = bench.load_prep_gold()
+    with bench.offline(), bench.store_env(tmp_path):
+        ctx = bench.build_prep(tmp_path / "p", gold, gold2, hashlib.sha256(bench.GOLD2.read_bytes()).hexdigest(),
+                               extract=False, topics=False)
+        try:
+            b = bench.b_text_reach(ctx, gp)
+            c = bench.b_text_reach(ctx, gp, seed_words=True)
+        finally:
+            ctx["store"].close()
+    assert b["reached"] == 0                                   # B's query alone never saw it
+    assert c["per_target"]["prep-initech-kickoff-2026-11-20"] == ["pi-tampa"], c["per_target"]
+    assert "Jessica" in c["reached_by"]["pi-tampa"]
 
 
 def test_tracker_facts_are_only_in_the_tracker_text(prep, gp):
