@@ -353,10 +353,19 @@ def test_a_call_cancels_a_request_within_2_seconds_at_the_default_poll(env):
         p = W.state_path().with_name("call-active.json")
         p.write_text(json.dumps({"pid": os.getpid()}))
         made["t"] = T.monotonic()
-    threading.Timer(0.5, call).start()
+    start = tr.start
+
+    def start_then_call(req):
+        # The call starts once the request is really in flight: a fixed timer could fire before the first request on
+        # a loaded machine, and the pass would then stop before sending anything (nothing to cancel).
+        h = start(req)
+        threading.Timer(0.5, call).start()
+        return h
+
+    tr.start = start_then_call
     res = W.extract_pass(st, str(root), {"route": "api"}, tr, sleep=lambda s: None)   # poll_s 1.0 (the default)
     took = T.monotonic() - made["t"]
-    assert res["status"] == "paused_call" and tr.cancelled == 1 and len(tr.requests) == 1
+    assert res["status"] == "paused_call" and tr.cancelled == 1 and len(tr.requests) == 1, (res.get("status"), len(tr.requests))
     assert took < 2.0, took
 
 
