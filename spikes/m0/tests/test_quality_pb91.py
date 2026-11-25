@@ -133,6 +133,37 @@ def test_open_mute_span_ends_at_the_last_line(tmp_path):
     assert quality.call_numbers(md, "Me")["muted_s"] == 120       # still open: ends at the last line
 
 
+def test_mute_span_edges(tmp_path):
+    md = tmp_path / "a.md"
+    # a mute marker after the last line (still open): 0, not almost a day (review round 2)
+    md.write_text("[10:00:00] Me (en): hi\n[10:03:00] Other (en): still there?\n--- microphone muted 10:05:00 ---\n",
+                  encoding="utf-8")
+    assert quality.call_numbers(md, "Me")["muted_s"] == 0
+    # a closed span over midnight
+    md.write_text("[23:58:00] Me (en): hi\n--- microphone muted 23:59:00 ---\n[00:00:30] Other (en): there?\n"
+                  "--- microphone on 00:01:00 ---\n", encoding="utf-8")
+    assert quality.call_numbers(md, "Me")["muted_s"] == 120
+    # an open span over midnight ends at the last line in file order, not the largest time
+    md.write_text("[23:58:00] Me (en): hi\n--- microphone muted 23:59:00 ---\n[23:59:30] Other (en): there?\n"
+                  "[00:01:00] Other (en): hello?\n", encoding="utf-8")
+    assert quality.call_numbers(md, "Me")["muted_s"] == 120
+    md.write_text("[23:59:00] Me (en): hi\n[00:00:30] Other (en): there?\n--- microphone muted 00:01:00 ---\n"
+                  "[00:03:00] Other (en): hello?\n", encoding="utf-8")
+    assert quality.call_numbers(md, "Me")["muted_s"] == 120         # a span that starts after midnight
+
+
+def test_fact_cards_count_in_tip_lag(tmp_path):
+    """Fact cards have no uid and no catalog kind: not in tips_shown (as call_ended.tips), but in tip_lag_* (as
+    livetips_m0.report latency), once per row even when the same row is read twice."""
+    fx = json.loads(FIX.read_text(encoding="utf-8"))
+    base = quality.compute(make_call(tmp_path / "a", fx))["local"]
+    fact = {"kind": "fact", "level": "orange", "gist": "Limit", "src": "10:05:00", "at": "10:05:40"}
+    fx["tips"] = fx["tips"] + [fact, dict(fact), {"kind": "fact", "gist": "no trigger", "at": "10:06:00"}]
+    loc = quality.compute(make_call(tmp_path / "b", fx))["local"]
+    assert loc["tips_shown"] == base["tips_shown"] and loc["lag_n"] == base["lag_n"]
+    assert loc["tip_lag_n"] == base["tip_lag_n"] + 1 and loc["tip_late"] == base["tip_late"] + 1
+
+
 def test_thresholds_come_from_rules(tmp_path, call):
     rules = quality.load_rules()
     assert (rules["lag_cap_s"], rules["late_lag_s"], rules["topic_sim"]) == (600, 20, 0.5)

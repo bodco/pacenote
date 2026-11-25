@@ -91,6 +91,24 @@ def shown_cards(recs: List[dict], kinds: set) -> List[dict]:
     return out
 
 
+def tip_cards(recs: List[dict]) -> List[dict]:
+    """The tips the engine offered by itself from a trigger line (the filter of judge.shown_tip and report.skill_tips):
+    tip, fact or answer, not an answer to a typed question, not partial (a card without a trigger line has no lag but
+    still has a topic for repeats). Fact cards carry no uid and no catalog kind, so this does not go through
+    shown_cards: once per uid when there is one, otherwise once per identical row. A card retracted later still counts
+    (as report.skill_tips)."""
+    seen, out = set(), []
+    for r in recs:
+        if r.get("kind") not in TIP_KINDS or r.get("q") or r.get("partial"):
+            continue
+        key = ("uid", r["uid"]) if r.get("uid") else (r.get("kind"), r.get("src"), r.get("at"), r.get("gist"))
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(r)
+    return out
+
+
 def _words(s: str) -> set:
     return set(WORD.findall(s.lower()))
 
@@ -183,13 +201,15 @@ def call_numbers(md: Path, me_label: str) -> dict:
     lines = load_call(md, me_label) if md.exists() else []
     text = md.read_text(encoding="utf-8", errors="replace") if md.exists() else ""
     times = [ln.t_s for ln in lines]
-    end = max(times) if times else None
+    end = times[-1] if times else None         # the last line in file order (a call over midnight: not the max)
     muted = 0
     for a, b in muted_spans(text):
         s, e = _secs(a), _secs(b) if b else end
         if s is not None and e is not None:
-            d = e - s if e >= s else e - s + DAY
-            muted += int(d)
+            d = e - s
+            if d < -DAY / 2:                    # over midnight
+                d += DAY
+            muted += int(max(d, 0))             # an open span after the last line: 0, never almost a day
     span = int((max(times) - min(times)) // 60) if times else 0
     return {"lines": len(lines), "other_lines": sum(1 for ln in lines if ln.speaker != "me"), "muted_s": muted,
             "span_min": span}
@@ -214,7 +234,7 @@ def compute(md: Path, tips: Optional[Path] = None, inbox: Optional[Path] = None,
     # lag_*: every shown card (the spec, equal to call_ended's scope); tip_lag_*: only the tips the engine offered from
     # a trigger line (tip, fact, answer, not an answer to a typed question). The speech, wrap-up and similar cards carry
     # their own shown time as the trigger, so they would pull the all-cards numbers down: tip_lag_* is the baseline.
-    tips_only = [c for c in cards if c.get("kind") in TIP_KINDS and not c.get("q")]
+    tips_only = tip_cards(recs)
     for prefix, group in (("", cards), ("tip_", tips_only)):
         lags = [x for x in (_lag(c.get("src"), c.get("at"), r["lag_cap_s"]) for c in group) if x is not None]
         p50, p90 = pct(lags, .5), pct(lags, .9)
