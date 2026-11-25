@@ -6608,7 +6608,11 @@ func qualityFilesPB91() {
     expect(h.hasPrefix("h:") && h.count == 18 && h.dropFirst(2).allSatisfy { $0.isHexDigit } && !h.contains("Emily") && !h.contains("budget"),
            "PB-91: a card without a uid is stored as a hash, not its text (\(h))")
     expect(TipActionID.stored(fact) == h && TipActionID.stored("g:fact|10:00:05|Other") != h, "PB-91: the same card maps to the same hash")
-    expect(TipActionID.stored("u:t1") == "u:t1", "PB-91: an engine uid stays as it is")
+    // Round 6: engine uids carry text too (sales.py: 'sales-<kind>-<what or name>'), so they are hashed as well.
+    let sales = TipActionID.stored("u:sales-objection-Mike says the price is too high")
+    expect(sales.hasPrefix("h:") && sales.count == 18 && !sales.contains("Mike") && !sales.contains("price") && !sales.contains("sales"),
+           "PB-91: an engine uid is stored as a hash, not its text (\(sales))")
+    expect(TipActionID.stored("u:t1") == "h:f190c1c5196067ed", "PB-91: the hash is the first 16 hex of SHA-256 of the whole id (a later join repeats it)")
     expect(TipActionID.stored("c:pricing-objection").hasPrefix("h:"), "PB-91: a prepared card id (chosen by the prep model) is hashed")
     expect(TipActionID.stored("Mike asks about pricing").hasPrefix("h:"), "PB-91: an id of an unknown shape is hashed")
 }

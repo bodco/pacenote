@@ -872,7 +872,8 @@ final class CallEngine {
             let log = FileHandle.forAppending(path: logPath)
             p.standardOutput = log
             p.standardError = log
-            do { try p.run() } catch { AppLog.app("quality: not started (\(error.localizedDescription))") }
+            p.terminationHandler = { _ in try? log?.close() }    // one log handle per call, closed when the run ends
+            do { try p.run() } catch { try? log?.close(); AppLog.app("quality: not started (\(error.localizedDescription))") }
         }
     }
 

@@ -1132,7 +1132,7 @@ extension PrompterController {
             }
         case "hide", "pin":
             // PB-91 (CQ2): the window keeps them itself; one line per press in <stem>.actions.jsonl (card id and time,
-            // never the text: a card without an engine uid gets a short hash, TipActionID) so the call's quality
+            // never the text: every card id is stored as a short hash, TipActionID) so the call's quality
             // numbers count hidden and pinned cards. Stays on this Mac.
             guard !args.demo, !stem.isEmpty, let id = d["id"] as? String, !id.isEmpty else { return }
             var row: [String: Any] = ["t": nowHMS(), "action": act, "id": TipActionID.stored(id)]

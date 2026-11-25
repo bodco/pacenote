@@ -12,8 +12,8 @@ Pacenote. Earlier versions are described in the commit messages and in
   the tips (ratings, pinned, hidden, typed questions, HELP NOW) and the questions to you (open at the end, not heard
   while muted). It is counted from the call's own files with no AI, no cost and no network, in the background after
   the tips engine ends, so the notes do not wait for it. Nothing is sent: the file stays on this Mac and moves with the
-  call. The tips window now keeps a per-call list of the cards you hide or pin (`.actions.jsonl`, the tips engine's card
-  id or a short hash of any other card's id, and the time, never the text). These are the "before" numbers for the
+  call. The tips window now keeps a per-call list of the cards you hide or pin (`.actions.jsonl`, a short hash of
+  each card's id and the time, never the text). These are the "before" numbers for the
   live tips work; `python -m livetips_m0.quality --md <call>` measures a saved or replayed call the same way. Nothing changes on screen.
 - **Meeting Sheet: a Verbatim block for text that must stay word for word (PB-102).** + Add a block now offers
   Verbatim, as often as you need it in one call. In its Settings you give it a title, a source (a file of the call,
