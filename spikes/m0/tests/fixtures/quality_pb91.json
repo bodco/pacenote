@@ -49,10 +49,12 @@
   {"t": "10:09:20", "kind": "setting", "key": "tips_lang", "value": "en"}
  ],
  "actions": [
-  {"t": "10:00:20", "action": "pin", "id": "t1", "on": true},
-  {"t": "10:02:10", "action": "pin", "id": "a1", "on": true},
-  {"t": "10:02:40", "action": "pin", "id": "a1", "on": false},
-  {"t": "10:14:35", "action": "hide", "id": "t3"},
-  {"t": "10:14:36", "action": "hide", "id": "t3"}
+  {"t": "10:00:20", "action": "pin", "id": "u:t1", "on": true},
+  {"t": "10:02:10", "action": "pin", "id": "u:a1", "on": true},
+  {"t": "10:02:40", "action": "pin", "id": "u:a1", "on": false},
+  {"t": "10:05:00", "action": "pin", "id": "h:3f9a1c0e7b2d4a65", "on": true},
+  {"t": "10:05:30", "action": "pin", "id": "h:3f9a1c0e7b2d4a65", "on": false},
+  {"t": "10:14:35", "action": "hide", "id": "u:t3"},
+  {"t": "10:14:36", "action": "hide", "id": "u:t3"}
  ]
 }

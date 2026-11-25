@@ -6602,6 +6602,15 @@ func qualityFilesPB91() {
     let k = CallReassign.key(md)
     expect(CallReassign.belongs("2026-11-25-1000-weekly-sync.app.quality.json", key: k)
            && CallReassign.belongs("2026-11-25-1000-weekly-sync.app.actions.jsonl", key: k), "PB-91: a reassign moves both with the call")
+    // Round 5: hide and pin never write card text. A fact card's id (feed.js 'g:kind|t|gist') becomes a short hash.
+    let fact = "g:fact|10:00:05|Emily Clark owns the Q3 budget"
+    let h = TipActionID.stored(fact)
+    expect(h.hasPrefix("h:") && h.count == 18 && h.dropFirst(2).allSatisfy { $0.isHexDigit } && !h.contains("Emily") && !h.contains("budget"),
+           "PB-91: a card without a uid is stored as a hash, not its text (\(h))")
+    expect(TipActionID.stored(fact) == h && TipActionID.stored("g:fact|10:00:05|Other") != h, "PB-91: the same card maps to the same hash")
+    expect(TipActionID.stored("u:t1") == "u:t1", "PB-91: an engine uid stays as it is")
+    expect(TipActionID.stored("c:pricing-objection").hasPrefix("h:"), "PB-91: a prepared card id (chosen by the prep model) is hashed")
+    expect(TipActionID.stored("Mike asks about pricing").hasPrefix("h:"), "PB-91: an id of an unknown shape is hashed")
 }
 qualityFilesPB91()
 print("core checks: \(passed) passed, \(failures) failed")
