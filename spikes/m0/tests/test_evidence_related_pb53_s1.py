@@ -80,6 +80,19 @@ def world(tmp_path, near=False, extract_run=True):
         IG.ingest(st, str(root), quiet_s=0, voices={})
     G.put(root, "docs/shared/security.md", "# Security\n\nThe Acme security review needs the signed data processing addendum, the SSO test tenant and the named admin list before the pilot can start in the reporting team.\n")
     IG.ingest(st, str(root), quiet_s=0, voices={})
+    _extract_fixture(st, extract_run, tech=False)
+    path = str(st.path)
+    st.close()
+    return root, path
+
+
+def _extract_fixture(st, extract_run=True, tech=True):
+    """The authored extraction of the fixture (world); tech=True also writes the technical sync's (after a rebuild)."""
+    if tech:
+        extract(st, TECH, relations=[{"from": "e-item-13", "rel": "blocks", "to": "e-sso", "modality": "statement",
+                                      "quote": "Item 13 blocks the SSO integration."}],
+                claims=[{"subject": "e-idp", "predicate": "status", "value": "waiting", "modality": "statement",
+                         "quote": "Waiting for client confirmation on the IdP."}])
     extract(st, "docs/shared/security.md", claims=[{"subject": "e-review", "predicate": "status", "value": "waiting",
                                                     "modality": "statement", "quote": LONG}])
     extract(st, CONTRACT, claims=[{"subject": "e-terms", "predicate": "value", "value": "net 45",
@@ -89,9 +102,6 @@ def world(tmp_path, near=False, extract_run=True):
                         " ('e-item-13', 'item 13', 'pm', 'accepted')")
         if extract_run:
             st.conn.execute("INSERT INTO run(kind, started_at, status) VALUES ('extract', ?, 'done')", (S.now_utc(),))
-    path = str(st.path)
-    st.close()
-    return root, path
 
 
 def req_of(root, route, store_path, **kw):
@@ -274,6 +284,29 @@ def test_taken_paths_absolute_drop_the_taken_items_and_keep_is_before_the_cut(en
     assert b1["counts"]["taken_unmatched"] == 0
 
 
+def test_a_kept_fact_shows_only_its_untaken_quote(env):
+    """A claim first said in a taken file and confirmed later elsewhere is kept, shown with the untaken quote, its
+    path and its date, and counted on that source."""
+    root, path = world(env)
+    old = "docs/shared/terms-old.md"
+    G.put(root, old, "# Old terms\n\nPayment terms are net 45 per the old draft.\n", "2025-06-02")
+    st = S.Store.open(path=path)
+    IG.ingest(st, str(root), quiet_s=0, voices={})
+    extract(st, old, claims=[{"subject": "e-terms", "predicate": "value", "value": "net 45", "modality": "statement",
+                              "quote": "Payment terms are net 45 per the old draft."}])
+    st.close()
+    terms = lambda b: [i for i in b["items"] if i["item_key"].startswith("claim:e-terms|")]
+    free = terms(_select(root, path))
+    assert len(free) == 1 and len(free[0]["quotes"]) == 2 and "old draft" in free[0]["text_rendered"]  # oldest first
+    taken = terms(_select(root, path, taken={"paths": [str(root / old)], "tasks": []}))
+    assert len(taken) == 1, "kept: one quote is not taken"
+    it = taken[0]
+    assert [q["uri"] for q in it["quotes"]] == [CONTRACT]
+    assert "old draft" not in it["text_rendered"] and old not in it["text_rendered"]
+    assert CONTRACT in it["text_rendered"] and "Payment terms are net 45." in it["text_rendered"]
+    assert it["uri"] == CONTRACT and it["source_id"] == it["quotes"][0]["source_id"]
+
+
 def test_search_with_keep_unset_is_todays_and_zero_means_no_limit(env):
     root, path = world(env)
     st = S.Store.open(path=path, readonly=True)
@@ -301,7 +334,19 @@ def test_hung_embed_server_gives_no_vector_within_the_timeout(env, monkeypatch):
     srv.close()
 
 
-def test_budget_holds_with_every_limit_full(env):
+def test_the_20_item_cap_binds_before_the_characters():
+    P = dict(REL.load_prep(), linked=40, per_source=40)
+    items = [{"kind": "claim", "via": "text", "section": "linked", "source_id": 1, "uri": CONTRACT, "src_title": "terms",
+              "said_at": "2026-11-01T00:00:00Z", "modality": "statement", "reason": "Matches the call: terms",
+              "item_id": "{:016x}".format(n), "quotes": [{"quote": "Term {} is net 45.".format(n), "locator": {}}]}
+             for n in range(30)]
+    out = REL.cut(items, P)
+    assert len(out) == 20 == P["items"]
+    assert sum(len(i["text_rendered"]) for i in out) < P["chars"]          # the count bound, not the characters
+    assert [i["n"] for i in out] == ["E{}".format(n) for n in range(1, 21)]
+
+
+def test_budget_section_limits_hold(env):
     root, path = world(env)
     st = S.Store.open(path=path)
     for i in range(40):
@@ -319,16 +364,49 @@ def test_budget_holds_with_every_limit_full(env):
     assert sum(1 for i in b["items"] if i["section"] == "linked") <= 10
 
 
+@pytest.mark.parametrize("route", ["codex", "code"])
+def test_prompt_growth_with_the_character_cap_reached(env, monkeypatch, route):
+    """The section limits are raised so the 12,000 characters bind, not the passage count: the block is then as big
+    as it can be, and the prompt grows by at most 15,300 characters on a packed and on a Claude route."""
+    root, path = world(env)
+    st = S.Store.open(path=path)
+    for i in range(40):
+        G.put(root, "docs/shared/extra-{:02d}.md".format(i), "# Extra {}\n\n".format(i) + ("Acme weekly status rollout "
+              "checklist line {} with a long tail of words to fill the passage. ".format(i) * 30) + "\n", "2026-11-14")
+    IG.ingest(st, str(root), quiet_s=0, voices={})
+    st.close()
+    real = REL.load_prep
+    big = lambda rules_dir=None: dict(real(rules_dir), passages=20, linked=20)
+    monkeypatch.setattr(REL, "load_prep", big)
+    P = big()
+    assert P["chars"] == 12000 and P["items"] == 20 and P["chars_with_headers"] == 15000
+    b = _select(root, path, prep=dict(P, ms=0))
+    kids = REL.children(b)
+    used = sum(len(k["text"]) for k in kids)
+    longest = max(len(k["text"]) for k in kids)
+    assert len(kids) < 20 and used <= 12000 and used > 12000 - longest - 200, (len(kids), used)   # the cap bound
+    cap_on, sheet_on, _z = run(root, route, path)
+    cap_off, _s2, _z2 = run(root, route, path, flag=False)
+    sheet_kids = [s for s in sheet_on["sources"] if s.get("type") == "evidence_item" and s.get("used") == "full"]
+    assert 10 < len(sheet_kids) < 20 and len(ev_texts(cap_on["prompt"])) == len(sheet_kids)
+    growth = len(cap_on["prompt"]) - len(cap_off["prompt"])
+    assert 12000 < growth <= 15300, growth      # near the cap, never over the stated bound
+
+
 def test_ties_at_the_cut_by_item_key_survive_a_rebuild(env):
+    """A rebuild renumbers every store row; with the same files and the same extraction applied again, the items,
+    their keys and ids, their place at the cut and their rendered text are the same."""
     from livetips_m0.evidence import __main__ as EM
     root, path = world(env)
-    a = [i["item_key"] for i in _select(root, path)["items"]]
+    a = _select(root, path)["items"]
     st = S.Store.open(path=path)
     EM.rebuild(st, str(root), quiet_s=0, voices={})
+    _extract_fixture(st)
     st.close()
-    b = [i["item_key"] for i in _select(root, path)["items"]]
-    snip = lambda ks: [k for k in ks if k.startswith("snippet:")]
-    assert snip(a) == snip(b)
+    b = _select(root, path)["items"]
+    view = lambda items: [(i["item_key"], i["item_id"], i["n"], i["section"], i["text_rendered"]) for i in items]
+    assert a and view(a) == view(b)
+    assert {i["item_key"].split(":")[0] for i in a} >= {"snippet", "claim"}
 
 
 def test_walk_equals_the_bench_hop_items(env):
@@ -360,6 +438,29 @@ def test_reason_lines_and_readiness_order():
     lines = REL.readiness_lines(rd, 3)
     assert lines[0] == REL.LINES["links_only"] and "Nov 20, 14:10" in lines[1]
     assert not any("covers" in ln for ln in lines)          # links only wins over partial
+
+
+def test_topic_sentence_renders_the_fact_refs_it_cites():
+    P = REL.load_prep()
+    it = {"kind": "topic", "via": "topic", "reason": "AI summary of the topic SSO integration, written from 2 facts."
+          " Not evidence.", "text": "The SSO rollout waits on the IdP.", "frefs": ["f1", "f3"]}
+    text = REL.render(it, "E5", P)
+    assert text.endswith("The SSO rollout waits on the IdP. (AI summary, not evidence; cites f1, f3)")
+    assert "said in" not in text and "confirm" not in text
+
+
+def test_topic_refs_are_numbered_per_topic_in_cite_order(env, monkeypatch):
+    root, path = world(env)
+    sents = [{"kind": "topic", "id": 1, "topic": 7, "text": "One.", "cites": [{"kind": "claim", "id": 4}]},
+             {"kind": "topic", "id": 2, "topic": 7, "text": "Two.", "cites": [{"kind": "edge", "id": 2},
+                                                                             {"kind": "claim", "id": 4}]}]
+    monkeypatch.setattr(SE, "ask_global", lambda *a, **k: {"topics": [{"id": 7, "label": "SSO integration",
+                                                                         "sentences": sents}]})
+    b = _select(root, path)
+    tops = {i["text"]: i for i in b["items"] if i["kind"] == "topic"}
+    assert set(tops) == {"One.", "Two."}
+    assert tops["One."]["frefs"] == ["f1"] and tops["Two."]["frefs"] == ["f2", "f1"]
+    assert tops["Two."]["text_rendered"].endswith("Two. (AI summary, not evidence; cites f2, f1)")
 
 
 def test_readiness_links_only_when_extraction_never_ran(env):
@@ -469,6 +570,13 @@ def test_incoming_ev_rows_are_dropped_and_ids_survive_a_reorder(env):
     cap2, sheet2, _ = run(root, "codex", path, sources=G.request(root, "codex")["sources"] + [stale])
     assert "old quote" not in cap2["prompt"]
     assert set(ev_texts(cap1["prompt"])) == set(ev_texts(cap2["prompt"]))
+    # flag off after on: the old rows of the block are dropped, the sheet keeps no row of them
+    parent = {"id": "s-evidence", "type": "evidence", "title": "Project memory", "text": ""}
+    cap3, sheet3, _ = run(root, "codex", path, flag=False,
+                          sources=G.request(root, "codex")["sources"] + [stale, parent])
+    assert "old quote" not in cap3["prompt"]
+    assert cap3["prompt"] == (G.GOLD / "codex.txt").read_text(encoding="utf-8")
+    assert not any(REL.is_ev_row(s) for s in sheet3["sources"])
 
 
 def test_exclude_items_and_off_from_the_request(env):

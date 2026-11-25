@@ -10,7 +10,9 @@ Pacenote. Earlier versions are described in the commit messages and in
   opened and the prompt is byte for byte the one of the previous version on every AI route (checked against prompts
   captured before this change). With the flag on, the build adds up to 20 quotes from the project memory that the
   usual sources do not already carry (other series, older calls and files, the task register), each with its quote,
-  where it is, its date and a reason line built from the links, never by an AI. The same block goes to every AI
+  where it is, its date and a reason line built from the links, never by an AI; an AI topic summary sentence is
+  marked as such for the AI, with the facts it cites. A fact first said in a file the preparation already reads is
+  shown with its quote from another source. The same block goes to every AI
   route; it never pushes the usual sources out, and where it would change their plan (a full local model) it is left
   out and the sheet's sources say so. The sheet's source list gets one "Related evidence (project memory)" row saying
   how ready the memory is, and one row per item (title and reason, never the quote). The block goes only to the AI
@@ -20,6 +22,7 @@ Pacenote. Earlier versions are described in the commit messages and in
   delete a file or reject a fact, both are cleaned when the project memory records the change (a change still
   waiting in the queue is already left out when the copy is read), and the next
   sheet of that call keeps no title or reason of an item whose source is gone, even when a kept fact still cites it.
+  A sheet built with the flag on and refreshed with it off keeps none of the block's rows.
   The copy is removed 30 days after the call; both go with "Delete this project's memory". The app does not send the flag,
   the project memory or the PM's choices to the build yet (a later step), so nothing changes in the app today.
 - **Meeting Sheet: a Verbatim block for text that must stay word for word (PB-102).** + Add a block now offers

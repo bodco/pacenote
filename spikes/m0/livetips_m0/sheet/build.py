@@ -1195,12 +1195,13 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
         notes.append(f"Route switched from {sw.get('from')} to {sw.get('to')}: {sw.get('reason', '')} (nobody was there to ask).")
     # PB-53 G3 (spec 4.2): related evidence from the project memory, only with the flag evidence_store on. Built once
     # here, before the route branch and from the store alone, so its bytes are the same on every route; the parent
-    # row is added after the answer. Rows of an older selection that a request carries are dropped first.
+    # row is added after the answer. Rows of an older selection that a request carries are dropped first, with the
+    # flag on or off (a sheet built with the flag on and refreshed with it off keeps no block row).
     ev = None
     from .. import evidence as EVF
+    from ..evidence import related as REL
+    raw = [s for s in raw if not REL.is_ev_row(s)]
     if EVF.enabled({"features": req["features"]} if isinstance(req.get("features"), dict) else None):
-        from ..evidence import related as REL
-        raw = [s for s in raw if not REL.is_ev_row(s)]
         ev = REL.for_build(req, raw, tracker, notes)
         raw += ev["children"]
     srcs = SRC.normalize(raw)

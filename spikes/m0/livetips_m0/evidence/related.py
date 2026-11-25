@@ -434,6 +434,7 @@ def taken_test(taken_ids: set, taken_tasks: set, fold: Dict[str, dict]) -> Calla
     def keep(it):
         qs = _quotes(it)
         return not qs or not all(quote_taken(q) for q in qs)
+    keep.quote_taken = quote_taken      # type: ignore[attr-defined]  the kept item shows only its untaken quotes
     return keep
 
 
@@ -510,7 +511,9 @@ def render(it: dict, label: str, P: dict) -> str:
     """The child source's text, the bytes the model sees (6.2)."""
     head = "[{}] {}".format(label, it["reason"])
     if it["kind"] == "topic":
-        return head + "\n" + _cut(it.get("text"), P["sentence_chars"]) + " (AI summary, not evidence)"
+        refs = ", ".join(it.get("frefs") or [])
+        return (head + "\n" + _cut(it.get("text"), P["sentence_chars"]) + " (AI summary, not evidence"
+                + ("; cites " + refs if refs else "") + ")")
     if it["kind"] == "snippet":
         body = _cut_lines(it.get("text"), P["passage_chars"])
         loc = it.get("locator") or {}
@@ -646,8 +649,14 @@ def select(store: Optional[S.Store], *, meeting: dict, scope: Optional[dict], as
     if not text_only and sd and not (deadline and deadline()):
         g = SE.ask_global(store, " ".join(s["name"] for s in sd[:3]), ctx=ctx, max_topics=int(P["topics"]))
         for t in g.get("topics") or []:
+            fref: Dict[tuple, str] = {}         # 6.2: the topic's facts as ordinal refs f1, f2, ... (never row ids)
             for sent in t.get("sentences") or []:
-                cands.append(dict(sent, via="topic", root=None, path=[], topic_label=t.get("label"), modality=None))
+                for c in sent.get("cites") or []:
+                    fref.setdefault((c.get("kind"), c.get("id")), "f{}".format(len(fref) + 1))
+            for sent in t.get("sentences") or []:
+                refs = [fref[(c.get("kind"), c.get("id"))] for c in sent.get("cites") or []]
+                cands.append(dict(sent, via="topic", root=None, path=[], topic_label=t.get("label"), modality=None,
+                                  frefs=refs))
     # one item per key, first (best route) wins; drop taken and unticked items (step 6)
     xitems = {str(x) for x in exclude_items or ()}
     seen, items = set(), []
@@ -666,6 +675,13 @@ def select(store: Optional[S.Store], *, meeting: dict, scope: Optional[dict], as
         it = dict(it, item_key=key, item_id=item_id(key))
         if it["item_id"] in xitems:
             continue
+        if it.get("kind") in ("claim", "edge"):
+            # a kept fact never shows a quote preparation already carries: the taken quotes go, so the source line,
+            # the per-source count and the snapshot follow the first untaken one (5.2 step 6)
+            qs = [q for q in it["quotes"] if not keep.quote_taken(q)]
+            if len(qs) != len(it["quotes"]):
+                it["quotes"] = qs
+                it["said_at"] = qs[0].get("said_at") or it.get("said_at")
         q0 = _quotes(it)[0] if it.get("kind") != "topic" else {}
         sid = q0.get("source_id")
         it["source_id"] = sid
