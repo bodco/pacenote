@@ -35,7 +35,7 @@ def prep(bench, tmp_path_factory):
         a = bench.a_prep_gold(ctx, bench.load_prep_gold(), gold)
         reach = bench.b_text_reach(ctx, bench.load_prep_gold())
         creach = bench.b_text_reach(ctx, bench.load_prep_gold(), seed_words=True)
-        yield {"ctx": ctx, "a": a, "reach": reach, "creach": creach}
+        yield {"ctx": ctx, "a": a, "reach": reach, "creach": creach, "gp": bench.load_prep_gold(), "tmp": tmp}
         ctx["store"].close()
 
 
@@ -60,10 +60,10 @@ def test_the_gold_loads_and_keeps_its_promises(bench, gp):
 def test_a_hop_quote_sharing_a_call_word_fails_the_load(bench, gp, field, value):
     bad = copy.deepcopy(gp)
     bad["targets"][0][field] = value
+    before = hashlib.sha256((G0 / "gold_prep.yaml").read_bytes()).hexdigest()
     errs = bench.check_prep_gold(bad)
     assert any("pw-security-thursdays" in e and "thursdays" in e for e in errs), errs
-    p = G0 / "gold_prep.yaml"
-    assert p.read_bytes()                                   # the real file is untouched by the check
+    assert hashlib.sha256((G0 / "gold_prep.yaml").read_bytes()).hexdigest() == before   # the check writes nothing
 
 
 def test_a_hop_quote_sharing_a_seed_name_or_alias_fails(bench, gp):
@@ -92,10 +92,19 @@ def test_hop_facts_need_reason_and_start(bench, gp):
 
 # ---------------------------------------------------------------- the overlay: separate, authored, replayed
 
-def test_the_overlay_stays_out_of_the_v1_fixture_hash(bench):
-    assert "prep" in bench.V2_DIRS
-    hashed = [p for p in bench.FIX.rglob("*") if p.is_file() and p.relative_to(bench.FIX).parts[0] not in bench.V2_DIRS]
-    assert not any("prep" == p.relative_to(bench.FIX).parts[0] for p in hashed)
+def test_the_overlay_stays_out_of_the_v1_fixture_hash(bench, tmp_path):
+    """The v1 columns' fixture_sha (run() records tree_sha(FIX, skip=V2_DIRS)) does not move when the overlay or its
+    topic fixture changes, and does move when a v1 file does."""
+    import shutil
+    fix = tmp_path / "fixtures"
+    shutil.copytree(bench.FIX, fix)
+    sha = bench.tree_sha(fix, skip=bench.V2_DIRS)
+    assert sha == bench.tree_sha(bench.FIX, skip=bench.V2_DIRS)
+    (fix / "prep" / "files" / "docs" / "acme" / "new.md").write_text("x", encoding="utf-8")
+    (fix / "prep" / "topics" / "new.json").write_text("{}", encoding="utf-8")
+    assert bench.tree_sha(fix, skip=bench.V2_DIRS) == sha
+    (fix / "northpoint" / "new.md").write_text("x", encoding="utf-8")
+    assert bench.tree_sha(fix, skip=bench.V2_DIRS) != sha
 
 
 def test_every_overlay_answer_is_replayed_and_builds_the_chains(prep):
@@ -242,8 +251,12 @@ def test_word_search_reaches_no_hop_fact(prep):
     k cut must reach none of the hop facts (else 'C at least B + 4' would measure headings, not the graph)."""
     r = prep["reach"]
     assert r["total"] >= 8 and r["reached"] == 0, r
-    c = prep["creach"]      # every task, decision and risk name of every client added: a loose superset, reported only
+    c = prep["creach"]      # every task, decision and risk name of every client added: a loose superset of C's seeds
     assert c["seed_words"] is True and c["total"] == r["total"]
+    # pinned (round 3): the superset reaches 8 of the 9 hop facts through headings and names, so it proves nothing
+    # about C's real seed words either way; the check with related's own seeds waits for S1 (seeds_checked false)
+    assert c["reached"] == 8 and sum(len(x) for x in c["per_target"].values()) == 8, c
+    assert set(c["per_target"]) == {t["id"] for t in prep["gp"]["targets"]}
 
 
 def test_tracker_facts_are_only_in_the_tracker_text(prep, gp):
@@ -253,6 +266,102 @@ def test_tracker_facts_are_only_in_the_tracker_text(prep, gp):
         for x in t["in_a"]:
             if x["id"] in ids:
                 assert x["in_pack"], (t["id"], x)
+
+
+# ---------------------------------------------------------------- round 3: the Tracker rule from A's own Tracker text
+
+def test_tracker_tasks_come_from_the_tracker_text(bench):
+    tracker = "\n".join(["s-tracker | Tracker", "## On me (2 open)",
+                         "- [no due date] share the checklist with Mike (project northpoint; since 2026-11-10)",
+                         "- [due Nov 30] send the Globex mockup (project northpoint; since 2026-11-11)",
+                         "## Waiting on others (1 open)",
+                         "- Emily: send the metadata [no due date] (project northpoint; since 2026-11-12)"])
+    acme = {"client": "acme", "companies": ["Acme"], "theirs": [{"name": "Mike", "company": "Acme"}]}
+    initech = {"client": "initech", "companies": ["Initech"], "theirs": [{"name": "Jessica", "company": "Initech"}]}
+    assert len(bench.tracker_tasks(tracker, acme)) == 1
+    assert bench.tracker_tasks(tracker, initech) == []
+    assert len(bench.tracker_tasks(tracker, {"client": "globex", "theirs": []})) == 1
+    assert len(bench.tracker_tasks(tracker, {"client": "acme", "theirs": [{"name": "Emily"}]})) == 1
+
+
+def test_the_load_check_no_longer_hard_codes_clients(bench, gp):
+    bad = copy.deepcopy(gp)
+    bad["targets"][0]["in_a"] = [f for f in bad["targets"][0]["in_a"] if not f.get("tracker")]
+    assert bench.check_prep_gold(bad) == []            # the rule needs A's pack: a_prep_gold checks it
+
+
+def test_a_tracker_task_without_a_tracker_fact_fails_against_a(bench, gp, prep):
+    for t in prep["a"]:
+        assert t["tracker_rule_ok"], t
+    by = {t["id"]: t["tracker_tasks"] for t in prep["a"]}
+    assert by["prep-acme-weekly-2026-11-17"] >= 1 and by["prep-globex-weekly-2026-11-18"] >= 1
+    assert by["prep-acme-technical-2026-11-19"] >= 1 and by["prep-initech-kickoff-2026-11-20"] == 0
+    bad = copy.deepcopy(gp)
+    bad["targets"] = [bad["targets"][0]]
+    bad["targets"][0]["in_a"] = [f for f in bad["targets"][0]["in_a"] if not f.get("tracker")]
+    with bench.offline(), bench.store_env(prep["tmp"]):
+        got = bench.a_prep_gold(prep["ctx"], bad, bench.load_gold())
+    assert got[0]["tracker_tasks"] >= 1 and got[0]["tracker_rule_ok"] is False and got[0]["gold_ok"] is False
+
+
+# ---------------------------------------------------------------- round 3: the prep topic fixture is replayed
+
+def test_prep_topics_are_replayed_with_no_miss(prep):
+    tp = prep["ctx"]["prep_fixture"]["topics"]
+    assert tp["misses"] == 0 and tp["prep_hits"] >= 1 and tp["hits"] >= 1 and tp["route"] == "authored", tp
+
+
+def test_a_prep_topic_miss_or_a_changed_input_fails_as_stale(bench, tmp_path):
+    import json
+    import shutil
+    d = tmp_path / "topics"
+    shutil.copytree(bench.PREP_TOPICS, d)
+    gold, gold2 = bench.load_gold(), bench.load_gold(bench.GOLD2)
+    with bench.offline(), bench.store_env(tmp_path):
+        ctx = bench.build_prep(tmp_path / "p", gold, gold2, hashlib.sha256(bench.GOLD2.read_bytes()).hexdigest(),
+                               topics=False)
+        try:
+            m = json.loads((d / "manifest.json").read_text(encoding="utf-8"))
+            (d / "manifest.json").write_text(json.dumps(dict(m, overlay_sha="0" * 16)), encoding="utf-8")
+            with pytest.raises(SystemExit, match="recorded against another overlay_sha"):
+                bench.prep_topic_step(ctx, d)
+            (d / "manifest.json").unlink()
+            with pytest.raises(SystemExit, match="no manifest.json"):
+                bench.prep_topic_step(ctx, d)
+            (d / "manifest.json").write_text(json.dumps(m), encoding="utf-8")
+            sorted(p for p in d.glob("*.json") if p.name != "manifest.json")[0].unlink()
+            with pytest.raises(SystemExit, match="prep topic fixture stale: 1 summary requests"):
+                bench.prep_topic_step(ctx, d)
+        finally:
+            ctx["store"].close()
+
+
+# ---------------------------------------------------------------- round 3: a failing prep check fails the run
+
+def test_a_failing_prep_check_exits_non_zero(bench, monkeypatch):
+    res = {"variant": "A", "targets": [], "totals": {},
+           "prep": {"checks": {"gold_matches_a": False}, "checks_pass": False}}
+    monkeypatch.setattr(bench, "run", lambda *a, **k: res)
+    monkeypatch.setattr(bench, "table", lambda r: "")
+    monkeypatch.setattr(bench, "misses", lambda r: "")
+    assert bench.main(["--no-save", "--set", "none"]) == 1
+    res["prep"] = {"checks": {"gold_matches_a": True}, "checks_pass": True}
+    assert bench.main(["--no-save", "--set", "none"]) == 0
+
+
+def test_code_sha_ignores_caches_and_follows_the_code(bench, tmp_path, monkeypatch):
+    sha = bench.code_sha()
+    assert len(sha) == 16 and sha == bench.code_sha()
+    pyc = bench.HERE.parents[1] / "livetips_m0" / "__pycache__" / "pb53_s2_probe.pyc"
+    pyc.parent.mkdir(exist_ok=True)
+    pyc.write_bytes(b"x")
+    try:
+        assert bench.code_sha() == sha
+    finally:
+        pyc.unlink()
+    monkeypatch.setattr(bench, "GOLD_PREP", tmp_path / "gold_prep.yaml")
+    (tmp_path / "gold_prep.yaml").write_text("version: 1\n", encoding="utf-8")
+    assert bench.code_sha() != sha
 
 
 def test_overlay_files_are_outside_every_targets_folder_window(bench, gp):

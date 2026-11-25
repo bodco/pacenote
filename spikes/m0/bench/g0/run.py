@@ -1523,7 +1523,44 @@ PREP_CAVEAT = ("The prep gold and the overlay's extraction are authored by the t
                "that extraction, not extraction quality (spec 12.4, 12.5).")
 PREP_PENDING = ("B-prep and C-prep call related.select (PB-53 S1), which is not on this branch's base yet; the S2 gate "
                 "of spec 12.4 is evaluated once S1 is merged")
+PREP_TOPICS = PREP_FIX / "topics"       # the prep project's summary requests the frozen fixtures/topics lacks
 HOP_VIAS = ("hop1", "hop2")
+TRACKER_TASK = re.compile(r"^- .*\(project [^;]*; since ")       # an open register task line of tracker.text()
+
+
+def prep_overlay_sha() -> str:
+    """The overlay's files and answers (fixtures/prep without its topic fixture, which is recorded against this)."""
+    return tree_sha(PREP_FIX, skip=("topics",))
+
+
+def code_sha() -> str:
+    """The code and data a results JSON comes from: the bench, its golds and fixtures, the engine package and the
+    shared rules (no caches, no results). A result run from a tree that was committed later is checked by running
+    `run.py --code-sha` at that commit: equal hashes, same code."""
+    m0 = HERE.parents[1]
+    roots = [HERE / "run.py", GOLD, GOLD2, GOLD_PREP, FIX, m0 / "livetips_m0", m0.parent.parent / "rules"]
+    h = hashlib.sha256()
+    for root in roots:
+        if not root.exists():
+            continue
+        files = [root] if root.is_file() else sorted(
+            p for p in root.rglob("*") if p.is_file() and "__pycache__" not in p.parts and p.suffix != ".pyc")
+        for p in files:
+            h.update(os.path.relpath(p, m0.parent.parent).encode("utf-8"))
+            h.update(p.read_bytes())
+    return h.hexdigest()[:16]
+
+
+def tree_dirty() -> Optional[bool]:
+    """Uncommitted changes under spikes/m0 or rules outside the results folder (None when git is not there)."""
+    try:
+        r = subprocess.run(["git", "-C", str(HERE), "status", "--porcelain", "--", str(HERE.parents[1]),
+                            str(HERE.parents[3] / "rules")], capture_output=True, text=True, timeout=20)
+    except Exception:  # noqa: BLE001
+        return None
+    if r.returncode:
+        return None
+    return any("/bench/g0/results/" not in ln for ln in r.stdout.splitlines() if ln.strip())
 
 
 def prep_words(t: dict, seed_names=()) -> set:
@@ -1567,9 +1604,8 @@ def check_prep_gold(gp: dict, seeds: Optional[Dict[str, List[str]]] = None) -> L
                 bad.append("{} {}: a hop fact needs reason.seed and reason.path".format(t["id"], f["id"]))
             if f.get("start") not in ("invite", "note"):
                 bad.append("{} {}: start must say how the chain's start becomes a seed (invite or note)".format(t["id"], f["id"]))
-        tracker = [f for f in t.get("in_a") or [] if f.get("tracker")]
-        if t.get("client") in ("acme", "globex") and not tracker:
-            bad.append("{}: a target with an open register task in A's Tracker needs one `tracker: true` in_a fact".format(t["id"]))
+        # the Tracker case of 5.1 (a target with an open register task in A's Tracker text needs a `tracker: true` in_a
+        # fact) is checked against A's actual Tracker text in a_prep_gold, not by client here
     if hops < 8:
         bad.append("prep gold: {} hop facts, at least 8 are required".format(hops))
     if globex_hops < 2:
@@ -1643,22 +1679,91 @@ def build_prep(base: Path, gold: dict, gold2: dict, gold2_sha: str, extract: boo
     return ctx
 
 
-def prep_topic_step(ctx: dict) -> dict:
-    """The prep project's topics: the overlay adds claims, so some summary requests differ from the frozen topic
-    fixture's. Each request is answered by authored_summary, the same function --record-topics writes the frozen
-    fixture with (no model, no network), with the sources as before the state changes, as topic_step does."""
+def prep_topics_manifest(gold2_sha: str) -> dict:
+    """What the prep topic fixture is recorded against: gold v2, the extraction fixture, the frozen topic fixture
+    and the overlay; any change makes it stale."""
+    return {"gold_sha256": gold2_sha, "extract_sha": tree_sha(EXTRACT), "topics_sha": tree_sha(TOPICS),
+            "overlay_sha": prep_overlay_sha()}
+
+
+def prep_topic_step(ctx: dict, topics_dir: Optional[Path] = None) -> dict:
+    """The prep project's topics, replayed (spec 12.2): every summary request is answered from the frozen
+    fixtures/topics or, for the requests the overlay's claims change, from fixtures/prep/topics (--record-prep-topics),
+    with the sources as before the state changes, as topic_step does. A request with no file in either is a miss, and
+    any miss (the prep project is the small set) fails the run as "prep topic fixture stale"."""
+    pdir = topics_dir or PREP_TOPICS
     st = ctx["store"]
-    n = [0]
+    mp = pdir / "manifest.json"
+    if not mp.is_file():
+        raise SystemExit("G0 C: prep topic fixture stale: {} has no manifest.json; record it (run.py "
+                         "--record-prep-topics)".format(pdir.name))
+    manifest = json.loads(mp.read_text(encoding="utf-8"))
+    want = prep_topics_manifest(ctx.get("gold_sha256") or "")
+    changed = sorted(k for k, v in want.items() if manifest.get(k) != v)
+    if changed:
+        raise SystemExit("G0 C: prep topic fixture stale: recorded against another {}; re-record it (run.py "
+                         "--record-prep-topics)".format(", ".join(changed)))
+    hits, own, misses = [0], [0], [0]
 
     def ask(user: str, cap: int) -> dict:
-        n[0] += 1
-        return {"text": authored_summary(user)}
+        key = topic_request_key(user) + ".json"
+        for d, n in ((TOPICS, hits), (pdir, own)):
+            if (d / key).is_file():
+                n[0] += 1
+                return {"text": json.loads((d / key).read_text(encoding="utf-8"))["answer"]}
+        misses[0] += 1
+        raise TP.Skip("no fixture for this request")
     with before_state(st):
         det = TP.detect(st)
         rep = TP.summarise(st, ask, EX.load_rules(), at=SUMMARY_AT, tokens=lambda s: W.tokens(s, "api"))
-    return dict(rep, detect=det, requests=n[0], route="authored",
-                stale_after_state=st.one("SELECT count(*) FROM topic WHERE state='stale'")[0],
-                topics=st.one("SELECT count(*) FROM topic")[0])
+    out = dict(rep, detect=det, hits=hits[0], prep_hits=own[0], misses=misses[0], route=manifest.get("route"),
+               stale_after_state=st.one("SELECT count(*) FROM topic WHERE state='stale'")[0],
+               topics=st.one("SELECT count(*) FROM topic")[0])
+    if misses[0]:
+        raise SystemExit("G0 C: prep topic fixture stale: {} summary requests of the prep project have no fixture file; "
+                         "re-record it (run.py --record-prep-topics)".format(misses[0]))
+    return out
+
+
+def record_prep_topics(gold_path: Path = GOLD, gold2_path: Path = GOLD2, out_dir: Path = PREP_TOPICS) -> dict:
+    """--record-prep-topics: build the prep project as C-prep does (overlay and extraction replayed, sources as before
+    the state changes) and write one <sha256 of the request text>.json for every summary request the frozen
+    fixtures/topics has no file for, answered by authored_summary (no model, no network), plus manifest.json. The
+    folder is replaced as a whole."""
+    gold, gold2 = load_gold(gold_path), load_gold(gold2_path)
+    sha = hashlib.sha256(Path(gold2_path).read_bytes()).hexdigest()
+    answers: Dict[str, str] = {}
+    frozen = [0]
+    with tempfile.TemporaryDirectory(prefix="g0-prep-topics-") as tmp, store_env(Path(tmp)):
+        ctx = build_prep(Path(tmp) / "rec", gold, gold2, sha, topics=False)
+        st = ctx["store"]
+
+        def ask(user: str, cap: int) -> dict:
+            key = topic_request_key(user)
+            if (TOPICS / (key + ".json")).is_file():
+                frozen[0] += 1
+                return {"text": json.loads((TOPICS / (key + ".json")).read_text(encoding="utf-8"))["answer"]}
+            answers[key] = authored_summary(user)
+            return {"text": answers[key]}
+        try:
+            with before_state(st):
+                TP.detect(st)
+                TP.summarise(st, ask, EX.load_rules(), at=SUMMARY_AT, tokens=lambda s: W.tokens(s, "api"))
+        finally:
+            st.close()
+    if out_dir.exists():
+        shutil.rmtree(out_dir)
+    out_dir.mkdir(parents=True)
+    for h, text in sorted(answers.items()):
+        (out_dir / (h + ".json")).write_text(json.dumps({"request_sha256": h, "route": "authored", "answer": text},
+                                                        ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    manifest = dict(prep_topics_manifest(sha), route="authored", model="none", requests=len(answers),
+                    frozen_hits=frozen[0],
+                    note="PB-53 S2: the prep project's summary requests that fixtures/topics has no file for (the "
+                         "overlay's claims change them), answered by authored_summary in run.py; no provider was "
+                         "called.")
+    (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=1) + "\n", encoding="utf-8")
+    return manifest
 
 
 def prep_request(t: dict, root: Path, gold: dict) -> dict:
@@ -1689,10 +1794,24 @@ def a_prep_gold(ctx: dict, gp: dict, gold: dict) -> List[dict]:
         in_a = [{"id": f["id"], "in_pack": has_phrase(tracker, f["any"]) and not has_phrase(rest, f["any"])
                  if f.get("tracker") else has_phrase(pack, f["any"])} for f in t.get("in_a") or []]
         exp = [{"id": f["id"], "via": f["via"], "in_pack": has_phrase(pack, f["any"])} for f in t.get("expect") or []]
+        tasks = tracker_tasks(tracker, t)
+        has_tracker_fact = any(f.get("tracker") for f in t.get("in_a") or [])
         out.append({"id": t["id"], "client": t["client"], "pack_chars": len(pack), "passes": got["passes"],
                     "size": got["size"], "error": got["error"], "in_a": in_a, "expect_in_a": exp,
-                    "gold_ok": all(x["in_pack"] for x in in_a) and not any(x["in_pack"] for x in exp)})
+                    "tracker_tasks": len(tasks), "tracker_rule_ok": has_tracker_fact or not tasks,
+                    "gold_ok": all(x["in_pack"] for x in in_a) and not any(x["in_pack"] for x in exp)
+                    and (has_tracker_fact or not tasks)})
     return out
+
+
+def tracker_tasks(tracker: str, t: dict) -> List[str]:
+    """The target's open register tasks in A's Tracker text (12.2 row 1, the Tracker case of 5.1): task lines that name
+    the target's client or a person on its invite."""
+    names = {norm(t.get("client") or "")} | {norm(c) for c in t.get("companies") or []} | \
+        {norm(p.get("name") or "") for p in t.get("theirs") or []}
+    names.discard("")
+    return [ln for ln in tracker.splitlines() if TRACKER_TASK.match(ln.strip())
+            and any(re.search(r"(?<!\w)" + re.escape(n) + r"(?!\w)", norm(ln)) for n in names)]
 
 
 def v1_on_v2(ctx: dict, gold: dict, site: str) -> List[dict]:
@@ -1753,7 +1872,8 @@ def run_prep_gold(v, gold: dict, gold2: dict, gold2_sha: str, tmp: Path, site: s
     t0 = time.time()
     gp = load_prep_gold()
     out = {"gold_version": gp.get("version"), "gold_sha256": hashlib.sha256(GOLD_PREP.read_bytes()).hexdigest(),
-           "overlay_sha": tree_sha(PREP_FIX), "caveat": PREP_CAVEAT, "seeds_checked": False,
+           "overlay_sha": prep_overlay_sha(), "topics_sha": tree_sha(PREP_TOPICS) if PREP_TOPICS.is_dir() else None,
+           "code_sha": code_sha(), "tree_dirty": tree_dirty(), "caveat": PREP_CAVEAT, "seeds_checked": False,
            "hop_facts": sum(1 for t in gp["targets"] for f in t["expect"] if f["via"] in HOP_VIAS)}
     c = v.name == "C"           # A and B: no topic step and no exit on C's fixture state (their run time and failures)
     ctx = build_prep(tmp / "prep-small", gold, gold2, gold2_sha, topics=c, strict=c)
@@ -1771,6 +1891,12 @@ def run_prep_gold(v, gold: dict, gold2: dict, gold2_sha: str, tmp: Path, site: s
         ctx["store"].close()
     if v.name != "A":
         out[v.name + "_prep"] = {"status": "not_run", "why": PREP_PENDING}
+    # what this branch can check fails the run (exit 1, the result is still saved); the 12.4 gate itself waits for S1
+    fx = out.get("fixture") or {}
+    out["checks"] = {"gold_matches_a": out.get("gold_matches_a") is True,
+                     "fixture_ok": fx.get("state") != "error",
+                     "words_reach_no_hop_fact": (out.get("b_text_reach") or {}).get("reached") == 0}
+    out["checks_pass"] = all(out["checks"].values())
     out["gate"] = {"pass": None, "why": PREP_PENDING}
     out["seconds"] = round(time.time() - t0, 2)
     return out
@@ -2233,7 +2359,16 @@ def main(argv=None) -> int:
                     help="record C's extraction fixture on a real route (sends the invented fixture text to it)")
     ap.add_argument("--record-topics", action="store_true",
                     help="write C's topic summary fixture from authored answers (no model, no network)")
+    ap.add_argument("--record-prep-topics", action="store_true",
+                    help="write the prep project's topic summary fixture (fixtures/prep/topics) from authored answers")
+    ap.add_argument("--code-sha", action="store_true", help="print the code hash a results JSON records (prep.code_sha)")
     a = ap.parse_args(argv)
+    if a.code_sha:
+        print(code_sha())
+        return 0
+    if a.record_prep_topics:
+        print(json.dumps(record_prep_topics(), indent=1))
+        return 0
     if a.record_topics:
         print(json.dumps(record_topics(), indent=1))
         return 0
@@ -2259,10 +2394,35 @@ def main(argv=None) -> int:
         m = misses_v2(res)
         if m:
             print("\n" + m)
+    if res.get("prep"):
+        print("\n" + prep_lines(res["prep"]))
     if not a.no_save:
         print("\nwrote", save(res, a.tag).relative_to(HERE))
     gate = (res.get("v2") or {}).get("gate")
-    return 1 if gate and not gate["pass"] else 0      # a failing S2 gate fails the run (the result is still saved)
+    prep_bad = res.get("prep") and not res["prep"].get("checks_pass", True)
+    # a failing S2 gate or a failing prep check fails the run (the result is still saved)
+    return 1 if (gate and not gate["pass"]) or prep_bad else 0
+
+
+def prep_lines(p: dict) -> str:
+    fx = p.get("fixture") or {}
+    tp = fx.get("topics") or {}
+    out = ["Prep gold v{} (sha256 {}..., code {}{}): fixture hits/misses/overlay {}/{}/{}{}".format(
+        p.get("gold_version"), (p.get("gold_sha256") or "")[:8], p.get("code_sha"),
+        ", uncommitted tree" if p.get("tree_dirty") else "", fx.get("hits"), fx.get("misses"),
+        fx.get("overlay_answers"), "; topics frozen/prep/misses {}/{}/{}".format(
+            tp.get("hits"), tp.get("prep_hits"), tp.get("misses")) if tp else "")]
+    if p.get("v1_on_v2"):
+        out.append("v1 prep facts on the gold v2 project, A: {}/{}".format(p["v1_on_v2"]["A_found"], p["v1_on_v2"]["total"]))
+    if p.get("probe_12_1"):
+        out.append(p["probe_12_1"]["line"])
+    for k in ("b_text_reach", "c_text_reach"):
+        if p.get(k):
+            out.append("{}: {}/{} hop facts".format(k, p[k]["reached"], p[k]["total"]))
+    out.append("Prep checks: " + ("PASS" if p.get("checks_pass") else "FAIL: " + ", ".join(
+        k for k, x in (p.get("checks") or {}).items() if not x)) + "; 12.4 gate: not evaluated ({})".format(
+        (p.get("gate") or {}).get("why")))
+    return "\n".join(out)
 
 
 if __name__ == "__main__":

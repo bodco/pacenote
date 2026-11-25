@@ -319,24 +319,32 @@ model's extraction quality. Every results JSON carries this caveat in `prep.cave
 
 Checks at load (`check_prep_gold`): every hop fact's quote shares no content word with the target's title, series,
 agenda, invite names and companies, or note. At least 8 hop facts, at least 2 for Globex. Every hop fact has a
-reason seed and path element and a `start`. Every Acme and Globex target has a Tracker `in_a` fact, worded as only
-the Tracker line is (checked on every run against A's pack: in the Tracker source, nowhere else). A violating row
-fails the load. The seed names and aliases join the check once `related` computes them (PB-53 S1); until then
-`prep.seeds_checked` is false.
+reason seed and path element and a `start`. A violating row fails the load. The seed names and aliases join the
+check once `related` computes them (PB-53 S1); until then `prep.seeds_checked` is false. Checked on every run against
+A's actual pack (`a_prep_gold`): every target whose A Tracker text holds an open register task naming its client or
+a person on its invite has a Tracker `in_a` fact (since fix round 3 this comes from the Tracker text, not from a fixed
+client list), worded as only the Tracker line is (in the Tracker source, nowhere else).
 
-Results (`results/A-2026-11-25-pb53s2r2.json`, against `-s4r2`): **A unchanged** (every column equal, the
-per-target v1 prep column included; only live timings move: the run was made at a load average near 400 from other
-work on the Mac, so no time in it is a measurement). New `prep` block. Its cost after fix round 1, the same A run
-three times in a row at a load average near 300: 30 s without the block, 50 s with it, 42 s without it again (before
-the fix, with the topic step in every variant: 49 s, 136 s, 80 s). The time at normal load is not measured yet:
+Results (fix round 3, `results/{A,B,C}-2026-11-25-pb53s2r3.json`, against `-s4r2`; the earlier S2 result files
+`-pb53s2`, `-pb53s2r`, `-pb53s2r2` and `-s2base` are superseded and are to be removed before the merge): **A, B and C unchanged**. A deep diff of each against its `-s4r2` file, leaving out the `prep` block,
+differs only in timing fields (`cold_ms`, `index_build_ms`, lookup times). The S2 gate (B) and the S2+S3+S4 gate (C)
+pass; C answers 10 live questions, as in `s4r2`. Each file records `prep.code_sha`, a hash of the bench, its golds and
+fixtures, the engine package and the shared rules, and `prep.tree_dirty`. The runs were made before the round's commit,
+so `commit` names its parent; `python3 bench/g0/run.py --code-sha` at the commit prints the same hash
+(`b6c3ee8f4420b33c`). Run time at a load average of 30 to 55: A 16 s (the `prep` block 5 s), B 31 s (7 s), C 81 s
+(16 s, with the topic step). Then:
 
 - The gold matches A's actual pack on all 4 targets: every `in_a` fact is in A's `## Sources`, no `expect` fact is.
   This check removed two authored `in_a` facts on the first run: A does not carry the notes-only calls of Nov 7
   (weekly) and Nov 6 (technical sync).
 - Overlay replay: 74 extraction fixture hits, 0 misses, 10 overlay answers, 357 items kept, 24 dropped (27 on the gold
   v2 project alone: the overlay's entities join the validator's catalog, so 3 frozen items now resolve; prep project
-  only); 17 topics, summarized by the same authored function `--record-topics` uses (no model). Since fix round 1
-  the topic step runs only in C's prep block (only C-prep reads topics; it was most of the block's time), and an A or
+  only); 17 topics. Since fix round 3 the topic step replays fixtures, as spec 12.2 asks: 12 summary requests are
+  answered from the frozen `fixtures/topics`, and 5 (the ones the overlay's claims change) from
+  `fixtures/prep/topics`. That folder is written once by `run.py --record-prep-topics` with the same authored function
+  `--record-topics` uses (no model). Its manifest names gold v2, the extraction fixture, the frozen topic fixture and
+  the overlay. A changed input or a request with no file fails the run as "prep topic fixture stale". Since fix round
+  1 the topic step runs only in C's prep block (only C-prep reads topics; it was most of the block's time), and an A or
   B run reports a broken extraction fixture in `prep.fixture` (`state: error`) instead of stopping, since A and B do
   not replay C's fixture anywhere else. The overlay's authored answers need no gold manifest; a recorded base answer
   still does.
@@ -344,12 +352,14 @@ the fix, with the topic step in every variant: 49 s, 136 s, 80 s). The time at n
 - Spec 12.1 line: a B-style text search with the call title alone reaches 2 of A's 4 v1 misses on the gold v2 project
   with the prep overlay (k=6/12/24: 0/1/2).
 - `prep.c_text_reach`, the same search with every task, decision and risk name of every client added (a loose
-  superset of C's seed words), reaches 8 of 9. Reported, not gated: the real check uses the seeds `related` computes.
+  superset of C's seed words), reaches 8 of 9. Not gated (a test pins the number): the real check uses the seeds
+  `related` computes.
+- Prep checks (`prep.checks`): the gold matches A's pack, the extraction fixture replayed, and the word search reaches
+  no hop fact. A failing check makes the run exit with code 1 (the result is still saved). PASS on A, B and C.
 
 **Open before the gold is frozen:** the seed-name half of the load check (needs S1); rows 3 to 5 (PM choices,
  revoke, readiness) are draft with no evaluator and need a "present before" precondition; `rv-ledger` must be
- rewritten (its fact is stated by two overlay files, so hiding one leaves it, and the spec case hides a call); the
- run time at normal load with the `prep` block (the "7 to 12 seconds" below predates it) is open.
+ rewritten (its fact is stated by two overlay files, so hiding one leaves it, and the spec case hides a call).
 
 **Not run yet:** B-prep, C-prep, their metrics and the gate of spec 12.4. They call `related.select` (PB-53 S1),
 which is not merged. `prep.gate.pass` is `null` with that reason.
@@ -398,10 +408,11 @@ python3 bench/g0/run.py --compare A C        # the newest result of each variant
 python3 -m pytest -q tests/test_g0_bench.py  # runs the harness, checks the fixture (not the scores)
 ```
 
-A run takes about 7 to 12 seconds (the v1 targets in about 2, then gold v2 on both sets; `--set small`, `--set scale` or
+A run takes about 15 seconds for A, 30 for B and 80 for C at a moderate load (the v1 targets in about 2, then gold v2
+on both sets, then the prep gold block, 5 to 16 s; `--set small`, `--set scale` or
 `--set none` picks the sets), makes no model call and opens no connection but the local site and, for the run with
 vectors, the bundled embed server on a free loopback port (any other host is blocked and counted). The stores of a run
-live in its temp folder, never in Application Support. A failing S2 gate makes the run exit with code 1 (the result is
-still saved). When the embed server does not come up, the run with vectors is recorded as `skipped`, never run without
+live in its temp folder, never in Application Support. A failing S2 gate or a failing prep check makes the run exit
+with code 1 (the result is still saved). When the embed server does not come up, the run with vectors is recorded as `skipped`, never run without
 vectors under that name. `python3 -m pytest -q tests/test_g0_gold_v2_pb52_s2.py` checks gold v2, the scale set and the
 S2 gate. After editing the fixture notes, rebuild the register with `python3 bench/g0/run.py --regen-register`.
