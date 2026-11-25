@@ -131,6 +131,15 @@ def test_followup_draft_and_revise(tmp_path, store, monkeypatch, capsys):
     assert PA.read_stamps(md) == {"followup": {"version": "additions", "date": "2026-11-25T10:00:00Z"}}
 
 
+def test_followup_without_its_call_writes_no_stamp(tmp_path, monkeypatch, capsys):
+    """A draft for a call file that is not there leaves no <stem>.prompts.json (or its lock) behind in the folder."""
+    from livetips_m0 import followup
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(followup, "draft", lambda md, lang, model, **k: {"subject": "S"})
+    assert followup.main(["--md", "x.md"]) == 0
+    assert sorted(p.name for p in tmp_path.iterdir()) == []
+
+
 def test_meeting_sheet_on_packed_and_claude_routes(store):
     from livetips_m0.sheet import prompt as PR
     s = PR.system("en", ["en"])
