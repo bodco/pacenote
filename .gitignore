@@ -31,3 +31,6 @@ google_oauth.json
 *.patch
 *.orig
 *.rej
+# PB-8: per-call prompt stamps are runtime files next to transcripts, never committed
+*.prompts.json
+*.prompts.json.lock
