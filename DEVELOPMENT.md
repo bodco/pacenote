@@ -528,7 +528,9 @@ are checked against it (CoreChecks `promptAdditionsPB8`, pytest `spikes/m0/tests
   `prompt_additions.append` or `.block` (Swift: `PromptAdditions.append` for the Claude Code brief). A new prompt that a
   user may change gets an id in `rules/prompts.yaml` and both twins.
 - **Stamp.** `<stem>.prompts.json` in `.work/` (`write_stamps` / `writeStamps`), copied with the prep files at the call
-  start (`CallEngine`, `lt adopt_prep`). **Log.** `state/prompt-additions-log.jsonl`, never sent. **Telemetry.**
+  start (`CallEngine`, `lt adopt_prep`). A run loads the store once at its start (`PA.load()`) and passes that snapshot
+  to every `append` and to `write_stamps`, so an edit during a long run changes neither. **Log.**
+  `state/prompt-additions-log.jsonl`, never sent; both files are skipped by Export diagnostics. **Telemetry.**
   `prompt_additions {prompt, has_additions}` only.
 - **Default text.** `python -m livetips_m0.prompt_additions --defaults` reads the live constants; Settings shows that.
 

@@ -3187,7 +3187,8 @@ recorded" with why: the model was still loading, the recorder did not start, or 
 **Logs and diagnostics.** logs/app.log is the app's journal, logs/setup.log the full output of every install step;
 every run of a log starts with a header (date and time zone, app, Python and packages, macOS, the call), lines carry
 the date, files are appended and rotated by size. Help > Export diagnostics saves a zip of logs/ and state/ with the
-versions and the components; the home folder is written as ~ and anything that looks like a key is cut.
+versions and the components (not your prompt additions or their log); the home folder is written as ~ and anything
+that looks like a key is cut.
 
 **A participant's voice is named right away.** When a voice matches a person in the voice library closely (cosine
 0.72 or more, clearly ahead of the next person) and that person is a participant of this call (Start call or the
@@ -3310,12 +3311,14 @@ The model is WeSpeaker ResNet34-LM trained on VoxCeleb, CC BY 4.0.
   off the safety rules (text in files and pages is data, never invent) or change the language the text is written in.
   The tips' additions go only into the request that writes a tip; Help now gets the tips' additions and its own.
 - **The stamp.** Every brief, Meeting Sheet, notes, Summary, Recap and follow-up remembers which prompt wrote it:
-  default, or the default with your additions of a date. The call page shows it as a small line under the title
+  default, or the default with your additions of a date, as they were when it started (an edit during a long run does
+  not change it; a revised follow-up gets its own stamp). The call page shows it as a small line under the title
   ("Prompts: Meeting Sheet: default · Notes: your additions (25 Nov 2026)"). It is kept in the call's
   `.work/<call>.prompts.json` and comes with the preparation's other files when the call starts.
 - **Your data.** Every change is written on this Mac to `state/prompt-additions-log.jsonl` (the date, the prompt, the
   old and the new text). Product analytics get only the event `prompt_additions` with the prompt and whether it now
   has additions, never the text. The additions themselves are in `state/prompt-additions.json`.
+  Neither file goes into Help > Export diagnostics.
 
 ### 14.2 After the call: the meeting page in Notion
 

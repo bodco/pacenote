@@ -131,6 +131,68 @@ def test_followup_draft_and_revise(tmp_path, store, monkeypatch, capsys):
     assert PA.read_stamps(md) == {"followup": {"version": "additions", "date": "2026-11-25T10:00:00Z"}}
 
 
+def test_an_edit_during_a_notes_run_changes_neither_its_prompts_nor_its_stamp(tmp_path, store):
+    """Review r1: the stamp was read at the end of the run, so an edit in Settings during a long run gave it the new
+    date while the prompts had the old text. Now one snapshot at the start feeds the prompts and the stamp."""
+    from livetips_m0 import callnotes as CN
+    md = tmp_path / "2026-11-25-1000-sync.md"
+    md.write_text("# Live transcript: Sync\n[10:00:01] Me (en): We ship on Friday, 3 tickets left.\n")
+
+    class Editing(Prov):
+        def complete(self, *a, **k):
+            store.write_text(json.dumps({"prompts": {i: {"text": "Much longer new text for " + i, "updated": "2026-11-26T09:00:00Z"}
+                                                     for i in PA.IDS}}), "utf-8")
+            return super().complete(*a, **k)
+    prov = Editing()
+    CN.make_notes(md, "m", "en", provider=prov)
+    assert len(prov.systems) >= 3 and not any("Much longer new text" in s for s in prov.systems)
+    assert all(v == {"version": "additions", "date": "2026-11-25T10:00:00Z"} for v in PA.read_stamps(md).values())
+
+
+def test_an_edit_during_a_sheet_build_changes_neither_its_prompt_nor_its_stamp(tmp_path, store):
+    """Review r1: the sheet stamp was read at the end of the build; now the build's one snapshot feeds both."""
+    from livetips_m0.sheet import build as B
+    from test_sheet_pipeline_0100 import ANSWER, _project, _req
+    root, a, b = _project(tmp_path)
+    req = _req(root, a, b)
+    seen = []
+
+    def responder(system, user):
+        seen.append(system)
+        store.write_text(json.dumps({"prompts": {"sheet": {"text": "Much longer new sheet text", "updated": "2026-11-26T09:00:00Z"}}}), "utf-8")
+        return "```json\n" + json.dumps(ANSWER) + "\n```"
+    assert B.build(req, emit=lambda **k: None, responder=responder).get("done")
+    assert seen and all(s.endswith(block("sheet")) for s in seen)
+    assert PA.read_stamps(req["base"] + ".md") == {"sheet": {"version": "additions", "date": "2026-11-25T10:00:00Z"}}
+
+
+def test_a_followup_revise_stamps_the_additions_it_used(tmp_path, store, monkeypatch, capsys):
+    from livetips_m0 import followup
+    md = tmp_path / "call.md"
+    md.write_text("[13:01:04] Emily (en): We sign next week.\n", encoding="utf-8")
+    monkeypatch.setattr(followup, "ask_json", lambda system, *a: ({"subject": "S", "body": "B"}, None))
+    assert followup.main(["--md", str(md), "--lang", "en"]) == 0
+    store.write_text(json.dumps({"prompts": {"followup": {"text": "Shorter please", "updated": "2026-11-26T09:00:00Z"}}}), "utf-8")
+    d = tmp_path / "d.json"
+    d.write_text(json.dumps({"subject": "S", "body": "B"}))
+    assert followup.main(["--md", str(md), "--lang", "en", "--draft", str(d), "--instruction", "Shorter"]) == 0
+    assert PA.read_stamps(md) == {"followup": {"version": "additions", "date": "2026-11-26T09:00:00Z"}}
+
+
+def test_the_notion_summary_gets_the_summary_additions_last(store, monkeypatch):
+    from livetips_m0 import wrapup_notion as W
+    prov = Prov()
+    with pytest.raises(Exception):      # the fake answer is not the wrap-up JSON; only the prompt matters here
+        W.claude_wrapup("[10:00:01] Me (en): Friday.", "", "m", "en", provider=prov)
+    assert prov.systems[0].endswith(block("summary"))
+    assert prov.systems[0].index("English") < prov.systems[0].index("THE PM'S ADDITIONS")
+    monkeypatch.delenv(PA.ENV)
+    prov2 = Prov()
+    with pytest.raises(Exception):
+        W.claude_wrapup("[10:00:01] Me (en): Friday.", "", "m", "en", provider=prov2)
+    assert prov2.systems[0] == W.SYSTEM.replace("{LANG}", "English")
+
+
 def test_followup_without_its_call_writes_no_stamp(tmp_path, monkeypatch, capsys):
     """A draft for a call file that is not there leaves no <stem>.prompts.json (or its lock) behind in the folder."""
     from livetips_m0 import followup

@@ -12,9 +12,10 @@ Pacenote. Earlier versions are described in the commit messages and in
   field with Save and Reset. Your additions go at the very end of that prompt on every AI (Claude, ChatGPT, Gemini,
   the model on this Mac), after its safety and language rules, with a line that those rules win, so additions cannot
   switch them off. Every brief, Meeting Sheet, notes, Summary, Recap and follow-up remembers which prompt wrote it
-  (default, or your additions of a date) and the call page shows that as a small line under the title. Each change is
-  logged on this Mac with its date and the old and new text; product analytics get only `prompt_additions` (which
-  prompt, and whether it now has additions), never the text. Without additions every prompt is exactly as before.
+  (default, or your additions of a date, as they were when it started; a revised follow-up gets its own) and the call
+  page shows that as a small line under the title. Each change is logged on this Mac with its date and the old and
+  new text (the additions and this log stay out of Export diagnostics); product analytics get only
+  `prompt_additions` (which prompt, and whether it now has additions), never the text. Without additions every prompt is exactly as before.
   Catalog `rules/analytics.yaml`: new list `prompt_id` and event `prompt_additions`. **Deploy order:** copy the
   catalog byte for byte to the server's `analytics_events.yaml` and deploy the server before this app version; an
   older server drops the new event.

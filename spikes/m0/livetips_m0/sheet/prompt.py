@@ -106,9 +106,9 @@ def contract(lang: str, call_langs: List[str]) -> str:
     return CONTRACT.format(LANG=lang_name(lang), CALL_LANGS=", ".join(lang_name(c) for c in call_langs or [lang]))
 
 
-def system(lang: str, call_langs: List[str]) -> str:
+def system(lang: str, call_langs: List[str], store: Optional[dict] = None) -> str:
     """The packed routes' system prompt; PB-8: the PM's additions at its end, after every rule."""
-    return PA.append(contract(lang, call_langs), "sheet")
+    return PA.append(contract(lang, call_langs), "sheet", store)
 
 
 def source_block(s: dict, text: str) -> str:
@@ -156,7 +156,7 @@ under. Drop repetition and boilerplate. Write in the source's own language. At m
 
 
 def agent_prompt(req: dict, blocks_text: str, sources: List[dict], files: Dict[str, str], texts: Dict[str, str],
-                 lang: str, call_langs: List[str]) -> str:
+                 lang: str, call_langs: List[str], store: Optional[dict] = None) -> str:
     """The Claude routes: the same contract; Claude opens the files itself. files: id -> path to Read."""
     lines = []
     for s in sources:
@@ -173,7 +173,7 @@ def agent_prompt(req: dict, blocks_text: str, sources: List[dict], files: Dict[s
             + "\n\n## Sources to open (read each one fully; read nothing else)\n" + ("\n".join(lines) or "(none)")
             + ("\n\n## Sources given here\n" + "\n".join(inline) if inline else "")
             + "\n\nDo not write any file. Your final message is the JSON object only."
-            + PA.block("sheet"))         # PB-8: the PM's additions last, after every rule and the sources
+            + PA.block("sheet", store))         # PB-8: the PM's additions last, after every rule and the sources
 
 
 def as_json(text: str, want: str = "blocks") -> Optional[dict]:
