@@ -9,8 +9,8 @@ Pacenote. Earlier versions are described in the commit messages and in
   there is a third card, Volya ("Deep blue panels, a turquoise accent, rounded shapes."), for everyone, in Light and
   Dark. It brings the look of the Volya Technologies site: deep blue and white grounds, a turquoise main button,
   rounded main buttons, Home card and status pills (other cards and fields round off in steps 2 to 4), round status
-  dots, and no big highlighted numbers (Home's time to the next call and the Meeting Sheet size count are
-  title-sized). Volya's typefaces, Hanken Grotesk for headings and Inter for text, are wired in but their font files
+  dots, and no big highlighted numbers (Home's time to the next call, the Meeting Sheet size count and the
+  Statistics numbers are title-sized). Volya's typefaces, Hanken Grotesk for headings and Inter for text, are wired in but their font files
   arrive in a follow-up step; until then Volya shows the system font. The tips window follows the switch at once. The Pacenote mark keeps its
   shape in Volya colours; the menu bar icon does not change. Roadbook stays the default. Screens keep today's layouts
   for now; Volya's own layouts and components come in steps 2 to 4. The style's colours come from the design source

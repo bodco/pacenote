@@ -193,6 +193,9 @@ def test_no_big_highlighted_numbers():
     prep = (SRC / "MeetingSheetPrep.swift").read_text()
     assert "let big: CGFloat = th.style == .volya ? th.countdown.num : 56" in prep, "the Meeting Sheet size count is title-sized in Volya"
     assert "homeDisplay(56, th.heroWeight)" not in prep
+    stats = (SRC / "StatsScreen.swift").read_text()
+    assert "let size: CGFloat = t.style == .volya ? t.bigNum : 40" in stats, "Statistics numbers are title-sized in Volya"
+    assert "homeDisplay(40, numWeight)" not in stats
 
 
 # --- acceptance: menu bar icon unchanged ---
