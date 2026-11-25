@@ -415,3 +415,138 @@ def test_overlay_files_are_outside_every_targets_folder_window(bench, gp):
         start = dt.date.fromisoformat(t["as_of"][:10])
         for f, d in ov["file_dates"].items():
             assert (start - dt.date.fromisoformat(str(d))).days > 7, (t["id"], f)
+
+
+# ---------------------------------------------------------------- fix round 8 (review r7: B4, B5, B6, seeds)
+
+def test_hop_items_is_related_walk_when_related_is_there(bench, monkeypatch):
+    """B4: C's graph step calls the product walk (related.walk, S1) with the bench's roots, k and hops; the bench's own
+    walk runs only without related (a base before S1)."""
+    seen = {}
+
+    class FakeRel:
+        @staticmethod
+        def walk(st, roots, **kw):
+            seen.update(roots=roots, **kw)
+            return (["from related"], [{}], {})
+    monkeypatch.setattr(bench, "REL", FakeRel)
+    got = bench.hop_items("st", [{"id": "e1"}, {"id": "e2"}], {"client": "acme"}, "2026-11-19T00:00:00Z", ["x.md"], 6)
+    assert got == ["from related"] and bench.hop_walk_name() == "related.walk"
+    assert seen == {"roots": ["e1", "e2"], "k": 6, "hops": 2, "scope": {"client": "acme"},
+                    "as_of": "2026-11-19T00:00:00Z", "exclude": ["x.md"]}
+    monkeypatch.setattr(bench, "REL", None)
+    monkeypatch.setattr(bench, "bench_hop_walk", lambda *a: ["bench"])
+    assert bench.hop_items("st", [{"id": "e1"}], None, None, [], 6) == ["bench"]
+    assert bench.hop_walk_name() == "bench_hop_walk"
+
+
+def test_related_walk_equals_the_bench_walk_on_every_gold_v2_row(bench, tmp_path):
+    """B4 with S1 merged: hop_items (related.walk) and bench_hop_walk give the same items on every gold v2 row C asks,
+    so the switch moves no column (S1's own parity test spies on hop_items, which is now related.walk itself)."""
+    if bench.REL is None:
+        pytest.skip("related (PB-53 S1) is not on this branch yet")
+    calls, real = [], bench.hop_items
+
+    def spy(st, ents, scope, as_of, exclude, k, hops=2):
+        got = real(st, ents, scope, as_of, exclude, k, hops)
+        calls.append((got, bench.bench_hop_walk(st, ents, scope, as_of, exclude, k, hops)))
+        return got
+    gold2 = bench.load_gold(bench.GOLD2)
+    with bench.offline(), bench.store_env(tmp_path):
+        ctx = bench.build_v2(tmp_path / "v2", bench.load_gold(), gold2, scale=False)
+        ctx["gold_sha256"] = hashlib.sha256(bench.GOLD2.read_bytes()).hexdigest()
+        try:
+            bench.replay_fixture(ctx, bench.EXTRACT, True)
+            ctx["ready"] = bench.ready_set()
+            bench.hop_items = spy
+            try:
+                for row in gold2["rows"]:
+                    if row["needs"] in ctx["ready"]:
+                        bench.ask(bench.VariantC(), ctx, row, int(row.get("top") or gold2.get("top", 6)))
+            finally:
+                bench.hop_items = real
+        finally:
+            ctx["store"].close()
+    assert len(calls) >= 20 and sum(1 for got, _ in calls if got) >= 10
+    assert all(got == want for got, want in calls)
+
+
+def test_the_prep_block_runs_on_every_set_of_the_run(bench, monkeypatch, tmp_path):
+    """B5: gate 12.4 is on the small and the scale set: run_prep_gold builds the prep project once per set of the run,
+    the small set's results at the top level and the scale set's under `scale`; a failing scale check fails the run."""
+    built = []
+
+    def fake_set(v, gp, gold, gold2, sha, tmp, site, s):
+        built.append(s)
+        return {"fixture": {"state": "ok"}, "checks": {"words_reach_no_hop_fact": s == "small"}}
+    monkeypatch.setattr(bench, "prep_set", fake_set)
+    out = bench.run_prep_gold(bench.VariantA(), {}, {}, "sha", tmp_path, "", ("small", "scale"))
+    assert built == ["small", "scale"] and out["sets"] == ["small", "scale"]
+    assert out["scale"]["fixture"] == {"state": "ok"} and out["fixture"] == {"state": "ok"}
+    assert out["checks"] == {"words_reach_no_hop_fact": True, "scale_words_reach_no_hop_fact": False}
+    assert out["checks_pass"] is False
+    built.clear()
+    out = bench.run_prep_gold(bench.VariantA(), {}, {}, "sha", tmp_path, "", ("scale",))
+    assert built == ["scale"] and "scale" in out
+
+
+def test_the_scale_prep_project_has_the_noise_and_the_overlay(bench, tmp_path):
+    """B5: build_prep(scale=True) is the scale set (its generated noise documents and their extraction) plus the
+    overlay, replayed with the small-set staleness rule off; the word-reach checks hold there too."""
+    gold, gold2 = bench.load_gold(), bench.load_gold(bench.GOLD2)
+    with bench.offline(), bench.store_env(tmp_path):
+        ctx = bench.build_prep(tmp_path / "s", gold, gold2, hashlib.sha256(bench.GOLD2.read_bytes()).hexdigest(),
+                               topics=False, scale=True)
+        try:
+            assert ctx["scale"] and len(ctx["generated"]) >= 40
+            fx = ctx["prep_fixture"]
+            assert fx["overlay_answers"] >= 10 and fx["generated_docs"] >= 40
+            assert (ctx["root"] / "docs" / "initech" / "export-owner.md").is_file()
+            gp = bench.load_prep_gold()
+            assert bench.b_text_reach(ctx, gp)["reached"] == 0
+            assert bench.b_text_reach(ctx, gp, seed_words=True)["reached"] == 0
+        finally:
+            ctx["store"].close()
+
+
+def test_no_superseded_result_file_is_left(bench):
+    """B6: the results of earlier S2 rounds and the s2base runs are gone; one run of each variant from this round."""
+    names = sorted(p.name for p in bench.RESULTS.glob("*.json"))
+    old = [n for n in names if any(n.endswith(s) for s in ("-pb53s2.json", "-pb53s2r.json", "-pb53s2r2.json",
+                                                            "-pb53s2r3.json", "-s2base.json"))]
+    assert old == [], old
+    for v in "ABC":
+        assert len([n for n in names if n.startswith(v + "-") and "-pb53s2" in n]) == 1, names
+
+
+def test_seed_names_take_related_seeds_first(bench, monkeypatch, prep):
+    """Seeds (review r7, non-blocking): seed_names starts with related.seeds' own output (names, entity names and
+    visible aliases) and keeps the bench's widened superset after it, so a change of S1's rules cannot drift past
+    the reach check."""
+    t = next(x for x in prep["gp"]["targets"] if x["id"] == "prep-initech-kickoff-2026-11-20")
+    monkeypatch.setattr(bench, "related_seeds", lambda ctx, t: ["Zebra Program"])
+    got = bench.seed_names(prep["ctx"]["store"], t, prep["ctx"])
+    assert got[0] == "Zebra Program" and "Jessica" in got
+    assert "Zebra Program" not in bench.seed_names(prep["ctx"]["store"], t)        # without ctx: the superset only
+
+
+def test_rv_ledger_x_rests_on_the_one_call_it_hides(bench, gp, prep):
+    """Review r7: rv-ledger hides X's call (spec 7.5), so X must be stated by that call file and no other file of the
+    prep project (the old X sat in two overlay files: hiding one left it standing)."""
+    row = next(r for r in gp["revoke"] if r["id"] == "rv-ledger")
+    assert row.get("hide_call") and not row.get("hide_source") and row.get("ledger") == "tombstone"
+    root = prep["ctx"]["root"]
+    holders = sorted(str(p.relative_to(root)) for p in root.rglob("*.md")
+                     if bench.has_phrase(p.read_text(encoding="utf-8", errors="replace"), row["x"]))
+    assert holders == [row["hide_call"]], holders
+
+
+def test_related_seeds_pass_the_load_check(bench, prep):
+    """12.2 row 1 with the seeds computed by related: every hop fact shares no word with its target's seeds' names and
+    visible aliases (a violating row fails, see test_a_hop_quote_sharing_a_seed_name_or_alias_fails)."""
+    if bench.REL is None:
+        pytest.skip("related (PB-53 S1) is not on this branch yet")
+    seeds = {t["id"]: bench.related_seeds(prep["ctx"], t) for t in prep["gp"]["targets"]}
+    assert all(seeds.values()), seeds
+    assert "Jessica" in seeds["prep-initech-kickoff-2026-11-20"]
+    assert bench.check_prep_gold(prep["gp"], seeds) == []

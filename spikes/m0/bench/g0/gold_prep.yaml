@@ -168,9 +168,8 @@ targets:
 
 # DRAFT, rows 3 to 5 below (pm_choices, revoke, fallback): no evaluator yet (they need related.select and the
 # snapshot and ledger of PB-53 S1/S1b). Before this gold is frozen each row gets a "present before" precondition (the
-# fact is in the block before the untick or the hide, else the row passes vacuously), and rv-ledger is rewritten:
-# its X is stated by two overlay files by design (security-team.md and security-calendar.md), so hiding one leaves X
-# standing, and the spec case hides a call, which the overlay does not hold yet.
+# fact is in the block before the untick or the hide, else the row passes vacuously). rv-ledger was rewritten in fix
+# round 8: its old X was stated by two overlay files by design, so hiding one left X standing; X now rests on one call.
 #
 # Row 3 of 12.2: the PM's choices. Every form of an unticked path must hide a fact stated only by that file
 # (exclude_unmatched 0); a file whose fact another passing source also states keeps the fact, quoted from that source.
@@ -204,11 +203,15 @@ revoke:
     how: log_then_index_pass_and_compact
     gone: ["item 13 blocks the sso integration until the idp metadata arrives"]
   - id: rv-ledger
+    # fix round 8: X rests on one call (spec 7.5 hides X's call). "Will do, every Monday." is said only in the Oct 27
+    # Acme weekly call (the register line of the same task words it otherwise), and the Acme weekly block selected it
+    # as a seed item in the round 8 run with S1 laid over the branch; the evaluator still checks it is present before
     target: prep-acme-weekly-2026-11-17
     sequence: [build, rebuilt_only_refresh_keeping_x, hide_x_call]
-    x: ["reviews happen only on thursdays"]
-    hide_source: docs/acme/security-team.md
-    gone_from_child_rows: ["security-team"]
+    x: ["will do, every monday"]
+    hide_call: live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.md
+    gone_from_child_rows: ["Oct 27 Acme weekly status", "2026-10-27-1000-acme-weekly-status"]
+    ledger: tombstone
 
 # Row 5 of 12.2: readiness. unavailable and empty: the prompt is byte-equal to A-prep; the parent row names the class.
 fallback:
