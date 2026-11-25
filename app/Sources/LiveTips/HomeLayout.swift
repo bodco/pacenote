@@ -19,11 +19,12 @@ extension PNTheme {
         style == .classic ? .system(size: size, weight: weight == .black ? .heavy : weight) : font(.display, size, weight)
     }
     /// Weight of the big numbers (board heroW: Roadbook 800, Broadsheet 900).
-    var heroWeight: Font.Weight { style == .broadsheet ? .black : style == .roadbook ? .heavy : .bold }
+    /// PB-74: Volya sets headings in Hanken Grotesk 600 and labels in 600 (Volya spec 3.5).
+    var heroWeight: Font.Weight { style == .broadsheet ? .black : style == .roadbook ? .heavy : style == .volya ? .semibold : .bold }
     /// Weight of the call title (board tW: Roadbook 700, Broadsheet 800).
-    var titleWeight: Font.Weight { style == .broadsheet ? .heavy : .bold }
+    var titleWeight: Font.Weight { style == .broadsheet ? .heavy : style == .volya ? .semibold : .bold }
     /// Weight of mono labels (board lblW: Roadbook 600, Broadsheet 400).
-    var labelWeight: Font.Weight { style == .roadbook ? .semibold : .regular }
+    var labelWeight: Font.Weight { style == .roadbook || style == .volya ? .semibold : .regular }
     /// Tracking of the big numbers in em (board numLS).
     var numTrack: CGFloat { style == .broadsheet ? -0.075 : style == .classic ? -0.02 : 0 }
     /// Side padding of text on the highlight plate (board hlPad).
@@ -37,6 +38,8 @@ extension PNTheme {
         case .roadbook: return Countdown(pre: 88, num: 88, unit: 88, preOwnLine: false)
         case .broadsheet: return Countdown(pre: 20, num: 220, unit: 44, preOwnLine: true)
         case .classic: return Countdown(pre: 20, num: 96, unit: 32, preOwnLine: true)
+        // PB-74 (Volya spec 4.2): no big highlighted numbers; the time is a title-sized line (display M)
+        case .volya: return Countdown(pre: 20, num: 30, unit: 30, preOwnLine: true)
         }
     }
 }

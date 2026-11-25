@@ -16,6 +16,12 @@
 @font-face{font-family:'JetBrains Mono';font-weight:600;font-style:normal;src:url('../Fonts/JetBrainsMono-SemiBold.ttf') format('truetype');}
 @font-face{font-family:'IBM Plex Mono';font-weight:400;font-style:normal;src:url('../Fonts/IBMPlexMono-Regular.ttf') format('truetype');}
 @font-face{font-family:'IBM Plex Mono';font-weight:500;font-style:normal;src:url('../Fonts/IBMPlexMono-Medium.ttf') format('truetype');}
+/* PB-74: Volya (Hanken Grotesk for headings, Inter for text) */
+@font-face{font-family:'Hanken Grotesk';font-weight:500;font-style:normal;src:url('../Fonts/HankenGrotesk-Medium.ttf') format('truetype');}
+@font-face{font-family:'Hanken Grotesk';font-weight:600;font-style:normal;src:url('../Fonts/HankenGrotesk-SemiBold.ttf') format('truetype');}
+@font-face{font-family:'Inter';font-weight:400;font-style:normal;src:url('../Fonts/Inter-Regular.ttf') format('truetype');}
+@font-face{font-family:'Inter';font-weight:500;font-style:normal;src:url('../Fonts/Inter-Medium.ttf') format('truetype');}
+@font-face{font-family:'Inter';font-weight:600;font-style:normal;src:url('../Fonts/Inter-SemiBold.ttf') format('truetype');}
 
 /* Pacenote, tips window, Concept A "Focus". Requires tokens.css. App copy of design/pacenote-0.8/tips-window (F2). */
 *{box-sizing:border-box}

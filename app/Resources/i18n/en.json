@@ -197,6 +197,8 @@
  "set.appearance.roadbookDesc": "Signal yellow, hard lines, condensed capitals.",
  "set.appearance.broadsheet": "Broadsheet",
  "set.appearance.broadsheetDesc": "Black on white, one electric blue, big type.",
+ "set.appearance.volya": "Volya",
+ "set.appearance.volyaDesc": "Deep blue panels, a turquoise accent, rounded shapes.",
  "launch.setting": "Open the meeting when I start a call",
  "launch.settingHelp": "Start call also opens the event's Meet, Teams or Zoom link: in the Chrome profile, the Meet app or the meeting app this series used before. A new series asks once.",
  "launch.remembered": "Remembered meeting starts: {n}",

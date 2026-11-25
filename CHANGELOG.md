@@ -5,6 +5,15 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Volya, a new style in Settings > General > Appearance (PB-74, step 1 of 4).** Next to Roadbook and Broadsheet
+  there is a third card, Volya ("Deep blue panels, a turquoise accent, rounded shapes."), for everyone, in Light and
+  Dark. It brings the look of the Volya Technologies site: deep blue and white grounds, a turquoise main button,
+  rounded buttons and cards, round status dots, Hanken Grotesk headings with Inter text, and no big highlighted
+  numbers (Home's time to the next call is a title-sized line). The tips window follows the switch at once. The
+  Pacenote mark keeps its shape in Volya colours; the menu bar icon does not change. Roadbook stays the default.
+  Screens keep today's layouts for now; Volya's own layouts and components come in steps 2 to 4. The style's colours
+  come from the design source `design/volya/themes.volya.js` through `scripts/gen-theme.py`, which now also writes
+  the panel, glass, tile, shadow and corner tokens for every style (Roadbook and Broadsheet unchanged).
 - **Meeting Sheet: a Verbatim block for text that must stay word for word (PB-102).** + Add a block now offers
   Verbatim, as often as you need it in one call. In its Settings you give it a title, a source (a file of the call,
   any file, or pasted text) and, if you want only part of a Markdown file, sections such as 1-4 by heading. The

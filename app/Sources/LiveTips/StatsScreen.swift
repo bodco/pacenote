@@ -120,6 +120,8 @@ struct StatsScreen: View {
         case (.roadbook, false): hex = [0x0D0D0B, 0xFFD60A, 0xA8A59C, 0xCFCDC5]
         case (.broadsheet, false): hex = [0x2B2BF0, 0x0B0B0C, 0xB8B8BE, 0xE3E3E6]
         case (.broadsheet, true): hex = [0x4F4BFF, 0xF4F4F5, 0x5A5A60, 0x2A2A2E]
+        case (.volya, false): hex = [0x2B6C86, 0x39D1E8, 0xCACACA, 0xE6E6E9]       // PB-74: design/volya p1-p4
+        case (.volya, true): hex = [0x39D1E8, 0xFFFFFF, 0x2B6C86, 0x26424E]
         case (_, true): hex = [0x4D9DFF, 0x30D158, 0xFF9F0A, 0x636366]
         default: hex = [0x0A6CFF, 0x34C759, 0xFF9F0A, 0xC7C7CC]
         }

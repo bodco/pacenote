@@ -2,10 +2,15 @@
 """Pacenote theme token generator (redesign, block 1).
 
 Reads the design source `research/redesign-src/_themes.js` (the Roadbook and Broadsheet palettes and style
-parameters, the same file the canvas boards are built from) and writes:
+parameters, the same file the canvas boards are built from) and the Volya source in this repo,
+`design/volya/themes.volya.js` (PB-74, from the Volya handoff spec), and writes:
 
-  app/Sources/LiveTips/PNTheme+Tokens.swift   PNTheme.roadbookDark / roadbookLight / broadsheetLight / broadsheetDark
+  app/Sources/LiveTips/PNTheme+Tokens.swift   PNTheme.roadbookDark / roadbookLight / broadsheetLight / broadsheetDark /
+                                              volyaLight / volyaDark
   app/Resources/tips/tokens.css               the block between the GENERATED markers (data-style x data-theme)
+
+The tokens added with Volya (panel, glass, tile, shadows, the radii of spec 3.4) exist for every style; Roadbook and
+Broadsheet take the defaults of tok() below, which keep them as they were (square, no shadow).
 
 Classic is not generated: it is the look the app had (PNTheme.classic in PNTheme.swift and the :root block of
 tokens.css), so "Classic without regressions" stays true by construction.
@@ -13,7 +18,7 @@ tokens.css), so "Classic without regressions" stays true by construction.
 Usage:  python3 scripts/gen-theme.py [path/to/_themes.js] [--check]
   --check  exit 1 when the generated files differ from what is on disk (for CI and for the ship checklist)
 Default source: <repo>/../research/redesign-src/_themes.js (the Bodco/Pacenote workspace layout), or
-$PACENOTE_THEMES_JS.
+$PACENOTE_THEMES_JS. The Volya source: <repo>/design/volya/themes.volya.js, or $PACENOTE_VOLYA_THEMES_JS.
 """
 import os
 import re
@@ -23,6 +28,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 SWIFT_OUT = REPO / "app" / "Sources" / "LiveTips" / "PNTheme+Tokens.swift"
 CSS_OUT = REPO / "app" / "Resources" / "tips" / "tokens.css"
+VOLYA_SRC = REPO / "design" / "volya" / "themes.volya.js"
 BEGIN, END = "/* BEGIN GENERATED THEMES (scripts/gen-theme.py, do not edit) */", "/* END GENERATED THEMES */"
 
 
@@ -54,6 +60,47 @@ def hexv(s):
     return "0x" + s[1:].upper()
 
 
+def rgba(s):
+    """'#RRGGBB' or 'rgba(r,g,b,a)' -> ('0xRRGGBB', alpha)."""
+    if s.startswith("#"):
+        return hexv(s), 1.0
+    m = re.fullmatch(r"rgba\((\d+),(\d+),(\d+),([\d.]+)\)", s.replace(" ", ""))
+    assert m, s
+    r, g, b, a = int(m.group(1)), int(m.group(2)), int(m.group(3)), float(m.group(4))
+    return f"0x{r:02X}{g:02X}{b:02X}", a
+
+
+def shadow(s):
+    """'0 y blur rgba(...)' -> (y, blur, rgba string), or None for 'none'."""
+    if s == "none":
+        return None
+    x, y, blur, col = s.split(" ", 3)
+    assert x == "0", s
+    return int(y), int(blur), col
+
+
+def num(v):
+    f = float(v)
+    return str(int(f)) if f == int(f) else str(f)
+
+
+# Tokens added with Volya (PB-74). A style that does not set them keeps its look: the values below are what it draws
+# today (square corners, 1.5 pt control lines, the 3 pt heavy rule, no shadow) or come from its own palette.
+NEW_DEFAULTS = {"ruleHeavy": 3, "rButton": 0, "rCard": 0, "rGlass": 0, "rChip": 0, "rSegment": 0, "rField": 0, "rTile": 0,
+                "rCheckbox": 0, "rWindow": 0, "border": 1.5, "hairline": 1, "chipShadow": "none", "popShadow": "none"}
+
+
+def tok(t, k):
+    """A token added with Volya: the style's own value, else the default that keeps the style as it was."""
+    if k in t:
+        return t[k]
+    if k in NEW_DEFAULTS:
+        return NEW_DEFAULTS[k]
+    return {"panelBg": t["surface2"], "panelInk": t["ink"], "panelInk2": t["ink2"], "panelRule": t["rule"], "panelDecor": t["rule"],
+            "glassBorder": t["frame"], "glassTop": t["surface"], "glassBottom": t["surface"], "tileBg": t["surface2"],
+            "tileInk": t["link"], "darkFieldBg": t["surface2"], "placeholder": t["ink3"], "danger": t["recText"]}[k]
+
+
 def req(t, k):
     v = hexv(t[k])
     assert v, f"{k} must be a colour"
@@ -76,13 +123,30 @@ def derived(t):
     return sp
 
 
+def swift_rgba(v):
+    h, a = rgba(v)
+    return f"PNRGBA({h}, {num(a)})"
+
+
+def swift_shadow(v):
+    sh = shadow(v)
+    if sh is None:
+        return "nil"
+    h, a = rgba(sh[2])
+    return f"PNShadow(y: {sh[0]}, blur: {sh[1]}, color: PNRGBA({h}, {num(a)}))"
+
+
 def swift_theme(name, style, dark, t):
     rb = style == "roadbook"
     font = {"Barlow Condensed": ".barlowCondensed", "Barlow": ".barlow", "Inter Tight": ".interTight",
-            "JetBrains Mono": ".jetBrainsMono", "IBM Plex Mono": ".plexMono"}
+            "JetBrains Mono": ".jetBrainsMono", "IBM Plex Mono": ".plexMono", "Hanken Grotesk": ".hankenGrotesk",
+            "Inter": ".inter"}
+    panel = tok(t, "panelBg")
     face = lambda k: font[t[k].split(",")[0].strip()]
     nrbg = opt(t, "nrBg")
-    # legacy roles of PN.C: turn = ready text, on-me = not-ready text, danger = rec text
+    # legacy roles of PN.C: turn = ready text, on-me = not-ready text, danger = rec text (PB-74: also in Volya, because
+    # PN.C.danger is error TEXT in today's screens and Volya's #D92D20 is 4.47:1 on its page; the spec's danger for
+    # borders and icons is --pn-danger in tokens.css)
     lines = [
         f"    static let {name} = PNTheme(",
         f"        style: .{style}, dark: {'true' if dark else 'false'},",
@@ -97,17 +161,40 @@ def swift_theme(name, style, dark, t):
         f"        rec: {req(t,'rec')}, recText: {req(t,'recText')},",
         f"        answer: {req(t,'answer')}, docs: {req(t,'docs')}, edge: {req(t,'edge')},",
         f"        turn: {req(t,'readyText')}, onMe: {req(t,'notreadyText')}, danger: {req(t,'recText')}, pending: {req(t,'notreadyText')}, pendingFill: {req(t,'notready')},",
-        f"        caps: {'true' if t['caps']=='uppercase' else 'false'}, radiusButton: 0, radiusCard: 0, ruleHeavy: 3, statusSquare: {'true' if t['stR']=='0' else 'false'},",
+        f"        caps: {'true' if t['caps']=='uppercase' else 'false'}, radiusButton: {num(tok(t,'rButton'))}, radiusCard: {num(tok(t,'rCard'))}, ruleHeavy: {num(tok(t,'ruleHeavy'))}, statusSquare: {'true' if t['stR']=='0' else 'false'},",
         f"        display: {face('fD')}, text: {face('fT')}, mono: {face('fM')},",
         f"        bSize: {t['bSize']}, bigBtn: {t['bigBtn']}, tabSize: {t['tabSize']}, secSize: {t['secSize']}, titleSize: {t['titleSize']}, bigNum: {t['bigNum']},",
         f"        bTrack: {em(t['bLS'])}, secTrack: {em(t['secLS'])}, lblTrack: {em(t['lblLS'])}, dTrack: {em(t['dLS'])},",
-        f"        ringSteps: {4 if rb else 'nil'}, drawSteps: {6 if rb else 'nil'}, barSteps: {3 if rb else 'nil'}, barRound: {'false' if rb else 'true'})",
+        f"        ringSteps: {4 if rb else 'nil'}, drawSteps: {6 if rb else 'nil'}, barSteps: {3 if rb else 'nil'}, barRound: {'false' if rb else 'true'},",
+        f"        panelBg: {'nil' if panel == 'glass' else hexv(panel)}, panelInk: {hexv(tok(t,'panelInk'))}, panelInk2: {hexv(tok(t,'panelInk2'))}, panelRule: {swift_rgba(tok(t,'panelRule'))}, panelDecor: {hexv(tok(t,'panelDecor'))},",
+        f"        glassBorder: {swift_rgba(tok(t,'glassBorder'))}, glassTop: {swift_rgba(tok(t,'glassTop'))}, glassBottom: {swift_rgba(tok(t,'glassBottom'))},",
+        f"        tileBg: {swift_rgba(tok(t,'tileBg'))}, tileInk: {hexv(tok(t,'tileInk'))}, darkFieldBg: {hexv(tok(t,'darkFieldBg'))}, placeholder: {hexv(tok(t,'placeholder'))},",
+        f"        chipShadow: {swift_shadow(tok(t,'chipShadow'))}, popShadow: {swift_shadow(tok(t,'popShadow'))},",
+        f"        radiusGlass: {num(tok(t,'rGlass'))}, radiusChip: {num(tok(t,'rChip'))}, radiusSegment: {num(tok(t,'rSegment'))}, radiusField: {num(tok(t,'rField'))}, radiusTile: {num(tok(t,'rTile'))}, radiusCheckbox: {num(tok(t,'rCheckbox'))}, radiusWindow: {num(tok(t,'rWindow'))},",
+        f"        border: {num(tok(t,'border'))}, hairline: {num(tok(t,'hairline'))})",
     ]
     return "\n".join(lines)
 
 
 CSS_FONT = {"Barlow Condensed": "'Barlow Condensed'", "Barlow": "'Barlow'", "Inter Tight": "'Inter Tight'",
-            "JetBrains Mono": "'JetBrains Mono'", "IBM Plex Mono": "'IBM Plex Mono'"}
+            "JetBrains Mono": "'JetBrains Mono'", "IBM Plex Mono": "'IBM Plex Mono'", "Hanken Grotesk": "'Hanken Grotesk'",
+            "Inter": "'Inter'"}
+
+
+def css_rgba(v):
+    h, a = rgba(v)
+    if a == 1:
+        return "#" + h[2:]
+    return f"rgba({int(h[2:4], 16)},{int(h[4:6], 16)},{int(h[6:8], 16)},{num(a)})"
+
+
+def css_shadow(v):
+    sh = shadow(v)
+    return "none" if sh is None else f"0 {sh[0]}px {sh[1]}px {css_rgba(sh[2])}"
+
+
+def px(v):
+    return "0" if float(v) == 0 else num(v) + "px"
 
 
 def css_block(style, mode, t):
@@ -124,13 +211,28 @@ def css_block(style, mode, t):
         add(re.sub(r"([A-Z])", lambda m: "-" + m.group(1).lower(), k), c(k))
     add("sp-dot", derived(t))
     add("nr-pad", t["nrPad"])
-    add("radius-button", "0"); add("radius-card", "0")
-    add("rule-heavy", "3px"); add("status-radius", "0" if t["stR"] == "0" else "50%")
+    add("radius-button", px(tok(t, "rButton"))); add("radius-card", px(tok(t, "rCard")))
+    add("rule-heavy", px(tok(t, "ruleHeavy"))); add("status-radius", "0" if t["stR"] == "0" else "50%")
     add("caps", t["caps"]); add("font-display", fam("fD") + fb["fD"]); add("font-text", fam("fT") + fb["fT"]); add("font-mono", fam("fM") + fb["fM"])
     add("d-track", t["dLS"] if t["dLS"] != "0" else "0"); add("l-track", t["lblLS"] if t["lblLS"] != "0" else "0")
     add("ring", "1.6s " + ("steps(4,end)" if rb else "cubic-bezier(.3,0,.2,1)"))
     add("draw", "1.6s " + ("steps(6,end)" if rb else "cubic-bezier(.45,0,.2,1)"))
     add("bar-ease", "steps(3,end)" if rb else "ease-in-out"); add("bar-radius", "0" if rb else "99px")
+    # PB-74: tokens added with Volya, written only for the styles that set them, so the Roadbook and Broadsheet blocks
+    # stay byte for byte as they were (CSS that uses these later gives a fallback)
+    if "panelBg" in t:
+        panel = tok(t, "panelBg")
+        add("panel-bg", "transparent" if panel == "glass" else panel)
+        add("panel-ink", tok(t, "panelInk")); add("panel-ink2", tok(t, "panelInk2")); add("panel-rule", css_rgba(tok(t, "panelRule")))
+        add("panel-decor", tok(t, "panelDecor")); add("glass-border", css_rgba(tok(t, "glassBorder")))
+        add("glass-fill", f"linear-gradient(160deg,{css_rgba(tok(t, 'glassTop'))},{css_rgba(tok(t, 'glassBottom'))})")
+        add("tile-bg", css_rgba(tok(t, "tileBg"))); add("tile-ink", tok(t, "tileInk"))
+        add("dark-field-bg", tok(t, "darkFieldBg")); add("placeholder", tok(t, "placeholder")); add("danger", tok(t, "danger"))
+        add("chip-shadow", css_shadow(tok(t, "chipShadow"))); add("pop-shadow", css_shadow(tok(t, "popShadow")))
+        for n, k in (("glass", "rGlass"), ("chip", "rChip"), ("segment", "rSegment"), ("field", "rField"), ("tile", "rTile"),
+                     ("checkbox", "rCheckbox"), ("window", "rWindow")):
+            add("radius-" + n, px(tok(t, k)))
+        add("border", px(tok(t, "border"))); add("hairline", px(tok(t, "hairline")))
     # the names tips.css already uses, so the tips window takes the style without a rewrite (block 3 refines it)
     leg = {"bg": "bg", "surface": "surface", "surface-2": "surface2", "border": "rule", "separator": "rule", "text": "ink",
            "text-2": "ink2", "text-3": "ink3", "accent": "link", "accent-fill": "accent", "brand": "markDot", "rec": "rec",
@@ -141,7 +243,7 @@ def css_block(style, mode, t):
     for n, k in (("accent-soft", "link"), ("danger-soft", "recText"), ("k-answer-soft", "answer"), ("k-turn-soft", "readyText"),
                  ("k-onme-soft", "notreadyText"), ("k-docs-soft", "docs"), ("k-neutral-soft", "ink2")):
         v.append(f"  --{n}:color-mix(in srgb,{t[k]} 14%,transparent);")
-    v.append("  --shadow-card:none;")
+    v.append(f"  --shadow-card:{css_shadow(tok(t, 'chipShadow'))};")
     return f'[data-style="{style}"][data-theme="{mode}"]{{\n' + "\n".join(v) + "\n}"
 
 
@@ -150,13 +252,15 @@ def main():
     check = "--check" in sys.argv
     src_path = Path(args[0]) if args else Path(os.environ.get("PACENOTE_THEMES_JS", REPO.parent / "research" / "redesign-src" / "_themes.js"))
     c = parse_js(src_path.read_text())
+    c.update(parse_js(Path(os.environ.get("PACENOTE_VOLYA_THEMES_JS", VOLYA_SRC)).read_text()))
     sets = [("roadbookDark", "roadbook", True, "rbD"), ("roadbookLight", "roadbook", False, "rbL"),
-            ("broadsheetLight", "broadsheet", False, "bsL"), ("broadsheetDark", "broadsheet", True, "bsD")]
+            ("broadsheetLight", "broadsheet", False, "bsL"), ("broadsheetDark", "broadsheet", True, "bsD"),
+            ("volyaLight", "volya", False, "vlL"), ("volyaDark", "volya", True, "vlD")]
     for _, _, _, k in sets:
         assert k in c, f"{k} not found in {src_path}"
 
-    swift = ["// GENERATED by scripts/gen-theme.py from research/redesign-src/_themes.js. Do not edit by hand:",
-             "// change the design source and run the script again (python3 scripts/gen-theme.py).",
+    swift = ["// GENERATED by scripts/gen-theme.py from research/redesign-src/_themes.js and design/volya/themes.volya.js.",
+             "// Do not edit by hand: change the design source and run the script again (python3 scripts/gen-theme.py).",
              "", "import SwiftUI", "", "extension PNTheme {"]
     swift += [swift_theme(n, s, d, c[k]) + "\n" for n, s, d, k in sets]
     swift.append("}\n")

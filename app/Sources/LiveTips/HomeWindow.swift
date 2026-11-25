@@ -733,19 +733,21 @@ struct HomeView: View {
         let (k, txt) = tag(r, st)
         let c = countdown(r)
         let w = t.heroWeight
+        // PB-74 (Volya spec 4.2): no big numbers in Volya, the line takes the countdown's title size
+        let preSize: CGFloat = t.style == .volya ? t.countdown.pre : 44, numSize: CGFloat = t.style == .volya ? t.countdown.num : 56
         return VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 12) { HomeMeta(text: metaLine(r)); HomeTagView(kind: k, text: txt) }
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .firstTextBaseline, spacing: 14) {
-                        Text(t.cased(c.pre)).font(t.homeDisplay(44, w)).tracking(t.dTrack * 44).fixedSize()
-                        HomePlate(text: t.cased(c.num + (c.unit.isEmpty ? "" : " " + c.unit)), font: t.homeDisplay(56, w), tracking: t.numTrack * 56).fixedSize()
+                        Text(t.cased(c.pre)).font(t.homeDisplay(preSize, w)).tracking(t.dTrack * preSize).fixedSize()
+                        HomePlate(text: t.cased(c.num + (c.unit.isEmpty ? "" : " " + c.unit)), font: t.homeDisplay(numSize, w), tracking: t.numTrack * numSize).fixedSize()
                         heroTitleLine(r)
                     }
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(alignment: .firstTextBaseline, spacing: 14) {
-                            Text(t.cased(c.pre)).font(t.homeDisplay(44, w)).fixedSize()
-                            HomePlate(text: t.cased(c.num + (c.unit.isEmpty ? "" : " " + c.unit)), font: t.homeDisplay(56, w), tracking: t.numTrack * 56).fixedSize()
+                            Text(t.cased(c.pre)).font(t.homeDisplay(preSize, w)).fixedSize()
+                            HomePlate(text: t.cased(c.num + (c.unit.isEmpty ? "" : " " + c.unit)), font: t.homeDisplay(numSize, w), tracking: t.numTrack * numSize).fixedSize()
                         }
                         heroTitleLine(r)
                     }
