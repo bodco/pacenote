@@ -56,7 +56,8 @@ final class FollowUpModel: ObservableObject {
         Learning.prompt(Learning.standing(EditLog.all(), kinds: ["followup_instruction", "followup_edit"]))
     }
 
-    func write(replacingDraft: Bool = false) {
+    /// `launcher`: Regenerate's (PB-64), so a call start stops this request or keeps it from starting.
+    func write(replacingDraft: Bool = false, launcher: PyTool.Launcher? = nil) {
         guard CallLanguage.followUpMayWrite(busy: busy, hasDraft: hasDraft, replacingDraft: replacingDraft) else { return }
         logHandEdits()
         let target = preferredLanguage ?? FollowUpWindow.language(of: file)
@@ -68,11 +69,12 @@ final class FollowUpModel: ObservableObject {
         let tmp = (NSTemporaryDirectory() as NSString).appendingPathComponent("pacenote-lessons-\(UUID().uuidString).txt")
         let l = Self.lessons()
         if !l.isEmpty, (try? l.write(toFile: tmp, atomically: true, encoding: .utf8)) != nil { args += ["--lessons", tmp] }
-        PyTool.run("followup", args) { [weak self] r in
+        PyTool.run("followup", args, launcher: launcher) { [weak self] r in
             try? FileManager.default.removeItem(atPath: tmp)
             guard let self = self else { return }
             self.busy = false
-            if (r["ok"] as? Bool) == true {
+            if (r["stopped"] as? Bool) == true {                // PB-64: a call started first; Regenerate says so, the draft is unchanged
+            } else if (r["ok"] as? Bool) == true {
                 self.draftLanguage = r["lang"] as? String ?? target
                 CallLanguage.writeSidecar(transcript: self.file, artifact: "followup", writtenIn: self.draftLanguage,
                                           followUpUsesClientLanguage: usesClientLanguage)

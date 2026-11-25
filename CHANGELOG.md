@@ -5,6 +5,14 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Starting a call stops a running Regenerate for good (PB-64).** Before, a call started during Regenerate ended only
+  its notes step: a Notion page or follow-up request already sent to the AI kept running during the call, and a Notion
+  page write that was still waiting for the Notion sign-in check could start after the call began. Now a call start
+  ends whatever request of Regenerate is running (notes, Notion page or follow-up), together with the Claude Code or
+  Codex command it runs, and waits until it has stopped before recording begins (a few seconds at most), and a Notion
+  page write that had not started yet does not start. A Notion page stopped in the middle keeps its text: at worst the
+  old and the new text stand together, and the page stays out of date.
+  What was not written again stays out of date, as before; press Regenerate after the call.
 - **Meeting Sheet: a Verbatim block for text that must stay word for word (PB-102).** + Add a block now offers
   Verbatim, as often as you need it in one call. In its Settings you give it a title, a source (a file of the call,
   any file, or pasted text) and, if you want only part of a Markdown file, sections such as 1-4 by heading. The

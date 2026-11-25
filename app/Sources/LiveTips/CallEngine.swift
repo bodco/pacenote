@@ -180,7 +180,7 @@ final class CallEngine {
         Task { @MainActor in SiteResearchSession.stopAll() }                    // PB-37: nothing of "Research this website" runs during a call
         verifyCore()
         if let err = ensureAudioHelper() { return err }
-        MainActor.assumeIsolated { OutputLanguageModel.stopForCall() }     // PB-32: a call never overlaps Regenerate (its model requests and notes run)
+        MainActor.assumeIsolated { OutputLanguageModel.stopForCall() }     // PB-32/PB-64: a call never overlaps Regenerate: its running requests have exited before recording starts
         LocalAIService.shared.apply(start: true)            // core config: semantic on/off, engine URL; 0.26.3: wake the engine
         if config.localAI.enabled { _ = LocalAIService.shared.waitReady(timeout: 6) }
         // PB-30 (D56): the recorder translates a line Whisper wrote in another language in the background: first the local
@@ -629,7 +629,7 @@ final class CallEngine {
         var env = AIRoute.env(job: "after", config: c)
         env["LT_AI_STAGE"] = "after_notes"
         env["PYTHONDONTWRITEBYTECODE"] = "1"
-        p.environment = env
+        p.environment = RegenerateRequests.ownGroup(env)     // PB-64: a call start ends it with the AI command it runs
         AppLog.header("notes.log", "notes rewrite", extra: [("call", AppLog.stem(file))] + AppLog.runtimeExtra)
         let out = Pipe()
         p.standardOutput = out
@@ -673,9 +673,9 @@ final class CallEngine {
     /// PB-32: the notes rewrites running now, by call file (main thread only), so a call start can stop Regenerate's.
     @MainActor private static var notesRewriteProcs: [String: Process] = [:]
 
-    /// Stop the notes rewrite of this call (its `done` gets a failure); nothing when none runs.
-    @MainActor func cancelNotesRewrite(file: String) {
-        if let p = Self.notesRewriteProcs[file], p.isRunning { p.terminate() }
+    /// The notes rewrite of this call while it runs (PB-64: a call start ends it and waits for it; its `done` gets a failure).
+    @MainActor func notesRewriteProcess(file: String) -> Process? {
+        Self.notesRewriteProcs[file].flatMap { $0.isRunning ? $0 : nil }
     }
 
     /// `lines`: the real transcript lines when known (the call just ended); a call under NotionGate.minLines gets no page.

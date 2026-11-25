@@ -6361,6 +6361,44 @@ func outputLanguageS1() {
     gate.enter("a.md")
     expect(gate.mayContinue("a.md", recording: false), "outlang gate: a new Regenerate is not stopped by an old call start")
 
+    // PB-64: a call start ends Regenerate's in-flight model request and waits until it exited; a deferred launch rechecks the gate
+    func child(_ script: String) -> Process {
+        let p = Process(); p.executableURL = URL(fileURLWithPath: "/bin/sh"); p.arguments = ["-c", script]
+        p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice; return p
+    }
+    let reqs = RegenerateRequests()
+    var g64 = RegenerateGate(); g64.enter("b.md")
+    let inflight = child("exec /bin/sleep 30")
+    expect((try? reqs.launch(inflight, file: "b.md", allowed: g64.mayContinue("b.md", recording: false))) == true && inflight.isRunning
+           && inflight.environment?["LT_OWN_PGROUP"] == "1", "outlang requests: a Regenerate request starts while no call started, as its own group")
+    let stubborn = child("trap '' TERM; exec /bin/sleep 30")      // ignores SIGTERM: killed after the timeout
+    expect((try? reqs.launch(stubborn, file: "b.md", allowed: true)) == true, "outlang requests: a second request of the same Regenerate")
+    // a tool that leads its own group (livetips_m0 with LT_OWN_PGROUP) and runs the AI command as a child (Claude Code, Codex)
+    let withAI = Process(); withAI.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
+    withAI.arguments = ["-e", "setpgrp(0,0); if (fork() == 0) { exec '/bin/sleep', '30' } sleep 30"]
+    withAI.standardOutput = FileHandle.nullDevice; withAI.standardError = FileHandle.nullDevice
+    _ = try? reqs.launch(withAI, file: "b.md", allowed: true)
+    let other = child("exec /bin/sleep 30")             // another call's request that no call start names
+    _ = try? reqs.launch(other, file: "c.md", allowed: true)
+    let notesRun = child("exec /bin/sleep 30"); try? notesRun.run()     // the notes run, started by CallEngine
+    usleep(300_000)                                     // the trap and the group are set before the call start
+    let aiGroup = withAI.processIdentifier
+    expect(getpgid(aiGroup) == aiGroup && killpg(aiGroup, 0) == 0, "outlang requests: the tool leads a group with its AI command in it")
+    let t64 = Date()
+    let stoppedAll = reqs.stopAndWait(g64.callStarts(), also: [notesRun], timeout: 1)
+    let waited = Date().timeIntervalSince(t64)
+    expect(stoppedAll && !inflight.isRunning && !stubborn.isRunning && !notesRun.isRunning && !withAI.isRunning,
+           "outlang requests: a call start returns only after every in-flight request of the Regenerate exited")
+    expect(killpg(aiGroup, 0) != 0, "outlang requests: the AI command a request started has exited too")
+    expect(waited < 5 && stubborn.terminationReason == .uncaughtSignal, "outlang requests: a request that ignores SIGTERM is killed after the timeout")
+    expect(other.isRunning && reqs.running(["c.md"]) == [other] && reqs.running(["b.md"]).isEmpty, "outlang requests: another call's request is not touched")
+    other.terminate(); other.waitUntilExit()
+    // the Notion launch waits for the token check; a call started meanwhile: the gate, checked at the launch, keeps it from starting
+    let deferred = child("sleep 30")
+    expect((try? reqs.launch(deferred, file: "b.md", allowed: g64.mayContinue("b.md", recording: false))) == false && !deferred.isRunning
+           && reqs.running(["b.md"]).isEmpty, "outlang requests: a deferred launch after a call start does not start")
+    expect(reqs.stopAndWait([]), "outlang requests: a call start with no Regenerate running returns at once")
+
     // the follow-up Write rules the tips window uses: an emptied draft with a remembered language is written again, text is kept
     expect(CallLanguage.followUpHasDraft(language: "uk", subject: "", body: "") && !CallLanguage.followUpHasDraft(language: nil, subject: "", body: ""),
            "outlang follow-up: a remembered language is a draft")
