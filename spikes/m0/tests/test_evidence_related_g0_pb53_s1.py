@@ -95,3 +95,15 @@ def test_filter_text_drops_no_line_of_the_block_on_every_g0_scope(g0c):
             assert CS.filter_text(sc, k["text"])[1] == 0, (row["id"], k["id"])
     assert {"acme", "globex"} <= set(filled), filled        # both clients' scopes, not one
     assert all(n >= 1 for n in filled.values()) and sum(filled.values()) >= 5, filled   # blocks with items, per client
+
+
+def test_the_root_rule_covers_every_root_relative_source_of_the_g0_fixture(g0c):
+    """Review r7: the project root as an excluded path reaches every source a subfolder could reach. On the G0 store
+    (files, _notion/ exports, live/ calls and their notes, the register, Tracker rows), every source kept by a
+    root-relative uri passes _under_root, and no Tracker row or link does."""
+    smap = REL.source_map(g0c["ctx"]["store"])
+    link = ("/", "~", "http://", "https://", "notion:", "crm:", "google:")
+    rel = [s for s in smap if not s["uri"].startswith(link) and s["kind"] != "tracker"]
+    assert len({s["kind"] for s in rel}) >= 3 and any(s["uri"].startswith("live/") for s in rel)
+    assert all(REL._under_root(s) for s in rel)
+    assert not any(REL._under_root(s) for s in smap if s["kind"] == "tracker" or s["uri"].startswith(link[2:]))

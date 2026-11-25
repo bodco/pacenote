@@ -978,6 +978,16 @@ def _plan_sig(sr: dict, ev_ids: set) -> tuple:
     return (sr["state"], strip(sr.get("plan") or {}), tuple(strip(p) for p in sr.get("plans") or []))
 
 
+EV_PARENT_ID = "s-evidence"     # = evidence.related.PARENT_ID and CHILD_PREFIX (a test holds them equal); kept here
+EV_CHILD_PREFIX = "s-ev-"       # so a build with the flag off never imports the evidence package's store code
+
+
+def _is_ev_row(s: dict) -> bool:
+    """A row of the related evidence block (the parent or an item), as evidence.related.is_ev_row."""
+    sid = str(s.get("id") or "")
+    return sid == EV_PARENT_ID or sid.startswith(EV_CHILD_PREFIX) or s.get("type") in ("evidence", "evidence_item")
+
+
 def _ev_rows(sheet: dict, ev: dict, ev_kids: set, notes: List[str], scope, gone: set) -> None:
     """PB-53 G3: the rows of the related evidence block in the sheet's sources, after the answer: a left-out item is
     skipped with its reason; an s-ev row the ledger does not vouch for (`gone`: tombstoned, no entry, or kept while
@@ -1208,10 +1218,10 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
     # row is added after the answer. Rows of an older selection that a request carries are dropped first, with the
     # flag on or off (a sheet built with the flag on and refreshed with it off keeps no block row).
     ev = None
-    from .. import evidence as EVF
-    from ..evidence import related as REL
-    raw = [s for s in raw if not REL.is_ev_row(s)]
+    from .. import evidence as EVF            # the flag only (json, os); evidence.related loads with the flag on
+    raw = [s for s in raw if not _is_ev_row(s)]
     if EVF.enabled({"features": req["features"]} if isinstance(req.get("features"), dict) else None):
+        from ..evidence import related as REL
         ev = REL.for_build(req, raw, tracker, notes)
         raw += ev["children"]
     srcs = SRC.normalize(raw)
@@ -1315,7 +1325,7 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
             s["used"], s["reason"] = "skipped", "a line was held back by the client filter"
             notes.append("Project memory: an item lost {} line(s) to the client filter and was left out.".format(
                 s["other_client_lines"]))
-    usable0 = [s for s in usable if s.get("used") != "skipped"]
+    usable0 = [s for s in usable if s["id"] not in ev_held]
 
     def ev_decide(r: str, model) -> None:
         """PB-53 G3 (4.2): the block stays only when it changes nothing of A's size plan on the route that builds

@@ -160,8 +160,27 @@ def test_flag_off_opens_no_store_and_equals_golden(env, route, monkeypatch):
     assert not any(s["id"].startswith("s-ev") for s in sheet["sources"])
 
 
-@pytest.mark.parametrize("case", ["missing", "corrupt", "empty", "newer"])
+def test_a_flag_off_build_imports_no_evidence_store_code(env):
+    """Spec 4.4 and evidence/__init__: with the flag off a build loads only the flag check of the evidence package
+    (review r7). A fresh process, since this file itself imports evidence.related."""
+    import subprocess
+    assert (B.EV_PARENT_ID, B.EV_CHILD_PREFIX) == (REL.PARENT_ID, REL.CHILD_PREFIX)
+    code = ("import sys; sys.path[:0] = [sys.argv[1], sys.argv[2]]\n"
+            "from pathlib import Path\n"
+            "import prep_golden as G\n"
+            "root = G.make_project(Path(sys.argv[3]) / 'Northpoint', False)\n"
+            "cap = G.capture(root, 'codex', req_extra={'evidence': {'store': sys.argv[3] + '/none.sqlite'}})\n"
+            "assert cap['res'].get('sheet'), cap['res']\n"
+            "print(sorted(m for m in sys.modules if m.startswith('livetips_m0.evidence')))\n")
+    tests = Path(__file__).parent
+    out = subprocess.run([sys.executable, "-c", code, str(tests), str(tests.parent), str(env)], capture_output=True,
+                         text=True, timeout=120, env=dict(os.environ, LT_SUPPORT_DIR=str(env / "support")))
+    assert out.returncode == 0, out.stderr[-2000:]
+    assert json.loads(out.stdout.strip().splitlines()[-1].replace("'", '"')) == ["livetips_m0.evidence"]
+
+
 @pytest.mark.parametrize("route", G.ROUTES)
+@pytest.mark.parametrize("case", ["missing", "corrupt", "empty", "newer"])
 def test_unavailable_or_empty_store_equals_golden_and_says_why(env, route, case):
     root = G.make_project(env / "Northpoint")
     path = env / "store.sqlite"
@@ -508,6 +527,38 @@ def test_route_parity_and_a_unchanged(env, route):
     assert kids and all("text" not in k and k["item_id"] for k in kids)
     assert not any(s.get("type") == "evidence_item" for s in Z.compress_plan(
         [dict(k, size_tokens=10 ** 6) for k in kids], 10))
+
+
+@pytest.mark.parametrize("plan", ["passes", "compress"])
+@pytest.mark.parametrize("route", ["codex", "local"])
+def test_a_unchanged_with_the_plan_passes_and_compress(env, plan, route):
+    """Spec 4.2: the block changes nothing of A's size plan with the PM's plan passes or compress too (review r7)."""
+    root, path = world(env, near=True)
+    _on, sheet_on, _ = run(root, route, path, plan=plan)
+    _off, sheet_off, _ = run(root, route, path, flag=False, plan=plan)
+    assert sheet_on["size_report"]["plan"]["mode"] == sheet_off["size_report"]["plan"]["mode"] == plan
+    kids = [s for s in sheet_on["sources"] if s.get("type") == "evidence_item"]
+    assert kids
+    if route == "local":            # near the local limit the block would change A's plan: left out whole
+        assert all(k["used"] == "skipped" and k["reason"] == REL.LINES["left_out"] for k in kids)
+    else:
+        assert all(k["used"] == "full" for k in kids)
+    assert _a_view(sheet_on)[0] == _a_view(sheet_off)[0]
+    kids = {k["id"] for k in kids}
+    assert B._plan_sig(sheet_on["size_report"], kids) == B._plan_sig(sheet_off["size_report"], kids)
+
+
+def test_a_source_arriving_marked_skipped_is_packed_as_with_the_flag_off(env):
+    """Only the items the client filter held back leave the packing set, never an A row (review r7, usable0)."""
+    root, path = world(env)
+    srcs = G.request(root, "codex")["sources"] + [
+        {"id": "s9", "type": "file", "path": str(root / "docs" / "globex" / "plan.md"), "title": "globex plan",
+         "used": "skipped"}]
+    on, sheet_on, _ = run(root, "codex", path, sources=srcs)
+    off, sheet_off, _ = run(root, "codex", path, flag=False, sources=srcs)
+    assert ev_texts(on["prompt"])
+    assert _a_view(sheet_on) == _a_view(sheet_off)
+    assert ("invoice export by Friday" in on["prompt"]) == ("invoice export by Friday" in off["prompt"])
 
 
 def test_chain_switch_to_codex_gives_the_direct_codex_block(env):
@@ -897,6 +948,62 @@ def test_exclude_paths_from_the_request_hide_a_fact_stated_only_there(env):
     for form in _abs_forms(root, CONTRACT):
         cap, _s, _z = run(root, "codex", path, evidence={"store": path, "exclude_paths": [form]})
         assert "net 45" not in "\n".join(ev_texts(cap["prompt"]).values()), form
+
+
+ROOT_FILE = "acme-root-notes.md"
+ROOT_QUOTE = "Acme invoices go out on the fifth working day."
+
+
+def _root_file(root, path):
+    # a file straight in the project root, the only source of its fact
+    G.put(root, ROOT_FILE, "# Acme root notes\n\n" + ROOT_QUOTE + "\n", "2026-11-14")
+    st = S.Store.open(path=path)
+    IG.ingest(st, str(root), quiet_s=0, voices={})
+    extract(st, ROOT_FILE, claims=[{"subject": "e-terms", "predicate": "invoice_day", "value": "fifth working day",
+                                    "modality": "statement", "quote": ROOT_QUOTE}])
+    st.close()
+
+
+def _root_forms(root):
+    home = str(Path.home())
+    tilde = str(root).replace(home, "~", 1)
+    assert tilde.startswith("~/")
+    return [ROOT_FILE, str(root / ROOT_FILE), str(root), str(root) + "/", tilde, tilde + "/", ".",
+            str(root.parent), str(root.parent) + "/"]
+
+
+def test_the_project_root_as_a_path_matches_every_file_under_it(env, monkeypatch):
+    """Spec 5.1 step 4: a folder matches every source under it, the project root too (review r7 blocker)."""
+    monkeypatch.setenv("HOME", str(env))
+    root, path = world(env)
+    _root_file(root, path)
+    st = S.Store.open(path=path, readonly=True)
+    smap = REL.source_map(st)
+    files = {s["id"] for s in smap}
+    own = st.one("SELECT id FROM source WHERE uri=?", (ROOT_FILE,))[0]
+    assert files and all(REL._under_root(s) for s in smap)
+    # sources that are not files under the root: a Tracker row, a web page, a file outside the root; and a file
+    # under the root whose name has a colon (still a file)
+    top = max(files)
+    extra = [dict(smap[0], id=top + 1, uri="notion:0123456789abcdef0123456789abcdef", kind="tracker", ext_id=None),
+             dict(smap[0], id=top + 2, uri="https://example.com/acme", kind="web_page", ext_id=None),
+             dict(smap[0], id=top + 3, uri="/elsewhere/acme.md", kind="file", ext_id=None),
+             dict(smap[0], id=top + 4, uri="Meeting: Acme.md", kind="file", ext_id=None),
+             dict(smap[0], id=top + 5, uri=os.path.realpath(str(root.parent / "Other" / "acme.md")), kind="file",
+                  ext_id=None)]
+    above = (str(root.parent), str(root.parent) + "/")
+    for form in _root_forms(root):
+        ids, unmatched, _ = REL.source_ids(st, [form], root=str(root), smap=smap + extra)
+        assert own in ids and unmatched == 0, form
+        if form not in (ROOT_FILE, str(root / ROOT_FILE)):
+            assert ids == files | {top + 4} | ({top + 5} if form in above else set()), form
+        assert not ids & {top + 1, top + 2, top + 3}, form
+    st.close()
+    on, _s, _z = run(root, "codex", path)
+    assert "fifth working day" in "\n".join(ev_texts(on["prompt"]).values())
+    for form in _root_forms(root):
+        cap, _s, _z = run(root, "codex", path, evidence={"store": path, "exclude_paths": [form]})
+        assert "fifth working day" not in "\n".join(ev_texts(cap["prompt"]).values()), form
 
 
 def test_exclude_paths_keep_a_fact_also_stated_elsewhere(env):

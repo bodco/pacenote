@@ -103,6 +103,15 @@ def _ext_id(url: str) -> Optional[str]:
     return m.group(1) if m and "notion" in url else None
 
 
+def _under_root(s: dict) -> bool:
+    """A store source that is a file under the project root: a file kind (or the commitments register) kept by a
+    root-relative uri; never a Tracker row, a link (http, notion:, crm:, google:) or a path outside the root. A file
+    name with a colon in it stays a file (the kind decides, the scheme list only guards links)."""
+    uri = s["uri"] or ""
+    return s["kind"] in IG.FILE_KINDS + ("register",) and bool(uri) and not uri.startswith(
+        ("/", "~", "http://", "https://", "notion:", "crm:", "google:"))
+
+
 def source_ids(store: S.Store, paths: Iterable[str], *, root: str = "", stems: Iterable[str] = (),
                smap: Optional[List[dict]] = None, live_dirs: Iterable[str] = ()) -> Tuple[set, int, int]:
     """Store source ids (ints) for paths in any form the build holds: absolute, ~, relative, a folder, NFD names, a
@@ -127,11 +136,14 @@ def source_ids(store: S.Store, paths: Iterable[str], *, root: str = "", stems: I
         else:
             p = nfc(os.path.realpath(os.path.expanduser(raw if os.path.isabs(os.path.expanduser(raw)) or not root
                                                         else os.path.join(root, raw))))
-            keys = [p]
-            if rp_root and (p == rp_root or p.startswith(rp_root + "/")):
-                keys = [p[len(rp_root) + 1:] if p != rp_root else ""]
-            for k in keys:
-                got |= {s["id"] for s in smap if k and (s["uri"] == k or s["uri"].startswith(k + "/"))}
+            if rp_root and (p == rp_root or rp_root.startswith(p.rstrip("/") + "/")):
+                # the project root (or a folder above it) is a folder too (5.1 step 4): every file source under it,
+                # the ones the store keeps by a root-relative path, plus an absolute uri under the path given; never a
+                # Tracker row or a link
+                got = {s["id"] for s in smap if _under_root(s)}
+            k = p[len(rp_root) + 1:] if rp_root and p.startswith(rp_root + "/") else p
+            if k != rp_root:
+                got |= {s["id"] for s in smap if k and (s["uri"] == k or s["uri"].startswith(k.rstrip("/") + "/"))}
         if got:
             ids |= got
         else:
