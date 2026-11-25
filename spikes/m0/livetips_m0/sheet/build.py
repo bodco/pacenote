@@ -966,6 +966,51 @@ def keep_cited_sources(blocks: List[dict], srcs: List[dict], old: dict) -> None:
             have.add(os_["id"])
 
 
+def _plan_sig(sr: dict, ev_ids: set) -> tuple:
+    """PB-53 G3: A's size plan without the evidence items: the state, the plan and the offered plans, with each of
+    A's sources in its pass (a pass left with only evidence items stays as an empty pass, so it counts)."""
+    def strip(p: dict) -> tuple:
+        if p.get("mode") == "passes":
+            return ("passes", tuple(tuple(i for i in x["source_ids"] if i not in ev_ids) for x in p.get("passes") or []))
+        if p.get("mode") == "compress":
+            return ("compress", tuple(sorted(i for i in p.get("summarize") or [] if i not in ev_ids)))
+        return (p.get("mode"),)
+    return (sr["state"], strip(sr.get("plan") or {}), tuple(strip(p) for p in sr.get("plans") or []))
+
+
+def _ev_rows(sheet: dict, ev: dict, ev_kids: set, notes: List[str], scope) -> None:
+    """PB-53 G3: the rows of the related evidence block in the sheet's sources, after the answer: a left-out item is
+    skipped with its reason; an s-ev row a kept fact brought back (this build did not select it) has no ledger to
+    vouch for it yet, so it keeps only its id and item_id (spec 7.5, strict); then the parent row."""
+    from ..evidence import related as REL
+    left = False
+    for s in sheet.get("sources") or []:
+        sid = str(s.get("id") or "")
+        if not sid.startswith(REL.CHILD_PREFIX):
+            continue
+        if sid not in ev_kids:
+            for k in ("title", "reason", "modified_at", "said_at", "path", "uri"):
+                s.pop(k, None)
+            s.update(title="", reason=REL.LINES["gone"], used="skipped", why=[], type="evidence_item",
+                     parent=REL.PARENT_ID)
+        elif s.pop("left_out", None):
+            left = True
+            s["used"], s["reason"] = "skipped", REL.LINES["left_out"]
+    packed = [s for s in sheet.get("sources") or [] if s.get("id") in ev_kids and s.get("used") != "skipped"]
+    rd = (ev.get("block") or {}).get("readiness") or {"class": "unavailable"}
+    parent = REL.parent_row(packed if not left else [s for s in sheet["sources"] if s.get("id") in ev_kids],
+                            rd, left, ev.get("block"), scope)
+    rest = [s for s in sheet["sources"] if s.get("id") != REL.PARENT_ID]
+    kept = [s for s in rest if str(s.get("id") or "").startswith(REL.CHILD_PREFIX) and s["id"] not in ev_kids]
+    top = max([int(s.get("n") or 0) for s in rest if s not in kept] + [0])
+    for s in kept:                      # a row brought back from the old sheet keeps its old n: numbered after
+        top += 1
+        s["n"] = top
+    parent["n"] = top + 1
+    sheet["sources"] = rest + [parent]
+    notes.append(parent["reason"])
+
+
 def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callable[[str, str], str]] = None) -> dict:
     t0 = time.time()
     rules = P.load_rules()
@@ -1145,6 +1190,16 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
     if req.get("route_switch"):
         sw = req["route_switch"]
         notes.append(f"Route switched from {sw.get('from')} to {sw.get('to')}: {sw.get('reason', '')} (nobody was there to ask).")
+    # PB-53 G3 (spec 4.2): related evidence from the project memory, only with the flag evidence_store on. Built once
+    # here, before the route branch and from the store alone, so its bytes are the same on every route; the parent
+    # row is added after the answer. Rows of an older selection that a request carries are dropped first.
+    ev = None
+    from .. import evidence as EVF
+    if EVF.enabled({"features": req["features"]} if isinstance(req.get("features"), dict) else None):
+        from ..evidence import related as REL
+        raw = [s for s in raw if not REL.is_ev_row(s)]
+        ev = REL.for_build(req, raw, tracker, notes)
+        raw += ev["children"]
     srcs = SRC.normalize(raw)
     texts: Dict[str, str] = {}
     windows = Z.load_windows()
@@ -1237,8 +1292,33 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
         if s not in usable and not (s.get("type") == "folder" and s.get("access") == "ok" and s["id"] not in skipped_by_user):
             s["used"] = "skipped"
             s["reason"] = "skipped by you" if s["id"] in skipped_by_user else (s.get("access_reason") or "no text")
+    # PB-53 G3: an item with a line held back by the client filter is dropped whole (a store leak or a mangled item)
+    ev_kids = {s["id"] for s in srcs if s.get("type") == "evidence_item"}
+    for s in srcs:
+        if s["id"] in ev_kids and int(s.get("other_client_lines") or 0):
+            s["used"], s["reason"] = "skipped", "a line was held back by the client filter"
+            notes.append("Project memory: an item lost {} line(s) to the client filter and was left out.".format(
+                s["other_client_lines"]))
+    usable0 = [s for s in usable if s.get("used") != "skipped"]
+
+    def ev_decide(r: str, model) -> None:
+        """PB-53 G3 (4.2): the block stays only when it changes nothing of A's size plan on the route that builds
+        (state, passes and the pass of each of A's sources, the summarized set); else it is left out whole."""
+        live = [s for s in srcs if s["id"] in ev_kids and s.get("used") != "skipped"]
+        for s in live:
+            s.pop("left_out", None)
+        if not live:
+            return
+        a_only = [s for s in srcs if s["id"] not in ev_kids]
+        if _plan_sig(Z.report(a_only, r, model, windows, plan_mode), ev_kids) != \
+                _plan_sig(Z.report(srcs, r, model, windows, plan_mode), ev_kids):
+            for s in live:
+                s["left_out"] = True
     # the size and the plan the user chose
     plan_mode = req.get("plan") or "one"
+    if ev_kids:
+        ev_decide(route, req.get("model") or None)
+        usable = [s for s in usable0 if not s.get("left_out")]
     sr = Z.report(srcs, route, req.get("model") or None, windows, plan_mode)
     emit(progress=0.11, stage="size", state=sr["state"], total_tokens=sr["total_tokens"], per_pass=sr["per_pass"])
     if sr["state"] == "too_much" and plan_mode == "one":
@@ -1262,7 +1342,7 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
     asker.on_switch = switched
     meta: dict = {}
     parts: List[Dict[str, List[dict]]] = []
-    src_ids = {s["id"] for s in srcs}
+    src_ids = {s["id"] for s in srcs if not s.get("left_out")}
     failures = []
     use_claude = route in CLAUDE and responder is None
     if use_claude and route == "api" and not find_claude(req.get("claude")):
@@ -1275,7 +1355,8 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
         files = claude_files(usable, texts, os.path.join(str(CL.live_folder(Path(base))), ".sheet-cache", os.path.basename(base)))
         # 0.17.0 (SEC-01): only the pages the PM added himself, never one found automatically (LinkedIn Featured)
         hosts = sorted({urlparse(s["uri"]).hostname for s in usable if s.get("fetch") and s.get("uri") and not s.get("auto")} - {None})
-        prompt = PR.agent_prompt(req, blocks_text, usable, files, texts, lang, call_langs)
+        prompt = PR.agent_prompt(req, blocks_text, usable, files, texts, lang, call_langs,
+                                 evidence=any(s["id"] in ev_kids for s in usable))
         try:
             text, meta = run_claude(req, prompt, files, hosts, emit, usable)
         except Exception as e:  # noqa: BLE001
@@ -1313,6 +1394,12 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
         if asker.route != route:
             # 0.10.0 (AI chain): switched before any pass: the size and the plan of the AI that builds now. Web pages
             # that only Claude would have fetched have no text here and are named as skipped.
+            if ev_kids:
+                # PB-53 G3 (4.2, chain switch): "in or out" again for the route that builds now, against today's
+                # switched size path; the block can be put back or left out
+                ev_decide(asker.route, None)
+                usable = [s for s in usable0 if not s.get("left_out")]
+                src_ids = {s["id"] for s in srcs if not s.get("left_out")}
             for s in usable:
                 if s["id"] not in texts and s.get("fetch"):
                     s["used"] = "skipped"
@@ -1323,6 +1410,8 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
                 plan_mode = "passes"
                 sr = Z.report(srcs, asker.route, None, windows, plan_mode)
                 notes.append("The sources did not fit one pass of " + asker.route + " after the switch: built in passes and merged.")
+        # PB-53 G3 (6.2): the prompt sentence only when evidence items are packed on this route
+        system = PR.system(lang, call_langs, evidence=any(s["id"] in ev_kids for s in usable))
         # summaries first (compress): the biggest sources are summarized one by one, each named in the report
         if plan_mode == "compress":
             ids = (sr.get("plan") or {}).get("summarize") or []
@@ -1488,6 +1577,8 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
         sheet["diff"] = d
         sheet["readiness"] = dict(old.get("readiness") or {})
         sheet["readiness"]["dropped"] = (old.get("readiness") or {}).get("dropped") or []
+    if ev is not None:
+        _ev_rows(sheet, ev, ev_kids, notes, req.get("_client_scope"))
     n = next_version(base)
     sheet.setdefault("versions", []).append({"n": n, "built_at": checked, "route": asker.route, "model": asker.model or "",
                                              "note": "refresh" if old else ("first build" if n == 1 else "rebuild")})

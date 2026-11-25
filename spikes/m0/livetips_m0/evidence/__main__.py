@@ -99,6 +99,8 @@ def cmd_status(a) -> dict:
     if not st.fts:
         out["note"] = "FTS5 missing: search falls back to a word scan"
     out["topics"] = {r[0]: r[1] for r in st.q("SELECT state, count(*) FROM topic GROUP BY state")}    # S4
+    from .related import coverage
+    out["coverage"] = coverage(st)      # PB-53 G3 (8): current revisions of active sources, done or not needed
     return out
 
 
@@ -333,7 +335,42 @@ def cmd_delete(a) -> dict:
     return {"ok": True, "deleted": gone}
 
 
-COMMANDS = {"status": cmd_status, "ingest": cmd_ingest, "pass": cmd_ingest, "exclude": cmd_exclude,
+def cmd_related(a) -> dict:
+    """PB-53 G3 (9.2): the block a build of this request would select, read-only (the store is never written and the
+    project lock never taken). --request-json: the sheet request as the app sends it to the build."""
+    from .. import client_scope as CS
+    from ..sheet import sources as SRC
+    from . import related as REL
+    if not (a.preview and a.request_json):
+        return {"ok": False, "error": "related needs --preview and --request-json (the snapshot, --stem, comes with G3 S1 part 3)"}
+    raw_req = Path(a.request_json[1:]).read_text(encoding="utf-8") if a.request_json.startswith("@") else a.request_json
+    req = CS.with_scope(json.loads(raw_req))
+    if a.store or a.project_uid:
+        req["evidence"] = dict(req.get("evidence") if isinstance(req.get("evidence"), dict) else {},
+                               store=str(a.store or S.store_path(a.project_uid)))
+    raw = [s for s in req.get("sources") or [] if not REL.is_ev_row(s)]
+    tracker = None
+    if req.get("auto_sources", True):
+        for c in SRC.auto_sources(req):
+            if c["type"] == "tracker":
+                tracker = c.pop("_tracker", None)
+            elif c.get("path"):
+                raw.append(c)
+    notes: list = []
+    out = REL.for_build(req, raw, tracker, notes)
+    block = out["block"]
+    rd = block.get("readiness") or {}
+    items = [{"item_id": i["item_id"], "n": i["n"], "section": i["section"], "reason": i["reason"],
+              "text": i["text_rendered"]} for i in block.get("items") or []]
+    res = {"ok": True, "readiness": rd.get("class"), "lines": REL.readiness_lines(rd, len(items), req.get("_client_scope"),
+                                                                                  bool(block.get("scope_stale"))),
+           "items": items, "counts": block.get("counts") or {}, "notes": notes}
+    if not a.json:
+        res["text"] = "\n\n".join(i["text"] for i in items)
+    return res
+
+
+COMMANDS = {"status": cmd_status, "related": cmd_related, "ingest": cmd_ingest, "pass": cmd_ingest, "exclude": cmd_exclude,
             "override": cmd_override, "search": cmd_search, "card": cmd_card, "rebuild": cmd_rebuild,
             "vacuum": cmd_vacuum, "delete": cmd_delete, "estimate": cmd_estimate, "topics": cmd_topics,
             "global": cmd_global}
@@ -375,6 +412,11 @@ def parser() -> argparse.ArgumentParser:
     ap.add_argument("--scope-json", default="")
     ap.add_argument("--title", default="")
     ap.add_argument("--companies", action="append")
+    # PB-53 G3: evidence related --preview --request-json @req.json [--json]
+    ap.add_argument("--preview", action="store_true")
+    ap.add_argument("--request-json", default="")
+    ap.add_argument("--json", action="store_true")
+    ap.add_argument("--stem", default="")
     return ap
 
 

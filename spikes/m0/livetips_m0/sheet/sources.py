@@ -37,7 +37,7 @@ LINKEDIN_PROFILE = re.compile(r"linkedin\.com/(in|pub)/", re.I)
 LABEL = {"gdoc": "Google Doc", "gsheet": "Google Sheet", "gslides": "Google Slides", "drive_file": "Google Drive file",
          "notion": "Notion page", "linkedin": "LinkedIn profile", "web": "web page"}
 LINKEDIN_FIXES = ["save_as_pdf", "open_in_browser", "paste_text", "fill_by_hand"]
-TEXT_TYPES = ("text", "linkedin_manual", "transcript", "crm", "web_search")
+TEXT_TYPES = ("text", "linkedin_manual", "transcript", "crm", "web_search", "evidence_item")   # PB-53 G3
 FRESH_DAYS = 14
 # 0.10.0 (Meeting Sheet, folders): a folder is a source of its own. The preparation reads its files changed in the last
 # folder_days days (rules/meeting-sheet.yaml, Settings > Meeting Sheet, or the folder's own days), newest first, within
@@ -828,6 +828,48 @@ def folder_line(info: dict) -> str:
     return line
 
 
+def folder_window(s: dict, sett: dict, scope: Optional[dict], today: _dt.date, keys: set, have: set,
+                  n_fallback: int) -> tuple:
+    """The files expand_folders would pick for one folder source before any token budget (PB-53 G3 `taken` reads the
+    same list): (days, total, other_client, window, fallback, pick), pick sorted newest first, ties by the match."""
+    days = folder_days(s, sett)
+    files, _ex = folder_files(s["path"], today)
+    total = len(files)
+    files = [c for c in files if os.path.realpath(c["path"]) not in have]
+    # PB-70: a file of another client is not read for this call, unless the PM added that client's folder (or
+    # the file) as a source by hand
+    n_files = len(files)
+    if scope and CS.side(scope, s["path"]) != "other":
+        files = [c for c in files if CS.side(scope, c["path"]) != "other"]
+    other = n_files - len(files)
+    window = [c for c in files if c["age_days"] < days]
+    fallback = not window
+    pick = window if window else files[:n_fallback]
+    pick.sort(key=lambda c: (-_dt.date.fromisoformat(c["date"]).toordinal(), -_match(c["path"], keys), c["path"]))
+    return days, total, other, window, fallback, pick
+
+
+def folder_taken(srcs: List[dict], req: dict) -> List[str]:
+    """PB-53 G3 (spec 5.1): the paths every folder source would give before any budget (route-free): the window or
+    the fallback files, at most FOLDER_MAX_READS per folder."""
+    folders = [dict(s, type="folder") for s in srcs if s.get("path") and os.path.isdir(os.path.expanduser(s["path"]))
+               and s.get("type") in ("folder", "folder_file", "file", None)]       # as normalize() types it
+    if not folders:
+        return []
+    sett = _settings(req)
+    req = CS.with_scope(req)
+    today = _dt.date.fromisoformat(req["today"]) if req.get("today") else _dt.date.today()
+    keys = _meeting_keys(req)
+    have = {os.path.realpath(os.path.expanduser(s["path"])) for s in srcs
+            if s.get("path") and not os.path.isdir(os.path.expanduser(s["path"]))}
+    n_fallback = int(sett.get("folder_fallback") or FOLDER_FALLBACK)
+    out = []
+    for s in folders:
+        pick = folder_window(s, sett, req["_client_scope"], today, keys, have, n_fallback)[5]
+        out += [c["path"] for c in pick[:FOLDER_MAX_READS]]
+    return out
+
+
 def expand_folders(srcs: List[dict], texts: Dict[str, str], req: dict, route: str, windows: dict) -> List[dict]:
     """0.10.0 (Meeting Sheet, folders): each folder source (access ok) gets its files changed in the last N days as
     folder_file sources (parent = the folder's id) right after it, newest first, ties by the match to the meeting,
@@ -850,9 +892,10 @@ def expand_folders(srcs: List[dict], texts: Dict[str, str], req: dict, route: st
     have = {os.path.realpath(os.path.expanduser(s["path"])) for s in srcs if s.get("path") and s.get("type") != "folder"}
     info_r = Z.route_info(route, windows, req.get("model") or None)
     near = float(windows.get("near_share") or 0.8)
+    # PB-53 G3: the related evidence block is not in this sum, so the folder files are those of the flag-off build
     room = int(Z.per_pass(info_r, windows) * near) - sum(
         int(s.get("size_tokens") or 0) for s in srcs
-        if s.get("type") != "folder" and s.get("access") == "ok" and s.get("used") != "skipped")
+        if s.get("type") not in ("folder", "evidence_item") and s.get("access") == "ok" and s.get("used") != "skipped")
     cap = int(sett.get("folder_tokens") or FOLDER_TOKENS)
     n_fallback = int(sett.get("folder_fallback") or FOLDER_FALLBACK)
     live = [f for f in folders if f.get("access") == "ok" and f.get("used") != "skipped"]
@@ -861,20 +904,7 @@ def expand_folders(srcs: List[dict], texts: Dict[str, str], req: dict, route: st
         out.append(s)
         if s not in live:
             continue
-        days = folder_days(s, sett)
-        files, _ex = folder_files(s["path"], today)
-        total = len(files)
-        files = [c for c in files if os.path.realpath(c["path"]) not in have]
-        # PB-70: a file of another client is not read for this call, unless the PM added that client's folder (or
-        # the file) as a source by hand
-        n_files = len(files)
-        if scope and CS.side(scope, s["path"]) != "other":
-            files = [c for c in files if CS.side(scope, c["path"]) != "other"]
-        other = n_files - len(files)
-        window = [c for c in files if c["age_days"] < days]
-        fallback = not window
-        pick = window if window else files[:n_fallback]
-        pick.sort(key=lambda c: (-_dt.date.fromisoformat(c["date"]).toordinal(), -_match(c["path"], keys), c["path"]))
+        days, total, other, window, fallback, pick = folder_window(s, sett, scope, today, keys, have, n_fallback)
         k_left = max(1, len(live) - live.index(s))
         budget = max(0, min(cap, room // k_left))
         root = os.path.expanduser(s["path"])

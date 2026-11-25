@@ -99,6 +99,7 @@ def collect(req: dict, today: Optional[_dt.date] = None) -> dict:
     fs = folders(req)
     scope = req.get("_client_scope")      # PB-70: another client's items stay out of this call's Tracker
     seen, items, other = set(), [], 0
+    by_twin: dict = {}
     for f in fs:
         try:
             got = CM.load(f)
@@ -109,7 +110,11 @@ def collect(req: dict, today: Optional[_dt.date] = None) -> dict:
             if i.get("status") != "open" or not str(i.get("text") or "").strip():
                 continue
             twin = (CM.norm_text(i.get("text", "")), (i.get("owner") or "me").lower())
+            fids = [str(x) for x in (i.get("ids") or [i.get("id")]) if x]
             if i.get("id") in seen or twin in seen:
+                kept = by_twin.get(twin) or by_twin.get(i.get("id"))
+                if kept is not None:       # PB-53 G3: the ids of a twin deduped into a listed item count as listed
+                    kept["ids"] += [x for x in fids if x not in kept["ids"]]
                 continue                   # the same item in two registers (a folder added twice) once
             seen.update({i.get("id"), twin})
             if scope and CS.item_side(scope, i) == "other":
@@ -120,7 +125,9 @@ def collect(req: dict, today: Optional[_dt.date] = None) -> dict:
             state = "none" if not d else ("overdue" if d < today else "today" if d == today else "dated")
             items.append({"text": str(i["text"]).strip(), "owner": (i.get("owner") or "me").strip() or "me",
                           "project": proj, "due": str(i.get("due") or ""), "due_date": d.isoformat() if d else "",
-                          "state": state, "created": str(i.get("created") or "")[:10], "series": i.get("series", "")})
+                          "state": state, "created": str(i.get("created") or "")[:10], "series": i.get("series", ""),
+                          "ids": fids})     # PB-53 G3: the register task ids (taken.tasks); no renderer reads it
+            by_twin[twin] = by_twin[i.get("id")] = items[-1]
     order = {"overdue": 0, "today": 1, "dated": 2, "none": 3}
 
     def key(x):
