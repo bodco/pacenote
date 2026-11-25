@@ -282,6 +282,22 @@ def test_taken_paths_absolute_drop_the_taken_items_and_keep_is_before_the_cut(en
     b1 = _select(root, path, taken={"paths": [str(root / TECH)], "tasks": []})
     assert not any(i["uri"] == TECH for i in b1["items"])
     assert b1["counts"]["taken_unmatched"] == 0
+    # keep runs before the k cut: with the first hits taken, a k=2 search still returns 2, the next untaken hits
+    st = S.Store.open(path=path, readonly=True)
+    try:
+        req = CS.with_scope(G.request(root, "codex"))
+        ctx = SE.prepared(st, req["_client_scope"], G.START)
+        q = "Acme SSO item 13 security review rollout checklist"
+        full = SE.search(st, q, mode="prep", budget=SE.Budget(k=1000, chars=0, ms=0), keep=lambda it: True,
+                         ctx=ctx)["items"]
+        assert len(full) >= 4
+        gone = {(i["kind"], i["id"]) for i in full[:2]}
+        drop = lambda it: (it["kind"], it["id"]) not in gone
+        res = SE.search(st, q, mode="prep", budget=SE.Budget(k=2, chars=0, ms=0), keep=drop, ctx=ctx)
+        assert [(i["kind"], i["id"]) for i in res["items"]] == [(i["kind"], i["id"]) for i in full[2:4]]
+        assert res["taken_dropped"] == 2
+    finally:
+        st.close()
 
 
 def test_a_kept_fact_shows_only_its_untaken_quote(env):
@@ -519,6 +535,8 @@ def test_near_the_local_limit_leaves_the_block_out_on_local_only(env):
     assert sw["prompt"] == (G.GOLD / "code-to-local.near.txt").read_text(encoding="utf-8")
     _c, sheet_sw_off, _ = run(root, "code", path, flag=False, switch_to="local")
     assert _a_view(sheet_sw) == _a_view(sheet_sw_off)
+    sw_kids = [s for s in sheet_sw["sources"] if s.get("type") == "evidence_item"]
+    assert sw_kids and all(k["used"] == "skipped" and k["reason"] == REL.LINES["left_out"] for k in sw_kids)
 
 
 def test_no_block_quote_in_the_project_folder_except_a_cited_locator(env):
@@ -643,19 +661,29 @@ def test_an_item_the_client_filter_holds_back_never_reaches_the_snapshot(env, mo
     assert row["used"] == "skipped" and not row.get("title")
 
 
-def test_preview_gives_the_ids_of_the_build_and_status_has_coverage(env, capsys):
+@pytest.mark.parametrize("auto_pick", [None, 12])
+def test_preview_gives_the_ids_of_the_build_and_status_has_coverage(env, capsys, monkeypatch, auto_pick):
+    """auto_pick: the app sends it (Prepare without the wizard); the folder files it picks are taken in the build and
+    in the preview alike (one source list, build.gather_sources). The preview never takes the project lock."""
     from livetips_m0.evidence import __main__ as EM
     root, path = world(env)
-    cap, sheet, _ = run(root, "codex", path)
+    kw = {"auto_pick": auto_pick} if auto_pick else {}
+    cap, sheet, _ = run(root, "codex", path, **kw)
     built = sorted(s["item_id"] for s in sheet["sources"] if s.get("type") == "evidence_item")
+    if auto_pick:
+        _c, plain, _z = run(root, "codex", path)
+        assert built and set(built) < {s["item_id"] for s in plain["sources"] if s.get("type") == "evidence_item"}
     rq = env / "req.json"
-    rq.write_text(json.dumps(G.request(root, "codex")), encoding="utf-8")
+    rq.write_text(json.dumps(G.request(root, "codex", **kw)), encoding="utf-8")
     h0 = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    locks = []
+    monkeypatch.setattr(S.Store, "project_lock", lambda self, *a: locks.append(1))
     os.environ["LT_EVIDENCE"] = "1"
     try:
         assert EM.main(["related", "--preview", "--json", "--request-json", "@" + str(rq), "--store", path]) == 0
         out = json.loads(capsys.readouterr().out)
         assert sorted(i["item_id"] for i in out["items"]) == built
+        assert not locks
         assert EM.main(["status", "--store", path]) == 0
         cov = json.loads(capsys.readouterr().out)["coverage"]
         assert cov["total"] >= cov["done"] > 0

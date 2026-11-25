@@ -349,7 +349,7 @@ def cmd_related(a) -> dict:
     """PB-53 G3 (9.2): the block a build of this request would select, read-only (the store is never written and the
     project lock never taken). --request-json: the sheet request as the app sends it to the build."""
     from .. import client_scope as CS
-    from ..sheet import sources as SRC
+    from ..sheet import build as BUILD
     from . import related as REL
     if a.stem:
         # the snapshot as G4 would load it (7.3): no store open, every log line counts
@@ -362,15 +362,11 @@ def cmd_related(a) -> dict:
     if a.store or a.project_uid:
         req["evidence"] = dict(req.get("evidence") if isinstance(req.get("evidence"), dict) else {},
                                store=str(a.store or S.store_path(a.project_uid)))
-    raw = [s for s in req.get("sources") or [] if not REL.is_ev_row(s)]
-    tracker = None
-    if req.get("auto_sources", True):
-        for c in SRC.auto_sources(req):
-            if c["type"] == "tracker":
-                tracker = c.pop("_tracker", None)
-            elif c.get("path"):
-                raw.append(c)
+    # the build's own source list (auto sources and auto_pick included), so the taken files and the ids are the build's
+    req["sources"] = [s for s in req.get("sources") or [] if not REL.is_ev_row(s)]
     notes: list = []
+    raw, tracker = BUILD.gather_sources(req, notes, digest=lambda _r: "")
+    raw = [s for s in raw if not REL.is_ev_row(s)]
     out = REL.for_build(req, raw, tracker, notes)
     block = out["block"]
     rd = block.get("readiness") or {}

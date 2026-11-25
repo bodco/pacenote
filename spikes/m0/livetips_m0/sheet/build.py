@@ -1014,6 +1014,78 @@ def _ev_rows(sheet: dict, ev: dict, ev_kids: set, notes: List[str], scope, gone:
     notes.append(parent["reason"])
 
 
+def gather_sources(req: dict, notes: List[str], digest=None) -> Tuple[List[dict], Optional[dict]]:
+    """The build's source list before the block (PB-53 G3: one function, so `evidence related --preview` takes the
+    same files as the build): the invitation header, what the user ticked, the call context, the auto sources and the
+    auto_pick folder files. Returns (raw rows, today's Tracker or None); notes gets the build's lines. digest: the
+    digest reader (default digest_text; the preview passes one that reads nothing, a digest row has no path)."""
+    digest = digest or digest_text
+    # the sources: the invitation header first, then what the user ticked
+    raw = [{"id": "s-meeting", "type": "text", "title": "Meeting invitation", "text": PR.header_text(req), "role": "invite"}]
+    raw += list(req.get("sources") or [])
+    ctx = (req.get("context") or "").strip()
+    if ctx and not any(s.get("role") == "context" for s in raw):
+        raw.append({"id": "s-context", "type": "text", "title": "Call context", "text": ctx, "role": "context"})
+    for s in raw:
+        if s.get("type") == "digest" and not s.get("text") and not s.get("path"):
+            s["text"] = digest(req)
+    # 0.10.0 (Meeting Sheet, fix 2026-11-12, owner): every build (Quick, Expert, Up next, also when the series memory
+    # or the wizard lists sources) reads the series, the Tracker, the project state and the digest; a Tracker the
+    # request already carries is replaced by today's. auto_sources: false in the request turns this off (tests).
+    tracker, auto_n = None, {}
+    if req.get("auto_sources", True):
+        have = {os.path.realpath(os.path.expanduser(s.get("path") or "")) for s in raw if s.get("path")}
+        try:
+            autos = SRC.auto_sources(req)
+        except Exception as e:  # noqa: BLE001
+            autos = []
+            notes.append(f"Auto sources failed: {type(e).__name__}")
+        for c in autos:
+            if c.get("path") and os.path.realpath(os.path.expanduser(c["path"])) in have:
+                continue
+            if c["type"] == "tracker":
+                tracker = c.pop("_tracker", None)
+                raw = [s for s in raw if s.get("type") != "tracker"]
+                c["id"] = "s-tracker"
+            if c["type"] == "digest" and c.get("cmd"):
+                if any(s.get("type") == "digest" and str(s.get("title") or "").startswith("Digest of") for s in raw):
+                    continue                     # the wizard ticked the digest: filled above, once
+                c["text"] = digest(req)
+                if not c["text"].strip():
+                    continue
+            if c.get("path"):
+                have.add(os.path.realpath(os.path.expanduser(c["path"])))
+            auto_n[c["type"]] = auto_n.get(c["type"], 0) + 1
+            raw.append({k: v for k, v in c.items() if k not in ("suggested", "score", "kind", "cmd")})
+        if auto_n:
+            notes.append("Sources added by Pacenote: " + ", ".join(f"{k} {v}" for k, v in sorted(auto_n.items())) + ".")
+    # 0.10.0 (bridge until the wizard): Prepare without the wizard also picks the best matching folder files
+    if req.get("auto_pick"):
+        have = {os.path.expanduser(s.get("path") or "") for s in raw if s.get("path")}
+        try:
+            cands = [c for c in SRC.candidates(req, int(req.get("auto_pick") or 12) + 20)["candidates"]
+                     if c["type"] == "folder_file" or not req.get("auto_sources", True)]
+        except Exception:  # noqa: BLE001
+            cands = []
+        n_folder = 0
+        for c in cands:
+            c.pop("_tracker", None)
+            if c.get("path") and os.path.expanduser(c["path"]) in have:
+                continue
+            if c["type"] == "folder_file":
+                if not c.get("suggested") and (c.get("why") == ["rest of the folder"] or n_folder >= int(req["auto_pick"])):
+                    continue
+                n_folder += 1
+            if c["type"] == "digest" and c.get("cmd"):
+                c["text"] = digest(req)
+                if not c["text"].strip():
+                    continue
+            raw.append({k: v for k, v in c.items() if k not in ("suggested", "score", "kind", "cmd")})
+        notes.append("Sources picked by the app (Prepare without the wizard): the series, the project state and "
+                     f"the {n_folder} best matching folder files.")
+    return raw, tracker
+
+
 def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callable[[str, str], str]] = None) -> dict:
     t0 = time.time()
     rules = P.load_rules()
@@ -1127,69 +1199,7 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
     ask_blocks = [b for b in sheet["blocks"] if b.get("visible", True) and _wanted(b, only)]
     control = Control(req.get("control"))
     wait_s = float(req.get("control_wait_s") or 0)
-    # the sources: the invitation header first, then what the user ticked
-    raw = [{"id": "s-meeting", "type": "text", "title": "Meeting invitation", "text": PR.header_text(req), "role": "invite"}]
-    raw += list(req.get("sources") or [])
-    ctx = (req.get("context") or "").strip()
-    if ctx and not any(s.get("role") == "context" for s in raw):
-        raw.append({"id": "s-context", "type": "text", "title": "Call context", "text": ctx, "role": "context"})
-    for s in raw:
-        if s.get("type") == "digest" and not s.get("text") and not s.get("path"):
-            s["text"] = digest_text(req)
-    # 0.10.0 (Meeting Sheet, fix 2026-11-12, owner): every build (Quick, Expert, Up next, also when the series memory
-    # or the wizard lists sources) reads the series, the Tracker, the project state and the digest; a Tracker the
-    # request already carries is replaced by today's. auto_sources: false in the request turns this off (tests).
-    tracker, auto_n = None, {}
-    if req.get("auto_sources", True):
-        have = {os.path.realpath(os.path.expanduser(s.get("path") or "")) for s in raw if s.get("path")}
-        try:
-            autos = SRC.auto_sources(req)
-        except Exception as e:  # noqa: BLE001
-            autos = []
-            notes.append(f"Auto sources failed: {type(e).__name__}")
-        for c in autos:
-            if c.get("path") and os.path.realpath(os.path.expanduser(c["path"])) in have:
-                continue
-            if c["type"] == "tracker":
-                tracker = c.pop("_tracker", None)
-                raw = [s for s in raw if s.get("type") != "tracker"]
-                c["id"] = "s-tracker"
-            if c["type"] == "digest" and c.get("cmd"):
-                if any(s.get("type") == "digest" and str(s.get("title") or "").startswith("Digest of") for s in raw):
-                    continue                     # the wizard ticked the digest: filled above, once
-                c["text"] = digest_text(req)
-                if not c["text"].strip():
-                    continue
-            if c.get("path"):
-                have.add(os.path.realpath(os.path.expanduser(c["path"])))
-            auto_n[c["type"]] = auto_n.get(c["type"], 0) + 1
-            raw.append({k: v for k, v in c.items() if k not in ("suggested", "score", "kind", "cmd")})
-        if auto_n:
-            notes.append("Sources added by Pacenote: " + ", ".join(f"{k} {v}" for k, v in sorted(auto_n.items())) + ".")
-    # 0.10.0 (bridge until the wizard): Prepare without the wizard also picks the best matching folder files
-    if req.get("auto_pick"):
-        have = {os.path.expanduser(s.get("path") or "") for s in raw if s.get("path")}
-        try:
-            cands = [c for c in SRC.candidates(req, int(req.get("auto_pick") or 12) + 20)["candidates"]
-                     if c["type"] == "folder_file" or not req.get("auto_sources", True)]
-        except Exception:  # noqa: BLE001
-            cands = []
-        n_folder = 0
-        for c in cands:
-            c.pop("_tracker", None)
-            if c.get("path") and os.path.expanduser(c["path"]) in have:
-                continue
-            if c["type"] == "folder_file":
-                if not c.get("suggested") and (c.get("why") == ["rest of the folder"] or n_folder >= int(req["auto_pick"])):
-                    continue
-                n_folder += 1
-            if c["type"] == "digest" and c.get("cmd"):
-                c["text"] = digest_text(req)
-                if not c["text"].strip():
-                    continue
-            raw.append({k: v for k, v in c.items() if k not in ("suggested", "score", "kind", "cmd")})
-        notes.append("Sources picked by the app (Prepare without the wizard): the series, the project state and "
-                     f"the {n_folder} best matching folder files.")
+    raw, tracker = gather_sources(req, notes)
     if req.get("route_switch"):
         sw = req["route_switch"]
         notes.append(f"Route switched from {sw.get('from')} to {sw.get('to')}: {sw.get('reason', '')} (nobody was there to ask).")

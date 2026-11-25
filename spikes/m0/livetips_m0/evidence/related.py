@@ -9,7 +9,8 @@
     reconcile_snapshots(store)                                                   the store's writers call it (7.2)
     load_snapshot(uid, stem)                                                     G4's loader, no store open (7.3)
 
-Behind the flag `evidence_store`: the build imports this module only when the flag is on. The store is opened
+Behind the flag `evidence_store`: the build always imports this module (to drop the block rows a request carries)
+but calls the selection only when the flag is on; with the flag off no store is opened. The store is opened
 read-only (never written, never locked); the block is built from the store alone, without any route input, so its
 bytes are the same on every AI route. Strings of the reason lines and the readiness lines are English here (S3 moves
 them to rules/i18n with the UK texts).
