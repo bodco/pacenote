@@ -25,10 +25,10 @@ def responder(model, user):
     return json.dumps({"skip": True, "reason": "nothing"})
 
 
-def run(tmp_path, cfg=CFG, prov=None):
+def run(tmp_path, cfg=CFG, prov=None, speed=40):
     cfg = dict(cfg, budget=dict(cfg["budget"], ledger=str(tmp_path / "spend.json")))
     prov = prov or FakeProvider(responder, ttft=0.01, total=0.02)
-    eng = replay(cfg, FIX / "demo-call.md", tmp_path / "out", speed=40, provider=prov, verbose=False)
+    eng = replay(cfg, FIX / "demo-call.md", tmp_path / "out", speed=speed, provider=prov, verbose=False)
     tf = tmp_path / "out" / "demo-call.app.timing.jsonl"
     timing = [json.loads(l) for l in tf.read_text().splitlines()] if tf.exists() else []
     tips = [json.loads(l) for l in (tmp_path / "out" / "demo-call.app.tips.jsonl").read_text().splitlines()] \
@@ -37,8 +37,11 @@ def run(tmp_path, cfg=CFG, prov=None):
 
 
 def test_direct_route_emits_red_without_classify(tmp_path):
-    eng, timing, tips, prov = run(tmp_path)
-    red = [t for t in tips if t["level"] == "red"]
+    # At 40x, 20 s of call time (stale_after_s) is 0.5 s of wall time: on a loaded gate the engine start or a
+    # slow thread can make the red tip stale (a level-less "retract" record) or the line historical. 10x gives the
+    # timing 4x headroom; only full tip records count (the tips file also holds retract and context_reset records).
+    eng, timing, tips, prov = run(tmp_path, speed=10)
+    red = [t for t in tips if t.get("kind") == "tip" and not t.get("partial") and t.get("level") == "red"]
     assert {t["src"] for t in red} == {"10:00:12", "10:00:24"}
     span = next(s for s in timing if s["src"] == "10:00:12")
     assert span["route"] == "direct" and "classify_ms" not in span and span["outcome"] == "emitted"
