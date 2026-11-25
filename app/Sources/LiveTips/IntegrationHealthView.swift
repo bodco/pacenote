@@ -19,8 +19,7 @@ final class IntegrationHealthModel: ObservableObject {
     /// Also called every minute (Home's timer), so a rate limit or an outage fades without a new answer. A service that
     /// is no longer connected (Disconnect, the key removed) loses its row: no good answer would ever clear it.
     func refresh() {
-        if !NotionAuth.connected { IntegrationIssues.shared.clear(.notion) }
-        if !CRMService.shared.connected { IntegrationIssues.shared.clear(.hubspot) }
+        IntegrationIssues.shared.dropDisconnected(notion: NotionAuth.connected, hubspot: CRMService.shared.connected)
         let now = IntegrationIssues.shared.active()
         if now != issues { issues = now }
     }

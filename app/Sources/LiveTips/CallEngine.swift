@@ -780,7 +780,7 @@ final class CallEngine {
         let k = NotionFailure.classify(raw)
         // PB-13: a writer 401 may be a stale token (ensureFresh's window, a renewal the server could not do): one
         // GET /users/me through NotionAPI.call renews it and records the answer; "expired" only when that fails too
-        switch IntegrationProblem.afterWriter(k) {
+        switch IntegrationProblem.afterWriter(raw: raw) {
         case .report(let p): IntegrationIssues.shared.report(.notion, p)
         case .recheck:
             Task.detached(priority: .utility) {

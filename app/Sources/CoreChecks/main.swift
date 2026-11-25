@@ -5857,6 +5857,37 @@ func integrationHealthPB13() async {
            "pb13: writer 401 is rechecked, not reported")
     expect(P.afterWriter(NotionFailure.classify("RuntimeError: POST https://api.notion.com/v1/pages -> 401: API token is invalid.")) == .recheck,
            "pb13: a raw writer 401 to a recheck")
+    // the writer's raw Notion errors (wrapup_notion.py: "<METHOD> <url> -> <code>: ...") show as they are
+    expect(P.afterWriter(raw: "RuntimeError: PATCH https://api.notion.com/v1/blocks/x/children -> 429: rate_limited") == .report(.rateLimit)
+           && P.afterWriter(raw: "RuntimeError: POST https://api.notion.com/v1/pages -> 503: service_unavailable") == .report(.outage)
+           && P.afterWriter(raw: "RuntimeError: POST https://api.notion.com/v1/pages -> 401: API token is invalid.") == .recheck,
+           "pb13: a raw Notion 429, 503 and 401 from the writer")
+    // an AI failure of the summary never shows as a Notion problem, even when the provider's own text carries a code
+    // the Notion classifier knows (passed through by openai_provider.py and providers.py)
+    expect(NotionFailure.classify("RuntimeError: summary request failed: OpenAI: service_unavailable") == .server
+           && P.afterWriter(raw: "RuntimeError: summary request failed: OpenAI: service_unavailable") == .none
+           && P.afterWriter(raw: "RuntimeError: summary request failed: APIStatusError: -> 503 rate_limited") == .none
+           && P.afterWriter(raw: "RuntimeError: summary JSON was invalid and the repair failed: OpenAI: rate_limited") == .none,
+           "pb13: an AI error that looks like a Notion code is not a Notion problem")
+    // the texts the provider helpers build (OpenAI, Gemini, Codex fixed strings; the Anthropic ones modeled on its SDK)
+    let aiErrors = [
+        "RuntimeError: summary request failed: RateLimitError: Error code: 429 - {'type': 'error', 'error': {'type': 'rate_limit_error', 'message': 'Number of request tokens has exceeded your rate limit'}}",
+        "RuntimeError: summary request failed: InternalServerError: Error code: 500 - {'type': 'error', 'error': {'type': 'api_error', 'message': 'Internal server error'}}",
+        "RuntimeError: summary request failed: OverloadedError: Error code: 529 - {'type': 'error', 'error': {'type': 'overloaded_error', 'message': 'Overloaded'}}",
+        "RuntimeError: summary request failed: AuthenticationError: Error code: 401 - {'type': 'error', 'error': {'type': 'authentication_error', 'message': 'invalid x-api-key'}}",
+        "RuntimeError: summary request failed: OpenAI: HTTP 429",
+        "RuntimeError: summary request failed: OpenAI: HTTP 503",
+        "RuntimeError: summary request failed: OpenAI: rate_limit_exceeded",
+        "RuntimeError: summary request failed: Gemini: HTTP 429 (RESOURCE_EXHAUSTED)",
+        "RuntimeError: summary request failed: Gemini: HTTP 500 (INTERNAL)",
+        "RuntimeError: summary request failed: Gemini: HTTP 503 (UNAVAILABLE)",
+        "RuntimeError: summary request failed: Codex: usage limit reached (resets in 2 hours)",
+        "RuntimeError: summary request failed: Codex: request failed",
+        "RuntimeError: summary JSON was invalid and the repair failed: OpenAI: HTTP 500",
+    ]
+    for raw in aiErrors {
+        expect(P.afterWriter(raw: raw) == .none, "pb13: an AI error is not a Notion problem: \(raw.prefix(70))")
+    }
     // one fix per problem
     expect(P.token.fix == .reconnect && P.rateLimit.fix == .checkAgain && P.outage.fix == .statusPage, "pb13: one fix per problem")
     expect(IntegrationService.notion.statusPage.host == "www.notion-status.com" && IntegrationService.hubspot.statusPage.host == "status.hubspot.com",
@@ -5892,6 +5923,14 @@ func integrationHealthPB13() async {
     expect(b.active(now: t0.addingTimeInterval(30 * 24 * 3600)).map(\.problem) == [.token], "pb13: expired stays until fixed")
     b.clear(.notion)
     expect(b.active(now: t0).isEmpty, "pb13: cleared")
+    // a disconnected service loses its row (Home's refresh), a connected one keeps it
+    b.report(.notion, .token, now: t0); b.report(.hubspot, .token, now: t0)
+    b.dropDisconnected(notion: true, hubspot: true)
+    expect(b.active(now: t0).count == 2, "pb13: connected services keep their rows")
+    b.dropDisconnected(notion: false, hubspot: true)
+    expect(b.active(now: t0).map(\.service) == [.hubspot], "pb13: disconnected Notion loses its row")
+    b.dropDisconnected(notion: false, hubspot: false)
+    expect(b.active(now: t0).isEmpty, "pb13: disconnected HubSpot loses its row")
 
     // HubSpot: every answer through the connector reaches the shared board (a 429 only after the retries)
     let sh = IntegrationIssues.shared

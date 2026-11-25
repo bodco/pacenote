@@ -3313,9 +3313,10 @@ The model is WeSpeaker ResNet34-LM trained on VoxCeleb, CC BY 4.0.
     row goes by itself after 30 minutes without a new failure.
   Any normal answer from the service takes its row away. A missing scope, a page that is not shared or a database
   layout problem is not shown here: the feature that met it already says what to fix. This Mac's own network being
-  down is not shown as an outage. The icon keeps only the service, the kind of problem and when it was seen, never a
+  down is not shown as an outage, and neither is a failed AI summary before the meeting page (whatever code the AI
+  provider gave). The icon keeps only the service, the kind of problem and when it was seen, never a
   token, a key or the service's reply. The same problem shows on the service's row in Settings > Integrations
-  ("Connection expired", "Rate limit, retrying", "Service outage"). A service you disconnect loses its row. What feeds
+  ("Connection expired", "Rate limit", "Service outage"). A service you disconnect loses its row. What feeds
   the icon: Pacenote's own Notion requests (Settings, setup, the Notion pickers), the meeting page after a call and
   every HubSpot request; the other Notion tools (local copy, risk register) do not feed it yet.
 - **Platform health badge (staff).** For Pacenote staff the Console tab title gets a dot when the server's health check

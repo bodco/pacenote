@@ -13,7 +13,8 @@ Pacenote. Earlier versions are described in the commit messages and in
   after 30 min without a new failure. A Notion renewal that failed only because Pacenote's server was busy or
   unreachable does not show as expired, and a 401 on the meeting page after a call is checked with Notion once more
   before it does. The service's row in Settings > Integrations says the same; a disconnected service loses its
-  row. Scope, sharing and layout errors and this Mac's own network are not shown there, and the Notion local copy and
+  row. Scope, sharing and layout errors, this Mac's own network and a failed AI summary after the call are not shown
+  there, and the Notion local copy and
   risk register do not feed it yet. Nothing of a token, key or reply is kept. For staff, the Console tab gets an orange (Warning) or red (Alarm) dot from the server's
   health check of external services (`GET /v1/console/health/summary`, at most every 15 min); without that answer
   there is no dot. **Not in this branch:** the server side of PB-13 (the 15-min check of Postmark, Notion, HubSpot,

@@ -67,6 +67,15 @@ public enum IntegrationProblem: String, CaseIterable, Sendable {
         guard let p = of(notion: f) else { return .none }
         return p == .token ? .recheck : .report(p)
     }
+
+    /// The writer's raw error. The AI summary fails before any Notion request ("summary request failed: ...",
+    /// wrapup_notion.py) and its text may carry the AI provider's own codes (a 429, "service_unavailable"): that is not
+    /// a Notion problem, whatever the text says.
+    public static func afterWriter(raw: String) -> WriterHealth {
+        let s = raw.lowercased()
+        if s.contains("summary request failed") || s.contains("summary json was invalid") { return .none }
+        return afterWriter(NotionFailure.classify(raw))
+    }
 }
 
 public enum IntegrationService: String, CaseIterable, Sendable {
@@ -118,6 +127,12 @@ public final class IntegrationIssues: @unchecked Sendable {
     public func clear(_ s: IntegrationService) {
         let changed: Bool = lock.withLock { last.removeValue(forKey: s) != nil }
         if changed { onChange?() }
+    }
+
+    /// A service that is no longer connected (Disconnect, the key removed) loses its row: no good answer would clear it.
+    public func dropDisconnected(notion: Bool, hubspot: Bool) {
+        if !notion { clear(.notion) }
+        if !hubspot { clear(.hubspot) }
     }
 
     /// The problems to show now, Notion first; a rate limit or an outage older than its fade time is not shown.
