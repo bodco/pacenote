@@ -4041,6 +4041,7 @@ func settingsSearchD2() {
     expect(SettingsSearch.find("Appearance", titles: titles).first?.id == "gen.theme", "d2: a title prefix ranks first")
     expect(SettingsSearch.find("Theme", titles: titles).map(\.id).contains("gen.theme"), "d2: the old word \"theme\" still finds Appearance")
     expect(SettingsSearch.find("roadbook", titles: titles).first?.id == "gen.theme", "redesign: a style name opens Appearance")
+    expect(SettingsSearch.find("Volya", titles: titles).first?.id == "gen.theme", "PB-74: searching Volya opens Appearance")
     expect(SettingsSearch.find("notion key", titles: titles).first?.id == "int.notion.token", "d2: two words narrow it down")
     expect(SettingsSearch.find("bant", titles: titles).map(\.id).contains("pr.sales"), "d2: synonyms find the setting")
     expect(SettingsSearch.find("zzqx", titles: titles).isEmpty, "d2: nothing for nonsense")
@@ -5556,6 +5557,12 @@ func appearanceStyleR1() {
     var c = AppConfig(); c.appearanceStyle = "broadsheet"; c.appearance = "light"
     let back = (try? JSONEncoder().encode(c)).flatMap { try? JSONDecoder().decode(AppConfig.self, from: $0) }
     expect(back?.appearanceStyle == "broadsheet" && back?.appearance == "light", "r1: style and mode round-trip")
+    // PB-74: Volya is kept as is (not reset to the default like Classic)
+    var v = AppConfig(); v.appearanceStyle = "volya"; v.appearance = "dark"
+    let vb = (try? JSONEncoder().encode(v)).flatMap { try? JSONDecoder().decode(AppConfig.self, from: $0) }
+    expect(vb?.appearanceStyle == "volya" && vb?.appearance == "dark", "PB-74: Volya and the mode round-trip")
+    let vr = try? JSONDecoder().decode(AppConfig.self, from: Data("{\"appearanceStyle\":\"volya\"}".utf8))
+    expect(vr?.appearanceStyle == "volya", "PB-74: a config on Volya reads as Volya")
     // theme pass (19.11): Classic is out of the picker, a config on Classic reads as Roadbook and keeps its mode
     let cl = try? JSONDecoder().decode(AppConfig.self, from: Data("{\"appearanceStyle\":\"classic\",\"appearance\":\"dark\"}".utf8))
     expect(cl?.appearanceStyle == "roadbook" && cl?.appearance == "dark", "theme pass: a config on Classic moves to Roadbook, keeps its mode")

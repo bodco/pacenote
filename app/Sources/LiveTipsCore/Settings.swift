@@ -262,7 +262,7 @@ public struct AppConfig: Codable, Equatable {
     public var stealthDefault = true
     public var showInDock = true
     public var appearance = "system"       // 0.9.6 (owner): system | light | dark, Settings > General (the mode)
-    /// Redesign block 1 (2026-11-18): roadbook | broadsheet, Settings > General > Appearance. The Pacenote build
+    /// Redesign block 1 (2026-11-18): roadbook | broadsheet | volya (PB-74), Settings > General > Appearance. The Pacenote build
     /// starts on Roadbook; an unknown value reads as the default (PNStyle in the app); "classic" reads as Roadbook (theme pass, 19.11).
     public var appearanceStyle = "roadbook"
     public var floatingCallControls = true

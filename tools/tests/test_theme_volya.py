@@ -172,6 +172,14 @@ def test_statuses_are_round():
     for name in ("volyaLight", "volyaDark"):
         assert field(swift_theme(name), "statusSquare") == "false"
     assert css_block("light")["pn-status-radius"] == "50%" and css_block("dark")["pn-status-radius"] == "50%"
+    for name in ("volyaLight", "volyaDark"):
+        assert float(field(swift_theme(name), "radiusChip")) >= 14, "Volya status pills are round"
+    for name in ("roadbookLight", "roadbookDark", "broadsheetLight", "broadsheetDark"):
+        assert float(field(swift_theme(name), "radiusChip")) == 0, "Roadbook and Broadsheet status pills stay square"
+    layout, home = (SRC / "HomeLayout.swift").read_text(), (SRC / "HomeWindow.swift").read_text()
+    assert "cornerRadius: t.style == .classic ? 14 : t.radiusChip" in layout, "the problems pill on Home uses radiusChip"
+    assert "in: RoundedRectangle(cornerRadius: t.style == .volya ? t.radiusChip : 0)" in layout, "Home's tag plate is round in Volya"
+    assert "cornerRadius: classic ? 99 : t.radiusChip" in home, "StatePill uses radiusChip"
 
 
 def test_no_big_highlighted_numbers():
@@ -182,6 +190,9 @@ def test_no_big_highlighted_numbers():
     assert m and int(m.group(2)) <= 36, "Home's countdown is a title-sized line in Volya"
     home = (SRC / "HomeWindow.swift").read_text()
     assert "numSize: CGFloat = t.style == .volya ? t.countdown.num : 56" in home, "the short hero's 56 pt number is not used in Volya"
+    prep = (SRC / "MeetingSheetPrep.swift").read_text()
+    assert "let big: CGFloat = th.style == .volya ? th.countdown.num : 56" in prep, "the Meeting Sheet size count is title-sized in Volya"
+    assert "homeDisplay(56, th.heroWeight)" not in prep
 
 
 # --- acceptance: menu bar icon unchanged ---

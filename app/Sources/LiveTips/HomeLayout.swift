@@ -166,7 +166,7 @@ struct HomeTagView: View {
                 .tracking(big && t.style != .classic ? t.bTrack * 20 : 0)
                 .foregroundStyle(kind.text(t))
                 .padding(.horizontal, plate == nil ? 0 : 5)
-                .background(plate ?? .clear)
+                .background(plate ?? .clear, in: RoundedRectangle(cornerRadius: t.style == .volya ? t.radiusChip : 0))   // PB-74: round in Volya only
                 .lineLimit(1).fixedSize()
             if big && !sub.isEmpty {
                 Text(sub).font(t.homeText(15)).foregroundStyle(PN.C.text2).lineLimit(2)
@@ -306,8 +306,9 @@ struct HomeProblemPill: View {
         .font(t.homeMono(12, .semibold))
         .foregroundStyle(PN.C.notreadyText)
         .padding(.horizontal, 10).frame(height: 28)
-        .background(PN.C.notreadyPlate, in: RoundedRectangle(cornerRadius: t.style == .classic ? 14 : 0))
-        .overlay(RoundedRectangle(cornerRadius: t.style == .classic ? 14 : 0).strokeBorder(PN.C.notready, lineWidth: 1.5))
+        // PB-74: a status pill, round in Volya (radiusChip), square in Roadbook and Broadsheet (their radiusChip is 0)
+        .background(PN.C.notreadyPlate, in: RoundedRectangle(cornerRadius: t.style == .classic ? 14 : t.radiusChip))
+        .overlay(RoundedRectangle(cornerRadius: t.style == .classic ? 14 : t.radiusChip).strokeBorder(PN.C.notready, lineWidth: 1.5))
         .contentShape(Rectangle())
     }
 }

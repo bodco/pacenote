@@ -114,7 +114,7 @@ struct StatePill: View {
             .tracking(classic ? 0 : t.lblTrack * 11)
             .foregroundStyle(fg)
             .padding(.horizontal, nr && t.nrBg == nil && !classic ? 0 : 7).padding(.vertical, 2)
-            .background(bg, in: RoundedRectangle(cornerRadius: classic ? 99 : 0))
+            .background(bg, in: RoundedRectangle(cornerRadius: classic ? 99 : t.radiusChip))   // PB-74: round in Volya, 0 in Roadbook and Broadsheet
             .lineLimit(1).fixedSize()
     }
 }

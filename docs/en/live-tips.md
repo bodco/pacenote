@@ -1646,12 +1646,13 @@ button (framed in ink in Light), not the countdown. Broadsheet Dark is a lighter
 the main button and a lighter one for links. "Not ready" is orange text with a mark, without the orange plate.
 
 **Volya, the third style card (PB-74).** Settings > General > Appearance offers Volya next to Roadbook and Broadsheet,
-in every build, Light and Dark: deep blue and white grounds, a turquoise accent, rounded buttons and cards, round
-status dots, Hanken Grotesk for headings and Inter for text, and no big highlighted numbers (on Home the time to the
-next call is a title-sized line). The Pacenote mark keeps its shape in Volya colours (deep blue line in Light, white
-in Dark, the blue dot); the menu bar icon is the same in every style. Roadbook stays the default. This is the first of
-four steps: Volya's own screen layouts, panels and components come in the next ones, until then the screens keep
-today's layouts in Volya colours and type.
+in every build, Light and Dark: deep blue and white grounds, a turquoise accent, rounded main buttons, Home card and
+status pills (other cards and fields round off in the next steps), round status dots, Hanken Grotesk for headings and
+Inter for text, and no big highlighted numbers (the time to the next call on Home and the Meeting Sheet size count are
+title-sized). The Pacenote mark keeps its shape in Volya colours (deep blue line in Light, white in Dark, the blue
+dot); the menu bar icon is the same in every style. Roadbook stays the default. This is the first of four steps:
+Volya's own screen layouts, panels and components come in the next ones, until then the screens keep today's layouts
+in Volya colours and type.
 
 **Windows and navigation.** Pacenote windows never join a tab group. The call page, a series, a transcript and
 Statistics open inside Home; Back (or Command-[) returns. The follow-up email is a tab of the call page (0.25).
