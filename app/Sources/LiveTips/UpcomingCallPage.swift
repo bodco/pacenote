@@ -45,6 +45,7 @@ struct UpcomingCallPage: View {
     @ObservedObject var history = CallHistory.shared
     @AppStorage("moduleTracker") private var trackerOn = true
     @ObservedObject var jobs = SheetJobs.shared
+    @ObservedObject private var callStart = CallStartState.shared     // PB-99: Starting... on the Start button at once
     @State private var tab = UpcomingCallPage.shotTab ?? "setup"
     /// Shot mode only: the tab the page opens on.
     static var shotTab: String? = nil
@@ -211,21 +212,21 @@ struct UpcomingCallPage: View {
         if let j = jobs.job(for: model.id) {
             Text(L("sheet.ui.building", ["p": "\(Int(j.progress * 100))"])).font(t.homeMono(12, .semibold)).foregroundStyle(PN.C.text2)
             Button(L("call.stop")) { j.stop() }.buttonStyle(.pnBar)
-            Button(L("home.startCall")) { start() }.buttonStyle(.pnPrimary)
+            startButton(L("home.startCall"), .pnPrimary)
         } else if doc != nil {
             Button(L("sheet.ui.refresh")) { confirmAgain = true }.buttonStyle(.pnBar)
-            Button(live ? L("home.switch") : L("home.startCall")) { start() }.buttonStyle(.pnPrimary)
+            startButton(live ? L("home.switch") : L("home.startCall"), .pnPrimary)
         } else if state == .preparing || state == .queued {
             Button(L("common.cancel")) { if state == .preparing { runner.cancel() } else { upnext.unqueue(model) } }.buttonStyle(.pnBar)
-            Button(L("home.startCall")) { start() }.buttonStyle(.pnPrimary)
+            startButton(L("home.startCall"), .pnPrimary)
         } else if state == .ready {
             // 0.10.0 (Meeting Sheet, hardening): a call prepared in 0.9.7 (a brief, no sheet) starts with that brief:
             // Start call stays the main button, Get ready (build a sheet) is the second choice.
             Button(L("home.getReady")) { getReady(nil) }.buttonStyle(.pnBar)
-            Button(live ? L("home.switch") : L("home.startCall")) { start() }.buttonStyle(.pnPrimary)
+            startButton(live ? L("home.switch") : L("home.startCall"), .pnPrimary)
         } else {
             if !SheetRoutes.ready(SheetRoutes.preferred) && SheetRoutes.firstReady() == nil { HomeLink(L("home.connectClaude")) { SettingsWindow.show(tab: "ai") } }
-            Button(L("sheet.ui.startWithout")) { start() }.buttonStyle(.pnBar)
+            startButton(L("sheet.ui.startWithout"), .pnBar)
             Button(L("home.getReady")) { getReady(nil) }.buttonStyle(.pnPrimary)
         }
     }
@@ -246,13 +247,19 @@ struct UpcomingCallPage: View {
         Button(action: run) { Text(t).font(PN.Font.body).foregroundStyle(PN.C.accent) }.buttonStyle(.plain)
     }
 
+    /// PB-99: a Start button that says Starting... and takes no click while a call is being started.
+    private func startButton<S: ButtonStyle>(_ title: String, _ style: S) -> some View {
+        let busy = callStart.starting != nil
+        return Button { start() } label: { CallStartLabel(title: title, busy: busy) }.buttonStyle(style).disabled(busy)
+    }
+
     private func start() {
         guard let app = app else { return }
         if dirty { save() }
         model.useDefaultTargetIfEmpty()
         model.startFrom = "upcoming_page"     // PB-89: call_started.from
         if app.callIsLive { upnext.save(model); app.confirmSwitch(to: model, on: HomeWindow.window); return }
-        if let e = app.launch(model) { note = e } else { HomeNav.shared.path = [] }
+        app.launchAsync(model) { e in if let e { note = e } else { HomeNav.shared.path = [] } }     // PB-99: the slow part off the main thread
     }
 
     /// Get ready: the Quick or Expert window (by Settings > Meeting Sheet when mode is nil).

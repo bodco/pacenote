@@ -167,9 +167,23 @@ final class CallEngine {
         }
     }
 
+    /// PB-99: the slow part of a start (up to 4 s for the audio helper, 6 s for Local AI), run off the main thread by
+    /// AppDelegate.launchAsync so the click shows at once; `start(preflighted: true)` then skips it. Reads files and
+    /// starts processes only: nothing of the main actor.
+    func preflight() -> String? {
+        verifyCore()
+        if let err = ensureAudioHelper() { return err }
+        let local = LocalAIService.shared
+        if config.localAI.enabled {
+            if local.embedded { local.apply(start: true) }     // wakes the built-in engine; start() applies again, then at once
+            _ = local.waitReady(timeout: 6)
+        }
+        return nil
+    }
+
     /// Starts recording. `request` goes to control/start.json (project_dir, title, slug, langs, call_type, audience).
     private var usageStart: Date?        // 0.8.7 (M): for call_ended minutes
-    func start(request: [String: Any], apiAllowed: Bool, onReady: @escaping (EngineStatus) -> Void) -> String? {
+    func start(request: [String: Any], apiAllowed: Bool, preflighted: Bool = false, onReady: @escaping (EngineStatus) -> Void) -> String? {
         UsageLog.log("call_started", ["type": String(((request["call_type"] as? String) ?? "auto").prefix(20)),
                                       "sales": ((request["sales"] as? [String: Any])?["enabled"] as? Bool) ?? false,
                                       "has_brief": CallBriefSignal.chosen(request)])     // PB-89: was always false
@@ -178,11 +192,13 @@ final class CallEngine {
         if isRunning { return "A call is already running" }
         if let first = problems().first { return first }
         Task { @MainActor in SiteResearchSession.stopAll() }                    // PB-37: nothing of "Research this website" runs during a call
-        verifyCore()
-        if let err = ensureAudioHelper() { return err }
+        if !preflighted {
+            verifyCore()
+            if let err = ensureAudioHelper() { return err }
+        }
         MainActor.assumeIsolated { OutputLanguageModel.stopForCall() }     // PB-32: a call never overlaps Regenerate (its model requests and notes run)
         LocalAIService.shared.apply(start: true)            // core config: semantic on/off, engine URL; 0.26.3: wake the engine
-        if config.localAI.enabled { _ = LocalAIService.shared.waitReady(timeout: 6) }
+        if config.localAI.enabled && !preflighted { _ = LocalAIService.shared.waitReady(timeout: 6) }
         // PB-30 (D56): the recorder translates a line Whisper wrote in another language in the background: first the local
         // model, then the PM's own AI route through the tips engine's text command. The command goes into config.json
         // (the app's trusted file, never a call request) only when this call may use the AI; the route settings and the
@@ -239,6 +255,7 @@ final class CallEngine {
         consentGiven = false; consentRecGiven = false; consentWaits = false
         poll?.invalidate()
         var sidecarStarted = false
+        var adopting = false         // PB-99: the prep check runs; the consent and a sidecar restart wait for it
         var consentDone = false
         poll = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] t in
             guard let self = self else { t.invalidate(); return }
@@ -259,17 +276,24 @@ final class CallEngine {
             if st.tips > self.liveTips { self.liveTips = st.tips }
             if !sidecarStarted, let file = st.file, ["recording", "loading_model", "standby"].contains(st.state) {
                 sidecarStarted = true
-                self.adoptPrep(file: file)
-                self.onReady?(st)
-                if apiAllowed { self.startSidecar(file: file, status: st) }
+                // PB-99: the prep check (a Python run) waits off the main thread; the tips window, the tips engine and
+                // the consent come after it, in the same order as before, and only while this call still records
+                let rec = self.recorder
+                adopting = true
+                self.adoptPrep(file: file) { [weak self] in
+                    adopting = false
+                    guard let self, self.recorder === rec, rec?.isRunning == true else { return }
+                    self.onReady?(st)
+                    if apiAllowed { self.startSidecar(file: file, status: st) }
+                }
             }
-            if !consentDone, st.state == "recording" {
+            if !consentDone, !adopting, st.state == "recording" {
                 consentDone = true
                 self.startCallRecording(file: st.file ?? self.lastFile)     // 0.9.5: before the consent, so it names the recording
                 self.consent()
             }
             // The tips engine must live as long as the recording: restart it if it ended (it reads on from now).
-            if sidecarStarted, apiAllowed, st.state == "recording", let file = st.file,
+            if sidecarStarted, !adopting, apiAllowed, st.state == "recording", let file = st.file,
                let sc = self.sidecar, !sc.isRunning, self.sidecarRestarts < 5 {
                 self.sidecarRestarts += 1
                 self.startSidecar(file: file, status: st, fromStart: false)
@@ -342,7 +366,8 @@ final class CallEngine {
         }
     }
 
-    func adoptPrep(file: String) {
+    /// PB-99: `done` runs on the main thread once the prep check has ended (or at once when there is none to run).
+    func adoptPrep(file: String, done: @escaping () -> Void = {}) {
         // H2 (PB-58, fix round 5): the HubSpot link Refresh saved with the preparation this Start call window showed. A call
         // started without it (no crm_base) stays unlinked: lt never adopts a link. Fix round 6: only when it is verified for
         // this call (the prep chosen by hand, or a link saved for this calendar occurrence), never by title and time.
@@ -352,10 +377,10 @@ final class CallEngine {
         }
         let c = config
         let lt = (appRoot as NSString).appendingPathComponent("bin/lt")
-        guard FileManager.default.fileExists(atPath: lt) else { return }
+        guard FileManager.default.fileExists(atPath: lt) else { done(); return }
         // A preparation still being written: wait for it (adoptLatePrep) instead of picking an older one.
         let chosenNow = (callRequest["prep_file"] as? String).map { !$0.isEmpty } ?? false
-        if !chosenNow, MainActor.assumeIsolated({ PrepRunner.shared.running && PrepRunner.shared.joinsCurrentCall }) { return }
+        if !chosenNow, MainActor.assumeIsolated({ PrepRunner.shared.running && PrepRunner.shared.joinsCurrentCall }) { done(); return }
         // A prep chosen by hand in the Start call window: copy its files next to this call's transcript,
         // and do not let the automatic pick add files of another prep (QA 26.10).
         var auto = true
@@ -379,8 +404,8 @@ final class CallEngine {
         let log = FileHandle.forAppending(path: (appRoot as NSString).appendingPathComponent("logs/prep.log"))
         p.standardOutput = log
         p.standardError = log
-        try? p.run()
-        p.waitUntilExit()
+        p.terminationHandler = { _ in DispatchQueue.main.async { done() } }    // PB-99: before, the main thread waited for it
+        if (try? p.run()) == nil { p.terminationHandler = nil; done() }
     }
 
     /// 0.10.0 (Meeting Sheet, phase 7): the preset of the call's Meeting Sheet (the chosen preparation's <base>.sheet.json,
