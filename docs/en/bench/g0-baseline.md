@@ -290,6 +290,66 @@ Results at this commit (`results/{A,B,C}-2026-11-25-s4.json`, against the `-r1ch
   the `-r1chk` results on main no column moves and no lookup time rises (C scale live p50/p95 20.14/25.45 to
   18.68/24.6 ms). S2+S3+S4 gate: PASS.
 
+## G3 S2: the prep gold (2026-11-25, part 1 of S2)
+
+PB-53 adds `bench/g0/gold_prep.yaml` (version 1, sha256 `dd27b0eb...`), the gold for the related evidence block
+in preparation (G3 spec section 12.2). Four prep targets: Acme weekly status (Nov 17), Globex weekly (Nov 18), Acme
+technical sync (Nov 19) and the late client's Initech kickoff (Nov 20). Each has `expect` facts the block must carry,
+`in_a` facts A already carries (never repeated in the block), `future` facts, and the leak lists of gold v2. The
+file also holds the rows for the PM's choices (an unticked file in five path forms, a file whose fact another source
+also states, an unticked item), the revoke after build (state-only pass, log then index pass and compact, the ledger
+case) and the four readiness cases.
+
+**Why an overlay.** On the frozen fixture the decisions, the risk and all register tasks but one carry no graph
+edge; extraction entities and people do (the one task with edges is Globex's "send a sample invoice file for item
+13"). Nearly every frozen hop quote also names its client or a word of the series' own
+tasks, so under the rule "a hop fact shares no content word with the call" it cannot count as a hop. The prep gold
+therefore runs on the gold v2 project plus `fixtures/prep/` (10 small files and their authored extraction in
+`overlay.yaml`), used only by the prep run. `fixtures/v2`, `fixtures/extract` and `fixtures/topics` are unchanged,
+and `prep/` is outside `fixture_sha`. 9 hop facts (2 Acme weekly, 2 Acme technical, 3 Globex, 2 Initech). Each chain
+starts at a person on the invite (Mike, Sarah, Jessica) or at an entity named in the call's note (reporting module,
+finance dashboard). Each row says which (`start`), so a fact that rests on the note is visible as such. The overlay's
+headings and lines name no client and no word of a target's title or note (the entity names keep the client), so a
+word search cannot reach a hop fact through a heading. `prep.b_text_reach` measures it: a B-style search with the
+title, agenda and note and no k cut (k=200) reaches 0 of the 9 hop facts. Before this rewrite it reached 6.
+
+**Not independent.** The gold and the overlay's extraction were written by the team that knows the fixture (route
+`authored`). C-prep numbers will measure selection, ranking, budget and access on that extraction, not a real
+model's extraction quality. Every results JSON carries this caveat in `prep.caveat`.
+
+Checks at load (`check_prep_gold`): every hop fact's quote shares no content word with the target's title, series,
+agenda, invite names and companies, or note. At least 8 hop facts, at least 2 for Globex. Every hop fact has a
+reason seed and path element and a `start`. Every Acme and Globex target has a Tracker `in_a` fact, worded as only
+the Tracker line is (checked on every run against A's pack: in the Tracker source, nowhere else). A violating row
+fails the load. The seed names and aliases join the check once `related` computes them (PB-53 S1); until then
+`prep.seeds_checked` is false.
+
+Results (`results/A-2026-11-25-pb53s2r2.json`, against `-s4r2`): **A unchanged** (every column equal, the
+per-target v1 prep column included; only live timings move: the run was made at a load average near 400 from other
+work on the Mac, so no time in it is a measurement). New `prep` block (114 s of the run's 242 s at that load; the time
+at normal load is not measured yet):
+
+- The gold matches A's actual pack on all 4 targets: every `in_a` fact is in A's `## Sources`, no `expect` fact is.
+  This check removed two authored `in_a` facts on the first run: A does not carry the notes-only calls of Nov 7
+  (weekly) and Nov 6 (technical sync).
+- Overlay replay: 74 extraction fixture hits, 0 misses, 10 overlay answers, 357 items kept, 24 dropped (27 on the gold
+  v2 project alone: the overlay's entities join the validator's catalog, so 3 frozen items now resolve; prep project
+  only); 17 topics, summarized by the same authored function `--record-topics` uses (no model).
+- v1 prep facts on the gold v2 project with the prep overlay, A: 16 of 20 (labelled; the v1 column stays on the v1 project).
+- Spec 12.1 line: a B-style text search with the call title alone reaches 2 of A's 4 v1 misses on the gold v2 project
+  with the prep overlay (k=6/12/24: 0/1/2).
+- `prep.c_text_reach`, the same search with every task, decision and risk name of every client added (a loose
+  superset of C's seed words), reaches 8 of 9. Reported, not gated: the real check uses the seeds `related` computes.
+
+**Open before the gold is frozen:** the seed-name half of the load check (needs S1); rows 3 to 5 (PM choices,
+ revoke, readiness) are draft with no evaluator and need a "present before" precondition; `rv-ledger` must be
+ rewritten (its fact is stated by two overlay files, so hiding one leaves it, and the spec case hides a call); the
+ run now takes minutes, not "7 to 12 seconds" (below), at least at the load measured, so the time at normal load is
+ open.
+
+**Not run yet:** B-prep, C-prep, their metrics and the gate of spec 12.4. They call `related.select` (PB-53 S1),
+which is not merged. `prep.gate.pass` is `null` with that reason.
+
 ## What is measured
 
 Each target call is replayed on a clean copy of the fixture project, with every file dated by the date in its name

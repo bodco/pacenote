@@ -43,6 +43,7 @@ import sys
 import tempfile
 import threading
 import time
+import unicodedata
 import urllib.request
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -79,7 +80,7 @@ GOLD2 = HERE / "gold_v2.yaml"
 OVERLAY = FIX / "v2"                    # gold v2 files over the northpoint copy, the register additions, the Tracker
 REVISIONS = FIX / "revisions"           # the revision states of section 14.1 and revisions.yaml
 EXTRACT = FIX / "extract"               # C's extraction fixture, <seg_hash>.json (recorded in S3)
-V2_DIRS = ("v2", "revisions", "extract", "topics")   # outside fixture_sha, so the v1 columns keep their hash
+V2_DIRS = ("v2", "revisions", "extract", "topics", "prep")   # outside fixture_sha, so the v1 columns keep their hash
 READY = {"S2"}          # the sub-tasks whose code C has: S3 adds "S3" with the extraction, S4 adds "S4" with topics
 MANIFEST = EXTRACT / "manifest.json"    # the recorded extraction fixture: gold sha256, route, model, calibration
 TOPICS = FIX / "topics"                 # S4: C's topic summaries, <sha256 of the request text>.json (--record-topics)
@@ -714,10 +715,13 @@ def new_segments(ctx: dict) -> int:
     return n
 
 
-def build_v2(base: Path, gold: dict, gold2: dict, scale: bool, embedder=None, after_pass=None) -> dict:
+def build_v2(base: Path, gold: dict, gold2: dict, scale: bool, embedder=None, after_pass=None,
+             extra: Optional[dict] = None) -> dict:
     """The gold v2 project and its store, pass by pass (gold_v2.yaml header): the base pass, the decision sidecars
     (*.notion.json) in a pass of their own on notes already ingested (spec 14.2 item 4), the revision states in
-    time order, the move, the deletions, the supersede override and the state-only pass through the CLI."""
+    time order, the move, the deletions, the supersede override and the state-only pass through the CLI.
+    extra (PB-53 S2, the prep gold only): {"files": dir, "dates": {...}} copied over the project before the base pass;
+    None for every gold v2 row, so their project is unchanged."""
     base.mkdir(parents=True, exist_ok=True)
     root = base / gold2["project"]
     shutil.copytree(PROJECT, root)
@@ -729,6 +733,12 @@ def build_v2(base: Path, gold: dict, gold2: dict, scale: bool, embedder=None, af
             dst = root / p.relative_to(OVERLAY / "files")
             dst.parent.mkdir(parents=True, exist_ok=True)
             dst.write_bytes(p.read_bytes())
+    if extra:
+        for p in sorted(Path(extra["files"]).rglob("*")):
+            if p.is_file():
+                dst = root / p.relative_to(extra["files"])
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_bytes(p.read_bytes())
     with (root / "live" / CM.FILE).open("a", encoding="utf-8") as f:
         f.write((OVERLAY / "register-extra.jsonl").read_text(encoding="utf-8"))
     gen: Dict[str, dict] = {}
@@ -740,6 +750,7 @@ def build_v2(base: Path, gold: dict, gold2: dict, scale: bool, embedder=None, af
             p.write_text(text, encoding="utf-8")
     dates = {str(k): str(v) for k, v in (gold.get("file_dates") or {}).items()}
     dates.update({str(k): str(v) for k, v in (gold2.get("file_dates") or {}).items()})
+    dates.update({str(k): str(v) for k, v in ((extra or {}).get("dates") or {}).items()})
     set_dates(root, dates)
     tracker = base / "tracker.json"
     tracker.write_bytes((OVERLAY / "tracker.json").read_bytes())
@@ -1500,6 +1511,254 @@ def s3_gate(res: dict, b_res: Optional[dict] = None) -> Optional[dict]:
     return checks
 
 
+# ---------------------------------------------------------------- PB-53 G3 S2: the prep gold (spec 12.2 to 12.4)
+
+GOLD_PREP = HERE / "gold_prep.yaml"
+PREP_FIX = FIX / "prep"
+PREP_CAVEAT = ("The prep gold and the overlay's extraction are authored by the team that knows the fixture (route: "
+               "authored), not a real model's output: C-prep numbers measure selection, ranking, budget and access on "
+               "that extraction, not extraction quality (spec 12.4, 12.5).")
+PREP_PENDING = ("B-prep and C-prep call related.select (PB-53 S1), which is not on this branch's base yet; the S2 gate "
+                "of spec 12.4 is evaluated once S1 is merged")
+HOP_VIAS = ("hop1", "hop2")
+
+
+def prep_words(t: dict, seed_names=()) -> set:
+    """The content words a hop fact's quote must not share (12.2 row 1): title, series, agenda, invite names and
+    companies, note, and the seeds' names and aliases when known."""
+    bits = [t.get("title") or "", (t.get("series") or "").replace("-", " "), t.get("note") or ""]
+    bits += [str(a) for a in t.get("agenda") or []]
+    bits += [str(p.get(k) or "") for p in t.get("theirs") or [] for k in ("name", "company")]
+    bits += [str(s) for s in seed_names or ()]
+    return {w for b in bits for w in words(b)} - CONTENT_STOP
+
+
+def check_prep_gold(gp: dict, seeds: Optional[Dict[str, List[str]]] = None) -> List[str]:
+    """Load-time promises of gold_prep.yaml. seeds: target id -> the seeds' names and aliases (computed by related);
+    None checks every other word source and leaves the seed words to the run that has the selection."""
+    bad = []
+    targets = gp.get("targets") or []
+    ids = [t["id"] for t in targets]
+    if len(set(ids)) != len(ids):
+        bad.append("prep gold: duplicate target id")
+    hops, globex_hops = 0, 0
+    for t in targets:
+        if not t.get("as_of") or not t.get("title"):
+            bad.append("{}: as_of and title are required".format(t["id"]))
+        avoid = prep_words(t, (seeds or {}).get(t["id"], ()))
+        for f in t.get("expect") or []:
+            if f.get("via") not in ("seed", "hop1", "hop2", "topic", "text"):
+                bad.append("{} {}: via {!r} is not one of seed, hop1, hop2, topic, text".format(t["id"], f["id"], f.get("via")))
+            if not any(norm(p) in norm(f.get("quote") or "") for p in f.get("any") or []):
+                bad.append("{} {}: no phrase of `any` is in its quote".format(t["id"], f["id"]))
+            if f.get("via") not in HOP_VIAS:
+                continue
+            hops += 1
+            globex_hops += t.get("client") == "globex"
+            shared = sorted((words(f.get("quote") or "") - CONTENT_STOP) & avoid)
+            if shared:
+                bad.append("{} {}: the hop fact's quote shares {} with the call's title, series, agenda, invite, note or "
+                           "seeds".format(t["id"], f["id"], ", ".join(shared)))
+            r = f.get("reason") or {}
+            if not r.get("seed") or not r.get("path"):
+                bad.append("{} {}: a hop fact needs reason.seed and reason.path".format(t["id"], f["id"]))
+            if f.get("start") not in ("invite", "note"):
+                bad.append("{} {}: start must say how the chain's start becomes a seed (invite or note)".format(t["id"], f["id"]))
+        tracker = [f for f in t.get("in_a") or [] if f.get("tracker")]
+        if t.get("client") in ("acme", "globex") and not tracker:
+            bad.append("{}: a target with an open register task in A's Tracker needs one `tracker: true` in_a fact".format(t["id"]))
+    if hops < 8:
+        bad.append("prep gold: {} hop facts, at least 8 are required".format(hops))
+    if globex_hops < 2:
+        bad.append("prep gold: {} Globex hop facts, at least 2 are required".format(globex_hops))
+    return bad
+
+
+def load_prep_gold(path: Path = GOLD_PREP, seeds: Optional[Dict[str, List[str]]] = None) -> dict:
+    gp = load_gold(path)
+    bad = check_prep_gold(gp, seeds)
+    if bad:
+        raise SystemExit("G0 prep gold is broken:\n- " + "\n- ".join(bad))
+    return gp
+
+
+def prep_overlay() -> dict:
+    return load_gold(PREP_FIX / "overlay.yaml")
+
+
+def replay_prep_overlay(ctx: dict, overlay: dict, work: Path) -> dict:
+    """The overlay's authored extraction as <seg_hash>.json next to a copy of fixtures/extract, replayed with it through
+    replay_fixture. Every overlay file is one pending segment with one answer, and every answer is used."""
+    st = ctx["store"]
+    work.mkdir(parents=True, exist_ok=True)
+    for p in EXTRACT.glob("*.json"):
+        shutil.copyfile(p, work / p.name)
+    answers = {unicodedata.normalize("NFC", k): v for k, v in (overlay.get("answers") or {}).items()}
+    used = set()
+    for r in st.q("SELECT rv.id, s.uri FROM revision rv JOIN source s ON s.id=rv.source_id WHERE rv.extract_state='pending'"
+                  " ORDER BY rv.id"):
+        uri = unicodedata.normalize("NFC", r["uri"])
+        if uri not in answers:
+            continue
+        segs = SG.of_revision(st, r["id"])
+        if len(segs) != 1:
+            raise SystemExit("G0 prep overlay stale: {} has {} segments, the overlay authors one".format(uri, len(segs)))
+        (work / (segs[0]["seg_hash"] + ".json")).write_text(json.dumps(
+            {"seg_hash": segs[0]["seg_hash"], "extractor": overlay.get("extractor"), "route": "authored", "base_line": 1,
+             "answers": [json.dumps(answers[uri], ensure_ascii=False)], "in_tokens": 0, "out_tokens": 0}), encoding="utf-8")
+        used.add(uri)
+    unused = sorted(set(answers) - used)
+    if unused:
+        raise SystemExit("G0 prep overlay stale: answers no pending segment used: " + ", ".join(unused))
+    out = replay_fixture(ctx, work, True)
+    out["overlay_answers"] = len(used)
+    return out
+
+
+def build_prep(base: Path, gold: dict, gold2: dict, gold2_sha: str, extract: bool = True) -> dict:
+    """The prep gold's project: gold v2 (small set) plus the overlay, the extraction and topic fixtures replayed."""
+    ov = prep_overlay()
+    ctx = build_v2(base, gold, gold2, False, None, extra={"files": PREP_FIX / "files", "dates": ov.get("file_dates")})
+    ctx["gold_sha256"] = gold2_sha
+    ctx["prep_fixture"] = replay_prep_overlay(ctx, ov, base / "extract") if extract else None
+    ctx["ready"] = ready_set()
+    if extract and "S4" in ctx["ready"]:
+        ctx["prep_fixture"]["topics"] = prep_topic_step(ctx)
+    return ctx
+
+
+def prep_topic_step(ctx: dict) -> dict:
+    """The prep project's topics: the overlay adds claims, so some summary requests differ from the frozen topic
+    fixture's. Each request is answered by authored_summary, the same function --record-topics writes the frozen
+    fixture with (no model, no network), with the sources as before the state changes, as topic_step does."""
+    st = ctx["store"]
+    n = [0]
+
+    def ask(user: str, cap: int) -> dict:
+        n[0] += 1
+        return {"text": authored_summary(user)}
+    with before_state(st):
+        det = TP.detect(st)
+        rep = TP.summarise(st, ask, EX.load_rules(), at=SUMMARY_AT, tokens=lambda s: W.tokens(s, "api"))
+    return dict(rep, detect=det, requests=n[0], route="authored",
+                stale_after_state=st.one("SELECT count(*) FROM topic WHERE state='stale'")[0],
+                topics=st.one("SELECT count(*) FROM topic")[0])
+
+
+def prep_request(t: dict, root: Path, gold: dict) -> dict:
+    req = {"route": gold.get("route", "codex"), "language": "en", "preset": gold.get("preset", "client_sync"),
+           "today": t["as_of"][:10], "meeting": {"title": t["title"], "start": t["as_of"]},
+           "participants": {"ours": [{"name": gold["aliases"][0]}], "theirs": list(t.get("theirs") or [])},
+           "project": {"slug": gold["project"], "root": str(root)},
+           "sources": [{"id": "s-folder", "type": "folder", "path": str(root), "title": gold["project"]}],
+           "on_too_much": "passes", "control_wait_s": 0}
+    if t.get("note"):
+        req["instructions"] = t["note"]
+    if t.get("agenda"):
+        req["meeting"]["agenda"] = list(t["agenda"])
+    return req
+
+
+def a_prep_gold(ctx: dict, gp: dict, gold: dict) -> List[dict]:
+    """A-prep on the prep project: A's packed ## Sources per target. Checks the gold against A's actual pack: every
+    in_a fact must be there and no expect fact may be (else the gold would reward repeating A)."""
+    out = []
+    for t in gp["targets"]:
+        got = VariantA().prep_context(prep_request(t, ctx["root"], gold))
+        pack = got["context"]
+        blocks = pack.split("=== SOURCE ")
+        tracker = "\n".join(b for b in blocks if b.startswith("s-tracker "))
+        rest = "\n".join(b for b in blocks if not b.startswith("s-tracker "))
+        # a tracker fact must be in A's Tracker text and nowhere else in the pack (it isolates the Tracker case of 5.1)
+        in_a = [{"id": f["id"], "in_pack": has_phrase(tracker, f["any"]) and not has_phrase(rest, f["any"])
+                 if f.get("tracker") else has_phrase(pack, f["any"])} for f in t.get("in_a") or []]
+        exp = [{"id": f["id"], "via": f["via"], "in_pack": has_phrase(pack, f["any"])} for f in t.get("expect") or []]
+        out.append({"id": t["id"], "client": t["client"], "pack_chars": len(pack), "passes": got["passes"],
+                    "size": got["size"], "error": got["error"], "in_a": in_a, "expect_in_a": exp,
+                    "gold_ok": all(x["in_pack"] for x in in_a) and not any(x["in_pack"] for x in exp)})
+    return out
+
+
+def v1_on_v2(ctx: dict, gold: dict, site: str) -> List[dict]:
+    """Row 6: the 20 v1 prep facts through A on the gold v2 project (labelled; the v1 column stays on the v1 project)."""
+    out = []
+    for t in sorted(gold["targets"], key=lambda x: x["start"]):
+        got = VariantA().prep_context(build_req(t, gold, ctx["root"], site))
+        facts = [{"id": f["id"], "present": has_phrase(got["context"], f["any"])} for f in t["prep_facts"]]
+        out.append({"id": t["id"], "found": sum(f["present"] for f in facts), "total": len(facts), "facts": facts})
+    return out
+
+
+def probe_v1_misses(ctx: dict, gold: dict, a_v1: List[dict], ks=(6, 12, 24)) -> dict:
+    """Spec 12.1 kept as a reported line: a B-style text search (snippets, mode prep, the call title alone, the call's
+    scope and as_of) over the gold v2 project reaches N of A's v1 misses at k = 6, 12, 24."""
+    st = ctx["store"]
+    miss = {(x["id"], f["id"]) for x in a_v1 for f in x["facts"] if not f["present"]}
+    reach = {k: 0 for k in ks}
+    for t in gold["targets"]:
+        mine = [f for f in t["prep_facts"] if (t["id"], f["id"]) in miss]
+        if not mine:
+            continue
+        scope = scope_of(ctx, {"title": t["title"], "companies": [p.get("company") for p in t.get("theirs") or []]})
+        for k in ks:
+            res = SE.search(st, t["title"], scope=scope, as_of=ES.utc(t["start"]), exclude=ctx["pm_excluded"],
+                            kinds=("snippet",), mode="prep", budget=SE.Budget(k=k))
+            text = "\n".join(item_text(i) for i in res["items"])
+            reach[k] += sum(1 for f in mine if has_phrase(text, f["any"]))
+    return {"a_v1_misses": len(miss), "b_reaches": {str(k): n for k, n in reach.items()},
+            "line": "B reaches {} of A's {} v1 misses on the gold v2 project (title only, k=6/12/24: {})".format(
+                reach[max(ks)], len(miss), "/".join(str(reach[k]) for k in ks))}
+
+
+def b_text_reach(ctx: dict, gp: dict, k: int = 200, seed_words: bool = False) -> dict:
+    """The gold's independence from words, measured: a B-style search (snippets, mode prep, the call's title, agenda and
+    note, its scope and as_of, k large enough that the cut hides nothing) and the hop facts its returned text holds.
+    The quote check of check_prep_gold cannot see a snippet's heading; this can. Reported; B-prep proper needs S1."""
+    st, hit, per = ctx["store"], 0, {}
+    # seed_words: C's query also carries the seed names; a superset of them, every task, decision and risk name in the
+    # store, so a heading cannot hand C a hop fact through a seed's words either
+    extra = [r[0] for r in st.q("SELECT name FROM entity WHERE type IN ('task','decision','risk') ORDER BY id")] \
+        if seed_words else []
+    for t in gp["targets"]:
+        scope = scope_of(ctx, {"title": t["title"], "companies": t.get("companies") or []})
+        q = " ".join([t["title"]] + [str(a) for a in t.get("agenda") or []] + [t.get("note") or ""] + extra)
+        res = SE.search(st, q, scope=scope, as_of=ES.utc(t["as_of"]), exclude=ctx["pm_excluded"], kinds=("snippet",),
+                        mode="prep", budget=SE.Budget(k=k, chars=10 ** 9, ms=10 ** 9))
+        text = "\n".join(item_text(i) for i in res["items"])
+        got = [f["id"] for f in t["expect"] if f["via"] in HOP_VIAS and has_phrase(text, f["any"])]
+        per[t["id"]] = got
+        hit += len(got)
+    total = sum(1 for t in gp["targets"] for f in t["expect"] if f["via"] in HOP_VIAS)
+    return {"k": k, "seed_words": seed_words, "reached": hit, "total": total, "per_target": per}
+
+
+def run_prep_gold(v, gold: dict, gold2: dict, gold2_sha: str, tmp: Path, site: str) -> dict:
+    """The `prep` block of every results JSON (12.3). A-prep runs here; B-prep and C-prep need related.select."""
+    t0 = time.time()
+    gp = load_prep_gold()
+    out = {"gold_version": gp.get("version"), "gold_sha256": hashlib.sha256(GOLD_PREP.read_bytes()).hexdigest(),
+           "overlay_sha": tree_sha(PREP_FIX), "caveat": PREP_CAVEAT, "seeds_checked": False,
+           "hop_facts": sum(1 for t in gp["targets"] for f in t["expect"] if f["via"] in HOP_VIAS)}
+    ctx = build_prep(tmp / "prep-small", gold, gold2, gold2_sha)
+    try:
+        out["fixture"] = ctx["prep_fixture"]
+        out["a_prep"] = a_prep_gold(ctx, gp, gold)
+        out["gold_matches_a"] = all(x["gold_ok"] for x in out["a_prep"])
+        v1 = v1_on_v2(ctx, gold, site)
+        out["v1_on_v2"] = {"label": "the v1 prep facts on the gold v2 project", "A": v1,
+                           "A_found": sum(x["found"] for x in v1), "total": sum(x["total"] for x in v1)}
+        out["probe_12_1"] = probe_v1_misses(ctx, gold, v1)
+        out["b_text_reach"] = b_text_reach(ctx, gp)
+        out["c_text_reach"] = b_text_reach(ctx, gp, seed_words=True)
+    finally:
+        ctx["store"].close()
+    if v.name != "A":
+        out[v.name + "_prep"] = {"status": "not_run", "why": PREP_PENDING}
+    out["gate"] = {"pass": None, "why": PREP_PENDING}
+    out["seconds"] = round(time.time() - t0, 2)
+    return out
+
+
 # ---------------------------------------------------------------- the whole run
 
 @contextlib.contextmanager
@@ -1548,6 +1807,8 @@ def run(variant_name: str = "A", gold_path: Path = GOLD, sets=SETS, gold2_path: 
             out["targets"].append({"id": t["id"], "client": t["client"], "prep": prep, "live": live, "after": after})
         if gold2:
             out["v2"] = run_v2(v, gold, gold2, gold2_path, Path(tmp), sets, mdir)
+            if "small" in sets:         # PB-53 S2: the prep gold (its own project build, after every existing column)
+                out["prep"] = run_prep_gold(v, gold, gold2, out["v2"]["gold_sha256"], Path(tmp), site)
         out["blocked_connections"] = len(blocked)
     out["totals"] = totals(out["targets"], samples)
     if "v2" in out:

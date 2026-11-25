@@ -1,0 +1,116 @@
+# PB-53 G3 S2: the prep overlay (spec section 12.2 "Feasibility and independence"), invented data only.
+#
+# Files under fixtures/prep/files are copied over the gold v2 project for the prep gold only (run.py build_prep); the
+# gold v2 rows, the v1 targets and every existing column never see them. The frozen fixtures/v2, fixtures/extract and
+# fixtures/topics are not changed. Each file is one segment; its extraction is authored here (route: authored, like the
+# S3a fixture), turned into <seg_hash>.json at run time next to a copy of fixtures/extract and replayed through the
+# same validator (run.py replay_fixture). A pending overlay segment with no answer, or an answer no segment used, fails
+# the run as "prep overlay stale".
+#
+# Why the overlay exists: on the frozen fixture the decisions, the risk and all register tasks but one carry no graph
+# edge (the extraction entities and the people do; the one task with edges is Globex's "send a sample invoice file
+# for item 13", linked to Globex item 13), and nearly every frozen hop quote names its client or a word of the
+# Acme series' own tasks, so it cannot be a hop fact under the no-shared-word rule of gold_prep.yaml. The chains below
+# start where a seed can reach the graph: a person on the invite (Mike, Sarah, Jessica) or an entity the call's note
+# names (reporting module, finance dashboard), and end in a quote that names neither.
+#
+# Headings and lines name no client and no word of a target's title or note (the entity names keep the client):
+# a B-style text search must not reach a hop fact through a heading (run.py b_text_reach reports it). The files that
+# hold a hop fact also avoid every word of the client's register tasks, decisions and risk (C's query adds the seed
+# names): the edge to Globex item 13 lives in its own file, apart from the tax engine's claim.
+#
+# Dates: every file is older than the 7-day folder window of its target (FOLDER_DAYS), so A does not carry it.
+
+version: 1
+extractor: "g3-s2-prep:authored"
+file_dates:
+  docs/acme/security-team.md: 2026-11-02
+  docs/acme/security-calendar.md: 2026-11-02
+  "docs/acme/перехід-на-єдиний-вхід.md": 2026-11-02
+  docs/acme/warehouse-connector.md: 2026-11-01
+  docs/acme/team-calendar.md: 2026-11-01
+  docs/globex/tax-engine.md: 2026-11-03
+  docs/globex/item-13-dependencies.md: 2026-11-03
+  docs/globex/data-agreement.md: 2026-11-02
+  docs/initech/legacy-export.md: 2026-11-03
+  docs/initech/mainframe.md: 2026-11-03
+
+answers:
+  docs/acme/security-team.md:
+    entities:
+      - {ref: n1, type: client, name: Acme security team, aliases: [security team, reviewer group], quote: Reviewer group, lines: [1, 1]}
+    claims:
+      - {subject: n1, predicate: value, value: reviews only on Thursdays, modality: statement, said_by: null, due: null,
+         quote: Reviews happen only on Thursdays., lines: [3, 3], confidence: 0.9}
+    relations: []
+  docs/acme/security-calendar.md:
+    entities:
+      - {ref: n1, type: client, name: Acme security team, aliases: [security team, reviewer group], quote: The reviewer group, lines: [3, 3]}
+    claims:
+      - {subject: n1, predicate: value, value: reviews only on Thursdays, modality: statement, said_by: null, due: null,
+         quote: "reviews happen only on Thursdays.", lines: [3, 3], confidence: 0.9}
+    relations: []
+  "docs/acme/перехід-на-єдиний-вхід.md":
+    entities:
+      - {ref: n1, type: system, name: Acme SSO integration, aliases: [single sign-on], quote: Single sign-on, lines: [1, 1]}
+    claims:
+      - {subject: n1, predicate: value, value: two-hour maintenance window for cutover, modality: statement, said_by: null,
+         due: null, quote: Cutover needs a two-hour maintenance window., lines: [3, 3], confidence: 0.9}
+    relations: []
+  docs/acme/warehouse-connector.md:
+    entities:
+      - {ref: n1, type: system, name: Acme warehouse connector, aliases: [warehouse connector], quote: Warehouse connector, lines: [1, 1]}
+      - {ref: n2, type: person, name: Kyle, aliases: [], quote: Kyle, lines: [4, 4]}
+    claims:
+      - {subject: n1, predicate: value, value: vendor support ends in February, modality: statement, said_by: null,
+         due: null, quote: Vendor support ends in February., lines: [3, 3], confidence: 0.9}
+    relations:
+      - {from: n2, rel: owns, to: n1, modality: statement, quote: Kyle owns the warehouse connector., lines: [4, 4], confidence: 0.9}
+  docs/acme/team-calendar.md:
+    entities:
+      - {ref: n1, type: person, name: Kyle, aliases: [], quote: Kyle, lines: [3, 3]}
+    claims:
+      - {subject: n1, predicate: value, value: on leave from November 24 to December 2, modality: statement, said_by: null,
+         due: null, quote: Kyle takes leave from November 24 to December 2., lines: [3, 3], confidence: 0.9}
+    relations: []
+  docs/globex/tax-engine.md:
+    entities:
+      - {ref: n1, type: system, name: Globex tax engine, aliases: [tax engine], quote: Tax engine, lines: [1, 1]}
+    claims:
+      - {subject: n1, predicate: value, value: rates refresh each quarter, modality: statement, said_by: null, due: null,
+         quote: Rates refresh on the first business day of each quarter., lines: [3, 3], confidence: 0.9}
+    relations: []
+  docs/globex/item-13-dependencies.md:
+    entities:
+      - {ref: n1, type: task, name: Globex item 13, aliases: [item 13], quote: Item 13, lines: [3, 3]}
+      - {ref: n2, type: system, name: Globex tax engine, aliases: [tax engine], quote: the tax engine, lines: [3, 3]}
+    claims: []
+    relations:
+      - {from: n1, rel: depends_on, to: n2, modality: statement, quote: Item 13 relies on the tax engine.,
+         lines: [3, 3], confidence: 0.9}
+  docs/globex/data-agreement.md:
+    entities:
+      - {ref: n1, type: document, name: Globex data agreement, aliases: [data agreement], quote: Data agreement, lines: [1, 1]}
+    claims:
+      - {subject: n1, predicate: value, value: both firms countersign, modality: statement, said_by: null, due: null,
+         quote: Counsel at both firms must countersign it., lines: [3, 3], confidence: 0.9}
+    relations: []
+  docs/initech/legacy-export.md:
+    entities:
+      - {ref: n1, type: system, name: Initech legacy export tool, aliases: [legacy export tool], quote: Legacy export tool, lines: [1, 1]}
+      - {ref: n2, type: person, name: Jessica, aliases: [], quote: Jessica, lines: [3, 3]}
+      - {ref: n3, type: system, name: Initech mainframe, aliases: [mainframe], quote: mainframe, lines: [5, 5]}
+    claims:
+      - {subject: n1, predicate: value, value: runs only on the Tampa server, modality: statement, said_by: null, due: null,
+         quote: The tool runs only on the Tampa server., lines: [4, 4], confidence: 0.9}
+    relations:
+      - {from: n2, rel: owns, to: n1, modality: statement, quote: Jessica owns the legacy export tool., lines: [3, 3], confidence: 0.9}
+      - {from: n1, rel: depends_on, to: n3, modality: statement, quote: The tool reads from the mainframe., lines: [5, 5],
+         confidence: 0.9}
+  docs/initech/mainframe.md:
+    entities:
+      - {ref: n1, type: system, name: Initech mainframe, aliases: [mainframe], quote: Mainframe, lines: [1, 1]}
+    claims:
+      - {subject: n1, predicate: value, value: nightly backups finish by 4 AM, modality: statement, said_by: null, due: null,
+         quote: Nightly backups finish by 4 AM., lines: [3, 3], confidence: 0.9}
+    relations: []
