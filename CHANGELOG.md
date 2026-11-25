@@ -10,7 +10,8 @@ Pacenote. Earlier versions are described in the commit messages and in
   connection); hover it for one row per service and one action: an expired or revoked connection (401) has
   Reconnect, a rate limit (429 after Pacenote's retries) has Check again, an outage (5xx) has Open status page. A
   normal answer from the service takes the row away; a rate limit fades after 10 min and an outage after 30 min
-  without a new failure. The service's row in Settings > Integrations says the same; a disconnected service loses its
+  without a new failure. A Notion renewal that failed only because Pacenote's server was busy or unreachable does not
+  show as expired. The service's row in Settings > Integrations says the same; a disconnected service loses its
   row. Scope, sharing and layout errors and this Mac's own network are not shown there, and the Notion local copy and
   risk register do not feed it yet. Nothing of a token, key or reply is kept. For staff, the Console tab gets an orange (Warning) or red (Alarm) dot from the server's
   health check of external services (`GET /v1/console/health/summary`, at most every 15 min); without that answer

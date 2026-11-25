@@ -19,7 +19,11 @@ enum NotionAPI {
         do { return try await once(token, method, path, body) } catch let e as NSError where e.domain == "Notion" && e.code == 401 {
             // INT S2: the OAuth token gets one refresh through the server and one retry; a pasted key just fails
             guard let fresh = await NotionAuth.shared.refreshAfter401(token) else {
-                IntegrationIssues.shared.record(.notion, status: 401)     // PB-13: no renewal rescued it
+                // PB-13: no renewal rescued it. Expired only for a pasted key or when the server asked for Reconnect.
+                let (oauth, reconnect) = await MainActor.run { (NotionAuth.shared.record != nil, NotionAuth.shared.needsReconnect) }
+                if IntegrationProblem.notionExpiredAfterRenewal(viaOAuth: oauth, needsReconnect: reconnect) {
+                    IntegrationIssues.shared.record(.notion, status: 401)
+                }
                 throw e
             }
             do { return try await once(fresh, method, path, body) } catch let e2 as NSError where e2.domain == "Notion" && e2.code == 401 {

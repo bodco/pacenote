@@ -61,6 +61,7 @@ struct IntegrationsPane<NotionPage: View>: View {
     @ObservedObject var model: SettingsModel
     @ObservedObject var crm = CRMService.shared
     @ObservedObject var cal = CalendarService.shared
+    @ObservedObject var health = IntegrationHealthModel.shared     // PB-13: a row's problem shows as soon as it changes
     let notion: () -> NotionPage
 
     // 0.8.7 (A4): push navigation inside the pane. The path is model.integration, so SettingsWindow.show(tab:) and the

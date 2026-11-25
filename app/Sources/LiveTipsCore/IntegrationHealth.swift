@@ -41,6 +41,13 @@ public enum IntegrationProblem: String, CaseIterable, Sendable {
         }
     }
 
+    /// A Notion 401 whose renewal gave no new token: "expired" only for a pasted key (no renewal exists) or when
+    /// Pacenote's server said the connection must be made again. A renewal that failed because the server was busy or
+    /// unreachable leaves the icon alone: Reconnect would fail for the same reason.
+    public static func notionExpiredAfterRenewal(viaOAuth: Bool, needsReconnect: Bool) -> Bool {
+        !viaOAuth || needsReconnect
+    }
+
     /// The Notion writer's cause (Notices.swift). A network error is this Mac's connection, not a Notion outage.
     public static func of(notion f: NotionFailure) -> IntegrationProblem? {
         switch f {

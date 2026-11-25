@@ -5885,8 +5885,17 @@ func integrationHealthPB13() async {
     sh.clear(.hubspot)
     _ = try? await HubSpotConnector(transport: FakeHubSpot([(401, [:], [:])]), sleep: { _ in }).call("GET", "/crm/v3/owners")
     expect(sh.active().first { $0.service == .hubspot }?.problem == .token, "pb13: HubSpot 401 reaches the icon")
+    sh.clear(.hubspot)
+    let shc = Count()
+    sh.onChange = { shc.n += 1 }
     _ = try? await HubSpotConnector(transport: FakeHubSpot([(429, [:], [:]), (200, [:], [:])]), sleep: { _ in }).call("GET", "/crm/v3/owners")
-    expect(!sh.active().contains { $0.service == .hubspot }, "pb13: a 429 retried to success clears, not sets")
+    expect(!sh.active().contains { $0.service == .hubspot } && shc.n == 0, "pb13: a 429 retried to success never sets, not even for a moment")
+    sh.onChange = nil
+    // a Notion 401 the renewal did not fix: expired for a pasted key or when the server asked for Reconnect, not when
+    // the renewal only failed because Pacenote's server was busy or unreachable
+    expect(P.notionExpiredAfterRenewal(viaOAuth: false, needsReconnect: false)
+           && P.notionExpiredAfterRenewal(viaOAuth: true, needsReconnect: true)
+           && !P.notionExpiredAfterRenewal(viaOAuth: true, needsReconnect: false), "pb13: a failed renewal is expired only when it really is")
     _ = try? await HubSpotConnector(transport: FakeHubSpot([(429, [:], [:]), (429, [:], [:]), (429, [:], [:]), (429, [:], [:])]), sleep: { _ in })
         .call("GET", "/crm/v3/owners")
     expect(sh.active().first { $0.service == .hubspot }?.problem == .rateLimit, "pb13: a 429 after every retry is a rate limit")

@@ -44,8 +44,15 @@ final class IntegrationHealthModel: ObservableObject {
         case .statusPage:
             NSWorkspace.shared.open(i.service.statusPage)
         case .checkAgain:
-            if i.service == .hubspot { CRMService.shared.test(); return }
             // the Keychain read runs off the main thread (0.8.7.1); the answer clears or keeps the problem
+            if i.service == .hubspot {
+                Task.detached(priority: .userInitiated) {
+                    let store = SecretStore(service: Bundle.main.bundleIdentifier ?? "io.github.example.livetips")
+                    guard let k = store.get(.hubspotKey) else { return }
+                    _ = try? await HubSpotConnector(transport: URLSessionTransport(key: k)).testConnection()
+                }
+                return
+            }
             Task.detached(priority: .userInitiated) {
                 guard let t = NotionAuth.token() else { return }
                 _ = try? await NotionAPI.call(t, "GET", "/users/me")

@@ -73,7 +73,8 @@ enum KeyTester {
             let (data, resp) = try await URLSession.shared.data(for: req)
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
             let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-            IntegrationIssues.shared.record(.notion, status: code)     // PB-13: Check again clears or sets the icon
+            // PB-13: this tests the pasted key; it speaks for the icon only when no OAuth connection is the one in use
+            if !NotionAuth.viaOAuth { IntegrationIssues.shared.record(.notion, status: code) }
             if code == 200 { return (true, "Works, integration: \(obj?["name"] as? String ?? "ok")") }
             return (false, (obj?["message"] as? String) ?? "HTTP \(code)")
         } catch {
