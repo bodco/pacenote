@@ -978,21 +978,24 @@ def _plan_sig(sr: dict, ev_ids: set) -> tuple:
     return (sr["state"], strip(sr.get("plan") or {}), tuple(strip(p) for p in sr.get("plans") or []))
 
 
-def _ev_rows(sheet: dict, ev: dict, ev_kids: set, notes: List[str], scope) -> None:
+def _ev_rows(sheet: dict, ev: dict, ev_kids: set, notes: List[str], scope, gone: set) -> None:
     """PB-53 G3: the rows of the related evidence block in the sheet's sources, after the answer: a left-out item is
-    skipped with its reason; an s-ev row a kept fact brought back (this build did not select it) has no ledger to
-    vouch for it yet, so it keeps only its id and item_id (spec 7.5, strict); then the parent row."""
+    skipped with its reason; an s-ev row the ledger does not vouch for (`gone`: tombstoned, no entry, or kept while
+    the store cannot be read, spec 7.5) keeps only its id and item_id; then the parent row."""
     from ..evidence import related as REL
     left = False
+    ev_kids = ev_kids - gone
     for s in sheet.get("sources") or []:
         sid = str(s.get("id") or "")
         if not sid.startswith(REL.CHILD_PREFIX):
             continue
-        if sid not in ev_kids:
-            for k in ("title", "reason", "modified_at", "said_at", "path", "uri"):
+        if sid in gone:
+            for k in ("title", "reason", "modified_at", "said_at", "path", "uri", "text", "left_out"):
                 s.pop(k, None)
             s.update(title="", reason=REL.LINES["gone"], used="skipped", why=[], type="evidence_item",
                      parent=REL.PARENT_ID)
+        elif sid not in ev_kids:
+            continue                    # a row of an earlier build the ledger still vouches for: kept as it was
         elif s.pop("left_out", None):
             left = True
             s["used"], s["reason"] = "skipped", REL.LINES["left_out"]
@@ -1578,7 +1581,11 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
         sheet["readiness"] = dict(old.get("readiness") or {})
         sheet["readiness"]["dropped"] = (old.get("readiness") or {}).get("dropped") or []
     if ev is not None:
-        _ev_rows(sheet, ev, ev_kids, notes, req.get("_client_scope"))
+        # PB-53 G3 (7.2, 7.5): the snapshot and the ledger under the snapshot lock, re-checked against the store's
+        # states and every log line, before any sheet file is written; rows the ledger does not vouch for are blanked
+        from ..evidence import related as REL
+        gone = REL.write_snapshot(ev, sheet, base, (req.get("project") or {}).get("root") or req.get("root") or "")
+        _ev_rows(sheet, ev, ev_kids, notes, req.get("_client_scope"), gone)
     n = next_version(base)
     sheet.setdefault("versions", []).append({"n": n, "built_at": checked, "route": asker.route, "model": asker.model or "",
                                              "note": "refresh" if old else ("first build" if n == 1 else "rebuild")})

@@ -404,6 +404,7 @@ def ingest(store: S.Store, root: str, *, hidden_calls=None, revoked=None, web_di
         store.set_meta("root_hint", root)
         store.set_meta("last_pass", observed)
     apply_pending(store)
+    _reconcile(store)           # PB-53 G3: deleted files, moves and Tracker items gone reach the snapshots
     ctx.report["sources"] = store.one("SELECT count(*) FROM source")[0]
     if rep_relabel:
         ctx.report["relabel"] = rep_relabel
@@ -1034,7 +1035,15 @@ def apply_state(store: S.Store, hidden_calls=None, revoked=None) -> dict:
                 elif not rv and r["state"] == "revoked":
                     store.conn.execute("UPDATE source SET state='active', state_reason=NULL, state_at=? WHERE id=?", (now, r["id"]))
                     rep["restored"] += 1
+    _reconcile(store)
     return rep
+
+
+def _reconcile(store: S.Store) -> bool:
+    """PB-53 G3 (7.2): after a writer commits, every snapshot and ledger of the store follows its state (outside the
+    writer's transaction; a failure is retried by the next writer)."""
+    from .related import reconcile_quietly
+    return reconcile_quietly(store)
 
 
 def apply_request(store: S.Store, req: dict) -> bool:
@@ -1071,6 +1080,7 @@ def write_override(store: S.Store, p: dict) -> None:
         store.conn.execute("INSERT INTO pm_override(target, target_key, field, value, at, via) VALUES (?,?,?,?,?,?)",
                            (p.get("target") or "entity", str(p["key"]), str(p["field"]), p.get("value"),
                             S.utc(p["at"]) if p.get("at") else S.now_utc(), p.get("via") or "app"))
+    _reconcile(store)
 
 
 # ---------------------------------------------------------------- relabel on an added label (spec section 5.2)

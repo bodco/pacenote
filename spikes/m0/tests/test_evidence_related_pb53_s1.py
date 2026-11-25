@@ -531,6 +531,8 @@ def test_a_kept_row_this_build_did_not_select_is_blanked_without_a_ledger(env):
     req = req_of(root, "codex", path, features={"evidence_store": True})
     assert B.build(req, emit=lambda **k: None,
                    responder=lambda s, u: json.dumps({"goal": "", "blocks": {"overview": [fact]}})).get("done")
+    import shutil
+    shutil.rmtree(REL.ledger_dir(path))         # a ledger lost or removed by hand (7.5 strict fallback)
     req2 = dict(req, evidence={"store": path, "exclude_items": [x["item_id"]]}, options={"blocks": ["agenda"]})
     res = B.build(req2, refresh=True, emit=lambda **k: None, responder=lambda s, u: json.dumps({"blocks": {}}))
     assert res.get("done"), res

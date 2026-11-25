@@ -14,7 +14,13 @@ Pacenote. Earlier versions are described in the commit messages and in
   route; it never pushes the usual sources out, and where it would change their plan (a full local model) it is left
   out and the sheet's sources say so. The sheet's source list gets one "Related evidence (project memory)" row saying
   how ready the memory is, and one row per item (title and reason, never the quote). The block goes only to the AI
-  already chosen for preparation and holds only text of the project's own sources. The app does not send the flag,
+  already chosen for preparation and holds only text of the project's own sources. Each build also keeps, in
+  Application Support and never in the project folder, a copy of its items with their quotes for the live tips of a
+  later step, and a list of which project files each item rests on. When you later hide a call, revoke a document,
+  delete a file or reject a fact, both are cleaned when the project memory records the change (a change still
+  waiting in the queue is already left out when the copy is read), and the next
+  sheet of that call keeps no title or reason of an item whose source is gone, even when a kept fact still cites it.
+  The copy is removed 30 days after the call; both go with "Delete this project's memory". The app does not send the flag,
   the project memory or the PM's choices to the build yet (a later step), so nothing changes in the app today.
 - **Meeting Sheet: a Verbatim block for text that must stay word for word (PB-102).** + Add a block now offers
   Verbatim, as often as you need it in one call. In its Settings you give it a title, a source (a file of the call,

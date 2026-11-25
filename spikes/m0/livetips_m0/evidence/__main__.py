@@ -20,7 +20,7 @@
               dated timeline of their members (--as-of, --exclude, scope as search; never --mode live)
     rebuild   derived tables again from the files; pm_override rows and source states are kept
     vacuum    purge revoked sources and superseded snippets nobody cites, then facts left without evidence
-    delete    the store file, its WAL, lock, log and snapshots
+    delete    the store file, its WAL, lock, log, snapshots and ledgers
 
 Refuses without --project-uid or --store (never derives a key from a path) and when the flag evidence_store is off.
 `exclude` and `override` wait at most 2 seconds for the project lock; while a pass holds it they append the request
@@ -134,7 +134,8 @@ def cmd_ingest(a) -> dict:
                 # run row and no request; an unreadable setting still runs the worker, which ends the pass failed
                 if s.get("extract") is not False or s.get("limits_error"):
                     ext = W.extract_pass(st, a.root, _settings(a))
-            st.compact_log()                    # under both locks (section 13.1)
+            if IG._reconcile(st):               # PB-53 G3 (7.2): no log line is dropped before the snapshots
+                st.compact_log()                # under both locks (section 13.1)
     out = {"ok": True, "status": "done", "report": rep}
     if ext is not None:
         out.update(extract=ext, status=ext["status"])
@@ -220,7 +221,8 @@ def cmd_topics(a) -> dict:
         with S.held(pl):
             IG.apply_pending(st)
             run = W.topics_pass(st, a.root or st.meta("root_hint"), _settings(a))
-            st.compact_log()
+            if IG._reconcile(st):
+                st.compact_log()
     return {"ok": True, "status": run["status"], "run": run}
 
 
@@ -294,7 +296,10 @@ def vacuum(st: S.Store) -> dict:
         if st.fts:
             st.conn.execute("INSERT INTO snippet_fts(snippet_fts) VALUES ('rebuild')")
     st.conn.execute("VACUUM")
-    return {"revisions": n_rev, "snippets": n_sn, "claims": n_cl, "edges": n_ed}
+    from .related import vacuum_snapshots
+    snaps = vacuum_snapshots(st)        # PB-53 G3 (7.2, 7.5): snapshots after 30 days, ledgers of stems with no sheet
+    return {"revisions": n_rev, "snippets": n_sn, "claims": n_cl, "edges": n_ed, "snapshots": snaps["snapshots"],
+            "ledgers": snaps["ledgers"]}
 
 
 def cmd_rebuild(a) -> dict:
@@ -328,10 +333,11 @@ def cmd_delete(a) -> dict:
         if p.exists():
             p.unlink()
             gone.append(p.name)
-    snaps = path.parent / "snapshots" / path.stem
-    if snaps.is_dir():
-        shutil.rmtree(snaps)
-        gone.append("snapshots/" + path.stem)
+    for sub in ("snapshots", "ledger"):         # PB-53 G3: the ledger goes with the snapshots (7.5)
+        d = path.parent / sub / path.stem
+        if d.is_dir():
+            shutil.rmtree(d)
+            gone.append(sub + "/" + path.stem)
     return {"ok": True, "deleted": gone}
 
 
@@ -341,8 +347,12 @@ def cmd_related(a) -> dict:
     from .. import client_scope as CS
     from ..sheet import sources as SRC
     from . import related as REL
+    if a.stem:
+        # the snapshot as G4 would load it (7.3): no store open, every log line counts
+        doc = REL.load_snapshot(a.project_uid or "", a.stem, config=a.config or None, store_path=a.store or None)
+        return {"ok": doc is not None, "snapshot": doc} if doc is not None else {"ok": False, "error": "no snapshot"}
     if not (a.preview and a.request_json):
-        return {"ok": False, "error": "related needs --preview and --request-json (the snapshot, --stem, comes with G3 S1 part 3)"}
+        return {"ok": False, "error": "related needs --stem, or --preview and --request-json"}
     raw_req = Path(a.request_json[1:]).read_text(encoding="utf-8") if a.request_json.startswith("@") else a.request_json
     req = CS.with_scope(json.loads(raw_req))
     if a.store or a.project_uid:

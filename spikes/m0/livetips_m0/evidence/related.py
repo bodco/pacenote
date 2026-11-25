@@ -5,6 +5,9 @@
     walk(store, roots, *, k, ...)                                                the hop walk moved from the bench (5.2 step 3)
     render(item, label)                                                          the child source's text (6.2)
     for_build(req, raw, tracker)                                                 the build's entry (4.2)
+    write_snapshot(ev, sheet, base, root)                                        snapshot, ledger, write-time check (7)
+    reconcile_snapshots(store)                                                   the store's writers call it (7.2)
+    load_snapshot(uid, stem)                                                     G4's loader, no store open (7.3)
 
 Behind the flag `evidence_store`: the build imports this module only when the flag is on. The store is opened
 read-only (never written, never locked); the block is built from the store alone, without any route input, so its
@@ -356,7 +359,8 @@ def seeds(store: S.Store, ctx: SE.Prepared, meeting: dict, user_note: str = "", 
             if n >= 4 or not st or st.get("status") == "superseded":
                 continue
             n += 1
-            put(r["id"], st.get("name") or r["id"], "Decision from the " + _call_label(r["call_key"]), "decision")
+            put(r["id"], st.get("name") or r["id"], "Decision from the " + _call_label(r["call_key"]), "decision",
+                {"call": r["call_key"]})
     # 3. people on the invite through visible aliases, at most 2
     n = 0
     for p in meeting.get("theirs") or []:
@@ -681,6 +685,8 @@ def select(store: Optional[S.Store], *, meeting: dict, scope: Optional[dict], as
                               i["item_key"]))
     block["items"] = cut(items, P, text_only)
     block["counts"]["selection_ms"] = round((time.monotonic() - t0) * 1000, 1)
+    block["_seeds"], block["_names"], block["_budget"] = sd, names, P     # for the snapshot (7.1), never in a file as is
+    block["_fold"], block["_as_of"] = ctx["fold"], ctx["as_of"]
     return block
 
 
@@ -783,21 +789,31 @@ def build_inputs(req: dict, raw: List[dict], tracker: Optional[dict]) -> dict:
             "root": os.path.expanduser((req.get("project") or {}).get("root") or req.get("root") or "")}
 
 
-def open_store(req: dict) -> Optional[S.Store]:
+def store_file(req: dict) -> str:
+    """The store file of the request's project ("" when the request names none)."""
     ev = req.get("evidence") if isinstance(req.get("evidence"), dict) else {}
     uid = (req.get("project") or {}).get("evidence_uid") or ev.get("uid") or ""
-    path = ev.get("store") or (str(S.store_path(uid)) if uid else "")
+    try:
+        return str(ev.get("store") or (str(S.store_path(uid)) if uid else ""))
+    except S.Refused:
+        return ""
+
+
+def open_store(req: dict) -> Optional[S.Store]:
+    path = store_file(req)
     if not path:
         return None
     return S.Store.open(path=path, readonly=True)
 
 
 def for_build(req: dict, raw: List[dict], tracker: Optional[dict], notes: List[str]) -> dict:
-    """The block for one build: {"block", "children", "parent"}; never raises (a failure is `unavailable`)."""
+    """The block for one build: {"block", "children", "parent", "snapshot", "store_path"}; never raises (a failure
+    is `unavailable`)."""
     fields = _request_fields(req, notes)
     if fields["off"]:
-        return {"block": {"items": [], "readiness": {"class": "off"}}, "children": [],
-                "parent": parent_row([], {"class": "off"}, False, None)}
+        block = {"items": [], "readiness": {"class": "off"}}
+        return {"block": block, "children": [], "parent": parent_row([], {"class": "off"}, False, None),
+                "snapshot": snapshot_doc(None, block, req), "store_path": store_file(req)}
     st = None
     try:
         inp = build_inputs(req, raw, tracker)
@@ -812,11 +828,17 @@ def for_build(req: dict, raw: List[dict], tracker: Optional[dict], notes: List[s
         block = {"items": [], "readiness": {"class": "unavailable", "reason": str(e)}}
     except Exception as e:  # noqa: BLE001  selection never fails the build
         block = {"items": [], "readiness": {"class": "unavailable", "reason": "selection failed ({})".format(type(e).__name__)}}
+    snap = None
+    try:
+        snap = snapshot_doc(st if block.get("items") or block.get("_seeds") else None, block, req)
+    except Exception:  # noqa: BLE001  a snapshot that cannot be assembled: the block is not used (strict)
+        block = {"items": [], "readiness": {"class": "unavailable", "reason": "the snapshot could not be written"}}
+        snap = snapshot_doc(None, block, req)
     finally:
         if st is not None:
             st.close()
     kids = children(block)
-    return {"block": block, "children": kids, "parent": None}
+    return {"block": block, "children": kids, "parent": None, "snapshot": snap, "store_path": store_file(req)}
 
 
 def parent_row(kids: List[dict], rd: dict, left_out: bool, block: Optional[dict], scope=None) -> dict:
@@ -828,3 +850,809 @@ def parent_row(kids: List[dict], rd: dict, left_out: bool, block: Optional[dict]
     return {"id": PARENT_ID, "type": "evidence", "title": PARENT_TITLE, "auto": True, "access": "ok",
             "used": "full" if kids and not left_out else "not_used", "reason": " ".join(lines),
             "why": ["related evidence"], "readiness": rd.get("class")}
+
+
+# ---------------------------------------------------------------- snapshot, ledger, reconcile, loader (7)
+#
+# <support>/evidence/snapshots/<uid>/<stem>.evidence.json   the latest build's items, replaced whole (7.1, 7.2)
+# <support>/evidence/ledger/<uid>/<stem>.json               which store sources each s-ev row rests on (7.5)
+# Both are rewritten only by the rules of 7.4 (remove, never add); the reconcile reads the store's state, the loader
+# and the write-time check also every line of the state-request log (strict).
+
+SNAP_SCHEMA = "pacenote.evidence.snapshot/1"
+LEDGER_SCHEMA = "pacenote.evidence.ledger/1"
+SNAP_LIMITS = {"rests_on": 5, "cards": 12, "aliases": 8, "card_claims": 5, "quotes": 3}
+SNAP_MAX_BYTES = 64 * 1024
+SNAP_DAYS = 30
+SEALED = ("seeds", "sources", "items", "cards", "removed")
+WHY = {"excluded": "hidden call", "revoked": "no longer shared", "deleted": "file deleted",
+       "unknown": "source no longer available", "rejected": "you rejected it"}
+
+
+def snap_dir(store_path) -> Path:
+    p = Path(store_path)
+    return p.parent / "snapshots" / p.stem
+
+
+def ledger_dir(store_path) -> Path:
+    p = Path(store_path)
+    return p.parent / "ledger" / p.stem
+
+
+def snap_lock(store_path, timeout: float = 10.0):
+    """The snapshot folder's lock (taken after the project lock, never before it, 7.2)."""
+    d = snap_dir(store_path)
+    d.mkdir(parents=True, exist_ok=True)
+    return S._flock(d / ".lock", timeout)
+
+
+def _canon(x) -> str:
+    return json.dumps(x, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def seal(doc: dict) -> dict:
+    doc["sha256"] = hashlib.sha256(_canon({k: doc.get(k) for k in SEALED}).encode("utf-8")).hexdigest()
+    return doc
+
+
+def _write_private(path: Path, obj) -> None:
+    """Mode 0600, a temp file in the same folder renamed over the target."""
+    import tempfile
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix="." + path.name + ".", suffix=".part")
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(json.dumps(obj, ensure_ascii=False, separators=(",", ":")) + "\n")
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _read_json(path: Path) -> Optional[dict]:
+    try:
+        d = json.loads(path.read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+# -- assembly (in the build, while the store is open and the prepared context of select is on its connection)
+
+def _uris(store: S.Store, sql: str, args: tuple, cap: int) -> List[str]:
+    """Uris of passing sources (this request's _src), newest first, at most cap."""
+    rows = store.q("SELECT s.uri, max(coalesce(rv.valid_from, s.first_seen)) AS t FROM source s JOIN _src x ON x.id=s.id"
+                   " AND x.cls='pass' LEFT JOIN revision rv ON rv.source_id=s.id WHERE s.id IN (" + sql + ")"
+                   " GROUP BY s.uri ORDER BY t DESC, s.uri LIMIT ?", args + (cap,))
+    return [nfc(r[0]) for r in rows]
+
+
+_EV_SRC = ("SELECT rv.source_id FROM evidence ev JOIN snippet sn ON sn.id=ev.snippet_id JOIN revision rv"
+           " ON rv.id=sn.revision_id")
+
+
+def _entity_uris(store: S.Store, eid: str, cap: int) -> List[str]:
+    """The sources an entity's name can be read from: where it was seen, its aliases were seen, or its facts are said."""
+    sql = ("SELECT source_id FROM entity_source WHERE entity_id=?"
+           " UNION SELECT rv.source_id FROM entity_rev er JOIN revision rv ON rv.id=er.revision_id WHERE er.entity_id=?"
+           " UNION SELECT rv.source_id FROM alias_seen a JOIN snippet sn ON sn.id=a.snippet_id JOIN revision rv"
+           " ON rv.id=sn.revision_id WHERE a.entity_id=?"
+           " UNION " + _EV_SRC + " JOIN claim cl ON ev.target='claim' AND cl.id=ev.target_id WHERE cl.subject_id=?"
+           " UNION " + _EV_SRC + " JOIN edge e ON ev.target='edge' AND e.id=ev.target_id WHERE e.src_id=? OR e.dst_id=?")
+    return _uris(store, sql, (eid,) * 6, cap)
+
+
+def _alias_uris(store: S.Store, eid: str, alias_norm: str, cap: int) -> List[str]:
+    sql = ("SELECT rv.source_id FROM alias_seen a JOIN snippet sn ON sn.id=a.snippet_id JOIN revision rv"
+           " ON rv.id=sn.revision_id WHERE a.entity_id=? AND a.alias_norm=?")
+    return _uris(store, sql, (eid, alias_norm), cap)
+
+
+def _edge_uris(store: S.Store, a: str, rel: str, b: str, cap: int) -> List[str]:
+    sql = (_EV_SRC + " JOIN edge e ON ev.target='edge' AND e.id=ev.target_id WHERE e.rel=?"
+           " AND ((e.src_id=? AND e.dst_id=?) OR (e.src_id=? AND e.dst_id=?))")
+    return _uris(store, sql, (rel, a, b, b, a), cap)
+
+
+def _cite_uris(store: S.Store, cites: List[dict], cap: int) -> List[str]:
+    ids = [[c.get("kind"), int(c.get("id") or 0)] for c in cites or []]
+    if not ids:
+        return []
+    sql = (_EV_SRC + " WHERE EXISTS (SELECT 1 FROM json_each(?) j WHERE json_extract(j.value, '$[0]')=ev.target"
+           " AND json_extract(j.value, '$[1]')=ev.target_id)")
+    return _uris(store, sql, (json.dumps(ids),), cap)
+
+
+def override_keys(it: dict) -> List[List[str]]:
+    """The (target, target_key) pairs a PM rejection of this item would use (search.py, pm_override)."""
+    if it.get("kind") == "claim" and it.get("nkey"):
+        return [["claim", str(it["nkey"])]]
+    if it.get("kind") == "edge":
+        return [["edge", "{}|{}|{}|{}".format(it.get("src"), it.get("rel"), it.get("dst"), it.get("modality"))]]
+    return []
+
+
+def _snap_quotes(it: dict, rev_of: Dict[int, Optional[int]], P: dict) -> List[dict]:
+    if it.get("kind") == "topic":
+        return []
+    if it.get("kind") == "snippet":
+        sid = (it.get("source_ids") or [None])[0]
+        return [{"quote": _cut_lines(it.get("text"), int(P["passage_chars"])), "uri": nfc(it.get("uri") or ""),
+                 "source_id": sid, "revision_id": it.get("revision_id"), "locator": it.get("locator") or {},
+                 "said_at": it.get("said_at")}]
+    return [{"quote": _cut(q.get("quote"), int(P["quote_chars"])), "uri": nfc(q.get("uri") or ""),
+             "source_id": q.get("source_id"), "revision_id": rev_of.get(q.get("source_id")),
+             "locator": q.get("locator") or {}, "said_at": q.get("said_at")}
+            for q in (it.get("quotes") or [])[:SNAP_LIMITS["quotes"]]]
+
+
+def snapshot_doc(store: Optional[S.Store], block: dict, req: dict, now: Optional[str] = None) -> dict:
+    """The snapshot of one build (7.1). store: the store select used, still open with its prepared context (None when
+    nothing was selected: items [] and readiness say why)."""
+    L = SNAP_LIMITS
+    cap = L["rests_on"]
+    P = dict(PREP_DEFAULTS, **(block.get("_budget") or {}))
+    rd = {k: v for k, v in (block.get("readiness") or {}).items() if k not in ("lines", "classes")}
+    items = block.get("items") or []
+    scope = req.get("_client_scope") if isinstance(req.get("_client_scope"), dict) else None
+    m = req.get("meeting") or {}
+    sp = store_file(req)
+    doc = {"schema": SNAP_SCHEMA, "evidence_uid": Path(sp).stem if sp else "", "stem": call_stem(req),
+           "sheet_id": str(req.get("sheet_id") or ""), "built_at": now or S.now_utc(),
+           "as_of": S.utc(m.get("start")) if m.get("start") else None,
+           "scope": {"client": scope.get("client"), "others": scope.get("others") or [],
+                     "folders": scope.get("folders") or {}, "why": scope.get("why")} if scope else None,
+           "vectors": bool(block.get("vectors")), "readiness": rd,
+           "budget": {"chars": P["chars"], "items": P["items"],
+                      "used_chars": sum(len(i.get("text_rendered") or "") for i in items),
+                      "truncated": bool(block.get("truncated"))},
+           "seeds": [], "store_created_at": "", "sources": [], "items": [], "cards": [], "removed": []}
+    if store is None:
+        return seal(doc)
+    doc["store_created_at"] = store.meta("created_at")
+    rows = {nfc(r["uri"]): r for r in store.q("SELECT * FROM source")}
+    rev_of = {r[0]: r[1] for r in store.q("SELECT source_id, max(id) FROM revision WHERE superseded_at IS NULL"
+                                          " GROUP BY source_id")}
+    ent_cache: Dict[str, List[str]] = {}
+
+    def ent(eid: str) -> List[str]:
+        if eid not in ent_cache:
+            ent_cache[eid] = _entity_uris(store, eid, cap)
+        return ent_cache[eid]
+    seeds_by: Dict[str, dict] = {}
+    for sd in block.get("_seeds") or []:
+        r = ent(sd["id"])
+        if sd.get("call"):              # its reason names the call: it rests on that call's sources only (strict)
+            r = _uris(store, "SELECT id FROM source WHERE call_key=?", (sd["call"],), cap)
+        if not r and sd.get("kind") == "task":
+            r = _uris(store, "SELECT id FROM source WHERE kind IN ('register','tracker')", (), cap)
+        seeds_by[sd["id"]] = {"id": sd["id"], "name": sd.get("name"), "type": sd.get("kind"), "why": sd.get("why"),
+                              "rests_on": r}
+    names = block.get("_names") or {}
+    for it in items:
+        qs = _snap_quotes(it, rev_of, P)
+        own = list(dict.fromkeys(q["uri"] for q in qs if q["uri"]))[:cap]
+        path: List[dict] = []
+        if it.get("via") == "topic":
+            # a summary sentence was written from all its cited facts: every source, uncapped (any-source rule)
+            path = [{"topic": it.get("topic_label") or "", "rests_on": _cite_uris(store, it.get("cites"), 10 ** 6)}]
+        elif it.get("via") in ("seed", "hop1", "hop2") and it.get("root"):
+            path = [{"id": it["root"], "rests_on": (seeds_by.get(it["root"]) or {}).get("rests_on") or own}]
+            for a, rel, b in it.get("path") or []:
+                path.append({"edge": rel, "rests_on": _edge_uris(store, a, rel, b, cap) or own})
+                path.append({"id": b, "rests_on": ent(b) or own})
+        elif it.get("subject_name") and it.get("matched") == [str(it["subject_name"])]:
+            path = [{"id": it.get("subject"), "rests_on": ent(it.get("subject")) or own}]
+        doc["items"].append({
+            "n": it.get("n"), "sheet_source_id": CHILD_PREFIX + it["item_id"], "item_id": it["item_id"],
+            "item_key": it["item_key"], "kind": it.get("kind"), "section": it.get("section"),
+            "text": _cut(it.get("text"), int(P["quote_chars"])), "quotes": qs, "modality": it.get("modality"),
+            "status": it.get("status"), "confirmations": int(it.get("confirmations") or 0),
+            "derived_only": bool(it.get("derived_only")), "path": path, "reason": it.get("reason"),
+            "score": it.get("rank"), "override_keys": override_keys(it),
+            # every quote's source, also quotes not kept above: a later hide of any of them removes the item
+            "quote_uris": list(dict.fromkeys([q["uri"] for q in qs] + [nfc(q.get("uri") or "") for q in it.get("quotes") or []
+                                                                      if q.get("uri")]))})
+    # cards: the seeds' entity cards, at most 12, the name and every visible alias with the sources they rest on
+    for sid, sd in seeds_by.items():
+        if len(doc["cards"]) >= L["cards"]:
+            break
+        fold = block.get("_fold") or {}
+        er = SE.entity_state(store, sid, block.get("_as_of"), fold)        # the state at as_of, as the request sees it
+        if not er or not sd["rests_on"]:
+            continue
+        aliases = []
+        for an in SE.visible_aliases(store, sid, fold)[:L["aliases"]]:
+            aliases.append({"alias": an, "rests_on": _alias_uris(store, sid, an, cap) or ent(sid) or sd["rests_on"],
+                            "override_keys": [["alias", an]]})
+        claims = [r[0] for r in store.q("SELECT cl.nkey FROM claim cl JOIN _claim x ON x.id=cl.id WHERE cl.subject_id=?"
+                                        " ORDER BY cl.said_at DESC, cl.nkey LIMIT ?", (sid, L["card_claims"]))]
+        doc["cards"].append({"id": sid, "name": names.get(sid) or er.get("name") or sd["name"],
+                             "name_rests_on": ent(sid) or sd["rests_on"], "status": er.get("status"), "aliases": aliases,
+                             "claims": ["claim:" + c for c in claims]})
+    doc["seeds"] = [s for s in seeds_by.values() if s["rests_on"]]       # a name with no source to rest on is not kept
+    for u in _used_uris(doc):
+        r = rows.get(u)
+        if r is None:
+            raise ValueError("a snapshot uri with no source row")
+        doc["sources"].append({"uri": u, "call_key": r["call_key"], "ext_id": r["ext_id"], "title": r["title"],
+                               "kind": r["kind"], "origin": r["origin"], "source_id": r["id"],
+                               "first_seen": r["first_seen"], "revision_id": rev_of.get(r["id"])})
+    return fit(doc)
+
+
+def _size(doc: dict) -> int:
+    sealed = dict(doc, sha256="0" * 64)         # the size as written, with its seal
+    return len(json.dumps(sealed, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) + 1
+
+
+def _used_uris(doc: dict) -> List[str]:
+    used: List[str] = []
+    for s in doc.get("seeds") or []:
+        used += s.get("rests_on") or []
+    for c in doc.get("cards") or []:
+        used += (c.get("name_rests_on") or []) + [u for a in c.get("aliases") or [] for u in a.get("rests_on") or []]
+    for it in doc.get("items") or []:
+        used += [q.get("uri") for q in it.get("quotes") or []] + [u for p in it.get("path") or [] for u in p.get("rests_on") or []]
+        used += it.get("quote_uris") or []
+    return list(dict.fromkeys(used))
+
+
+def _trim(doc: dict, rests: int, quotes: int) -> None:
+    for s in doc.get("seeds") or []:
+        s["rests_on"] = s["rests_on"][:rests]
+    for c in doc.get("cards") or []:
+        c["name_rests_on"] = c["name_rests_on"][:rests]
+        for a in c.get("aliases") or []:
+            a["rests_on"] = a["rests_on"][:rests]
+    for it in doc.get("items") or []:
+        it["quotes"] = it["quotes"][:quotes]
+        for p in it.get("path") or []:
+            if p.get("topic") is None:          # the any-source lists (topic cites, quote_uris) are never shortened
+                p["rests_on"] = p["rests_on"][:rests]
+
+
+def fit(doc: dict) -> dict:
+    """At most 64 KB (7.1). First fewer listed supports per name (newest kept) and fewer quotes per item: the rules
+    then drop a name or an item sooner, a coverage loss, never a leak; then aliases beyond 1 per card; only then the
+    last items leave, then cards. Source entries nothing refers to any more go with them."""
+    for rests, quotes in ((3, 2), (1, 1)):
+        if _size(doc) <= SNAP_MAX_BYTES:
+            break
+        _trim(doc, rests, quotes)
+        need = set(_used_uris(doc))
+        doc["sources"] = [s for s in doc.get("sources") or [] if s["uri"] in need]
+    while _size(doc) > SNAP_MAX_BYTES and (doc.get("items") or doc.get("cards")):
+        many = max(doc.get("cards") or [], key=lambda c: len(c.get("aliases") or []), default=None)
+        if many is not None and len(many.get("aliases") or []) > 1:
+            many["aliases"].pop()
+        else:
+            (doc["items"] if doc.get("items") else doc["cards"]).pop()
+        need = set(_used_uris(doc))
+        doc["sources"] = [s for s in doc.get("sources") or [] if s["uri"] in need]
+    return seal(doc)
+
+
+def check_snapshot(doc: dict) -> List[str]:
+    """The invariant write_snapshot checks: every uri in a rests_on or a quote has an entry in sources; the size."""
+    have = {s["uri"] for s in doc.get("sources") or []}
+    need = set()
+    for s in doc.get("seeds") or []:
+        need |= set(s.get("rests_on") or [])
+    for c in doc.get("cards") or []:
+        need |= set(c.get("name_rests_on") or []) | {u for a in c.get("aliases") or [] for u in a.get("rests_on") or []}
+    for it in doc.get("items") or []:
+        need |= {q.get("uri") for q in it.get("quotes") or []} | set(it.get("quote_uris") or [])
+        need |= {u for p in it.get("path") or [] for u in p.get("rests_on") or []}
+    errs = ["a uri without a sources entry ({})".format(sha16(str(u))) for u in sorted(need - have, key=str)]
+    if _size(doc) > SNAP_MAX_BYTES:
+        errs.append("the snapshot is over 64 KB")
+    return errs
+
+
+# -- the rules of 7.4: one function for the snapshot, and the same judges (item as a whole) for the ledger
+
+def follow_moves(doc: dict, rows: Dict[int, dict]) -> bool:
+    """A moved source keeps its row: the snapshot's uri and call_key (and every reference to the uri) follow (7.1)."""
+    ren: Dict[str, str] = {}
+    changed = False
+    for s in doc.get("sources") or []:
+        r = rows.get(s.get("source_id"))
+        if not r or r["first_seen"] != s.get("first_seen"):
+            continue
+        if nfc(r["uri"]) != s["uri"]:
+            ren[s["uri"]] = nfc(r["uri"])
+            s["uri"] = nfc(r["uri"])
+            changed = True
+        if r["call_key"] != s.get("call_key"):
+            s["call_key"] = r["call_key"]
+            changed = True
+    if ren:
+        def fix(us):
+            return [ren.get(u, u) for u in us or []]
+        for x in doc.get("seeds") or []:
+            x["rests_on"] = fix(x.get("rests_on"))
+        for c in doc.get("cards") or []:
+            c["name_rests_on"] = fix(c.get("name_rests_on"))
+            for a in c.get("aliases") or []:
+                a["rests_on"] = fix(a.get("rests_on"))
+        for it in doc.get("items") or []:
+            for q in it.get("quotes") or []:
+                q["uri"] = ren.get(q.get("uri"), q.get("uri"))
+            it["quote_uris"] = fix(it.get("quote_uris"))
+            for p in it.get("path") or []:
+                p["rests_on"] = fix(p.get("rests_on"))
+    if changed:
+        seal(doc)
+    return changed
+
+
+def apply_rules(doc: dict, judge: Callable[[dict], Optional[str]], rejected: Callable[[list], bool],
+                at: Optional[str] = None) -> bool:
+    """7.4 on one snapshot, in place. judge(source entry) -> None (still active) or the state it left for: "excluded",
+    "revoked", "unknown" (denied) or "deleted". Removes items whole, names, aliases, seeds and source entries; never
+    adds. True when the snapshot changed (it is then sealed again)."""
+    at = at or S.now_utc()
+    bad: Dict[str, str] = {}
+    for s in doc.get("sources") or []:
+        j = judge(s)
+        if j:
+            bad[s["uri"]] = j
+    denied = {u for u, j in bad.items() if j != "deleted"}
+    changed = False
+
+    def left(us):
+        return [u for u in us or [] if u not in bad]
+
+    def why_of(us):
+        js = [bad[u] for u in us or [] if u in bad]
+        j = next((x for x in js if x != "deleted"), js[0] if js else "unknown")
+        return WHY.get(j, WHY["unknown"])
+    dropped: set = set()
+    seeds = []
+    for sd in doc.get("seeds") or []:
+        r = left(sd.get("rests_on"))
+        if not r:
+            dropped.add(sd["id"])
+            changed = True
+            continue
+        if r != sd.get("rests_on"):
+            sd["rests_on"], changed = r, True
+        seeds.append(sd)
+    cards = []
+    for c in doc.get("cards") or []:
+        r = left(c.get("name_rests_on"))
+        if not r:
+            dropped.add(c["id"])
+            changed = True
+            continue
+        if r != c.get("name_rests_on"):
+            c["name_rests_on"], changed = r, True
+        keep_a = []
+        for a in c.get("aliases") or []:
+            ra = left(a.get("rests_on"))
+            if not ra or rejected(a.get("override_keys") or []):
+                changed = True
+                continue
+            if ra != a.get("rests_on"):
+                a["rests_on"], changed = ra, True
+            keep_a.append(a)
+        c["aliases"] = keep_a
+        cards.append(c)
+    items = []
+    for it in doc.get("items") or []:
+        why = WHY["rejected"] if rejected(it.get("override_keys") or []) else None
+        qs = it.get("quotes") or []
+        qu = it.get("quote_uris") or [q.get("uri") for q in qs]
+        if not why and any(u in denied for u in qu):
+            why = why_of(qu)
+        if not why and qu and all(u in bad for u in qu):
+            why = why_of(qu)
+        if not why and any(q.get("uri") in denied for q in qs):
+            why = why_of([q.get("uri") for q in qs])
+        kept_q = [q for q in qs if q.get("uri") not in bad]
+        if not why and qs and not kept_q:
+            why = why_of([q.get("uri") for q in qs])
+        for p in it.get("path") or []:
+            if why:
+                break
+            rs = p.get("rests_on") or []
+            if p.get("topic") is not None and any(u in bad for u in rs):
+                why = why_of(rs)                # an AI summary sentence: strict, any of its sources
+            elif p.get("id") in dropped or not left(rs):
+                why = why_of(rs) if any(u in bad for u in rs) else WHY["unknown"]
+        if why:
+            doc.setdefault("removed", []).append({"item_id": it["item_id"], "at": at, "why": why})
+            changed = True
+            continue
+        if len(kept_q) != len(qs):
+            it["quotes"], changed = kept_q, True
+        if it.get("quote_uris") and any(u in bad for u in it["quote_uris"]):
+            it["quote_uris"], changed = [u for u in it["quote_uris"] if u not in bad], True
+        for p in it.get("path") or []:
+            r = left(p.get("rests_on"))
+            if r != p.get("rests_on"):
+                p["rests_on"], changed = r, True
+        items.append(it)
+    srcs = [s for s in doc.get("sources") or [] if s["uri"] not in bad]
+    changed = changed or len(srcs) != len(doc.get("sources") or [])
+    doc.update(seeds=seeds, cards=cards, items=items, sources=srcs)
+    if changed:
+        seal(doc)
+    return changed
+
+
+def store_judge(store: S.Store) -> Tuple[Callable, Dict[int, dict]]:
+    """The reconcile's judge: by source_id with the first_seen guard; judge(s, snapshot store_created_at) counts every
+    source as unknown when the store was created again (7.1)."""
+    rows = {r["id"]: dict(r) for r in store.q("SELECT id, uri, call_key, ext_id, state, first_seen FROM source")}
+    created = store.meta("created_at")
+
+    def judge(s: dict, snap_created: Optional[str] = None) -> Optional[str]:
+        if snap_created and snap_created != created:
+            return "unknown"
+        r = rows.get(s.get("source_id"))
+        if not r or r["first_seen"] != s.get("first_seen"):
+            return "unknown"
+        st = r["state"]
+        return None if st == "active" else st if st in ("excluded", "revoked", "deleted") else "unknown"
+    return judge, rows
+
+
+def store_rejected(store: S.Store) -> set:
+    """Every PM rejection the store holds: pm_override reject rows (claims and edges, G2 11.6) and aliases whose
+    status is rejected (an alias has no pm_override target in G2; search hides it by that status)."""
+    out = {(r[0], r[1]) for r in store.q("SELECT target, target_key FROM pm_override WHERE field='reject'")}
+    out |= {("alias", r[0]) for r in store.q("SELECT alias_norm FROM alias WHERE status='rejected'")}
+    return out
+
+
+def read_log(store_path) -> List[dict]:
+    """Every complete line of the state-request log, read without the store."""
+    p = Path(str(Path(store_path).with_suffix("")) + ".state-requests.jsonl")
+    try:
+        raw = p.read_bytes().decode("utf-8", errors="replace")
+    except OSError:
+        return []
+    out = []
+    for ln in raw.split("\n")[:-1]:
+        try:
+            e = json.loads(ln)
+        except ValueError:
+            continue
+        if isinstance(e, dict) and e.get("kind"):
+            out.append(e)
+    return out
+
+
+def log_judge(lines: List[dict]) -> Tuple[Callable, set]:
+    """Every log line counts as pending (7.3): the union of the hidden call stems and revoked ids of any line, and
+    every override line with field reject."""
+    stems, revoked, rej = set(), set(), set()
+    for e in lines:
+        p = e.get("payload") or {}
+        if e["kind"] == "hidden_calls":
+            stems |= set(IG._stems(p.get("hidden_calls") or []))
+        elif e["kind"] == "revoked":
+            revoked |= set(IG._revoked_ids(p.get("revoked") or []))
+        elif e["kind"] == "override" and p.get("field") == "reject" and p.get("key"):
+            rej.add((str(p.get("target") or "entity"), str(p["key"])))
+
+    def judge(s: dict) -> Optional[str]:
+        if s.get("call_key") and s["call_key"] in stems:
+            return "excluded"
+        ext = s.get("ext_id")
+        if ext and (ext in revoked or ext[:16] in revoked):
+            return "revoked"
+        return None
+    return judge, rej
+
+
+def rejected_test(rej: set) -> Callable[[list], bool]:
+    """True when one of the override keys is rejected. An alias line the loader cannot resolve matches every alias
+    with the same normalised text (strict)."""
+    alias_norms = {S.norm_alias(k) for t, k in rej if t in ("alias", "entity")}
+
+    def test(keys) -> bool:
+        return any((t, k) in rej or (t == "alias" and S.norm_alias(k) in alias_norms) for t, k in keys or [])
+    return test
+
+
+def _both(*judges) -> Callable[[dict], Optional[str]]:
+    def judge(s):
+        for j in judges:
+            r = j(s)
+            if r:
+                return r
+        return None
+    return judge
+
+
+# -- ledger (7.5)
+
+def _ohash(t: str, k: str) -> str:
+    return hashlib.sha256("{}|{}".format(t, k).encode("utf-8")).hexdigest()
+
+
+def ledger_entry(item: dict, sources: Dict[str, dict], at: str) -> dict:
+    """refs (source_id, first_seen, call_key, ext_id, role) and the hashes of the override keys; no text, no name."""
+    refs, seen = [], set()
+
+    def add(u, role):
+        s = sources.get(u)
+        if s and (s["source_id"], role) not in seen:
+            seen.add((s["source_id"], role))
+            refs.append({"source_id": s["source_id"], "first_seen": s["first_seen"], "call_key": s.get("call_key"),
+                         "ext_id": s.get("ext_id"), "role": role})
+    for u in item.get("quote_uris") or [q.get("uri") for q in item.get("quotes") or []]:
+        add(u, "quote")
+    for p in item.get("path") or []:
+        for u in p.get("rests_on") or []:
+            add(u, "quote" if p.get("topic") is not None else "path")
+    return {"refs": refs, "override_hashes": sorted(_ohash(t, k) for t, k in item.get("override_keys") or []),
+            "first_built": at, "last_built": at}
+
+
+def ledger_rules(led: dict, judge: Callable, rejected_hashes: set, rows: Optional[Dict[int, dict]] = None,
+                 at: Optional[str] = None) -> bool:
+    """7.4 on each ledger entry, item as a whole: a denied or unmatched ref, a rejected key, or every quote ref
+    deleted makes a tombstone (its refs deleted: a call_key is a name); a path ref is judged strictly (any denied).
+    A moved source's call_key follows (7.1)."""
+    at = at or S.now_utc()
+    changed = False
+    for iid, e in list((led.get("items") or {}).items()):
+        if "removed" in e:
+            continue
+        for r in e.get("refs") or []:
+            row = (rows or {}).get(r.get("source_id"))
+            if row and row["first_seen"] == r.get("first_seen") and row["call_key"] != r.get("call_key"):
+                r["call_key"], changed = row["call_key"], True
+        js = [(r.get("role"), judge(r)) for r in e.get("refs") or []]
+        quotes = [j for role, j in js if role == "quote"]
+        hard = [j for _r, j in js if j and j != "deleted"]
+        why = None
+        if set(e.get("override_hashes") or []) & rejected_hashes:
+            why = WHY["rejected"]
+        elif hard:
+            why = WHY.get(hard[0], WHY["unknown"])
+        elif quotes and all(quotes):
+            why = WHY["deleted"]
+        if why:
+            led["items"][iid] = {"removed": at, "why": why}
+            changed = True
+    return changed
+
+
+def _sheet_ids(base: str) -> Optional[set]:
+    """item_ids of every s-ev row in the stem's sheet files (.sheet.json and every .sheet.v{n}.json, source ids
+    only); None when the folder cannot be read."""
+    stem = os.path.basename(base)
+    out, seen = set(), False
+    for d in _sheet_dirs(base):
+        try:
+            names = os.listdir(d)
+        except OSError:
+            continue
+        seen = True
+        for n in names:
+            if n == stem + ".sheet.json" or re.match(re.escape(stem) + r"\.sheet\.v\d+\.json$", n):
+                sh = _read_json(Path(d) / n) or {}
+                out |= {str(s.get("id"))[len(CHILD_PREFIX):] for s in sh.get("sources") or []
+                        if str(s.get("id") or "").startswith(CHILD_PREFIX)}
+    return out if seen else None
+
+
+def _sheet_dirs(base: str) -> List[str]:
+    """Where the stem's sheet files live: the call's sidecar folder (call_layout) and the base's own folder."""
+    from .. import call_layout as CL
+    return list(dict.fromkeys([str(CL.sidecar(base, ".sheet.json").parent), os.path.dirname(base)]))
+
+
+def _has_sheet(base: str) -> Optional[bool]:
+    """True when a sheet file of the stem exists; None when the base's folder cannot be reached."""
+    if not os.path.isdir(os.path.dirname(base)):
+        return None
+    stem = os.path.basename(base)
+    for d in _sheet_dirs(base):
+        try:
+            if any(n.startswith(stem + ".sheet.") and n.endswith(".json") for n in os.listdir(d)):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+# -- write (the build), reconcile (the store's writers), load (G4), vacuum
+
+def write_snapshot(ev: dict, sheet: dict, base: str, root: str, now: Optional[str] = None) -> set:
+    """The build's write, under the snapshot folder's lock, before the sheet files are written (7.2, 7.5): the
+    write-time re-check of the new snapshot (current states with the store opened read-only, plus every log line),
+    the ledger merge, rules and prune, then both files. Returns the ids of the sheet's s-ev rows to blank: a
+    tombstone, a row with no ledger entry, or, with the store unreadable, a row this build did not select. Never
+    raises: on a failure the previous snapshot stays and every row this build did not vouch for is blanked."""
+    now = now or S.now_utc()
+    rows_ev = [s for s in sheet.get("sources") or [] if str(s.get("id") or "").startswith(CHILD_PREFIX)]
+    all_ev = {s["id"] for s in rows_ev}
+    doc = ev.get("snapshot")
+    sp = ev.get("store_path") or ""
+    if not sp or doc is None:
+        return all_ev
+    lk = st = None
+    try:
+        lk = snap_lock(sp)
+        if lk is None:
+            return all_ev
+        from ..sheet import build as B
+        doc["sheet_id"] = str(sheet.get("id") or doc.get("sheet_id") or "")
+        doc["sheet_version"] = B.next_version(base)          # the version this build is about to write
+        lj, rej = log_judge(read_log(sp))
+        try:
+            st = S.Store.open(path=sp, readonly=True) if Path(sp).exists() else None
+        except Exception:  # noqa: BLE001  missing, corrupt, newer schema: no states at write time
+            st = None
+        rows: Dict[int, dict] = {}
+        if st is not None:
+            sj, rows = store_judge(st)
+            created = doc.get("store_created_at") or None
+            judge = _both(lambda s: sj(s, created), lj)
+            rej = rej | store_rejected(st)
+            follow_moves(doc, rows)
+        else:
+            judge = lj          # this build's selection just saw the states; the log still counts (rows it did not
+            #                     select are blanked below, 7.5)
+        apply_rules(doc, judge, rejected_test(rej), now)
+        errs = check_snapshot(doc)
+        if errs:
+            raise ValueError("; ".join(errs))
+        lp = ledger_dir(sp) / (doc["stem"] + ".json")
+        led = _read_json(lp) or {}
+        if led.get("schema") != LEDGER_SCHEMA or not isinstance(led.get("items"), dict):
+            led = {"schema": LEDGER_SCHEMA, "stem": doc["stem"], "items": {}}
+        rp = os.path.realpath(os.path.expanduser(root)) if root else ""
+        rel = os.path.relpath(os.path.realpath(base), rp) if rp and os.path.realpath(base).startswith(rp + "/") else base
+        led["sheet_base"] = rel
+        if doc.get("store_created_at") and led.get("store_created_at") not in (None, "", doc["store_created_at"]):
+            for iid, e in list(led["items"].items()):       # refs of a store created again name other sources
+                if "removed" not in e:
+                    led["items"][iid] = {"removed": now, "why": WHY["unknown"]}
+        led["store_created_at"] = doc.get("store_created_at") or led.get("store_created_at") or ""
+        srcs = {s["uri"]: s for s in doc.get("sources") or []}
+        for it in doc.get("items") or []:
+            e = ledger_entry(it, srcs, now)
+            old = led["items"].get(it["item_id"])
+            if old and "removed" not in old:
+                have = {(r["source_id"], r["role"]) for r in old.get("refs") or []}
+                old["refs"] = (old.get("refs") or []) + [r for r in e["refs"] if (r["source_id"], r["role"]) not in have]
+                old["override_hashes"] = sorted(set(old.get("override_hashes") or []) | set(e["override_hashes"]))
+                old["last_built"] = now
+            else:
+                led["items"][it["item_id"]] = e         # new, or a tombstone selected again (its source restored)
+        for r in doc.get("removed") or []:
+            led["items"][r["item_id"]] = {"removed": r["at"], "why": r["why"]}      # removed by this check
+        ledger_rules(led, judge, {_ohash(t, k) for t, k in rej}, rows, now)
+        keep = (_sheet_ids(base) or set()) | {s["id"][len(CHILD_PREFIX):] for s in rows_ev}
+        led["items"] = {k: v for k, v in sorted(led["items"].items()) if k in keep}
+        _write_private(snap_dir(sp) / (doc["stem"] + ".evidence.json"), doc)
+        _write_private(lp, led)
+        selected = {it["sheet_source_id"] for it in doc.get("items") or []}
+        gone = set()
+        for s in rows_ev:
+            e = led["items"].get(s["id"][len(CHILD_PREFIX):])
+            if e is None or "removed" in e or (st is None and s["id"] not in selected):
+                gone.add(s["id"])
+        return gone
+    except Exception:  # noqa: BLE001
+        return all_ev
+    finally:
+        if st is not None:
+            st.close()
+        if lk is not None:
+            lk.close()
+
+
+def reconcile_snapshots(store: S.Store, now: Optional[str] = None) -> dict:
+    """Idempotent: every snapshot and ledger of this store against its current state (7.2): removes, never adds;
+    a moved source's uri and call_key follow. A local file rewrite under the snapshot folder's lock."""
+    now = now or S.now_utc()
+    sd, ld = snap_dir(store.path), ledger_dir(store.path)
+    rep = {"snapshots": 0, "ledgers": 0, "removed": 0}
+    if not sd.is_dir() and not ld.is_dir():
+        return rep
+    lk = snap_lock(store.path)
+    if lk is None:
+        raise TimeoutError("the snapshot folder is locked")
+    try:
+        sj, rows = store_judge(store)
+        rej = store_rejected(store)
+        for f in sorted(sd.glob("*.evidence.json")) if sd.is_dir() else []:
+            doc = _read_json(f)
+            if not doc or doc.get("schema") != SNAP_SCHEMA:
+                continue
+            created = doc.get("store_created_at") or None
+            n0 = len(doc.get("removed") or [])
+            ch = follow_moves(doc, rows) if not (created and created != store.meta("created_at")) else False
+            ch = apply_rules(doc, lambda s, c=created: sj(s, c), rejected_test(rej), now) or ch
+            if ch:
+                _write_private(f, doc)
+                rep["snapshots"] += 1
+                rep["removed"] += len(doc.get("removed") or []) - n0
+        for f in sorted(ld.glob("*.json")) if ld.is_dir() else []:
+            led = _read_json(f)
+            if not led or led.get("schema") != LEDGER_SCHEMA:
+                continue
+            created = led.get("store_created_at") or None
+            if ledger_rules(led, lambda s, c=created: sj(s, c), {_ohash(t, k) for t, k in rej}, rows, now):
+                _write_private(f, led)
+                rep["ledgers"] += 1
+    finally:
+        lk.close()
+    return rep
+
+
+def reconcile_quietly(store: S.Store) -> bool:
+    """For the store's writers: True when the reconcile went through. A failure is retried by the next writer, and
+    the log is not compacted before a reconcile succeeds."""
+    try:
+        reconcile_snapshots(store)
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def load_snapshot(uid: str, stem: str, config=None, store_path=None) -> Optional[dict]:
+    """G4's loader (7.3): None with the flag off or a damaged file; no store open, no network, no model. Every line
+    of the state-request log counts as pending (strict)."""
+    from . import enabled
+    if not enabled(config):
+        return None
+    try:
+        sp = Path(store_path) if store_path else S.store_path(uid)
+    except S.Refused:
+        return None
+    doc = _read_json(snap_dir(sp) / (stem + ".evidence.json"))
+    if not doc or doc.get("schema") != SNAP_SCHEMA:
+        return None
+    if doc.get("sha256") != seal(dict(doc))["sha256"]:
+        return None
+    lj, rej = log_judge(read_log(sp))
+    apply_rules(doc, lj, rejected_test(rej))
+    return doc
+
+
+def vacuum_snapshots(store: S.Store, now: Optional[_dt.datetime] = None) -> dict:
+    """vacuum(): a snapshot 30 days after its call's as_of; a ledger only when its stem's folder exists and holds no
+    sheet file of the stem (an unreachable folder is not "files gone"). Under the snapshot folder's lock."""
+    now = now or _dt.datetime.now(_dt.timezone.utc)
+    rep = {"snapshots": 0, "ledgers": 0}
+    sd, ld = snap_dir(store.path), ledger_dir(store.path)
+    if not sd.is_dir() and not ld.is_dir():
+        return rep
+    lk = snap_lock(store.path)
+    if lk is None:
+        return dict(rep, status="busy")
+    try:
+        for f in sorted(sd.glob("*.evidence.json")) if sd.is_dir() else []:
+            doc = _read_json(f) or {}
+            try:
+                t = _dt.datetime.fromisoformat(str(doc.get("as_of") or doc.get("built_at")).replace("Z", "+00:00"))
+            except ValueError:
+                continue
+            if (now - t).days >= SNAP_DAYS:
+                f.unlink()
+                rep["snapshots"] += 1
+        root = store.meta("root_hint")
+        for f in sorted(ld.glob("*.json")) if ld.is_dir() else []:
+            sb = (_read_json(f) or {}).get("sheet_base") or ""
+            if not sb or (not root and not os.path.isabs(sb)):
+                continue
+            base = sb if os.path.isabs(sb) else os.path.join(root, sb)
+            if _has_sheet(base) is False:   # None: unreachable, the ledger stays
+                f.unlink()
+                rep["ledgers"] += 1
+    finally:
+        lk.close()
+    return rep
