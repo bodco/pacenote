@@ -311,6 +311,16 @@ def test_texts_do_not_promise_fonts_that_are_not_bundled():
         assert "Hanken Grotesk" in para and phrase in para, rel + " must say the Volya fonts come later"
 
 
+def test_ukrainian_screenshot_pass_stays_classic_and_roadbook():
+    """The Ukrainian redesign shot pass hung after Roadbook (18.11) and was kept to Classic and Roadbook;
+    a loop over PNStyle.allCases must not pull Volya into it."""
+    src = (SRC / "ShotMode.swift").read_text()
+    m = re.search(r"for st in PNStyle\.allCases where (.*?) \{", src[src.index("func redesignShots("):])
+    assert m, "redesignShots no longer loops over PNStyle.allCases"
+    cond = m.group(1)
+    assert "uk" in cond and ".broadsheet" in cond and ".volya" in cond, cond
+
+
 # --- the generator: the Volya source is in the repo; --check passes where the Roadbook/Broadsheet source is present ---
 
 def test_generator_is_up_to_date():

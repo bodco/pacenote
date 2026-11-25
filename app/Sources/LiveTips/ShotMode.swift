@@ -649,12 +649,13 @@ final class ShotMode: NSObject, NSApplicationDelegate {
     func redesignShots(_ theme: String, uk: Bool = false) {
         // review 18.11: are the bundled faces resolvable by PostScript name in this process?
         _ = PNFonts.once
-        log("fonts: " + ["BarlowCondensed-ExtraBold", "Barlow-Regular", "InterTight-Black", "JetBrainsMono-SemiBold"]
+        log("fonts: " + ["BarlowCondensed-ExtraBold", "Barlow-Regular", "InterTight-Black", "JetBrainsMono-SemiBold",
+                         "HankenGrotesk-SemiBold", "Inter-Regular"]
             .map { "\($0)=\(NSFont(name: $0, size: 12) != nil)" }.joined(separator: " "))
         let base = "window.setStatus({state:'recording',title:'Orbit weekly with the client',started_at:new Date(Date.now()-18*60000).toISOString()";
         // The Ukrainian pass hung twice right after Roadbook (18.11, cause not found): it covers Classic and Roadbook only
-        // (Roadbook is where Barlow falls back for Cyrillic).
-        for st in PNStyle.allCases where !(uk && st == .broadsheet) {
+        // (Roadbook is where Barlow falls back for Cyrillic), so Broadsheet and Volya are skipped there.
+        for st in PNStyle.allCases where !(uk && (st == .broadsheet || st == .volya)) {
             let t = st.rawValue + "-" + theme
             steps.append { [unowned self] in PNThemeModel.shared.style = st; self.next(after: 0.6) }
             steps.append { [unowned self] in HomeView.shotState = ""; self.home(t) }
