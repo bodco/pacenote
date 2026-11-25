@@ -57,6 +57,16 @@ public enum IntegrationProblem: String, CaseIterable, Sendable {
         default: return nil
         }
     }
+
+    /// What the after-call Notion writer's failure does to the icon. The writer gets its token once before it starts
+    /// (NotionAuth.ensureFresh skips its check for a while after a good one, and a renewal the server could not do
+    /// leaves the old token), so its 401 is not proof by itself: the app asks Notion once more through NotionAPI.call,
+    /// which renews the token and records the answer by the same rule as every other Notion request.
+    public enum WriterHealth: Equatable, Sendable { case report(IntegrationProblem), recheck, none }
+    public static func afterWriter(_ f: NotionFailure) -> WriterHealth {
+        guard let p = of(notion: f) else { return .none }
+        return p == .token ? .recheck : .report(p)
+    }
 }
 
 public enum IntegrationService: String, CaseIterable, Sendable {
@@ -99,7 +109,8 @@ public final class IntegrationIssues: @unchecked Sendable {
         let changed: Bool = lock.withLock {
             let was = last[s]
             last[s] = IntegrationIssue(service: s, problem: p, at: now)
-            return was?.problem != p
+            // a problem that had already faded and came back shows at once, not on Home's next timer tick
+            return was?.problem != p || was.map { Self.visible([$0], now: now).isEmpty } == true
         }
         if changed { onChange?() }
     }

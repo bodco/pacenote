@@ -3303,9 +3303,11 @@ The model is WeSpeaker ResNet34-LM trained on VoxCeleb, CC BY 4.0.
   click it for the list: one row per service with what happened and one action.
   - **Expired or revoked** (the service answered 401, or Notion refused a renewal): **Reconnect** opens Settings >
     Integrations on that service. The row stays until the service answers normally again. When a Notion renewal failed
-    only because Pacenote's server was busy or unreachable, there is no row: Reconnect would not help. Testing the
-    pasted Notion key in Settings changes the icon only when OAuth is not connected.
-  - **Rate limit** (429, after Pacenote's own retries): **Check again** asks the service once more. The row goes by
+    only because Pacenote's server was busy or unreachable, there is no row: Reconnect would not help. When the meeting
+    page after a call gets a 401, Pacenote first asks Notion once more (renewing the connection if needed) and shows
+    the row only if that fails too. Testing the pasted Notion key in Settings changes the icon only when OAuth is not
+    connected.
+  - **Rate limit** (429; HubSpot after Pacenote's own retries, Notion at the first one): **Check again** asks the service once more. The row goes by
     itself after 10 minutes without a new limit.
   - **Outage** (the service answered 5xx): **Open status page** opens Notion's or HubSpot's public status page. The
     row goes by itself after 30 minutes without a new failure.

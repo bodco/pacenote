@@ -5850,6 +5850,13 @@ func integrationHealthPB13() async {
            "pb13: no icon for the Mac's network, access or layout")
     expect(P.of(notion: NotionFailure.classify("RuntimeError: POST https://api.notion.com/v1/pages -> 401: API token is invalid.")) == .token,
            "pb13: a raw writer error to expired")
+    // the after-call writer: a 401 is never shown as expired by itself (its token may be stale), the app asks Notion
+    // once more; a rate limit or an outage shows as it is
+    expect(P.afterWriter(.token) == .recheck && P.afterWriter(.busy) == .report(.rateLimit) && P.afterWriter(.server) == .report(.outage)
+           && [NotionFailure.network, .access, .layout, .noDatabase, .tooShort, .ai, .other].allSatisfy { P.afterWriter($0) == .none },
+           "pb13: writer 401 is rechecked, not reported")
+    expect(P.afterWriter(NotionFailure.classify("RuntimeError: POST https://api.notion.com/v1/pages -> 401: API token is invalid.")) == .recheck,
+           "pb13: a raw writer 401 to a recheck")
     // one fix per problem
     expect(P.token.fix == .reconnect && P.rateLimit.fix == .checkAgain && P.outage.fix == .statusPage, "pb13: one fix per problem")
     expect(IntegrationService.notion.statusPage.host == "www.notion-status.com" && IntegrationService.hubspot.statusPage.host == "status.hubspot.com",
@@ -5875,6 +5882,12 @@ func integrationHealthPB13() async {
     b.report(.notion, .outage, now: t0)
     expect(b.active(now: t0.addingTimeInterval(29 * 60)).map(\.problem) == [.outage] && b.active(now: t0.addingTimeInterval(30 * 60)).isEmpty,
            "pb13: outage fades")
+    // the same problem coming back after it faded tells the icon at once
+    let n0 = c.n
+    b.report(.notion, .outage, now: t0.addingTimeInterval(10 * 60))
+    expect(c.n == n0, "pb13: the same live outage seen again is no change")
+    b.report(.notion, .outage, now: t0.addingTimeInterval(50 * 60))
+    expect(c.n == n0 + 1 && b.active(now: t0.addingTimeInterval(50 * 60)).map(\.problem) == [.outage], "pb13: a faded outage that comes back shows at once")
     b.report(.notion, .token, now: t0)
     expect(b.active(now: t0.addingTimeInterval(30 * 24 * 3600)).map(\.problem) == [.token], "pb13: expired stays until fixed")
     b.clear(.notion)

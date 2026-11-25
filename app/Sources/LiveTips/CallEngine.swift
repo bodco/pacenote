@@ -778,7 +778,17 @@ final class CallEngine {
     /// The raw text stays in logs/notion.log and app.log.
     func notionFailed(_ raw: String, file: String) {
         let k = NotionFailure.classify(raw)
-        if let p = IntegrationProblem.of(notion: k) { IntegrationIssues.shared.report(.notion, p) }     // PB-13
+        // PB-13: a writer 401 may be a stale token (ensureFresh's window, a renewal the server could not do): one
+        // GET /users/me through NotionAPI.call renews it and records the answer; "expired" only when that fails too
+        switch IntegrationProblem.afterWriter(k) {
+        case .report(let p): IntegrationIssues.shared.report(.notion, p)
+        case .recheck:
+            Task.detached(priority: .utility) {
+                guard let tok = NotionAuth.token() else { return }      // Keychain off the main thread
+                _ = try? await NotionAPI.call(tok, "GET", "/users/me")
+            }
+        case .none: break
+        }
         AppLog.app("notion: failed (\(k.rawValue)) call=\(AppLog.stem(file)) \(raw.prefix(300))")
         notionResult = L(k == .tooShort ? "notion.tooShort" : "notion.err." + k.rawValue)
         switch k.fix {
