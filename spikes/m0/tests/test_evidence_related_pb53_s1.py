@@ -615,6 +615,34 @@ def test_filter_text_drops_no_line_of_the_block(env):
     assert kids and not any(k.get("other_client_lines") for k in kids)
 
 
+def test_an_item_the_client_filter_holds_back_never_reaches_the_snapshot(env, monkeypatch):
+    """A store leak (simulated: one child gets a line about the other client): the build drops the item whole, and the
+    snapshot, its sources and the ledger hold none of it; its sheet row keeps no title or reason."""
+    root, path = world(env)
+    real, held = REL.children, []
+
+    def leaky(block):
+        kids = real(block)
+        if kids:
+            kids[0] = dict(kids[0], text=kids[0]["text"] + "\nGlobex asked David for the renewal terms.")
+            held.append(kids[0]["id"])
+        return kids
+    monkeypatch.setattr(REL, "children", leaky)
+    _cap, sheet, _ = run(root, "codex", path)
+    assert held
+    iid = held[0][len(REL.CHILD_PREFIX):]
+    snaps = list(REL.snap_dir(path).glob("*.evidence.json"))
+    leds = list(REL.ledger_dir(path).glob("*.json"))
+    assert snaps and leds
+    doc = json.loads(snaps[0].read_text(encoding="utf-8"))
+    assert doc["items"] and iid not in {i["item_id"] for i in doc["items"]}
+    assert set(REL._used_uris(doc)) == {s["uri"] for s in doc["sources"]}       # no source entry of the dropped item only
+    assert not REL.check_snapshot(doc)
+    assert iid not in json.loads(leds[0].read_text(encoding="utf-8"))["items"]
+    row = next(s for s in sheet["sources"] if s["id"] == held[0])
+    assert row["used"] == "skipped" and not row.get("title")
+
+
 def test_preview_gives_the_ids_of_the_build_and_status_has_coverage(env, capsys):
     from livetips_m0.evidence import __main__ as EM
     root, path = world(env)

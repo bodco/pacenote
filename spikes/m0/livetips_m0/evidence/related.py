@@ -21,6 +21,7 @@ import hashlib
 import json
 import os
 import re
+import sys
 import time
 import unicodedata
 from pathlib import Path
@@ -1153,6 +1154,19 @@ def fit(doc: dict) -> dict:
     return seal(doc)
 
 
+def drop_items(doc: Optional[dict], item_ids: Iterable[str]) -> bool:
+    """The build's client filter held back a line of these items (a store leak or a mangled item): they leave the
+    snapshot whole, before the write, with every source entry nothing else rests on. True when the doc changed."""
+    ids = set(item_ids)
+    if not doc or not ids or not any(it.get("item_id") in ids for it in doc.get("items") or []):
+        return False
+    doc["items"] = [it for it in doc["items"] if it.get("item_id") not in ids]
+    used = set(_used_uris(doc))
+    doc["sources"] = [s for s in doc.get("sources") or [] if s["uri"] in used]
+    seal(doc)
+    return True
+
+
 def check_snapshot(doc: dict) -> List[str]:
     """The invariant write_snapshot checks: every uri in a rests_on or a quote has an entry in sources; the size."""
     have = {s["uri"] for s in doc.get("sources") or []}
@@ -1611,12 +1625,35 @@ def reconcile_snapshots(store: S.Store, now: Optional[str] = None) -> dict:
 
 def reconcile_quietly(store: S.Store) -> bool:
     """For the store's writers: True when the reconcile went through. A failure is retried by the next writer, and
-    the log is not compacted before a reconcile succeeds."""
+    the log is not compacted before a reconcile succeeds. A failure is logged with counts (spec 13): on stderr (the
+    error's type, the snapshot and ledger files waiting, failures so far; no path, no text) and in the store's meta
+    `snapshot_reconcile` (failures, last error, when), reset by the next success."""
     try:
         reconcile_snapshots(store)
-        return True
-    except Exception:  # noqa: BLE001
+    except Exception as e:  # noqa: BLE001
+        rec = {"failures": 0}
+        try:
+            sd, ld = snap_dir(store.path), ledger_dir(store.path)
+            n_s = len(list(sd.glob("*.evidence.json"))) if sd.is_dir() else 0
+            n_l = len(list(ld.glob("*.json"))) if ld.is_dir() else 0
+            rec = store.meta_json("snapshot_reconcile", None) or rec
+            rec = {"failures": int(rec.get("failures") or 0) + 1, "last_error": type(e).__name__, "at": S.now_utc(),
+                   "snapshots": n_s, "ledgers": n_l}
+            sys.stderr.write("evidence: snapshot reconcile failed ({}); {} snapshot(s) and {} ledger(s) wait for the next"
+                             " writer, {} failure(s) so far\n".format(rec["last_error"], n_s, n_l, rec["failures"]))
+            if not store.conn.in_transaction:       # never commit a writer's open transaction early
+                with store.conn:
+                    store.set_meta("snapshot_reconcile", json.dumps(rec, sort_keys=True))
+        except Exception:  # noqa: BLE001  a read-only or broken store: the stderr line is the log
+            pass
         return False
+    try:
+        if store.meta("snapshot_reconcile") and not store.conn.in_transaction:
+            with store.conn:
+                store.set_meta("snapshot_reconcile", "")
+    except Exception:  # noqa: BLE001
+        pass
+    return True
 
 
 def load_snapshot(uid: str, stem: str, config=None, store_path=None) -> Optional[dict]:

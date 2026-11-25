@@ -323,7 +323,7 @@ def test_an_override_log_line_makes_the_loader_drop_the_item(on):
     assert claim["item_id"] in {i["item_id"] for i in snap(path)["items"]}      # the file waits for the store
 
 
-def test_a_failed_reconcile_leaves_the_log_uncompacted_and_is_retried(on, monkeypatch):
+def test_a_failed_reconcile_leaves_the_log_uncompacted_and_is_retried(on, monkeypatch, capsys):
     root, path = T.world(on)
     select_and_write(root, path)
     st = S.Store.open(path=path)
@@ -336,9 +336,13 @@ def test_a_failed_reconcile_leaves_the_log_uncompacted_and_is_retried(on, monkey
     assert cli("ingest", "--store", path, "--root", str(root), "--quiet-seconds", "0", "--no-embed")["ok"]
     assert st.log_path.read_text().strip()                    # the hide line stays: nothing was reconciled
     assert holds_k(snap(path))
+    rec = st.meta_json("snapshot_reconcile")                  # spec 13: logged with counts
+    assert rec["failures"] >= 1 and rec["last_error"] == "OSError" and rec["snapshots"] == 1 and rec["ledgers"] == 1
+    assert "snapshot reconcile failed (OSError)" in capsys.readouterr().err
     monkeypatch.setattr(REL, "reconcile_snapshots", real)
     assert cli("ingest", "--store", path, "--root", str(root), "--quiet-seconds", "0", "--no-embed")["ok"]
     assert not st.log_path.read_text().strip() and not holds_k(snap(path))
+    assert st.meta("snapshot_reconcile") == ""                # the next success clears it
     st.close()
 
 

@@ -1298,8 +1298,10 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
             s["reason"] = "skipped by you" if s["id"] in skipped_by_user else (s.get("access_reason") or "no text")
     # PB-53 G3: an item with a line held back by the client filter is dropped whole (a store leak or a mangled item)
     ev_kids = {s["id"] for s in srcs if s.get("type") == "evidence_item"}
+    ev_held = set()
     for s in srcs:
         if s["id"] in ev_kids and int(s.get("other_client_lines") or 0):
+            ev_held.add(s["id"])
             s["used"], s["reason"] = "skipped", "a line was held back by the client filter"
             notes.append("Project memory: an item lost {} line(s) to the client filter and was left out.".format(
                 s["other_client_lines"]))
@@ -1585,6 +1587,8 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
         # PB-53 G3 (7.2, 7.5): the snapshot and the ledger under the snapshot lock, re-checked against the store's
         # states and every log line, before any sheet file is written; rows the ledger does not vouch for are blanked
         from ..evidence import related as REL
+        # an item the client filter held back never reaches the snapshot or the ledger (its quote stays out of G4)
+        REL.drop_items(ev.get("snapshot"), {i[len(REL.CHILD_PREFIX):] for i in ev_held})
         gone = REL.write_snapshot(ev, sheet, base, (req.get("project") or {}).get("root") or req.get("root") or "")
         _ev_rows(sheet, ev, ev_kids, notes, req.get("_client_scope"), gone)
     n = next_version(base)
