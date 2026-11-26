@@ -1,0 +1,581 @@
+"""PB-105 (owner 25.11): one answer per topic. On a client call the same answer came back every 10-30 s: the other
+side asked about one subject in a dozen lines, each line got a card (the question-to-anyone route is rate exempt,
+a forced-red ask skips the topic diet, answers of searches pass no diet at all) and the model reworded every card,
+so the gist, phrase and exact-topic checks missed them. Two answers 6 s apart even said the opposite ("X was not in
+Phase 2", "X was in Phase 2").
+
+The gate, shared by the engine and by the replay below (the same function on a saved call's cards). It holds the
+cards that answer a question or a topic (rules/diet.yaml > topic_gate > triggers) from a line of the other side, the
+streamed gist, the heard card and the answers of the searches the engine starts by itself. A warning (a new
+requirement, a promise of the PM, a wrong number) and a tip from the PM's own line are never held.
+
+1. Same topic within window_s of the last card on it: the card is shown only when the other side asks again with new
+   wording or new facts, judged on the other side's trigger line (never on the card's text: the model rewords every
+   card). Otherwise topic_repeat. An answer the engine searched itself has no line of its own: it is shown when it
+   brings a number or a name the topic has not shown.
+2. The PM (or a teammate: a voice on the PM's side) answered the topic aloud after its card, in words of the card's
+   answer: follow-ups are topic_covered, unless the trigger line brings a number or a name not seen on the topic yet.
+3. A card shown as a re-ask is never red (red is for a new direct question).
+4. A card that states the opposite of a card shown in the last contradiction_window_s on the same fact (a yes and a
+   no to one question, or a clause with and one without a negation naming one number and name) is not shown.
+
+Topic sameness has its own matcher, not topic_similarity_min: the model's topic strings for one subject differ by
+language and inflection ("Ціни магазину і застосунку", "Синхронізація цін магазину", "Store and app prices"), so it
+compares 5-letter stems by overlap of the smaller set; two topics with different numbers are two topics.
+
+No model, no network, no files: plain sets, a few per card.
+
+    python -m livetips_m0.topic_gate --md <call>.app.md [--json]     # before and after on a saved call
+
+The replay re-filters the cards the call showed, in their order, with the call's transcript for the PM's and the
+teammates' lines. A card the live gate would have dropped may have let another card through (one call fewer in
+flight), so it is an estimate of the live effect, not a live replay.
+"""
+import argparse
+import json
+import re
+import sys
+import tempfile
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+WORD = re.compile(r"[\w'ʼ’]+")
+NUM = re.compile(r"^\d[\d.,]*$")
+CLAUSE = re.compile(r"[.;:!?,\n()]+|\s[-\N{EN DASH}]\s|\b(?:but|while|whereas|але|проте|однак|а)\b", re.I)
+
+DEFAULTS = {"enabled": True, "window_s": 180, "topic_overlap_min": 0.5, "reask_max": 2, "alive_on_repeat": True,
+            "triggers": ["direct_question", "red_direct_question", "question_to_others", "question_any", "topic_primer",
+                         "reflect", "add_fact", "none"],
+            "new_ask_words_min": 2, "new_ask_share_min": 0.5, "cover_words_min": 6, "cover_overlap_min": 2, "contradiction_window_s": 60,
+            "contradiction_anchors_min": 2}
+
+# Function words of English and Ukrainian (and the words every card has), never a topic or a new wording.
+STOP = set("""
+the and for are was were with that this what which who whom whose why how when where there here than then them they
+their our ours your yours you his her its it's from into onto about over under after before again also just only
+very really some any all each every much many more most such same other another can could would should will shall
+may might must have has had having been being does did doing done get got make made let lets like well yeah yes
+okay ok right so now one two not no don't didn't isn't wasn't aren't weren't can't won't doesn't haven't hasn't
+asks ask asked asking question say says said tell told know think want need see look going thing things way
+також тому тоді коли якщо щоб чи що як де хто який яка яке які цей ця це ці той та те ті там тут вже ще лише
+тільки дуже більш більше менш все всі весь вся було був була були буде будуть бути є має мають може можна треба
+так ні не або але проте однак для від до при про під над між через після перед без його її їх наш наша наше наші
+ваш ваша ваше ваші мене тебе нас вас вони воно вона він ми ви ти я мені тобі нам вам їм зараз сьогодні просто
+питає питання каже сказав сказала знає хоче треба зробити зроблено робота
+""".split())
+
+NEG = set("""not no never nothing none without cannot can't won't isn't wasn't aren't weren't didn't doesn't don't
+haven't hasn't hadn't couldn't shouldn't wouldn't не ні немає нема ніколи ніхто ніщо нічого жодного жодної жоден без""".split())
+
+
+def _words(text: str) -> List[str]:
+    return [w.strip("'ʼ’") for w in WORD.findall(str(text or ""))]
+
+
+def stems(text: str, n: int = 5) -> set:
+    """Content stems of a text: numbers whole, words of 3+ letters cut to n, function words out."""
+    out = set()
+    for w in _words(text):
+        lw = w.lower().replace("ʼ", "'").replace("’", "'")
+        if NUM.match(lw):
+            out.add(lw.rstrip(".,"))
+        elif len(lw) >= 3 and lw not in STOP and not lw.isdigit():
+            out.add(lw[:n])
+    return out
+
+
+QWORDS = set("""what why how when where which who whom whose is are was were do does did can could will would should
+have has any anything що чому як коли де куди який яка яке які хто чи скільки навіщо""".split())
+
+
+def is_question(text: str) -> bool:
+    """A question by its mark, or by its first word (speech to text often drops the "?")."""
+    t = str(text or "")
+    ws = [w.lower() for w in _words(t)[:1]]
+    return "?" in t or bool(ws and ws[0] in QWORDS)
+
+
+def numbers(text: str) -> set:
+    return {w.rstrip(".,") for w in _words(text) if NUM.match(w)}
+
+
+def overlap(a: set, b: set) -> float:
+    """Shared stems over the smaller set: a short topic string matches the longer one that contains it. Two keys
+    with numbers and no number in common are two topics ("Phase 2" and "Phase 3")."""
+    if not (a and b):
+        return 0.0
+    na, nb = {x for x in a if NUM.match(x)}, {x for x in b if NUM.match(x)}
+    if na and nb and not na & nb:
+        return 0.0
+    return len(a & b) / min(len(a), len(b))
+
+
+def topic_key(card: dict) -> set:
+    """What a card is about: its topic string; an answer has none, so its question (q) or, last, its gist."""
+    for k in ("topic", "q", "gist"):
+        s = stems(re.sub(r"^\s*find:\s*", "", str(card.get(k) or ""), flags=re.I))
+        if s:
+            return s
+    return set()
+
+
+def card_text(card: dict) -> str:
+    items = " ".join(str(x.get("text") if isinstance(x, dict) else x) for x in (card.get("items") or []))
+    return " ".join(str(card.get(k) or "") for k in ("gist", "phrase", "detail", "why")) + " " + items
+
+
+def claim_text(card: dict) -> str:
+    """What a card states. A tip's gist says what was asked ("Mike asks if X was in Phase 2"), so a tip states its
+    phrase and items; an answer's gist is the answer itself."""
+    items = " ".join(str(x.get("text") if isinstance(x, dict) else x) for x in (card.get("items") or []))
+    head = str(card.get("gist") or "").lstrip("🔎 ") if card.get("kind") == "answer" else ""
+    return ". ".join(s for s in (head, str(card.get("phrase") or ""), items) if s.strip())
+
+
+def _neg(w: str) -> bool:
+    lw = w.lower()
+    return lw in NEG or lw.endswith("n't")
+
+
+def clauses(text: str) -> List[Tuple[bool, set]]:
+    """(negated, anchors) per clause. Anchors: numbers and names (a capitalised word that does not open a sentence,
+    a Latin word inside Cyrillic text), cut to 5 letters. Negated: a negation at most 3 words before an anchor ("was
+    not in Phase 2"); a clause whose negation is further away ("not done yet, an item of Phase 3") is left out."""
+    out = []
+    for sent in re.split(r"[.!?\n]+", str(text or "")):
+        first = True
+        for cl in CLAUSE.split(sent):
+            ws = _words(cl)
+            if not ws:
+                continue
+            cyr = sum(1 for w in ws if re.search(r"[а-яіїєґ]", w.lower())) > len(ws) / 2
+            anchors, at = set(), []
+            for i, w in enumerate(ws):
+                lw = w.lower()
+                if NUM.match(lw):
+                    anchors.add(lw.rstrip(".,"))
+                    at.append(i)
+                elif len(lw) >= 3 and lw not in STOP and lw not in NEG and (
+                        (w[0].isupper() and not (first and i == 0)) or (cyr and re.match(r"^[a-z_]+$", lw) and len(lw) >= 4)):
+                    anchors.add(lw[:5])
+                    at.append(i)
+            first = False
+            negs = [i for i, w in enumerate(ws) if _neg(w)]
+            near = any(0 < a - n <= 3 for n in negs for a in at)
+            if anchors and (near or not negs):
+                out.append((near, anchors))
+    return out
+
+
+YES = {"yes", "yeah", "yep", "так", "да", "авжеж"}
+NO = {"no", "nope", "ні", "нет"}
+
+
+def verdict(card: dict) -> int:
+    """+1 / -1 when the card's answer opens with a yes or a no ("Mike asks if X: no, ..." / "Yes, X was ..."), else 0."""
+    text = claim_text(card)
+    if card.get("kind") == "answer" and ":" in text.split(".")[0]:
+        text = text.split(":", 1)[1]           # "<who> asks if ...: no, ..." the answer follows the colon
+    ws = [w.lower() for w in _words(text)[:1]]
+    return 1 if ws and ws[0] in YES else (-1 if ws and ws[0] in NO else 0)
+
+
+def contradicts(a: dict, b: dict, anchors_min: int = 2, sim: float = 0.5) -> bool:
+    """b says the opposite of a on one fact. Both are on one topic, and either their answers open with opposite yes
+    and no, or a clause of each names the same fact (anchors_min shared anchors, the anchor sets at least 60% the
+    same, so "not in Phase 2" and "planned for Phase 3" are two facts) and one of them negates it."""
+    if overlap(topic_key(a), topic_key(b)) < sim:
+        return False
+    va, vb = verdict(a), verdict(b)
+    if va * vb == -1:
+        return True
+    ca, cb = clauses(claim_text(a)), clauses(claim_text(b))
+    return any(na != nb and same_fact(xa, xb, anchors_min) for na, xa in ca for nb, xb in cb)
+
+
+def same_fact(xa: set, xb: set, anchors_min: int = 2) -> bool:
+    """Two clauses name one fact: a number and a name in common ("X ... Phase 2"), anchors_min in all, and the
+    anchor sets mostly the same (a clause listing five things is not about one of them)."""
+    both = xa & xb
+    return (len(both) >= anchors_min and any(NUM.match(x) for x in both) and any(not NUM.match(x) for x in both)
+            and len(both) / len(xa | xb) >= 0.6)
+
+
+@dataclass
+class Topic:
+    key: set
+    seen: set                       # stems the topic has: its keys, the trigger lines, the cards' text
+    anchors: set                    # numbers and names said or shown on it
+    first_at: float
+    last_at: float
+    uids: set = field(default_factory=set)
+    covered_at: Optional[float] = None
+    reasks: int = 0                 # cards shown on it as a re-ask while it stays alive
+    answer: set = field(default_factory=set)    # stems of what its cards answered (phrase, items, an answer's gist)
+    theirs: bool = False            # asked by the other side (not the PM, not a teammate)
+
+
+@dataclass
+class Shown:
+    uid: str
+    at: float
+    card: dict
+
+
+class TopicGate:
+    """The per-call memory of topics and shown cards. Not thread safe on its own: the engine calls it under its lock."""
+
+    def __init__(self, cfg: Optional[dict] = None):
+        c = dict(DEFAULTS, **(cfg or {}))
+        self.cfg = c
+        self.enabled = bool(c["enabled"])
+        self.topics: List[Topic] = []
+        self.shown: List[Shown] = []
+
+    # ---- the questions
+    def _matches(self, key: set, now: float, uid: str = "") -> List[Topic]:
+        w, m = float(self.cfg["window_s"]), float(self.cfg["topic_overlap_min"])
+        return [t for t in self.topics if now - t.last_at <= w and not (uid and uid in t.uids)
+                and overlap(key, t.key) >= m]
+
+    def new_ask(self, line_text: str, topics: List[Topic]) -> bool:
+        """The other side asks again with new wording (a question with enough stems the topic has not had) or new
+        facts (a number not seen on it). A statement on the topic is talk, not a new ask."""
+        if not is_question(line_text):
+            return False
+        st = stems(line_text)
+        seen = set().union(*(t.seen for t in topics)) if topics else set()
+        anchors = set().union(*(t.anchors for t in topics)) if topics else set()
+        if numbers(line_text) - anchors:
+            return True
+        new = st - seen
+        return len(new) >= int(self.cfg["new_ask_words_min"]) and len(new) / max(1, len(st)) >= float(self.cfg["new_ask_share_min"])
+
+    def _new_fact(self, line_text: str, topics: List[Topic]) -> bool:
+        anchors = set().union(*(t.anchors for t in topics)) if topics else set()
+        mine = numbers(line_text) | {a for _, x in clauses(line_text) for a in x}
+        return bool(mine - anchors)
+
+    def gated(self, trigger: str) -> bool:
+        """The cards that answer a question or a topic; warnings (a new requirement, a promise, a wrong number) never."""
+        return self.enabled and str(trigger or "none") in set(self.cfg["triggers"])
+
+    def judge(self, card: dict, line_text: str, now: float, uid: str = "", searched: bool = False,
+              ours: bool = False) -> Tuple[Optional[str], bool]:
+        """(why it is not shown or None, whether it is a re-ask on a topic shown in the window). A re-ask is never red.
+        searched: an answer the engine searched by itself (no line of its own) passes with a number or a name the
+        topic has not shown. ours: the trigger line is a teammate's, which is no re-ask on the other side's topic."""
+        if not self.enabled:
+            return None, False
+        key = topic_key(card)
+        if not key:
+            return None, False
+        hits = self._matches(key, now, uid)
+        if not hits:
+            return None, False
+        covered = any(t.covered_at is not None for t in hits)
+        if max(t.reasks for t in hits) >= int(self.cfg["reask_max"]):
+            why = "topic_repeat"                # the topic had its re-asks: 1 + reask_max cards while it stays alive
+        elif searched:
+            why = None if self._new_fact(claim_text(card), hits) else ("topic_covered" if covered else "topic_repeat")
+        elif covered:
+            why = None if self._new_fact(line_text, hits) else "topic_covered"
+        elif ours and any(t.theirs for t in hits):
+            why = "topic_repeat"                # a teammate talking on the client's question does not ask it again
+        else:
+            why = None if self.new_ask(line_text, hits) else "topic_repeat"
+        if why and self.cfg["alive_on_repeat"]:
+            for t in hits:                      # still asked about: the window runs from now, the card is in Earlier
+                t.last_at = max(t.last_at, now)
+        return why, True
+
+    def contradiction(self, card: dict, now: float, uid: str = "") -> Optional[str]:
+        if not self.enabled:
+            return None
+        w = float(self.cfg["contradiction_window_s"])
+        n = int(self.cfg["contradiction_anchors_min"])
+        for s in self.shown:
+            if s.uid != uid and now - s.at <= w and contradicts(s.card, card, n, float(self.cfg["topic_overlap_min"])):
+                return "contradicts"
+        return None
+
+    # ---- the bookkeeping
+    def record(self, card: dict, line_text: str, now: float, uid: str = "", reask: bool = False,
+               theirs: bool = False) -> None:
+        """A card is on screen (a streamed gist too, then its full card under the same uid): its topic is fresh
+        again; reask: it was shown as a re-ask (judge said so), counted once per uid; theirs: its trigger line is the
+        other side's."""
+        if not self.enabled:
+            return
+        uid = uid or str(id(card))
+        self.shown = [s for s in self.shown if s.uid != uid and now - s.at <= float(self.cfg["contradiction_window_s"])]
+        self.shown.append(Shown(uid, now, card))
+        key = topic_key(card)
+        if not key:
+            return
+        text = card_text(card) + " " + str(line_text or "")
+        seen = key | stems(text)
+        anchors = numbers(text) | {a for _, x in clauses(text) for a in x}
+        answer = stems(claim_text(card))
+        hits = self._matches(key, now) or [t for t in self.topics if uid in t.uids]
+        if not hits:
+            self.topics.append(Topic(set(key), seen, anchors, now, now, {uid}, answer=answer, theirs=theirs))
+            return
+        for t in hits:
+            if reask and uid not in t.uids:
+                t.reasks += 1
+            t.seen |= seen
+            t.anchors |= anchors
+            t.answer |= answer
+            t.theirs = t.theirs or theirs
+            t.last_at = now
+            t.uids.add(uid)
+
+    def forget(self, uid: str) -> None:
+        """A retracted card: its topic is free again (a retracted gist must not silence a topic for minutes)."""
+        if not uid:
+            return
+        self.shown = [s for s in self.shown if s.uid != uid]
+        keep = []
+        for t in self.topics:
+            t.uids.discard(uid)
+            if t.uids:
+                keep.append(t)
+        self.topics = keep
+
+    def cover(self, text: str, now: float, teammate: bool = False) -> None:
+        """The PM or a teammate said the answer: a line (not a question) on a topic shown before that repeats words
+        of its cards' answer (phrase, items) answers it. A teammate answers the other side's questions; on a talk
+        among teammates (an internal call) their lines are the talk itself, only the PM's answer counts."""
+        if not self.enabled or len(_words(text)) < int(self.cfg["cover_words_min"]) or is_question(text):
+            return
+        st = stems(text)
+        for t in self.topics:
+            if teammate and not t.theirs:
+                continue
+            on_it = t.key & st or st & t.anchors        # the topic's words, or one of its numbers and names
+            if now - t.last_at <= float(self.cfg["window_s"]) and on_it and len(st & t.answer) >= int(self.cfg["cover_overlap_min"]):
+                t.covered_at = now
+                t.last_at = now
+
+
+def demote(card: dict) -> dict:
+    """A re-ask is never red: orange, and the gist's red mark becomes the orange one."""
+    if card.get("level") == "red":
+        card["level"] = "orange"
+        g = str(card.get("gist") or "")
+        if g.startswith(("🎯", "🔴")):
+            card["gist"] = "🟠" + g[1:]
+    return card
+
+
+def load_rules(root: Optional[Path] = None) -> dict:
+    import yaml
+    root = root or Path(__file__).resolve().parents[3] / "rules"
+    p = root / "diet.yaml"
+    d = (yaml.safe_load(p.read_text(encoding="utf-8")) or {}) if p.exists() else {}
+    return dict(DEFAULTS, **(d.get("topic_gate") or {}))
+
+
+# ---------- replay on a saved call ----------
+def team_names(speakers: dict) -> set:
+    """Voices on the PM's side: a cluster marked team, or a roster entry marked team with the cluster's name (the
+    order of the recorder's VoiceTracker.side_for, without the people library that lives on the Mac)."""
+    roster = {str(r.get("name")): r.get("side") for r in (speakers.get("roster") or []) if isinstance(r, dict)}
+    out = set()
+    for sid, c in (speakers.get("clusters") or {}).items():
+        if not isinstance(c, dict):
+            continue
+        side = c.get("side") or roster.get(str(c.get("name") or ""))
+        if side == "team":
+            out.add(sid)
+    return out
+
+
+def is_gated(r: dict) -> Optional[str]:
+    """Which saved cards the gate sees: 'tip' (an automatic tip), 'auto' (an answer the engine searched by itself)
+    or 'typed' (the answer to the PM's own question: never dropped as a repeat, still checked and remembered).
+    Answers: 'heard' (the heard card), 'heard_answer' (its answer: only the contradiction check), 'searched' (an
+    answer the engine searched by itself; a saved row does not tell a quiet search from a typed one's, both count
+    here), 'typed' (the answer to the PM's own question: never held, remembered)."""
+    kind = r.get("kind")
+    if kind == "tip":
+        if not r.get("uid") or str(r.get("uid")).startswith("wrap"):
+            return None                         # HELP NOW, the wrap-up
+        return "tip"
+    if kind == "answer":
+        if r.get("trigger") in ("heard", "heard_answer"):
+            return r["trigger"]
+        if r.get("auto") or str(r.get("gist") or "").startswith("🔎"):
+            return "searched"
+        return "typed"
+    return None
+
+
+def replay(recs: List[dict], lines: list, team: set, cfg: dict, trace: Optional[list] = None) -> Tuple[List[dict], List[dict]]:
+    """(the rows a live gate would have written, the dropped cards with why). Lines and cards go in time order; a
+    partial row is judged with its full row (the same uid) and both stay or go together."""
+    from .situation import hms_to_s
+    gate = TopicGate(cfg)
+    by_t: Dict[str, object] = {}
+    for ln in lines:
+        by_t.setdefault(ln.t, ln)
+    full = {r["uid"]: r for r in recs if r.get("kind") == "tip" and r.get("uid") and not r.get("partial")}
+    pending = sorted(((hms_to_s(ln.t) or 0, ln) for ln in lines if ln.speaker == "me" or ln.stag in team),
+                     key=lambda x: x[0])
+    out, dropped, decided = [], [], {}
+    for r in recs:
+        kind = is_gated(r)
+        uid = r.get("uid") or ""
+        if r.get("kind") == "retract" and uid:
+            gate.forget(uid)
+            if decided.get(uid) is False:
+                continue
+            out.append(r)
+            continue
+        if kind is None:
+            out.append(r)
+            continue
+        if uid and uid in decided:
+            if decided[uid] is not False:
+                out.append(decided[uid] if not r.get("partial") and isinstance(decided[uid], dict) else r)
+            continue
+        at = hms_to_s(str(r.get("at") or r.get("t") or "")[:8])
+        if at is None:
+            out.append(r)
+            continue
+        while pending and pending[0][0] <= at:
+            t, ln = pending.pop(0)
+            gate.cover(ln.text, t, teammate=ln.speaker != "me")
+        card = full.get(uid, r) if r.get("partial") else r
+        src = by_t.get(str(r.get("src") or ""))
+        trigger = src.text if src is not None and kind in ("tip", "heard") else str(r.get("q") or "")
+        own = kind == "tip" and (src is not None and src.speaker == "me" or not gate.gated(card.get("trigger") or "none"))
+        line_of = kind in ("tip", "heard") and src is not None and src.speaker != "me"
+        ours, theirs = line_of and src.stag in team, line_of and src.stag not in team
+        why, rep = None, False
+        if kind == "typed" or own:              # the PM asked, a warning, the PM's own line: shown, remembered
+            pass
+        elif kind == "heard_answer":
+            why = gate.contradiction(card, at, uid)
+        else:
+            why, rep = gate.judge(card, trigger, at, uid, searched=kind == "searched", ours=ours)
+            why = why or gate.contradiction(card, at, uid)
+        if trace is not None:
+            trace.append((r.get("at"), kind, why, rep, trigger, card))
+        if why:
+            dropped.append(dict(card, _why=why))
+            if uid:
+                decided[uid] = False
+            continue
+        if rep:
+            card = demote(dict(card))
+        gate.record(card, trigger, at, uid, reask=rep, theirs=theirs)
+        if uid:
+            decided[uid] = card
+        out.append(dict(r, level=card.get("level"), gist=card.get("gist")) if r.get("partial") else card)
+    return out, dropped
+
+
+def _counts(rows: List[dict], cfg: dict) -> dict:
+    """tips+answers as shown (once per uid, partial rows folded into their card) and cards per topic by this gate's
+    matcher (a card joins the first earlier group it matches), the clustering behind "cards per topic"."""
+    seen, cards = set(), []
+    for r in rows:
+        if is_gated(r) is None or r.get("partial"):
+            continue
+        k = r.get("uid") or (r.get("src"), r.get("at"), r.get("gist"))
+        if k in seen:
+            continue
+        seen.add(k)
+        cards.append(r)
+    groups: List[List[set]] = []
+    for c in cards:
+        key = topic_key(c)
+        if not key:
+            continue
+        for g in groups:
+            if any(overlap(key, k) >= float(cfg["topic_overlap_min"]) for k in g):
+                g.append(key)
+                break
+        else:
+            groups.append([key])
+    sizes = sorted((len(g) for g in groups), reverse=True)
+    return {"tips_and_answers": len(cards), "tips": sum(1 for c in cards if c.get("kind") == "tip"),
+            "answers": sum(1 for c in cards if c.get("kind") == "answer"),
+            "red": sum(1 for c in cards if c.get("level") == "red"), "topics": len(groups), "per_topic_top": sizes[:6]}
+
+
+def _lag_p95(md: Path, tips: Path, rules: dict) -> Optional[int]:
+    from . import quality
+    from .report import jl, pct
+    recs = jl(tips)
+    first = quality.first_shown(recs)
+    lags = [x for x in (quality.card_lag(c, first, rules["lag_cap_s"]) for c in quality.tip_cards(recs)) if x is not None]
+    p = pct(lags, .95)
+    return None if p is None else int(round(p))
+
+
+def me_label(md: Path) -> str:
+    """The PM's label from the transcript head ("- Channels: Me = microphone, ..."), "Me" when there is none."""
+    head = Path(md).read_text(encoding="utf-8", errors="replace")[:2000] if Path(md).exists() else ""
+    m = re.search(r"^- Channels:\s*(.+?)\s*=\s*microphone", head, re.M)
+    return m.group(1).strip() if m else "Me"
+
+
+def load_saved(md: Path, cfg: Optional[dict] = None) -> Tuple[Path, List[dict], List[dict], List[dict]]:
+    """(tips file, its rows, the rows after the gate, the dropped cards) of a saved call."""
+    from . import call_layout
+    from .report import jl
+    from .transcript import load_call
+    md = Path(md)
+    tips = call_layout.sidecar_of(md, ".tips.jsonl")
+    spk = call_layout.sidecar_of(md, ".speakers.json")
+    speakers = json.loads(spk.read_text(encoding="utf-8")) if spk.exists() else {}
+    recs = jl(tips)
+    after, dropped = replay(recs, load_call(md, me_label(md)), team_names(speakers), cfg or load_rules())
+    return tips, recs, after, dropped
+
+
+def compare(md: Path, cfg: Optional[dict] = None) -> dict:
+    """Before (the call's own tips file) and after (the same cards through the gate), with CQ2's numbers for both."""
+    from . import quality
+    md = Path(md)
+    cfg = cfg or load_rules()
+    qr = quality.load_rules()
+    tips, recs, after, dropped = load_saved(md, cfg)
+    with tempfile.TemporaryDirectory() as d:
+        f = Path(d) / "after.tips.jsonl"
+        f.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in after), encoding="utf-8")
+        res = {}
+        for name, path, rows in (("before", tips, recs), ("after", f, after)):
+            q = quality.compute(md, tips=path, rules=qr)["local"]
+            res[name] = dict(_counts(rows, cfg), cq2={k: q[k] for k in ("tips_shown", "repeats", "max_per_topic", "topics",
+                                                                         "tip_lag_p50_s", "tip_lag_p90_s")},
+                             tip_lag_p95_s=_lag_p95(md, path, qr))
+    why: Dict[str, int] = {}
+    for x in dropped:
+        why[x["_why"]] = why.get(x["_why"], 0) + 1
+    res["dropped"] = why
+    res["_dropped"] = dropped
+    return res
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--md", required=True, help="the call's transcript (<stem>.app.md)")
+    ap.add_argument("--json", action="store_true", help="print the numbers only")
+    ap.add_argument("--dropped", action="store_true", help="also list the dropped cards (time, why, gist): call text, keep it off the repo")
+    a = ap.parse_args(argv)
+    res = compare(Path(a.md))
+    dropped = res.pop("_dropped")
+    print(json.dumps(res, ensure_ascii=False, indent=None if a.json else 2))
+    if a.dropped:
+        for x in dropped:
+            print(x.get("at"), x["_why"], x.get("level"), "|", x.get("topic") or x.get("q"), "|", str(x.get("gist"))[:80])
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

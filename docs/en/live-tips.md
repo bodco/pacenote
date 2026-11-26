@@ -3005,6 +3005,33 @@ changes what the window shows:
 The diet still applies: no tip about whose turn it is, no commitments for you, no invented numbers. To get the
 behaviour before co-driver, set `codriver: false` in the sidecar config.
 
+**One answer per topic (PB-105).** When the other side keeps coming back to one subject, the tips window no longer
+shows the same answer again every 10 to 30 seconds:
+
+- A topic that got a card in the last 3 minutes gets another one only when the other side asks again with new wording
+  (a question with words the topic has not had) or new facts (a number not said on it yet). A plain remark on the
+  topic is talk, not a new question. A topic gets at most 3 cards while it stays alive, and while it is still being
+  asked about, the 3 minutes count from the last time it was asked.
+- Once you (or a teammate: a voice on Our side, by its own mark or by its name in the call's people) answered the
+  topic aloud, follow-up cards on it are not shown, unless a new number or name comes up.
+- A card on a topic already answered is never red: red stays for a new direct question.
+- A card that says the opposite of a card shown in the last minute on the same fact ("X was in Phase 2" and "X was
+  not in Phase 2", or a "yes" and a "no" to one question) is not shown; the first one stays.
+- This covers the automatic tips (their short first line too), the "heard, searching" card and the answers of the
+  searches Pacenote starts by itself. HELP NOW, your typed questions, the interview role tips (observer, coach,
+  interviewer) and the presentation Q&A tips are never held; your typed answers count as shown, so an automatic card repeating one is held.
+
+It uses words and numbers of the cards and the transcript only: no extra AI call and no network, so tips come as
+fast as before. The limits are in `rules/diet.yaml > topic_gate`. To see the effect on a saved call (before and after,
+with the quality numbers of PB-91 for both):
+
+```bash
+python -m livetips_m0.topic_gate --md <project folder>/live/<date>-<title>/<call>.app.md
+```
+
+It runs the cards the call showed, in their order, through the same check; a card held back live could have let
+another card through, so the numbers are an estimate.
+
 ### 14.1z2 Change a call's project, Prepare again, a fuller Quick, Help improve Pacenote (0.10.1, beta)
 
 - **Every way into a preparation opens the Meeting Sheet.** "Start a call now" on Home (⌘N), "Start a call" in the
