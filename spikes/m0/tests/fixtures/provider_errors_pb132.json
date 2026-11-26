@@ -1,0 +1,110 @@
+{
+  "_about": "PB-132: provider error bodies for no credit or quota, a rejected key and passing errors. None is verified against the providers' current docs yet: the PB-132 step had no web access, so the bodies follow the shapes already in this repo and the local Anthropic SDK, and must be checked (and 'verified' set) before release. The billing page URLs in LiveTipsCore AICredit.billingURLs too. Messages are samples; the providers never pass them on (only codes), except the Claude Code and Codex CLIs, whose text is the only signal.",
+  "anthropic": {
+    "billing_error": {
+      "status": 402,
+      "body": {"type": "error", "error": {"type": "billing_error", "message": "There is an issue with your billing."}},
+      "expect": "credit",
+      "verified": false,
+      "source": "only the type name is verified: anthropic Python SDK 0.125.0, anthropic/types/shared/billing_error.py (generated from Anthropic's OpenAPI spec): BillingError, type Literal['billing_error']. The HTTP status (402) and the message are not; check docs.claude.com errors page"
+    },
+    "credit_balance_too_low": {
+      "status": 400,
+      "body": {"type": "error", "error": {"type": "invalid_request_error", "message": "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."}},
+      "expect": "credit",
+      "verified": false,
+      "source": "the text already matched by livetips_m0.routing since 0.8.2 (tests/test_routing.py); check docs.claude.com errors page"
+    },
+    "authentication_error": {
+      "status": 401,
+      "body": {"type": "error", "error": {"type": "authentication_error", "message": "invalid x-api-key"}},
+      "expect": "auth",
+      "verified": false,
+      "source": "anthropic SDK 0.125.0 maps 401 to AuthenticationError; body text to check"
+    },
+    "rate_limit_error": {
+      "status": 429,
+      "body": {"type": "error", "error": {"type": "rate_limit_error", "message": "Number of request tokens has exceeded your per-minute rate limit"}},
+      "expect": null,
+      "verified": false,
+      "source": "anthropic SDK 0.125.0 maps 429 to RateLimitError; body text to check"
+    },
+    "overloaded_error": {
+      "status": 529,
+      "body": {"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}},
+      "expect": null,
+      "verified": false,
+      "source": "anthropic SDK 0.125.0 has OverloadedError; body text to check"
+    }
+  },
+  "openai": {
+    "insufficient_quota": {
+      "status": 429,
+      "body": {"error": {"message": "You exceeded your current quota, please check your plan and billing details.", "type": "insufficient_quota", "param": null, "code": "insufficient_quota"}},
+      "expect": "credit",
+      "verified": false,
+      "source": "the code already matched by livetips_m0.routing since 0.9.0; check platform.openai.com/docs/guides/error-codes"
+    },
+    "rate_limit_exceeded": {
+      "status": 429,
+      "body": {"error": {"message": "Rate limit reached for requests", "type": "requests", "param": null, "code": "rate_limit_exceeded"}},
+      "expect": null,
+      "verified": false,
+      "source": "check platform.openai.com/docs/guides/error-codes"
+    },
+    "invalid_api_key": {
+      "status": 401,
+      "body": {"error": {"message": "Incorrect API key provided", "type": "invalid_request_error", "param": null, "code": "invalid_api_key"}},
+      "expect": "auth",
+      "verified": false,
+      "source": "check platform.openai.com/docs/guides/error-codes"
+    }
+  },
+  "gemini": {
+    "prepaid_credit_depleted": {
+      "status": 429,
+      "body": {"error": {"code": 429, "message": "Your prepayment credits are depleted. Please go to AI Studio to manage your project and billing.", "status": "RESOURCE_EXHAUSTED"}},
+      "expect": "credit",
+      "verified": false,
+      "source": "the owner's case of 26.11 (a negative balance in Google AI Studio); exact text to check in ai.google.dev/gemini-api/docs/troubleshooting and billing"
+    },
+    "daily_quota": {
+      "status": 429,
+      "body": {"error": {"code": 429, "message": "You exceeded your current quota, please check your plan and billing details.", "status": "RESOURCE_EXHAUSTED", "details": [{"@type": "type.googleapis.com/google.rpc.QuotaFailure", "violations": [{"quotaMetric": "generativelanguage.googleapis.com/generate_content_free_tier_requests", "quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]}]}},
+      "expect": "credit",
+      "verified": false,
+      "source": "google.rpc.QuotaFailure shape; check ai.google.dev/gemini-api/docs/rate-limits"
+    },
+    "per_minute_rate_limit": {
+      "status": 429,
+      "body": {"error": {"code": 429, "message": "You exceeded your current quota, please check your plan and billing details.", "status": "RESOURCE_EXHAUSTED", "details": [{"@type": "type.googleapis.com/google.rpc.QuotaFailure", "violations": [{"quotaMetric": "generativelanguage.googleapis.com/generate_content_paid_tier_input_token_count", "quotaId": "GenerateContentPaidTierInputTokensPerModelPerMinute"}]}]}},
+      "expect": null,
+      "verified": false,
+      "source": "google.rpc.QuotaFailure shape; check ai.google.dev/gemini-api/docs/rate-limits"
+    },
+    "billing_off": {
+      "status": 400,
+      "body": {"error": {"code": 400, "message": "Gemini API free tier is not available in your country. Please enable billing on your project in Google AI Studio.", "status": "FAILED_PRECONDITION"}},
+      "expect": "credit",
+      "verified": false,
+      "source": "already matched by livetips_m0.routing since 0.9.3; check ai.google.dev/gemini-api/docs/troubleshooting"
+    },
+    "permission_denied": {
+      "status": 403,
+      "body": {"error": {"code": 403, "message": "Method doesn't allow unregistered callers.", "status": "PERMISSION_DENIED"}},
+      "expect": "auth",
+      "verified": false,
+      "source": "check ai.google.dev/gemini-api/docs/troubleshooting"
+    }
+  },
+  "claude_account": {
+    "usage_limit": {"text": "ClaudeCode: You've hit your limit · resets 3pm (Europe/Kyiv)", "expect": "limit", "verified": false,
+                    "source": "the text already matched by livetips_m0.routing since 0.10.0"},
+    "credit_balance": {"text": "ClaudeCode: Credit balance is too low", "expect": "credit", "verified": false,
+                       "source": "Claude Code with API billing; already matched by the generic rule"}
+  },
+  "chatgpt_account": {
+    "usage_limit": {"text": "Codex: usage limit reached (try again at 12:48 PM)", "expect": "limit", "verified": false,
+                    "source": "codex_provider.limit_error turns Codex's own message (recorded in CoreChecks codexMsg: 'visit https://chatgpt.com/settings/usage to purchase more credits') into this text"}
+  }
+}

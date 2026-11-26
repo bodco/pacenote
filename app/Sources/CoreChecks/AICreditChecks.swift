@@ -1,0 +1,92 @@
+import Foundation
+import LiveTipsCore
+
+/// PB-132 (owner 26.11): an AI with no credit or quota, one check group per acceptance line.
+func aiCreditPB132() {
+    typealias C = AICredit
+    let chain = AIChain.defaults(localOn: false)
+    let credit = AIOut.State(down: true, reason: "credit", since: 1000, checked: 1000)
+    // 1. its own state: no credit (API) and the plan limit (account) are "no credit or quota"; a rejected key, a
+    // signed-out account and a passing error are not
+    expect(C.isOut(credit) && C.isOut(AIOut.State(down: true, reason: "limit")), "PB-132 a1: credit and limit are no credit or quota")
+    for r in ["auth", "error", "missing", "no_key", ""] {
+        expect(!C.isOut(AIOut.State(down: true, reason: r)), "PB-132 a1: \(r.isEmpty ? "no reason" : r) is not no credit")
+    }
+    expect(!C.isOut(AIOut.State(down: false, reason: "credit")) && !C.isOut(nil), "PB-132 a1: an AI that answers again is not out")
+    expect(AIKeyRejected.mark(route: "gemini", reason: "credit", text: "Gemini: HTTP 429 (RESOURCE_EXHAUSTED credits_depleted)", previous: nil) == nil,
+           "PB-132 a1: no credit never marks the key rejected")
+    // 2. the cheap check: at most once per 30 min per route, only the AIs the jobs use, never the local model or a
+    // rejected key
+    expect(C.checkDue(last: nil, now: 5000) && !C.checkDue(last: 5000, now: 5000 + 1799) && C.checkDue(last: 5000, now: 5000 + 1800),
+           "PB-132 a2: at most once per 30 minutes")
+    expect(C.checkDue(last: 9000, now: 5000), "PB-132 a2: a clock set back checks again")
+    let routes = C.checkRoutes(chosen: ["prep": "code", "tips": "gemini", "after": "gemini"], connected: ["code", "gemini", "openai"], rejected: [])
+    expect(routes == ["code", "gemini"], "PB-132 a2: one check per AI the jobs use (\(routes))")
+    expect(C.checkRoutes(chosen: ["prep": "local", "tips": "openai", "after": "api"], connected: ["local", "openai", "api"], rejected: ["openai"]) == ["api"],
+           "PB-132 a2: never the local model or a rejected key")
+    expect(C.checkRoutes(chosen: ["prep": "codex", "tips": "codex", "after": "codex"], connected: [], rejected: []).isEmpty,
+           "PB-132 a2: an AI that is not connected is not checked")
+    // 3. the warning before the call names the AI that takes over, or says the notes will not be made
+    let chosen = ["prep": "gemini", "tips": "api", "after": "gemini"]
+    var w = C.warnings(chosen: chosen, chain: chain, connected: ["gemini", "code", "api"], auto: true, out: ["gemini": credit], rejected: [])
+    expect(w == [C.Warning(job: "after", route: "gemini", fallback: "code")], "PB-132 a3: notes on Gemini with no credit go to the Claude account (\(w))")
+    w = C.warnings(chosen: chosen, chain: chain, connected: ["gemini"], auto: true, out: ["gemini": credit], rejected: [])
+    expect(w == [C.Warning(job: "after", route: "gemini", fallback: nil)], "PB-132 a3: no other AI: notes will not be made")
+    w = C.warnings(chosen: chosen, chain: chain, connected: ["gemini", "code", "api"], auto: false, out: ["gemini": credit], rejected: [])
+    expect(w.first?.fallback == nil, "PB-132 a3: automatic switching off: nothing takes over")
+    w = C.warnings(chosen: chosen, chain: chain, connected: ["gemini", "code", "openai"], auto: true,
+                   out: ["gemini": credit, "code": AIOut.State(down: true, reason: "limit")], rejected: [])
+    expect(w.first?.fallback == "openai", "PB-132 a3: the fallback skips an AI out of quota too (\(w))")
+    w = C.warnings(chosen: chosen, chain: chain, connected: ["gemini", "code", "openai"], auto: true,
+                   out: ["gemini": credit, "code": AIOut.State(down: true, reason: "auth")], rejected: ["openai"])
+    expect(w.first?.fallback == nil, "PB-132 a3: never a signed-out account or a rejected key as the fallback (\(w))")
+    w = C.warnings(chosen: ["tips": "gemini", "after": "gemini"], chain: chain, connected: ["gemini", "api"], auto: true,
+                   out: ["gemini": credit], rejected: [])
+    expect(w.map(\.job) == ["after", "tips"], "PB-132 a3: one warning for the notes and one for the tips")
+    expect(C.warnings(chosen: chosen, chain: chain, connected: ["gemini", "code"], auto: true, out: [:], rejected: []).isEmpty,
+           "PB-132 a3: no warning while the AI has credit")
+    // the warning stays while the recheck is due (keyed on the state, not on when it is checked again)
+    let old = AIOut.State(down: true, reason: "credit", since: 10, checked: 10)
+    expect(AIOut.due(old, now: 100_000) && C.warnings(chosen: chosen, chain: chain, connected: ["gemini"], auto: true, out: ["gemini": old], rejected: []).count == 1,
+           "PB-132 a3: the warning does not vanish every 15 minutes")
+    let reset = AIOut.State(down: true, reason: "limit", since: 10, checked: 10, until: 500)
+    expect(C.isOut(reset, now: 400) && !C.isOut(reset, now: 500), "PB-132 a3: an account limit ends at its reset time")
+    expect(C.warnings(chosen: ["after": "code"], chain: chain, connected: ["code"], auto: true, out: ["code": reset], rejected: [], now: 600).isEmpty,
+           "PB-132 a3: no stale warning after the reset time, as the status icon shows OK")
+    // 5. Settings > AI and the health badge: "no credit or quota", red, with the billing page
+    var inp = AIStatus.Input(connected: ["gemini", "code"], chosen: ["tips": "gemini", "prep": "code", "after": "gemini"], chain: chain,
+                             out: ["gemini": credit], now: 2000)
+    var rows = AIStatus.rows(inp)
+    expect(rows.first { $0.route == "gemini" }?.status.key == "ai.status.state.noCredit" && AIStatus.level(rows) == .out,
+           "PB-132 a5: the badge says no credit or quota, red")
+    inp.now = 100_000          // the recheck is due: still no credit, not "checking"
+    rows = AIStatus.rows(inp)
+    expect(rows.first { $0.route == "gemini" }?.status.key == "ai.status.state.noCredit", "PB-132 a5: stays no credit until a check passes")
+    inp.out = ["gemini": AIOut.State(down: true, reason: "auth", since: 1000, checked: 1000)]
+    expect(AIStatus.rows(inp).first { $0.route == "gemini" }?.status.key != "ai.status.state.noCredit", "PB-132 a5: a rejected key is not shown as no credit")
+    for r in ["api", "code", "openai", "codex", "gemini"] {
+        expect(C.billingURL(r)?.scheme == "https", "PB-132 a5: a billing page for \(r)")
+    }
+    expect(C.billingURL("local") == nil, "PB-132 a5: the local model has no billing page")
+    // 4. the call page says which AI made the notes
+    let notes = "## Meeting notes\n\n### TL;DR\nDone.\n\nCoverage: numbers 4/4. Made 2026-11-26 10:20 by gemini-3.5-flash via gemini.\n"
+    expect(MeetingNotes.madeVia(notes) == "gemini", "PB-132 a4: the notes name the AI that made them")
+    expect(MeetingNotes.madeVia("Coverage: numbers 4/4. Made 2026-11-05 10:20 by claude-sonnet-5-5.\n") == nil, "PB-132 a4: older notes name none")
+    expect(MeetingNotes.madeVia("Made by Mike via email.") == nil, "PB-132 a4: only a known AI route")
+    // 7. texts in EN and UK, no long dash
+    let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    func keys(_ lang: String) -> [String: String] {
+        let d = (try? Data(contentsOf: app.appendingPathComponent("Resources/i18n/\(lang).json"))) ?? Data()
+        return ((try? JSONSerialization.jsonObject(with: d)) as? [String: String]) ?? [:]
+    }
+    let en = keys("en"), uk = keys("uk")
+    let used = ["ai.reason.credit", "ai.credit.alert", "ai.credit.billing", "ai.credit.warn.after.fallback", "ai.credit.warn.after.none",
+                "ai.credit.warn.tips.fallback", "ai.credit.warn.tips.none", "ai.status.state.noCredit", "page.mn.madeBy"]
+    for k in used {
+        expect(en[k]?.isEmpty == false && uk[k]?.isEmpty == false, "PB-132 a7: \(k) in EN and UK")
+        expect(!(en[k] ?? "").contains("\u{2014}") && !(uk[k] ?? "").contains("\u{2014}"), "PB-132 a7: \(k) has no long dash")
+    }
+    expect((en["ai.credit.warn.after.none"] ?? "").contains("Notes will not be made"), "PB-132 a3: the words the owner asked for")
+    expect((en["ai.credit.warn.after.fallback"] ?? "").contains("{fallback}") && (uk["ai.credit.warn.after.fallback"] ?? "").contains("{fallback}"),
+           "PB-132 a3: the warning names the AI that takes over")
+}

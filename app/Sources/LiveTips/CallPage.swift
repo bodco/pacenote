@@ -570,6 +570,10 @@ struct CallPageView: View {
             Text(L("page.mn.unclear") + ": " + m.unclear.map { CallNotes.plain($0.text) }.joined(separator: "; "))
                 .font(t.homeText(13)).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
         }
+        // PB-132: which AI made the notes (another one than chosen after a switch, e.g. on no credit)
+        if let via = (try? String(contentsOfFile: CallNotes.path(file), encoding: .utf8)).flatMap(MeetingNotes.madeVia) {
+            Text(L("page.mn.madeBy", ["route": AIRoute.name(via)])).font(t.homeText(13)).foregroundStyle(PN.C.text3)
+        }
     }
 
     /// One line of the right column: the text and its time as a link to the transcript.

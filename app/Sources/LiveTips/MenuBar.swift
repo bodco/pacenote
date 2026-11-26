@@ -37,6 +37,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MainActor.assumeIsolated { AnalyticsTracker.shared.start() }  // 0.19.0 (S4, D43): product analytics v2, hourly
         MainActor.assumeIsolated { AIStatusModel.shared.start() }    // 0.10.0 (status fix): limits known from launch
         MainActor.assumeIsolated { AIUsageProbe.shared.start() }     // 0.10.0 (owner 12.11): account usage numbers, 60 s after launch
+        // PB-132: the AIs of the jobs checked for credit 60 s after launch (the accounts' sign-in is known by then)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 60) { MainActor.assumeIsolated { AIRoute.checkCredit("launch") } }
         MainActor.assumeIsolated { EvidenceService.shared.start() }  // PB-52 G2 (S5): project memory, only with the flag evidence_store
         // 0.9.5: recordings that were on their way to Google Drive when the app quit go on (after the accounts load)
         DispatchQueue.main.asyncAfter(deadline: .now() + 20) { MainActor.assumeIsolated { DriveRecordings.shared.resumeQueue(); CallSyncService.shared.start(); CRMCallLogger.start() } }
@@ -357,7 +359,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let s = AIStatusModel.shared
             if AIStatusModel.shot == nil && AIRoute.rejected() != s.rejected { s.refresh(force: true) }
             let rejected: NoticeLevel? = s.rejected.isEmpty ? nil : .error
-            return [unread, muted, rejected].compactMap { $0 }.max { $0.rank < $1.rank }
+            // PB-132: the notes or the tips would run on an AI with no credit or quota: red with no AI to take over
+            let credit: NoticeLevel? = s.creditWarnings.isEmpty ? nil : s.creditWarnings.contains { $0.fallback == nil } ? .error : .warning
+            return [unread, muted, rejected, credit].compactMap { $0 }.max { $0.rank < $1.rank }
         }
         item?.button?.image = Brand.menuBarImage(icon, notice: dot)
         item?.button?.contentTintColor = nil

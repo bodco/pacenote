@@ -181,7 +181,8 @@ class OpenAIProvider(Provider):
                     self._stream(c, response, on_text)
             except urllib.error.HTTPError as err:
                 # Never the message or the body: they may echo the prompt or credentials; param and code only.
-                why = api_error(err) if err.code == 400 else ""
+                # PB-132: a 429 too, so "insufficient_quota" (no credit) is told from a rate limit by its code
+                why = api_error(err) if err.code in (400, 429) else ""
                 c.error = "OpenAI: HTTP " + str(err.code) + (" (" + why + ")" if why else "")
                 # a newer model that rejects this effort: once more with "low"
                 if not effort_retried and why.startswith("reasoning.effort") and body["reasoning"]["effort"] != "low":

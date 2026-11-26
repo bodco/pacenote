@@ -298,7 +298,9 @@ OUT_REASONS = [
     # 0.9.3: Gemini: 401 a bad key, 403 no permission, 402 prepay credit gone, 429 quota_exceeded the day's quota,
     # 400 failed_precondition billing off. A plain 429 (rate_limit_exceeded) is a passing error: not listed.
     ("gemini", "auth", ("http 401", "http 403")),
-    ("gemini", "credit", ("http 402", "quota_exceeded", "failed_precondition")),
+    # PB-132: the provider reads the error body into safe codes (gemini_provider.error_codes): a daily QuotaFailure
+    # is "quota_exceeded", a prepaid credit that is gone "credits_depleted"; a per-minute RESOURCE_EXHAUSTED passes.
+    ("gemini", "credit", ("http 402", "quota_exceeded", "failed_precondition", "credits_depleted")),
     (None, "no_key", ("no api key",)),
     (None, "missing", ("noroute", "not installed")),
     (None, "credit", ("credit balance", "billing", "insufficient", "out of credits")),
@@ -704,18 +706,26 @@ class RoutedProvider(Provider):
             return False
         return self.probe(route)
 
-    def probe(self, route: str) -> bool:
-        """A one-word request on the route: it answers, so the job may go back to it."""
+    def probe(self, route: str, precheck: bool = False) -> bool:
+        """A one-word request on the route: it answers, so the job may go back to it.
+        PB-132 `precheck` (the app's check at launch, before a preparation and before a call): only an outage with a
+        reason (no credit or quota, a limit, a bad key) is written; a passing error (offline, a timeout, a rate limit)
+        leaves the state as it was, so a launch without the internet does not move the jobs."""
         leg = self.legs.get(route)
         if leg is None:
-            self.state.mark_down(route, "no_key" if route in ("api", "openai") else "missing")
+            if not precheck:
+                self.state.mark_down(route, "no_key" if route in ("api", "openai") else "missing")
             return False
         self.state.touch(route)
         c = leg.complete(model=PING_MODEL[route], system=[{"text": "Reply with OK."}], user="OK?", max_tokens=5,
                          cache_ttl=None, extra=None)
         note_account_usage(route, c.account_usage, self.state.path)
         if c.error:
-            self.state.mark_down(route, out_reason(route, c.error) or "error", c.reset_at or reset_time(c.error), error=c.error)
+            why = out_reason(route, c.error)
+            cur = self.state.read().get(route) or {}
+            if not why and (precheck or (cur.get("down") and cur.get("reason") in ("credit", "limit"))):
+                return False        # PB-132: a timeout on a recheck keeps "no credit or quota", the truth until it passes
+            self.state.mark_down(route, why or "error", c.reset_at or reset_time(c.error), error=c.error)
             return False
         self.state.mark_up(route)
         return True
@@ -900,13 +910,15 @@ def main(argv=None) -> int:
     `status`: the shared state."""
     ap = argparse.ArgumentParser(description="Pacenote AI routes: check a way to Claude, show the shared state")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("ping").add_argument("--route", choices=ROUTES, required=True)
+    ping = sub.add_parser("ping")
+    ping.add_argument("--route", choices=ROUTES, required=True)
+    ping.add_argument("--precheck", action="store_true", help="PB-132: write only an outage with a reason (no credit, a bad key)")
     sub.add_parser("status")
     a = ap.parse_args(argv)
     st = RouteState()
     if a.cmd == "ping":
         legs = make_legs(os.environ.get("CLAUDE_API", ""), os.environ.get("CLAUDE_WORKSPACE", ""), find_claude_cli(), 30.0, 60.0)
-        RoutedProvider("ping", a.route, legs, auto=False, state=st).probe(a.route)
+        RoutedProvider("ping", a.route, legs, auto=False, state=st).probe(a.route, precheck=a.precheck)
     print(json.dumps(st.read()))
     return 0
 

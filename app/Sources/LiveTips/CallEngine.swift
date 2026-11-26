@@ -177,6 +177,9 @@ final class CallEngine {
         EditLog.callType = String(((request["call_type"] as? String) ?? "").prefix(20))   // 0.9.4: kept with every correction
         if isRunning { return "A call is already running" }
         if let first = problems().first { return first }
+        // PB-132: the AIs of the tips and the notes checked for credit as the call starts (at most once per 30 min), so
+        // an AI with none is marked out and the engine starts on the next one
+        DispatchQueue.main.async { MainActor.assumeIsolated { AIRoute.checkCredit("call start") } }
         Task { @MainActor in SiteResearchSession.stopAll() }                    // PB-37: nothing of "Research this website" runs during a call
         verifyCore()
         if let err = ensureAudioHelper() { return err }

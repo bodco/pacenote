@@ -27,6 +27,22 @@ Pacenote. Earlier versions are described in the commit messages and in
   with a server that does not have them nothing changes except the new Touch ID switch. The staff Reset 2FA, the
   organization policy, the email notice and the console sign-in are server and console work.
 
+- **An AI with no credit or quota left is caught before the call, and the notes go to another AI (PB-132).** A key
+  can be valid while its account has no money left (a negative balance in Google AI Studio, an empty Claude or
+  OpenAI balance, a daily quota used up), so the key check passed and the notes simply failed after the call. Now
+  "no credit or quota" is its own state, apart from "key rejected" and "not answering". Pacenote sends one tiny
+  request to each AI the preparation, the tips and the notes use 60 s after launch, when Get ready opens and when a
+  call starts (at most once per 30 minutes per AI; a lost connection or a timeout changes nothing). When the AI of the
+  notes or the tips has no credit, Get ready and the menu bar panel say so before the call and name the AI that takes
+  over, or say "Notes will not be made" when none can; the menu bar icon gets a dot. During and after a call an AI
+  that runs out switches to the next one the same way a rejected key does, and the call page says which AI made the
+  notes ("Notes made by Claude account"). Settings > AI and the AI status icon show "no credit or quota" with Open
+  billing page. Also fixed: an OpenAI key with no credit (HTTP 429 insufficient_quota) was taken for a passing rate
+  limit, and a Gemini key with no prepaid credit or with its daily quota used up looked the same as a per-minute
+  limit; neither switched the job. Logs and analytics name only the AI and the state, never a key, a balance or the
+  text of a request. Out of scope: the balance amount, buying credit. **Before release:** the provider error texts
+  (spikes/m0/tests/fixtures/provider_errors_pb132.json, all marked unverified, the Gemini prepaid-credit wording
+  most of all) and the five billing page links are checked against each provider's current docs.
 - **A rejected API key is no longer offered as an AI, and you see it at once (PB-97).** Before, a Claude API, OpenAI
   API or Gemini API key that the provider rejected (HTTP 401 or 403) stayed in every AI picker, the automatic choice
   could still put a job on it, and the only sign was inside the key's details. Now a key that fails its check in

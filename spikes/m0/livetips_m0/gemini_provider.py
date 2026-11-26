@@ -41,12 +41,40 @@ def api_error(err):
         e = json.loads(err.read().decode("utf-8", "replace")).get("error", {}) or {}
     except Exception:  # noqa: BLE001
         return ""
-    return " ".join(str(e[k]) for k in ("status", "code") if isinstance(e.get(k), str) and 0 < len(e[k]) <= 40)
+    return error_codes(e)
+
+
+# PB-132: the words of a Gemini error message that mean the prepaid credit of the project is gone or billing is off.
+# Only a fixed code goes on ("credits_depleted"), never the message. UNVERIFIED against Google's docs in the PB-132
+# step (no web access there): check the exact text before merge.
+CREDIT_WORDS = ("prepayment", "prepaid", "credits are depleted", "credit balance", "billing account")
+
+
+def error_codes(e):
+    """PB-132: the safe codes of a Gemini error object: its status ("RESOURCE_EXHAUSTED"), a string code, the reason of
+    an ErrorInfo detail, "quota_exceeded" when a QuotaFailure names a daily quota (a per-minute one is a passing rate
+    limit) and "credits_depleted" when the message speaks of the prepaid credit. Never the message itself."""
+    if not isinstance(e, dict):
+        return ""
+    out = [str(e[k]) for k in ("status", "code") if isinstance(e.get(k), str) and 0 < len(e[k]) <= 40]
+    for d in e.get("details") or []:
+        if not isinstance(d, dict):
+            continue
+        r = d.get("reason")
+        if isinstance(r, str) and 0 < len(r) <= 40 and r.replace("_", "").isalnum():
+            out.append(r)
+        for v in d.get("violations") or []:
+            q = str((v or {}).get("quotaId") or "") if isinstance(v, dict) else ""
+            if "perday" in q.lower() and "quota_exceeded" not in out:
+                out.append("quota_exceeded")
+    msg = str(e.get("message") or "").lower()
+    if any(w in msg for w in CREDIT_WORDS):
+        out.append("credits_depleted")
+    return " ".join(out)
 
 
 def chunk_error(chunk):
-    e = chunk.get("error") or {}
-    why = " ".join(str(e[k]) for k in ("status", "code") if isinstance(e.get(k), str) and 0 < len(e[k]) <= 40)
+    why = error_codes(chunk.get("error") or {})
     return "Gemini: " + (why or "stream error")
 
 

@@ -32,6 +32,15 @@ public enum MeetingNotes {
 
     public static let heading = "## Meeting notes"
 
+    /// PB-132: the AI route that made the notes, from their coverage line ("Made 2026-11-26 10:20 by gemini-3.5-flash via
+    /// gemini."; livetips_m0.callnotes.made_line); nil for notes written before PB-132 or by hand.
+    public static func madeVia(_ text: String) -> String? {
+        guard let rx = try? NSRegularExpression(pattern: #"Made [^\n]* via (api|code|openai|codex|gemini|local)\."#),
+              let m = rx.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+              let r = Range(m.range(at: 1), in: text) else { return nil }
+        return String(text[r])
+    }
+
     /// 0.17.0 (smoke 16.11, "No notes yet." with notes there): the one sentence a Home card shows. A summary section
     /// ("Summary", "Підсумок", "Коротко") first, as before; else the TL;DR of "## Meeting notes", which is what the app's
     /// own notes have. nil when neither has a sentence (or it only says there is nothing).

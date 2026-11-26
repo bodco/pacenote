@@ -31,6 +31,10 @@ final class AIStatusModel: ObservableObject {
     /// PB-97: the API keys that were rejected (401 or 403) and the status (0: unknown). Home, Settings > AI and the
     /// menu bar icon show them; a change moves the jobs off a rejected key (AIRoute.autoAssign).
     @Published private(set) var rejected: [String: Int] = [:]
+    /// PB-132: the AIs out for no credit or quota (in the order of Settings > AI) and the warnings for the notes and
+    /// the tips (Get ready, the menu bar panel and its dot, Settings > AI).
+    @Published private(set) var noCredit: [String] = []
+    @Published private(set) var creditWarnings: [AICredit.Warning] = []
     private var lastRefresh = Date.distantPast
     private var codexCache: (at: Date, usage: AIAccountUsage.Usage?)?
     static var shot: (level: AIStatus.Level, rows: [RowText], recent: [String])?   // offscreen pictures only
@@ -83,6 +87,13 @@ final class AIStatusModel: ObservableObject {
                                    spend: SpendWatch.monthSpend(), limits: limits, now: Date().timeIntervalSince1970)
         let rs = AIStatus.rows(input)
         level = AIStatus.level(rs)
+        let outs = AIRoute.outStates()
+        let t = Date().timeIntervalSince1970
+        let nc = AICredit.outRoutes(outs, order: AIChain.defaultOrder, now: t).filter { connectedSet.contains($0) }
+        if nc != noCredit { noCredit = nc }
+        let cw = AICredit.warnings(chosen: ["tips": c.ai.tips, "after": c.ai.after], chain: c.ai.chain, connected: AIRoute.confirmed(),
+                                   auto: c.ai.autoSwitch, out: outs, rejected: Set(rej.keys), now: t)
+        if cw != creditWarnings { creditWarnings = cw }
         let now = Date().timeIntervalSince1970
         rows = rs.map { r in
             // 0.10.0 (owner 12.11): the time of the account's last report, its own run or the usage probe
@@ -229,6 +240,7 @@ struct AIStatusList: View {
                     }
                     Text(r.jobs).font(PN.Font.caption).foregroundStyle(PN.C.text2)
                     Text(r.usage).font(PN.Font.caption).foregroundStyle(PN.C.text3)
+                    if m.noCredit.contains(r.id) { NoCreditBillingLink(route: r.id) }     // PB-132
                 }
                 .fixedSize(horizontal: false, vertical: true)
             }

@@ -229,7 +229,9 @@ enum AIRoute {
         // failed_precondition billing is off; a plain 429 (rate_limit_exceeded) passes. Same as livetips_m0.routing.
         if r == gemini {
             if e.contains("http 401") || e.contains("http 403") { return "auth" }
-            return e.contains("http 402") || e.contains("quota_exceeded") || e.contains("failed_precondition") ? "credit" : nil
+            // PB-132: "credits_depleted" (the prepaid credit is gone, gemini_provider.error_codes)
+            return e.contains("http 402") || e.contains("quota_exceeded") || e.contains("failed_precondition")
+                || e.contains("credits_depleted") ? "credit" : nil
         }
         if r == openai {      // 0.9.3: same as livetips_m0.routing: 401 and 403 a bad key, insufficient_quota no credit
             if e.contains("http 401") || e.contains("http 403") { return "auth" }
@@ -365,11 +367,54 @@ enum AIRoute {
         }
     }
 
+    // MARK: PB-132 (owner 26.11): no credit or quota
+
+    /// When each route was last checked for credit (this app run; a relaunch checks again, still at most one request).
+    @MainActor private static var creditCheckedAt: [String: Double] = [:]
+    @MainActor private static var creditChecking = Set<String>()
+
+    /// The cheap check of the AIs the jobs use: a one-word request each (no provider has a free endpoint that tells a
+    /// key with no credit from a working one: the model lists answer either way), at most once per 30 minutes per
+    /// route (AICredit.checkDue). Only an outage with a reason is written (`--precheck`), so an offline launch moves
+    /// nothing. Called at launch, when Get ready opens and when a call starts. Logs and telemetry name only the route,
+    /// the provider and the state.
+    @MainActor static func checkCredit(_ why: String) {
+        guard AIStatusModel.shot == nil, !SheetShots.active else { return }     // offscreen pictures: no requests
+        let c = AppConfig.load(from: AppPaths.config)
+        guard !c.engine.sidecarPython.isEmpty, !c.engine.sidecarDir.isEmpty else { return }
+        let e = effective(c), now = Date().timeIntervalSince1970
+        let routes = AICredit.checkRoutes(chosen: ["prep": e.ai.prep, "tips": e.ai.tips, "after": e.ai.after],
+                                          connected: confirmed(), rejected: Set(rejected().keys))
+            .filter { AICredit.checkDue(last: creditCheckedAt[$0], now: now) && !creditChecking.contains($0) }
+        guard !routes.isEmpty else { return }
+        for r in routes { creditCheckedAt[r] = now; creditChecking.insert(r) }
+        let before = outStates()
+        DispatchQueue.global().async {
+            for r in routes { runPing(r, config: c, precheck: true) }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    let after = outStates()
+                    for r in routes {
+                        creditChecking.remove(r)
+                        let out = AICredit.isOut(after[r])
+                        if out != AICredit.isOut(before[r]) || out {
+                            AppLog.app("AI credit check (\(why)): \(r) " + (out ? "no credit or quota" : "ok"))
+                        }
+                        if out && !AICredit.isOut(before[r]) {
+                            AnalyticsTracker.shared.error("ai", "quota", provider: Analytics.provider(route: r))
+                        }
+                    }
+                    AIStatusModel.shared.refresh(force: true)
+                }
+            }
+        }
+    }
+
     @discardableResult
-    private static func runPing(_ r: String, config c: AppConfig) -> Bool {
+    private static func runPing(_ r: String, config c: AppConfig, precheck: Bool = false) -> Bool {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: c.engine.sidecarPython)
-        p.arguments = ["-m", "livetips_m0.routing", "ping", "--route", r]
+        p.arguments = ["-m", "livetips_m0.routing", "ping", "--route", r] + (precheck ? ["--precheck"] : [])
         p.currentDirectoryURL = URL(fileURLWithPath: c.engine.sidecarDir)
         var env = env(job: "after", config: c)
         env["PYTHONDONTWRITEBYTECODE"] = "1"
