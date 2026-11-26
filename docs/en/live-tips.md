@@ -2859,8 +2859,10 @@ stay on the AI they moved to; choose the key's AI again in Settings > AI if you 
 AI Studio, an empty Claude or OpenAI balance, a daily quota used up), and an account can reach its plan's usage limit.
 Pacenote shows this as its own state, "no credit or quota", apart from "key rejected" and "not answering":
 
-- **The check.** 60 s after launch, when Get ready opens and when a call starts, Pacenote sends one tiny request (a
-  one-word answer) to each AI the preparation, the tips and the notes use, at most once per 30 minutes per AI. The key
+- **The check.** 60 s after launch, when Get ready opens, when a preparation starts or joins the line and when a call
+  starts, Pacenote sends one tiny request (a one-word answer) to each AI the preparation, the tips and the notes use,
+  at most once per 30 minutes per AI. On an OpenAI or Gemini key it asks the model each of those jobs uses, so a daily
+  quota on the notes model is seen even when a smaller model still answers. The key
   check in Settings only reads the model list to confirm the key, so this check makes a real request. A lost
   connection, a timeout or a short rate limit changes nothing; only "no credit or quota", a rejected key or a plan
   limit is written. A check that got no answer (for example a launch without the internet), or that found the AI with no
@@ -2876,9 +2878,10 @@ Pacenote shows this as its own state, "no credit or quota", apart from "key reje
   page**. Once you top up, the next check or request that passes clears the state.
 - **What counts.** Claude API: a billing error or "credit balance is too low". OpenAI API: HTTP 429 with the code
   insufficient_quota (a plain rate limit is not). Gemini API: HTTP 402, a daily quota (a per-minute one is not,
-  whatever reason or words Google gives with it), a prepaid credit that is gone (only on HTTP 429), or billing off. Claude and ChatGPT accounts: the plan's usage
+  whatever reason or words Google gives with it), a prepaid credit that is gone (only on HTTP 429), or billing off. Claude account: the plan's usage
   limit, in its own words (usage limit, 5-hour, session or weekly limit, out of usage); any other limit (a rate, context, output or file size
-  limit) is not. Logs and analytics
+  limit) is not. ChatGPT account: its own words (usage limit, hit your limit, purchase more credits). Any AI: "out of
+  credits" or a billing error. Logs and analytics
   name only the AI and the state, never a key, a balance or the text of a request.
 
 **The status icon.** On Home (top bar, next to the setup pill) and in the tips window header:

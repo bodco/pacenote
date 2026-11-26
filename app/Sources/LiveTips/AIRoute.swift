@@ -357,7 +357,7 @@ enum AIRoute {
     /// The cheap check of the AIs the jobs use: a one-word request each (the key check only reads a model list to confirm
     /// the key; no free endpoint that tells a key with no credit is cited yet, PB-132), at most once per 30 minutes per
     /// route (AICredit.checkDue); a check that got no answer or found the route out is not kept (AICredit.keepChecked), so
-    /// the next trigger checks again. Only an outage with a reason is written (`--precheck`), so an offline launch moves nothing. Called at launch, when Get ready opens and when a call starts. Logs and telemetry name only the route,
+    /// the next trigger checks again. Only an outage with a reason is written (`--precheck`), so an offline launch moves nothing. Called at launch, when Get ready opens, when a preparation starts or is queued (fix round 5) and when a call starts. Logs and telemetry name only the route,
     /// the provider and the state.
     @MainActor static func checkCredit(_ why: String) {
         guard AIStatusModel.shot == nil, !SheetShots.active else { return }     // offscreen pictures: no requests
@@ -371,7 +371,14 @@ enum AIRoute {
         for r in routes { creditCheckedAt[r] = now; creditChecking.insert(r) }
         let before = outStates()
         DispatchQueue.global().async {
-            let status = Dictionary(uniqueKeysWithValues: routes.map { ($0, pingStatus($0, config: c, precheck: true)) })
+            // fix round 5: an OpenAI or Gemini key is asked on the model of each job that uses it (Settings > AI), so
+            // a daily quota on the notes model is not cleared by a pass on a smaller one
+            let chosen = ["prep": e.ai.prep, "tips": e.ai.tips, "after": e.ai.after]
+            let status = Dictionary(uniqueKeysWithValues: routes.map { r in
+                (r, pingStatus(r, config: c, precheck: true, jobs: AICredit.checkJobs(route: r, chosen: chosen).map {
+                    "\($0)=" + (r == "gemini" ? c.ai.geminiModel($0) : r == "openai" ? c.ai.openaiModel($0) : "")
+                }))
+            })
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     let after = outStates()
@@ -395,14 +402,15 @@ enum AIRoute {
     }
 
     @discardableResult
-    private static func runPing(_ r: String, config c: AppConfig) -> Bool { pingStatus(r, config: c, precheck: false) == 0 }
+    private static func runPing(_ r: String, config c: AppConfig) -> Bool { pingStatus(r, config: c, precheck: false, jobs: []) == 0 }
 
     /// The exit status of `routing ping`, nil when it could not start. With `precheck`, AICredit.precheckNoAnswer
-    /// means the AI gave no answer.
-    private static func pingStatus(_ r: String, config c: AppConfig, precheck: Bool) -> Int32? {
+    /// means the AI gave no answer; `jobs` ("after=<model>") the models the check asks on an OpenAI or Gemini key.
+    private static func pingStatus(_ r: String, config c: AppConfig, precheck: Bool, jobs: [String]) -> Int32? {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: c.engine.sidecarPython)
-        p.arguments = ["-m", "livetips_m0.routing", "ping", "--route", r] + (precheck ? ["--precheck"] : [])
+        p.arguments = ["-m", "livetips_m0.routing", "ping", "--route", r]
+            + (precheck ? ["--precheck"] + jobs.flatMap { ["--job", $0] } : [])
         p.currentDirectoryURL = URL(fileURLWithPath: c.engine.sidecarDir)
         var env = env(job: "after", config: c)
         env["PYTHONDONTWRITEBYTECODE"] = "1"

@@ -129,6 +129,22 @@ func aiCreditPB132() {
     for (r, text, want) in rules {
         expect(C.outReason(r, text) == want, "PB-132 r2: \(r) \"\(text)\" is \(want ?? "a passing error")")
     }
+    // fix round 5 (review, 50): the cases pytest runs on livetips_m0.routing.out_reason give the same reason here
+    let shared = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().appendingPathComponent("spikes/m0/tests/fixtures/out_reason_cases_pb132.json")
+    let sharedCases = ((try? JSONSerialization.jsonObject(with: (try? Data(contentsOf: shared)) ?? Data())) as? [String: Any])?["cases"] as? [[Any]] ?? []
+    expect(sharedCases.count >= 30, "PB-132 r5: the shared out reason cases load (\(sharedCases.count))")
+    for c in sharedCases {
+        guard c.count == 3, let r = c[0] as? String, let text = c[1] as? String else { expect(false, "PB-132 r5: a shared case is [route, text, reason]"); continue }
+        let want = c[2] as? String
+        expect(C.outReason(r, text) == want, "PB-132 r5: shared \(r) \"\(text)\" is \(want ?? "a passing error")")
+    }
+    expect(C.outReason("codex", "Codex: You've hit your session limit") == nil, "PB-132 r5: a Claude plan-limit phrase is not a Codex limit")
+    // fix round 5 (review, 60): the check asks the model of each job that uses the route
+    expect(C.checkJobs(route: "gemini", chosen: ["prep": "code", "tips": "gemini", "after": "gemini"]) == ["tips", "after"],
+           "PB-132 r5: the check asks the tips and the notes model of a Gemini key")
+    expect(C.checkJobs(route: "openai", chosen: ["prep": "code", "tips": "gemini", "after": "gemini"]).isEmpty,
+           "PB-132 r5: a route no job uses asks nothing")
     // fix round 2: a check with no answer (offline at launch) is not kept, so the next trigger checks again
     expect(C.keepChecked(status: 0, out: false, at: 5000) == 5000, "PB-132 a2: a check that found the AI working waits 30 minutes")
     expect(C.keepChecked(status: C.precheckNoAnswer, out: false, at: 5000) == nil && C.keepChecked(status: nil, out: false, at: 5000) == nil

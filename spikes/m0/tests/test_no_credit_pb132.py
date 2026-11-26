@@ -291,3 +291,59 @@ def test_notes_say_which_ai_made_them():
         "by claude-code/sonnet via code.")
     assert callnotes.made_line("claude-sonnet-5-5", {}).endswith("by claude-sonnet-5-5.")
     assert time.strftime("%Y-%m-%d") in callnotes.made_line("m", {})
+
+
+SHARED = json.loads((Path(__file__).parent / "fixtures" / "out_reason_cases_pb132.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("route,text,want", SHARED["cases"])
+def test_shared_out_reason_cases(route, text, want):
+    """Fix round 5 (review, 50): the cases CoreChecks also runs on LiveTipsCore AICredit.outReason; a Claude plan-limit
+    phrase such as "session limit" is not a Codex limit."""
+    assert out_reason(route, text) == want
+
+
+def test_codex_limit_words_match_the_swift_list():
+    import re
+    from livetips_m0.routing import CODEX_LIMIT_WORDS
+    swift = (Path(__file__).parents[3] / "app" / "Sources" / "LiveTipsCore" / "AICredit.swift").read_text(encoding="utf-8")
+    m = re.search(r"codexLimitWords = \[([^\]]*)\]", swift)
+    assert m and tuple(re.findall(r'"([^"]*)"', m.group(1))) == CODEX_LIMIT_WORDS
+
+
+class ModelLeg(Leg):
+    """Fails only on one model: a daily quota of the notes model while a small model still answers."""
+    def __init__(self, bad_model, error):
+        super().__init__()
+        self.bad_model, self.bad_error, self.models = bad_model, error, []
+
+    def complete(self, **kw):
+        self.models.append(kw.get("model"))
+        self.error = self.bad_error if kw.get("model") == self.bad_model else None
+        return super().complete(**kw)
+
+
+def test_precheck_asks_the_notes_model_and_a_failure_stays(tmp_path, monkeypatch):
+    """Fix round 5 (review, 60): `ping --precheck --job after=<model>` asks the model the notes use on a Gemini key, so a
+    daily quota on it is not cleared by a pass on a smaller model; the first failure stops the check."""
+    from livetips_m0 import routing
+    state = tmp_path / "ai-routes.json"
+    monkeypatch.setenv("LT_AI_STATE", str(state))
+    leg = ModelLeg("gemini-3.8-flash", "Gemini: HTTP 429 (RESOURCE_EXHAUSTED daily-quota)")
+    monkeypatch.setattr(routing, "make_legs", lambda *a, **k: {"gemini": leg})
+    RouteState(str(state)).mark_down("gemini", "credit", error="Gemini: HTTP 429")
+    args = ["ping", "--route", "gemini", "--precheck", "--job", "tips=gemini-3.5-flash-lite", "--job", "after="]
+    assert routing.main(args) == 0
+    assert leg.models == ["gemini-3.5-flash-lite", "gemini-3.8-flash"]      # the notes' default model is asked
+    st = json.loads(state.read_text())["gemini"]
+    assert st["down"] is True and st["reason"] == "credit"
+    leg.bad_model = None
+    assert routing.main(["ping", "--route", "gemini", "--precheck", "--job", "after=gemini-3.8-flash"]) == 0
+    assert not RouteState(str(state)).is_down("gemini")
+
+
+def test_precheck_models_only_for_key_routes_that_pick_a_model():
+    from livetips_m0.routing import precheck_models
+    assert precheck_models("gemini", ["after=", "tips=gemini-x"]) == ["gemini-3.8-flash", "gemini-x"]
+    assert precheck_models("openai", ["after=gpt-q"]) == ["gpt-q"]
+    assert precheck_models("code", ["after=sonnet"]) == [] and precheck_models("api", ["after="]) == []

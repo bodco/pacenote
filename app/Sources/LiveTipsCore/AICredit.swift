@@ -18,11 +18,13 @@ public enum AICredit {
         return true
     }
 
-    /// The page where the PM adds credit or sees the quota, per route. UNVERIFIED against the providers' docs in the
-    /// PB-132 step (no web access there); the ChatGPT one is the page Codex itself names in its limit message
-    /// (CoreChecks codexMsg). Check every URL before merge.
+    /// The page where the PM adds credit or sees the quota, per route. Not checked against the providers' docs (no web
+    /// access in the PB-132 steps). Fix round 5: the two Claude ones are the pages the installed Claude Code CLI 2.1.331
+    /// links itself: "api" next to its "Credit balance is too low" text, "code" in its usage limit message (found in its
+    /// binary). The ChatGPT one is the page Codex itself names in its limit message (CoreChecks codexMsg). The OpenAI
+    /// and Gemini ones are still unverified: check them before merge.
     public static let billingURLs: [String: String] = [
-        "api": "https://console.anthropic.com/settings/billing",
+        "api": "https://platform.claude.com/settings/billing",
         "code": "https://claude.ai/settings/usage",
         "openai": "https://platform.openai.com/settings/organization/billing/overview",
         "codex": "https://chatgpt.com/settings/usage",
@@ -64,7 +66,7 @@ public enum AICredit {
     }
 
     /// The cheap check (a one-word request through the engine, `routing ping --precheck`) runs at most once per 30
-    /// minutes per route that got an answer and is working (keepChecked): at launch, when Get ready opens and when a call starts.
+    /// minutes per route that got an answer and is working (keepChecked): at launch, when Get ready opens, when a preparation starts or is queued and when a call starts. Fix round 5: on an OpenAI or Gemini key it asks the model of each job that uses it (checkJobs).
     public static let checkEvery: Double = 1800
 
     public static func checkDue(last: Double?, now: Double) -> Bool {
@@ -90,11 +92,19 @@ public enum AICredit {
     public static let planLimitWords = ["usage limit", "hit your limit", "limit will reset", "5-hour limit", "weekly limit",
                                         "session limit", "out of usage"]
 
-    /// Why an AI is out (worth switching), from an error text; nil for a passing error. Same rules as
-    /// livetips_m0.routing.out_reason (fix round 2: here in LiveTipsCore so CoreChecks test them).
+    /// Fix round 5: Codex's (ChatGPT account) limit phrases, its own list as in livetips_m0.routing (OUT_REASONS, the
+    /// "codex" "limit" row, CODEX_LIMIT_WORDS): Claude's plan-limit phrases never apply to Codex.
+    public static let codexLimitWords = ["usage limit", "hit your limit", "purchase more credits"]
+
+    /// Why an AI is out (worth switching), from an error text; nil for a passing error. The rules of
+    /// livetips_m0.routing.out_reason for no credit, a plan limit and a bad key (fix round 2: here in LiveTipsCore so
+    /// CoreChecks test them; fix round 5: both are run on spikes/m0/tests/fixtures/out_reason_cases_pb132.json).
+    /// Narrower than Python on purpose, as before PB-132: the app also passes the last 1500 characters of a preparation log here (PrepRunner), so
+    /// the broad words "insufficient", "login", "not installed" and "no api key" and the reasons "missing" and "no_key"
+    /// are left out, and a few sign-in words differ.
     public static func outReason(_ r: String, _ text: String) -> String? {
         let e = text.lowercased()
-        if e.contains("credit balance") || e.contains("billing") { return "credit" }
+        if e.contains("credit balance") || e.contains("billing") || e.contains("out of credits") { return "credit" }
         // 0.9.3: Gemini: 401 and 403 a bad key or no permission, 402 the prepaid credit is gone, failed_precondition
         // billing is off; a plain 429 (rate_limit_exceeded) passes.
         if r == "gemini" {
@@ -110,6 +120,11 @@ public enum AICredit {
             return e.contains("insufficient_quota") ? "credit" : nil
         }
         if r == "api" { return e.contains("invalid api key") || e.contains("x-api-key") || e.contains("authentication_error") ? "auth" : nil }
+        // fix round 5 (review, 50): Codex by its own limit phrases only, as in Python; its sign-in words as before
+        if r == "codex" {
+            if codexLimitWords.contains(where: { e.contains($0) }) { return "limit" }
+            return e.contains("/login") || e.contains("not logged in") || e.contains("oauth") || e.contains("authenticate") ? "auth" : nil
+        }
         // fix round 3: an account's plan limit only by its own phrases; a rate, context, output, file size or max turns
         // limit is a passing error
         if planLimitWords.contains(where: { e.contains($0) }) { return "limit" }
@@ -127,5 +142,11 @@ public enum AICredit {
             out.append(r)
         }
         return out
+    }
+
+    /// Fix round 5: the jobs that use `route`, in check order; the check asks each one's model on an OpenAI or Gemini
+    /// key (`routing ping --precheck --job <job>=<model>`, livetips_m0.routing.precheck_models).
+    public static func checkJobs(route: String, chosen: [String: String]) -> [String] {
+        ["prep", "tips", "after"].filter { chosen[$0] == route }
     }
 }

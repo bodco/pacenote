@@ -120,6 +120,7 @@ final class UpNext: ObservableObject {
     func prepare(_ m: StartCallModel) -> String? {
         guard let r = m.prepRequest() else { return L("call.chooseProjectFirst") }
         m.prepFailed = false
+        AIRoute.checkCredit("preparation")      // PB-132 fix round 5: a queued preparation checks now (PrepRunner.start too)
         let runner = PrepRunner.shared
         if runner.running {
             if runner.callID == m.id || queue.contains(where: { $0 === m }) { return nil }

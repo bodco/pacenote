@@ -297,10 +297,14 @@ def note_switch(job: str, from_route: str, to_route: str, reason: str, state_pat
 PLAN_LIMIT_WORDS = ("usage limit", "hit your limit", "limit will reset", "5-hour limit", "weekly limit", "session limit",
                     "out of usage")
 
+# PB-132 fix round 5: Codex's (ChatGPT account) own limit phrases; Claude's PLAN_LIMIT_WORDS never apply to it. The
+# same list is LiveTipsCore AICredit.codexLimitWords (a pytest keeps the two equal).
+CODEX_LIMIT_WORDS = ("usage limit", "hit your limit", "purchase more credits")
+
 # Why a route is out, by the words of its error. (route or None for both, reason, words); first match wins.
 OUT_REASONS = [
     ("codex", "auth", ("not logged in",)),
-    ("codex", "limit", ("usage limit", "hit your limit", "purchase more credits")),
+    ("codex", "limit", CODEX_LIMIT_WORDS),
     ("openai", "auth", ("http 401", "http 403")),
     ("openai", "credit", ("insufficient_quota", "billing_hard_limit", "exceeded your current quota")),
     # 0.9.3: Gemini: 401 a bad key, 403 no permission, 402 prepay credit gone, 400 failed_precondition billing off.
@@ -325,6 +329,27 @@ OUT_REASONS = [
 # PB-132 fix round 2: `ping --precheck` exits with this when the AI gave no answer (offline, a timeout, a rate limit):
 # nothing was learned about its credit, so the app does not start the 30-minute wait (LiveTipsCore AICredit).
 PRECHECK_NO_ANSWER = 3
+
+# PB-132 fix round 5: the API key routes where the jobs pick the model (Settings > AI): `ping --precheck --job
+# <job>=<model>` asks each job's own model, not PING_MODEL, so a quota per model (the recorded Gemini daily quota
+# names its model: GenerateRequestsPerDayPerProjectPerModel) is seen before the call. The Claude API key and the
+# accounts keep the small model (PING_MODEL) as before.
+PRECHECK_JOB_MODEL_ROUTES = ("openai", "gemini")
+
+
+def precheck_models(route: str, jobs: list) -> list:
+    """The models of `jobs` ("tips=gemini-x", "after=" for the default) on an API key route, else []."""
+    if route not in PRECHECK_JOB_MODEL_ROUTES:
+        return []
+    if route == "gemini":
+        from .gemini_provider import job_model
+    else:
+        from .openai_provider import job_model
+    out = []
+    for j in jobs or []:
+        job, _, chosen = str(j).partition("=")
+        out.append(job_model(job.strip(), chosen.strip()))
+    return out
 
 
 def out_reason(route: str, err: Optional[str]) -> Optional[str]:
@@ -723,30 +748,35 @@ class RoutedProvider(Provider):
             return False
         return self.probe(route)
 
-    def probe(self, route: str, precheck: bool = False) -> bool:
+    def probe(self, route: str, precheck: bool = False, models: Optional[list] = None) -> bool:
         """A one-word request on the route: it answers, so the job may go back to it.
         PB-132 `precheck` (the app's check at launch, before a preparation and before a call): only an outage with a
         reason (no credit or quota, a limit, a bad key) is written; a passing error (offline, a timeout, a rate limit)
-        leaves the state as it was, so a launch without the internet does not move the jobs."""
+        leaves the state as it was, so a launch without the internet does not move the jobs.
+        Fix round 5: `models` (precheck, an API key route only, PRECHECK_JOB_MODEL_ROUTES): the models the jobs use on
+        this route, each asked once; the first failure stops the check, so a pass on a small model never clears a daily
+        quota of the notes model (Gemini's quotas are per model)."""
         leg = self.legs.get(route)
         if leg is None:
             if not precheck:
                 self.state.mark_down(route, "no_key" if route in ("api", "openai") else "missing")
             return False
         self.state.touch(route)
-        c = leg.complete(model=PING_MODEL[route], system=[{"text": "Reply with OK."}], user="OK?", max_tokens=5,
-                         cache_ttl=None, extra=None)
-        note_account_usage(route, c.account_usage, self.state.path)
-        if c.error:
-            why = out_reason(route, c.error)
-            cur = self.state.read().get(route) or {}
-            if not why and (precheck or (cur.get("down") and cur.get("reason") in ("credit", "limit"))):
-                # PB-132: a timeout on a recheck keeps "no credit or quota", the truth until it passes. Fix round 2: a
-                # precheck that got no answer says so (`ping --precheck` exits 3), so the app checks again next time
-                self.unsure = precheck
+        use = [m for m in (models or []) if m] if precheck and route in PRECHECK_JOB_MODEL_ROUTES else []
+        for model in list(dict.fromkeys(use)) or [PING_MODEL[route]]:
+            c = leg.complete(model=model, system=[{"text": "Reply with OK."}], user="OK?", max_tokens=5,
+                             cache_ttl=None, extra=None)
+            note_account_usage(route, c.account_usage, self.state.path)
+            if c.error:
+                why = out_reason(route, c.error)
+                cur = self.state.read().get(route) or {}
+                if not why and (precheck or (cur.get("down") and cur.get("reason") in ("credit", "limit"))):
+                    # PB-132: a timeout on a recheck keeps "no credit or quota", the truth until it passes. Fix round 2:
+                    # a precheck that got no answer says so (`ping --precheck` exits 3), so the app checks again next time
+                    self.unsure = precheck
+                    return False
+                self.state.mark_down(route, why or "error", c.reset_at or reset_time(c.error), error=c.error)
                 return False
-            self.state.mark_down(route, why or "error", c.reset_at or reset_time(c.error), error=c.error)
-            return False
         self.state.mark_up(route)
         return True
 
@@ -933,13 +963,15 @@ def main(argv=None) -> int:
     ping = sub.add_parser("ping")
     ping.add_argument("--route", choices=ROUTES, required=True)
     ping.add_argument("--precheck", action="store_true", help="PB-132: write only an outage with a reason (no credit, a bad key)")
+    ping.add_argument("--job", action="append", default=[], help="PB-132 fix round 5, with --precheck: job=model, "
+                      "the model a job uses on an OpenAI or Gemini key (empty model: the job default); each is asked")
     sub.add_parser("status")
     a = ap.parse_args(argv)
     st = RouteState()
     if a.cmd == "ping":
         legs = make_legs(os.environ.get("CLAUDE_API", ""), os.environ.get("CLAUDE_WORKSPACE", ""), find_claude_cli(), 30.0, 60.0)
         rp = RoutedProvider("ping", a.route, legs, auto=False, state=st)
-        rp.probe(a.route, precheck=a.precheck)
+        rp.probe(a.route, precheck=a.precheck, models=precheck_models(a.route, a.job) if a.precheck else None)
         if getattr(rp, "unsure", False):
             print(json.dumps(st.read()))
             return PRECHECK_NO_ANSWER
