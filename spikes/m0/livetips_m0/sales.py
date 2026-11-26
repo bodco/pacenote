@@ -291,7 +291,24 @@ class SalesTracker:
         return {"kind": "deal", "method": self.method, "method_name": (self.spec.get("name") or {}).get(self.lang, self.method),
                 "chip": bool(self.spec.get("chip")), "known": self.known(), "total": len(crit), "criteria": crit,
                 "objections": self.objections, "next_step": self.next_step, "signals": self.signals,
-                **self._blocks()}
+                "pm_fixed": sorted(self.pm_fixed), **self._blocks()}    # PB-130: a continued call keeps the PM's fixes
+
+    def restore(self, rec: dict) -> None:
+        """PB-130 (Continue call): the deal of the earlier parts from their last "deal" record."""
+        for c in rec.get("criteria") or []:
+            k = str((c or {}).get("key") or (c or {}).get("criterion") or "")
+            if k in self.deal:
+                self.deal[k] = {"criterion": k, "state": c.get("state") if c.get("state") in ORDER else "unknown",
+                                "what": str(c.get("what") or ""), "quote": str(c.get("quote") or ""), "t": str(c.get("t") or "")}
+        for k in ("objections", "signals", "competitors", "price_talk", "limit_breach", "stakeholders", "mutual_plan"):
+            if isinstance(rec.get(k), list):
+                setattr(self, k, [dict(x) for x in rec[k] if isinstance(x, dict)])
+        if isinstance(rec.get("next_step"), dict):
+            self.next_step = dict(rec["next_step"])
+        for k in ("stage", "stage_crm"):
+            if rec.get(k):
+                setattr(self, k, str(rec[k]))
+        self.pm_fixed = {k: self.deal[k] for k in rec.get("pm_fixed") or [] if k in self.deal}
 
     def _blocks(self) -> dict:
         """S1: the deal blocks for the Deal tab and the summary; the stage only when the CRM has one."""

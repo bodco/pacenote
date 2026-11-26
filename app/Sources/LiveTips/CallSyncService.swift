@@ -320,7 +320,7 @@ final class CallSyncService: ObservableObject {
             let pid = try await projectID(p, orgID: bodyOrg, personal: bodyOrg.isEmpty)
             let rec = CallHistory.shared.records.first { $0.file == t }
             let start = rec?.start ?? CallHistory.startFromName(t) ?? Date()
-            let dur = rec?.minutes.map { Int($0 * 60) } ?? rec?.end.map { Int($0.timeIntervalSince(start)) } ?? 0
+            let dur = CallSync.durationS(recordedSeconds: rec?.recordedSeconds, minutes: rec?.minutes, start: start, end: rec?.end)
             let title = (rec?.title).flatMap { $0.isEmpty ? nil : $0 } ?? ((CallSync.stem(t) as NSString).lastPathComponent)
             // 0.13.0 (B8 part 2): the consent record and the call's numbers (never a text)
             let tipsText = CallLists.tipsPaths(transcript: t).compactMap { try? String(contentsOfFile: $0, encoding: .utf8) }.joined(separator: "\n")

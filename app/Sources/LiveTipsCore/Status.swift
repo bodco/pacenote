@@ -77,6 +77,12 @@ public struct EngineStatus {
     public var transcriptPaused = false
     /// PB-104: "Your mic is muted in Pacenote" warnings the recorder raised in this call (status `mic_muted_warn`).
     public var micMutedWarn = 0
+    /// PB-130 (Continue call): the recorder continued an ended call: when this part began and the continue count it
+    /// accepted (nil on a normal start and on a refused resume).
+    public var resumedAt: String?
+    public var resumedN: Int?
+    /// PB-130: the live timers count from here: the current part's start, so the gap between the parts never counts.
+    public var liveSince: Date? { (resumedAt ?? startedAt).flatMap { ISO8601DateFormatter().date(from: $0) } }
 
     public static func load(path: String) -> EngineStatus {
         var s = EngineStatus()
@@ -97,6 +103,8 @@ public struct EngineStatus {
         s.mic = o["mic"] as? String
         s.systemAudio = o["system_audio"] as? String
         s.micMutedWarn = (o["mic_muted_warn"] as? Int) ?? 0
+        s.resumedAt = o["resumed_at"] as? String
+        s.resumedN = o["resumed_n"] as? Int
         // model-tips engine numbers (state/llm.json next to status.json)
         let llm = ((path as NSString).deletingLastPathComponent as NSString).appendingPathComponent("llm.json")
         if let d2 = FileManager.default.contents(atPath: llm), let o2 = try? JSONSerialization.jsonObject(with: d2) as? [String: Any] {

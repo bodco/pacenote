@@ -130,6 +130,7 @@ final class CallRecorder: NSObject, ObservableObject {
     /// Seconds recorded (without paused time), updated every second while a part runs.
     @Published private(set) var elapsedSec = 0
     var elapsed: Double { Double(elapsedSec) }
+    private var callParts: [String: Int?] = [:]    // PB-130: transcript -> the call part of its recording (nil: never continued)
     private var nextPart: [String: Int] = [:]      // transcript -> the next part number (meta is written only after a part is saved)
 
     /// 0:42, 12:05, 1:02:09: one format for the tips window, the floating panel and the menu.
@@ -247,6 +248,7 @@ final class CallRecorder: NSObject, ObservableObject {
         let level = k == "audio" ? "audio" : "video"
         if Thread.isMainThread, !MainActor.assumeIsolated({ ModuleGate.allow("recording", level) }) { publish(); return }
         transcript = t; kind = k == "audio" ? "audio" : "video"; self.title = title; self.project = project
+        callParts[t] = CallEngine.shared.callPart      // PB-130: kept per transcript, read when the file is saved
         lastNote = ""
         guard ScreenPermission.granted() else {
             ScreenPermission.request()
@@ -410,6 +412,8 @@ final class CallRecorder: NSObject, ObservableObject {
     private func record(_ p: RecSession.Result, transcript t: String, label: String) {
         var part = RecordingMeta.Part(file: (p.path as NSString).lastPathComponent, kind: p.kind, source: label, started: p.started)
         part.seconds = p.seconds
+        // PB-130: a recording of a continued call names its call part ("(part 2)" in Drive)
+        part.callPart = callParts[t] ?? nil
         part.bytes = ((try? FileManager.default.attributesOfItem(atPath: p.path))?[.size] as? NSNumber)?.int64Value ?? 0
         RecordingMeta.update(RecordingFiles.metaPath(transcript: t)) { meta in     // the recorder writes its language fields at the same moment
             if meta.title.isEmpty { meta.title = title }

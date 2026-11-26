@@ -129,7 +129,7 @@ struct SheetQuickView: View {
     }
 
     private func whenLine(_ f: DateFormatter, _ mins: Int) -> String {
-        if draft.live, let since = EngineStatus.load(path: CallEngine.shared.statusPath).startedAt.flatMap({ ISO8601DateFormatter().date(from: $0) }) {
+        if draft.live, let since = EngineStatus.load(path: CallEngine.shared.statusPath).liveSince {     // PB-130: the current part
             return f.string(from: m.callDate) + " · " + L("qp.onCallFor", ["n": "\(max(1, Int(-since.timeIntervalSinceNow / 60)))"])
         }
         return f.string(from: m.callDate) + (mins > 0 && mins < 180 ? " · " + L("sheet.ui.inMin", ["n": "\(mins)"]) : "")

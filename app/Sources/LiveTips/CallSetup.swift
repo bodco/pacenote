@@ -1013,7 +1013,7 @@ final class StartCallWindow {
         let live = delegate.callIsLive
         let mode: CallSetupMode = wanted ?? (live || planOnly ? .plan : .start)
         let liveTitle = CallEngine.shared.renamed ?? (CallEngine.shared.callRequest["title"] as? String) ?? ""
-        let since = EngineStatus.load(path: CallEngine.shared.statusPath).startedAt.flatMap { ISO8601DateFormatter().date(from: $0) }
+        let since = EngineStatus.load(path: CallEngine.shared.statusPath).liveSince     // PB-130: the current part
         let view = CallSetupView(model: model, mode: mode, live: live, liveTitle: liveTitle, liveSince: since, onStart: {
             if let err = delegate.launch(model) { model.note = err } else { window?.close() }
         }, onCancel: {

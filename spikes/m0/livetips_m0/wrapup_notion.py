@@ -561,6 +561,9 @@ def parse_args(argv=None):
                     help="PB-127: the call notes are being written (pending) or failed; the page then says so until --fill")
     ap.add_argument("--page", default="", help="PB-32 S6: the call's existing Notion page (id or url): rewrite its generated Summary in place, never look up by date, never create, never upload the transcript")
     ap.add_argument("--fill", action="store_true", help="PB-127: with --page, the notes just got ready: the title gets its topic too")
+    ap.add_argument("--resumed", action="store_true", help="PB-130: with --page, a continued call ended: the section is "
+                                                           "replaced in place and this call's transcript sub-page too; a "
+                                                           "page that is gone answers code page_gone")
     ap.add_argument("--actions", default="", help="PB-127: JSON list of the call page's action item lines (its register); "
                                                   "else the action items of the call's lists")
     ap.add_argument("--dry-run", action="store_true")
@@ -655,11 +658,21 @@ def new_page_props(sc: dict, name: str, start: dt.datetime, summary: str) -> dic
     return props
 
 
-def add_footer(page_id: str, lang: str) -> None:
+def add_footer(page_id: str, lang: str, md: Path | None = None) -> None:
     try:
-        append(page_id, footer_blocks(lang))   # the footer never fails the wrap-up
+        got = append(page_id, footer_blocks(lang))   # the footer never fails the wrap-up
     except Exception:  # noqa: BLE001
-        pass
+        return
+    if md is not None and got:          # PB-130: the footer's ids, so a resumed call can move it after a new sub-page
+        _record_update(md, page_id, lambda d: d.__setitem__("footer", list(got)))
+
+
+def _record_transcript_page(md: Path, page_id: str, sub: dict) -> None:
+    """PB-130: the transcript sub-page this call created on the page (its record lists every one, the current one last)."""
+    sid = (sub or {}).get("id")
+    if sid:
+        _record_update(md, page_id, lambda d: d.__setitem__(
+            "transcript_pages", [i for i in (d.get("transcript_pages") or []) if i != sid] + [sid]))
 
 
 def write_to_page(page: dict, sc, ids, a, w, blocks, plain, info, lang) -> dict:
@@ -672,8 +685,8 @@ def write_to_page(page: dict, sc, ids, a, w, blocks, plain, info, lang) -> dict:
     got = append(page["id"], [h(2, TXT[lang]["append"].format(hhmm=hhmm))] + head + blocks
                  + [h(3, TXT[lang]["tr_app"])])
     _record_first_write(a.md, page["id"], got or [])      # only the ids Notion returned for these writes; none returned: nothing is archived later
-    transcript_page(page["id"], TXT[lang]["tr_app"] + " · " + info["title"], plain)
-    add_footer(page["id"], lang)
+    _record_transcript_page(a.md, page["id"], transcript_page(page["id"], TXT[lang]["tr_app"] + " · " + info["title"], plain))
+    add_footer(page["id"], lang, a.md)
     return {"ok": True, "url": page.get("url"), "page_id": page.get("id")}
 
 
@@ -744,11 +757,38 @@ def set_owned(md: Path, page_id: str, ids, legacy=()) -> None:
     p = _owned_path(md)
     p.parent.mkdir(parents=True, exist_ok=True)
     body = {"page_id": page_id, "ids": list(ids)}
+    # PB-130: the keys this function does not own (transcript_pages, footer) stay, but only for the same page
+    body.update({k: v for k, v in (_read_record(md, page_id) or {}).items() if k not in ("page_id", "ids", "legacy")})
     if legacy:
         body["legacy"] = sorted(legacy)
+    _write_record(p, body)
+
+
+def _read_record(md: Path, page_id: str) -> dict | None:
+    """PB-130: the whole block record of this page; None when there is none, it is broken or it is another page's."""
+    try:
+        d = json.loads(_owned_path(md).read_text("utf-8"))
+    except (OSError, ValueError):
+        return None
+    return d if isinstance(d, dict) and d.get("page_id") == page_id else None
+
+
+def _write_record(p: Path, body: dict) -> None:
     tmp = p.with_name(p.name + ".tmp")
     tmp.write_text(json.dumps(body), "utf-8")
     os.replace(tmp, p)
+
+
+def _record_update(md: Path, page_id: str, change) -> None:
+    """PB-130: change an existing record of this page (never creates one: a page without a record stays one). Best effort."""
+    d = _read_record(md, page_id)
+    if d is None:
+        return
+    try:
+        change(d)
+        _write_record(_owned_path(md), d)
+    except OSError as e:
+        print(f"wrapup_notion: block record not updated: {e}", file=sys.stderr)
 
 
 def _record_first_write(md: Path, page_id: str, ids) -> None:
@@ -983,6 +1023,71 @@ def regenerate_page(page: dict, sc, ids, a, w, blocks, lang) -> dict:
     return out
 
 
+def _call_subpages(md: Path, pid: str, children: list) -> list:
+    """PB-130: the transcript sub-pages of THIS call on the page (a meeting page can hold several calls, and a sub-page
+    title does not say whose it is). By the record's ids; for a page of an older version, the first sub-page after this
+    call's recorded section when its title is a transcript title; else none."""
+    kids = {b.get("id") for b in children if b.get("type") == "child_page"}
+    rec = _read_record(md, pid) or {}
+    if "transcript_pages" in rec:
+        return [i for i in rec.get("transcript_pages") or [] if i in kids]
+    owned = read_owned(md, pid) or set()
+    last = max((k for k, b in enumerate(children) if b.get("id") in owned), default=None)
+    if last is None:
+        return []
+    heads = tuple({T["transcript"] for T in TXT.values()} | {T["tr_app"] for T in TXT.values()})
+    starts = {T["summary"] for T in TXT.values()}
+    append_rx = re.compile("^(?:" + "|".join(re.escape(T["append"]).replace(re.escape("{hhmm}"), r"\d\d:\d\d")
+                                              for T in TXT.values()) + ")$")
+    for b in children[last + 1:]:
+        if b.get("type") == "heading_2" and (_plain(b) in starts or append_rx.match(_plain(b))):
+            return []           # another call's section begins: its sub-page is not this call's
+        if b.get("type") == "child_page":
+            return [b["id"]] if str((b.get("child_page") or {}).get("title") or "").startswith(heads) else []
+    return []
+
+
+def _footer_ids(md: Path, pid: str, children: list) -> list:
+    """PB-130: the page footer (a divider and the gray footer line): by the recorded ids, else the last such pair."""
+    present = [b.get("id") for b in children]
+    rec = (_read_record(md, pid) or {}).get("footer") or []
+    if rec and all(i in present for i in rec):
+        return list(rec)
+    texts = tuple(T["footer"] for T in TXT.values())
+    for k in range(len(children) - 2, -1, -1):
+        b, nx = children[k], children[k + 1]
+        if b.get("type") == "divider" and nx.get("type") == "paragraph" and _plain(nx).startswith(texts):
+            return [b["id"], nx["id"]]
+    return []
+
+
+def replace_transcript(md: Path, pid: str, title: str, plain: str, lang: str) -> None:
+    """PB-130 (--resumed): one transcript sub-page of this call holding the whole transcript. The new one goes in first and
+    is recorded at once, then this call's old ones go to the Notion trash, so a failure in between converges on the next
+    run; another call's sub-page is never touched. The footer moves after the new sub-page (Notion adds it at the end)."""
+    children = _children(pid)
+    old = _call_subpages(md, pid, children)
+    foot = _footer_ids(md, pid, children)
+    titles = {b.get("id"): str((b.get("child_page") or {}).get("title") or "") for b in children if b.get("type") == "child_page"}
+    title = next((titles[s] for s in reversed(old) if titles.get(s)), title)     # the sub-page keeps its name
+    new = transcript_page(pid, title, plain)
+    _record_transcript_page(md, pid, new)
+    for sid in old:
+        if sid == new.get("id"):
+            continue
+        notion("PATCH", f"/pages/{sid}", {"in_trash": True})
+        _record_update(md, pid, lambda d, s=sid: d.__setitem__(
+            "transcript_pages", [i for i in (d.get("transcript_pages") or []) if i != s]))
+    for bid in foot:
+        notion("DELETE", f"/blocks/{bid}")
+    add_footer(pid, lang, md)
+
+
+def page_gone(page: dict) -> bool:
+    """PB-130: a page in the Notion trash comes back as 200 with in_trash (or the older archived) set."""
+    return not (page or {}).get("id") or bool(page.get("in_trash")) or bool(page.get("archived"))
+
+
 def create_page(sc, ids, a, w, blocks, plain, info, lang) -> dict:
     """A new page in the Meetings database."""
     name = page_name(info["title"], w.get("name"))
@@ -993,8 +1098,8 @@ def create_page(sc, ids, a, w, blocks, plain, info, lang) -> dict:
     # The blocks go in by append (also past Notion's 100 with a new page) because only append reports their ids.
     got = append(p["id"], [h(2, TXT[lang]["summary"])] + blocks + [h(2, TXT[lang]["transcript"])])
     _record_first_write(a.md, p["id"], got or [])
-    transcript_page(p["id"], TXT[lang]["transcript"] + " · " + name, plain)
-    add_footer(p["id"], lang)
+    _record_transcript_page(a.md, p["id"], transcript_page(p["id"], TXT[lang]["transcript"] + " · " + name, plain))
+    add_footer(p["id"], lang, a.md)
     return {"ok": True, "url": p.get("url"), "created": True, "page_id": p.get("id")}
 
 
@@ -1062,14 +1167,33 @@ def run(a, res: dict) -> int:
         return 0
     res["cost_usd"] = 0.0           # PB-127: nothing here costs a model request
     res["notes"] = state
+    if a.resumed and not a.page:
+        raise RuntimeError("--resumed needs --page")
     if a.page:      # Regenerate or --fill: the page of this call, found by id; a missing page is an error, not a second page
         pid = page_id_of(a.page)
         if not pid:
             raise RuntimeError("--page is not a Notion page id or url")
-        page = notion("GET", f"/pages/{pid}")
+        if a.resumed:       # PB-130: a page deleted, without access or in the trash is reported, nothing is written to it
+            try:
+                page = notion("GET", f"/pages/{pid}")
+            except RuntimeError as e:
+                if " -> 404:" in str(e) or "object_not_found" in str(e):
+                    res["code"] = "page_gone"
+                raise
+            if page_gone(page):
+                res["code"] = "page_gone"
+                raise RuntimeError("the call's Notion page is gone (deleted or in the trash)")
+        else:
+            page = notion("GET", f"/pages/{pid}")
         if not page.get("id"):
             raise RuntimeError("the call's Notion page was not found")
-        res.update(regenerate_page(page, sc, ids, a, w, blocks, lang))
+        if a.resumed and not m:     # PB-130: the whole call's notes failed: part 1's section stays, only the transcript
+            done = {"ok": True, "url": page.get("url"), "page_id": pid}
+        else:
+            done = regenerate_page(page, sc, ids, a, w, blocks, lang)
+        if a.resumed:               # a failure here fails the run (ok stays false): the next run converges
+            replace_transcript(a.md, pid, TXT[lang]["tr_app"] + " · " + info["title"], plain, lang)
+        res.update(done)
         if a.fill and m:
             add_topic(page, sc, [info["title"], header_info(a.md)["title"]], w.get("name", ""))
         res["created"] = False

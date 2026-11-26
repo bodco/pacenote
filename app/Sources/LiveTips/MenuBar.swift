@@ -552,6 +552,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func endCallNow() {
         MeetingEndWatch.shared.noteManualEnd()       // 0.27.2: why the call did not stop by itself, in app.log
         let owned = CallEngine.shared.isRunning
+        CallEngine.shared.endReason = "up_next"         // PB-130
         CallEngine.shared.stop()
         guard let t = tips else { return }
         t.markEnding()
@@ -1162,7 +1163,7 @@ extension AppDelegate {
 extension AppDelegate {
     /// Time since the recording started, "32:14" or "1:02:05".
     static func elapsed(_ st: EngineStatus) -> String {
-        guard let s = st.startedAt, let d = ISO8601DateFormatter().date(from: s) else { return "00:00" }
+        guard let d = st.liveSince else { return "00:00" }     // PB-130: a continued call counts from its current part
         let t = max(0, Int(Date().timeIntervalSince(d)))
         return t >= 3600 ? String(format: "%d:%02d:%02d", t / 3600, t % 3600 / 60, t % 60)
                          : String(format: "%02d:%02d", t / 60, t % 60)

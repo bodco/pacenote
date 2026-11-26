@@ -871,6 +871,11 @@ class Engine:
         # 0.8.8 (rules/decisions.yaml): the project's active decisions from the local snapshot, never from Notion live
         self.active_decisions = load_active_decisions(cfg.get("project_dir") or "")
         self.conflicts_shown: set = set()
+        # PB-130 (Continue call): the earlier parts' lines are context only: no tip, card or answer starts from a line at
+        # or below this id; the 40 % Sales rule counts the earlier parts' recorded seconds too.
+        self.context_until = -1
+        self.context_last_t = ""
+        self.prior_seconds = 0.0
         if self.context_correction:
             self._apply_correction_to_prompt()      # a restarted engine keeps the PM's correction of this call
         raise_tip_tokens(cfg)
@@ -918,6 +923,62 @@ class Engine:
             return []
 
     # ---------- input ----------
+    def add_context(self, lines: List[Line]) -> None:
+        """PB-130: the earlier parts of a continued call enter the history as context only (no detector, situation, wrap
+        or tip route). The first call picture then sends only the new part as NEW LINES."""
+        if not lines:
+            return
+        with self.lock:
+            self.history.extend(lines)
+            self.context_until = max(h.line_id for h in lines)
+            self.sit_last_line = max(self.sit_last_line, self.context_until)
+            self.context_last_t = max(h.t for h in lines)
+
+    def seed_from_tips(self, path) -> None:
+        """PB-130: what the earlier parts already showed (one read of the call's tips file): the risk, decision and
+        "Done?" cards, the topic cards, the Sales tips fired and the deal, and the last call picture, so part 2 never
+        shows them again and starts from part 1's picture."""
+        try:
+            raw = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
+        except (OSError, TypeError):
+            return
+        recs = []
+        for ln in raw:
+            try:
+                r = json.loads(ln)
+            except ValueError:
+                continue
+            if isinstance(r, dict):
+                recs.append(r)
+        sit = deal = None
+        with self.lock:
+            for r in recs:
+                kind = r.get("kind")
+                if kind == "risk":
+                    g = re.sub(r"^(?:Risk|Ризик):\s*", "", str(r.get("gist") or ""))
+                    self.risks_shown.add(g[:60].lower())
+                elif kind == "commitment_done" and r.get("id"):
+                    self.commit_proposed.add(str(r["id"]))
+                elif kind == "decision_conflict":
+                    m = re.match(r"^\S+\s+(?:decided|вирішили):\s*(.*?)(?:\s+\([^()]*\))?$", str(r.get("gist") or ""))
+                    if m:
+                        self.conflicts_shown.add(m.group(1)[:60].lower())
+                elif kind == "tip" and r.get("trigger") == "topic_primer" and r.get("topic"):
+                    self.cd_primer_topics.append(str(r["topic"]))
+                elif kind == "situation":
+                    sit = r
+                elif kind == "deal":
+                    deal = r
+                if kind == "tip" and r.get("sales") and r.get("uid") and getattr(self, "sales", None) is not None:
+                    self.sales.fired.add(str(r["uid"]))
+            if sit is not None:
+                self.situation = {k: v for k, v in sit.items() if k not in ("schema_version", "engine", "kind", "t", "at")}
+                for a in self.situation.get("asks") or []:
+                    if isinstance(a, dict):
+                        self.sit_asks_tipped.add((a.get("t"), (a.get("what") or "")[:40]))
+            if deal is not None and getattr(self, "sales", None) is not None:
+                self.sales.restore(deal)
+
     def on_line(self, line: Line) -> None:
         now = self.clock()
         with self.lock:
@@ -1214,6 +1275,10 @@ class Engine:
         with self.lock:
             if line.line_id in self.tipped_lines:
                 span["outcome"] = "dup_line"
+                self.out_timing.write(span)
+                return
+            if line.line_id <= self.context_until:        # PB-130: an earlier part's line is context only
+                span["outcome"] = "context_line"
                 self.out_timing.write(span)
                 return
             self.tipped_lines.add(line.line_id)
@@ -2703,7 +2768,7 @@ class Engine:
         hms = s_to_hms(now)
         self.out_tips.write(dict(self.sales.item(), schema_version=1, engine="app", t=hms, at=hms))
         recent = " ".join(str(a.get("what", "")) for a in (sit.get("objections") or []))
-        for tip in self.sales.tips(sit, max(0.0, now - self.t_started), recent):
+        for tip in self.sales.tips(sit, max(0.0, now - self.t_started) + self.prior_seconds, recent):   # PB-130: + earlier parts
             if self.paused or self.tips_off():
                 break
             self.out_tips.write(dict(tip, schema_version=1, engine="app", t=hms, at=hms))
@@ -2736,7 +2801,7 @@ class Engine:
             return None
         self.sit_asks_tipped.add(key)
         line = next((h for h in reversed(hist) if h.t == a.get("t")), None)
-        if line is None or line.speaker != "them":
+        if line is None or line.speaker != "them" or line.line_id <= self.context_until:     # PB-130: not on an earlier part
             return None
         with self.lock:
             if line.line_id in self.tipped_lines:
@@ -2945,6 +3010,8 @@ class Engine:
             key = r.get("what", "")[:60].lower()
             if key in self.risks_shown:
                 continue
+            if self.context_last_t and r.get("t") and str(r["t"]) <= self.context_last_t:
+                continue                    # PB-130: said in an earlier part of the call (it had its card then, or the PM said it)
             self.risks_shown.add(key)
             if self._is_pm(r.get("who", "")):
                 continue

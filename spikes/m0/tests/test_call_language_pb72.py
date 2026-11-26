@@ -183,11 +183,11 @@ def test_main_saves_the_languages_after_the_recording_ends_and_again_after_the_e
     assert "credit=getattr(res, \"credit\"" in main and "lang_credits.append(" not in main   # counted in the Writer only
     close = main.index("L('кінець запису', 'end of recording')")
     end = main.index("call_end = now()")
-    first = main.index("save_call_languages(out, lang_share, call_end)")
+    first = main.index("save_call_languages(out, lang_share, call_end, prior_langs)")     # PB-130: + earlier parts
     assert close < end < first < main.index("sheet_live.save_state(out)")
     edits = main.index("apply_line_edits(out, dropped)")
     unc = main.index("uncount_dropped(lang_share, lang_credits, dropped)", edits)
-    assert first < edits < unc < main.index("save_call_languages(out, lang_share, call_end)", unc)   # same end time
+    assert first < edits < unc < main.index("save_call_languages(out, lang_share, call_end, prior_langs)", unc)   # same end time
 
 
 def _line(T, ch, t, lang, text, secs):

@@ -299,6 +299,10 @@ final class CallHistory: ObservableObject {
         var minutes: Double?       // from the first to the last line of the transcript
         var prepared: Bool?        // a preparation (<stem>.brief.md) was there
         var source: String?        // 0.8.6 (B): "file" or "link" for a transcribed recording, nil for a call
+        // PB-130 (Continue call): the parts' recorded time without the gaps (the server's duration) and the continue count;
+        // nil for a call never continued (an older history.json decodes as before)
+        var recordedSeconds: Double?
+        var resumed: Int?
     }
 
     @Published private(set) var records: [Record] = []
@@ -320,13 +324,18 @@ final class CallHistory: ObservableObject {
     }
 
     /// A call that has just ended.
-    func recordEnd(file: String, title: String, project: String, lines: Int, cost: Double?) {
+    func recordEnd(file: String, title: String, project: String, lines: Int, cost: Double?,
+                   recordedSeconds: Double? = nil, resumed: Int? = nil) {
         guard !file.isEmpty else { return }
         let start = Self.startFromName(file) ?? Date()
         if records.contains(where: { $0.file == file }) {
-            update(file) { $0.title = title; $0.project = project; $0.lines = lines; $0.end = Date(); $0.costUSD = cost }
+            update(file) {
+                $0.title = title; $0.project = project; $0.lines = lines; $0.end = Date(); $0.costUSD = cost
+                if let r = recordedSeconds { $0.recordedSeconds = r; $0.resumed = resumed }     // PB-130: a continued call
+            }
         } else {
-            records.append(Record(file: file, title: title, project: project, start: start, end: Date(), lines: lines, costUSD: cost))
+            records.append(Record(file: file, title: title, project: project, start: start, end: Date(), lines: lines, costUSD: cost,
+                                  recordedSeconds: recordedSeconds, resumed: resumed))
             persist()
         }
         fillDetails()            // QA: Home's numbers count the call just ended

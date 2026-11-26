@@ -112,7 +112,7 @@ final class DriveRecordings: ObservableObject {
                 guard FileManager.default.fileExists(atPath: path) else { continue }
                 do {
                     let folder = try await folderID(project: meta.project.isEmpty ? "Calls" : meta.project, account: acct)
-                    let name = (meta.title.isEmpty ? part.file : Self.fileName(meta.title, part))
+                    let name = (meta.title.isEmpty ? part.file : Self.fileName(meta.title, part, all: meta.parts))
                     let f = try await send(path: path, name: name, mime: part.kind == "audio" ? "audio/mp4" : "video/mp4",
                                            parent: folder, account: acct, key: t)
                     var m = RecordingMeta.load(mp) ?? meta
@@ -163,11 +163,9 @@ final class DriveRecordings: ObservableObject {
     }
 
     /// "2026-11-05 14:30 Weekly sync.mp4", "... (part 2).mp4"
-    static func fileName(_ title: String, _ p: RecordingMeta.Part) -> String {
-        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH.mm"
-        let n = p.file.range(of: "\\.recording-[0-9]+\\.", options: .regularExpression).map { String(p.file[$0].dropFirst(11).dropLast()) }
-        let clean = title.replacingOccurrences(of: "/", with: "-")
-        return f.string(from: p.started) + " " + clean + (n.map { " (part \($0))" } ?? "") + (p.kind == "audio" ? ".m4a" : ".mp4")
+    /// PB-130: by call part (RecordingNames): a recording made after Continue call is "(part 2)" in Drive.
+    static func fileName(_ title: String, _ p: RecordingMeta.Part, all: [RecordingMeta.Part] = []) -> String {
+        RecordingNames.driveName(title: title, part: p, all: all)
     }
 
     private func enqueue(_ t: String) {
@@ -293,7 +291,7 @@ final class DriveRecordings: ObservableObject {
             m.title = title; m.save(mp)
             for p in m.parts where !p.driveID.isEmpty {
                 let acct = p.driveAccount
-                let name = Self.fileName(title, p)
+                let name = Self.fileName(title, p, all: m.parts)
                 Task {
                     guard let token = try? await GoogleService.shared.accessToken(acct) else { return }
                     var r = request("https://www.googleapis.com/drive/v3/files/\(p.driveID)?supportsAllDrives=true&fields=id", method: "PATCH", token: token)

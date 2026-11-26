@@ -34,6 +34,25 @@ def get(md, kind: str, text: str) -> Optional[dict]:
     return (load(md).get(kind) or {}).get(norm(text))
 
 
+SIMILAR_SHARE = 0.6        # PB-130: commitments.similar word share for a reworded item of the same call
+
+
+def get_similar(md, kind: str, text: str) -> Optional[dict]:
+    """PB-130 (a continued call rebuilds its lists once over both parts): the page of this call's item with the same or a
+    similar text (commitments.similar on the normalized text). A similar match is kept as an alias key, so the next
+    run finds it exactly."""
+    had = get(md, kind, text)
+    if had or not md:
+        return had
+    from .commitments import similar
+    key = norm(text)
+    for k, v in (load(md).get(kind) or {}).items():
+        if isinstance(v, dict) and v.get("id") and similar(k, key, SIMILAR_SHARE):
+            put(md, kind, text, v.get("id", ""), v.get("url", ""))
+            return v
+    return None
+
+
 def put(md, kind: str, text: str, page_id: str, url: str = "") -> None:
     if not md:
         return

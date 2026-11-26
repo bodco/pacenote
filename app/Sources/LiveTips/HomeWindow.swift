@@ -779,7 +779,7 @@ struct HomeView: View {
         let ce = CallEngine.shared
         let req = ce.callRequest
         let title = ce.renamed ?? (req["title"] as? String) ?? status.project ?? L("app.name")
-        let since = status.startedAt.flatMap { ISO8601DateFormatter().date(from: $0) }
+        let since = status.liveSince          // PB-130: a continued call counts from its current part
         let reg = ProjectRegistry.load(from: AppPaths.projects)
         let slug = (req["slug"] as? String) ?? status.slug ?? ""
         let project = reg.projects.first { $0.slug == slug }?.name ?? reg.workspaces.first { $0.name.lowercased() == slug.lowercased() }?.name ?? status.project ?? ""

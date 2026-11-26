@@ -1084,6 +1084,113 @@ class Writer:
                 f.write(footer)
 
 
+# --------------------------------------------------------------------------- PB-130: Continue call (resume_file)
+RESUME_RX = re.compile(r"^--- (?:дзвінок продовжено|call continued) \d\d:\d\d:\d\d ---$")
+HEADER_START_RX = re.compile(r"^- (?:Start|Початок): (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)$", re.M)
+
+
+def resume_target(path, project_dir, suffix: str) -> tuple[Path | None, str]:
+    """PB-130: the transcript a Continue call appends to, or (None, why). Only a call transcript of this request's
+    project: inside <project_dir>/live/ after the symlinks are resolved, named <...><suffix>.md (no sidecar, nothing
+    in .work/), starting with the transcript header."""
+    try:
+        p = Path(str(path or ""))
+        if not p.is_absolute():
+            return None, "not an absolute path"
+        real = p.resolve(strict=True)
+        live = (Path(project_dir) / "live").resolve()
+    except (OSError, RuntimeError, ValueError):
+        return None, "no such file"
+    if live not in real.parents or not real.is_file():
+        return None, "not in the project's live folder"
+    name = real.name
+    if (not name.endswith(f"{suffix}.md") or name.endswith((".named.md", ".notes.md")) or call_layout.WORK_DIR in real.parts
+            or (suffix == "" and ".app." in name)):
+        return None, "not a call transcript"
+    try:
+        with real.open("r", encoding="utf-8", errors="replace") as f:
+            first = f.readline()
+    except OSError:
+        return None, "cannot be read"
+    if not first.startswith("# Live transcript:"):
+        return None, "no transcript header"
+    return real, ""
+
+
+def header_start(text: str) -> dt.datetime | None:
+    """The call's original start from the transcript header (`- Start:` or `- Початок:`)."""
+    m = HEADER_START_RX.search(text or "")
+    try:
+        return dt.datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S") if m else None
+    except ValueError:
+        return None
+
+
+def timing_state(timing: Path) -> tuple[int, int]:
+    """(the largest row seq, the number of `resumed` events) in the call's .timing.jsonl; (0, 0) without the file."""
+    last, n = 0, 0
+    try:
+        raw = timing.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return 0, 0
+    for ln in raw:
+        try:
+            r = json.loads(ln)
+        except ValueError:
+            continue
+        if not isinstance(r, dict):
+            continue
+        if r.get("event") == "resumed":
+            n += 1
+        elif r.get("event") == "row" and isinstance(r.get("seq"), int):
+            last = max(last, r["seq"])
+    return last, n
+
+
+def begin_resume(out: Path, timing: Path, at: float) -> dict:
+    """PB-130: before the first status names the file, the resume marker goes into the transcript and a `resumed` event
+    into .timing.jsonl, so a tips engine that finds the file also finds the marker. The recorder owns the count:
+    n = the `resumed` events already there + 1. Returns {"n", "last_seq", "started"}."""
+    last, done = timing_state(timing)
+    n = done + 1
+    text = out.read_text(encoding="utf-8", errors="replace")
+    started = header_start(text)
+    sep = "" if text.endswith("\n\n") else ("\n" if text.endswith("\n") else "\n\n")
+    with open(out, "a", encoding="utf-8") as f:
+        f.write(f"{sep}--- {L('дзвінок продовжено', 'call continued')} {hhmmss(at)} ---\n")
+        f.flush()
+        os.fsync(f.fileno())
+    timing.parent.mkdir(parents=True, exist_ok=True)
+    with open(timing, "a", encoding="utf-8") as f:
+        f.write(json.dumps({"event": "resumed", "n": n, "after_seq": last, "t": hhmmss(at)}) + "\n")
+    return {"n": n, "last_seq": last, "started": started}
+
+
+def resumed_rows(publish, named: Path):
+    """PB-130: the row hook of a continued part. The earlier parts' .named.md is removed just before the first new row,
+    so the notes never read part 1 only (finalize writes it again over both parts when it has speakers); a part with
+    no row keeps it, it still matches the transcript."""
+    stale = [named]
+
+    def on_row(line) -> None:
+        if stale:
+            try:
+                stale.pop().unlink()
+            except OSError:
+                pass
+        publish(line)
+    return on_row
+
+
+def prior_languages(transcript: Path) -> dict:
+    """PB-130: the seconds per language part 1 saved, so the whole call's languages are kept after part 2."""
+    try:
+        d = json.loads(call_layout.recording_meta(transcript).read_text("utf-8"))
+        return {str(k): float(v) for k, v in (d.get("languages") or {}).items() if isinstance(v, (int, float))}
+    except (OSError, ValueError, AttributeError, TypeError):
+        return {}
+
+
 # --------------------------------------------------------------------------- Prep file parsers
 # The skill writes these files during the call; a half-written or hand-edited file must never
 # crash the recorder. The parsers coerce types and fill missing ids instead of raising.
@@ -4179,12 +4286,17 @@ def uncount_dropped(share: LangShare, credits: list, dropped: list) -> int:
     return n
 
 
-def save_call_languages(transcript: Path, share: LangShare, t: float) -> bool:
+def save_call_languages(transcript: Path, share: LangShare, t: float, prior: dict | None = None) -> bool:
     """PB-72: the call's measured languages into its recording metadata (call_layout.save_spoken): seconds of speech
     per language for the whole call and the dominant one (None in the first minute or with no speech). Called when the
-    recording ends and again after the end-of-call edits; a failed write is logged and never stops the shutdown."""
+    recording ends and again after the end-of-call edits; a failed write is logged and never stops the shutdown.
+    PB-130: `prior` = the earlier parts' seconds of a continued call, added so the whole call counts."""
     try:
         secs, dominant = share.spoken(t)
+        if prior:
+            secs = {k: secs.get(k, 0.0) + prior.get(k, 0.0) for k in set(secs) | set(prior)}
+            secs = {k: v for k, v in secs.items() if v > 0}
+            dominant = max(secs, key=lambda l: (secs[l], l)) if secs else None
         if not secs and not call_layout.recording_meta(transcript).exists():
             return False                            # no speech and no recording: no file just for empty counts
         call_layout.save_spoken(transcript, secs, dominant)
@@ -4249,6 +4361,33 @@ class SpeakerTracker:
         self.people = clean_people(self.participants + self.people)
         self.rosters: Rosters | None = None
         self.auto: set[str] = set()           # sids named by the series roster (not by the PM)
+        self.prior_voices: dict = {}          # PB-130: the voice prints of the earlier parts of a continued call
+
+    def preload(self, transcript: Path) -> None:
+        """PB-130 (Continue call): the earlier parts' speakers (names, sides, overrides, merges) come back as known
+        speakers without voice prints, and new speakers are numbered after them, so the names of part 1 stay on its rows
+        and part 2's S1 is never another person. The voice library still names a known voice."""
+        try:
+            d = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            d = {}
+        with self.lock:
+            for sid, c in ((d.get("clusters") or {}) if isinstance(d, dict) else {}).items():
+                if not re.fullmatch(r"S\d+", str(sid)) or not isinstance(c, dict):
+                    continue
+                self.clusters[sid] = {"name": c.get("name"), "members": [], "centroid": None,
+                                      "seconds": float(c.get("seconds") or 0), "first": c.get("first"), "quotes": [],
+                                      "suggestions": [], "side": c.get("side")}
+                self.next_n = max(self.next_n, int(sid[1:]) + 1)
+            if isinstance(d, dict):
+                self.overrides.update({str(k): str(v) for k, v in (d.get("overrides") or {}).items()})
+                self.merged.update({str(k): str(v) for k, v in (d.get("merged") or {}).items()})
+                self.skipped.update(str(s) for s in d.get("skipped") or [])
+            try:
+                v = json.loads(call_layout.sidecar_of(transcript, ".voices.json").read_text(encoding="utf-8"))
+                self.prior_voices = dict(v.get("lines") or {}) if isinstance(v, dict) else {}
+            except (OSError, ValueError, AttributeError):
+                self.prior_voices = {}
 
     def _f(self, key: str) -> float:
         try:
@@ -4889,6 +5028,8 @@ class SpeakerTracker:
             lines = {t: {"sid": s.get("sid"), "emb": _round_emb(s["emb"]), "dur": round(float(s.get("dur") or 0), 2),
                          "member": t in members}
                      for t, s in sorted(self.segs.items()) if s.get("emb") is not None}
+            if lines and self.prior_voices:          # PB-130: a continued call keeps the earlier parts' prints
+                lines = {**self.prior_voices, **lines}
             if not lines:
                 return None
             lib = self.lib
@@ -5379,9 +5520,23 @@ def main() -> int:
     suffix = re.sub(r"[^a-z0-9.-]", "", str(cfg.get("stem_suffix") or "").lower())
     # Call folders (rules/call_layout.yaml): live/<YYYY-MM-DD>-<slug>/ holds the transcript, service files go to .work/.
     # The file name itself stays <YYYY-MM-DD-HHMM>-<slug><suffix>.md.
-    _slug = slugify(title)
-    _call_dir = call_layout.folder(Path(cfg["project_dir"]) / "live", f"{dt.datetime.fromtimestamp(started):%Y-%m-%d}", _slug, create=True)
-    out = _call_dir / f"{dt.datetime.fromtimestamp(started):%Y-%m-%d-%H%M}-{_slug}{suffix}.md"
+    resume: dict | None = None
+    if cfg.get("resume_file"):
+        # PB-130 (Continue call): the same transcript and sidecars; a file that is not this project's call transcript is
+        # refused (never a silent new file). The marker language is set first: L() reads it.
+        UI["lang"] = "en" if str(cfg.get("ui_lang") or "").lower().startswith("en") else "uk"
+        target, why = resume_target(cfg["resume_file"], cfg["project_dir"], suffix)
+        if target is None:
+            log(f"resume_file refused ({why})")
+            STATE.mkdir(parents=True, exist_ok=True)
+            write_json_atomic(STATE / "status.json", {"state": "error", "errors": [f"resume refused: {why}"], "pid": os.getpid(),
+                                                       "title": title, "slug": cfg.get("slug"), "lines": 0, "seq": 1})
+            return 1
+        out = Path(str(cfg["resume_file"]))    # the app's own path (checked above through its real path): same sidecars
+    else:
+        _slug = slugify(title)
+        _call_dir = call_layout.folder(Path(cfg["project_dir"]) / "live", f"{dt.datetime.fromtimestamp(started):%Y-%m-%d}", _slug, create=True)
+        out = _call_dir / f"{dt.datetime.fromtimestamp(started):%Y-%m-%d-%H%M}-{_slug}{suffix}.md"
     tips_file = call_layout.sidecar_of(out, ".tips.jsonl")
     inbox_file = call_layout.sidecar_of(out, ".inbox.jsonl")
     STATE.mkdir(parents=True, exist_ok=True)
@@ -5440,6 +5595,16 @@ def main() -> int:
         status["seq"] = int(status.get("seq") or 0) + 1
         write_json_atomic(STATE / "status.json", status)
 
+    prior_langs: dict = {}
+    if cfg.get("resume_file"):
+        # PB-130: the marker and the `resumed` event are in the files before the first status names the file
+        resume = begin_resume(out, call_layout.sidecar_of(out, ".timing.jsonl"), now())
+        prior_langs = prior_languages(out)
+        if resume["started"] is not None:
+            status["started_at"] = resume["started"].astimezone().isoformat(timespec="seconds")
+        status.update(resumed=True, resumed_n=resume["n"],
+                      resumed_at=dt.datetime.fromtimestamp(now()).astimezone().isoformat(timespec="seconds"))
+        log(f"resume: part {resume['n'] + 1} of {out.name} (rows after seq {resume['last_seq']})")
     put_status()
     log(f"live-transcriber: {title} -> {out}")
     if cfg.get("prompter", True) not in (False, "false", "0", 0):
@@ -5483,6 +5648,8 @@ def main() -> int:
                            workspace=cfg.get("workspace") or "")
         tracker = SpeakerTracker(cfg, call_layout.sidecar_of(out, ".speakers.json"), lib,
                                  emit=lambda item: _append_json(tips_file, item))
+        if resume is not None:
+            tracker.preload(out)                       # PB-130: the earlier parts' speakers stay
         Cards.side_of_sid = tracker.side_for           # 0.9.7: a colleague's line fires no on: them card
         series = slugify(re.sub(r"\.app$", "", _s(cfg.get("title")))) if _s(cfg.get("title")).strip() else ""
         tracker.rosters = Rosters(lib.path.with_name("rosters.json"),
@@ -5507,7 +5674,7 @@ def main() -> int:
     stop_ev = threading.Event()
     flushed = threading.Event()
     segs = {"me": Segmenter("me", cfg, segq), "them": Segmenter("them", cfg, segq)}
-    writer = Writer(out, cfg, header, them_speech=lambda: segs["them"].last_speech_at)
+    writer = Writer(out, cfg, "" if resume is not None else header, them_speech=lambda: segs["them"].last_speech_at)
     caps = [Capture("mic", segs["me"], stop_ev, cfg["mic_device"]), Capture("system", segs["them"], stop_ev)]
     # Mic first, the system tap once the mic delivers audio (max 6 s): started together, the tap's
     # aggregate device creation blocked the mic start in CoreAudio (2026-10-22, 17:08: four 10 s hangs).
@@ -5624,8 +5791,8 @@ def main() -> int:
             tf.write(json.dumps({"event": "row", "seq": line.seq, "t": hhmmss(line.t), "ch": line.channel,
                                  "text": line.text}, ensure_ascii=False) + "\n")
 
-    writer.on_row = publish_row
-    line_seq = itertools.count(1)
+    writer.on_row = publish_row if resume is None else resumed_rows(publish_row, call_layout.sidecar_of(out, ".named.md"))
+    line_seq = itertools.count((resume or {}).get("last_seq", 0) + 1)   # PB-130: part 2 seqs follow part 1's
     tr_worker = None
     if cfg.get("translate", True):
         tr_worker = TR.TranslateWorker(TR.Translator(cfg, translation_ok, log=log).translate, apply_translation, translation_ok,
@@ -6235,7 +6402,7 @@ def main() -> int:
         writer.marker(L("мікрофон вимкнено до кінця дзвінка", "microphone muted until the end of the call"))
     writer.close(f"\n--- {L('кінець запису', 'end of recording')} {hhmmss(now())} ---\n")
     call_end = now()                         # PB-72: one end time for both saves, the summary below can take a while
-    save_call_languages(out, lang_share, call_end)  # PB-72: the measured languages, for the output language
+    save_call_languages(out, lang_share, call_end, prior_langs)  # PB-72: the measured languages, for the output language
     sheet_live.save_state(out)               # 0.10.0 (Meeting Sheet, phase 7): for the after-call check
     if spk["worker"] is not None:
         spk["worker"].stop()
@@ -6252,7 +6419,7 @@ def main() -> int:
         if n_edits:
             log(f"transcript edits applied: {n_edits}")
             uncount_dropped(lang_share, lang_credits, dropped)
-            save_call_languages(out, lang_share, call_end)  # PB-72: deleted lines no longer count
+            save_call_languages(out, lang_share, call_end, prior_langs)  # PB-72: deleted lines no longer count
     except Exception as e:  # noqa: BLE001
         log(f"transcript edits failed ({e!r})")
     if tracker is not None and spk["ready"]:

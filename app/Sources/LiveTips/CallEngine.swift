@@ -170,9 +170,29 @@ final class CallEngine {
     /// Starts recording. `request` goes to control/start.json (project_dir, title, slug, langs, call_type, audience).
     private var usageStart: Date?        // 0.8.7 (M): for call_ended minutes
     func start(request: [String: Any], apiAllowed: Bool, onReady: @escaping (EngineStatus) -> Void) -> String? {
-        UsageLog.log("call_started", ["type": String(((request["call_type"] as? String) ?? "auto").prefix(20)),
-                                      "sales": ((request["sales"] as? [String: Any])?["enabled"] as? Bool) ?? false,
-                                      "has_brief": CallBriefSignal.chosen(request)])     // PB-89: was always false
+        begin(request: request, apiAllowed: apiAllowed, resume: nil, onReady: onReady)
+    }
+
+    // PB-130 (Continue call) -------------------------------------------------------------------------------------------
+    /// This start continues that call (the app's own flag: a refused resume writes no resumed_n in the status).
+    var continuing: ResumableCall?
+    /// The call part of a continued call (2, 3, ...) once the recorder accepted it; nil for a call never continued.
+    var callPart: Int?
+    /// When the part being recorded began (the recorded duration of a continued call).
+    var partStarted: Date?
+    /// Who ended the call: "end_call", "meeting_end", "up_next" (state/resumable-call.json and call_resumed).
+    var endReason = "end_call"
+    /// Today's 40 s auto-add of the call that just ended: Continue cancels it when it has not run yet.
+    var autoAddWork: (file: String, work: DispatchWorkItem)?
+    var resumablePath: String { (appRoot as NSString).appendingPathComponent("state/" + ResumableCall.fileName) }
+    var rebuildsPath: String { (appRoot as NSString).appendingPathComponent("state/" + ResumedRebuild.fileName) }
+
+    func begin(request: [String: Any], apiAllowed: Bool, resume: ResumableCall?, onReady: @escaping (EngineStatus) -> Void) -> String? {
+        if resume == nil {      // PB-130: a continued call sends call_resumed, never a second call_started
+            UsageLog.log("call_started", ["type": String(((request["call_type"] as? String) ?? "auto").prefix(20)),
+                                          "sales": ((request["sales"] as? [String: Any])?["enabled"] as? Bool) ?? false,
+                                          "has_brief": CallBriefSignal.chosen(request)])     // PB-89: was always false
+        }
         usageStart = Date()
         EditLog.callType = String(((request["call_type"] as? String) ?? "").prefix(20))   // 0.9.4: kept with every correction
         if isRunning { return "A call is already running" }
@@ -193,10 +213,12 @@ final class CallEngine {
         callRequest = request
         lateBrief = false
         let tipsRoute = config.ai.tips, from = startFrom
-        AnalyticsTracker.onMain { AnalyticsTracker.shared.callStarted(request: request, tipsRoute: tipsRoute, from: from) }     // 0.19.0 (S4): v2 call_started
+        if resume == nil {
+            AnalyticsTracker.onMain { AnalyticsTracker.shared.callStarted(request: request, tipsRoute: tipsRoute, from: from) }     // 0.19.0 (S4): v2 call_started
+        }
         sidecarRestarts = 0
-        projectRoot = (request["project_dir"] as? String) ?? ""
-        projectConfig = (request["project_config"] as? String) ?? ""
+        projectRoot = resume?.projectRoot ?? (request["project_dir"] as? String) ?? ""
+        projectConfig = resume?.projectConfig ?? (request["project_config"] as? String) ?? ""
         // 0.8.8 (rules/decisions.yaml > snapshot): refresh the active decisions; the engine reads the file, never Notion
         let slug0 = (request["slug"] as? String) ?? ""
         MainActor.assumeIsolated { NotionAutoAdd.snapshot(ProjectRegistry.load(from: AppPaths.projects).projects.first { $0.slug == slug0 }) }
@@ -206,7 +228,7 @@ final class CallEngine {
         try? FileManager.default.createDirectory(atPath: control, withIntermediateDirectories: true)
         try? FileManager.default.createDirectory(atPath: logs, withIntermediateDirectories: true)
         try? FileManager.default.removeItem(atPath: statusPath)
-        var req = request
+        var req = resume?.startRequest() ?? request       // PB-130 (AC17): the stored part 1 request plus resume_file
         req["prompter"] = false            // Live Tips shows its own window
         req["stem_suffix"] = ".app"        // own files (<stem>.app.*): the skill can record the same call
         req["ui_lang"] = config.uiLanguage == "uk" ? "uk" : "en"   // service lines in the transcript follow the window language
@@ -235,15 +257,25 @@ final class CallEngine {
         IndexService.shared.pause()        // the indexer waits while Whisper and the tips engine run
         LocalAIService.shared.holdForCall(true)   // 0.26.3: the embedding engine does not fall asleep during the call
         self.onReady = onReady
-        liveSpent = 0; liveTips = 0; renamed = nil
+        liveSpent = 0; liveTips = 0; renamed = resume?.renamed     // PB-130: a continued call keeps its new title
+        continuing = resume; callPart = nil; partStarted = Date(); endReason = "end_call"
         consentGiven = false; consentRecGiven = false; consentWaits = false
         poll?.invalidate()
         var sidecarStarted = false
         var consentDone = false
+        var accepted: Int?            // PB-130: the continue count the recorder accepted (its status resumed_n)
         poll = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] t in
             guard let self = self else { t.invalidate(); return }
             let st = EngineStatus.load(path: self.statusPath)
             if let f = st.file { self.lastFile = f }
+            if let r = resume, accepted == nil, let n = st.resumedN, st.file != nil {
+                accepted = n
+                self.callPart = n + 1
+                let gap = Int(Date().timeIntervalSince(r.endedAt) / 60), why = r.endReason
+                UsageLog.log("call_resumed", ["n": n])
+                AnalyticsTracker.onMain { AnalyticsTracker.shared.callResumed(n: n, gapMin: gap, reason: why) }
+                AppLog.app("call: continued (part \(n + 1)) call=\(AppLog.stem(r.file))")
+            }
             // 0.24.1 (F7): how long the speech model took to load at the start (the first outside user: 2 min 29 s)
             if st.state == "loading_model" {
                 if self.loadingSince == nil { self.loadingSince = Date(); self.sawLoading = true; AppLog.app("call: loading the speech model") }
@@ -257,11 +289,18 @@ final class CallEngine {
             if st.lines > 0 { self.lastLines = st.lines }
             if st.callSpentUSD > self.liveSpent { self.liveSpent = st.callSpentUSD }
             if st.tips > self.liveTips { self.liveTips = st.tips }
-            if !sidecarStarted, let file = st.file, ["recording", "loading_model", "standby"].contains(st.state) {
+            if !sidecarStarted, let file = st.file, ["recording", "loading_model", "standby"].contains(st.state),
+               resume == nil || accepted != nil {
                 sidecarStarted = true
-                self.adoptPrep(file: file)
-                self.onReady?(st)
-                if apiAllowed { self.startSidecar(file: file, status: st) }
+                if let r = resume, let n = accepted {
+                    // PB-130 (R4): the first engine of a continued part reads the earlier parts as context only
+                    self.onReady?(st)
+                    if apiAllowed { self.startSidecar(file: file, status: st, fromStart: false, contextMarker: n, priorSeconds: r.recordedSeconds) }
+                } else {
+                    self.adoptPrep(file: file)
+                    self.onReady?(st)
+                    if apiAllowed { self.startSidecar(file: file, status: st) }
+                }
             }
             if !consentDone, st.state == "recording" {
                 consentDone = true
@@ -276,7 +315,12 @@ final class CallEngine {
             }
             if !(self.recorder?.isRunning ?? false) {
                 t.invalidate()
-                self.recorderEnded(file: st.file ?? self.lastFile)
+                // PB-130: a Continue the recorder refused (or that never got going) recorded no part: no call_ended, no rebuild
+                let refused = resume != nil && accepted == nil
+                let prior = refused ? 0 : (resume?.lines ?? 0)
+                if refused { self.stopAt = nil } else {
+                    self.recorderEnded(file: st.file ?? self.lastFile, priorLines: prior, resumed: accepted ?? 0)
+                }
                 CallRecorder.shared.callEnded()       // 0.9.5: the recording ends with the call (and goes to Drive if set)
                 // The tips engine ends by itself a few seconds after the recorder and writes the call summary
                 // card; it is stopped only if it hangs (P2 26.10).
@@ -284,24 +328,40 @@ final class CallEngine {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 25) { if sc?.isRunning == true { sc?.terminate() } }
                 IndexService.shared.resume()
                 LocalAIService.shared.holdForCall(false)   // 0.26.3: from now on it quits after its idle minutes
+                if let r = resume, refused {
+                    MainActor.assumeIsolated { self.continueFailed(r, why: st.errors.first ?? "") }
+                    return
+                }
                 let f = DateFormatter(); f.dateFormat = "HH:mm"
                 let saved = (st.file ?? self.lastFile).map { FileManager.default.fileExists(atPath: $0) } ?? false
-                self.lastCall = ["tips_usd": self.liveSpent, "tips": self.liveTips, "lines": self.lastLines,
-                                 "at": ISO8601DateFormatter().string(from: Date())]
+                let lines = prior + self.lastLines         // PB-130: a continued call counts every part
+                self.lastCall = ["tips_usd": (resume?.tipsUSD ?? 0) + self.liveSpent, "tips": (resume?.tips ?? 0) + self.liveTips,
+                                 "lines": lines, "at": ISO8601DateFormatter().string(from: Date())]
                 self.lastCallSummary = saved
-                    ? "✓ Call ended \(f.string(from: Date())) · transcript saved (\(self.lastLines) lines)"
+                    ? "✓ Call ended \(f.string(from: Date())) · transcript saved (\(lines) lines)"
                     : "⚠ Call ended \(f.string(from: Date())) · no transcript file found"
-                NotificationCenter.default.post(name: CallEngine.callEnded, object: nil,
-                                                userInfo: ["summary": self.lastCallSummary, "saved": saved,
-                                                           "file": (st.file ?? self.lastFile) ?? "", "lines": self.lastLines,
-                                                           // 0.12.0 (B8b): kept for the server copy of the call
-                                                           "call_type": (self.callRequest["call_type"] as? String) ?? "",
-                                                           "audience": (self.callRequest["audience"] as? String) ?? "",
-                                                           "language": (self.callRequest["me_lang"] as? String) ?? ""])
-                if let file = st.file ?? self.lastFile, apiAllowed {
-                    self.writeToNotion(file: file, lines: self.lastLines)
-                    self.runJudge(file: file)          // background, optional: never blocks the UI or the call
-                    self.notionTasksAfterCall(file: file)
+                // PB-130: the call can be continued for 60 minutes; written before callEnded (one writer, 2.7)
+                let ended = MainActor.assumeIsolated { self.partEnded(file: saved ? (st.file ?? self.lastFile) : nil, resume: resume,
+                                                                       accepted: accepted, apiAllowed: apiAllowed) }
+                var info: [String: Any] = ["summary": self.lastCallSummary, "saved": saved,
+                                           "file": (st.file ?? self.lastFile) ?? "", "lines": lines,
+                                           "part_tips_usd": self.liveSpent,       // PB-130: spend of this part only
+                                           // 0.12.0 (B8b): kept for the server copy of the call
+                                           "call_type": (self.callRequest["call_type"] as? String) ?? "",
+                                           "audience": (self.callRequest["audience"] as? String) ?? "",
+                                           "language": (self.callRequest["me_lang"] as? String) ?? ""]
+                if resume != nil, let e = ended {
+                    info["recorded_seconds"] = e.recordedSeconds; info["resumed"] = e.resumed
+                }
+                NotificationCenter.default.post(name: CallEngine.callEnded, object: nil, userInfo: info)
+                if let file = st.file ?? self.lastFile, apiAllowed || resume != nil {
+                    if resume != nil {
+                        MainActor.assumeIsolated { self.runRebuild(file: file) }     // PB-130 (R2): one rebuild over the whole call
+                    } else {
+                        self.writeToNotion(file: file, lines: self.lastLines)
+                        self.runJudge(file: file)          // background, optional: never blocks the UI or the call
+                        self.notionTasksAfterCall(file: file)
+                    }
                 }
             }
         }
@@ -413,7 +473,9 @@ final class CallEngine {
         return out.count >= 2 ? out : []
     }
 
-    func startSidecar(file: String, status: EngineStatus, fromStart: Bool = true) {
+    /// PB-130: `contextMarker` > 0 only for the first engine of a continued part: the rows before that resume marker are
+    /// context (never tipped), the earlier parts' cards and Sales state are seeded from the tips file.
+    func startSidecar(file: String, status: EngineStatus, fromStart: Bool = true, contextMarker: Int = 0, priorSeconds: Double = 0) {
         let c = config
         guard !c.engine.sidecarPython.isEmpty, !c.engine.sidecarDir.isEmpty else { return }
         // 0.8.2: the tips go the way set in Settings > AI (the key, or Claude Code on the PM's account).
@@ -482,6 +544,8 @@ final class CallEngine {
                        "--status", statusPath, "--idle-min", "0", "--state-dir", state,
                        "--tips-out", tipsOut,
                        "--inbox", status.inboxFile ?? ""]
+            + (contextMarker > 0 ? ["--context-prior", "--context-until-marker", "\(contextMarker)",
+                                    "--prior-seconds", String(Int(priorSeconds.rounded()))] : [])
         p.currentDirectoryURL = URL(fileURLWithPath: c.engine.sidecarDir)
         var env = AIRoute.env(job: "tips", config: c)
         env["LT_AI_STAGE"] = "live"              // spend-ledger.jsonl: what each stage costs
@@ -887,10 +951,14 @@ final class CallEngine {
     /// 0.8.6 (rules/notion-tasks.yaml > after_call): the PM's open commitments of this call go to his Notion tasks when
     /// he turned that on. The tips engine writes the register when it stops, so this waits for it.
     func notionTasksAfterCall(file: String) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 40) {
+        // PB-130: kept, so a Continue within the 40 s can hold it (it then runs once after the whole call's rebuild)
+        let work = DispatchWorkItem { [weak self] in
+            self?.autoAddWork = nil
             // 0.8.8 (rules/decisions.yaml > auto_add): tasks, risks and decisions, each by its own switch
             MainActor.assumeIsolated { NotionAutoAdd.afterCall(file: file) }
         }
+        autoAddWork = (file, work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 40, execute: work)
     }
 
     /// After the call: the blind judge (Sonnet, at most 25 tips) rates the app's and the skill's tips in the
@@ -1117,7 +1185,9 @@ final class CallEngine {
 
     /// 0.24.1 (F6, F7): the recorder ended. call_ended with the lines and the time from End call; with no line the
     /// reason goes next to the transcript (the call page shows "Nothing was recorded" with it).
-    private func recorderEnded(file: String?) {
+    /// PB-130: `priorLines` = the earlier parts' lines of a continued call (nothing recorded means the whole call), and
+    /// `resumed` = its continue count for call_ended (minutes stay this part's).
+    private func recorderEnded(file: String?, priorLines: Int = 0, resumed: Int = 0) {
         let stopMs = stopAt.map { Int(Date().timeIntervalSince($0) * 1000) }
         if let since = loadingSince {
             let secs = Int(Date().timeIntervalSince(since).rounded())
@@ -1130,10 +1200,10 @@ final class CallEngine {
             UsageLog.log("call_ended", ["minutes": mins]); usageStart = nil
             // PB-89: read now, before the hop to the main thread (an Up next switch may start the next call meanwhile)
             let brief = CallBriefSignal.atEnd(transcript: file, chosen: CallBriefSignal.chosen(callRequest), late: lateBrief)
-            AnalyticsTracker.onMain { AnalyticsTracker.shared.callEnded(minutes: mins, recorded: CallRecorder.shared.state != "off", lines: lines, stopMs: stopMs, brief: brief) }
+            AnalyticsTracker.onMain { AnalyticsTracker.shared.callEnded(minutes: mins, recorded: CallRecorder.shared.state != "off", lines: lines, stopMs: stopMs, brief: brief, resumed: resumed) }
         }
         AppLog.app("call: ended, \(lines) lines" + (stopMs.map { ", \($0) ms after End call" } ?? ""))
-        if lines == 0, let f = file {
+        if lines == 0, priorLines == 0, let f = file {
             let why = NothingRecorded.reason(sawLoading: sawLoading, sawRecording: sawRecording)
             let d = try? JSONSerialization.data(withJSONObject: ["reason": why, "at": ISO8601DateFormatter().string(from: Date())])
             try? d?.write(to: URL(fileURLWithPath: NothingRecorded.path(transcript: f)))
