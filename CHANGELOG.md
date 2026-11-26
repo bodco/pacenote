@@ -47,8 +47,12 @@ Pacenote. Earlier versions are described in the commit messages and in
   buttons send anything. Sharing works with exactly one team organization where someone sees the person's calls; with
   two or more it shares nothing. A change applies at the next sync (within about 5 minutes), and off or unticking
   everything sends one empty set, which removes the person's events from the lead's view; signing out on this Mac sends it too (best effort, also right after launch, and no older set can land after it).
-  A call link is shared only when it is a Meet, Zoom or Teams https link. PRIVACY and TERMS say so
-  (EN and UK). **Server:** needs `PUT /v1/calendar/shared` (with `org_id`) and `GET /v1/team/calendar` in the server
+  A call link is shared only when it is a Meet, Zoom or Teams https link, and only up to its path: a Zoom passcode, a
+  Google account email or Teams ids after the `?` stay on the Mac (Join may then ask the lead for the passcode). PRIVACY
+  and TERMS say so (EN and UK). Just after the organizations change or another account signs in, Team calendar says
+  it is loading and loads again at once, instead of saying the team shared nothing. A second Mac that never shared
+  anything sends nothing, so it never empties what the first Mac shared (the docs say how two Macs that both share
+  behave). **Server:** needs `PUT /v1/calendar/shared` (with `org_id`) and `GET /v1/team/calendar` in the server
   repository (contract in `docs/team/README.md`); until it has them the app shares nothing, shows an empty Team
   calendar and reports no error, and asks again only every 6 hours. A set the server refuses is not sent again for an
   hour, while a changed set still goes at the next sync. Team calendar says "1 person", not "1 people".

@@ -138,7 +138,17 @@ final class HomeTeamStore: ObservableObject {
     @Published private(set) var loading = false
     @Published private(set) var loadFailed = false   // the last load did not get through: an empty list is not "nothing shared"
     private var loadedAt: Date?
-    private var loadedFor: String?          // the account (email) the lists on screen belong to
+    @Published private(set) var loadedFor: String?   // the account (email) the lists on screen belong to; nil: not loaded yet
+    private var lastTry: Date?              // review r7: when a load last started (nil after a clear: load at once)
+
+    /// The lists on screen were loaded for the signed-in account (else Team calendar says Loading, not "shared nothing").
+    var loaded: Bool { TeamCalendar.listsBelong(loadedFor: loadedFor, me: TeamCalendarSync.me) }
+
+    /// Home's 2-second clock while it shows Team or All: a load 5 minutes after the last try, or at once after a clear.
+    func refreshIfDue(_ now: Date) {
+        guard PacenoteAccount.shared.signedIn, !loading, TeamCalendar.refreshDue(lastTry: lastTry, now: now) else { return }
+        Task { await load(force: true) }
+    }
 
     private init() {
         // signing out, or another account signing in, must not show the previous lead's team (review r2 blocker 2)
@@ -149,7 +159,7 @@ final class HomeTeamStore: ObservableObject {
         }
     }
 
-    func clear() { calls = []; shared = []; loadedAt = nil; loadedFor = nil; loadFailed = false }
+    func clear() { calls = []; shared = []; loadedAt = nil; loadedFor = nil; loadFailed = false; lastTry = nil }
 
     func load(force: Bool = false) async {
         let who = TeamCalendarSync.me
@@ -158,6 +168,7 @@ final class HomeTeamStore: ObservableObject {
         if !force, let t = loadedAt, Date().timeIntervalSince(t) < 120 { return }
         loading = true; defer { loading = false }
         let now = Date()
+        lastTry = now
         let myID = PacenoteAccount.shared.me?.userID ?? ""
         var cs: [Call] = [], sh: [TeamCalendar.Shared] = []
         var failed = false          // one request failed: keep what is on screen, try again at the next load
@@ -256,13 +267,14 @@ struct HomeTeamCallRow: View {
 struct HomeTeamCalendar: View {
     let rows: [TeamCalendar.Shared]
     var failed = false
+    var loaded = true
     @Environment(\.pnTheme) private var t
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(L("teamcal.home.section")).pnSection().foregroundStyle(PN.C.text).accessibilityAddTraits(.isHeader).padding(.bottom, 8)
-            if rows.isEmpty {
-                Text(L(failed ? "teamcal.home.failed" : "teamcal.home.empty")).font(t.homeText(14)).foregroundStyle(PN.C.text3).padding(.vertical, 10)
+            if let note = TeamCalendar.emptyNote(rows: rows.count, loaded: loaded, failed: failed) {
+                Text(L(note)).font(t.homeText(14)).foregroundStyle(PN.C.text3).padding(.vertical, 10)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .overlay(alignment: .top) { Rectangle().fill(PN.C.rule).frame(height: 1) }
             }

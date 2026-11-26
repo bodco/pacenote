@@ -227,15 +227,13 @@ struct HomeView: View {
         }
         .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { _ in upnext.adoptPreparedEvents() }
         .task(id: callFilter) { if callFilter.showsTeam { await homeTeam.load(force: true) } }      // PB-115
-        .onReceive(Timer.publish(every: 300, on: .main, in: .common).autoconnect()) { _ in
-            if callFilter.showsTeam { Task { await homeTeam.load() } }
-        }
         .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in tick() }
     }
 
     private func tick() {
         now = Date()
         status = EngineStatus.load(path: CallEngine.shared.statusPath)
+        if callFilter.showsTeam { homeTeam.refreshIfDue(now) }       // PB-115 r7: every 5 minutes, at once after a clear
     }
 
     // MARK: header (HM): the mark, Home / Tracker / Team / Console, the organization filter, AI ok or the problems
@@ -1205,7 +1203,7 @@ struct HomeView: View {
         let rs = TeamCalendar.recent(mine: Array(CallFilter.apply(history.visible, org: org, project: project).prefix(5)),
                                      team: homeTeam.calls, filter: f, limit: 5, mineDate: { $0.start }, teamDate: { $0.item.start })
         return VStack(alignment: .leading, spacing: 0) {
-            if f.showsTeam { HomeTeamCalendar(rows: homeTeam.shared, failed: homeTeam.loadFailed).padding(.bottom, 24) }      // PB-115
+            if f.showsTeam { HomeTeamCalendar(rows: homeTeam.shared, failed: homeTeam.loadFailed, loaded: homeTeam.loaded).padding(.bottom, 24) }      // PB-115
             HStack(spacing: 14) {
                 Text(L("home.recentCalls")).pnSection().foregroundStyle(PN.C.text).accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)

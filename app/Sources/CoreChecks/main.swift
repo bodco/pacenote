@@ -5346,7 +5346,23 @@ func teamCalendarSX1() {
     }
     let teamsLink = (try? JSONSerialization.jsonObject(with: C.body([ev("T", link: "https://teams.microsoft.com/l/meetup-join/1", in: [work])], org: "o1"))) as? [String: Any]
     expect((teamsLink?["events"] as? [[String: Any]])?.first?["link"] as? String == "https://teams.microsoft.com/l/meetup-join/1",
-           "sx1 r3: a Teams link is sent as it is")
+           "sx1 r3: a Teams link without a query is sent as it is")
+    // review r7: the query, the fragment, a user name and a port of a call link never leave the Mac
+    func sentLinkOf(_ l: String) -> String? {
+        let e = (try? JSONSerialization.jsonObject(with: C.body([ev("L", link: l, in: [work])], org: "o1"))) as? [String: Any]
+        return (e?["events"] as? [[String: Any]])?.first?["link"] as? String
+    }
+    expect(sentLinkOf("https://us02web.zoom.us/j/8123456789?pwd=Secret123") == "https://us02web.zoom.us/j/8123456789",
+           "sx1 r7: a Zoom passcode stays on the Mac")
+    expect(sentLinkOf("https://meet.google.com/abc-defg-hij?authuser=mike@example.com&hs=122") == "https://meet.google.com/abc-defg-hij",
+           "sx1 r7: a Google authuser email stays on the Mac")
+    let teamsFull = "https://teams.microsoft.com/l/meetup-join/19%3ameeting_ABC%40thread.v2/0?context=%7b%22Tid%22%3a%22t1%22%2c%22Oid%22%3a%22o1%22%7d"
+    expect(sentLinkOf(teamsFull) == "https://teams.microsoft.com/l/meetup-join/19%3ameeting_ABC%40thread.v2/0",
+           "sx1 r7: a Teams tenant and organizer context stays on the Mac, the encoded path is kept")
+    expect(sentLinkOf("https://mike:pw@Zoom.us:8443/j/1#frag") == "https://zoom.us/j/1", "sx1 r7: no user name, port or fragment")
+    expect(!(String(data: C.body([ev("L", link: "https://zoom.us/j/1?pwd=Secret123&uname=mike@example.com", in: [work])], org: "o1"),
+                    encoding: .utf8) ?? "").contains("Secret123"), "sx1 r7: the body holds no link query at all")
+    expect(C.sentLink(nil) == nil && C.sentLink("https://webex.com/j/1?pwd=x") == nil, "sx1 r7: other links still send nothing")
     // off sends an empty set (removes the lead's view); a change makes another hash (next sync sends)
     expect(C.select(all, on: false, ticked: [work, gWork]).isEmpty, "sx1: off shares nothing, whatever is ticked")
     let empty = (try? JSONSerialization.jsonObject(with: C.body([], org: "o1"))) as? [String: Any]
@@ -5461,6 +5477,20 @@ func teamCalendarSX1() {
     expect(C.teamShared([mineSh], me: "", now: t0).count == 1, "sx1 r6: an unknown own id hides nothing")
     expect(C.peopleKey(1) == "teamcal.people.one" && C.peopleKey(2) == "teamcal.people" && C.peopleKey(5) == "teamcal.people",
            "sx1 r6: 1 person, not 1 people")
+    // review r7: an empty Team calendar that is not loaded yet (organizations changed, another account) says Loading
+    expect(C.emptyNote(rows: 0, loaded: false, failed: false) == "teamcal.home.loading",
+           "sx1 r7: just after a clear, Team calendar says Loading, not that the team shared nothing")
+    expect(C.emptyNote(rows: 0, loaded: true, failed: false) == "teamcal.home.empty" && C.emptyNote(rows: 0, loaded: true, failed: true) == "teamcal.home.failed"
+           && C.emptyNote(rows: 0, loaded: false, failed: true) == "teamcal.home.failed" && C.emptyNote(rows: 2, loaded: false, failed: true) == nil,
+           "sx1 r7: loaded and empty says nothing shared, a failed load says so, rows need no line")
+    expect(C.refreshDue(lastTry: nil, now: t0) && !C.refreshDue(lastTry: t0, now: t0.addingTimeInterval(299))
+           && C.refreshDue(lastTry: t0, now: t0.addingTimeInterval(300)),
+           "sx1 r7: the lead's Home loads at once after a clear, then every 5 minutes")
+    // review r7 (two Macs): a second Mac of the same person that never shared anything (nothing ticked, no Sent record)
+    // makes no request, so it never replaces the first Mac's set with an empty one (each PUT replaces the whole set)
+    expect(C.plan(rows: 0, hash: C.hash(C.body([], org: "o1")), org: "o1", last: nil, now: now) == .none
+           && C.plan(rows: 0, hash: C.hash(C.body([], org: "o1")), org: "o1", last: nil, now: now + 7 * 3600) == .none,
+           "sx1 r7: a second Mac that never shared anything never empties the set another Mac shared")
 }
 
 // 0.20.0 (B9, server 0.12.0, D47): the team's calls. Series key, who gets the tab, periods, paths, answers.

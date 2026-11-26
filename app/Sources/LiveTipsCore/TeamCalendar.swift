@@ -92,8 +92,19 @@ public enum TeamCalendar {
     public static func event(_ e: Source) -> [String: Any] {
         var o: [String: Any] = ["title": e.title, "start": iso.string(from: e.start), "end": iso.string(from: e.end),
                                 "attendees": max(0, e.attendees)]
-        o["link"] = callURL(e.link) != nil ? e.link! : NSNull()      // only a Meet, Zoom or Teams https link leaves the Mac
+        o["link"] = sentLink(e.link).map { $0 as Any } ?? NSNull()   // only a Meet, Zoom or Teams https link leaves the Mac
         return o
+    }
+
+    /// Review r7: the call link as it leaves the Mac: https, the host and the path only. The query and the fragment
+    /// (a Zoom `pwd=`, a Google `authuser=` email, a Teams `context` with tenant and organizer ids), a user name or a port
+    /// never go. Nil for anything that is not a Meet, Zoom or Teams https link.
+    public static func sentLink(_ s: String?) -> String? {
+        guard let u = callURL(s), let host = u.host?.lowercased() else { return nil }
+        var c = URLComponents()
+        c.scheme = "https"; c.host = host
+        c.percentEncodedPath = URLComponents(url: u, resolvingAgainstBaseURL: false)?.percentEncodedPath ?? ""
+        return c.string
     }
 
     /// The body of `PUT /v1/calendar/shared`: the organization whose lead sees it and the whole set, which replaces what
@@ -260,6 +271,22 @@ public enum TeamCalendar {
     /// The team's shared events on the lead's Home without the lead's own (review r5), the ones still under way, by start.
     public static func teamShared(_ s: [Shared], me: String, now: Date) -> [Shared] {
         s.filter { !isMine($0.ownerID, me: me) && $0.end > now }.sorted { $0.start < $1.start }
+    }
+
+    /// Review r7: the line under an empty Team calendar. Not loaded yet for this account (just after the organizations
+    /// changed, another account signed in, or the first load still running): "Loading", never "shared nothing". Nil while
+    /// there are rows.
+    public static func emptyNote(rows: Int, loaded: Bool, failed: Bool) -> String? {
+        if rows > 0 { return nil }
+        if failed { return "teamcal.home.failed" }
+        return loaded ? "teamcal.home.empty" : "teamcal.home.loading"
+    }
+
+    /// Review r7: the lead's Home loads the team again 5 minutes after the last try, and at once when nothing was tried
+    /// since the lists were cleared. Driven by Home's own clock, not a timer made in the view.
+    public static func refreshDue(lastTry: Date?, now: Date) -> Bool {
+        guard let t = lastTry else { return true }
+        return now.timeIntervalSince(t) >= 300
     }
 
     /// "1 person" or "{n} people" (review r5).
