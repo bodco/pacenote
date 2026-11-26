@@ -29,3 +29,19 @@ public enum StallMeter {
     /// The app.log line of one stall; `screen` is the last screen shown (never a call title or a name).
     public static func line(ms: Int, screen: String) -> String { "stall: main thread busy \(ms) ms (screen \(screen))" }
 }
+
+/// A completion that runs once: the first `fire` calls it, later ones do nothing. Used on one thread (the main thread)
+/// by CallEngine.adoptPrep, where the prep check ending and its 20 s timeout both fire it.
+public final class PrepDoneOnce {
+    private var action: (() -> Void)?
+    public private(set) var fired = false
+    public init(_ action: @escaping () -> Void) { self.action = action }
+
+    public func fire() {
+        guard !fired else { return }
+        fired = true
+        let a = action
+        action = nil
+        a?()
+    }
+}

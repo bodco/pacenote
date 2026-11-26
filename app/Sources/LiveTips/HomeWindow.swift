@@ -387,10 +387,12 @@ struct HomeView: View {
     /// Pacenote 0.8 (idea 08): "Start tips for Orbit weekly?" when a meeting app is on at a calendar call.
     private func autoBanner(_ e: CalendarService.CalEvent) -> some View {
         let m = auto.model(for: e)
+        let starting = callStart.starting != nil       // PB-99: Starting... with a spinner, no second click
         return HomeBanner(icon: "◉", title: L("auto.title", ["title": e.title]),
                           sub: m.target.isEmpty ? L("auto.chooseProject") : L("auto.body", ["project": m.targetName]),
                           edge: PN.C.rec, iconFill: PN.C.rec, iconInk: .white,
-                          later: (L("auto.notNow"), { auto.dismiss() }), go: L("home.startTips")) { auto.accept() }
+                          later: (L("auto.notNow"), { auto.dismiss() }), go: starting ? L("call.starting") : L("home.startTips"),
+                          goDisabled: starting, busy: starting) { auto.accept() }
     }
 
     /// Shot mode only: the four banners of the board, on demo data.

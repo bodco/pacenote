@@ -404,8 +404,14 @@ final class CallEngine {
         let log = FileHandle.forAppending(path: (appRoot as NSString).appendingPathComponent("logs/prep.log"))
         p.standardOutput = log
         p.standardError = log
-        p.terminationHandler = { _ in DispatchQueue.main.async { done() } }    // PB-99: before, the main thread waited for it
-        if (try? p.run()) == nil { p.terminationHandler = nil; done() }
+        // PB-99: before, the main thread waited for it. `done` runs once, on the main thread: when the check ends, or
+        // after 20 s if it hangs (the call then goes on with its tips window and consent, and app.log says why)
+        let once = PrepDoneOnce(done)
+        p.terminationHandler = { _ in DispatchQueue.main.async { once.fire() } }
+        if (try? p.run()) == nil { p.terminationHandler = nil; once.fire(); return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20) {
+            if !once.fired { AppLog.app("prep: prep-check still running after 20 s, the call goes on without it"); once.fire() }
+        }
     }
 
     /// 0.10.0 (Meeting Sheet, phase 7): the preset of the call's Meeting Sheet (the chosen preparation's <base>.sheet.json,

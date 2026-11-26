@@ -559,18 +559,21 @@ Get ready. How to check it on a real Mac: use those screens, then `grep "stall:"
   probe to the main thread every 0.1 s from a background queue, one at a time; a probe that waits more than 250 ms
   (`StallMeter.budget`) writes `stall: main thread busy <ms> ms (screen <last screen_view name>)` to `logs/app.log`.
   A stall from about 350 ms on is always caught, a shorter one sometimes; the number is a lower bound.
-- **Start call.** `AppDelegate.launchAsync` (Home hero, the upcoming call page, Get ready) answers the refusals at once
-  (module, sign-in, base set), then runs `CallEngine.preflight()` (core file check, audio helper probe up to 4 s, Local
-  AI wake up to 6 s) off the main thread and the rest of `launch` on it with `start(preflighted: true)`.
-  `CallStartState` (a `PendingGate`) shows Starting… with a spinner on every Start button and drops a second click
-  until the start ends. The other callers (menu bar panel, auto-start, Start call form, the tips window's switch) keep the
-  sync `launch`, which answers Starting… while an async start runs. `adoptPrep` no longer waits for `lt prep-check` on the
-  main thread: the tips window, the tips engine and the consent come after it, in the old order.
+- **Start call.** `AppDelegate.launchAsync` (Home hero, the Home auto-start banner, the upcoming call page, Get ready)
+  answers the refusals at once (module, sign-in, base set), then runs `CallEngine.preflight()` (core file check, audio
+  helper probe up to 4 s, Local AI wake up to 6 s) off the main thread and the rest of `launch` on it with
+  `start(preflighted: true)`. `CallStartState` (a `PendingGate`) shows Starting… on every Start button (a spinner on all
+  but the Home hero's primary button) and drops a second click until the start ends. The other callers (menu bar panel,
+  Start call form, the tips window's switch) keep the sync `launch`, which answers Starting… while an async start runs.
+  `adoptPrep` no longer waits for `lt prep-check` on the main thread: the tips window, the tips engine and the consent
+  come after it, in the old order; a check still running after 20 s is given up (`PrepDoneOnce`, one app.log line), so
+  the call goes on.
 - **Get ready.** A second Get ready on the same call (model id or calendar event) brings the open window forward
   (`SheetPrepWindow.openWindow`): no second window, no second Up next entry. `SheetCLI.run` writes the request and
   builds the process (config, Keychain environment) off the main thread unless the caller passes `started`.
   `SheetFiles.earlier` is kept 3 s per call like `path`.
-- **Checks.** CoreChecks `responsivenessPB99` (the gate, the 250 ms budget, the log line).
+- **Checks.** CoreChecks `responsivenessPB99` (the gate, the 250 ms budget, the log line, the prep completion running
+  once, no sync `launch` in Home, the auto-start banner, the call page and Get ready).
 
 ## Build cache
 

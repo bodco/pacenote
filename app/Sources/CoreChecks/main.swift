@@ -6967,7 +6967,7 @@ func responsivenessPB99() {
     // PB-99 each of them called app.launch, which waited up to 4 s for the audio helper and 6 s for Local AI on it)
     let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     let src = { (f: String) in (try? String(contentsOf: app.appendingPathComponent("Sources/LiveTips/" + f), encoding: .utf8)) ?? "" }
-    for f in ["HomeWindow.swift", "UpcomingCallPage.swift", "MeetingSheetPrep.swift"] {
+    for f in ["HomeWindow.swift", "UpcomingCallPage.swift", "MeetingSheetPrep.swift", "AutoStart.swift"] {    // fix round 1: the Home banner
         let s = src(f)
         expect(!s.isEmpty && !s.contains(".launch(") && s.contains("launchAsync("), "PB-99: \(f) starts a call with launchAsync, never the sync launch")
         expect(s.contains("CallStartState.shared"), "PB-99: \(f) shows Starting... on its Start buttons")
@@ -6977,6 +6977,13 @@ func responsivenessPB99() {
     if let a = engine.range(of: "func adoptPrep("), let b = engine.range(of: "nonisolated static func sheetPreset", range: a.upperBound..<engine.endIndex) {
         expect(!engine[a.upperBound..<b.lowerBound].contains("waitUntilExit"), "PB-99: adoptPrep does not wait for lt prep-check on the main thread")
     } else { expect(false, "PB-99: adoptPrep found") }
+    // The prep check's completion runs once: when the check ends or after its 20 s timeout, never both
+    var runs = 0
+    let once = PrepDoneOnce { runs += 1 }
+    expect(!once.fired, "PB-99: the prep completion has not run yet")
+    once.fire(); once.fire()
+    expect(runs == 1 && once.fired, "PB-99: the prep completion runs once though the check and its timeout both fire")
+    expect(engine.contains("PrepDoneOnce(") && engine.contains("asyncAfter(deadline: .now() + 20)"), "PB-99: adoptPrep gives the prep check 20 s")
     // A second Get ready on an open call brings its window forward
     expect(src("CallSetup.swift").contains("SheetPrepWindow.openWindow(for: m)"), "PB-99: Get ready reuses the open window of the call")
     // Starting... in both languages

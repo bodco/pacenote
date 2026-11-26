@@ -3256,10 +3256,11 @@ versions and the components; the home folder is written as ~ and anything that l
 Since PB-99 app.log also notes a moment the app could not answer a click for more than about 350 ms (often from 250 ms), as
 `stall: main thread busy 412 ms (screen home)` (the screen's name only, never a call title).
 
-**Start call answers at once.** Start call (on Home, on a call's page and in Get ready) shows Starting… with a small
-spinner the moment it is clicked and takes no second click until the call has started or said why it cannot; the
-checks before a call (the audio helper, Local AI) no longer freeze the window. A second click on Get ready brings the
-window that is already open to the front, with what was typed in it, instead of opening another one.
+**Start call answers at once.** Start call (on Home, in its "Start tips for this call" banner, on a call's page and in
+Get ready) shows Starting… (with a small spinner on most of these buttons) the moment it is clicked and takes no second
+click until the call has started or said why it cannot; the checks before a call (the audio helper, Local AI) no longer
+freeze the window. A second click on Get ready brings the window that is already open to the front, with what was typed
+in it, instead of opening another one.
 
 **A participant's voice is named right away.** When a voice matches a person in the voice library closely (cosine
 0.72 or more, clearly ahead of the next person) and that person is a participant of this call (Start call or the
