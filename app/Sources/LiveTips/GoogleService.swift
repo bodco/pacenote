@@ -409,7 +409,10 @@ final class GoogleService: ObservableObject {
         var r = URLRequest(url: URL(string: GoogleDriveCopy.downloadURL(id: id, mimeType: mime))!)
         r.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
         r.timeoutInterval = 120
-        let (d, resp) = try await URLSession.shared.data(for: r)
+        // PB-116: an ephemeral session, so the original is never kept in the shared URL cache on disk
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.finishTasksAndInvalidate() }
+        let (d, resp) = try await session.data(for: r)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard code == 200 else {
             let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] ?? [:]
