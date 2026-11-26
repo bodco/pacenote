@@ -822,6 +822,7 @@ final class CallEngine {
         let c = AppConfig.load(from: AppPaths.config)        // the saved routes, never AIRoute.effective (spec section 7)
         guard !c.engine.sidecarPython.isEmpty, !c.engine.sidecarDir.isEmpty else { judgeQueue.removeAll(); return }
         let job = judgeQueue.removeFirst()
+        let file = job.file
         let stateDir = (AIRoute.statePath as NSString).deletingLastPathComponent
         let route = MainActor.assumeIsolated { AIRoute.judgeRoute(config: c) }
         let why = QualityJudge.appWhy(shareQuality: c.shareQuality, analytics: QualityJudge.analyticsOn(shareUsage: c.shareUsage, usageLog: c.usageLog),
@@ -834,6 +835,7 @@ final class CallEngine {
         p.qualityOfService = .background
         // the keys go to the child only when the judge may send a request; a skip only writes the reason
         var env = why.isEmpty ? AIRoute.judgeEnv(config: c) : ProcessInfo.processInfo.environment
+        env["LT_AI_STAGE"] = "judge"
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         p.environment = env
         let log = FileHandle.forAppending(path: (appRoot as NSString).appendingPathComponent("logs/judge.log"))
@@ -847,7 +849,7 @@ final class CallEngine {
                 self.judgeRunning = nil
                 if let w = self.judgeStopWhy {
                     self.judgeStopWhy = nil
-                    self.markJudge(file: job.file, why: w, config: c)
+                    self.markJudge(file: file, why: w, config: c)
                 } else if let again = QualityJudge.requeue(job, status: status) {
                     self.judgeQueue.append(again)
                 }

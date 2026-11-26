@@ -1037,7 +1037,8 @@ The full texts: [privacy policy](https://pacenote.bodco.pm/privacy/) and [terms 
 (also [PRIVACY.md](../../PRIVACY.md) and [TERMS.md](../../TERMS.md)). The only thing sent to the author is Help improve Pacenote (Settings > General > Data; on by default since 0.10.1, the switch turns it off): the usage log's event names and numbers of whole days go once a week, with a random id of this Mac. No words of a call, tip texts, your edits or comments, names or files.
 Rate tips on some calls (Settings > General > Privacy, on by default, see 14.5 item 11) sends tip texts and the
 transcript (around each tip, and the whole call, up to about 24,000 characters, once for missed moments) only to
-your own After the call AI, a few times a week, and keeps the scores on this Mac.
+your own After the call AI, a few times a week. Pacenote gets only the scores as numbers and fixed codes (14.1z10,
+PB-93); the AI's written reasons stay on this Mac.
 
 - Text goes only to the AI you chose for each job in Settings > AI (Claude, OpenAI or Gemini).
   Gemini requires an API key. With automatic switching enabled, jobs can move to the next connected AI in the
@@ -3500,8 +3501,8 @@ address", `references/sweep.md`, `references/presentation.md`).
    moments pass dropped first), $1.00 a month of judge spend from the Usage ledger, and a stop with the scores kept
    when a cap is reached during the run; an unpriced model does not run. A call that starts stops the judge, which
    comes back once after that call; turning off the switch or Help improve Pacenote stops it at once. Everything,
-   including the reason a call was skipped (`why`), goes into `<call>.quality.json` next to the call; nothing is sent
-   to Pacenote yet (that is CQ4), and the scores are not shown in the app.
+   including the reason a call was skipped (`why`), goes into `<call>.quality.json` next to the call; from there only
+   the scores as numbers and codes go to Pacenote (PB-93, 14.1z10), and the scores are not shown in the app.
 12. **The speech first.** When the prep has the PM's speech ("Your speech" in the brief), the app
    shows it as the first card the moment the engine starts, without a model call, as the skill does.
 13. **Questions to anyone (0.5.3).** A question asked to anyone on the call gets a tip when the
