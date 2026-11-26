@@ -364,12 +364,14 @@ enum AIRoute {
         let c = AppConfig.load(from: AppPaths.config)
         guard !c.engine.sidecarPython.isEmpty, !c.engine.sidecarDir.isEmpty else { return }
         let e = effective(c), now = Date().timeIntervalSince1970
+        let before = outStates()
+        // fix round 7 (review, 55): an AI marked out by a real request after its last passed check is due now
         let routes = AICredit.checkRoutes(chosen: ["prep": e.ai.prep, "tips": e.ai.tips, "after": e.ai.after],
                                           connected: confirmed(), rejected: Set(rejected().keys))
-            .filter { AICredit.checkDue(last: creditCheckedAt[$0], now: now) && !creditChecking.contains($0) }
+            .filter { AICredit.checkDue(last: creditCheckedAt[$0], now: now, out: AICredit.isOut(before[$0], now: now))
+                && !creditChecking.contains($0) }
         guard !routes.isEmpty else { return }
         for r in routes { creditCheckedAt[r] = now; creditChecking.insert(r) }
-        let before = outStates()
         // fix round 6 (review, 50): each job's backups too (read here, on the main actor)
         let avail = connected()
         let orders = Dictionary(uniqueKeysWithValues: ["prep", "tips", "after"].map { ($0, e.ai.order($0, connected: avail)) })

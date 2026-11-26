@@ -41,7 +41,8 @@ routes:
     follows the OpenAI rules (a whole JSON object at the start is kept, otherwise asked once more with three times
     the limit). Errors name only the status and a string code, never the message. 0.10.0: an outage (402,
     a daily quota, the prepaid credit gone, failed_precondition, 401/403) moves the job down the chain below; a
-    per-minute RESOURCE_EXHAUSTED, whatever Google reason it carries, is a passing rate limit (PB-132). Available for tips, after-call jobs and the preparation
+    per-minute RESOURCE_EXHAUSTED, whatever Google reason it carries, is a passing rate limit (PB-132), unless its
+    message says "limit: 0" (no quota on that model, Gemini CLI's own rule). Available for tips, after-call jobs and the preparation
     (livetips_m0.geminiprep). With tips on Gemini the deep folder lookup follows the preparation's way (deep_lookup).
   gemini_fallback: |
     Replaced in 0.10.0 by the chain below (the setting is no longer shown or read when the app sends a chain).
@@ -181,7 +182,9 @@ chain: |
   PM's ceilings, AI reading on or off and local overflow from LT_EVIDENCE_LIMITS (PB-88).
   What switches: a runtime outage, not only a static check: Codex "usage limit reached", a plan limit, out of credits,
   a 429 with a quota or limit code (insufficient_quota, a Gemini daily quota), a bad key (401/403), signed out, not installed.
-  A plain short rate limit (429 rate_limit_exceeded) or a timeout never switches. The out AI is marked in
+  A plain short rate limit (429 rate_limit_exceeded, a Gemini per-minute quota) or a timeout never switches. PB-132:
+  a Gemini quota error that is neither (unknown wording) gives that one request to the next AI without marking the
+  Gemini key out, so the notes are made. The out AI is marked in
   state/ai-routes.json with "until" when the error names a reset time ("try again at 12:48 PM", "resets 9am", "try
   again in 2 hours", Claude Code's "limit reached|<unix time>"), else it is checked again every 15 minutes; the job
   goes back to the chosen AI once it answers. PB-97: a key route (api, openai, gemini) out for a bad key also gets

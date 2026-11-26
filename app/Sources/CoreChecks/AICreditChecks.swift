@@ -20,6 +20,9 @@ func aiCreditPB132() {
     expect(C.checkDue(last: nil, now: 5000) && !C.checkDue(last: 5000, now: 5000 + 1799) && C.checkDue(last: 5000, now: 5000 + 1800),
            "PB-132 a2: at most once per 30 minutes")
     expect(C.checkDue(last: 9000, now: 5000), "PB-132 a2: a clock set back checks again")
+    // fix round 7 (review, 55): an AI marked out by a real request after a passed check is checked at the next trigger
+    expect(C.checkDue(last: 5000, now: 5000 + 60, out: true) && !C.checkDue(last: 5000, now: 5000 + 60, out: false),
+           "PB-132 a2: an AI out for credit is due again before 30 minutes")
     let routes = C.checkRoutes(chosen: ["prep": "code", "tips": "gemini", "after": "gemini"], connected: ["code", "gemini", "openai"], rejected: [])
     expect(routes == ["code", "gemini"], "PB-132 a2: one check per AI the jobs use (\(routes))")
     expect(C.checkRoutes(chosen: ["prep": "local", "tips": "openai", "after": "api"], connected: ["local", "openai", "api"], rejected: ["openai"]) == ["api"],

@@ -3,9 +3,11 @@
   "cases": [
     ["gemini", "Gemini: HTTP 429 (RESOURCE_EXHAUSTED credit-depleted)", "credit"],
     ["gemini", "Gemini: HTTP 429 (RESOURCE_EXHAUSTED daily-quota)", "credit"],
+    ["gemini", "Gemini: HTTP 429 (RESOURCE_EXHAUSTED zero-quota)", "credit"],
     ["gemini", "Gemini: HTTP 402", "credit"],
     ["gemini", "Gemini: HTTP 400 (FAILED_PRECONDITION)", "credit"],
     ["gemini", "Gemini: HTTP 429 (RESOURCE_EXHAUSTED)", null],
+    ["gemini", "Gemini: HTTP 429 (RESOURCE_EXHAUSTED per-minute)", null],
     ["gemini", "Gemini: HTTP 503 (UNAVAILABLE)", null],
     ["gemini", "Gemini: HTTP 401", "auth"],
     ["gemini", "Gemini: HTTP 403 (PERMISSION_DENIED)", "auth"],

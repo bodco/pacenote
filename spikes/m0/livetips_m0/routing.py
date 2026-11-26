@@ -316,7 +316,8 @@ OUT_REASONS = [
     # is "daily-quota", a prepaid credit that is gone "credit-depleted"; a per-minute RESOURCE_EXHAUSTED passes. Fix
     # round 1: the 0.9.3 word "quota_exceeded" is gone: Google's own reason RESOURCE_QUOTA_EXCEEDED (a per-minute
     # rate limit too) contains it.
-    ("gemini", "credit", ("http 402", "daily-quota", "failed_precondition", "credit-depleted")),
+    # Fix round 7: "zero-quota", a quota error that says "limit: 0" (Gemini CLI 0.58.0's own rule).
+    ("gemini", "credit", ("http 402", "daily-quota", "failed_precondition", "credit-depleted", "zero-quota")),
     (None, "no_key", ("no api key",)),
     (None, "missing", ("noroute", "not installed")),
     # PB-132 fix round 6 (review, 65): not the bare words "billing" and "insufficient" ("insufficient permissions", a
@@ -354,6 +355,15 @@ def precheck_models(route: str, jobs: list) -> list:
         job, _, chosen = str(j).partition("=")
         out.append(job_model(job.strip(), chosen.strip()))
     return out
+
+
+def quota_error(route: str, err: Optional[str]) -> bool:
+    """PB-132 fix round 7: a Gemini quota error (HTTP 429, RESOURCE_EXHAUSTED) that is neither a known short rate limit
+    (a per-minute violation, gemini_provider.error_codes "per-minute") nor read as no credit: words no rule knows, as
+    the prepaid credit wording is not verified against Google's docs. OpenAI's codes (insufficient_quota against
+    rate_limit_exceeded) are told apart already, so a plain OpenAI rate limit still never switches (rules/ai.yaml)."""
+    e = (err or "").lower()
+    return route == "gemini" and ("http 429" in e or "resource_exhausted" in e) and "per-minute" not in e
 
 
 def out_reason(route: str, err: Optional[str]) -> Optional[str]:
@@ -709,7 +719,18 @@ class RoutedProvider(Provider):
                     self.state.mark_up(r)
                     if r != self.preferred:
                         c.switched_from = self.preferred
-                return c
+                    return c
+                # PB-132 fix round 7 (root cause of the repeated docs blocker): a Gemini quota error whose words match
+                # none of the rules (Google's real prepaid wording may differ from the sample) and is not a known
+                # per-minute limit (quota_error) failed this request after the provider's own retries, so no notes.
+                # The next AI of the chain gets this one request; the AI is not marked out and no switch is written.
+                # Not after a partial answer: the text already shown would repeat.
+                nxt = next((x for x in order if x not in tried and self._try_now(x)), None) \
+                    if quota_error(r, c.error) and not c.text else None
+                if nxt is None:
+                    return c
+                r = nxt
+                continue
             self.state.mark_down(r, reason, c.reset_at or reset_time(c.error), error=c.error)
             nxt = next((x for x in order if x not in tried and self._try_now(x)), None)
             if nxt is None:

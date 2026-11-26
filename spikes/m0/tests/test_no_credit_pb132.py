@@ -67,7 +67,12 @@ def test_gemini_codes_are_short_and_fixed():
     e = FIX["gemini"]["prepaid_credit_depleted"]["body"]["error"]
     assert error_codes(e) == "RESOURCE_EXHAUSTED credit-depleted"
     assert error_codes(FIX["gemini"]["daily_quota"]["body"]["error"]) == "RESOURCE_EXHAUSTED daily-quota"
-    assert error_codes(FIX["gemini"]["per_minute_rate_limit"]["body"]["error"]) == "RESOURCE_EXHAUSTED"
+    assert error_codes(FIX["gemini"]["per_minute_rate_limit"]["body"]["error"]) == "RESOURCE_EXHAUSTED per-minute"
+    # fix round 7: Gemini CLI 0.58.0's rules (googleQuotaErrors.ts): "limit: 0" first, a "Daily" quotaId is daily
+    assert error_codes(FIX["gemini"]["zero_limit_per_minute"]["body"]["error"]) == "RESOURCE_EXHAUSTED zero-quota"
+    assert error_codes(FIX["gemini"]["daily_named_daily"]["body"]["error"]) == "RESOURCE_EXHAUSTED daily-quota"
+    assert error_codes({"code": 429, "status": "RESOURCE_EXHAUSTED", "message": "limit: 0.5"}) == "RESOURCE_EXHAUSTED"
+    assert error_codes({"code": 429, "status": "RESOURCE_EXHAUSTED", "message": "limit: 05"}) == "RESOURCE_EXHAUSTED"
     assert error_codes({"status": "INVALID_ARGUMENT", "details": [{"reason": "API_KEY_INVALID"}, {"reason": "has spaces in it"}]}) \
         == "INVALID_ARGUMENT"
     assert error_codes(None) == "" and error_codes({"details": "odd"}) == ""
@@ -163,10 +168,81 @@ def test_no_credit_during_a_job_switches_like_a_rejected_key(tmp_path, monkeypat
     assert (row["job"], row["from"], row["to"], row["reason"]) == ("after_notes", "gemini", "code", "credit")
 
 
-def test_rate_limit_does_not_switch(tmp_path):
-    gem, code = Leg("Gemini: HTTP 429 (RESOURCE_EXHAUSTED)"), Leg(text="notes")
+@pytest.mark.parametrize("err", ["Gemini: HTTP 429 (RESOURCE_EXHAUSTED per-minute)", "Gemini: RESOURCE_EXHAUSTED per-minute",
+                                 "OpenAI: HTTP 429 (rate_limit_exceeded)"])
+def test_rate_limit_does_not_switch(tmp_path, err):
+    """A known short rate limit (a Gemini per-minute violation, OpenAI rate_limit_exceeded) never switches
+    (rules/ai.yaml) and is not marked out."""
+    route = "openai" if err.startswith("OpenAI") else "gemini"
+    nxt = Leg(text="notes")
+    p = RoutedProvider("after", route, {route: Leg(err), "code": nxt}, state=RouteState(str(tmp_path / "ai-routes.json")),
+                       chain=[route, "code"])
+    c = complete(p)
+    assert c.error and nxt.calls == 0 and not p.state.is_down(route)
+
+
+def test_quota_error_without_a_violation_moves_but_is_not_marked(tmp_path, monkeypatch):
+    """Fix round 7 changes the 0.10.0 rule for Gemini only: a RESOURCE_EXHAUSTED with no QuotaFailure (this fixture
+    case, a Google reason QUOTA_EXCEEDED and no violation) cannot be told from no credit, so the one request moves on;
+    the key is not marked out and no switch is written."""
+    def fail(*a, **k):
+        raise http_error(429, FIX["gemini"]["per_minute_reason_quota_exceeded"]["body"])
+    monkeypatch.setattr("urllib.request.urlopen", fail)
+    code = Leg(text="notes")
+    p = routed(tmp_path, {"gemini": GeminiProvider(SECRET), "code": code})
+    c = complete(p)
+    assert c.error is None and c.route == "code" and code.calls == 1
+    assert not p.state.is_down("gemini") and not (tmp_path / "ai-switches.jsonl").exists()
+
+
+def test_per_minute_body_gets_the_marker(monkeypatch):
+    def fail(*a, **k):
+        raise http_error(429, FIX["gemini"]["per_minute_rate_limit"]["body"])
+    monkeypatch.setattr("urllib.request.urlopen", fail)
+    assert complete(GeminiProvider(SECRET)).error == "Gemini: HTTP 429 (RESOURCE_EXHAUSTED per-minute)"
+
+
+@pytest.mark.parametrize("body", [
+    # the owner's case if Google's real prepaid wording differs from the sample: words no rule knows, no violation
+    {"error": {"code": 429, "message": "Something about your account we have not seen.", "status": "RESOURCE_EXHAUSTED"}},
+    {"error": {"code": 429, "message": "Resource has been exhausted (e.g. check quota).", "status": "RESOURCE_EXHAUSTED"}},
+])
+def test_unknown_quota_error_still_makes_the_notes(tmp_path, monkeypatch, body):
+    """Fix round 7, root cause of the repeated docs blocker: a Gemini quota error the rules do not read as no credit
+    made no notes (the chain returned the error). Now the next AI of the chain gets the request, through the real
+    Gemini provider. Fails before the fix."""
+    def fail(*a, **k):
+        raise http_error(429, body)
+    monkeypatch.setattr("urllib.request.urlopen", fail)
+    md = tmp_path / "2026-11-26-1000-sync.md"
+    md.write_text("# Live transcript: Sync\n[10:00:01] Mike: Let us ship on Friday.\n[10:00:09] Emily: Agreed.\n")
+    code = Leg(text="## Summary\nShip on Friday.\n## Topics\n- release")
+    p = routed(tmp_path, {"gemini": GeminiProvider(SECRET), "code": code})
+    res = callnotes.make_notes(md, "m", "en", provider=p)
+    assert res["ok"] and code.calls >= 1
+    assert " via code." in Path(res["path"]).read_text(encoding="utf-8")
+    assert not p.state.is_down("gemini") and not (tmp_path / "ai-switches.jsonl").exists()
+
+
+def test_quota_error_after_a_partial_answer_does_not_move(tmp_path):
+    """The text already shown would repeat on the next AI."""
+    gem, code = Leg("Gemini: RESOURCE_EXHAUSTED"), Leg(text="notes")
+    orig = gem.complete
+
+    def partial(**kw):
+        c = orig(**kw)
+        c.text = "half a tip"
+        return c
+    gem.complete = partial
     c = complete(routed(tmp_path, {"gemini": gem, "code": code}))
     assert c.error and code.calls == 0
+
+
+def test_account_rate_limit_still_does_not_move(tmp_path):
+    """Only an OpenAI or Gemini key: a Claude account rate limit passes as before."""
+    cc, api = Leg("ClaudeCode: API Error: 429 rate limit reached"), Leg(text="notes")
+    c = complete(routed(tmp_path, {"code": cc, "api": api}, preferred="code", chain=["code", "api"]))
+    assert c.error and api.calls == 0
 
 
 def test_notes_written_after_a_switch_name_the_ai_that_took_over(tmp_path):
@@ -196,7 +272,7 @@ def test_gemini_rate_limit_with_a_google_reason_is_a_passing_error(text):
 def test_gemini_reasons_never_reach_the_error_text():
     """Fix round 1: only the status and the app's own markers leave the provider; the markers carry a hyphen, which no
     Google status or reason has, so a Google token can never match them."""
-    assert error_codes(FIX["gemini"]["per_minute_with_reason"]["body"]["error"]) == "RESOURCE_EXHAUSTED"
+    assert error_codes(FIX["gemini"]["per_minute_with_reason"]["body"]["error"]) == "RESOURCE_EXHAUSTED per-minute"
     assert error_codes(FIX["gemini"]["per_minute_reason_quota_exceeded"]["body"]["error"]) == "RESOURCE_EXHAUSTED"
 
 
@@ -238,7 +314,7 @@ def test_gemini_per_minute_with_billing_words_is_a_passing_error():
     """Fix round 3 (review round 2, blocker 2): a per-minute violation stops before the message words are read; a
     daily violation next to it is still a daily quota."""
     e = FIX["gemini"]["per_minute_with_billing_words"]["body"]["error"]
-    assert error_codes(e) == "RESOURCE_EXHAUSTED"
+    assert error_codes(e) == "RESOURCE_EXHAUSTED per-minute"
     assert out_reason("gemini", "Gemini: HTTP 429 (" + error_codes(e) + ")") is None
     mixed = FIX["gemini"]["daily_and_per_minute"]["body"]["error"]
     assert error_codes(mixed) == "RESOURCE_EXHAUSTED daily-quota"

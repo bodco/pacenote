@@ -2868,18 +2868,23 @@ Pacenote shows this as its own state, "no credit or quota", apart from "key reje
   connection, a timeout or a short rate limit changes nothing; only "no credit or quota", a rejected key or a plan
   limit is written. A check that got no answer (for example a launch without the internet), or that found the AI with no
   credit or quota, runs again at the next of these moments instead of waiting 30 minutes, so a top-up is seen there.
+  So does an AI that a real request (during a call or a preparation) found with no credit after its last check passed.
 - **Before the call.** When the AI of the notes or the tips has no credit or quota, Get ready and the menu bar panel
   say so and name the AI that takes over, preferring one that answers now ("Notes: Gemini API has no credit or quota.
   Claude account will make the notes."), or say "Notes will not be made" when no other AI can. The menu bar icon gets a dot (red when nothing can
   take over).
 - **During and after the call.** An AI that runs out moves the job to the next AI of the chain, the same way as a
   rejected key, and the switch is listed like any other. The call page says which AI made the notes ("Notes made by
-  Claude account").
+  Claude account"). A Gemini quota error that Pacenote cannot read as no credit or as a short per-minute limit (for
+  example new wording from Google) still gives that one request to the next AI when one is on, so the notes are made;
+  the Gemini key is not marked out for it, so no warning shows before the call. A quota error that also names a
+  per-minute limit stays a short rate limit.
 - **Where to fix it.** Settings > AI (on top) and the AI status icon show "no credit or quota" with **Open billing
   page**. Once you top up, the next check or request that passes clears the state.
 - **What counts.** Claude API: a billing error or "credit balance is too low". OpenAI API: HTTP 429 with the code
   insufficient_quota (a plain rate limit is not). Gemini API: HTTP 402, a daily quota (a per-minute one is not,
-  whatever reason or words Google gives with it), a prepaid credit that is gone (only on HTTP 429), or billing off. Claude account: the plan's usage
+  whatever reason or words Google gives with it, unless the message says "limit: 0"), a quota error that says
+  "limit: 0" (the model has no quota on this key; a rule taken from Google's own Gemini CLI), a prepaid credit that is gone (only on HTTP 429), or billing off. Claude account: the plan's usage
   limit, in its own words (usage limit, 5-hour, session or weekly limit, out of usage); any other limit (a rate, context, output or file size
   limit) is not. ChatGPT account: its own words (usage limit, hit your limit, purchase more credits). Any AI: "out of
   credits" or a billing error. Logs and analytics

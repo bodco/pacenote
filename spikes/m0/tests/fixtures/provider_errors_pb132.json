@@ -1,5 +1,5 @@
 {
-  "_about": "PB-132: provider error bodies for no credit or quota, a rejected key and passing errors. None is verified against the providers' current docs yet (five Claude account texts are verified against the installed Claude Code CLI 2.1.331 only, not a docs page, fix round 4): the PB-132 step had no web access, so the bodies follow the shapes already in this repo and the local Anthropic SDK, and must be checked (and 'verified' set) before release. The billing page URLs in LiveTipsCore AICredit.billingURLs too (fix round 5: the two Claude ones are the pages the installed Claude Code CLI 2.1.331 links itself, the ChatGPT one the page Codex names; OpenAI and Gemini unverified). Messages are samples; the providers never pass them on (only codes), except the Claude Code and Codex CLIs, whose text is the only signal.",
+  "_about": "PB-132: provider error bodies for no credit or quota, a rejected key and passing errors. None is verified against the providers' current docs yet (five Claude account texts are verified against the installed Claude Code CLI 2.1.331 only, not a docs page, fix round 4): the PB-132 step had no web access, so the bodies follow the shapes already in this repo and the local Anthropic SDK, and must be checked (and 'verified' set) before release. The billing page URLs in LiveTipsCore AICredit.billingURLs too (fix round 5: the two Claude ones are the pages the installed Claude Code CLI 2.1.331 links itself, the ChatGPT one the page Codex names; OpenAI and Gemini unverified). Messages are samples; the providers never pass them on (only codes), except the Claude Code and Codex CLIs, whose text is the only signal. Fix round 7 (WebSearch denied again): the Gemini rules for \"limit: 0\", a daily quotaId and a per-minute one are checked against Google's own client, Gemini CLI 0.58.0 (googleQuotaErrors.ts in its installed bundle); no Google source on this Mac has the prepaid credit wording, so CREDIT_WORDS stays unverified, and a quota error in other words without a per-minute violation now still moves the request to the next AI when one is on (routing.quota_error), so the notes are made then; the same words next to a per-minute violation stay a passing rate limit. No OpenAI source confirms insufficient_quota or billing_not_active here (no openai Python package; the Codex CLI bundled in ChatGPT.app has neither string).",
   "anthropic": {
     "billing_error": {
       "status": 402,
@@ -43,7 +43,7 @@
       "body": {"error": {"message": "You exceeded your current quota, please check your plan and billing details.", "type": "insufficient_quota", "param": null, "code": "insufficient_quota"}},
       "expect": "credit",
       "verified": false,
-      "source": "the code already matched by livetips_m0.routing since 0.9.0; check platform.openai.com/docs/guides/error-codes"
+      "source": "the code already matched by livetips_m0.routing since 0.9.0; check platform.openai.com/docs/guides/error-codes. Fix round 7: OpenAI's own Codex CLI (the binary bundled in ChatGPT.app, codex-cli) has a quota error class (quota_exceeded, usage_not_included) with the text \"Quota exceeded. Check your plan and billing details.\", but the string insufficient_quota is not in that binary, so the code stays unverified"
     },
     "rate_limit_exceeded": {
       "status": 429,
@@ -109,6 +109,20 @@
       "expect": "credit",
       "verified": false,
       "source": "fix round 3: hand-written mixed case: a daily violation next to a per-minute one is still a day without quota"
+    },
+    "zero_limit_per_minute": {
+      "status": 429,
+      "body": {"error": {"code": 429, "message": "Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 0, model: gemini-x", "status": "RESOURCE_EXHAUSTED", "details": [{"@type": "type.googleapis.com/google.rpc.QuotaFailure", "violations": [{"quotaMetric": "generativelanguage.googleapis.com/generate_content_free_tier_requests", "quotaId": "GenerateRequestsPerMinutePerProjectPerModel-FreeTier"}]}]}},
+      "expect": "credit",
+      "verified": false,
+      "source": "fix round 7: the RULE is verified against Google's own client, Gemini CLI 0.58.0 (installed bundle, packages/core/src/utils/googleQuotaErrors.ts, classifyGoogleError): a 429 whose message matches /limit:\\s*0(?!\\d|\\.\\d)/ is a TerminalQuotaError, checked before any QuotaFailure violation. The body itself is hand-written; evidence is the CLI, not a docs page"
+    },
+    "daily_named_daily": {
+      "status": 429,
+      "body": {"error": {"code": 429, "message": "You exceeded your current quota.", "status": "RESOURCE_EXHAUSTED", "details": [{"@type": "type.googleapis.com/google.rpc.QuotaFailure", "violations": [{"quotaMetric": "generativelanguage.googleapis.com/generate_content_requests", "quotaId": "GenerateRequestsDailyPerProjectPerModel"}]}]}},
+      "expect": "credit",
+      "verified": false,
+      "source": "fix round 7: the RULE is verified against Gemini CLI 0.58.0 (googleQuotaErrors.ts): a QuotaFailure quotaId containing \"PerDay\" or \"Daily\" is a TerminalQuotaError (\"You have exhausted your daily quota on this model.\"), and \"PerMinute\" a RetryableQuotaError (retry after 60 s), which is this repo's daily-quota and per-minute order. The quotaId spelling is hand-written; evidence is the CLI, not a docs page"
     },
     "billing_off": {
       "status": 400,

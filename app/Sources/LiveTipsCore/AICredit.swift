@@ -69,8 +69,11 @@ public enum AICredit {
     /// minutes per route that got an answer and is working (keepChecked): at launch, when Get ready opens, when a preparation starts or is queued and when a call starts. Fix round 5: on an OpenAI or Gemini key it asks the model of each job that uses it (checkJobs).
     public static let checkEvery: Double = 1800
 
-    public static func checkDue(last: Double?, now: Double) -> Bool {
-        guard let l = last else { return true }
+    /// Fix round 7 (review, 55): an AI that is out for credit or quota now (`out`, AICredit.isOut on the state) is
+    /// always due, even when its last check passed less than 30 minutes ago: a real request (a switch during a call, a
+    /// failed preparation) can mark it out after that check, and a top-up must be seen at the next trigger.
+    public static func checkDue(last: Double?, now: Double, out: Bool = false) -> Bool {
+        guard let l = last, !out else { return true }
         return now - l >= checkEvery || now < l
     }
 
@@ -113,9 +116,10 @@ public enum AICredit {
             if e.contains("http 401") || e.contains("http 403") { return "auth" }
             // PB-132: the markers of gemini_provider.error_codes: "daily-quota" (a daily QuotaFailure), "credit-depleted"
             // (the prepaid credit is gone), both only on a 429. Not "quota_exceeded": Google's reason
-            // RESOURCE_QUOTA_EXCEEDED, a per-minute rate limit too, contains it (fix round 1).
+            // RESOURCE_QUOTA_EXCEEDED, a per-minute rate limit too, contains it (fix round 1). Fix round 7: "zero-quota",
+            // a quota error that says "limit: 0" (Gemini CLI 0.58.0's own rule).
             return e.contains("http 402") || e.contains("daily-quota") || e.contains("failed_precondition")
-                || e.contains("credit-depleted") ? "credit" : nil
+                || e.contains("credit-depleted") || e.contains("zero-quota") ? "credit" : nil
         }
         // 0.9.3: 401 and 403 a bad key, insufficient_quota no credit. Fix round 6: billing_not_active (UNVERIFIED against
         // OpenAI's docs; the bare word "billing" caught it before)

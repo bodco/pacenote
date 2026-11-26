@@ -52,12 +52,19 @@ Pacenote. Earlier versions are described in the commit messages and in
   quota, runs again at the next moment it runs (Get ready opens, a preparation starts or joins the line, a call
   starts), instead of waiting 30 minutes, so a top-up clears the warning there. A working AI is no longer taken for
   one with no credit just because its error mentions "billing" or "insufficient" (for example insufficient
-  permissions). Logs and analytics name only the AI and the state, never a key, a balance or the
-  text of a request. Out of scope: the balance amount, buying credit. **Before release:** the provider error texts
-  (spikes/m0/tests/fixtures/provider_errors_pb132.json, all unverified except five Claude account texts found in the installed Claude Code CLI, the Gemini
-  prepaid-credit wording most of all, and the OpenAI code billing_not_active) and the OpenAI and Gemini billing page links are checked against each provider's
-  current docs (the two Claude links are the ones the installed Claude Code CLI uses itself; the ChatGPT one is the
-  page Codex names in its limit message).
+  permissions). Two quota rules are taken from Google's own Gemini CLI: a Gemini quota error that says "limit: 0"
+  means no quota on that model (even next to a per-minute limit), and a daily quota counts whether Google names it
+  "PerDay" or "Daily". A Gemini quota error in words Pacenote cannot read (neither no credit nor a short per-minute
+  limit) still gives that one request to the next AI when one is on, so the notes are made even if Google's wording
+  for an empty prepaid balance differs from ours; the key is not marked out for it, so there is no warning before
+  the call in that case. Not covered: the same unknown wording next to a per-minute limit. An AI that a real request found with no credit after its last check passed is checked
+  again at the next moment too, not 30 minutes later. Logs and analytics name only the AI and the state, never a key, a balance or the
+  text of a request. Out of scope: the balance amount, buying credit. **Before release:** still unverified against
+  the providers' current docs (no web access in the PB-132 steps; spikes/m0/tests/fixtures/provider_errors_pb132.json
+  says which source each case has): the Gemini prepaid-credit wording, the OpenAI codes insufficient_quota and
+  billing_not_active, the HTTP status of Anthropic's billing_error, and the OpenAI and Gemini billing page links (the
+  two Claude links are the ones the installed Claude Code CLI uses itself; the ChatGPT one is the page Codex names in
+  its limit message).
 - **A rejected API key is no longer offered as an AI, and you see it at once (PB-97).** Before, a Claude API, OpenAI
   API or Gemini API key that the provider rejected (HTTP 401 or 403) stayed in every AI picker, the automatic choice
   could still put a job on it, and the only sign was inside the key's details. Now a key that fails its check in
