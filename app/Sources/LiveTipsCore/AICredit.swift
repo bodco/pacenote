@@ -82,6 +82,11 @@ public enum AICredit {
         status == 0 ? at : nil
     }
 
+    /// Fix round 3: the phrases of an account's plan limit (the recorded Claude Code texts "usage limit reached",
+    /// "You've hit your limit", "5-hour limit reached", "Your limit will reset", plus the weekly limit; Codex's "usage
+    /// limit reached"). Same list as livetips_m0.routing.PLAN_LIMIT_WORDS.
+    public static let planLimitWords = ["usage limit", "hit your limit", "limit will reset", "5-hour limit", "weekly limit"]
+
     /// Why an AI is out (worth switching), from an error text; nil for a passing error. Same rules as
     /// livetips_m0.routing.out_reason (fix round 2: here in LiveTipsCore so CoreChecks test them).
     public static func outReason(_ r: String, _ text: String) -> String? {
@@ -102,13 +107,9 @@ public enum AICredit {
             return e.contains("insufficient_quota") ? "credit" : nil
         }
         if r == "api" { return e.contains("invalid api key") || e.contains("x-api-key") || e.contains("authentication_error") ? "auth" : nil }
-        // fix round 2: an account's plan limit; a rate limit, a 429 or a context limit is a passing error unless the
-        // text also names the plan limit (routing.PLAN_LIMIT_WORDS, PASSING_LIMIT_WORDS). "limit reached" was caught
-        // by "rate limit reached" before.
-        let plan = ["usage limit", "hit your limit", "limit will reset"].contains { e.contains($0) }
-        let passing = ["rate limit", "rate_limit", "context limit", "too long"].contains { e.contains($0) }
-            || e.range(of: "(?<![0-9])429(?![0-9])", options: .regularExpression) != nil
-        if plan || (e.contains("limit reached") && !passing) { return "limit" }
+        // fix round 3: an account's plan limit only by its own phrases; a rate, context, output, file size or max turns
+        // limit is a passing error
+        if planLimitWords.contains(where: { e.contains($0) }) { return "limit" }
         if e.contains("/login") || e.contains("not logged in") || e.contains("oauth") || e.contains("authenticate") { return "auth" }
         return nil
     }

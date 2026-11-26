@@ -52,8 +52,9 @@ CREDIT_WORDS = ("prepayment", "prepaid", "credits are depleted", "credit balance
 
 def error_codes(e):
     """PB-132: the safe codes of a Gemini error object: its status ("RESOURCE_EXHAUSTED"), a string code,
-    "daily-quota" when a QuotaFailure names a daily quota (a per-minute one is a passing rate limit) and
-    "credit-depleted" when the message speaks of the prepaid credit, both only on a 429 RESOURCE_EXHAUSTED. Never the message itself. The two own markers
+    "daily-quota" when a QuotaFailure names a daily quota and "credit-depleted" when the message speaks of the prepaid
+    credit, both only on a 429 RESOURCE_EXHAUSTED; a per-minute violation alone is a passing rate limit and the message
+    is not read then. Never the message itself. The two own markers
     carry a hyphen, so no Google status, code or reason (letters and underscores only) can contain them; Google's
     ErrorInfo reasons are not passed on (fix round 1: "RESOURCE_QUOTA_EXCEEDED" on a per-minute 429 matched the old
     "quota_exceeded" marker and showed a working key as having no credit)."""
@@ -65,13 +66,15 @@ def error_codes(e):
     # or a prepaid credit in its message is not "no credit or quota"
     if e.get("status") != "RESOURCE_EXHAUSTED" and e.get("code") != 429:
         return " ".join(out)
-    for d in e.get("details") or []:
-        if not isinstance(d, dict):
-            continue
-        for v in d.get("violations") or []:
-            q = str((v or {}).get("quotaId") or "") if isinstance(v, dict) else ""
-            if "perday" in q.lower() and "daily-quota" not in out:
-                out.append("daily-quota")
+    quota_ids = [str(v.get("quotaId") or "").lower() for d in e.get("details") or [] if isinstance(d, dict)
+                 for v in d.get("violations") or [] if isinstance(v, dict)]
+    # fix round 3: a fixed order. A daily violation is "daily-quota" (a violation names a quota that ran out, so a
+    # daily one next to a per-minute one is still a day without quota); else a per-minute violation is a passing rate
+    # limit and stops here, whatever words the message has; only then the message words.
+    if any("perday" in q for q in quota_ids):
+        out.append("daily-quota")
+    elif any("perminute" in q for q in quota_ids):
+        return " ".join(out)
     msg = str(e.get("message") or "").lower()
     if any(w in msg for w in CREDIT_WORDS):
         out.append("credit-depleted")

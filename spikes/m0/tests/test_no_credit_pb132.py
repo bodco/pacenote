@@ -234,17 +234,44 @@ def test_gemini_credit_words_count_only_on_a_quota_error(status, state):
     assert error_codes({"code": 429, "status": "RESOURCE_EXHAUSTED", "message": msg}) == "RESOURCE_EXHAUSTED credit-depleted"
 
 
+def test_gemini_per_minute_with_billing_words_is_a_passing_error():
+    """Fix round 3 (review round 2, blocker 2): a per-minute violation stops before the message words are read; a
+    daily violation next to it is still a daily quota."""
+    e = FIX["gemini"]["per_minute_with_billing_words"]["body"]["error"]
+    assert error_codes(e) == "RESOURCE_EXHAUSTED"
+    assert out_reason("gemini", "Gemini: HTTP 429 (" + error_codes(e) + ")") is None
+    mixed = FIX["gemini"]["daily_and_per_minute"]["body"]["error"]
+    assert error_codes(mixed) == "RESOURCE_EXHAUSTED daily-quota"
+    assert out_reason("gemini", "Gemini: HTTP 429 (" + error_codes(mixed) + ")") == "credit"
+
+
 @pytest.mark.parametrize("text", ["ClaudeCode: API Error: 429 rate limit exceeded", "ClaudeCode: prompt is too long: context limit",
-                                  'ClaudeCode: API Error: 429 {"type":"rate_limit_error"}'])
+                                  'ClaudeCode: API Error: 429 {"type":"rate_limit_error"}',
+                                  # fix round 3 (review round 2, 65): the reviewer's texts, other limits than the plan's
+                                  "ClaudeCode: output token limit exceeded", "ClaudeCode: file size limit",
+                                  "ClaudeCode: max turns limit reached", "ClaudeCode: Request exceeds the 20 MB limit"])
 def test_claude_account_rate_limit_is_not_the_plan_limit(text):
-    """Fix round 2 (review, 70): a short rate limit or a context limit on the Claude account is a passing error."""
+    """Fix round 2 (review, 70): a short rate limit or a context limit on the Claude account is a passing error.
+    Fix round 3: the plan limit only by its own phrases (routing.PLAN_LIMIT_WORDS), never the bare word "limit"."""
     assert out_reason("code", text) is None
 
 
-def test_claude_account_plan_limit_still_counts_with_a_429():
-    assert out_reason("code", "ClaudeCode: 429 Claude usage limit reached. Your limit will reset at 5pm") == "limit"
-    assert out_reason("code", "ClaudeCode: weekly limit reached") == "limit"
-    assert out_reason("code", "ClaudeCode: 5-hour limit reached|1764291429") == "limit"     # 429 inside a reset time
+@pytest.mark.parametrize("text", ["ClaudeCode: 429 Claude usage limit reached. Your limit will reset at 5pm",
+                                  "ClaudeCode: weekly limit reached", "ClaudeCode: 5-hour limit reached|1764291429",
+                                  "ClaudeCode: You've hit your limit · resets 3pm (Europe/Kyiv)", "ClaudeCode: Claude usage limit reached",
+                                  "ClaudeCode: weekly limit", "ClaudeCode: 5-hour limit", "ClaudeCode: Opus weekly limit reached",
+                                  "ClaudeCode: Claude AI usage limit reached|1793977200"])
+def test_claude_account_plan_limit_still_counts_with_a_429(text):
+    assert out_reason("code", text) == "limit"
+
+
+def test_plan_limit_words_match_the_swift_list():
+    """Fix round 3: the Python and Swift lists of the plan-limit phrases are the same (LiveTipsCore AICredit)."""
+    import re
+    from livetips_m0.routing import PLAN_LIMIT_WORDS
+    swift = (Path(__file__).parents[3] / "app" / "Sources" / "LiveTipsCore" / "AICredit.swift").read_text(encoding="utf-8")
+    m = re.search(r"planLimitWords = \[([^\]]*)\]", swift)
+    assert m and tuple(re.findall(r'"([^"]*)"', m.group(1))) == PLAN_LIMIT_WORDS
 
 
 def test_no_credit_during_the_tips_switches(tmp_path, monkeypatch):

@@ -96,6 +96,20 @@
       "verified": false,
       "source": "fix round 1: the second reason the review tried; check ai.google.dev/gemini-api/docs/rate-limits"
     },
+    "per_minute_with_billing_words": {
+      "status": 429,
+      "body": {"error": {"code": 429, "message": "Check your billing account or prepaid plan.", "status": "RESOURCE_EXHAUSTED", "details": [{"@type": "type.googleapis.com/google.rpc.QuotaFailure", "violations": [{"quotaMetric": "generativelanguage.googleapis.com/generate_content_paid_tier_requests", "quotaId": "GenerateRequestsPerMinutePerProjectPerModel"}]}]}},
+      "expect": null,
+      "verified": false,
+      "source": "fix round 3: the review's hand-written probe (round 2, blocker 2): a per-minute violation is a passing rate limit whatever the message says"
+    },
+    "daily_and_per_minute": {
+      "status": 429,
+      "body": {"error": {"code": 429, "message": "You exceeded your current quota, please check your plan and billing details.", "status": "RESOURCE_EXHAUSTED", "details": [{"@type": "type.googleapis.com/google.rpc.QuotaFailure", "violations": [{"quotaMetric": "generativelanguage.googleapis.com/generate_content_paid_tier_requests", "quotaId": "GenerateRequestsPerMinutePerProjectPerModel"}, {"quotaMetric": "generativelanguage.googleapis.com/generate_content_paid_tier_requests", "quotaId": "GenerateRequestsPerDayPerProjectPerModel"}]}]}},
+      "expect": "credit",
+      "verified": false,
+      "source": "fix round 3: hand-written mixed case: a daily violation next to a per-minute one is still a day without quota"
+    },
     "billing_off": {
       "status": 400,
       "body": {"error": {"code": 400, "message": "Gemini API free tier is not available in your country. Please enable billing on your project in Google AI Studio.", "status": "FAILED_PRECONDITION"}},

@@ -110,6 +110,15 @@ func aiCreditPB132() {
         ("code", "ClaudeCode: API Error: 429 rate limit reached", nil),
         ("code", "ClaudeCode: prompt is too long: context limit reached", nil),
         ("code", "ClaudeCode: request timed out", nil),
+        // fix round 3: the plan limit only by its own phrases (AICredit.planLimitWords, routing.PLAN_LIMIT_WORDS)
+        ("code", "ClaudeCode: output token limit exceeded", nil),
+        ("code", "ClaudeCode: file size limit", nil),
+        ("code", "ClaudeCode: max turns limit reached", nil),
+        ("code", "ClaudeCode: Request exceeds the 20 MB limit", nil),
+        ("code", "ClaudeCode: weekly limit", "limit"),
+        ("code", "ClaudeCode: 5-hour limit", "limit"),
+        ("code", "ClaudeCode: Opus weekly limit reached", "limit"),
+        ("code", "ClaudeCode: Claude AI usage limit reached|1793977200", "limit"),
         ("codex", "Codex: usage limit reached (try again at 12:48 PM)", "limit"),
         ("codex", "Codex: stream error: rate limit reached, retrying", nil),
     ]

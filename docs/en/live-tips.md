@@ -2876,8 +2876,9 @@ Pacenote shows this as its own state, "no credit or quota", apart from "key reje
   page**. Once you top up, the next check or request that passes clears the state.
 - **What counts.** Claude API: a billing error or "credit balance is too low". OpenAI API: HTTP 429 with the code
   insufficient_quota (a plain rate limit is not). Gemini API: HTTP 402, a daily quota (a per-minute one is not,
-  whatever reason Google gives with it), a prepaid credit that is gone (only on HTTP 429), or billing off. Claude and ChatGPT accounts: the plan's usage
-  limit (a short rate limit or a context limit is not). Logs and analytics
+  whatever reason or words Google gives with it), a prepaid credit that is gone (only on HTTP 429), or billing off. Claude and ChatGPT accounts: the plan's usage
+  limit, in its own words (usage limit, 5-hour or weekly limit); any other limit (a rate, context, output or file size
+  limit) is not. Logs and analytics
   name only the AI and the state, never a key, a balance or the text of a request.
 
 **The status icon.** On Home (top bar, next to the setup pill) and in the tips window header:

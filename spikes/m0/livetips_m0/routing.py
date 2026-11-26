@@ -289,6 +289,12 @@ def note_switch(job: str, from_route: str, to_route: str, reason: str, state_pat
         pass
 
 
+# PB-132 fix round 3: the Claude account's plan limit, by the phrases of the Claude Code texts this repo records
+# ("Claude AI usage limit reached|<time>", "You've hit your limit", "5-hour limit reached", "Your limit will reset")
+# plus its weekly limit. Not checked against the current CLI (no access in the step). The same list is LiveTipsCore
+# AICredit.planLimitWords (a pytest keeps the two equal).
+PLAN_LIMIT_WORDS = ("usage limit", "hit your limit", "limit will reset", "5-hour limit", "weekly limit")
+
 # Why a route is out, by the words of its error. (route or None for both, reason, words); first match wins.
 OUT_REASONS = [
     ("codex", "auth", ("not logged in",)),
@@ -307,23 +313,11 @@ OUT_REASONS = [
     (None, "missing", ("noroute", "not installed")),
     (None, "credit", ("credit balance", "billing", "insufficient", "out of credits")),
     ("api", "auth", ("authentication", "x-api-key", "permissiondenied")),
-    ("code", "limit", ("limit",)),            # "usage limit reached", "5-hour limit", "weekly limit"
+    # PB-132 fix round 3: only the phrases of the plan's limit (PLAN_LIMIT_WORDS), not the bare word "limit": a rate
+    # limit, a context, output, file size or max turns limit is a passing error, not the plan limit
+    ("code", "limit", PLAN_LIMIT_WORDS),
     ("code", "auth", ("login", "logged in", "oauth", "authentication", "invalid api key")),
 ]
-
-
-# PB-132 fix round 2: the Claude account's plan limit is said in many ways ("usage limit reached", "hit your limit",
-# "5-hour limit", "weekly limit"), so its rule keeps the bare word "limit"; these explicit phrases always mean the plan
-# limit, and without one of them a text with a passing marker (a rate limit, a 429, a context or length limit) is not
-# the plan limit. The same exclusion is in LiveTipsCore AICredit.outReason (which, as before, needs "limit reached" or
-# an explicit phrase rather than the bare word). "429" counts only as a whole number, not inside a time or a count.
-PLAN_LIMIT_WORDS = ("usage limit", "hit your limit", "limit will reset")
-PASSING_LIMIT_WORDS = ("rate limit", "rate_limit", "context limit", "too long")
-
-
-def passing_limit(e: str) -> bool:
-    import re
-    return any(w in e for w in PASSING_LIMIT_WORDS) or re.search(r"(?<!\d)429(?!\d)", e) is not None
 
 
 # PB-132 fix round 2: `ping --precheck` exits with this when the AI gave no answer (offline, a timeout, a rate limit):
@@ -338,9 +332,6 @@ def out_reason(route: str, err: Optional[str]) -> Optional[str]:
         return None         # 0.24.1 (F4): a missing Claude Code says nothing about the API key
     for only, reason, words in OUT_REASONS:
         if e and only in (None, route) and any(w in e for w in words):
-            if (only, reason) == ("code", "limit") and not any(w in e for w in PLAN_LIMIT_WORDS) \
-                    and passing_limit(e):
-                continue
             return reason
     return None
 
