@@ -417,7 +417,9 @@ enum SheetRoutes {
         case AIRoute.codex: if CodexAccount.cliPath == nil { return L("sheet.ui.route.notSet", ["route": AIRoute.name(r)]) }
         default: break
         }
-        if AIRoute.isDown(r) { return L("sheet.ui.route.down", ["route": AIRoute.name(r)]) }
+        if let s = AIRoute.rejectedState(r, AIRoute.rejected()) { return AIRoute.name(r) + ": " + s }   // PB-97
+        // PB-96: out only until its next check (reset time or 15 minutes), the same rule the runs use (AIRoute.due)
+        if !AIRoute.due(r) { return L("sheet.ui.route.down", ["route": AIRoute.name(r)]) }
         return nil
     }
 
@@ -538,6 +540,40 @@ final class SheetLibrary: ObservableObject {
             let e = SheetCLI.error(res)
             if e == nil { self.reload() }
             done(e)
+        }
+    }
+}
+
+/// PB-101 (owner 24.11): the PM's personal library of custom blocks, reusable in any call (one JSON file in the app's
+/// support folder, never synced). A block added to a call is a copy; Save to library writes the call's version back.
+@MainActor
+final class CustomBlockStore: ObservableObject {
+    static let shared = CustomBlockStore()
+    @Published private(set) var library: CustomBlockLibrary
+    private static var url: URL { AppPaths.support.appendingPathComponent("meeting-sheet-custom-blocks.json") }
+
+    private init() { library = CustomBlockLibrary.load(Self.url) }
+
+    /// Adds the block, or updates the library block with this id. Returns the library id.
+    @discardableResult
+    func save(title: String, settings: SheetCustom, id: String?) -> String {
+        var l = library
+        let nid = l.save(title: title, settings: settings, id: id)
+        commit(l)
+        return nid
+    }
+
+    func duplicate(_ id: String) { var l = library; l.duplicate(id, suffix: L("sheet.ui.custom.copySuffix")); commit(l) }
+    func delete(_ id: String) { var l = library; l.delete(id); commit(l) }
+
+    /// PB-101 (review round 2): the library file could not be written (the change stays only until the app quits).
+    @Published private(set) var saveFailed = false
+
+    private func commit(_ l: CustomBlockLibrary) {
+        library = l
+        do { try l.save(to: Self.url); saveFailed = false } catch {
+            saveFailed = true
+            NSLog("Pacenote: custom block library not saved: %@", String(describing: type(of: error)))
         }
     }
 }

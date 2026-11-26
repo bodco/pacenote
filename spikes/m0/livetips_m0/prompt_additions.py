@@ -118,7 +118,7 @@ def write_stamps(transcript, ids, store: Optional[dict] = None) -> dict:
 
 def defaults() -> Dict[str, str]:
     """The full default text of every prompt, as the engine sends it before the call's details are filled in."""
-    from . import callnotes, engine, followup, localprep, prompt, wrapup_notion
+    from . import callnotes, engine, followup, localprep, prompt
     from .sheet import prompt as sheet_prompt
     f = followup.rules()
     sep = "\n\n=== {} ===\n"
@@ -132,8 +132,7 @@ def defaults() -> Dict[str, str]:
         "help_now": engine.SOS_EVENT,
         "notes": (sep.format("Notes of each part").lstrip() + callnotes.PART_SYS + sep.format("Merge") + callnotes.MERGE_SYS
                   + sep.format("Missing details") + callnotes.FIX_SYS),
-        "summary": (sep.format("Meeting notes (### TL;DR is the Summary)").lstrip() + callnotes.MEETING_SYS
-                    + sep.format("Notion wrap-up (summary)") + wrapup_notion.SYSTEM),
+        "summary": sep.format("Meeting notes (### TL;DR is the Summary)").lstrip() + callnotes.MEETING_SYS,
         "recap": sep.format("Meeting notes (### Recap)").lstrip() + callnotes.MEETING_SYS,
         "followup": (sep.format("Draft").lstrip() + str(f.get("model_prompt", "")) + sep.format("Revise")
                      + str(f.get("revise_prompt", ""))),

@@ -40,9 +40,44 @@ enum AIRoute {
         let now = Date().timeIntervalSince1970
         var d: [String: Any] = ["down": true, "reason": reason, "since": (cur["down"] as? Bool) == true ? (cur["since"] ?? now) : now, "checked": now]
         if let u = AIOut.resetTime(text, now: Date())?.timeIntervalSince1970, u > now { d["until"] = u }
+        if let s = AIKeyRejected.mark(route: r, reason: reason, text: text, previous: cur["rejected"]) { d["rejected"] = s }   // PB-97
         o[r] = d
         write(o)
     }
+
+    // MARK: PB-97 (owner 25.11): a rejected API key
+
+    /// The key routes whose key was rejected (401 or 403) and the status (0: unknown).
+    static func rejected() -> [String: Int] { AIKeyRejected.parse(read()) }
+
+    /// The result of a key check in Settings: a 401 or 403 marks the route rejected, a pass clears the mark. Any other
+    /// failure (offline, a timeout, 429) changes nothing. Then the status, the alerts and the AI choice follow.
+    @MainActor static func noteKeyCheck(_ r: String, ok: Bool, status: Int) {
+        if ok {
+            var o = read()
+            guard let d = AIKeyRejected.cleared(o[r] as? [String: Any], now: Date().timeIntervalSince1970) else { return }
+            o[r] = d
+            write(o)
+        } else if status == 401 || status == 403 {
+            markDown(r, "auth", text: "HTTP \(status)")
+        } else { return }
+        AIStatusModel.shared.refresh(force: true)
+    }
+
+    /// A removed key leaves no mark behind.
+    @MainActor static func forgetRejected(_ r: String) { noteKeyCheck(r, ok: true, status: 0) }
+
+    /// " · key rejected (401)" after an AI's name in a picker, "" when its key is not rejected.
+    static func rejectedNote(_ r: String, _ rej: [String: Int]) -> String { rejectedState(r, rej).map { " · " + $0 } ?? "" }
+
+    /// "key rejected (401)", "key rejected" when the status is not known; nil when the key is not rejected.
+    static func rejectedState(_ r: String, _ rej: [String: Int]) -> String? {
+        guard let s = rej[r] else { return nil }
+        return s > 0 ? L("ai.key.rejectedCode", ["code": "\(s)"]) : L("ai.key.rejected")
+    }
+
+    /// The Settings > AI anchor of a key route's key.
+    static func keyAnchor(_ r: String) -> String { r == openai ? "ai.openai" : r == gemini ? "ai.gemini" : "ai.claude" }
 
     // MARK: 0.10.0 (AI chain, owner 12.11)
 
@@ -61,7 +96,12 @@ enum AIRoute {
 
     /// 0.24.1 (F3): what is surely connected: an account once its sign-in was checked and is on, a key that is saved,
     /// a downloaded model on this Mac. The routes follow this set (AIDefaults), so an unchecked account never wins.
+    /// PB-97: never a key that was rejected (401 or 403), so autoAssign and the pickers skip it.
     @MainActor static func confirmed() -> Set<String> {
+        AIKeyRejected.usable(confirmedRaw(), rejected: rejected())
+    }
+
+    @MainActor private static func confirmedRaw() -> Set<String> {
         var out = Set<String>()
         let p = PrepRunner.shared
         if PrepRunner.claudePath != nil && p.loggedIn == true { out.insert(code) }
@@ -76,17 +116,25 @@ enum AIRoute {
     /// 0.24.1 (F3, owner 18.11): the AI of every job follows what is connected (AIDefaults.apply) and is saved, so
     /// Settings > AI shows the AI that really runs. Called at launch, when an account's sign-in changes and when a
     /// key is saved or removed.
+    /// PB-96: the accounts whose sign-in check has not answered yet (installed, state unknown, as at launch).
+    @MainActor static func unchecked() -> Set<String> {
+        var out = Set<String>()
+        if PrepRunner.claudePath != nil && PrepRunner.shared.loggedIn == nil { out.insert(code) }
+        if CodexAccount.cliPath != nil && CodexAccount.shared.signedIn == nil { out.insert(codex) }
+        return out
+    }
+
     @MainActor static func autoAssign() {
-        let conn = confirmed()
+        let conn = confirmed(), wait = unchecked()
         if let m = SettingsModel.live {
-            var n = AIDefaults.apply(m.config.ai, connected: conn)
+            var n = AIDefaults.apply(m.config.ai, connected: conn, unchecked: wait)
             // PB-52 G2 (S5, spec 8.6): indexing stays on the AI it used when after moves to another AI
             if EvidenceFlag.on(m.config) { n = n.keepingIndexing(from: m.config.ai) }
             if n != m.config.ai { logSwitch(m.config.ai, n); m.config.ai = n }        // the model saves the file
             return
         }
         var c = AppConfig.load(from: AppPaths.config)
-        var n = AIDefaults.apply(c.ai, connected: conn)
+        var n = AIDefaults.apply(c.ai, connected: conn, unchecked: wait)
         if EvidenceFlag.on(c) { n = n.keepingIndexing(from: c.ai) }
         guard n != c.ai else { return }
         logSwitch(c.ai, n)
@@ -117,6 +165,11 @@ enum AIRoute {
 
     /// An AI worth trying now: not out, or its next check is due (its reset time passed).
     static func due(_ r: String) -> Bool { AIOut.due(outStates()[r], now: Date().timeIntervalSince1970) }
+
+    /// PB-96: the out line of `r` (shown or not) no longer matches its state, so the view redraws (AIOut.lineChanged).
+    static func outLineChanged(_ r: String, shown: Bool) -> Bool {
+        AIOut.lineChanged(shown: shown, outStates()[r], now: Date().timeIntervalSince1970)
+    }
 
     static var accountsPath: String { ((statePath as NSString).deletingLastPathComponent as NSString).appendingPathComponent("ai-accounts.json") }
     /// 0.24.1 (F7): the AI a job really ended on: the last switch of `job` (LT_AI_STAGE) written since `since`, else nil.
@@ -160,6 +213,11 @@ enum AIRoute {
         guard ((o[r] as? [String: Any])?["down"] as? Bool) == true else { return }
         o[r] = ["down": false, "back_at": Date().timeIntervalSince1970]
         write(o)
+    }
+
+    /// PB-96: the sign-in check says the account is on: an out for a sign-in problem ends now (a limit stays).
+    static func signedInAgain(_ r: String) {
+        if AIOut.clearedBySignIn(outStates()[r]) { markUp(r) }
     }
 
     /// Why a way is out (worth switching), from an error text; nil for a passing error. Same rules as
@@ -211,8 +269,9 @@ enum AIRoute {
         // 0.24.1 (F3): a job never starts on an AI that is not there: the chosen one when it can run, else the first
         // that can (AIDefaults.pick over the AIs with a key or a tool), the same rule Settings saves.
         var c = c0
-        let avail = Set(([api, code, codex, openai, gemini] as [String]).filter { available($0) }
-                        + (LocalLLM.downloaded().isEmpty ? [] : [local]))
+        // PB-97: a rejected key is not there either
+        let avail = AIKeyRejected.usable(Set(([api, code, codex, openai, gemini] as [String]).filter { available($0) }
+                        + (LocalLLM.downloaded().isEmpty ? [] : [local])), rejected: rejected())
         // PB-52 G2 (S5, spec 8.6): with the flag on, indexing stays on its AI when `after` is replaced (AIDefaults.runtime)
         c.ai = AIDefaults.runtime(c0.ai, connected: avail, holdIndexing: EvidenceFlag.on(c0))
         return EconomyPlan.apply(c, on: Economy.isOn(stateDir: (statePath as NSString).deletingLastPathComponent),
@@ -289,18 +348,36 @@ enum AIRoute {
         let down = [code, api, openai, codex, gemini].filter { isDown($0) }
         guard !down.isEmpty, !c.engine.sidecarPython.isEmpty, !c.engine.sidecarDir.isEmpty else { done(); return }
         DispatchQueue.global().async {
-            for r in down {
-                let p = Process()
-                p.executableURL = URL(fileURLWithPath: c.engine.sidecarPython)
-                p.arguments = ["-m", "livetips_m0.routing", "ping", "--route", r]
-                p.currentDirectoryURL = URL(fileURLWithPath: c.engine.sidecarDir)
-                var env = env(job: "after", config: c)
-                env["PYTHONDONTWRITEBYTECODE"] = "1"
-                p.environment = env
-                p.standardOutput = Pipe(); p.standardError = Pipe()
-                if (try? p.run()) != nil { p.waitUntilExit() }
-            }
+            for r in down { runPing(r, config: c) }
             DispatchQueue.main.async { done() }
         }
+    }
+
+    /// PB-98: one tiny live request on `r` whether or not it is out (Settings > AI > Check on an account); the engine
+    /// marks it up or out with the reason. Calls back with true when it answers, false when it is out, nil when the
+    /// engine is not set up (no live check possible).
+    @MainActor static func ping(_ r: String, done: @escaping (Bool?) -> Void) {
+        let c = AppConfig.load(from: AppPaths.config)
+        guard !c.engine.sidecarPython.isEmpty, !c.engine.sidecarDir.isEmpty else { done(nil); return }
+        DispatchQueue.global().async {
+            let ran = runPing(r, config: c)
+            let ok: Bool? = ran ? !isDown(r) : nil
+            DispatchQueue.main.async { done(ok) }
+        }
+    }
+
+    @discardableResult
+    private static func runPing(_ r: String, config c: AppConfig) -> Bool {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: c.engine.sidecarPython)
+        p.arguments = ["-m", "livetips_m0.routing", "ping", "--route", r]
+        p.currentDirectoryURL = URL(fileURLWithPath: c.engine.sidecarDir)
+        var env = env(job: "after", config: c)
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        p.environment = env
+        p.standardOutput = Pipe(); p.standardError = Pipe()
+        guard (try? p.run()) != nil else { return false }
+        p.waitUntilExit()
+        return p.terminationStatus == 0
     }
 }

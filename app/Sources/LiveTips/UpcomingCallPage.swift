@@ -43,6 +43,7 @@ struct UpcomingCallPage: View {
     @ObservedObject var runner = PrepRunner.shared
     @ObservedObject var register = Register.shared
     @ObservedObject var history = CallHistory.shared
+    @ObservedObject private var seriesStore = CallSeriesStore.shared      // PB-109: Add and Take out show at once
     @AppStorage("moduleTracker") private var trackerOn = true
     @ObservedObject var jobs = SheetJobs.shared
     @State private var tab = UpcomingCallPage.shotTab ?? "setup"
@@ -293,7 +294,8 @@ struct UpcomingCallPage: View {
                     }
                 }
             }
-            MeetingSheetTab(doc: d, onRefresh: {}, onEditBlocks: { getReady(.expert, step: 2) }, onCompare: { compareN = $0; tab = "versions" })
+            MeetingSheetTab(doc: d, onRefresh: {}, onEditBlocks: { getReady(.expert, step: 2) }, onCompare: { compareN = $0; tab = "versions" },
+                            onMethod: { pickMethod($0) }, call: model)     // PB-111
                 .environment(\.pageFlat, false)       // 0.25 (R2): the built sheet keeps its look (board MS, a later block)
         } else if briefPath != nil {
             VStack(alignment: .leading, spacing: 8) {
@@ -359,6 +361,22 @@ struct UpcomingCallPage: View {
             }
             .pageRow(14)
         }
+    }
+
+    /// PB-111: a method picked in the sheet's Qualification header is saved state, not a pending Setup change: the
+    /// stored call gets the saved setup plus the new method (other unsaved Setup edits stay unsaved), and the
+    /// snapshot takes the new method, so Cancel or Discard never put the old method back next to the new sheet.
+    private func pickMethod(_ m: String) {
+        guard let s = snap, dirty else {             // nothing unsaved: save the pick, the snapshot takes it
+            model.adoptSheetMethod(m); snap?.salesMethod = model.salesMethod; return
+        }
+        var pending = SetupSnap(model)
+        let active = model.salesActive && !model.isLiveCall     // as on screen, with the unsaved edits
+        s.restore(model)
+        model.adoptSheetMethod(m)                                  // no-op when the saved setup has Sales off
+        snap = SetupSnap(model)
+        if active { pending.salesMethod = m }                      // Sales just switched on, unsaved: goes with it
+        pending.restore(model)
     }
 
     private func save() {
@@ -428,12 +446,25 @@ struct UpcomingCallPage: View {
     private var series: [Commitment] {
         let key = EditLog.seriesKey(model.effectiveTitle)
         guard let slug = model.project?.slug ?? model.workspace?.name.lowercased(), !slug.isEmpty else { return [] }
-        return register.open(mine: nil).filter { $0.project == slug && $0.series.split(separator: "|", maxSplits: 1).last.map(String.init) == key }
+        let open = register.open(mine: nil).filter { $0.project == slug }
+        // PB-109: a series the PM put together: the items of its calls; calls taken out or picked elsewhere leave
+        guard !projectNames.isEmpty else { return open.filter { $0.series.split(separator: "|", maxSplits: 1).last.map(String.init) == key } }
+        return CallSeriesStore.shared.items(open, title: model.effectiveTitle, projects: projectNames)
+    }
+
+    /// The names a call of this project has in the history (PB-109).
+    private var projectNames: Set<String> {
+        Set([model.project?.name, model.workspace?.name].compactMap { $0 }.filter { !$0.isEmpty })
     }
 
     private var earlier: [CallHistory.Record] {
         let key = EditLog.seriesKey(model.effectiveTitle)
-        return history.visible.filter { $0.start < model.callDate && EditLog.seriesKey($0.title) == key }
+        if let p = projectNames.first(where: { CallSeriesStore.shared.book.manual(title: model.effectiveTitle, project: $0) != nil }) {
+            return CallSeriesStore.shared.earlier(title: model.effectiveTitle, projects: [p], before: model.callDate)     // PB-109
+        }
+        let book = CallSeriesStore.shared.book
+        return history.visible.filter { $0.start < model.callDate && EditLog.seriesKey($0.title) == key
+            && !book.isAlone($0.file, project: $0.project) && book.manual(file: $0.file, title: $0.title, project: $0.project) == nil }
     }
 
     /// 0.25 (R2, board UT row 2): On you on the left (with Add); Waiting on others and Decided last time on the right.

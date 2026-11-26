@@ -17,7 +17,7 @@ where:                                 # the default text each id adds to (shown
   tips: [prompt.TIP_TASK]              # the tip request only, never the classify request
   help_now: [engine.SOS_EVENT]         # appended after the tips additions on a Help now request
   notes: [callnotes.PART_SYS, callnotes.MERGE_SYS, callnotes.FIX_SYS]
-  summary: [callnotes.MEETING_SYS (### TL;DR), wrapup_notion.SYSTEM (summary)]
+  summary: [callnotes.MEETING_SYS (### TL;DR)]   # PB-127: the Notion page takes its Summary from the notes, no model request
   recap: [callnotes.MEETING_SYS (### Recap)]
   followup: [followup.yaml model_prompt, followup.yaml revise_prompt]
 order: last                            # the additions go after every rule of the prompt (safety, language, format), at its very end

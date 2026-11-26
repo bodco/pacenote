@@ -14,6 +14,7 @@ struct CallSetupView: View {
     @ObservedObject var runner = PrepRunner.shared
     @ObservedObject var upnext = UpNext.shared
     @ObservedObject private var cal = CalendarService.shared
+    @ObservedObject private var seriesStore = CallSeriesStore.shared      // PB-109: the series link shows its name at once
     @ObservedObject private var jobs = SheetJobs.shared       // 0.10.0 (Meeting Sheet, phase 4)
     var mode: CallSetupMode
     var live = false                 // a call is being recorded (plan mode switches to it only when confirmed)
@@ -35,6 +36,8 @@ struct CallSetupView: View {
     @State private var datePop = false
     @State private var confirmAgain = false
     @State private var rehearseInfo = false
+    /// PB-96: the out line of the preparation AI as last shown; the tick redraws the hint when it ends or starts.
+    @State private var routeOut = false
     @FocusState private var titleFocus: Bool
     @Environment(\.pnTheme) private var t
 
@@ -47,7 +50,7 @@ struct CallSetupView: View {
             pageForm
                 .onAppear { model.refreshTemplate(); model.scanPrep(); model.loadMicInputs(); PrepRunner.shared.refreshAuth() }
                 .onChange(of: model.target) { model.applyProjectDefaults(); model.scanPrep(); copied = false; if !model.target.isEmpty { model.note = "" } }
-                .onReceive(Timer.publish(every: 5, on: .main, in: .common).autoconnect()) { _ in model.scanPrep() }
+                .onReceive(Timer.publish(every: 5, on: .main, in: .common).autoconnect()) { _ in model.scanPrep(); routeTick() }
         } else {
         VStack(spacing: 0) {
             ScrollView {
@@ -84,7 +87,7 @@ struct CallSetupView: View {
         .frame(minWidth: 600, idealWidth: 640, maxWidth: .infinity, minHeight: 480, idealHeight: 820, maxHeight: .infinity)
         .onAppear { model.refreshTemplate(); model.scanPrep(); model.loadMicInputs(); PrepRunner.shared.refreshAuth() }
         .onChange(of: model.target) { model.applyProjectDefaults(); model.scanPrep(); copied = false; if !model.target.isEmpty { model.note = "" } }
-        .onReceive(Timer.publish(every: 5, on: .main, in: .common).autoconnect()) { _ in model.scanPrep() }
+        .onReceive(Timer.publish(every: 5, on: .main, in: .common).autoconnect()) { _ in model.scanPrep(); routeTick() }
         }
     }
         .trackScreen("get_ready", sub: "\(mode)", on: mode != .page)
@@ -172,6 +175,22 @@ struct CallSetupView: View {
                     Button(L("call.useSettings")) { model.apply(e); model.scanPrep() }.buttonStyle(.pnTertiary)
                 }
             }
+            seriesLink
+        }
+    }
+
+    /// PB-109: "Series": pick earlier calls of this project into the series of this call (a project and a title first).
+    @State private var seriesPicking = false
+    @ViewBuilder private var seriesLink: some View {
+        let proj = model.project?.name ?? model.workspace?.name ?? ""
+        let title = model.effectiveTitle.trimmingCharacters(in: .whitespaces)
+        if !proj.isEmpty && !title.isEmpty {
+            let named = CallSeriesStore.shared.book.manual(title: title, project: proj)?.name ?? ""
+            HomeLink(named.isEmpty ? L("seriesPick.open") : L("seriesPick.linkNamed", ["name": named]), size: 13) { if ModuleGate.allow("series") { seriesPicking = true } }
+                .help(L("page.seriesPick.help"))
+                .popover(isPresented: $seriesPicking, arrowEdge: .bottom) {
+                    SeriesPickerView(anchor: SeriesAnchor(file: nil, title: title, project: proj), done: { seriesPicking = false; model.scanPrep() })
+                }
         }
     }
 
@@ -296,23 +315,34 @@ struct CallSetupView: View {
         default:
             Text(L("start.regularHint")).font(t.homeText(14)).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
         }
-        if model.callType != "transcript" { salesRow }
+        // PB-111: the page has its own Sales row (setupRow below), so the type section does not repeat it there
+        if model.callType != "transcript" && mode != .page { salesRow(14) }
     }
 
     /// 0.25 (R3b, board SU): Sales mode sits with the call type it changes, not under Options (0.8.7 H2: any type).
-    @ViewBuilder private var salesRow: some View {
-        Toggle(isOn: Binding(get: { model.salesEnabled }, set: { model.salesEnabled = $0; model.salesTouched = true })) {
-            Text(L("su.sales")).font(t.homeText(14)).foregroundStyle(PN.C.text)
-        }
-        .toggleStyle(.pnCheckbox)
-        if model.salesEnabled {
-            HStack {
-                SalesMethodPicker(selection: $model.salesMethod)
-                Button { showMethod.toggle() } label: { Image(systemName: "info.circle") }.buttonStyle(.borderless)
-                    .accessibilityLabel(L("sales.method.about"))
-                    .popover(isPresented: $showMethod, arrowEdge: .trailing) { SalesMethodInfo(key: model.salesMethod) }
+    /// PB-111 (SX4): a clear switch (not a small checkbox) in both layouts; when on, the method picker right below
+    /// with the method's "when to use" line and the Recommended badge. The method is the one value of the call.
+    @ViewBuilder private func salesRow(_ size: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Toggle("", isOn: Binding(get: { model.salesEnabled }, set: { model.salesEnabled = $0; model.salesTouched = true }))
+                    .labelsHidden().toggleStyle(.pnSwitch)
+                    .accessibilityLabel(L("sales.switch"))
+                    .accessibilityHint(L("su.sales"))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L("sales.switch")).font(t.homeText(size, .semibold)).foregroundStyle(PN.C.text)
+                    Text(L("su.sales")).font(t.homeText(size - 2)).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityHidden(true)
             }
-            .padding(.leading, 24)
+            if model.salesEnabled {
+                HStack(alignment: .top, spacing: 6) {
+                    SalesMethodPicker(selection: $model.salesMethod)
+                    Button { showMethod.toggle() } label: { Image(systemName: "info.circle") }.buttonStyle(.borderless)
+                        .accessibilityLabel(L("sales.method.about"))
+                        .popover(isPresented: $showMethod, arrowEdge: .trailing) { SalesMethodInfo(key: model.salesMethod) }
+                }
+            }
         }
     }
 
@@ -464,8 +494,11 @@ struct CallSetupView: View {
         UpcomingPages.open(model)
     }
 
+    private func routeTick() { if AIRoute.outLineChanged(SheetRoutes.preferred, shown: routeOut) { routeOut.toggle() } }
+
     /// Only where something is wrong (spec 5: no cryptic status line).
     private var problemHint: String? {
+        _ = routeOut     // PB-96: read here, so the tick's change of it redraws the hint
         if !model.note.isEmpty { return model.note }
         // 0.10.0 (Meeting Sheet, phase 4): the route of Settings > AI > Preparation, whichever it is
         if let p = SheetRoutes.problem(SheetRoutes.preferred) {
@@ -641,6 +674,7 @@ struct CallSetupView: View {
                             TextField("", text: $model.title, prompt: Text(L("call.namePlaceholder"))).labelsHidden().pageField(32)
                                 .onChange(of: model.title) { model.scanPrep(); copied = false }
                         }
+                        setupRow(L("page.seriesPick")) { seriesLink }       // PB-109
                         setupRow(L("page.row.when")) {
                             DatePicker("", selection: $model.callDate, displayedComponents: [.date, .hourAndMinute]).labelsHidden()
                                 .datePickerStyle(.field).fixedSize()
@@ -664,12 +698,7 @@ struct CallSetupView: View {
                             Text(opensIn).font(t.homeText(15)).foregroundStyle(opensIn == L("page.opensIn.none") ? PN.C.text3 : PN.C.text)
                                 .lineLimit(1)
                         }
-                        setupRow(L("page.row.sales")) {
-                            Toggle(isOn: Binding(get: { model.salesEnabled }, set: { model.salesEnabled = $0; model.salesTouched = true })) {
-                                Text(L("page.salesMode")).font(t.homeText(15))
-                            }
-                            .toggleStyle(.pnCheckbox)
-                        }
+                        setupRow(L("page.row.sales")) { salesRow(15) }      // PB-111: switch and method, as in the compact setup
                         if model.callType != "auto" { typeSection.pageRow(12) }
                     }
                     VStack(alignment: .leading, spacing: 0) {
