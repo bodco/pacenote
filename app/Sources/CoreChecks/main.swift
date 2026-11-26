@@ -6788,6 +6788,13 @@ func inviteLinkPB14() {
     expect(InviteLink.problem(id: id, open: [id.uppercased(), "other"], loaded: true) == nil, "PB-14: open invite: its line is the answer")
     expect(InviteLink.problem(id: id, open: ["other"], loaded: true) == "org.invite.link.notOpen", "PB-14: expired or used: explain")
     expect(InviteLink.problem(id: id, open: [], loaded: false) == nil, "PB-14: invites not loaded: claim nothing")
+    // round 4: a 200 answer that is not a list counts as no answer (never a false "no longer open")
+    for bad in ["", "not json", "{\"invites\": []}", "null", "[1, 2]"] {
+        expect(PacenoteServer.inviteList(Data(bad.utf8)) == nil, "PB-14: unreadable invites body '\(bad)' is no answer")
+    }
+    expect(PacenoteServer.inviteList(Data("[]".utf8))?.isEmpty == true, "PB-14: an empty list is a real answer")
+    let one = PacenoteServer.inviteList(Data("[{\"id\": \"\(id)\", \"org_id\": \"o1\", \"org_name\": \"Acme\"}]".utf8))
+    expect(one.map { PacenoteServer.invites($0).map(\.id) } == [id], "PB-14: a good body gives its invite")
     // which opened link is the invite (application(open:))
     let u = { (s: String) in URL(string: s)! }
     expect(InviteLink.pick([u(InviteLink.url(id: id))]) == id, "PB-14: pick: a good invite link")

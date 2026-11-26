@@ -347,16 +347,17 @@ final class PacenoteAccount: ObservableObject {
         return me
     }
 
-    /// GET /v1/invites: the open invites to my confirmed email. True when the list came (PB-14: an invite link
-    /// says "no longer open" only then).
+    /// GET /v1/invites: the open invites to my confirmed email. True when a readable list came (PB-14: an invite
+    /// link says "no longer open" only then).
     @discardableResult
     func loadInvites() async -> Bool {
         guard signedIn else { return false }
         do {
             let (d, c) = try await call("GET", "/v1/invites")
             guard c == 200 else { return false }
-            invites = PacenoteServer.invites(((try? JSONSerialization.jsonObject(with: d)) as? [[String: Any]]) ?? [])
-            return true
+            let list = PacenoteServer.inviteList(d)
+            invites = PacenoteServer.invites(list ?? [])
+            return list != nil
         } catch { return false }
     }
 
