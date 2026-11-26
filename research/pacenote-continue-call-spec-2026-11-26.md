@@ -19,7 +19,7 @@ next step with Notion access compares them with the page and reports any line th
 ## 1.1 User story
 
 As a PM whose call ended too early (I pressed End call by mistake, Meet dropped me and Pacenote stopped the call by
-itself, or I switched to the next call while this one was still going), I want to continue the same call with live
+itself, or I tried to switch to the next call and the next call did not start), I want to continue the same call with live
 tips, so that I get one transcript, one set of notes and one Notion page for the whole conversation instead of two
 broken halves.
 
@@ -56,7 +56,8 @@ shows a tip, card or answer started by a part 1 line.
 
 R5. **Recording part 2.** An audio or screen recording made during part 2 is a separate file of the same call, named
 "(part 2)" (Drive: `2026-11-26 14.30 Weekly sync (part 2).mp4`) and uploaded to Drive as such when Drive upload is on.
-Part 1 and part 2 recordings are never stitched.
+Part 1 and part 2 recordings are never stitched. "Part 2" here is the **call part** (1.4), not the count of recording
+files: a part 2 recording is "(part 2)" even when part 1 had no recording or had two recording files.
 
 R6. **No notice after an automatic stop.** When MeetingEndWatch stopped the call, Continue call adds no notice, no
 banner, no system notification and no sound. Only the button is there. (This feature adds no notice after any end;
@@ -154,7 +155,7 @@ The language follows `ui_lang` of the start request, as every service line does.
 |---|---|
 | Another call started after the end | Offer ends for good (R1). `state/resumable-call.json` is removed at the start of any call. |
 | Window expired (60 min) | Button disappears on the next panel refresh (2 s timer) and the call page refresh; no notice. A click that races the limit is refused by the same check (no start). |
-| Notion page of part 1 not found at the second end (deleted, no access, 404) | The page is looked up and written as for a normal call (find by date, else create). One page results; the log says `page_gone`. |
+| Notion page of part 1 not found at the second end (deleted, no access, 404, or in the Notion trash) | Wrapup reports `page_gone` (2.6); the app then writes the page once as for a normal call (find by date, else create), with the settings of this call (2.5). One live page results; nothing is written to a trashed page. |
 | Notion page of part 1 never written (off, too short, no token) | Second end writes the page as for a normal call, over the whole call; the too-short rule counts part 1 + part 2 lines. |
 | Offline at the second end | As today: Notion, server copy and Drive fail with their usual notices and retry paths (fill queue, sync sweep, Drive queue). The transcript and notes are local and complete. |
 | Recorder already running (a call is live) | No button (R1). |
@@ -169,9 +170,12 @@ The language follows `ui_lang` of the start request, as every service line does.
 | Part 2 notes fail | Part 1 notes stay on disk and on the Notion page; the transcript sub-page is still replaced; the page is not set to "notes failed". |
 | The call was moved to another project between parts | The offer follows the moved file (`callMoved`); part 2 writes to the new path. |
 | The call was hidden or deleted from Home | Offer ends. |
-| Part 1 had a recording, part 2 too | Two files: `<stem>.recording.mp4` and `<stem>.recording-2.mp4`; Drive names "...mp4" and "... (part 2).mp4". |
-| Part 1 had no recording, part 2 has one | Still named part 2 (it is the recording of part 2). |
+| Part 1 had a recording, part 2 too | Two files; Drive names "...mp4" and "... (part 2).mp4". |
+| Part 1 had no recording, part 2 has one | Drive name "... (part 2).mp4" (it is the recording of call part 2). |
+| The PM stopped and started the recording during part 1 (two part 1 files), part 2 records | Part 1 files keep today's names ("...mp4", "... (part 2).mp4", already uploaded, never renamed); the part 2 file is "... (part 2, file 2).mp4" because "(part 2)" is taken in this call (2.9). |
+| Speakers off in part 2 (or the speaker model fails) | The stale part 1 `.named.md` is removed at resume, so the notes read the whole transcript (2.3). Part 1 names are not shown on part 2 rows. |
 | App quit during part 2 | Same as a quit during any call (orphan finish); the second end chain runs on finish. |
+| App quit or update during the second-end rebuild | The rebuild is recorded as pending at recorder exit and runs again at the next launch (2.5). |
 | MeetingEndWatch during part 2 | Works as in part 1 (it watches the new part). |
 
 ## 1.8 Acceptance criteria (derived from the owner decisions; see the note at the top)
@@ -187,9 +191,9 @@ The language follows `ui_lang` of the start request, as every service line does.
 - [ ] AC9. At the second end there is one notes file, rebuilt over the whole transcript.
 - [ ] AC10. The Notion meeting page is updated in place: one Pacenote section, one transcript sub-page with the whole transcript, Summary updated.
 - [ ] AC11. Decisions, risks and tasks of part 1 are not added again at the second end (Notion, HubSpot, register).
-- [ ] AC12. The server has one call for the whole conversation (the same server call id is updated), with the recorded duration (part 1 + part 2, without the gap).
+- [ ] AC12. The server has one call for the whole conversation (the same server call id is updated), with the recorded duration (part 1 + part 2, without the gap), and every later sync (timer, launch sweep, notes rewrite) keeps that duration after `state/resumable-call.json` is gone.
 - [ ] AC13. Analytics: one `call_started`, one `call_resumed` per continue, and `call_ended` of part 2 carries `resumed`.
-- [ ] AC14. A part 2 recording is a separate file named "(part 2)" in Drive, uploaded when upload is on.
+- [ ] AC14. A part 2 recording is a separate file named "(part 2)" in Drive (by call part, also when part 1 had no recording), uploaded when upload is on.
 - [ ] AC15. A normal call that is never continued gives a byte-identical transcript and the same Notion output as before.
 - [ ] AC16. EN and UK texts exist for the button, its states and the marker; the docs (EN, UK) and CHANGELOG (Unreleased) say what Continue call does.
 
@@ -203,6 +207,9 @@ These follow from the decisions or from the code, but the decisions do not state
 - Analytics: one `call_started`, a `call_resumed` per continue, and one `call_ended` per part (minutes of that part),
   so totals over parts stay right and calls are counted by `call_started`.
 - Server duration is the recorded time without the gap; Home keeps today's first-to-last-line span.
+- Live timers during part 2 (menu bar, Home, call setup, meeting sheet, tips window) count from Continue
+  (`resumed_at`), not from the part 1 start, so they never include the gap (2.9).
+- "(part 2)" in decision 5 is read as the call part, not the number of recording files.
 - The Continue button waits for the part 1 tips engine to exit (at most 25 s).
 - The acceptance criteria are derived from the decisions, not copied from the Notion page (no access in this step).
 
@@ -281,7 +288,7 @@ so CoreChecks can test them.
 | `api_allowed` | `start(apiAllowed:)` closure capture | the engine and the after-call chain need it after a restart |
 | `project_config`, `project_root` | `:198-199` | Notion and engine |
 | `call_id`, `live_event_id` | `currentCallID`, `liveEventID` | Up next and Home do not show the call twice |
-| `parts` | list of `{started, ended, lines}` | cumulative lines (NotionGate, Home, nothing-recorded) and the recorded duration |
+| `parts` | list of `{started, ended, lines}` | cumulative lines (NotionGate, Home, nothing-recorded) and the recorded duration (copied to `CallHistory`, see below) |
 | `tips_usd`, `tips` | `liveSpent`, `liveTips` | cumulative cost line (`lastCall`) |
 | `resumed` | count of continues | analytics and server meta |
 | `held_after_call` | true when Continue cancelled the part 1 auto-add timer | the second end runs it |
@@ -290,6 +297,17 @@ Kept where they already are (no copy): the Notion page URL in `CallHistory` (`no
 in `<stem>.notion-blocks.json`, **extended** with `transcript_page` (the sub-page id); the server call id and hashes in
 the call's `CallSync` state (same transcript path gives the same `clientCallID`, so the same server call); the recording
 part numbers in `<stem>.recording.json` (`RecordingMeta`); the decisions, risks and tasks written in `<stem>.notion.json`.
+
+`state/resumable-call.json` is short-lived (removed at the next start and after 60 minutes), so nothing that a later
+sync, a relaunch or Home needs may live only there. Durable copies kept with the call:
+- **Recorded duration.** `CallHistory.Record` (`HomeData.swift:288-301`) gets `recordedSeconds: Double?` and
+  `resumed: Int?` (both optional, old `history.json` decodes as today). `recordEnd` (`:323-333`) gets them as
+  arguments on a resumed call: `recordedSeconds` is the sum of the part lengths (each part from its start to its end,
+  from `ResumableCall.parts` plus the part just ended), `resumed` the continue count. A normal call leaves both nil.
+- **Pending rebuild.** `state/resumed-rebuilds.json` (one entry per transcript: the `ResumableCall` snapshot of 2.5 and
+  the next step to run) is written at recorder exit of a resumed call, before step 0 of 2.5, and the entry is removed
+  when step 3 (auto-add) has run. At launch, entries younger than 24 hours resume from their step (the fill queue entry
+  of step 2 covers the page as today); older ones are dropped with a log line.
 
 `state/last-notion-call.json` keeps its role (Send last call to Notion). Continue reads it only as a fallback for
 `config` and `title` when `resumable-call.json` lacks them; `rememberLastCall` is also called at recorder exit so the
@@ -321,6 +339,13 @@ Then:
   clusters with no voice prints, and numbers new clusters after the largest `S<n>` of part 1; the voice library still
   names a known voice. `finalize` then names part 1 and part 2 rows. Without this part 1 names are lost from
   `.named.md` and part 2's `S1` can be another person.
+- Stale `.named.md`: on an accepted `resume_file` the recorder deletes `<stem>.named.md` before the first part 2 row,
+  whatever the speakers setting. `make_notes` reads `.named.md` whenever it exists (`callnotes.py:590-592`), and the
+  part 2 run rewrites it only when it built a `SpeakerTracker` (`transcriber.py:5479`, only when `status["speakers"]`
+  is `"loading"`) and `finalize` found clusters (`:4922-4923` returns without writing otherwise). Deleting it first
+  means the file is either rewritten over both parts or absent, so the notes fall back to the whole transcript and
+  never silently cover part 1 only. The cost: with speakers off in part 2, part 1 names are not in the notes (the
+  transcript has the raw labels), which is the same as a call recorded with speakers off.
 - The translation rewrite in `close()` reads the whole file but replaces only rows recorded in `self.replaced` (this
   run's rows), matched by row text and occurrence. A part 2 row cannot be byte-identical to a part 1 row: every row
   starts with its wall-clock second and part 2 starts after part 1 ended. No change needed.
@@ -337,9 +362,16 @@ New flag `--context-prior` (LiveRun `context_prior=True`), passed by `startSidec
   no detector, no situation, no wrap and no tip route (`engine.py:921-940` is not called);
 - to verify in step 4 (not read for this plan: `parse_line`, `read_lines`, `feed`): the exact shape of `Line` built
   from a row; the rule below is the target;
-- line ids: context lines get ids `1..k` and `LiveRun.n` starts at `k`, so `h.line_id <= line.line_id` comparisons
-  (`engine.py:1015`, `:1587`) keep part 1 before part 2; `t_s` is the row time, so the 120 s windows (`:1644`) see part 1
-  as old;
+- line ids: `parse_line(raw, self.n, ...)` runs before `self.n += 1` (`live.py:324`, `:375`), so a run numbers lines
+  from 0. Context lines get ids `0..k-1` (the ids a `--from-start` run would give) and `LiveRun.n` starts at `k`, so the
+  first part 2 line gets id `k`; `h.line_id <= line.line_id` comparisons (`engine.py:1015`, `:1587`) keep part 1 before
+  part 2; `t_s` is the row time, so the 120 s windows (`:1644`) see part 1 as old;
+- the context boundary for the first engine of a Continue (`startSidecar` passes `--context-until-marker` only from
+  `CallEngine.resume`) is the last `--- call continued HH:MM:SS ---` marker (EN or UK) in the file, not the file size
+  when the engine attaches: rows before the marker are context, rows after it are live even if they were written
+  before the engine started (the recorder writes the status with the file before Whisper loads,
+  `transcriber.py:5409`, so this is rare, but the marker makes it exact). A dead-engine restart during any part keeps
+  the file size as the boundary, as today, so part 2 rows already tipped are not tipped again;
 - the brief, cards and facts reload as today (same sidecars);
 - the agenda and the deal panel (Sales) are restored from the tips file only as far as they are today on a restart; no
   new card is fired for a part 1 line.
@@ -351,32 +383,57 @@ at `:301-305` when the call was continued (`resumed > 0`), and from `finishOrpha
 says `resumed: true` (the orphan path today runs the normal chain at `:984-988`, which would append a second section).
 Not called when part 2 has 0 lines or the recorder refused the resume (1.7).
 
+**The chain works on a snapshot, never on `CallEngine`'s live fields.** At recorder exit the app builds the
+`ResumableCall` value of this call (request with the renamed title, `project_config`, `project_root`, `api_allowed`,
+parts, totals) and passes it as `afterResumedEnd(call: ResumableCall)`. The chain can take minutes (step 0 waits for
+part 1 work), while an Up next switch starts the next call 0.4 s after the recorder exits (`finishSwitch`,
+`MenuBar.swift:1144`) and `start()` replaces `callRequest`, `projectConfig` and `renamed` (`CallEngine.swift:193-199`,
+`:238`) and `launch` removes `state/resumable-call.json`. So:
+- `writeToNotionNow` (`:787-815`) is split: a new `writeToNotion(file:lines:call:)` takes a `CallContext`
+  (request, project config, project root, title, api allowed) and reads nothing from `CallEngine`'s fields; today's
+  `writeToNotion(file:lines:)` builds that context from the live fields and calls it, so a normal call is unchanged.
+- `rememberLastCall`, the notes rewrite (step 1), the page fallbacks (step 2), auto-add (step 3) and the judge (step 4)
+  all take their settings from the snapshot.
+- The snapshot is also what `state/resumed-rebuilds.json` stores (2.2), so a relaunch resumes with the same settings.
+
 0. **Wait for part 1 work.** Before step 1 the chain waits until `CallEngine.notesInWork` no longer holds the call's
    notes (`:645`; `rewriteCallNotes` refuses while they are in work, `:701`) and no part 1 `wrapup_notion` run of this
    call is in flight (a new per-file set like `notionFills`, `:588`, also covering `writeToNotionNow`). Only then is
    `notionURL` read, so a part 1 page that is still being written is never followed by a second page.
 1. **Notes.** Run callnotes with `--rewrite` over the whole transcript (the path of `rewriteCallNotes`, `:695-753`,
    with `syncNotion: false`). Read for this plan: `make_notes` reads `<stem>.named.md` when it exists, else the
-   transcript (`callnotes.py:590-592`; `finalize` rewrote `.named.md` over both parts at the second end), writes the
+   transcript (`callnotes.py:590-592`; the resumed recorder deleted the part 1 `.named.md` and `finalize` rewrote it
+   over both parts or left it absent, 2.3, so it is never part 1 only), writes the
    notes file only after every step ran (`:619-620`, an exception before it returns `ok: false` from `main`,
    `:643-648`, so the part 1 notes stay), and `_register_tasks(..., rewrite=True)` migrates this call's untouched
    register items (`:525-533`). To verify in step 8: that `--rewrite` also works when no notes file exists yet
    (part 1 notes failed).
 2. **Notion page.** On notes done (or failed): when `CallHistory` has the call's `notionURL`, run
    `wrapup_notion --page <url> --fill --resumed` (the `fillNotionNotes` path, `:612-634`, plus the new flag, and the
-   fill queue entry carries `resumed` so a relaunch retries the same mode). With no page, run the normal
-   `writeToNotion(file:lines:)` with the cumulative lines. If the page is gone (`--page` raises "not found",
-   `wrapup_notion.py:1064-1066`), the app runs the normal path once (find, else create).
+   fill queue entry carries `resumed` so a relaunch retries the same mode). With no page, run
+   `writeToNotion(file:lines:call: snapshot)` with the cumulative lines. If the page is gone, wrapup answers
+   `{"ok": false, "code": "page_gone"}` (2.6); today a 404 never reaches the "not found" raise at
+   `wrapup_notion.py:1070-1071`, because `http()` (`:47-49`) raises `"GET /pages/x -> 404: ..."` first, and a trashed
+   page comes back as 200. The `fillNotionNotes` callback (`CallEngine.swift:612-634`) today looks only at `ok` and keeps
+   the queue entry; it gets a branch: on `code == "page_gone"` it removes the fill queue entry, clears the call's
+   `notionURL` in `CallHistory` and runs `writeToNotion(file:lines:call: snapshot)` once (find by date, else create).
+   Any other failure keeps today's retry. The pure planner (`ResumableCall.afterEndSteps`) has the matching step so
+   CoreChecks can test it.
 3. **Auto-add** (`NotionAutoAdd.afterCall`), once, after the page (decisions use its URL as source).
 4. **Judge** (`runJudge`) over the whole call, as today.
 5. **Server copy** via `CallEngine.callEnded` (unchanged observer, 120 s), and the Drive upload of part 2
    (`CallRecorder.callEnded`, unchanged).
 
-`writeCallNotes`' early return at `:534` stays for normal calls (AC15).
+`writeCallNotes`' early return at `:534` stays for normal calls (AC15). Each step that finishes updates the call's
+entry in `state/resumed-rebuilds.json`; step 3 done removes it (2.2).
 
 ## 2.6 Wrapup replace mode (`spikes/m0/livetips_m0/wrapup_notion.py`)
 
 New flag `--resumed`, valid only with `--page`:
+- the page check: with `--resumed`, the `GET /pages/<id>` at `:1069` is wrapped: a `RuntimeError` whose text has
+  ` -> 404:` or `object_not_found`, a page without `id`, or a page with `in_trash` or `archived` true (Notion returns a
+  trashed page as 200; not run against the live API in this step) gives `res["code"] = "page_gone"`, `ok: false`, and
+  nothing is written. Without `--resumed` today's behavior stays (AC15);
 - the section: `regenerate_page` as today (replaces the recorded blocks in place, keeps the PM's blocks, renames the
   heading to the page language);
 - the transcript sub-page, new function `replace_transcript(page_id, title, plain, md)`:
@@ -388,8 +445,13 @@ New flag `--resumed`, valid only with `--page`:
      {"in_trash": true}`, one request). New first, trash after: a failure in between leaves two sub-pages (the record
      points to the new one; the next run trashes the stray one by title), never none;
   3. the API places a new child page at the end of the page, after the footer; the footer blocks (`footer_blocks`,
-     `:219-222`, two blocks) are deleted and appended again after the new sub-page, so the page order stays
-     section, transcript heading, sub-page, footer;
+     `:219-222`, two blocks) are deleted and appended again after the new sub-page. Their ids are not recorded today
+     (`add_footer` drops the append result), so they are found by shape: a `divider` directly followed by a gray
+     paragraph whose text starts with the footer text of either language (`TXT[*]` footer key), the last such pair on
+     the page. `add_footer` also records the two ids in `<stem>.notion-blocks.json` (`footer` key) from now on, and the
+     id wins when present. Order after the move: section, transcript heading, PM blocks that were before the old
+     footer, PM blocks that were after the old footer (not moved), new sub-page, footer. The only order claimed and
+     tested is that the new sub-page comes after the section and the footer is last;
   4. not found (step 1): the same create, nothing to trash.
   Chosen over replacing the old sub-page's content in place: that needs one DELETE per transcript row (about 600 for a
   one-hour call, minutes at Notion's rate limit) with no record of where a failed run stopped. Cost of the choice: the
@@ -411,14 +473,20 @@ New flag `--resumed`, valid only with `--page`:
   this call instead of adding new ones, and the engine's part 2 `record_call` merges a same-call similar item
   (`same_slot`). An item that already has `notionPage` or `crmTask` is skipped as today (`NotionTasks.swift:310`).
 - **Part 1 auto-add held**: Continue cancels the 40 s timer of part 1 when it has not fired yet (a `DispatchWorkItem`
-  kept on `CallEngine`, `:890`), and sets `held_after_call`; the second end runs it once.
+  kept on `CallEngine`, `:890`), and sets `held_after_call`; the second end runs it once. Continue also removes this
+  transcript from `NotionAutoAdd.waitingForNotes` (`NotionDecisions.swift:52-61`, private today: a new
+  `NotionAutoAdd.cancelWaiting(file:)`) (decisions parked until part 1 notes finish, sent by `notesDone`),
+  so part 1 notes finishing during part 2 send nothing; `held_after_call` covers them too.
 
 ## 2.8 CallSyncService and analytics
 
 - Server: no new call. Same transcript path, same `clientCallID` (`CallSyncService.swift:309`: it is set once and
   stored in the call's sync state, so the second sync reuses it even if derivation ever changed), so the second sync is
-  a `PUT` of the same call with the new hash (`:336-337`). The only change: duration from
-  `ResumableCall.recordedSeconds` (sum of part lengths) when the call has parts, else today's `rec.minutes` (`:323`).
+  a `PUT` of the same call with the new hash (`:336-337`). The only change: at `:323` the duration is
+  `rec.recordedSeconds` from the call's `CallHistory` record (2.2) when it is set, else today's `rec.minutes`. It is
+  read from the durable record on every sync (the 120 s timer, the launch sweep, `rewriteCallNotes` at
+  `CallEngine.swift:746`), never from `state/resumable-call.json`, so a sync after that file is gone sends the same
+  duration and the hash does not change because of it.
   The resumed count is not sent to the server (decision 2 puts it on analytics; no server contract change).
 - Analytics (`AnalyticsTracker.swift:319-346`, `rules/analytics.yaml:170-172`):
   - Continue sends no `call_started`; it sends a new `call_resumed {n: count, gap_min: minutes, end_reason: code}`;
@@ -429,7 +497,11 @@ New flag `--resumed`, valid only with `--page`:
     `call_ended.tips` counts part 2 tips only and part 1 tips replayed from the tips file are not counted again;
   - catalog lines added in `rules/analytics.yaml` (`call_resumed`, `call_ended.resumed`); `rules/generated/` is
     regenerated by its tool, never edited by hand.
-- `UsageLog`: `call_resumed` with the count only.
+- `UsageLog`: `call_resumed` with the count only; `rules/usage.yaml` gets the line `call_resumed: [n]` next to
+  `call_ended` (`:17`).
+- Quality: `rules/quality.yaml:24` says `tips_shown` equals `call_ended.tips`. The tips file holds both parts while
+  part 2's `call_ended.tips` counts part 2 only, so the comment and the check become: `tips_shown` equals the sum of
+  `call_ended.tips` over the call's parts.
 
 ## 2.9 `CallEngine.start` on Continue: each side effect
 
@@ -447,7 +519,8 @@ New entry `CallEngine.resume(_ r: ResumableCall, onReady:)` that calls a shared 
 | `lastLines` | 0 | part 2 count; cumulative = `r.lines + lastLines` where used (NotionGate `:776`, `recordEnd`, `lastCall`, nothing-recorded `:1136`) |
 | `adoptPrep` (`:262`) | yes | no (the sidecars are already next to the transcript) |
 | tips engine | `--from-start` | `--context-prior`, no `--from-start` |
-| recording (`:268`) | if armed | if armed; part numbering continues (`CallRecorder.nextPart`) |
+| recording (`:268`) | if armed | if armed; the local file number continues as today, the Drive name follows the call part (below) |
+| live timers | since `started_at` | since `resumed_at` (below) |
 | consent (`:269`) | if on | if on, again |
 | `EvidenceService.callStarted` | yes | yes |
 | `IndexService.pause`, Local AI hold | yes | yes |
@@ -456,6 +529,26 @@ New entry `CallEngine.resume(_ r: ResumableCall, onReady:)` that calls a shared 
 
 The readiness check of `launch` (`MenuBar.swift:1042-1056`) runs on Continue too; `transcriptOnly` continues as a
 transcript-only part.
+
+**Recording names by call part (R5).** Today `CallRecorder.open` (`CallRecorder.swift:356-361`) picks the file number
+`max(nextPart ?? 1, meta.parts.count + 1)` and `DriveRecordings.fileName` (`DriveRecordings.swift:166-171`) takes
+"(part n)" from the local file number. That gives no "(part 2)" when part 1 had no recording (the file is
+`.recording.mp4`) and "(part 3)" when part 1 had two recording files. Design:
+- the local file number is unchanged (internal, unique per transcript);
+- `RecordingMeta.Part` (`RecordingCore.swift`) gets an optional `callPart: Int?`, written by `open` from the call part
+  (`resumed + 1`, read from `CallEngine`'s current `ResumableCall`) only when the call was continued; nil otherwise,
+  and old metas decode as nil;
+- the Drive name moves to a pure function in `LiveTipsCore`, `RecordingNames.driveName(title:part:all:)`: when
+  `callPart` is nil, today's rule (AC15); when `callPart >= 2`, " (part N)" with N the call part, and when that name is
+  already used by an earlier file of the same call in the meta (part 1's second file is "(part 2)" today, or a second
+  file in call part N), " (part N, file m)" with m the file's order inside call part N (from 2). Part 1 files keep their
+  names (they may already be in Drive; nothing is renamed). `DriveRecordings.fileName` calls it.
+
+**Live timers.** The recorder sets `status.started_at` to the original start (2.3) so Home, history and the transcript
+keep one call. The live timers read `status.resumed_at` when it is set, so they show the time of the current part and
+never the gap: `MenuBar.swift:1165`, `HomeWindow.swift:782`, `CallSetup.swift:1016`, `MeetingSheetPrep.swift:132`,
+`Prompter.swift:214` (all five parse `EngineStatus.startedAt` today). `EngineStatus` gets `resumedAt` and a new
+computed `liveSince` (`resumedAt ?? startedAt`, parsed once), used in all five.
 
 ## 2.10 UI
 
@@ -468,16 +561,22 @@ transcript-only part.
 
 ## 2.11 Order of work (small steps, each green on its own)
 
-1. `ResumableCallCore.swift` in `LiveTipsCore` (state, window, offer, recorded seconds) + CoreChecks (T1 to T5).
-2. Recorder: `resume_file` validation, no header, marker, seq continuation, original `started_at` + pytest (T6 to T9).
+1. `ResumableCallCore.swift` in `LiveTipsCore` (state, window, offer, recorded seconds, the `afterEndSteps` planner
+   with the snapshot and `page_gone`) + `RecordingNames.driveName` + CoreChecks (T1 to T5, T13, T13c, T20b, T21).
+2. Recorder: `resume_file` validation, no header, marker, seq continuation, original `started_at`, `resumed_at`,
+   stale `.named.md` removal + pytest (T6 to T9, T10b).
 3. Recorder: speakers preload on resume + pytest (T10).
-4. Engine: `Engine.add_context`, `--context-prior` + pytest (T11, T12).
-5. Wrapup: record `transcript_page`; `--resumed` with `replace_transcript` + pytest with the fake Notion (T13 to T16).
+4. Engine: `Engine.add_context`, `--context-prior`, `--context-until-marker` + pytest (T11, T12).
+5. Wrapup: record `transcript_page` and footer ids; `--resumed` with `page_gone` and `replace_transcript` + pytest
+   with the fake Notion (T13b, T14 to T16b).
 6. Decisions and risks similar-match dedupe + pytest (T17, T18).
-7. App: write/remove `state/resumable-call.json`, `CallEngine.resume`, side effects table, auto-add hold.
-8. App: second end chain (`afterResumedEnd`), fill queue `resumed` flag.
+7. App: write/remove `state/resumable-call.json`, `CallEngine.resume`, side effects table, auto-add hold and
+   `cancelWaiting`, `RecordingMeta.Part.callPart`, `EngineStatus.liveSince` in the five timers.
+8. App: second end chain (`afterResumedEnd(call:)`, `writeToNotion(file:lines:call:)`), `page_gone` branch in the
+   fill callback, fill queue `resumed` flag, `state/resumed-rebuilds.json` and its launch resume.
 9. App: buttons in the menu bar panel and the call page, i18n en+uk.
-10. Server meta and duration, analytics catalog and events + CoreChecks (T19, T20).
+10. `CallHistory.Record.recordedSeconds`/`resumed`, server duration from it, analytics and usage catalogs, quality
+    rule + CoreChecks (T19, T20).
 11. Docs EN/UK (`docs/en/live-tips.md`, `docs/uk/live-tips.md`), CHANGELOG (Unreleased).
 
 ## 2.12 Risks
@@ -496,6 +595,9 @@ transcript-only part.
   must not mark part 1 seqs as read (it reads them from the same file, so both are empty: consistent).
 - **Up next vs R1.** After a successful switch the offer is gone by R1; the decision 7 case "after a switch to Up next"
   holds only when the next call did not start. Recorded as the reading of the two decisions, not a new product choice.
+- **Trashed page shape.** `page_gone` for a trashed page relies on Notion returning `in_trash`/`archived` true with
+  200; this is from the API docs, not run here. T16b covers both shapes with the fake; M1 or a manual check with a
+  trashed page confirms it once against the live API.
 - **Duration.** Home's `minutes` (first to last line) includes the gap; Home shows the span, the server gets recorded
   seconds. A reviewer may prefer one number in both; Home is unchanged in this task.
 
@@ -524,26 +626,30 @@ CoreChecks functions in `app/Sources/CoreChecks/` against `LiveTipsCore`.
 | AC6 | T8b `test_resume_translation_rewrite_keeps_part1` | pytest | a part 2 row is translated at close: the part 2 row changes, the part 1 bytes before the marker are unchanged |
 | AC7 | T9 `test_resume_started_at_original` | pytest | `status.started_at` equals the header start; `resumed: true` |
 | AC7 | T10 `test_resume_speakers_preloaded` | pytest | part 1 `.speakers.json` with S1 "Emily Carter", S2 "Jacob Miller": after part 2 `.named.md` names part 1 rows and the new cluster is S3 |
-| AC8 | T11 `test_context_prior_no_tips_on_part1` | pytest | `LiveRun(..., from_start=False, context_prior=True)` on a file with 20 part 1 rows including a direct question from Olivia Brooks to the PM; a fake engine records `on_line` calls and requests: zero for part 1 rows, `eng.history` has the 20 lines with ids 1..20; one part 2 row then gets id 21 and reaches `on_line` |
-| AC8 | T12 `test_context_prior_restart_keeps_seq` | pytest | a part 2 row with seq continuing after part 1 is read (not skipped as already read) |
-| AC9 | T13b `test_rewrite_notes_reads_both_parts` | pytest | `make_notes(rewrite=True)` with a fake model on a transcript with part 1, marker, part 2 (and its `.named.md`): the prompt text holds part 2 rows after the marker; one `.notes.md`; a model failure leaves the part 1 notes file byte-identical |
-| AC9 | T13 (app) `resumedEndUsesRewrite` | CoreChecks | the pure planner `ResumableCall.afterEndSteps(resumed: true, hasPage: Bool)` lists notes with `rewrite`, then page `--page --fill --resumed` (or the normal write when no page), then auto-add, in this order; `resumed: false` gives today's steps |
+| AC9 | T10b `test_resume_removes_stale_named_md` | pytest | part 1 left a `.named.md`; part 2 runs with speakers off (no `SpeakerTracker`): after the run `.named.md` does not exist; with speakers on and no clusters found it does not exist either; with speakers on and clusters it holds part 1 and part 2 rows |
+| AC8 | T11 `test_context_prior_no_tips_on_part1` | pytest | `LiveRun(..., from_start=False, context_prior=True)` on a file with 20 part 1 rows including a direct question from Olivia Brooks to the PM; a fake engine records `on_line` calls and requests: zero for part 1 rows, `eng.history` has the 20 lines with ids 0..19 (the ids a from-start run gives); one part 2 row then gets id 20 and reaches `on_line` |
+| AC8 | T12 `test_context_prior_restart_keeps_seq` | pytest | a part 2 row with seq continuing after part 1 is read (not skipped as already read); with `--context-until-marker`, a part 2 row written after the marker but before the engine attached is live (reaches `on_line`), part 1 rows before the marker are not; a dead-engine restart without the flag keeps the file size boundary (rows already present are not tipped again) |
+| AC9 | T13b `test_rewrite_notes_reads_both_parts` | pytest | `make_notes(rewrite=True)` with a fake model on a transcript with part 1, marker, part 2: (a) with a `.named.md` over both parts, the prompt text holds named part 2 rows after the marker; (b) speakers off in part 2, so no `.named.md` (removed at resume, T10b): the prompt is read from the transcript and holds part 2 rows; (c) a stale part 1 only `.named.md` left by hand is the case T10b prevents, recorded here as the reason. One `.notes.md`; a model failure leaves the part 1 notes file byte-identical |
+| AC9 | T13 (app) `resumedEndUsesRewrite` | CoreChecks | the pure planner `ResumableCall.afterEndSteps(call:, resumed: true, hasPage: Bool)` lists notes with `rewrite`, then page `--page --fill --resumed` (or the normal write when no page), then auto-add, in this order; `resumed: false` gives today's steps; a `page_gone` result gives one normal write step and drops the fill entry |
+| AC10, 1.7 | T13c `resumedEndUsesSnapshotAfterSwitch` | CoreChecks | snapshot of call A ("Weekly sync with Northwind", project `northwind`, database A); then a start of call B ("Pricing review with Emily Carter", project `contoso`) changes the live fields; the planner's no-page and `page_gone` fallback args (title, project config, database, root, api allowed) all come from snapshot A, none from B |
 | AC10 | T14 `test_wrapup_resumed_replaces_section_and_subpage` | pytest | fake Notion (a stub of `wrapup_notion.notion`; step 5 checks whether `test_wrapup_lang.py` already has one to reuse): part 1 run of `create_page`, then `--page --fill --resumed` with a longer transcript: one heading_2 section, the old section blocks deleted, exactly one non-trashed `child_page` holding the whole transcript (part 1, marker, part 2), the old one `in_trash`, the footer last, no extra page in the database, no new "Pacenote: summary (HH:MM)" heading |
 | AC10 | T15 `test_wrapup_resumed_finds_subpage_without_record` | pytest | a page from an older version (no `transcript_page` in the record): the sub-page is found by title and replaced; with none found it is created and recorded |
 | AC10 | T16 `test_wrapup_resumed_notes_failed_keeps_section` | pytest | `--resumed --fill` with no notes: section blocks unchanged, transcript replaced, result `notes: failed` |
+| AC10, 1.7 | T16b `test_wrapup_resumed_page_gone` | pytest | fake Notion answers `GET /pages/<id>` with (a) HTTP 404 `object_not_found`, (b) 200 with `in_trash: true`, (c) 200 with `archived: true`: result `ok: false`, `code: page_gone`, and the fake records no write (no PATCH, no POST, no DELETE); without `--resumed`, (a) still raises as today |
 | AC11 | T17 `test_decisions_similar_not_duplicated` | pytest | `<stem>.notion.json` has "Ryan Hayes owns the pricing page update"; part 2 notes say "Ryan Hayes will own the pricing page update": `--from-call` creates 0 pages, writes the alias key; a different decision is created |
 | AC11 | T18 `test_risks_and_tasks_not_duplicated` | pytest | same for a risk; register: part 1 item for Emily Carter plus a part 2 `record_call` with a similar text of the same call gives one item; an item with `notionPage` is not offered to the Notion tasks add |
-| AC12 | T19 `callSyncResumedSingleCall` | CoreChecks | a sync state saved after part 1 (`clientCallID`, `callID`, hashes) is loaded for the part 2 sync: the planned request is `PUT /v1/calls/<the stored clientCallID>`, no state with a new id is made; `ResumableCall.recordedSeconds` for part 1 20 min, gap 10 min, part 2 15 min is 2100 s and is the `durationS` of `callBody` |
-| AC13 | T20 `analyticsResumeEvents` | CoreChecks + pytest | the catalog in `rules/analytics.yaml` has `call_resumed` and `call_ended.resumed` (pytest reads the yaml); CoreChecks of the pure event builder: resume gives one `call_resumed`, no `call_started`; part 2 `call_ended.tips` counts part 2 tips only |
-| AC2, 1.7 | T20b `orphanResumedUsesSecondEnd` | CoreChecks | the pure planner gives the second-end steps for an orphan finish with `resumed: true`, and no steps for a part 2 with 0 lines or a refused resume |
-| AC14 | T21 `recordingPart2Name` | CoreChecks | `RecordingFiles.partPath(part: 2)` is `<stem>.recording-2.mp4` and `DriveRecordings.fileName` logic (moved to a pure function if needed) gives "2026-11-26 14.30 Weekly sync with Northwind (part 2).mp4"; with no part 1 recording, the part 2 start number is 2 |
+| AC12 | T19 `callSyncResumedSingleCall` | CoreChecks | a sync state saved after part 1 (`clientCallID`, `callID`, hashes) is loaded for the part 2 sync: the planned request is `PUT /v1/calls/<the stored clientCallID>`, no state with a new id is made; `ResumableCall.recordedSeconds` for part 1 20 min, gap 10 min, part 2 15 min is 2100 s; a `CallHistory.Record` with `recordedSeconds: 2100` and `minutes: 45` gives `durationS` 2100 in `callBody` with no `ResumableCall` present (the state file removed), the same hash on a second sync, and a record without `recordedSeconds` gives today's `minutes * 60`; an old `history.json` without the new keys decodes |
+| AC13 | T20 `analyticsResumeEvents` | CoreChecks + pytest | the catalog in `rules/analytics.yaml` has `call_resumed` and `call_ended.resumed`, `rules/usage.yaml` has `call_resumed`, and the `rules/quality.yaml` tips rule sums `call_ended.tips` over parts (pytest reads the yaml); CoreChecks of the pure event builder: resume gives one `call_resumed`, no `call_started`; part 2 `call_ended.tips` counts part 2 tips only |
+| AC2, 1.7 | T20b `orphanResumedUsesSecondEnd` | CoreChecks | the pure planner gives the second-end steps for an orphan finish with `resumed: true`, and no steps for a part 2 with 0 lines or a refused resume; a `state/resumed-rebuilds.json` entry left at step 1 (app quit) gives steps 1 to 3 at launch with the stored snapshot, an entry older than 24 hours gives none |
+| AC14 | T21 `recordingPart2Name` | CoreChecks | `RecordingNames.driveName` for call "Weekly sync with Northwind" at 14:30: (a) part 1 one file, call part 2 one file: "2026-11-26 14.30 Weekly sync with Northwind.mp4" and "... (part 2).mp4"; (b) no part 1 recording, call part 2 one file (local `.recording.mp4`, `callPart: 2`): "... (part 2).mp4"; (c) part 1 two files (restart), call part 2 one file (local `-3`): "...mp4", "... (part 2).mp4" (part 1's, unchanged), "... (part 2, file 2).mp4"; (d) a never continued call with two files (`callPart` nil): today's names; (e) an old meta without `callPart` decodes |
 | AC15 | T22 `test_normal_call_byte_identical` | pytest | golden: a normal FakeWhisper run without `resume_file` gives a transcript byte-identical to the stored golden of `main`; `wrapup_notion` without `--resumed` makes the same Notion calls as before (recorded call list of the fake) |
 | AC16 | T23 i18n and docs | gate | the i18n check (keys in en and uk), `em_dash_lines` lint on added lines, docs EN/UK both changed (manual review in the Review step) |
 
 ## 3.2 Proof that the tests fail on the old code
 
-T6, T8, T11, T12, T14, T17 and T19 run on `192e299` first and must fail (no `resume_file`, seq restart, no
-`context_prior`, no `--resumed`, exact-text dedupe, no meta). The Dev step records the failing output in its note.
+T6, T8, T10b, T11, T12, T14, T16b, T17, T19 and T21 run on `192e299` first and must fail (no `resume_file`, seq
+restart, stale `.named.md` kept, no `context_prior`, no `--resumed`, no `page_gone`, exact-text dedupe, no
+`recordedSeconds`, Drive name from the file number). The Dev step records the failing output in its note.
 T22 must pass on both.
 
 ## 3.3 Manual checks (live, by the owner or QA on a real Mac; the agent never starts the app, L33)
@@ -560,7 +666,10 @@ T22 must pass on both.
   transcript in Finder and relaunch: the button is gone.
 - **M4. Drive.** With Drive upload on, record in part 1 and part 2: two files in Drive, the second named "(part 2)".
 - **M5. Up next.** Switch to an Up next call: no Continue button for the first call; end the second call: the button
-  is for the second call only.
+  is for the second call only. Then continue a call and end part 2 with an Up next switch: the first call's page is
+  rebuilt under its own title and database, not the next call's.
+- **M6. Trashed page.** End a call, move its Notion page to the trash, Continue, end part 2: one new page in the
+  database with the whole call, nothing written into the trashed page.
 
 Screenshots of the button states are taken only by the harness gate (appshots), never by the agent.
 
