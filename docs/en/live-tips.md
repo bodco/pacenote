@@ -3493,7 +3493,8 @@ address", `references/sweep.md`, `references/presentation.md`).
    skips the call. It scores up to 20 shown tips (tip, fact, answer) blind against the transcript around each one
    (useful 1 to 5, on time, correct by the transcript with `wrong_fact` when it is contradicted, concrete,
    repeated, a reason code) and asks once for missed moments (where a tip was needed and none came, checked against
-   every card shown in the call). An AI that fails during the run (a rejected key, no credit, or two errors in a row)
+   every card shown in the call; call picture updates, consent and other rows that are not cards never count as
+   shown tips). An AI that fails during the run (a rejected key, no credit, or two errors in a row)
    ends it at once, `failed` or `partial` with the scores so far, and is not retried. Budget guard on
    key routes: an estimate before the first request ($0.15 a call; fewer tips when it does not fit, the missed
    moments pass dropped first), $1.00 a month of judge spend from the Usage ledger, and a stop with the scores kept

@@ -69,6 +69,9 @@ judge:
     max_chars: 24000               # the transcript sent for it, the oldest lines dropped to fit (about 6000 tokens)
     needs: [fact, number, owner, date, answer, objection, next_step, other]
   # The model per route. Claude ids are mapped by the route (cc_model for code); OpenAI and Gemini take their own.
+  # The judge sends `api` to the route: code maps it with cc_model (sonnet), OpenAI and Gemini answer with the user's
+  # saved After the call model from the pinned environment (spec section 7). Only `api` is read; the code, openai,
+  # gemini and codex entries are reference values.
   # Analytics sends the model only when it matches the `model` type of rules/analytics.yaml; codex sends none.
   models:
     api: claude-sonnet-5-5

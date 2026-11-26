@@ -31,7 +31,9 @@ final class CallEngine {
     var judgeQueue: [QualityJudge.Pending] = []
     private var judgeStopWhy: String?
     /// PB-92: what call_ended knew about the call (minutes, brief, type), for the judge's rules.
+    /// Kept with the call's file: facts of a call the judge never queued never reach a later orphan call.
     private var judgeFacts: [String] = []
+    private var judgeFactsFile: String?
     var sidecarRestarts = 0
     var projectRoot = ""
     /// 2026-10-23: a visible confirmation that the call ended and the transcript is saved (menu, tips window).
@@ -802,10 +804,10 @@ final class CallEngine {
     /// call is judged (the skip reason goes into <stem>.quality.json). Any failure only leaves a line in logs/judge.log.
     func runJudge(file: String) {
         let ct = ((callRequest["call_type"] as? String) ?? "").lowercased()
-        var facts = judgeFacts.isEmpty
+        var facts = judgeFacts.isEmpty || judgeFactsFile != file
             ? ["--brief", CallBriefSignal.atEnd(transcript: file, chosen: false, late: false)]     // an orphan call: no call_ended
             : judgeFacts
-        judgeFacts = []
+        judgeFacts = []; judgeFactsFile = nil
         facts += ["--call-type", ct.contains("present") ? "presentation" : (ct.contains("interview") || ct.contains("hiring")) ? "interview" : "auto"]
         if let r = callRequest["hiring_role"] as? String, !r.isEmpty { facts += ["--role", r] }
         if let t = appTipsFile { facts += ["--app-tips", t] }
@@ -1073,6 +1075,7 @@ final class CallEngine {
             AnalyticsTracker.onMain { AnalyticsTracker.shared.callEnded(minutes: mins, recorded: CallRecorder.shared.state != "off", lines: lines, stopMs: stopMs, brief: brief) }
             judgeFacts = ["--minutes", String(min(max(mins, 0), 1440)), "--brief", brief,                     // PB-92
                           "--type", Analytics.callType(callRequest["call_type"] as? String)]
+            judgeFactsFile = file
         }
         AppLog.app("call: ended, \(lines) lines" + (stopMs.map { ", \($0) ms after End call" } ?? ""))
         if lines == 0, let f = file {

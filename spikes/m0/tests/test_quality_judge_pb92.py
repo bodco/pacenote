@@ -301,6 +301,65 @@ def test_missed_moments_list_every_shown_card_not_only_the_sampled_tips(tmp_path
     assert len(shown) == 31 and "10:31:10" in shown and "10:31:40" not in shown   # 30 tips and the agenda card
 
 
+def test_rows_that_are_not_cards_never_count_as_shown(tmp_path):
+    """Review r1 B1: the call picture (`situation`, written on every change, every 10 s at most) and `consent` rows
+    are not cards. They must not inflate tips_shown nor fill the hint list, or the missed pass finds nothing."""
+    md, tips = _call(tmp_path, n_tips=8, n_lines=400)
+    extra = []
+    for k in range(60):                                        # a call picture change every 40 s over 40 minutes
+        s = 10 + k * 40
+        t = "10:{:02d}:{:02d}".format(s // 60, s % 60)
+        extra.append({"t": t, "decisions": ["d{}".format(k)], "schema_version": 1, "engine": "app",
+                      "kind": "situation", "at": t})
+        extra.append({"kind": "deal", "method": "bant", "schema_version": 1, "engine": "app", "t": t, "at": t})
+    extra.append({"kind": "consent", "mode": "said", "at": "2026-11-26T10:00:05Z", "recorded": True, "source": "app"})
+    extra.append({"engine": "app", "kind": "ack", "at": "10:20:00"})
+    with tips.open("a", encoding="utf-8") as f:
+        f.write("".join(json.dumps(r) + "\n" for r in extra))
+    recs = [json.loads(x) for x in tips.read_text().splitlines()]
+    assert qj.shown_count(recs) == 8
+    assert qj.shown_times(recs) == [i * 60 + 30 + 36000 for i in range(8)]
+    prov = FakeProvider(_answer)
+    j = _run(_args(md, tmp_path), prov)
+    assert j["state"] == "done" and _q(md)["eligibility"]["facts"]["tips_shown"] == 8
+    missed = [c["user"] for c in prov.calls if "HINTS SHOWN AT" in c["user"]]
+    shown = missed[0].split("\n", 1)[0][len("HINTS SHOWN AT: "):].split(", ")
+    assert shown == ["10:0{}:30".format(i) for i in range(8)]
+
+
+def test_card_kinds_follow_the_analytics_catalog(tmp_path):
+    import yaml
+    cat = yaml.safe_load((qj.RULES / "analytics.yaml").read_text())["values"]["tip_shown.kind"]
+    assert qj.CARD_KINDS == (set(cat) - qj.NOT_CARDS) | set(qj.JUDGED_KINDS)
+    assert set(qj._CARD_KINDS_FALLBACK) == set(cat) - qj.NOT_CARDS          # the fallback mirrors the catalog
+    assert qj.card_kinds(tmp_path) == frozenset(qj._CARD_KINDS_FALLBACK) | set(qj.JUDGED_KINDS)   # no file: fallback
+    assert qj.is_card({"kind": "coachMoney"}) and not qj.is_card({"kind": "situation"})
+    assert not qj.is_card({"kind": "tip", "partial": True}) and not qj.is_card({"kind": "notice"})
+
+
+@pytest.mark.parametrize("route,env,want", [
+    ("api", {}, "claude-sonnet-5-5"),
+    ("code", {}, "sonnet"),
+    ("openai", {"LT_OPENAI_MODEL": "gpt-6-luna", "OPENAI_API_KEY": "test-not-a-key"}, "gpt-6-luna"),
+    ("gemini", {"LT_GEMINI_MODEL": "gemini-3.5-flash-lite", "GEMINI_API_KEY": "test-not-a-key"},
+     "gemini-3.5-flash-lite"),
+])
+def test_per_route_model_choice(monkeypatch, tmp_path, route, env, want):
+    """Spec section 7: the judge sends judge.models.api of rules/quality.yaml; api runs it as is, code maps it with
+    cc_model (sonnet), OpenAI and Gemini keep the user's saved After the call model of the pinned environment."""
+    from livetips_m0 import routing
+    monkeypatch.setenv("LT_AI_ROUTE", route)
+    monkeypatch.setenv("LT_AI_AUTO", "0")
+    monkeypatch.setenv("LT_AI_CHAIN", json.dumps([route]))
+    monkeypatch.setenv("LT_AI_STATE", str(tmp_path / "ai-routes.json"))
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    models = qj.load_rules()["judge"]["models"]
+    assert models["api"] == "claude-sonnet-5-5"
+    p = routing.provider_from_env(job="after")
+    assert p.describe(models["api"])["model"] == want
+
+
 @pytest.mark.parametrize("route", ["api", "code"])
 def test_few_judgeable_tips_skip_as_few_tips_on_every_route(tmp_path, route):
     md, tips = _call(tmp_path, n_tips=1)

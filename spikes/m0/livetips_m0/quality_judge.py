@@ -72,12 +72,49 @@ def load_rules(root: Path = RULES) -> dict:
 
 # --- the call's facts --------------------------------------------------------------------------------------------------
 
+JUDGED_KINDS = ("tip", "fact", "answer")                 # judge.shown_tip: the kinds rubric v2 scores
+_CARD_KINDS_FALLBACK = ("tip", "answer", "agenda", "coach_money", "coach_question", "commitment_done",
+                        "decision_conflict", "interviewer_clarify", "observer_question", "presentation_qa", "risk",
+                        "speech", "wrapup")
+
+
+def _snake(s: str) -> str:
+    """Analytics.snake of the app: camelCase to snake_case, other characters to "_", at most 40."""
+    out = ""
+    for ch in s:
+        if ch.isupper() and out and out[-1] != "_":
+            out += "_"
+        c = ch.lower()
+        out += c if c.isascii() and c.isalnum() else "_"
+    return out[:40]
+
+
+def card_kinds(root: Path = RULES) -> frozenset:
+    """The kinds of rows that are cards the PM saw: rules/analytics.yaml > values > tip_shown.kind without the
+    NOT_CARDS (as AnalyticsTracker.tipLine), plus the judged kinds. The tips file also carries rows that are not cards
+    (the call picture `situation` on every change, `consent`, acks); they never count."""
+    kinds = None
+    try:
+        a = yaml.safe_load((root / "analytics.yaml").read_text(encoding="utf-8")) or {}
+        kinds = (a.get("values") or {}).get("tip_shown.kind")
+    except (OSError, yaml.YAMLError, AttributeError):
+        kinds = None
+    return frozenset(set(kinds or _CARD_KINDS_FALLBACK) - NOT_CARDS) | frozenset(JUDGED_KINDS)
+
+
+CARD_KINDS = card_kinds()
+
+
+def is_card(r: dict) -> bool:
+    return not r.get("partial") and isinstance(r.get("kind"), str) and _snake(r["kind"]) in CARD_KINDS
+
+
 def shown_count(recs: List[dict]) -> int:
-    """Cards the PM saw (every shown kind, once per uid, not partial), as call_ended.tips; fact cards without a uid
+    """Cards the PM saw (card kinds only, once per uid, not partial), as call_ended.tips; fact cards without a uid
     count once per identical row."""
     seen = set()
     for r in recs:
-        if r.get("partial") or r.get("kind") in NOT_CARDS or not r.get("kind"):
+        if not is_card(r):
             continue
         seen.add(("uid", r["uid"]) if r.get("uid") else (r.get("kind"), r.get("src"), r.get("at"), r.get("gist")))
     return len(seen)
@@ -89,7 +126,7 @@ def shown_times(recs: List[dict]) -> List[float]:
     retracted = {r.get("uid") for r in recs if r.get("kind") == "retract" and r.get("uid")}
     seen = set()
     for r in recs:
-        if r.get("partial") or r.get("kind") in NOT_CARDS or not r.get("kind"):
+        if not is_card(r):
             continue
         if r.get("uid") and r["uid"] in retracted:
             continue
