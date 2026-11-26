@@ -1053,6 +1053,48 @@ def test_ms_stops_selection_inside_the_walk(env, monkeypatch):
     assert b["truncated"] is True
 
 
+def test_ms_running_out_in_the_search_marks_the_block_truncated(env, monkeypatch):
+    """The clock passes `ms` inside the search: the topics are skipped and the parent row says the block stopped."""
+    root, path = world(env)
+    clock = [1000.0]
+
+    class Clock:
+        @staticmethod
+        def monotonic():
+            return clock[0]
+    monkeypatch.setattr(REL, "time", Clock)
+    real = SE.search
+    monkeypatch.setattr(SE, "search", lambda *a, **k: clock.__setitem__(0, clock[0] + 60) or real(*a, **k))
+    topics = []
+    real_g = SE.ask_global
+    monkeypatch.setattr(SE, "ask_global", lambda *a, **k: topics.append(1) or real_g(*a, **k))
+    b = _select(root, path, prep=dict(REL.load_prep(), ms=3000))
+    assert b["truncated"] is True and not topics and b["items"]      # the ranked part is kept
+    clock[0] = 1000.0
+    monkeypatch.setattr(SE, "search", real)
+    b = _select(root, path, prep=dict(REL.load_prep(), ms=3000))
+    assert b["truncated"] is False and topics
+
+
+def test_a_file_read_by_sections_only_is_not_taken_whole(env):
+    root, _path = world(env)
+    f = str(root / TECH)
+    req = CS.with_scope(G.request(root, "codex"))
+    whole = REL.build_inputs(req, [{"path": f}], None)["taken"]["paths"]
+    part = REL.build_inputs(req, [{"path": f, "sections": ["Decisions"]}], None)["taken"]["paths"]
+    assert f in whole and f not in part
+
+
+def test_chars_zero_means_no_limit_in_the_cut(env):
+    root, path = world(env)
+    base = _select(root, path)
+    assert base["items"]
+    free = _select(root, path, prep=dict(REL.load_prep(), ms=0, chars=0, chars_with_headers=0))
+    assert [i["item_key"] for i in free["items"]] == [i["item_key"] for i in base["items"]]
+    tight = _select(root, path, prep=dict(REL.load_prep(), ms=0, chars=1, chars_with_headers=1))
+    assert tight["items"] == []                         # a positive limit still binds
+
+
 def test_filter_text_drops_no_line_of_the_block_on_every_scope(env):
     root, path = world(env)
     scopes = []

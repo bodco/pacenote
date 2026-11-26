@@ -659,8 +659,11 @@ def select(store: Optional[S.Store], *, meeting: dict, scope: Optional[dict], as
             matched = [str(it["subject_name"])]         # found through an entity the call names
         cands.append(dict(it, via="text", root=None, path=[], matched=matched,
                           by_vector=not matched and qvec is not None))
+    # over `ms` inside the search or before the topics: the ranked part is kept and the block says so (5.4)
+    if deadline and deadline():
+        block["truncated"] = True
     # topics (step 5)
-    if not text_only and sd and not (deadline and deadline()):
+    if not text_only and sd and not block["truncated"]:
         g = SE.ask_global(store, " ".join(s["name"] for s in sd[:3]), ctx=ctx, max_topics=int(P["topics"]))
         for t in g.get("topics") or []:
             fref: Dict[tuple, str] = {}         # 6.2: the topic's facts as ordinal refs f1, f2, ... (never row ids)
@@ -743,7 +746,8 @@ def cut(items: List[dict], P: dict, text_only: bool = False) -> List[dict]:
         text = render(it, "E99", P)
         row = child_row(it, text)
         h = len(PR.source_block(row, text))
-        if chars + len(text) > int(P["chars"]) or hchars + h > int(P["chars_with_headers"]):
+        if (int(P["chars"]) > 0 and chars + len(text) > int(P["chars"])) or (
+                int(P["chars_with_headers"]) > 0 and hchars + h > int(P["chars_with_headers"])):   # <= 0: no limit
             continue
         chars += len(text)
         hchars += h
@@ -799,8 +803,9 @@ def call_stem(req: dict) -> str:
 def build_inputs(req: dict, raw: List[dict], tracker: Optional[dict]) -> dict:
     """What select needs from the build, route-free: meeting, scope, as_of, taken (paths and tasks), exclude, stems."""
     from ..sheet import sources as SRC
+    # a folder gives its window; a file read by some sections only (PB-101 custom blocks) is not taken whole
     paths = [os.path.expanduser(s["path"]) for s in raw
-             if s.get("path") and not os.path.isdir(os.path.expanduser(s["path"]))]   # a folder gives its window
+             if s.get("path") and not s.get("sections") and not os.path.isdir(os.path.expanduser(s["path"]))]
     paths += SRC.folder_taken(raw, req)
     # an earlier call of the series is taken whole: its notes and its transcript carry the same call
     tstems = sorted({re.sub(r"(\.app)?(\.notes|\.named)?\.md$", "", os.path.basename(s["path"]))

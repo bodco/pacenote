@@ -282,6 +282,43 @@ def test_a_hidden_call_leaves_the_snapshot_and_the_loader_without_its_quotes(on,
     assert lo is not None and [i["item_id"] for i in lo["items"]] == [i["item_id"] for i in doc["items"]]
 
 
+REVOKED_ID = "0123456789abcdef0123456789abcdef"
+
+
+@pytest.mark.parametrize("way", ["log_line", "state_pass"])
+def test_a_revoked_document_leaves_the_snapshot_the_ledger_and_the_loader(on, way):
+    """A shared document taken back (revoked by its ext_id): the log line alone drops it in the loader, and the
+    store's state pass drops its quotes and items from the file and the ledger, with the reason "no longer shared"."""
+    root, path = T.world(on)
+    st = S.Store.open(path=path)
+    with st.conn:
+        st.conn.execute("UPDATE source SET ext_id=? WHERE call_key=?", (REVOKED_ID, K))
+    st.close()
+    select_and_write(root, path)
+    doc = snap(path)
+    gone = [i["item_id"] for i in k_items(doc)]
+    assert gone and {s["ext_id"] for s in doc["sources"] if s.get("call_key") == K} == {REVOKED_ID}
+    assert all(gone_id in ledger(path)["items"] for gone_id in gone)
+    if way == "log_line":            # the store busy: the loader drops the items, the file waits
+        st = S.Store.open(path=path)
+        st.append_request("revoked", {"revoked": ["notion:" + REVOKED_ID]})
+        st.close()
+        lo = REL.load_snapshot("", STEM, store_path=path)
+        assert lo is not None and not k_items(lo) and not holds_k(lo)
+        assert k_items(snap(path))
+        return
+    st = S.Store.open(path=path)
+    IG.apply_state(st, revoked=[REVOKED_ID])
+    st.close()
+    doc = snap(path)
+    assert not k_items(doc) and not holds_k(doc) and REL.check_snapshot(doc) == []
+    assert {r["why"] for r in doc["removed"] if r["item_id"] in gone} == {"no longer shared"}
+    led = ledger(path)["items"]
+    for gone_id in gone:
+        assert led[gone_id].get("removed") and "refs" not in led[gone_id]
+    assert K not in json.dumps(led)
+
+
 def test_a_snapshot_left_with_no_item_is_kept(on):
     root, path = T.world(on)
     select_and_write(root, path)
