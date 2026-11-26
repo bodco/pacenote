@@ -6420,6 +6420,40 @@ func outputLanguageS1() {
     expect(!CallLanguage.followUpMayWrite(busy: true, hasDraft: false, replacingDraft: true), "outlang follow-up: never while one runs")
 }
 outputLanguageS1()
+
+/// PB-64 (round 7): the Notion page write takes Regenerate's launcher from the task (RegenerateLaunch.$scoped), as
+/// PyTool.run does: resolved when the run is asked for, then carried into the deferred launch after the token check.
+func regenerateLaunchPB64() async {
+    let scoped: RegenerateLaunch.Launcher = { _ in false }       // stands for "the gate refused": the run must not start
+    let given: RegenerateLaunch.Launcher = { _ in true }
+    let probe = Process()
+    // PyTool.run's shape: resolve now, launch later on another queue (NotionAuth.ensureFresh answers there)
+    func run(_ launcher: RegenerateLaunch.Launcher?) async -> (now: Bool?, late: Bool?) {
+        await withCheckedContinuation { k in
+            let l = RegenerateLaunch.resolve(launcher)
+            DispatchQueue.global().async { k.resume(returning: (try? l?(probe), try? RegenerateLaunch.resolve(nil)?(probe))) }
+        }
+    }
+    let outside = await run(nil)
+    expect(outside.now == nil, "outlang launch: a run outside Regenerate has no launcher")
+    let inside = await RegenerateLaunch.$scoped.withValue(scoped) { await run(nil) }
+    expect(inside.now == false, "outlang launch: the Notion page write inside Regenerate goes through its launcher")
+    expect(inside.late == nil, "outlang launch: the deferred launch no longer sees the task's launcher, so it is resolved first")
+    let explicit = await RegenerateLaunch.$scoped.withValue(scoped) { await run(given) }
+    expect(explicit.now == true, "outlang launch: a launcher given to the run wins")
+    expect(RegenerateLaunch.scoped == nil, "outlang launch: the launcher ends with the Regenerate step")
+    // the wiring in the app target (not built into CoreChecks): PyTool resolves before the token check, Regenerate scopes the page write
+    let src = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("Sources/LiveTips")
+    let py = (try? String(contentsOf: src.appendingPathComponent("PyTool.swift"), encoding: .utf8)) ?? ""
+    let ol = (try? String(contentsOf: src.appendingPathComponent("OutputLanguageView.swift"), encoding: .utf8)) ?? ""
+    let resolved = py.range(of: "let launcher = RegenerateLaunch.resolve(launcher)"), token = py.range(of: "NotionAuth.ensureFresh")
+    expect(resolved != nil && token != nil && resolved!.lowerBound < token!.lowerBound,
+           "outlang launch: PyTool.run takes the task's launcher before the Notion token check")
+    expect(ol.contains("RegenerateLaunch.$scoped.withValue(self.launcher, operation: { await self.rewriteNotionPage(page: page) })"),
+           "outlang launch: Regenerate's Notion page write runs with its launcher")
+}
+await regenerateLaunchPB64()
 /// PB-37 (G6, subtask C): Research this website: the plan from a fixture of the sidecar contract (spec section 7),
 /// ticks and the budget, the cost line, the report and the child sources.
 func siteResearchPB37C() {

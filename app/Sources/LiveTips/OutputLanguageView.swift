@@ -110,7 +110,8 @@ final class OutputLanguageModel: ObservableObject {
             if let page = CallPageSync.of(self.file).notionURL {
                 if meetingFailed { problems.append(L("call.outlang.notionSkipped")) }     // the page would lose its meeting notes
                 else if self.stopped { self.finish(problems); return }
-                else if let err = await self.rewriteNotionPage(page: page) {
+                // PB-64: the page write goes through the launcher, so the gate is checked again after the token check
+                else if let err = await RegenerateLaunch.$scoped.withValue(self.launcher, operation: { await self.rewriteNotionPage(page: page) }) {
                     if self.stopped { self.finish(problems); return }     // PB-64: ended or not started by a call start
                     problems.append(err)
                 }
@@ -154,7 +155,7 @@ final class OutputLanguageModel: ObservableObject {
         let title = CallPageView.title(file)
         if !title.isEmpty { args += ["--title", title] }
         let r: [String: Any] = await withCheckedContinuation { k in
-            PyTool.run("wrapup_notion", args, notion: true, launcher: launcher) { k.resume(returning: $0) }     // PB-64: the gate again after the token check
+            PyTool.run("wrapup_notion", args, notion: true) { k.resume(returning: $0) }
         }
         if let usd = r["cost_usd"] as? Double, usd > 0 { SpendDays.add(usd); CallHistory.shared.addCost(file: file, usd) }
         if (r["ok"] as? Bool) != true { return L("call.outlang.notionFailed", ["why": (r["error"] as? String) ?? ""]) }

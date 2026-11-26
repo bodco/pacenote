@@ -180,7 +180,7 @@ final class CallEngine {
         Task { @MainActor in SiteResearchSession.stopAll() }                    // PB-37: nothing of "Research this website" runs during a call
         verifyCore()
         if let err = ensureAudioHelper() { return err }
-        MainActor.assumeIsolated { OutputLanguageModel.stopForCall() }     // PB-32/PB-64: a call never overlaps Regenerate: its running requests have exited before recording starts
+        MainActor.assumeIsolated { OutputLanguageModel.stopForCall() }     // PB-32: a call never overlaps Regenerate (its model requests and notes run)
         LocalAIService.shared.apply(start: true)            // core config: semantic on/off, engine URL; 0.26.3: wake the engine
         if config.localAI.enabled { _ = LocalAIService.shared.waitReady(timeout: 6) }
         // PB-30 (D56): the recorder translates a line Whisper wrote in another language in the background: first the local

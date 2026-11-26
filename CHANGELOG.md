@@ -5,14 +5,6 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
-- **Starting a call stops a running Regenerate for good (PB-64).** Before, a call started during Regenerate ended only
-  its notes step: a Notion page write or a follow-up request to the AI that was already running kept running during the
-  call, and a Notion page write that was still waiting for the Notion sign-in check could start after the call began.
-  Now a call start ends whatever step of Regenerate is running (notes, Notion page or follow-up), together with the
-  Claude Code or Codex command a step runs, and waits until it has stopped before recording begins (a few seconds at most), and a Notion
-  page write that had not started yet does not start. A Notion page stopped in the middle keeps its text: at worst the
-  old and the new text stand together, and the page stays out of date.
-  What was not written again stays out of date, as before; press Regenerate after the call.
 - **Meeting Sheet: a Verbatim block for text that must stay word for word (PB-102).** + Add a block now offers
   Verbatim, as often as you need it in one call. In its Settings you give it a title, a source (a file of the call,
   any file, or pasted text) and, if you want only part of a Markdown file, sections such as 1-4 by heading. The
@@ -38,6 +30,14 @@ Pacenote. Earlier versions are described in the commit messages and in
   before this app version; an older server drops `call_ended.brief` as an unknown parameter. Copy it in the same
   step as the merge: CoreChecks and the server's pytest compare the two files.
 
+- **Starting a call stops a running Regenerate for good (PB-64).** Before, a call started during Regenerate ended only
+  its notes step: a Notion page write or a follow-up request to the AI that was already running kept running during the
+  call, and a Notion page write that was still waiting for the Notion sign-in check could start after the call began.
+  Now a call start ends whatever step of Regenerate is running (notes, Notion page or follow-up), together with the
+  Claude Code or Codex command a step runs, and waits until it has stopped before recording begins (a few seconds at
+  most), and a Notion page write that had not started yet does not start. A Notion page stopped in the middle keeps
+  its text: at worst the old and the new text stand together, and the page stays out of date.
+  What was not written again stays out of date, as before; press Regenerate after the call.
 - **A warning when your mic stays muted in Pacenote (PB-104).** On 24.11 the mic was muted in Pacenote 7 s into a
   call and stayed muted for 39 min with no sign of it, so the tips never heard you. Now, once the other side has
   talked for 60 s in all since you muted, the tips window and the menu bar panel show "Your mic is muted in

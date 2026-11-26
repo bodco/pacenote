@@ -346,11 +346,13 @@ def test_a_call_cancels_a_request_within_2_seconds_at_the_default_poll(env):
     st = open_store(root)
     ingest(st, root)
     tr = FakeTransport(delay=10.0)
-    fired = call_file_when(lambda: len(tr.requests) >= 1)   # the call starts once the request runs, not after a fixed delay
+    # the call starts once the request is in flight: a fixed 0.5 s timer let a loaded machine write the call file
+    # before the request, so the pass paused before sending and nothing was cancelled
+    fired = call_file_when(lambda: len(tr.requests) >= 1)
     res = W.extract_pass(st, str(root), {"route": "api"}, tr, sleep=lambda s: None)   # poll_s 1.0 (the default)
-    assert fired, res
+    assert fired, "the request never started"
     took = T.monotonic() - fired[0]
-    assert res["status"] == "paused_call" and tr.cancelled == 1 and len(tr.requests) == 1, (res, tr.cancelled, len(tr.requests))
+    assert res["status"] == "paused_call" and tr.cancelled == 1 and len(tr.requests) == 1
     assert took < 2.0, took
 
 

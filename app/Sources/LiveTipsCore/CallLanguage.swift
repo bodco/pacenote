@@ -293,3 +293,15 @@ public final class RegenerateRequests {
         return exited(within: 2)
     }
 }
+
+/// PB-64: how a Regenerate step hands its launcher (the gate checked at the real launch, the process kept where a call
+/// start finds it) to the tool run it starts, when the call site takes no launcher (the Notion page write).
+public enum RegenerateLaunch {
+    /// Starts the process instead of `run()`; false: not started (a call started).
+    public typealias Launcher = @Sendable (Process) throws -> Bool
+    /// The launcher of the runs started inside `$scoped.withValue` in this task.
+    @TaskLocal public static var scoped: Launcher?
+    /// The launcher of a run: the one given, else this task's. Read when the run is asked for, before any deferred
+    /// launch (the Notion token check), since the deferred part no longer runs in this task.
+    public static func resolve(_ given: Launcher?) -> Launcher? { given ?? scoped }
+}

@@ -8,10 +8,12 @@ import LiveTipsCore
 enum PyTool {
     /// PB-64: `launcher` starts the process instead of `run()` (main thread, at the real launch, after the Notion token
     /// check); false: not started, `done` gets ok false and stopped true.
-    typealias Launcher = (Process) throws -> Bool
+    /// With no `launcher` given, the one of `RegenerateLaunch.$scoped` (Regenerate's Notion page write), taken here, before the token check.
+    typealias Launcher = RegenerateLaunch.Launcher
 
     static func run(_ module: String, _ args: [String], notion: Bool = false, needsAI: Bool = true, launcher: Launcher? = nil,
                     done: @escaping ([String: Any]) -> Void) {
+        let launcher = RegenerateLaunch.resolve(launcher)
         guard notion else { launch(module, args, notionToken: nil, needsAI: needsAI, launcher: launcher, done: done); return }
         // INT S3: the OAuth token is checked (and refreshed on a 401) before the child gets it
         NotionAuth.ensureFresh { tok in
