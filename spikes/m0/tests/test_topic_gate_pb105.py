@@ -199,6 +199,21 @@ def test_a_search_answer_that_contradicts_the_card_on_screen_is_held(tmp_path, m
     assert [s for s in timing if s.get("outcome") == "contradicts"], timing
 
 
+def test_a_searched_answer_on_a_shown_topic_counts_as_one_of_its_re_asks(tmp_path):
+    """Before: live, an answer of the engine's own search did not count toward the topic's 1 + reask_max cards while
+    the replay counted it, so live a topic could get more cards than the replay's numbers said."""
+    eng, clock = _meeting_engine(tmp_path, _resp(), answer_any=True)
+    with eng.lock:
+        eng.topic_gate.record({"topic": "Stripe and Facebook prices"}, "Can we sync the Stripe prices?", 36000.0, "u1")
+    for i, n in enumerate(("19", "99")):        # each brings a number the topic has not had: shown
+        out = {"kind": "answer", "uid": "s{}".format(i), "q": "Stripe and Facebook prices",
+               "gist": "🔎 The Stripe price is {} per month.".format(n)}
+        assert eng._answer_held(out, "Stripe and Facebook prices", "quiet", 36010.0 + i) is False
+    assert [t.reasks for t in eng.topic_gate.topics] == [2]
+    out = {"kind": "answer", "uid": "s9", "q": "Stripe and Facebook prices", "gist": "🔎 The Stripe price is 49 now."}
+    assert eng._answer_held(out, "Stripe and Facebook prices", "quiet", 36020.0) is True
+
+
 def test_retract_frees_the_topic(tmp_path):
     eng, clock = _meeting_engine(tmp_path, _resp(), answer_any=True)
     with eng.lock:

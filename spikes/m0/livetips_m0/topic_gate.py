@@ -552,7 +552,8 @@ def compare(md: Path, cfg: Optional[dict] = None) -> dict:
         for name, path, rows in (("before", tips, recs), ("after", f, after)):
             q = quality.compute(md, tips=path, rules=qr)["local"]
             res[name] = dict(_counts(rows, cfg), cq2={k: q[k] for k in ("tips_shown", "repeats", "max_per_topic", "topics",
-                                                                         "tip_lag_p50_s", "tip_lag_p90_s")},
+                                                                         "tip_lag_p50_s", "tip_lag_p90_s", "rated", "used",
+                                                                         "partly", "not_useful", "hidden", "pinned")},
                              tip_lag_p95_s=_lag_p95(md, path, qr))
     why: Dict[str, int] = {}
     for x in dropped:

@@ -143,7 +143,7 @@
 "input": 100,
 "line_id": 6,
 "model": "fake-sonnet",
-"output": 37,
+"output": 36,
 "reasoning": null,
 "retried": null,
 "role": "tip",
@@ -151,7 +151,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"gist\": \"Tip 44\", \"level\": \"red\", \"phrase\": \"We ship it on Tuesday, 3 users.\", \"topic\": \"topic 2\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
+"text_head": "{\"gist\": \"Tip 74\", \"level\": \"red\", \"phrase\": \"We ship it on Tuesday, 0 users.\", \"topic\": \"topic 4\", \"items\": [\"Review on Monday\"], \"fact_ids\": []}",
 "usd": null
 },
 {
@@ -165,7 +165,7 @@
 "input": 100,
 "line_id": 7,
 "model": "fake-sonnet",
-"output": 37,
+"output": 38,
 "reasoning": null,
 "retried": null,
 "role": "tip",
@@ -173,7 +173,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"gist\": \"Tip 51\", \"level\": \"red\", \"phrase\": \"We ship it on Tuesday, 0 users.\", \"topic\": \"topic 3\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
+"text_head": "{\"gist\": \"Tip 91\", \"level\": \"orange\", \"phrase\": \"We ship it on Tuesday, 1 users.\", \"topic\": \"topic 3\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
 "usd": null
 },
 {
@@ -187,7 +187,7 @@
 "input": 100,
 "line_id": 8,
 "model": "fake-haiku",
-"output": 25,
+"output": 27,
 "reasoning": null,
 "retried": null,
 "role": "classify",
@@ -195,7 +195,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"need_tip\": true, \"level\": \"orange\", \"trigger\": \"add_fact\", \"topic\": \"topic 4\", \"reason\": \"scripted\"}",
+"text_head": "{\"need_tip\": true, \"level\": \"orange\", \"trigger\": \"new_requirement\", \"topic\": \"topic 0\", \"reason\": \"scripted\"}",
 "usd": null
 },
 {
@@ -217,7 +217,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"gist\": \"Tip 87\", \"level\": \"info\", \"phrase\": \"We ship it on Tuesday, 2 users.\", \"topic\": \"topic 1\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
+"text_head": "{\"gist\": \"Tip 83\", \"level\": \"red\", \"phrase\": \"We ship it on Tuesday, 6 users.\", \"topic\": \"topic 4\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
 "usd": null
 },
 {
@@ -231,7 +231,7 @@
 "input": 100,
 "line_id": 9,
 "model": "fake-sonnet",
-"output": 37,
+"output": 36,
 "reasoning": null,
 "retried": null,
 "role": "tip",
@@ -239,7 +239,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"gist\": \"Tip 50\", \"level\": \"red\", \"phrase\": \"We ship it on Tuesday, 3 users.\", \"topic\": \"topic 2\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
+"text_head": "{\"gist\": \"Tip 34\", \"level\": \"red\", \"phrase\": \"We ship it on Tuesday, 0 users.\", \"topic\": \"topic 3\", \"items\": [\"Review on Monday\"], \"fact_ids\": []}",
 "usd": null
 },
 {
@@ -253,7 +253,7 @@
 "input": 100,
 "line_id": 11,
 "model": "fake-haiku",
-"output": 24,
+"output": 25,
 "reasoning": null,
 "retried": null,
 "role": "classify",
@@ -261,7 +261,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"need_tip\": false, \"level\": \"info\", \"trigger\": \"none\", \"topic\": \"topic 2\", \"reason\": \"scripted\"}",
+"text_head": "{\"need_tip\": true, \"level\": \"info\", \"trigger\": \"your_turn\", \"topic\": \"topic 4\", \"reason\": \"scripted\"}",
 "usd": null
 },
 {
@@ -297,7 +297,7 @@
 "input": 100,
 "line_id": 14,
 "model": "fake-sonnet",
-"output": 36,
+"output": 8,
 "reasoning": null,
 "retried": null,
 "role": "tip",
@@ -305,7 +305,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"gist\": \"Tip 61\", \"level\": \"red\", \"phrase\": \"We ship it on Tuesday, 0 users.\", \"topic\": \"topic 2\", \"items\": [\"Review on Monday\"], \"fact_ids\": []}",
+"text_head": "{\"skip\": true, \"reason\": \"nothing\"}",
 "usd": null
 },
 {
@@ -319,7 +319,7 @@
 "input": 100,
 "line_id": 17,
 "model": "fake-haiku",
-"output": 27,
+"output": 26,
 "reasoning": null,
 "retried": null,
 "role": "classify",
@@ -327,7 +327,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"need_tip\": true, \"level\": \"orange\", \"trigger\": \"new_requirement\", \"topic\": \"topic 4\", \"reason\": \"scripted\"}",
+"text_head": "{\"need_tip\": true, \"level\": \"red\", \"trigger\": \"direct_question\", \"topic\": \"topic 0\", \"reason\": \"scripted\"}",
 "usd": null
 },
 {
@@ -341,7 +341,7 @@
 "input": 100,
 "line_id": 17,
 "model": "fake-sonnet",
-"output": 3,
+"output": 37,
 "reasoning": null,
 "retried": null,
 "role": "tip",
@@ -349,7 +349,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "not json at all",
+"text_head": "{\"gist\": \"Tip 69\", \"level\": \"info\", \"phrase\": \"We ship it on Tuesday, 2 users.\", \"topic\": \"topic 3\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
 "usd": null
 },
 {
@@ -363,7 +363,7 @@
 "input": 100,
 "line_id": 19,
 "model": "fake-sonnet",
-"output": 37,
+"output": 3,
 "reasoning": null,
 "retried": null,
 "role": "tip",
@@ -371,7 +371,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"gist\": \"Tip 19\", \"level\": \"info\", \"phrase\": \"We ship it on Tuesday, 2 users.\", \"topic\": \"topic 3\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
+"text_head": "not json at all",
 "usd": null
 },
 {
@@ -385,7 +385,7 @@
 "input": 100,
 "line_id": 20,
 "model": "fake-sonnet",
-"output": 3,
+"output": 36,
 "reasoning": null,
 "retried": null,
 "role": "tip",
@@ -393,7 +393,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "not json at all",
+"text_head": "{\"gist\": \"Tip 1\", \"level\": \"info\", \"phrase\": \"We ship it on Tuesday, 8 users.\", \"topic\": \"topic 4\", \"items\": [\"Review on Monday\"], \"fact_ids\": []}",
 "usd": null
 },
 {
@@ -415,7 +415,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"need_tip\": true, \"level\": \"info\", \"trigger\": \"your_turn\", \"topic\": \"topic 0\", \"reason\": \"scripted\"}",
+"text_head": "{\"need_tip\": true, \"level\": \"info\", \"trigger\": \"your_turn\", \"topic\": \"topic 4\", \"reason\": \"scripted\"}",
 "usd": null
 },
 {
@@ -429,7 +429,7 @@
 "input": 100,
 "line_id": 22,
 "model": "fake-haiku",
-"output": 27,
+"output": 25,
 "reasoning": null,
 "retried": null,
 "role": "classify",
@@ -437,7 +437,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"need_tip\": true, \"level\": \"orange\", \"trigger\": \"new_requirement\", \"topic\": \"topic 0\", \"reason\": \"scripted\"}",
+"text_head": "{\"need_tip\": true, \"level\": \"orange\", \"trigger\": \"add_fact\", \"topic\": \"topic 4\", \"reason\": \"scripted\"}",
 "usd": null
 },
 {
@@ -451,7 +451,7 @@
 "input": 100,
 "line_id": 22,
 "model": "fake-sonnet",
-"output": 3,
+"output": 8,
 "reasoning": null,
 "retried": null,
 "role": "tip",
@@ -459,7 +459,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "not json at all",
+"text_head": "{\"skip\": true, \"reason\": \"nothing\"}",
 "usd": null
 },
 {
@@ -473,7 +473,7 @@
 "input": 100,
 "line_id": 22,
 "model": "fake-sonnet",
-"output": 37,
+"output": 38,
 "reasoning": null,
 "retried": null,
 "role": "tip",
@@ -481,7 +481,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"gist\": \"Tip 92\", \"level\": \"orange\", \"phrase\": \"We ship it on Tuesday, 4 users.\", \"topic\": \"topic 2\", \"items\": [\"Review on Monday\"], \"fact_ids\": []}",
+"text_head": "{\"gist\": \"Tip 18\", \"level\": \"orange\", \"phrase\": \"We ship it on Tuesday, 4 users.\", \"topic\": \"topic 2\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
 "usd": null
 },
 {
@@ -495,7 +495,7 @@
 "input": 100,
 "line_id": 23,
 "model": "fake-haiku",
-"output": 26,
+"output": 24,
 "reasoning": null,
 "retried": null,
 "role": "classify",
@@ -503,29 +503,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"need_tip\": true, \"level\": \"red\", \"trigger\": \"direct_question\", \"topic\": \"topic 0\", \"reason\": \"scripted\"}",
-"usd": null
-},
-{
-"at": "10:04:01",
-"cache_read": 0,
-"cache_write_1h": 0,
-"cache_write_5m": 0,
-"error": null,
-"hedge": null,
-"incomplete": null,
-"input": 100,
-"line_id": 23,
-"model": "fake-sonnet",
-"output": 36,
-"reasoning": null,
-"retried": null,
-"role": "tip",
-"route": "api",
-"stop": null,
-"tail": null,
-"text": null,
-"text_head": "{\"gist\": \"Tip 91\", \"level\": \"red\", \"phrase\": \"We ship it on Tuesday, 0 users.\", \"topic\": \"topic 2\", \"items\": [\"Review on Monday\"], \"fact_ids\": []}",
+"text_head": "{\"need_tip\": false, \"level\": \"info\", \"trigger\": \"none\", \"topic\": \"topic 3\", \"reason\": \"scripted\"}",
 "usd": null
 },
 {
@@ -539,7 +517,7 @@
 "input": 100,
 "line_id": 25,
 "model": "fake-sonnet",
-"output": 3,
+"output": 36,
 "reasoning": null,
 "retried": null,
 "role": "tip",
@@ -547,7 +525,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "not json at all",
+"text_head": "{\"gist\": \"Tip 58\", \"level\": \"red\", \"phrase\": \"We ship it on Tuesday, 6 users.\", \"topic\": \"topic 3\", \"items\": [\"Review on Monday\"], \"fact_ids\": []}",
 "usd": null
 },
 {
@@ -583,7 +561,7 @@
 "input": 100,
 "line_id": 29,
 "model": "fake-sonnet",
-"output": 3,
+"output": 37,
 "reasoning": null,
 "retried": null,
 "role": "tip",
@@ -591,7 +569,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "not json at all",
+"text_head": "{\"gist\": \"Tip 95\", \"level\": \"info\", \"phrase\": \"We ship it on Tuesday, 8 users.\", \"topic\": \"topic 2\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
 "usd": null
 },
 {
@@ -604,116 +582,6 @@
 "incomplete": null,
 "input": 100,
 "line_id": 31,
-"model": "fake-haiku",
-"output": 27,
-"reasoning": null,
-"retried": null,
-"role": "classify",
-"route": "api",
-"stop": null,
-"tail": null,
-"text": null,
-"text_head": "{\"need_tip\": true, \"level\": \"orange\", \"trigger\": \"new_requirement\", \"topic\": \"topic 4\", \"reason\": \"scripted\"}",
-"usd": null
-},
-{
-"at": "10:05:20",
-"cache_read": 0,
-"cache_write_1h": 0,
-"cache_write_5m": 0,
-"error": null,
-"hedge": null,
-"incomplete": null,
-"input": 100,
-"line_id": 31,
-"model": "fake-sonnet",
-"output": 38,
-"reasoning": null,
-"retried": null,
-"role": "tip",
-"route": "api",
-"stop": null,
-"tail": null,
-"text": null,
-"text_head": "{\"gist\": \"Tip 44\", \"level\": \"orange\", \"phrase\": \"We ship it on Tuesday, 7 users.\", \"topic\": \"topic 3\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
-"usd": null
-},
-{
-"at": "10:05:41",
-"cache_read": 0,
-"cache_write_1h": 0,
-"cache_write_5m": 0,
-"error": null,
-"hedge": null,
-"incomplete": null,
-"input": 100,
-"line_id": 33,
-"model": "fake-sonnet",
-"output": 8,
-"reasoning": null,
-"retried": null,
-"role": "tip",
-"route": "api",
-"stop": null,
-"tail": null,
-"text": null,
-"text_head": "{\"skip\": true, \"reason\": \"nothing\"}",
-"usd": null
-},
-{
-"at": "10:05:54",
-"cache_read": 0,
-"cache_write_1h": 0,
-"cache_write_5m": 0,
-"error": null,
-"hedge": null,
-"incomplete": null,
-"input": 100,
-"line_id": 35,
-"model": "fake-haiku",
-"output": 25,
-"reasoning": null,
-"retried": null,
-"role": "classify",
-"route": "api",
-"stop": null,
-"tail": null,
-"text": null,
-"text_head": "{\"need_tip\": true, \"level\": \"info\", \"trigger\": \"your_turn\", \"topic\": \"topic 0\", \"reason\": \"scripted\"}",
-"usd": null
-},
-{
-"at": "10:06:20",
-"cache_read": 0,
-"cache_write_1h": 0,
-"cache_write_5m": 0,
-"error": null,
-"hedge": null,
-"incomplete": null,
-"input": 100,
-"line_id": 38,
-"model": "fake-sonnet",
-"output": 3,
-"reasoning": null,
-"retried": null,
-"role": "tip",
-"route": "api",
-"stop": null,
-"tail": null,
-"text": null,
-"text_head": "not json at all",
-"usd": null
-},
-{
-"at": "10:06:32",
-"cache_read": 0,
-"cache_write_1h": 0,
-"cache_write_5m": 0,
-"error": null,
-"hedge": null,
-"incomplete": null,
-"input": 100,
-"line_id": 39,
 "model": "fake-haiku",
 "output": 26,
 "reasoning": null,
@@ -727,6 +595,116 @@
 "usd": null
 },
 {
+"at": "10:05:20",
+"cache_read": 0,
+"cache_write_1h": 0,
+"cache_write_5m": 0,
+"error": null,
+"hedge": null,
+"incomplete": null,
+"input": 100,
+"line_id": 31,
+"model": "fake-sonnet",
+"output": 36,
+"reasoning": null,
+"retried": null,
+"role": "tip",
+"route": "api",
+"stop": null,
+"tail": null,
+"text": null,
+"text_head": "{\"gist\": \"Tip 59\", \"level\": \"info\", \"phrase\": \"We ship it on Tuesday, 5 users.\", \"topic\": \"topic 4\", \"items\": [\"Review on Monday\"], \"fact_ids\": []}",
+"usd": null
+},
+{
+"at": "10:05:41",
+"cache_read": 0,
+"cache_write_1h": 0,
+"cache_write_5m": 0,
+"error": null,
+"hedge": null,
+"incomplete": null,
+"input": 100,
+"line_id": 33,
+"model": "fake-sonnet",
+"output": 37,
+"reasoning": null,
+"retried": null,
+"role": "tip",
+"route": "api",
+"stop": null,
+"tail": null,
+"text": null,
+"text_head": "{\"gist\": \"Tip 90\", \"level\": \"info\", \"phrase\": \"We ship it on Tuesday, 2 users.\", \"topic\": \"topic 4\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
+"usd": null
+},
+{
+"at": "10:05:54",
+"cache_read": 0,
+"cache_write_1h": 0,
+"cache_write_5m": 0,
+"error": null,
+"hedge": null,
+"incomplete": null,
+"input": 100,
+"line_id": 35,
+"model": "fake-haiku",
+"output": 26,
+"reasoning": null,
+"retried": null,
+"role": "classify",
+"route": "api",
+"stop": null,
+"tail": null,
+"text": null,
+"text_head": "{\"need_tip\": true, \"level\": \"red\", \"trigger\": \"direct_question\", \"topic\": \"topic 0\", \"reason\": \"scripted\"}",
+"usd": null
+},
+{
+"at": "10:05:54",
+"cache_read": 0,
+"cache_write_1h": 0,
+"cache_write_5m": 0,
+"error": null,
+"hedge": null,
+"incomplete": null,
+"input": 100,
+"line_id": 35,
+"model": "fake-sonnet",
+"output": 36,
+"reasoning": null,
+"retried": null,
+"role": "tip",
+"route": "api",
+"stop": null,
+"tail": null,
+"text": null,
+"text_head": "{\"gist\": \"Tip 15\", \"level\": \"info\", \"phrase\": \"We ship it on Tuesday, 8 users.\", \"topic\": \"topic 2\", \"items\": [\"Review on Monday\"], \"fact_ids\": []}",
+"usd": null
+},
+{
+"at": "10:06:20",
+"cache_read": 0,
+"cache_write_1h": 0,
+"cache_write_5m": 0,
+"error": null,
+"hedge": null,
+"incomplete": null,
+"input": 100,
+"line_id": 38,
+"model": "fake-sonnet",
+"output": 38,
+"reasoning": null,
+"retried": null,
+"role": "tip",
+"route": "api",
+"stop": null,
+"tail": null,
+"text": null,
+"text_head": "{\"gist\": \"Tip 75\", \"level\": \"orange\", \"phrase\": \"We ship it on Tuesday, 1 users.\", \"topic\": \"topic 4\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
+"usd": null
+},
+{
 "at": "10:06:32",
 "cache_read": 0,
 "cache_write_1h": 0,
@@ -736,8 +714,30 @@
 "incomplete": null,
 "input": 100,
 "line_id": 39,
+"model": "fake-haiku",
+"output": 25,
+"reasoning": null,
+"retried": null,
+"role": "classify",
+"route": "api",
+"stop": null,
+"tail": null,
+"text": null,
+"text_head": "{\"need_tip\": true, \"level\": \"info\", \"trigger\": \"your_turn\", \"topic\": \"topic 1\", \"reason\": \"scripted\"}",
+"usd": null
+},
+{
+"at": "10:06:46",
+"cache_read": 0,
+"cache_write_1h": 0,
+"cache_write_5m": 0,
+"error": null,
+"hedge": null,
+"incomplete": null,
+"input": 100,
+"line_id": 40,
 "model": "fake-sonnet",
-"output": 3,
+"output": 36,
 "reasoning": null,
 "retried": null,
 "role": "tip",
@@ -745,7 +745,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "not json at all",
+"text_head": "{\"gist\": \"Tip 50\", \"level\": \"info\", \"phrase\": \"We ship it on Tuesday, 5 users.\", \"topic\": \"topic 2\", \"items\": [\"Review on Monday\"], \"fact_ids\": []}",
 "usd": null
 },
 {
@@ -767,29 +767,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"gist\": \"Tip 38\", \"level\": \"info\", \"phrase\": \"We ship it on Tuesday, 2 users.\", \"topic\": \"topic 4\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
-"usd": null
-},
-{
-"at": "10:06:46",
-"cache_read": 0,
-"cache_write_1h": 0,
-"cache_write_5m": 0,
-"error": null,
-"hedge": null,
-"incomplete": null,
-"input": 100,
-"line_id": 40,
-"model": "fake-sonnet",
-"output": 3,
-"reasoning": null,
-"retried": null,
-"role": "tip",
-"route": "api",
-"stop": null,
-"tail": null,
-"text": null,
-"text_head": "not json at all",
+"text_head": "{\"gist\": \"Tip 79\", \"level\": \"orange\", \"phrase\": \"We ship it on Tuesday, 4 users.\", \"topic\": \"topic 3\", \"items\": [\"Review on Monday\"], \"fact_ids\": []}",
 "usd": null
 },
 {
@@ -812,7 +790,7 @@
 "input": 100,
 "line_id": 41,
 "model": "fake-sonnet",
-"output": 36,
+"output": 38,
 "reasoning": null,
 "retried": null,
 "role": "tip",
@@ -820,7 +798,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"gist\": \"Tip 27\", \"level\": \"red\", \"phrase\": \"We ship it on Tuesday, 6 users.\", \"topic\": \"topic 2\", \"items\": [\"Review on Monday\"], \"fact_ids\": []}",
+"text_head": "{\"gist\": \"Tip 34\", \"level\": \"orange\", \"phrase\": \"We ship it on Tuesday, 4 users.\", \"topic\": \"topic 4\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
 "usd": null
 },
 {
@@ -834,7 +812,7 @@
 "input": 100,
 "line_id": 45,
 "model": "fake-sonnet",
-"output": 36,
+"output": 38,
 "reasoning": null,
 "retried": null,
 "role": "tip",
@@ -842,7 +820,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"gist\": \"Tip 53\", \"level\": \"info\", \"phrase\": \"We ship it on Tuesday, 2 users.\", \"topic\": \"topic 3\", \"items\": [\"Review on Monday\"], \"fact_ids\": []}",
+"text_head": "{\"gist\": \"Tip 65\", \"level\": \"orange\", \"phrase\": \"We ship it on Tuesday, 4 users.\", \"topic\": \"topic 3\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
 "usd": null
 },
 {
@@ -856,7 +834,7 @@
 "input": 100,
 "line_id": 46,
 "model": "fake-haiku",
-"output": 25,
+"output": 27,
 "reasoning": null,
 "retried": null,
 "role": "classify",
@@ -864,7 +842,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"need_tip\": true, \"level\": \"orange\", \"trigger\": \"add_fact\", \"topic\": \"topic 2\", \"reason\": \"scripted\"}",
+"text_head": "{\"need_tip\": true, \"level\": \"orange\", \"trigger\": \"new_requirement\", \"topic\": \"topic 3\", \"reason\": \"scripted\"}",
 "usd": null
 },
 {
@@ -878,7 +856,7 @@
 "input": 100,
 "line_id": 46,
 "model": "fake-sonnet",
-"output": 3,
+"output": 36,
 "reasoning": null,
 "retried": null,
 "role": "tip",
@@ -886,7 +864,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "not json at all",
+"text_head": "{\"gist\": \"Tip 85\", \"level\": \"red\", \"phrase\": \"We ship it on Tuesday, 6 users.\", \"topic\": \"topic 4\", \"items\": [\"Review on Monday\"], \"fact_ids\": []}",
 "usd": null
 },
 {
@@ -900,28 +878,6 @@
 "input": 100,
 "line_id": 48,
 "model": "fake-haiku",
-"output": 24,
-"reasoning": null,
-"retried": null,
-"role": "classify",
-"route": "api",
-"stop": null,
-"tail": null,
-"text": null,
-"text_head": "{\"need_tip\": false, \"level\": \"info\", \"trigger\": \"none\", \"topic\": \"topic 4\", \"reason\": \"scripted\"}",
-"usd": null
-},
-{
-"at": "10:08:23",
-"cache_read": 0,
-"cache_write_1h": 0,
-"cache_write_5m": 0,
-"error": null,
-"hedge": null,
-"incomplete": null,
-"input": 100,
-"line_id": 50,
-"model": "fake-haiku",
 "output": 26,
 "reasoning": null,
 "retried": null,
@@ -930,11 +886,11 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"need_tip\": true, \"level\": \"red\", \"trigger\": \"pm_commitment\", \"topic\": \"topic 0\", \"reason\": \"scripted\"}",
+"text_head": "{\"need_tip\": true, \"level\": \"red\", \"trigger\": \"direct_question\", \"topic\": \"topic 4\", \"reason\": \"scripted\"}",
 "usd": null
 },
 {
-"at": "10:08:23",
+"at": "10:08:07",
 "cache_read": 0,
 "cache_write_1h": 0,
 "cache_write_5m": 0,
@@ -942,183 +898,7 @@
 "hedge": null,
 "incomplete": null,
 "input": 100,
-"line_id": 50,
-"model": "fake-sonnet",
-"output": 37,
-"reasoning": null,
-"retried": null,
-"role": "tip",
-"route": "api",
-"stop": null,
-"tail": null,
-"text": null,
-"text_head": "{\"gist\": \"Tip 3\", \"level\": \"info\", \"phrase\": \"We ship it on Tuesday, 2 users.\", \"topic\": \"topic 3\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
-"usd": null
-},
-{
-"at": "10:08:54",
-"cache_read": 0,
-"cache_write_1h": 0,
-"cache_write_5m": 0,
-"error": null,
-"hedge": null,
-"incomplete": null,
-"input": 100,
-"line_id": 55,
-"model": "fake-haiku",
-"output": 27,
-"reasoning": null,
-"retried": null,
-"role": "classify",
-"route": "api",
-"stop": null,
-"tail": null,
-"text": null,
-"text_head": "{\"need_tip\": true, \"level\": \"orange\", \"trigger\": \"new_requirement\", \"topic\": \"topic 3\", \"reason\": \"scripted\"}",
-"usd": null
-},
-{
-"at": "10:08:54",
-"cache_read": 0,
-"cache_write_1h": 0,
-"cache_write_5m": 0,
-"error": null,
-"hedge": null,
-"incomplete": null,
-"input": 100,
-"line_id": 55,
-"model": "fake-sonnet",
-"output": 37,
-"reasoning": null,
-"retried": null,
-"role": "tip",
-"route": "api",
-"stop": null,
-"tail": null,
-"text": null,
-"text_head": "{\"gist\": \"Tip 25\", \"level\": \"orange\", \"phrase\": \"We ship it on Tuesday, 1 users.\", \"topic\": \"topic 3\", \"items\": [\"Review on Monday\"], \"fact_ids\": []}",
-"usd": null
-},
-{
-"at": "10:09:09",
-"cache_read": 0,
-"cache_write_1h": 0,
-"cache_write_5m": 0,
-"error": null,
-"hedge": null,
-"incomplete": null,
-"input": 100,
-"line_id": 57,
-"model": "fake-sonnet",
-"output": 37,
-"reasoning": null,
-"retried": null,
-"role": "tip",
-"route": "api",
-"stop": null,
-"tail": null,
-"text": null,
-"text_head": "{\"gist\": \"Tip 41\", \"level\": \"red\", \"phrase\": \"We ship it on Tuesday, 0 users.\", \"topic\": \"topic 1\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
-"usd": null
-},
-{
-"at": "10:09:22",
-"cache_read": 0,
-"cache_write_1h": 0,
-"cache_write_5m": 0,
-"error": null,
-"hedge": null,
-"incomplete": null,
-"input": 100,
-"line_id": 58,
-"model": "fake-sonnet",
-"output": 38,
-"reasoning": null,
-"retried": null,
-"role": "tip",
-"route": "api",
-"stop": null,
-"tail": null,
-"text": null,
-"text_head": "{\"gist\": \"Tip 19\", \"level\": \"orange\", \"phrase\": \"We ship it on Tuesday, 1 users.\", \"topic\": \"topic 4\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
-"usd": null
-},
-{
-"at": "10:09:32",
-"cache_read": 0,
-"cache_write_1h": 0,
-"cache_write_5m": 0,
-"error": null,
-"hedge": null,
-"incomplete": null,
-"input": 100,
-"line_id": 59,
-"model": "fake-haiku",
-"output": 27,
-"reasoning": null,
-"retried": null,
-"role": "classify",
-"route": "api",
-"stop": null,
-"tail": null,
-"text": null,
-"text_head": "{\"need_tip\": true, \"level\": \"orange\", \"trigger\": \"new_requirement\", \"topic\": \"topic 0\", \"reason\": \"scripted\"}",
-"usd": null
-},
-{
-"at": "10:09:32",
-"cache_read": 0,
-"cache_write_1h": 0,
-"cache_write_5m": 0,
-"error": null,
-"hedge": null,
-"incomplete": null,
-"input": 100,
-"line_id": 59,
-"model": "fake-sonnet",
-"output": 37,
-"reasoning": null,
-"retried": null,
-"role": "tip",
-"route": "api",
-"stop": null,
-"tail": null,
-"text": null,
-"text_head": "{\"gist\": \"Tip 56\", \"level\": \"orange\", \"phrase\": \"We ship it on Tuesday, 4 users.\", \"topic\": \"topic 4\", \"items\": [\"Review on Monday\"], \"fact_ids\": []}",
-"usd": null
-},
-{
-"at": "10:09:44",
-"cache_read": 0,
-"cache_write_1h": 0,
-"cache_write_5m": 0,
-"error": null,
-"hedge": null,
-"incomplete": null,
-"input": 100,
-"line_id": 60,
-"model": "fake-sonnet",
-"output": 37,
-"reasoning": null,
-"retried": null,
-"role": "tip",
-"route": "api",
-"stop": null,
-"tail": null,
-"text": null,
-"text_head": "{\"gist\": \"Tip 22\", \"level\": \"info\", \"phrase\": \"We ship it on Tuesday, 2 users.\", \"topic\": \"topic 1\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
-"usd": null
-},
-{
-"at": "10:09:44",
-"cache_read": 0,
-"cache_write_1h": 0,
-"cache_write_5m": 0,
-"error": null,
-"hedge": null,
-"incomplete": null,
-"input": 100,
-"line_id": 60,
+"line_id": 48,
 "model": "fake-sonnet",
 "output": 36,
 "reasoning": null,
@@ -1128,11 +908,11 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"gist\": \"Tip 77\", \"level\": \"info\", \"phrase\": \"We ship it on Tuesday, 2 users.\", \"topic\": \"topic 2\", \"items\": [\"Review on Monday\"], \"fact_ids\": []}",
+"text_head": "{\"gist\": \"Tip 24\", \"level\": \"info\", \"phrase\": \"We ship it on Tuesday, 8 users.\", \"topic\": \"topic 4\", \"items\": [\"Review on Monday\"], \"fact_ids\": []}",
 "usd": null
 },
 {
-"at": "10:09:52",
+"at": "10:08:23",
 "cache_read": 0,
 "cache_write_1h": 0,
 "cache_write_5m": 0,
@@ -1140,7 +920,7 @@
 "hedge": null,
 "incomplete": null,
 "input": 100,
-"line_id": 61,
+"line_id": 50,
 "model": "fake-haiku",
 "output": 25,
 "reasoning": null,
@@ -1150,11 +930,11 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"need_tip\": true, \"level\": \"orange\", \"trigger\": \"add_fact\", \"topic\": \"topic 0\", \"reason\": \"scripted\"}",
+"text_head": "{\"need_tip\": true, \"level\": \"orange\", \"trigger\": \"add_fact\", \"topic\": \"topic 1\", \"reason\": \"scripted\"}",
 "usd": null
 },
 {
-"at": "10:09:52",
+"at": "10:08:23",
 "cache_read": 0,
 "cache_write_1h": 0,
 "cache_write_5m": 0,
@@ -1162,9 +942,9 @@
 "hedge": null,
 "incomplete": null,
 "input": 100,
-"line_id": 61,
+"line_id": 50,
 "model": "fake-sonnet",
-"output": 3,
+"output": 36,
 "reasoning": null,
 "retried": null,
 "role": "tip",
@@ -1172,11 +952,11 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "not json at all",
+"text_head": "{\"gist\": \"Tip 77\", \"level\": \"red\", \"phrase\": \"We ship it on Tuesday, 6 users.\", \"topic\": \"topic 2\", \"items\": [\"Review on Monday\"], \"fact_ids\": []}",
 "usd": null
 },
 {
-"at": "10:10:28",
+"at": "10:08:54",
 "cache_read": 0,
 "cache_write_1h": 0,
 "cache_write_5m": 0,
@@ -1184,7 +964,7 @@
 "hedge": null,
 "incomplete": null,
 "input": 100,
-"line_id": 65,
+"line_id": 55,
 "model": "fake-haiku",
 "output": 24,
 "reasoning": null,
@@ -1198,7 +978,7 @@
 "usd": null
 },
 {
-"at": "10:10:47",
+"at": "10:09:09",
 "cache_read": 0,
 "cache_write_1h": 0,
 "cache_write_5m": 0,
@@ -1206,7 +986,7 @@
 "hedge": null,
 "incomplete": null,
 "input": 100,
-"line_id": 67,
+"line_id": 57,
 "model": "fake-sonnet",
 "output": 36,
 "reasoning": null,
@@ -1216,11 +996,11 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"gist\": \"Tip 36\", \"level\": \"info\", \"phrase\": \"We ship it on Tuesday, 5 users.\", \"topic\": \"topic 1\", \"items\": [\"Review on Monday\"], \"fact_ids\": []}",
+"text_head": "{\"gist\": \"Tip 51\", \"level\": \"red\", \"phrase\": \"We ship it on Tuesday, 3 users.\", \"topic\": \"topic 2\", \"items\": [\"Review on Monday\"], \"fact_ids\": []}",
 "usd": null
 },
 {
-"at": "10:10:54",
+"at": "10:09:22",
 "cache_read": 0,
 "cache_write_1h": 0,
 "cache_write_5m": 0,
@@ -1228,7 +1008,29 @@
 "hedge": null,
 "incomplete": null,
 "input": 100,
-"line_id": 68,
+"line_id": 58,
+"model": "fake-sonnet",
+"output": 8,
+"reasoning": null,
+"retried": null,
+"role": "tip",
+"route": "api",
+"stop": null,
+"tail": null,
+"text": null,
+"text_head": "{\"skip\": true, \"reason\": \"nothing\"}",
+"usd": null
+},
+{
+"at": "10:09:32",
+"cache_read": 0,
+"cache_write_1h": 0,
+"cache_write_5m": 0,
+"error": null,
+"hedge": null,
+"incomplete": null,
+"input": 100,
+"line_id": 59,
 "model": "fake-haiku",
 "output": 25,
 "reasoning": null,
@@ -1242,7 +1044,7 @@
 "usd": null
 },
 {
-"at": "10:10:54",
+"at": "10:09:32",
 "cache_read": 0,
 "cache_write_1h": 0,
 "cache_write_5m": 0,
@@ -1250,7 +1052,29 @@
 "hedge": null,
 "incomplete": null,
 "input": 100,
-"line_id": 68,
+"line_id": 59,
+"model": "fake-sonnet",
+"output": 37,
+"reasoning": null,
+"retried": null,
+"role": "tip",
+"route": "api",
+"stop": null,
+"tail": null,
+"text": null,
+"text_head": "{\"gist\": \"Tip 47\", \"level\": \"info\", \"phrase\": \"We ship it on Tuesday, 2 users.\", \"topic\": \"topic 4\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
+"usd": null
+},
+{
+"at": "10:09:44",
+"cache_read": 0,
+"cache_write_1h": 0,
+"cache_write_5m": 0,
+"error": null,
+"hedge": null,
+"incomplete": null,
+"input": 100,
+"line_id": 60,
 "model": "fake-sonnet",
 "output": 8,
 "reasoning": null,
@@ -1264,7 +1088,7 @@
 "usd": null
 },
 {
-"at": "10:11:18",
+"at": "10:09:44",
 "cache_read": 0,
 "cache_write_1h": 0,
 "cache_write_5m": 0,
@@ -1272,29 +1096,7 @@
 "hedge": null,
 "incomplete": null,
 "input": 100,
-"line_id": 70,
-"model": "fake-haiku",
-"output": 27,
-"reasoning": null,
-"retried": null,
-"role": "classify",
-"route": "api",
-"stop": null,
-"tail": null,
-"text": null,
-"text_head": "{\"need_tip\": true, \"level\": \"orange\", \"trigger\": \"new_requirement\", \"topic\": \"topic 3\", \"reason\": \"scripted\"}",
-"usd": null
-},
-{
-"at": "10:11:18",
-"cache_read": 0,
-"cache_write_1h": 0,
-"cache_write_5m": 0,
-"error": null,
-"hedge": null,
-"incomplete": null,
-"input": 100,
-"line_id": 70,
+"line_id": 60,
 "model": "fake-sonnet",
 "output": 37,
 "reasoning": null,
@@ -1304,11 +1106,11 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"gist\": \"Tip 28\", \"level\": \"red\", \"phrase\": \"We ship it on Tuesday, 3 users.\", \"topic\": \"topic 1\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
+"text_head": "{\"gist\": \"Tip 28\", \"level\": \"red\", \"phrase\": \"We ship it on Tuesday, 0 users.\", \"topic\": \"topic 3\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
 "usd": null
 },
 {
-"at": "10:11:24",
+"at": "10:09:52",
 "cache_read": 0,
 "cache_write_1h": 0,
 "cache_write_5m": 0,
@@ -1316,73 +1118,7 @@
 "hedge": null,
 "incomplete": null,
 "input": 100,
-"line_id": 71,
-"model": "fake-sonnet",
-"output": 36,
-"reasoning": null,
-"retried": null,
-"role": "tip",
-"route": "api",
-"stop": null,
-"tail": null,
-"text": null,
-"text_head": "{\"gist\": \"Tip 11\", \"level\": \"red\", \"phrase\": \"We ship it on Tuesday, 0 users.\", \"topic\": \"topic 4\", \"items\": [\"Review on Monday\"], \"fact_ids\": []}",
-"usd": null
-},
-{
-"at": "10:11:50",
-"cache_read": 0,
-"cache_write_1h": 0,
-"cache_write_5m": 0,
-"error": null,
-"hedge": null,
-"incomplete": null,
-"input": 100,
-"line_id": 73,
-"model": "fake-sonnet",
-"output": 37,
-"reasoning": null,
-"retried": null,
-"role": "tip",
-"route": "api",
-"stop": null,
-"tail": null,
-"text": null,
-"text_head": "{\"gist\": \"Tip 32\", \"level\": \"orange\", \"phrase\": \"We ship it on Tuesday, 7 users.\", \"topic\": \"topic 2\", \"items\": [\"Review on Monday\"], \"fact_ids\": []}",
-"usd": null
-},
-{
-"at": "10:12:02",
-"cache_read": 0,
-"cache_write_1h": 0,
-"cache_write_5m": 0,
-"error": null,
-"hedge": null,
-"incomplete": null,
-"input": 100,
-"line_id": 74,
-"model": "fake-sonnet",
-"output": 37,
-"reasoning": null,
-"retried": null,
-"role": "tip",
-"route": "api",
-"stop": null,
-"tail": null,
-"text": null,
-"text_head": "{\"gist\": \"Tip 23\", \"level\": \"info\", \"phrase\": \"We ship it on Tuesday, 8 users.\", \"topic\": \"topic 2\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
-"usd": null
-},
-{
-"at": "10:12:22",
-"cache_read": 0,
-"cache_write_1h": 0,
-"cache_write_5m": 0,
-"error": null,
-"hedge": null,
-"incomplete": null,
-"input": 100,
-"line_id": 76,
+"line_id": 61,
 "model": "fake-haiku",
 "output": 26,
 "reasoning": null,
@@ -1396,7 +1132,7 @@
 "usd": null
 },
 {
-"at": "10:12:22",
+"at": "10:09:52",
 "cache_read": 0,
 "cache_write_1h": 0,
 "cache_write_5m": 0,
@@ -1404,7 +1140,73 @@
 "hedge": null,
 "incomplete": null,
 "input": 100,
-"line_id": 76,
+"line_id": 61,
+"model": "fake-sonnet",
+"output": 38,
+"reasoning": null,
+"retried": null,
+"role": "tip",
+"route": "api",
+"stop": null,
+"tail": null,
+"text": null,
+"text_head": "{\"gist\": \"Tip 90\", \"level\": \"orange\", \"phrase\": \"We ship it on Tuesday, 1 users.\", \"topic\": \"topic 1\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
+"usd": null
+},
+{
+"at": "10:10:28",
+"cache_read": 0,
+"cache_write_1h": 0,
+"cache_write_5m": 0,
+"error": null,
+"hedge": null,
+"incomplete": null,
+"input": 100,
+"line_id": 65,
+"model": "fake-haiku",
+"output": 27,
+"reasoning": null,
+"retried": null,
+"role": "classify",
+"route": "api",
+"stop": null,
+"tail": null,
+"text": null,
+"text_head": "{\"need_tip\": true, \"level\": \"orange\", \"trigger\": \"new_requirement\", \"topic\": \"topic 1\", \"reason\": \"scripted\"}",
+"usd": null
+},
+{
+"at": "10:10:28",
+"cache_read": 0,
+"cache_write_1h": 0,
+"cache_write_5m": 0,
+"error": null,
+"hedge": null,
+"incomplete": null,
+"input": 100,
+"line_id": 65,
+"model": "fake-sonnet",
+"output": 3,
+"reasoning": null,
+"retried": null,
+"role": "tip",
+"route": "api",
+"stop": null,
+"tail": null,
+"text": null,
+"text_head": "not json at all",
+"usd": null
+},
+{
+"at": "10:10:47",
+"cache_read": 0,
+"cache_write_1h": 0,
+"cache_write_5m": 0,
+"error": null,
+"hedge": null,
+"incomplete": null,
+"input": 100,
+"line_id": 67,
 "model": "fake-sonnet",
 "output": 8,
 "reasoning": null,
@@ -1418,7 +1220,7 @@
 "usd": null
 },
 {
-"at": "10:13:02",
+"at": "10:10:54",
 "cache_read": 0,
 "cache_write_1h": 0,
 "cache_write_5m": 0,
@@ -1426,7 +1228,7 @@
 "hedge": null,
 "incomplete": null,
 "input": 100,
-"line_id": 81,
+"line_id": 68,
 "model": "fake-haiku",
 "output": 26,
 "reasoning": null,
@@ -1436,7 +1238,161 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"need_tip\": true, \"level\": \"red\", \"trigger\": \"pm_commitment\", \"topic\": \"topic 1\", \"reason\": \"scripted\"}",
+"text_head": "{\"need_tip\": true, \"level\": \"red\", \"trigger\": \"direct_question\", \"topic\": \"topic 3\", \"reason\": \"scripted\"}",
+"usd": null
+},
+{
+"at": "10:10:54",
+"cache_read": 0,
+"cache_write_1h": 0,
+"cache_write_5m": 0,
+"error": null,
+"hedge": null,
+"incomplete": null,
+"input": 100,
+"line_id": 68,
+"model": "fake-sonnet",
+"output": 37,
+"reasoning": null,
+"retried": null,
+"role": "tip",
+"route": "api",
+"stop": null,
+"tail": null,
+"text": null,
+"text_head": "{\"gist\": \"Tip 85\", \"level\": \"red\", \"phrase\": \"We ship it on Tuesday, 3 users.\", \"topic\": \"topic 4\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
+"usd": null
+},
+{
+"at": "10:11:18",
+"cache_read": 0,
+"cache_write_1h": 0,
+"cache_write_5m": 0,
+"error": null,
+"hedge": null,
+"incomplete": null,
+"input": 100,
+"line_id": 70,
+"model": "fake-haiku",
+"output": 25,
+"reasoning": null,
+"retried": null,
+"role": "classify",
+"route": "api",
+"stop": null,
+"tail": null,
+"text": null,
+"text_head": "{\"need_tip\": true, \"level\": \"info\", \"trigger\": \"your_turn\", \"topic\": \"topic 0\", \"reason\": \"scripted\"}",
+"usd": null
+},
+{
+"at": "10:11:24",
+"cache_read": 0,
+"cache_write_1h": 0,
+"cache_write_5m": 0,
+"error": null,
+"hedge": null,
+"incomplete": null,
+"input": 100,
+"line_id": 71,
+"model": "fake-sonnet",
+"output": 37,
+"reasoning": null,
+"retried": null,
+"role": "tip",
+"route": "api",
+"stop": null,
+"tail": null,
+"text": null,
+"text_head": "{\"gist\": \"Tip 19\", \"level\": \"red\", \"phrase\": \"We ship it on Tuesday, 3 users.\", \"topic\": \"topic 4\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
+"usd": null
+},
+{
+"at": "10:11:50",
+"cache_read": 0,
+"cache_write_1h": 0,
+"cache_write_5m": 0,
+"error": null,
+"hedge": null,
+"incomplete": null,
+"input": 100,
+"line_id": 73,
+"model": "fake-sonnet",
+"output": 36,
+"reasoning": null,
+"retried": null,
+"role": "tip",
+"route": "api",
+"stop": null,
+"tail": null,
+"text": null,
+"text_head": "{\"gist\": \"Tip 25\", \"level\": \"info\", \"phrase\": \"We ship it on Tuesday, 8 users.\", \"topic\": \"topic 1\", \"items\": [\"Review on Monday\"], \"fact_ids\": []}",
+"usd": null
+},
+{
+"at": "10:12:02",
+"cache_read": 0,
+"cache_write_1h": 0,
+"cache_write_5m": 0,
+"error": null,
+"hedge": null,
+"incomplete": null,
+"input": 100,
+"line_id": 74,
+"model": "fake-sonnet",
+"output": 36,
+"reasoning": null,
+"retried": null,
+"role": "tip",
+"route": "api",
+"stop": null,
+"tail": null,
+"text": null,
+"text_head": "{\"gist\": \"Tip 85\", \"level\": \"red\", \"phrase\": \"We ship it on Tuesday, 6 users.\", \"topic\": \"topic 2\", \"items\": [\"Review on Monday\"], \"fact_ids\": []}",
+"usd": null
+},
+{
+"at": "10:12:22",
+"cache_read": 0,
+"cache_write_1h": 0,
+"cache_write_5m": 0,
+"error": null,
+"hedge": null,
+"incomplete": null,
+"input": 100,
+"line_id": 76,
+"model": "fake-haiku",
+"output": 24,
+"reasoning": null,
+"retried": null,
+"role": "classify",
+"route": "api",
+"stop": null,
+"tail": null,
+"text": null,
+"text_head": "{\"need_tip\": false, \"level\": \"info\", \"trigger\": \"none\", \"topic\": \"topic 4\", \"reason\": \"scripted\"}",
+"usd": null
+},
+{
+"at": "10:13:02",
+"cache_read": 0,
+"cache_write_1h": 0,
+"cache_write_5m": 0,
+"error": null,
+"hedge": null,
+"incomplete": null,
+"input": 100,
+"line_id": 81,
+"model": "fake-haiku",
+"output": 25,
+"reasoning": null,
+"retried": null,
+"role": "classify",
+"route": "api",
+"stop": null,
+"tail": null,
+"text": null,
+"text_head": "{\"need_tip\": true, \"level\": \"orange\", \"trigger\": \"add_fact\", \"topic\": \"topic 3\", \"reason\": \"scripted\"}",
 "usd": null
 },
 {
@@ -1450,7 +1406,7 @@
 "input": 100,
 "line_id": 81,
 "model": "fake-sonnet",
-"output": 38,
+"output": 37,
 "reasoning": null,
 "retried": null,
 "role": "tip",
@@ -1458,7 +1414,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"gist\": \"Tip 1\", \"level\": \"orange\", \"phrase\": \"We ship it on Tuesday, 4 users.\", \"topic\": \"topic 4\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
+"text_head": "{\"gist\": \"Tip 24\", \"level\": \"orange\", \"phrase\": \"We ship it on Tuesday, 4 users.\", \"topic\": \"topic 1\", \"items\": [\"Review on Monday\"], \"fact_ids\": []}",
 "usd": null
 },
 {
@@ -1472,7 +1428,7 @@
 "input": 100,
 "line_id": 83,
 "model": "fake-haiku",
-"output": 27,
+"output": 25,
 "reasoning": null,
 "retried": null,
 "role": "classify",
@@ -1480,29 +1436,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"need_tip\": true, \"level\": \"orange\", \"trigger\": \"new_requirement\", \"topic\": \"topic 3\", \"reason\": \"scripted\"}",
-"usd": null
-},
-{
-"at": "10:13:14",
-"cache_read": 0,
-"cache_write_1h": 0,
-"cache_write_5m": 0,
-"error": null,
-"hedge": null,
-"incomplete": null,
-"input": 100,
-"line_id": 83,
-"model": "fake-sonnet",
-"output": 3,
-"reasoning": null,
-"retried": null,
-"role": "tip",
-"route": "api",
-"stop": null,
-"tail": null,
-"text": null,
-"text_head": "not json at all",
+"text_head": "{\"need_tip\": true, \"level\": \"info\", \"trigger\": \"your_turn\", \"topic\": \"topic 3\", \"reason\": \"scripted\"}",
 "usd": null
 },
 {
@@ -1538,7 +1472,7 @@
 "input": 100,
 "line_id": 86,
 "model": "fake-sonnet",
-"output": 37,
+"output": 36,
 "reasoning": null,
 "retried": null,
 "role": "tip",
@@ -1546,7 +1480,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"gist\": \"Tip 57\", \"level\": \"red\", \"phrase\": \"We ship it on Tuesday, 0 users.\", \"topic\": \"topic 1\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
+"text_head": "{\"gist\": \"Tip 87\", \"level\": \"info\", \"phrase\": \"We ship it on Tuesday, 5 users.\", \"topic\": \"topic 4\", \"items\": [\"Review on Monday\"], \"fact_ids\": []}",
 "usd": null
 },
 {
@@ -1560,7 +1494,7 @@
 "input": 100,
 "line_id": 88,
 "model": "fake-sonnet",
-"output": 38,
+"output": 37,
 "reasoning": null,
 "retried": null,
 "role": "tip",
@@ -1568,7 +1502,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"gist\": \"Tip 79\", \"level\": \"orange\", \"phrase\": \"We ship it on Tuesday, 1 users.\", \"topic\": \"topic 2\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
+"text_head": "{\"gist\": \"Tip 26\", \"level\": \"info\", \"phrase\": \"We ship it on Tuesday, 8 users.\", \"topic\": \"topic 4\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
 "usd": null
 },
 {
@@ -1590,7 +1524,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"need_tip\": true, \"level\": \"red\", \"trigger\": \"pm_commitment\", \"topic\": \"topic 1\", \"reason\": \"scripted\"}",
+"text_head": "{\"need_tip\": true, \"level\": \"red\", \"trigger\": \"direct_question\", \"topic\": \"topic 2\", \"reason\": \"scripted\"}",
 "usd": null
 },
 {
@@ -1604,7 +1538,7 @@
 "input": 100,
 "line_id": 89,
 "model": "fake-sonnet",
-"output": 8,
+"output": 37,
 "reasoning": null,
 "retried": null,
 "role": "tip",
@@ -1612,7 +1546,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"skip\": true, \"reason\": \"nothing\"}",
+"text_head": "{\"gist\": \"Tip 37\", \"level\": \"red\", \"phrase\": \"We ship it on Tuesday, 0 users.\", \"topic\": \"topic 3\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
 "usd": null
 }
 ],
@@ -1643,271 +1577,259 @@
 },
 {
 "model": "fake-sonnet",
-"user_sha": "8786760f8a76"
+"user_sha": "fb1a86e48a90"
 },
 {
 "model": "fake-sonnet",
-"user_sha": "fa204f2f6323"
+"user_sha": "4a17b77b66f6"
 },
 {
 "model": "fake-haiku",
-"user_sha": "2e3925b87d4c"
+"user_sha": "5e869d41a7f3"
 },
 {
 "model": "fake-sonnet",
-"user_sha": "f52389b31750"
+"user_sha": "23450d93b3da"
 },
 {
 "model": "fake-sonnet",
-"user_sha": "d91728a754a7"
+"user_sha": "f4d74c082c1d"
 },
 {
 "model": "fake-haiku",
-"user_sha": "d2b5ce7d1f95"
+"user_sha": "3815b02e0f03"
 },
 {
 "model": "fake-haiku",
-"user_sha": "63d80155a5b1"
+"user_sha": "2db92f319978"
 },
 {
 "model": "fake-sonnet",
-"user_sha": "caa0271089de"
+"user_sha": "320efdd5aa84"
 },
 {
 "model": "fake-haiku",
-"user_sha": "a7c25b7f0b3c"
+"user_sha": "22e4b92b562c"
 },
 {
 "model": "fake-sonnet",
-"user_sha": "8f4e8008f4a4"
+"user_sha": "77bb50754d72"
 },
 {
 "model": "fake-sonnet",
-"user_sha": "cc09e6ffd6b6"
+"user_sha": "8b2e699a2cd3"
 },
 {
 "model": "fake-sonnet",
-"user_sha": "f26c9e09e5af"
+"user_sha": "74ec244c40a4"
 },
 {
 "model": "fake-haiku",
-"user_sha": "ca3fe48ea627"
+"user_sha": "a437addefc0a"
 },
 {
 "model": "fake-haiku",
-"user_sha": "9719fa63c651"
+"user_sha": "24cd54a49b04"
 },
 {
 "model": "fake-sonnet",
-"user_sha": "be6d9ade90da"
+"user_sha": "79bf14a360ec"
 },
 {
 "model": "fake-sonnet",
-"user_sha": "284572cc1570"
+"user_sha": "0c50ac674734"
 },
 {
 "model": "fake-haiku",
-"user_sha": "4229529768c6"
+"user_sha": "d05dc39d68da"
 },
 {
 "model": "fake-sonnet",
-"user_sha": "f9d3c8c06123"
+"user_sha": "935d3d3e7b2e"
 },
 {
 "model": "fake-sonnet",
-"user_sha": "f4d123348070"
+"user_sha": "964039d6869d"
 },
 {
 "model": "fake-sonnet",
-"user_sha": "670d1cf18adb"
-},
-{
-"model": "fake-sonnet",
-"user_sha": "40107d4c8dee"
+"user_sha": "ef567ba9d66d"
 },
 {
 "model": "fake-haiku",
-"user_sha": "032600679875"
+"user_sha": "5971af65a640"
 },
 {
 "model": "fake-sonnet",
-"user_sha": "413fc0ad5708"
+"user_sha": "a17e59d0b412"
 },
 {
 "model": "fake-sonnet",
-"user_sha": "5007f9819498"
+"user_sha": "ef4fe219f423"
 },
 {
 "model": "fake-haiku",
-"user_sha": "765fd36a0d32"
+"user_sha": "559cb8417dd1"
 },
 {
 "model": "fake-sonnet",
-"user_sha": "fd819695add3"
+"user_sha": "2f187914f705"
+},
+{
+"model": "fake-sonnet",
+"user_sha": "8eff59c13633"
 },
 {
 "model": "fake-haiku",
-"user_sha": "2fa06307ae44"
+"user_sha": "18496436272b"
 },
 {
 "model": "fake-sonnet",
-"user_sha": "9f670fe9c32b"
+"user_sha": "226bb618dccd"
 },
 {
 "model": "fake-sonnet",
-"user_sha": "7537bcb37a5e"
+"user_sha": "ce827a1471a7"
 },
 {
 "model": "fake-sonnet",
-"user_sha": "79b115b7008f"
+"user_sha": "a3ccf4ad75bf"
 },
 {
 "model": "fake-sonnet",
-"user_sha": "f1fcf96e3f95"
-},
-{
-"model": "fake-sonnet",
-"user_sha": "4b413ae604c3"
+"user_sha": "5ca6e6d7ecf6"
 },
 {
 "model": "fake-haiku",
-"user_sha": "f52acfee445e"
+"user_sha": "26883dcb4752"
 },
 {
 "model": "fake-sonnet",
-"user_sha": "4a56e515a190"
+"user_sha": "0ff18ea6da3c"
 },
 {
 "model": "fake-haiku",
-"user_sha": "3c5afb03de5f"
+"user_sha": "649feec5dc52"
+},
+{
+"model": "fake-sonnet",
+"user_sha": "59b364422b9f"
 },
 {
 "model": "fake-haiku",
-"user_sha": "896d18beb475"
+"user_sha": "3cf4360841cf"
 },
 {
 "model": "fake-sonnet",
-"user_sha": "8bb5495ffc1a"
+"user_sha": "2ab18b68b5cf"
 },
 {
 "model": "fake-haiku",
-"user_sha": "2470d115a622"
+"user_sha": "1187fced682a"
 },
 {
 "model": "fake-sonnet",
-"user_sha": "c17894d459c2"
+"user_sha": "04bceb6e7a6f"
 },
 {
 "model": "fake-sonnet",
-"user_sha": "34d7a2754683"
-},
-{
-"model": "fake-sonnet",
-"user_sha": "ddf354bf6462"
+"user_sha": "568ce1541c65"
 },
 {
 "model": "fake-haiku",
-"user_sha": "7f2605371024"
+"user_sha": "fcf873729aec"
 },
 {
 "model": "fake-sonnet",
-"user_sha": "dfdd35021082"
+"user_sha": "51b7e5b59057"
 },
 {
 "model": "fake-sonnet",
-"user_sha": "4e4e2dd72eb4"
+"user_sha": "a762c931dbef"
 },
 {
 "model": "fake-sonnet",
-"user_sha": "25af09242682"
+"user_sha": "73bc67897125"
 },
 {
 "model": "fake-haiku",
-"user_sha": "97e37d528f8c"
+"user_sha": "9c14f431f9e0"
 },
 {
 "model": "fake-sonnet",
-"user_sha": "1a8b19e27bf4"
+"user_sha": "c1c2dfe703fc"
 },
 {
 "model": "fake-haiku",
-"user_sha": "6eb0edc1727f"
+"user_sha": "7230465960ca"
 },
 {
 "model": "fake-sonnet",
-"user_sha": "aedb2060bbe6"
+"user_sha": "2aefecdf71c9"
+},
+{
+"model": "fake-sonnet",
+"user_sha": "a27284073f50"
 },
 {
 "model": "fake-haiku",
-"user_sha": "234f111c1abb"
+"user_sha": "e33230f38963"
 },
 {
 "model": "fake-sonnet",
-"user_sha": "3eeb5af3937d"
+"user_sha": "a04d264f68e4"
 },
 {
 "model": "fake-haiku",
-"user_sha": "db2f17d1275f"
+"user_sha": "57797ac870cb"
 },
 {
 "model": "fake-sonnet",
-"user_sha": "af47cb43e84a"
+"user_sha": "35281b81dc96"
 },
 {
 "model": "fake-sonnet",
-"user_sha": "b892462c7c3d"
+"user_sha": "c51215966a72"
 },
 {
 "model": "fake-sonnet",
-"user_sha": "a6e4fb16ab8d"
-},
-{
-"model": "fake-sonnet",
-"user_sha": "65d3ff9bbc24"
+"user_sha": "a3549e48ad12"
 },
 {
 "model": "fake-haiku",
-"user_sha": "6b399f47b86c"
-},
-{
-"model": "fake-sonnet",
-"user_sha": "d63059ea61d6"
+"user_sha": "1da48e0993d7"
 },
 {
 "model": "fake-haiku",
-"user_sha": "148e7dfe46d0"
+"user_sha": "4b1f113c3e9f"
 },
 {
 "model": "fake-sonnet",
-"user_sha": "2923612975d9"
+"user_sha": "ac5dc2345aeb"
 },
 {
 "model": "fake-haiku",
-"user_sha": "9b8c44ff6120"
+"user_sha": "df715cb45eab"
 },
 {
 "model": "fake-sonnet",
-"user_sha": "ea4ec639ddf9"
+"user_sha": "469dd9e125d1"
 },
 {
 "model": "fake-sonnet",
-"user_sha": "614ddf91a461"
+"user_sha": "2955efcc6cd8"
 },
 {
 "model": "fake-sonnet",
-"user_sha": "2ea93373c89b"
-},
-{
-"model": "fake-sonnet",
-"user_sha": "e8d675b30150"
+"user_sha": "564a5dd3a40f"
 },
 {
 "model": "fake-haiku",
-"user_sha": "89a8ba6e6633"
+"user_sha": "a48bc51106d0"
 },
 {
 "model": "fake-sonnet",
-"user_sha": "b1d3ee368712"
+"user_sha": "e2814775c0c0"
 }
 ],
 "timing": [
@@ -2020,19 +1942,24 @@
 "classify_done": 36068.0,
 "classify_start": 36068.0,
 "context_revision": 0,
+"e2e_gist_s": 1.0,
+"e2e_s": 1.0,
+"e2e_shown_s": 1.0,
+"emit_at": 36068.0,
 "gist": "Tip 28",
 "gist_at": 36068.0,
+"level": "red",
 "line_id": 6,
-"outcome": "topic_repeat",
+"outcome": "emitted",
 "route": "periodic",
 "seg_end": 36067.0,
+"shown_at": 36068.0,
 "signals": [],
 "speaker": "them",
 "src": "10:01:04",
 "tip_done": 36068.0,
 "tip_start": 36068.0,
 "to_pm": false,
-"topic_gate": "topic_repeat",
 "written": 36068.0
 },
 {
@@ -2048,10 +1975,10 @@
 {
 "available_at": 36081.0,
 "context_revision": 0,
-"gist": "Tip 51",
+"gist": "Tip 91",
 "gist_at": 36081.0,
 "line_id": 7,
-"outcome": "diet_red_repeat",
+"outcome": "diet_same_topic",
 "route": "direct",
 "seg_end": 36080.0,
 "signals": [
@@ -2064,7 +1991,6 @@
 "tip_done": 36081.0,
 "tip_start": 36081.0,
 "to_pm": true,
-"topic_reask": true,
 "written": 36081.0
 },
 {
@@ -2073,24 +1999,18 @@
 "level": "orange",
 "need_tip": true,
 "reason": "scripted",
-"topic": "topic 4",
-"trigger": "add_fact"
+"topic": "topic 0",
+"trigger": "new_requirement"
 },
 "classify_done": 36093.0,
 "classify_start": 36093.0,
 "context_revision": 0,
-"e2e_gist_s": 1.0,
-"e2e_s": 1.0,
-"e2e_shown_s": 1.0,
-"emit_at": 36093.0,
-"gist": "Tip 87",
+"gist": "Tip 83",
 "gist_at": 36093.0,
-"level": "info",
 "line_id": 8,
-"outcome": "emitted",
+"outcome": "diet_red_repeat",
 "route": "classify",
 "seg_end": 36092.0,
-"shown_at": 36093.0,
 "signals": [
 "question"
 ],
@@ -2104,18 +2024,12 @@
 {
 "available_at": 36099.0,
 "context_revision": 0,
-"e2e_gist_s": 1.0,
-"e2e_s": 1.0,
-"e2e_shown_s": 1.0,
-"emit_at": 36099.0,
-"gist": "Tip 50",
+"gist": "Tip 34",
 "gist_at": 36099.0,
-"level": "orange",
 "line_id": 9,
-"outcome": "emitted",
+"outcome": "diet_red_repeat",
 "route": "direct",
 "seg_end": 36098.0,
-"shown_at": 36099.0,
 "signals": [
 "question",
 "second_person"
@@ -2173,18 +2087,19 @@
 {
 "available_at": 36183.0,
 "classify": {
-"level": "orange",
+"level": "red",
 "need_tip": true,
 "reason": "scripted",
-"topic": "topic 4",
-"trigger": "new_requirement"
+"topic": "topic 0",
+"trigger": "direct_question"
 },
 "classify_done": 36183.0,
 "classify_start": 36183.0,
 "context_revision": 0,
-"error": null,
+"gist": "Tip 69",
+"gist_at": 36183.0,
 "line_id": 17,
-"outcome": "tip_invalid",
+"outcome": "topic_covered",
 "route": "periodic",
 "seg_end": 36182.0,
 "signals": [],
@@ -2193,15 +2108,15 @@
 "tip_done": 36183.0,
 "tip_start": 36183.0,
 "to_pm": false,
+"topic_gate": "topic_covered",
 "written": 36183.0
 },
 {
 "available_at": 36203.0,
 "context_revision": 0,
-"gist": "Tip 19",
-"gist_at": 36203.0,
+"error": null,
 "line_id": 19,
-"outcome": "diet_same_topic",
+"outcome": "tip_invalid",
 "route": "direct",
 "seg_end": 36202.0,
 "signals": [
@@ -2213,15 +2128,15 @@
 "tip_done": 36203.0,
 "tip_start": 36203.0,
 "to_pm": true,
-"topic_reask": true,
 "written": 36203.0
 },
 {
 "available_at": 36214.0,
 "context_revision": 0,
-"error": null,
+"gist": "Tip 1",
+"gist_at": 36214.0,
 "line_id": 20,
-"outcome": "tip_invalid",
+"outcome": "topic_covered",
 "route": "direct",
 "seg_end": 36213.0,
 "signals": [
@@ -2233,6 +2148,7 @@
 "tip_done": 36214.0,
 "tip_start": 36214.0,
 "to_pm": true,
+"topic_gate": "topic_covered",
 "written": 36214.0
 },
 {
@@ -2258,15 +2174,15 @@
 "level": "orange",
 "need_tip": true,
 "reason": "scripted",
-"topic": "topic 0",
-"trigger": "new_requirement"
+"topic": "topic 4",
+"trigger": "add_fact"
 },
 "classify_done": 36236.0,
 "classify_start": 36236.0,
 "context_revision": 0,
-"error": null,
 "line_id": 22,
-"outcome": "tip_invalid",
+"outcome": "skip",
+"reason": "nothing",
 "route": "classify",
 "seg_end": 36235.0,
 "signals": [
@@ -2291,47 +2207,36 @@
 },
 {
 "available_at": 36241.0,
-"classify": {
-"level": "red",
-"need_tip": true,
-"reason": "scripted",
-"topic": "topic 0",
-"trigger": "direct_question"
-},
 "classify_done": 36241.0,
 "classify_start": 36241.0,
-"context_revision": 0,
-"e2e_gist_s": 1.0,
-"e2e_s": 1.0,
-"e2e_shown_s": 1.0,
-"emit_at": 36241.0,
-"gist": "Tip 91",
-"gist_at": 36241.0,
-"level": "orange",
+"error": null,
 "line_id": 23,
-"outcome": "emitted",
+"outcome": "classify_invalid",
 "route": "classify",
 "seg_end": 36240.0,
-"shown_at": 36241.0,
 "signals": [
 "question"
 ],
 "speaker": "them",
 "src": "10:03:57",
-"tip_done": 36241.0,
-"tip_start": 36241.0,
 "to_pm": false,
-"topic_reask": true,
 "written": 36241.0
 },
 {
 "available_at": 36259.0,
 "context_revision": 0,
-"error": null,
+"e2e_gist_s": 1.0,
+"e2e_s": 1.0,
+"e2e_shown_s": 1.0,
+"emit_at": 36259.0,
+"gist": "Tip 58",
+"gist_at": 36259.0,
+"level": "red",
 "line_id": 25,
-"outcome": "tip_invalid",
+"outcome": "emitted",
 "route": "direct",
 "seg_end": 36258.0,
+"shown_at": 36259.0,
 "signals": [
 "second_person",
 "name_mention",
@@ -2366,9 +2271,10 @@
 {
 "available_at": 36299.0,
 "context_revision": 0,
-"error": null,
+"gist": "Tip 95",
+"gist_at": 36299.0,
 "line_id": 29,
-"outcome": "tip_invalid",
+"outcome": "diet_same_topic",
 "route": "direct",
 "seg_end": 36298.0,
 "signals": [
@@ -2387,19 +2293,19 @@
 {
 "available_at": 36320.0,
 "classify": {
-"level": "orange",
+"level": "red",
 "need_tip": true,
 "reason": "scripted",
-"topic": "topic 4",
-"trigger": "new_requirement"
+"topic": "topic 3",
+"trigger": "direct_question"
 },
 "classify_done": 36320.0,
 "classify_start": 36320.0,
 "context_revision": 0,
-"gist": "Tip 44",
+"gist": "Tip 59",
 "gist_at": 36320.0,
 "line_id": 31,
-"outcome": "diet_same_topic",
+"outcome": "topic_covered",
 "route": "classify",
 "seg_end": 36319.0,
 "signals": [
@@ -2410,14 +2316,16 @@
 "tip_done": 36320.0,
 "tip_start": 36320.0,
 "to_pm": false,
+"topic_gate": "topic_covered",
 "written": 36320.0
 },
 {
 "available_at": 36341.0,
 "context_revision": 0,
+"gist": "Tip 90",
+"gist_at": 36341.0,
 "line_id": 33,
-"outcome": "skip",
-"reason": "nothing",
+"outcome": "diet_same_topic",
 "route": "direct",
 "seg_end": 36340.0,
 "signals": [
@@ -2436,11 +2344,20 @@
 },
 {
 "available_at": 36354.0,
+"classify": {
+"level": "red",
+"need_tip": true,
+"reason": "scripted",
+"topic": "topic 0",
+"trigger": "direct_question"
+},
 "classify_done": 36354.0,
 "classify_start": 36354.0,
-"error": null,
+"context_revision": 0,
+"gist": "Tip 15",
+"gist_at": 36354.0,
 "line_id": 35,
-"outcome": "classify_invalid",
+"outcome": "diet_same_topic",
 "route": "classify",
 "seg_end": 36353.0,
 "signals": [
@@ -2448,15 +2365,18 @@
 ],
 "speaker": "them",
 "src": "10:05:50",
+"tip_done": 36354.0,
+"tip_start": 36354.0,
 "to_pm": false,
 "written": 36354.0
 },
 {
 "available_at": 36380.0,
 "context_revision": 0,
-"error": null,
+"gist": "Tip 75",
+"gist_at": 36380.0,
 "line_id": 38,
-"outcome": "tip_invalid",
+"outcome": "diet_same_topic",
 "route": "direct",
 "seg_end": 36379.0,
 "signals": [
@@ -2468,37 +2388,28 @@
 "tip_done": 36380.0,
 "tip_start": 36380.0,
 "to_pm": true,
+"topic_reask": true,
 "written": 36380.0
 },
 {
 "available_at": 36392.0,
-"classify": {
-"level": "red",
-"need_tip": true,
-"reason": "scripted",
-"topic": "topic 3",
-"trigger": "direct_question"
-},
 "classify_done": 36392.0,
 "classify_start": 36392.0,
-"context_revision": 0,
 "error": null,
 "line_id": 39,
-"outcome": "tip_invalid",
+"outcome": "classify_invalid",
 "route": "periodic",
 "seg_end": 36391.0,
 "signals": [],
 "speaker": "them",
 "src": "10:06:28",
-"tip_done": 36392.0,
-"tip_start": 36392.0,
 "to_pm": false,
 "written": 36392.0
 },
 {
 "available_at": 36406.0,
 "context_revision": 0,
-"gist": "Tip 38",
+"gist": "Tip 50",
 "gist_at": 36406.0,
 "line_id": 40,
 "outcome": "diet_same_topic",
@@ -2531,10 +2442,10 @@
 {
 "available_at": 36416.0,
 "context_revision": 0,
-"gist": "Tip 27",
+"gist": "Tip 34",
 "gist_at": 36416.0,
 "line_id": 41,
-"outcome": "topic_repeat",
+"outcome": "diet_same_topic",
 "route": "direct",
 "seg_end": 36415.0,
 "signals": [
@@ -2548,13 +2459,12 @@
 "tip_done": 36416.0,
 "tip_start": 36416.0,
 "to_pm": true,
-"topic_gate": "topic_repeat",
 "written": 36416.0
 },
 {
 "available_at": 36457.0,
 "context_revision": 0,
-"gist": "Tip 53",
+"gist": "Tip 65",
 "gist_at": 36457.0,
 "line_id": 45,
 "outcome": "diet_pm_speaking",
@@ -2576,17 +2486,24 @@
 "level": "orange",
 "need_tip": true,
 "reason": "scripted",
-"topic": "topic 2",
-"trigger": "add_fact"
+"topic": "topic 3",
+"trigger": "new_requirement"
 },
 "classify_done": 36466.0,
 "classify_start": 36466.0,
 "context_revision": 0,
-"error": null,
+"e2e_gist_s": 1.0,
+"e2e_s": 1.0,
+"e2e_shown_s": 1.0,
+"emit_at": 36466.0,
+"gist": "Tip 85",
+"gist_at": 36466.0,
+"level": "red",
 "line_id": 46,
-"outcome": "tip_invalid",
+"outcome": "emitted",
 "route": "periodic",
 "seg_end": 36465.0,
+"shown_at": 36466.0,
 "signals": [],
 "speaker": "them",
 "src": "10:07:42",
@@ -2597,11 +2514,20 @@
 },
 {
 "available_at": 36487.0,
+"classify": {
+"level": "red",
+"need_tip": true,
+"reason": "scripted",
+"topic": "topic 4",
+"trigger": "direct_question"
+},
 "classify_done": 36487.0,
 "classify_start": 36487.0,
-"error": null,
+"context_revision": 0,
+"gist": "Tip 24",
+"gist_at": 36487.0,
 "line_id": 48,
-"outcome": "classify_invalid",
+"outcome": "diet_same_topic",
 "route": "classify",
 "seg_end": 36486.0,
 "signals": [
@@ -2609,27 +2535,36 @@
 ],
 "speaker": "them",
 "src": "10:08:03",
+"tip_done": 36487.0,
+"tip_start": 36487.0,
 "to_pm": false,
+"topic_reask": true,
 "written": 36487.0
 },
 {
 "available_at": 36503.0,
 "classify": {
-"level": "red",
+"level": "orange",
 "need_tip": true,
 "reason": "scripted",
-"topic": "topic 0",
-"trigger": "pm_commitment"
+"topic": "topic 1",
+"trigger": "add_fact"
 },
 "classify_done": 36503.0,
 "classify_start": 36503.0,
 "context_revision": 0,
-"gist": "Tip 3",
+"e2e_gist_s": 1.0,
+"e2e_s": 1.0,
+"e2e_shown_s": 1.0,
+"emit_at": 36503.0,
+"gist": "Tip 77",
 "gist_at": 36503.0,
+"level": "orange",
 "line_id": 50,
-"outcome": "diet_same_topic",
+"outcome": "emitted",
 "route": "classify",
 "seg_end": 36502.0,
+"shown_at": 36503.0,
 "signals": [
 "question"
 ],
@@ -2642,20 +2577,11 @@
 },
 {
 "available_at": 36534.0,
-"classify": {
-"level": "orange",
-"need_tip": true,
-"reason": "scripted",
-"topic": "topic 3",
-"trigger": "new_requirement"
-},
 "classify_done": 36534.0,
 "classify_start": 36534.0,
-"context_revision": 0,
-"gist": "Tip 25",
-"gist_at": 36534.0,
+"error": null,
 "line_id": 55,
-"outcome": "diet_pm_speaking",
+"outcome": "classify_invalid",
 "route": "classify",
 "seg_end": 36533.0,
 "signals": [
@@ -2663,8 +2589,6 @@
 ],
 "speaker": "them",
 "src": "10:08:50",
-"tip_done": 36534.0,
-"tip_start": 36534.0,
 "to_pm": false,
 "written": 36534.0
 },
@@ -2675,7 +2599,7 @@
 "e2e_s": 1.0,
 "e2e_shown_s": 1.0,
 "emit_at": 36549.0,
-"gist": "Tip 41",
+"gist": "Tip 51",
 "gist_at": 36549.0,
 "level": "red",
 "line_id": 57,
@@ -2700,10 +2624,9 @@
 {
 "available_at": 36562.0,
 "context_revision": 0,
-"gist": "Tip 19",
-"gist_at": 36562.0,
 "line_id": 58,
-"outcome": "diet_same_topic",
+"outcome": "skip",
+"reason": "nothing",
 "route": "direct",
 "seg_end": 36561.0,
 "signals": [
@@ -2726,16 +2649,16 @@
 "level": "orange",
 "need_tip": true,
 "reason": "scripted",
-"topic": "topic 0",
-"trigger": "new_requirement"
+"topic": "topic 4",
+"trigger": "add_fact"
 },
 "classify_done": 36572.0,
 "classify_start": 36572.0,
 "context_revision": 0,
-"gist": "Tip 56",
+"gist": "Tip 47",
 "gist_at": 36572.0,
 "line_id": 59,
-"outcome": "diet_same_topic",
+"outcome": "topic_covered",
 "route": "periodic",
 "seg_end": 36571.0,
 "signals": [],
@@ -2744,15 +2667,15 @@
 "tip_done": 36572.0,
 "tip_start": 36572.0,
 "to_pm": false,
+"topic_gate": "topic_covered",
 "written": 36572.0
 },
 {
 "available_at": 36584.0,
 "context_revision": 0,
-"gist": "Tip 22",
-"gist_at": 36584.0,
 "line_id": 60,
-"outcome": "diet_same_topic",
+"outcome": "skip",
+"reason": "nothing",
 "route": "direct",
 "seg_end": 36583.0,
 "signals": [
@@ -2766,7 +2689,6 @@
 "tip_done": 36584.0,
 "tip_start": 36584.0,
 "to_pm": true,
-"topic_reask": true,
 "written": 36584.0
 },
 {
@@ -2782,20 +2704,27 @@
 {
 "available_at": 36592.0,
 "classify": {
-"level": "orange",
+"level": "red",
 "need_tip": true,
 "reason": "scripted",
-"topic": "topic 0",
-"trigger": "add_fact"
+"topic": "topic 4",
+"trigger": "direct_question"
 },
 "classify_done": 36592.0,
 "classify_start": 36592.0,
 "context_revision": 0,
-"error": null,
+"e2e_gist_s": 1.0,
+"e2e_s": 1.0,
+"e2e_shown_s": 1.0,
+"emit_at": 36592.0,
+"gist": "Tip 90",
+"gist_at": 36592.0,
+"level": "orange",
 "line_id": 61,
-"outcome": "tip_invalid",
+"outcome": "emitted",
 "route": "periodic",
 "seg_end": 36591.0,
+"shown_at": 36592.0,
 "signals": [],
 "speaker": "them",
 "src": "10:09:48",
@@ -2806,11 +2735,19 @@
 },
 {
 "available_at": 36628.0,
+"classify": {
+"level": "orange",
+"need_tip": true,
+"reason": "scripted",
+"topic": "topic 1",
+"trigger": "new_requirement"
+},
 "classify_done": 36628.0,
 "classify_start": 36628.0,
+"context_revision": 0,
 "error": null,
 "line_id": 65,
-"outcome": "classify_invalid",
+"outcome": "tip_invalid",
 "route": "classify",
 "seg_end": 36627.0,
 "signals": [
@@ -2818,16 +2755,17 @@
 ],
 "speaker": "them",
 "src": "10:10:24",
+"tip_done": 36628.0,
+"tip_start": 36628.0,
 "to_pm": false,
 "written": 36628.0
 },
 {
 "available_at": 36647.0,
 "context_revision": 0,
-"gist": "Tip 36",
-"gist_at": 36647.0,
 "line_id": 67,
-"outcome": "topic_repeat",
+"outcome": "skip",
+"reason": "nothing",
 "route": "direct",
 "seg_end": 36646.0,
 "signals": [
@@ -2841,24 +2779,24 @@
 "tip_done": 36647.0,
 "tip_start": 36647.0,
 "to_pm": true,
-"topic_gate": "topic_repeat",
 "written": 36647.0
 },
 {
 "available_at": 36654.0,
 "classify": {
-"level": "orange",
+"level": "red",
 "need_tip": true,
 "reason": "scripted",
-"topic": "topic 4",
-"trigger": "add_fact"
+"topic": "topic 3",
+"trigger": "direct_question"
 },
 "classify_done": 36654.0,
 "classify_start": 36654.0,
 "context_revision": 0,
+"gist": "Tip 85",
+"gist_at": 36654.0,
 "line_id": 68,
-"outcome": "skip",
-"reason": "nothing",
+"outcome": "topic_covered",
 "route": "classify",
 "seg_end": 36653.0,
 "signals": [
@@ -2869,41 +2807,24 @@
 "tip_done": 36654.0,
 "tip_start": 36654.0,
 "to_pm": false,
+"topic_gate": "topic_covered",
 "written": 36654.0
 },
 {
 "available_at": 36678.0,
-"classify": {
-"level": "orange",
-"need_tip": true,
-"reason": "scripted",
-"topic": "topic 3",
-"trigger": "new_requirement"
-},
 "classify_done": 36678.0,
 "classify_start": 36678.0,
-"context_revision": 0,
-"e2e_gist_s": 1.0,
-"e2e_s": 1.0,
-"e2e_shown_s": 1.0,
-"emit_at": 36678.0,
-"gist": "Tip 28",
-"gist_at": 36678.0,
-"level": "orange",
+"error": null,
 "line_id": 70,
-"outcome": "emitted",
+"outcome": "classify_invalid",
 "route": "classify",
 "seg_end": 36677.0,
-"shown_at": 36678.0,
 "signals": [
 "question"
 ],
 "speaker": "them",
 "src": "10:11:14",
-"tip_done": 36678.0,
-"tip_start": 36678.0,
 "to_pm": false,
-"topic_reask": true,
 "written": 36678.0
 },
 {
@@ -2913,9 +2834,9 @@
 "e2e_s": 1.0,
 "e2e_shown_s": 1.0,
 "emit_at": 36684.0,
-"gist": "Tip 11",
+"gist": "Tip 19",
 "gist_at": 36684.0,
-"level": "red",
+"level": "orange",
 "line_id": 71,
 "outcome": "emitted",
 "route": "direct",
@@ -2930,12 +2851,13 @@
 "tip_done": 36684.0,
 "tip_start": 36684.0,
 "to_pm": true,
+"topic_reask": true,
 "written": 36684.0
 },
 {
 "available_at": 36710.0,
 "context_revision": 0,
-"gist": "Tip 32",
+"gist": "Tip 25",
 "gist_at": 36710.0,
 "line_id": 73,
 "outcome": "diet_rate",
@@ -2950,17 +2872,24 @@
 "tip_done": 36710.0,
 "tip_start": 36710.0,
 "to_pm": true,
+"topic_reask": true,
 "written": 36710.0
 },
 {
 "available_at": 36722.0,
 "context_revision": 0,
-"gist": "Tip 23",
+"e2e_gist_s": 1.0,
+"e2e_s": 1.0,
+"e2e_shown_s": 1.0,
+"emit_at": 36722.0,
+"gist": "Tip 85",
 "gist_at": 36722.0,
+"level": "red",
 "line_id": 74,
-"outcome": "diet_rate",
+"outcome": "emitted",
 "route": "direct",
 "seg_end": 36721.0,
+"shown_at": 36722.0,
 "signals": [
 "question",
 "name_mention",
@@ -2976,45 +2905,35 @@
 },
 {
 "available_at": 36742.0,
-"classify": {
-"level": "red",
-"need_tip": true,
-"reason": "scripted",
-"topic": "topic 4",
-"trigger": "direct_question"
-},
 "classify_done": 36742.0,
 "classify_start": 36742.0,
-"context_revision": 0,
+"error": null,
 "line_id": 76,
-"outcome": "skip",
-"reason": "nothing",
+"outcome": "classify_invalid",
 "route": "periodic",
 "seg_end": 36741.0,
 "signals": [],
 "speaker": "them",
 "src": "10:12:18",
-"tip_done": 36742.0,
-"tip_start": 36742.0,
 "to_pm": false,
 "written": 36742.0
 },
 {
 "available_at": 36782.0,
 "classify": {
-"level": "red",
+"level": "orange",
 "need_tip": true,
 "reason": "scripted",
-"topic": "topic 1",
-"trigger": "pm_commitment"
+"topic": "topic 3",
+"trigger": "add_fact"
 },
 "classify_done": 36782.0,
 "classify_start": 36782.0,
 "context_revision": 0,
-"gist": "Tip 1",
+"gist": "Tip 24",
 "gist_at": 36782.0,
 "line_id": 81,
-"outcome": "topic_repeat",
+"outcome": "diet_same_topic",
 "route": "periodic",
 "seg_end": 36781.0,
 "signals": [],
@@ -3023,24 +2942,15 @@
 "tip_done": 36782.0,
 "tip_start": 36782.0,
 "to_pm": false,
-"topic_gate": "topic_repeat",
 "written": 36782.0
 },
 {
 "available_at": 36794.0,
-"classify": {
-"level": "orange",
-"need_tip": true,
-"reason": "scripted",
-"topic": "topic 3",
-"trigger": "new_requirement"
-},
 "classify_done": 36794.0,
 "classify_start": 36794.0,
-"context_revision": 0,
 "error": null,
 "line_id": 83,
-"outcome": "tip_invalid",
+"outcome": "classify_invalid",
 "route": "classify",
 "seg_end": 36793.0,
 "signals": [
@@ -3048,8 +2958,6 @@
 ],
 "speaker": "them",
 "src": "10:13:10",
-"tip_done": 36794.0,
-"tip_start": 36794.0,
 "to_pm": false,
 "written": 36794.0
 },
@@ -3075,18 +2983,12 @@
 {
 "available_at": 36816.0,
 "context_revision": 0,
-"e2e_gist_s": 1.0,
-"e2e_s": 1.0,
-"e2e_shown_s": 1.0,
-"emit_at": 36816.0,
-"gist": "Tip 57",
+"gist": "Tip 87",
 "gist_at": 36816.0,
-"level": "orange",
 "line_id": 86,
-"outcome": "emitted",
+"outcome": "topic_covered",
 "route": "direct",
 "seg_end": 36815.0,
-"shown_at": 36816.0,
 "signals": [
 "question",
 "second_person"
@@ -3096,16 +2998,16 @@
 "tip_done": 36816.0,
 "tip_start": 36816.0,
 "to_pm": true,
-"topic_reask": true,
+"topic_gate": "topic_covered",
 "written": 36816.0
 },
 {
 "available_at": 36824.0,
 "context_revision": 0,
-"gist": "Tip 79",
+"gist": "Tip 26",
 "gist_at": 36824.0,
 "line_id": 88,
-"outcome": "diet_rate",
+"outcome": "topic_covered",
 "route": "direct",
 "seg_end": 36823.0,
 "signals": [
@@ -3117,6 +3019,7 @@
 "tip_done": 36824.0,
 "tip_start": 36824.0,
 "to_pm": true,
+"topic_gate": "topic_covered",
 "written": 36824.0
 },
 {
@@ -3125,17 +3028,24 @@
 "level": "red",
 "need_tip": true,
 "reason": "scripted",
-"topic": "topic 1",
-"trigger": "pm_commitment"
+"topic": "topic 2",
+"trigger": "direct_question"
 },
 "classify_done": 36828.0,
 "classify_start": 36828.0,
 "context_revision": 0,
+"e2e_gist_s": 1.0,
+"e2e_s": 1.0,
+"e2e_shown_s": 1.0,
+"emit_at": 36828.0,
+"gist": "Tip 37",
+"gist_at": 36828.0,
+"level": "orange",
 "line_id": 89,
-"outcome": "skip",
-"reason": "nothing",
+"outcome": "emitted",
 "route": "periodic",
 "seg_end": 36827.0,
+"shown_at": 36828.0,
 "signals": [],
 "speaker": "them",
 "src": "10:13:44",
@@ -3251,97 +3161,59 @@
 {
 "at": "10:01:08",
 "engine": "app",
-"gist": "Tip 44",
+"gist": "Tip 28",
+"kind": "tip",
+"level": "red",
+"partial": true,
+"schema_version": 1,
+"src": "10:01:04",
+"t": "10:01:08",
+"uid": "a6-68000"
+},
+{
+"at": "10:01:08",
+"engine": "app",
+"fact_ids": [
+"F1"
+],
+"gist": "Tip 28",
+"items": [
+"Review on Monday"
+],
+"kind": "tip",
+"late": false,
+"level": "red",
+"phrase": "We ship it on Tuesday, 3 users.",
+"schema_version": 1,
+"source": "tracker, 04.01",
+"src": "10:01:04",
+"t": "10:01:08",
+"topic": "topic 4",
+"trigger": "pm_commitment",
+"uid": "a6-68000"
+},
+{
+"at": "10:01:08",
+"engine": "app",
+"gist": "Tip 74",
 "items": [
 "Review on Monday"
 ],
 "kind": "answer",
 "level": "red",
-"phrase": "We ship it on Tuesday, 3 users.",
+"phrase": "We ship it on Tuesday, 0 users.",
 "q": "When does the pilot start?",
 "schema_version": 1,
-"source": "tracker, 04.01",
 "src": "10:01:08",
 "t": "10:01:08"
 },
 {
-"at": "10:01:33",
-"engine": "app",
-"gist": "Tip 87",
-"kind": "tip",
-"level": "info",
-"partial": true,
-"schema_version": 1,
-"src": "10:01:29",
-"t": "10:01:33",
-"uid": "a8-93000"
-},
-{
-"at": "10:01:33",
-"engine": "app",
-"fact_ids": [
-"F1"
-],
-"gist": "Tip 87",
-"items": [
-"Review on Monday"
-],
-"kind": "tip",
-"late": false,
-"level": "info",
-"phrase": "We ship it on Tuesday, 2 users.",
-"schema_version": 1,
-"source": "tracker, 04.01",
-"src": "10:01:29",
-"t": "10:01:33",
-"topic": "topic 1",
-"trigger": "add_fact",
-"uid": "a8-93000"
-},
-{
-"at": "10:01:39",
-"engine": "app",
-"gist": "Tip 50",
-"kind": "tip",
-"level": "orange",
-"partial": true,
-"schema_version": 1,
-"src": "10:01:35",
-"t": "10:01:39",
-"uid": "a9-99000"
-},
-{
-"at": "10:01:39",
-"engine": "app",
-"fact_ids": [
-"F1"
-],
-"gist": "Tip 50",
-"items": [
-"Review on Monday"
-],
-"kind": "tip",
-"late": false,
-"level": "orange",
-"phrase": "We ship it on Tuesday, 3 users.",
-"schema_version": 1,
-"source": "tracker, 04.01",
-"src": "10:01:35",
-"t": "10:01:39",
-"topic": "topic 2",
-"trigger": "direct_question",
-"uid": "a9-99000"
-},
-{
 "at": "10:02:36",
 "engine": "app",
-"gist": "Tip 61",
-"items": [
-"Review on Monday"
-],
+"gist": "No ready answer",
 "kind": "tip",
 "level": "red",
-"phrase": "We ship it on Tuesday, 0 users.",
+"phrase": "Give me a minute, I will check and tell you exactly.",
 "schema_version": 1,
 "src": "10:02:36",
 "t": "10:02:36"
@@ -3349,7 +3221,7 @@
 {
 "at": "10:03:56",
 "engine": "app",
-"gist": "Tip 92",
+"gist": "Tip 18",
 "items": [
 "Review on Monday"
 ],
@@ -3358,45 +3230,50 @@
 "phrase": "We ship it on Tuesday, 4 users.",
 "q": "What did we promise on retention?",
 "schema_version": 1,
+"source": "tracker, 04.01",
 "src": "10:03:56",
 "t": "10:03:56"
 },
 {
-"at": "10:04:01",
+"at": "10:04:19",
 "engine": "app",
-"gist": "Tip 91",
+"gist": "Tip 58",
 "kind": "tip",
-"level": "orange",
+"level": "red",
 "partial": true,
 "schema_version": 1,
-"src": "10:03:57",
-"t": "10:04:01",
-"uid": "a23-241000"
+"src": "10:04:15",
+"t": "10:04:19",
+"uid": "a25-259000"
 },
 {
-"at": "10:04:01",
+"at": "10:04:19",
 "engine": "app",
-"gist": "Tip 91",
+"gist": "Tip 58",
 "items": [
 "Review on Monday"
 ],
 "kind": "tip",
 "late": false,
-"level": "orange",
-"phrase": "We ship it on Tuesday, 0 users.",
+"level": "red",
+"phrase": "We ship it on Tuesday, 6 users.",
 "schema_version": 1,
-"src": "10:03:57",
-"t": "10:04:01",
-"topic": "topic 2",
-"trigger": "direct_question",
-"uid": "a23-241000"
+"src": "10:04:15",
+"t": "10:04:19",
+"topic": "topic 3",
+"trigger": "your_turn",
+"uid": "a25-259000"
 },
 {
 "at": "10:06:46",
 "engine": "app",
-"gist": "🔎 Nothing found in the project folder",
+"gist": "🔎 Tip 79",
+"items": [
+"Review on Monday"
+],
 "kind": "answer",
-"level": "info",
+"level": "orange",
+"phrase": "We ship it on Tuesday, 4 users.",
 "q": "find: pilot users",
 "schema_version": 1,
 "src": "10:06:46",
@@ -3414,73 +3291,164 @@
 "t": "10:06:46"
 },
 {
-"at": "10:09:09",
+"at": "10:07:46",
 "engine": "app",
-"gist": "Tip 41",
+"gist": "Tip 85",
 "kind": "tip",
 "level": "red",
 "partial": true,
 "schema_version": 1,
-"src": "10:09:05",
-"t": "10:09:09",
-"uid": "a57-549000"
+"src": "10:07:42",
+"t": "10:07:46",
+"uid": "a46-466000"
 },
 {
-"at": "10:09:09",
+"at": "10:07:46",
 "engine": "app",
-"fact_ids": [
-"F1"
-],
-"gist": "Tip 41",
+"gist": "Tip 85",
 "items": [
 "Review on Monday"
 ],
 "kind": "tip",
 "late": false,
 "level": "red",
-"phrase": "We ship it on Tuesday, 0 users.",
+"phrase": "We ship it on Tuesday, 6 users.",
 "schema_version": 1,
-"source": "tracker, 04.01",
+"src": "10:07:42",
+"t": "10:07:46",
+"topic": "topic 4",
+"trigger": "new_requirement",
+"uid": "a46-466000"
+},
+{
+"at": "10:08:23",
+"engine": "app",
+"gist": "Tip 77",
+"kind": "tip",
+"level": "red",
+"partial": true,
+"schema_version": 1,
+"src": "10:08:19",
+"t": "10:08:23",
+"uid": "a50-503000"
+},
+{
+"at": "10:08:23",
+"engine": "app",
+"gist": "Tip 77",
+"items": [
+"Review on Monday"
+],
+"kind": "tip",
+"late": false,
+"level": "orange",
+"phrase": "We ship it on Tuesday, 6 users.",
+"schema_version": 1,
+"src": "10:08:19",
+"t": "10:08:23",
+"topic": "topic 2",
+"trigger": "add_fact",
+"uid": "a50-503000"
+},
+{
+"at": "10:09:09",
+"engine": "app",
+"gist": "Tip 51",
+"kind": "tip",
+"level": "red",
+"partial": true,
+"schema_version": 1,
 "src": "10:09:05",
 "t": "10:09:09",
-"topic": "topic 1",
+"uid": "a57-549000"
+},
+{
+"at": "10:09:09",
+"engine": "app",
+"gist": "Tip 51",
+"items": [
+"Review on Monday"
+],
+"kind": "tip",
+"late": false,
+"level": "red",
+"phrase": "We ship it on Tuesday, 3 users.",
+"schema_version": 1,
+"src": "10:09:05",
+"t": "10:09:09",
+"topic": "topic 2",
 "trigger": "your_turn",
 "uid": "a57-549000"
 },
 {
 "at": "10:09:44",
 "engine": "app",
-"gist": "Tip 77",
+"gist": "Tip 28",
 "items": [
 "Review on Monday"
 ],
 "kind": "answer",
-"level": "info",
-"phrase": "We ship it on Tuesday, 2 users.",
+"level": "red",
+"phrase": "We ship it on Tuesday, 0 users.",
 "q": "What is the release date?",
 "schema_version": 1,
+"source": "tracker, 04.01",
 "src": "10:09:44",
 "t": "10:09:44"
 },
 {
-"at": "10:11:18",
+"at": "10:09:52",
 "engine": "app",
-"gist": "Tip 28",
+"gist": "Tip 90",
 "kind": "tip",
 "level": "orange",
 "partial": true,
 "schema_version": 1,
-"src": "10:11:14",
-"t": "10:11:18",
-"uid": "a70-678000"
+"src": "10:09:48",
+"t": "10:09:52",
+"uid": "a61-592000"
 },
 {
-"at": "10:11:18",
+"at": "10:09:52",
 "engine": "app",
 "fact_ids": [
 "F1"
 ],
-"gist": "Tip 28",
+"gist": "Tip 90",
+"items": [
+"Review on Monday"
+],
+"kind": "tip",
+"late": false,
+"level": "orange",
+"phrase": "We ship it on Tuesday, 1 users.",
+"schema_version": 1,
+"source": "tracker, 04.01",
+"src": "10:09:48",
+"t": "10:09:52",
+"topic": "topic 1",
+"trigger": "direct_question",
+"uid": "a61-592000"
+},
+{
+"at": "10:11:24",
+"engine": "app",
+"gist": "Tip 19",
+"kind": "tip",
+"level": "orange",
+"partial": true,
+"schema_version": 1,
+"src": "10:11:20",
+"t": "10:11:24",
+"uid": "a71-684000"
+},
+{
+"at": "10:11:24",
+"engine": "app",
+"fact_ids": [
+"F1"
+],
+"gist": "Tip 19",
 "items": [
 "Review on Monday"
 ],
@@ -3490,36 +3458,6 @@
 "phrase": "We ship it on Tuesday, 3 users.",
 "schema_version": 1,
 "source": "tracker, 04.01",
-"src": "10:11:14",
-"t": "10:11:18",
-"topic": "topic 1",
-"trigger": "new_requirement",
-"uid": "a70-678000"
-},
-{
-"at": "10:11:24",
-"engine": "app",
-"gist": "Tip 11",
-"kind": "tip",
-"level": "red",
-"partial": true,
-"schema_version": 1,
-"src": "10:11:20",
-"t": "10:11:24",
-"uid": "a71-684000"
-},
-{
-"at": "10:11:24",
-"engine": "app",
-"gist": "Tip 11",
-"items": [
-"Review on Monday"
-],
-"kind": "tip",
-"late": false,
-"level": "red",
-"phrase": "We ship it on Tuesday, 0 users.",
-"schema_version": 1,
 "src": "10:11:20",
 "t": "10:11:24",
 "topic": "topic 4",
@@ -3527,24 +3465,54 @@
 "uid": "a71-684000"
 },
 {
-"at": "10:13:36",
+"at": "10:12:02",
 "engine": "app",
-"gist": "Tip 57",
+"gist": "Tip 85",
 "kind": "tip",
-"level": "orange",
+"level": "red",
 "partial": true,
 "schema_version": 1,
-"src": "10:13:32",
-"t": "10:13:36",
-"uid": "a86-816000"
+"src": "10:11:58",
+"t": "10:12:02",
+"uid": "a74-722000"
 },
 {
-"at": "10:13:36",
+"at": "10:12:02",
+"engine": "app",
+"gist": "Tip 85",
+"items": [
+"Review on Monday"
+],
+"kind": "tip",
+"late": false,
+"level": "red",
+"phrase": "We ship it on Tuesday, 6 users.",
+"schema_version": 1,
+"src": "10:11:58",
+"t": "10:12:02",
+"topic": "topic 2",
+"trigger": "your_turn",
+"uid": "a74-722000"
+},
+{
+"at": "10:13:48",
+"engine": "app",
+"gist": "Tip 37",
+"kind": "tip",
+"level": "red",
+"partial": true,
+"schema_version": 1,
+"src": "10:13:44",
+"t": "10:13:48",
+"uid": "a89-828000"
+},
+{
+"at": "10:13:48",
 "engine": "app",
 "fact_ids": [
 "F1"
 ],
-"gist": "Tip 57",
+"gist": "Tip 37",
 "items": [
 "Review on Monday"
 ],
@@ -3554,11 +3522,11 @@
 "phrase": "We ship it on Tuesday, 0 users.",
 "schema_version": 1,
 "source": "tracker, 04.01",
-"src": "10:13:32",
-"t": "10:13:36",
-"topic": "topic 1",
+"src": "10:13:44",
+"t": "10:13:48",
+"topic": "topic 3",
 "trigger": "direct_question",
-"uid": "a86-816000"
+"uid": "a89-828000"
 }
 ]
 }

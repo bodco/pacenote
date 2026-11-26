@@ -6,7 +6,7 @@ Pacenote. Earlier versions are described in the commit messages and in
 ## Unreleased
 
 - **Tips stop repeating the same answer (PB-105).** When the other side kept asking about one subject, a card with
-  the same answer came every 10 to 30 seconds (on one client call 66 tips and answers, up to 20 on one subject). Now
+  the same answer came every 10 to 30 seconds (on one client call 64 tips and answers, up to 20 on one subject). Now
   a topic that got a card in the last 3 minutes gets another only when the other side asks again with new wording or a
   new number, and at most 3 while it stays alive; once you or a teammate (a voice on Our side) answered it aloud,
   follow-ups stop. A card on a topic already answered is never red: red stays for a new direct
@@ -14,7 +14,7 @@ Pacenote. Earlier versions are described in the commit messages and in
   "X was not in Phase 2") is not shown. This covers the automatic tips, the "heard, searching" card and the answers of
   the searches Pacenote starts by itself; HELP NOW and your typed questions are never held. No extra AI call, tips come
   as fast as before. On that saved call the same cards through the new check give 31 instead of 64 (by the quality
-  numbers: 31 cards instead of 57, repeats 6 instead of 27, at most 2 per topic instead of 9, the lag the same).
+  numbers: 29 tips instead of 57, repeats 6 instead of 27, at most 2 per topic instead of 9, the lag the same).
   `python -m livetips_m0.topic_gate --md <call>.app.md` shows it for any saved call; limits in `rules/diet.yaml >
   topic_gate`.
 - **Start call answers at once, and a double click starts nothing twice (PB-99).** Before, Start call froze the window

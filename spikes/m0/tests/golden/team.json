@@ -3358,7 +3358,6 @@
 "tip_done": 36081.0,
 "tip_start": 36081.0,
 "to_pm": true,
-"topic_reask": true,
 "written": 36081.0
 },
 {
@@ -3465,7 +3464,6 @@
 "tip_done": 36145.0,
 "tip_start": 36145.0,
 "to_pm": false,
-"topic_reask": true,
 "written": 36145.0
 },
 {
@@ -3761,7 +3759,7 @@
 "gist": "Tip 28",
 "gist_at": 36320.0,
 "line_id": 31,
-"outcome": "topic_repeat",
+"outcome": "diet_phrase_repeat",
 "route": "classify",
 "seg_end": 36319.0,
 "signals": [
@@ -3772,7 +3770,6 @@
 "tip_done": 36320.0,
 "tip_start": 36320.0,
 "to_pm": false,
-"topic_gate": "topic_repeat",
 "written": 36320.0
 },
 {
@@ -3825,7 +3822,6 @@
 "tip_done": 36341.0,
 "tip_start": 36341.0,
 "to_pm": true,
-"topic_reask": true,
 "written": 36341.0
 },
 {
@@ -3925,7 +3921,7 @@
 "gist_at": 36406.0,
 "line_id": 40,
 "off": "your_turn",
-"outcome": "topic_repeat",
+"outcome": "diet_phrase_repeat",
 "route": "parallel",
 "seg_end": 36405.0,
 "signals": [
@@ -3939,7 +3935,6 @@
 "tip_done": 36406.0,
 "tip_start": 36406.0,
 "to_pm": true,
-"topic_gate": "topic_repeat",
 "written": 36406.0
 },
 {
@@ -3987,7 +3982,7 @@
 "gist_at": 36416.0,
 "line_id": 41,
 "off": "your_turn",
-"outcome": "topic_repeat",
+"outcome": "diet_phrase_repeat",
 "route": "parallel",
 "seg_end": 36415.0,
 "signals": [
@@ -4001,7 +3996,6 @@
 "tip_done": 36416.0,
 "tip_start": 36416.0,
 "to_pm": true,
-"topic_gate": "topic_repeat",
 "written": 36416.0
 },
 {

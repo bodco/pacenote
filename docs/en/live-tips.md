@@ -3010,7 +3010,8 @@ shows the same answer again every 10 to 30 seconds:
 
 - A topic that got a card in the last 3 minutes gets another one only when the other side asks again with new wording
   (a question with words the topic has not had) or new facts (a number not said on it yet). A plain remark on the
-  topic is talk, not a new question. A topic gets at most 3 cards while it stays alive, and while it is still being
+  topic is talk, not a new question. A topic gets at most 3 cards while it stays alive (the answer of a
+  search Pacenote started by itself is one of them), and while it is still being
   asked about, the 3 minutes count from the last time it was asked.
 - Once you (or a teammate: a voice on Our side, by its own mark or by its name in the call's people) answered the
   topic aloud, follow-up cards on it are not shown, unless a new number or name comes up.

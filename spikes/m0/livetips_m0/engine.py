@@ -2602,18 +2602,19 @@ class Engine:
     def _answer_held(self, out: dict, question: str, kind: str, now: float) -> bool:
         """PB-105 (rules/diet.yaml > topic_gate): True when a search's answer is not shown. The engine's own searches
         (quiet, proactive) pass the topic gate (with a number or a name the topic has not shown) and the contradiction
-        check; the answer to a heard card only the
+        check, and one shown on a topic already shown is one of its re-asks (as in the replay); the answer to a heard
+        card only the
         contradiction check (the heard card passed the gate), and a held one takes its heard card away. The answer to a
         typed question and HELP NOW is never held, only remembered for the cards after it."""
         uid = str(out.get("uid") or "")
         with self.diet_lock, self.lock:
-            why = None
+            why, rep = None, False
             if kind in ("quiet", "proactive"):  # no line of its own: shown when it brings a new number or name
-                why, _ = self.topic_gate.judge(out, question, now, uid, searched=True)
+                why, rep = self.topic_gate.judge(out, question, now, uid, searched=True)
             if not why and kind in ("quiet", "proactive", "heard"):
                 why = self.topic_gate.contradiction(out, now, uid)
-            if not why:
-                self.topic_gate.record(out, question, now, uid)
+            if not why:                         # a searched answer on a shown topic is one of its re-asks (replay too)
+                self.topic_gate.record(out, question, now, uid, reask=rep)
         if not why:
             return False
         self.out_timing.write({"outcome": why, "route": "answer_" + kind, "src": out.get("src"), "emit_at": now})
