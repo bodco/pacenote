@@ -293,7 +293,10 @@ def parse_v2(text: str, rubric: dict) -> Optional[dict]:
     correct = [str(v) for v in (rubric.get("correct") or ["yes", "no", "unknown"])]
     reasons = rubric.get("reasons") or []
     c = o.get("correct")
-    c = {True: "yes", False: "no"}.get(c, c)                   # a model that answers true or false
+    if isinstance(c, bool):
+        c = "yes" if c else "no"                                # a model that answers true or false
+    if not isinstance(c, str) or not isinstance(o.get("reason_code"), str):
+        return None                                             # a list or object where a code belongs
     if c not in correct or o.get("reason_code") not in reasons:
         return None
     for k in ("timely", "concrete", "redundant"):
@@ -459,13 +462,17 @@ def run(a, provider=None, rules: Optional[dict] = None, now: Optional[_dt.dateti
     tips_path = Path(a.app_tips) if a.app_tips else call_layout.sidecar(md.parent / stem, ".tips.jsonl")
     tip_recs = jl(tips_path) if tips_path.exists() else []
     decided = prev.get("decided") if resumed else _iso(now)
+    # spec 4.5: no score leaves the Mac until the v1/v2 replay passed and judge.send_scores is turned on (strictly true)
+    send_ok = jr.get("send_scores") is True
 
     def skip(why: str, give_back: bool = True) -> dict:
         j = dict(prev) if resumed else {}
         j.update(state="not_eligible" if not j.get("requests") else j.get("state", "failed"), why=why, decided=decided)
         if resumed and j.get("requests"):           # a restarted run that sent requests keeps its slot (spec 6)
             j["state"] = "partial" if j.get("tips") else "failed"
-            j["send"] = why not in APP_EARLY        # a Privacy switch turned off: no scores are sent
+            j["send"] = send_ok and why not in APP_EARLY  # a Privacy switch turned off: no scores are sent
+            if not send_ok:
+                j["send_held"] = "not_validated"
             slots.put(stem, decided, j["state"], now)
         elif give_back:
             slots.put(stem, decided, None, now)
@@ -539,7 +546,9 @@ def run(a, provider=None, rules: Optional[dict] = None, now: Optional[_dt.dateti
     # the run
     j = dict(prev) if resumed else {}
     j.update(state="running", why="judged", decided=decided, route=route or None, rubric="v2",
-             started=_iso(now), estimate_usd=round(est, 4) if est is not None else None, send=True)
+             started=_iso(now), estimate_usd=round(est, 4) if est is not None else None, send=send_ok)
+    if not send_ok:
+        j["send_held"] = "not_validated"                # the scores stay in quality.json on this Mac (spec 4.5)
     j.setdefault("tips", [])
     j.setdefault("requests", 0)
     j.setdefault("cost_usd", 0.0)
@@ -603,6 +612,8 @@ def run(a, provider=None, rules: Optional[dict] = None, now: Optional[_dt.dateti
                 j["missed"] = m if m is not None else {"error": True}
     except Stop as e:
         stop = e.kind
+    except Exception as e:                              # a bug or an odd answer: end the run failed, never left running
+        j["error"] = type(e).__name__
     finally:
         for s, h in old.items():
             signal.signal(s, h)

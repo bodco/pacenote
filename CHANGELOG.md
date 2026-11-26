@@ -41,9 +41,12 @@ Pacenote. Earlier versions are described in the commit messages and in
   fails (a rejected key, no credit, or two errors in a row) the run ends at once with the scores so far, without
   further requests. Missed moments are checked against every card shown in the call, not only the scored tips; the
   call picture updates and other rows of the tips file that are not cards never count as shown tips. The
-  result and the reason a call was skipped are written to the call's `.quality.json` on this Mac; from there only
-  the scores, as numbers and fixed codes, go to Pacenote with both switches on (PB-93), and the scores are not shown
-  in the app.
+  result and the reason a call was skipped are written to the call's `.quality.json` on this Mac, and the scores
+  are not shown in the app. For now the scores stay on this Mac: they go to Pacenote (as numbers and fixed codes,
+  with both switches on, PB-93) only after a check of the new rubric on recorded calls turns
+  `rules/quality.yaml > judge.send_scores` on. Until then the call's quality event carries only the local numbers.
+  A malformed AI answer counts as one error and the run goes on; an unexpected failure ends the run as failed
+  instead of leaving it running and holding a weekly slot.
 - **A rejected API key is no longer offered as an AI, and you see it at once (PB-97).** Before, a Claude API, OpenAI
   API or Gemini API key that the provider rejected (HTTP 401 or 403) stayed in every AI picker, the automatic choice
   could still put a job on it, and the only sign was inside the key's details. Now a key that fails its check in

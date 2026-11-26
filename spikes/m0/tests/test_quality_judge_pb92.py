@@ -278,7 +278,7 @@ def test_two_errors_in_a_row_end_the_run(tmp_path):
 def test_route_failing_after_scored_tips_is_partial(tmp_path):
     md, _ = _call(tmp_path, n_tips=20, n_lines=320)
     prov = _failing("credit balance is too low", good_first=2)
-    j = _run(_args(md, tmp_path), prov)
+    j = qj.run(_parse(_args(md, tmp_path)), prov, rules=_sending(), now=NOW)
     assert len(prov.calls) == 3 and j["state"] == "partial" and len(j["tips"]) == 2 and "missed" not in j
     assert j["send"] is True and j["route_error"] == "credit"
 
@@ -455,3 +455,82 @@ def test_provider_from_env_is_pinned_to_one_route(monkeypatch, tmp_path):
     assert p.auto is False and p.chain == ["openai"] and not p.gemini_fallback() and not p.local_fallback()
     c = p.complete(model="claude-sonnet-5-5", system=[{"text": "s"}], user="u", max_tokens=10, cache_ttl="5m")
     assert c.error and c.route == "openai"                       # no key: fails on its own route
+
+
+# --- review r2 B1: spec 4.5, no score leaves the Mac before the replay; non-blocking 1: an odd answer ---------------
+
+def _sending():
+    """The shipped rules with judge.send_scores on (what the 4.5 replay task will turn on)."""
+    r = qj.load_rules()
+    r["judge"] = dict(r["judge"], send_scores=True)
+    return r
+
+
+def test_shipped_rules_hold_the_scores_until_the_replay():
+    assert qj.load_rules()["judge"]["send_scores"] is False
+
+
+@pytest.mark.parametrize("value", [None, "false", "true", 1])
+def test_send_scores_only_a_strict_true_sends(tmp_path, value):
+    md, _ = _call(tmp_path)
+    r = qj.load_rules()
+    r["judge"] = {k: v for k, v in r["judge"].items() if k != "send_scores"}
+    if value is not None:
+        r["judge"]["send_scores"] = value
+    j = qj.run(_parse(_args(md, tmp_path)), FakeProvider(_answer), rules=r, now=NOW)
+    assert j["state"] == "done" and j["send"] is False and j["send_held"] == "not_validated"
+
+
+def test_done_run_is_not_sent_with_the_flag_off_and_sent_with_it_on(tmp_path):
+    md, _ = _call(tmp_path)
+    j = _run(_args(md, tmp_path), FakeProvider(_answer))
+    assert j["state"] == "done" and j["why"] == "judged" and len(j["tips"]) == 6
+    assert j["send"] is False and j["send_held"] == "not_validated"
+    q = _q(md)["judge"]
+    assert q["send"] is False and q["send_held"] == "not_validated"
+    md2, _ = _call(_sub(tmp_path, "on"))
+    j2 = qj.run(_parse(_args(md2, _sub(tmp_path, "s2"))), FakeProvider(_answer), rules=_sending(), now=NOW)
+    assert j2["state"] == "done" and j2["send"] is True and "send_held" not in j2
+
+
+@pytest.mark.parametrize("sending", [False, True])
+def test_resumed_run_skipped_keeps_send_off_while_the_flag_is_off(tmp_path, sending):
+    md, _ = _call(tmp_path)
+    qpath = md.parent / (md.name[:-3] + ".quality.json")
+    qj.write_quality(qpath, {"judge": {"state": "queued", "stops": 1, "requests": 2, "decided": qj._iso(NOW),
+                                       "tips": [dict(GOOD, uid="t0", kind="tip", at="10:00:30", lag_s=0)]}})
+    j = qj.run(_parse(_args(md, tmp_path, "--app-why", "economy")), FakeProvider(_answer),
+               rules=_sending() if sending else None, now=NOW)
+    assert j["why"] == "economy" and j["state"] == "partial" and j["send"] is sending
+
+
+def test_unhashable_answer_counts_as_an_error_and_the_run_goes_on(tmp_path):
+    md, _ = _call(tmp_path)
+    bad = dict(GOOD, correct=["yes"])
+    n = {"i": 0}
+
+    def answer(model, user):
+        if "HINTS SHOWN AT" in user:
+            return _answer(model, user)
+        n["i"] += 1
+        return json.dumps(bad if n["i"] == 1 else GOOD)
+    rubric = qj.load_rules()["rubric"]
+    assert qj.parse_v2(json.dumps(bad), rubric) is None
+    assert qj.parse_v2(json.dumps(dict(GOOD, reason_code={"a": 1})), rubric) is None
+    j = _run(_args(md, tmp_path), FakeProvider(answer))
+    assert j["errors"] == 1 and len(j["tips"]) == 5 and j["state"] == "partial" and j["requests"] == 7
+
+
+def test_exception_during_the_run_ends_it_failed_not_running(tmp_path):
+    md, _ = _call(tmp_path)
+
+    class Boom(FakeProvider):
+        def complete(self, **kw):
+            if len(self.calls) == 1:
+                raise RuntimeError("provider bug")
+            return super().complete(**kw)
+    j = _run(_args(md, tmp_path), Boom(_answer))
+    assert j["state"] == "failed" and j["error"] == "RuntimeError" and j["send"] is False and j["requests"] == 1
+    assert _q(md)["judge"]["state"] == "failed"
+    slots = [json.loads(x) for x in (tmp_path / "quality-slots.jsonl").read_text().splitlines()]
+    assert slots[-1]["state"] == "failed"

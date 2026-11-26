@@ -7,7 +7,7 @@
 # sends transcript excerpts and tip text to the user's own AI route (the provider they already use for after-call
 # work), never to Pacenote. The judge's reason text stays in quality.json on this Mac.
 schema_version: 1
-status: active                     # eligibility, judge and rubric (PB-92); events stay a draft until CQ4
+status: active                     # eligibility, judge and rubric (PB-92); CQ4 (PB-93) sends the events, judge scores only with judge.send_scores
 
 # --- the file next to the call (CQ2) -----------------------------------------------------------------------------------
 sidecar:
@@ -60,6 +60,10 @@ judge:
   window_before_s: 90              # transcript from 90 s before the trigger line
   window_after_s: 20               # to 20 s after the tip was shown
   max_output_tokens: 300
+  # Spec 4.5: the v1/v2 replay on 5 recorded calls (and the cost measurement) comes before any score leaves the Mac.
+  # Until it passed, every run writes quality.json judge.send false (judge.send_held not_validated): the scores stay on
+  # this Mac and CQ4 sends call_quality with the local numbers only, no tip_scored. The replay task turns this on.
+  send_scores: false
   # PB-92 (owner request 25.11): one request per judged call for the moments where the PM needed a tip and none came
   # within 60 s. It counts in the budget estimate and is the first thing dropped when the estimate does not fit.
   # Written to quality.json judge.missed (time, need code, the reason text stays on this Mac).
