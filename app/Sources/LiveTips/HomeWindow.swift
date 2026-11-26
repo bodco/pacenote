@@ -143,7 +143,7 @@ struct HomeView: View {
     /// PB-115 (SX1): My calls / Team / All for a team lead; the team's part stays in memory (HomeTeamStore).
     @AppStorage("homeCallFilter") private var callFilterRaw = TeamCalendar.Filter.mine.rawValue
     @ObservedObject private var homeTeam = HomeTeamStore.shared
-    @AppStorage(TeamCalendar.noticeKey) private var teamCalNoticeSeen = false     // the Home line goes once seen
+    @AppStorage(TeamCalendar.noticeKey) private var teamCalNoticeSeenBy = ""     // the Home line goes once this account saw it
     private var callFilter: TeamCalendar.Filter { TeamCalendar.filter(callFilterRaw, lead: TeamStore.visible) }
 
     private var live: Bool { CallEngine.shared.isRunning || ["recording", "standby", "loading_model"].contains(status.state) }
@@ -194,7 +194,7 @@ struct HomeView: View {
         if demo && Self.shotState == "banners" { return true }
         if !note.isEmpty || updates.newVersion != nil || (auto.suggestion != nil && !live) { return true }
         guard acct.signedIn else { return false }
-        if !acct.invites.isEmpty || (!teamCalNoticeSeen && TeamCalendarHomeLine.shows(acct)) { return true }
+        if !acct.invites.isEmpty || (!TeamCalendar.noticeSeen(teamCalNoticeSeenBy, me: TeamCalendarSync.me) && TeamCalendarHomeLine.shows(acct)) { return true }
         let done = OrgSetupMemory.done
         return acct.me?.orgs.contains { OrgSetup.offered($0, done: done) } ?? false
     }

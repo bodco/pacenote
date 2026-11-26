@@ -12,11 +12,36 @@ public enum TeamCalendar {
     // MARK: the setting
 
     public static let enabledKey = "teamCalShare"          // Bool, on when missing
-    public static let calendarsKey = "teamCalCalendars"    // [String]: the ticked calendar keys (opt-in, none when missing)
-    public static let noticeKey = "teamCalNoticeSeen"      // the Home line was answered (OK or Choose calendars)
+    public static let calendarsKey = "teamCalCalendars"    // [account email: [String]]: the ticked calendar keys (opt-in)
+    public static let noticeKey = "teamCalNoticeSeen"      // String: the account email that answered the Home line
 
     public static func enabled(_ stored: Any?) -> Bool { (stored as? Bool) ?? true }
-    public static func ticked(_ stored: Any?) -> Set<String> { Set((stored as? [String]) ?? []) }
+
+    /// The ticks and the notice belong to the Pacenote account, not the Mac: another account signing in on this Mac sees
+    /// nothing ticked and the notice again, so nothing is shared for a person who never saw the list.
+    static func owner(_ email: String) -> String { email.trimmingCharacters(in: .whitespaces).lowercased() }
+
+    /// The calendars `me` ticked; none when never set, for another account, or signed out (empty email).
+    public static func ticked(_ stored: Any?, me: String) -> Set<String> {
+        let m = owner(me)
+        guard !m.isEmpty, let d = stored as? [String: [String]] else { return [] }
+        return Set(d[m] ?? [])
+    }
+
+    /// The stored value after `me` ticked `t`; other accounts' ticks stay as they were.
+    public static func storing(_ t: Set<String>, me: String, into stored: Any?) -> [String: [String]] {
+        var d = (stored as? [String: [String]]) ?? [:]
+        let m = owner(me)
+        guard !m.isEmpty else { return d }
+        d[m] = t.isEmpty ? nil : t.sorted()
+        return d
+    }
+
+    /// The Home line was answered by `me` (the stored value is that account's email).
+    public static func noticeSeen(_ stored: Any?, me: String) -> Bool {
+        let m = owner(me)
+        return !m.isEmpty && (stored as? String).map(owner) == m
+    }
 
     /// The key of a macOS calendar (EventKit `calendarIdentifier`) and of a Google calendar connected in Pacenote
     /// (`account|calendarID`). A calendar that shows up later has no key in the ticked set, so it starts off.
@@ -136,8 +161,17 @@ public enum TeamCalendar {
     /// The answer to a `.clear`: the old organization's set is gone on success, and also when the server refuses for
     /// good (the person left that organization, it is gone, an older server: 4xx other than 401, 408 and 429), so a
     /// refusal there never holds back the new organization. A network error, 401, 408, 429 or 5xx: try again later.
-    public static func cleared(_ status: Int) -> Bool {
-        (200..<300).contains(status) || ((400..<500).contains(status) && ![401, 408, 429].contains(status))
+    /// A 403 `two_factor_enrollment_required` (the organization requires two-factor sign-in and it is not on yet) is
+    /// not a refusal for good: the set stays on the server, so it is tried again after the setup.
+    public static func cleared(_ status: Int, body: Data = Data()) -> Bool {
+        if status == 403, twoFactorHold(body) { return false }
+        return (200..<300).contains(status) || ((400..<500).contains(status) && ![401, 408, 429].contains(status))
+    }
+
+    static func twoFactorHold(_ body: Data) -> Bool {
+        guard let o = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else { return false }
+        let t = (o["type"] as? String) ?? (o["code"] as? String) ?? ""
+        return t.split(separator: "/").last.map(String.init) == "two_factor_enrollment_required"
     }
 
     // MARK: the lead's side
@@ -174,6 +208,10 @@ public enum TeamCalendar {
                           link: callURL(x["link"]))
         }
     }
+
+    /// A row of the team list that is the lead's own (the server may list them): it stays under My calls only. An
+    /// unknown id on either side is never mine.
+    public static func isMine(_ ownerID: String, me: String) -> Bool { !me.isEmpty && ownerID.lowercased() == me.lowercased() }
 
     // MARK: the Home filter
 

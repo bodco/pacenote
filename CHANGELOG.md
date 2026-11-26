@@ -9,10 +9,12 @@ Pacenote. Earlier versions are described in the commit messages and in
   gets **My calls / Team / All** next to Recent calls on Home. Team and All add **Team calendar** (the team's shared
   events of the next 36 hours with the person's name, the number of people and Join) and put the team's calls of the
   last 14 days into Recent calls, each with the person's name; a click opens the same read-only call page as the Team
-  tab, with what the role allows. Settings > Integrations > Calendars gets **Share my calendar with my team lead** (on
+  tab, with what the role allows (the lead's own calls stay under My calls only; if loading fails, the lists already on
+  screen stay). Settings > Integrations > Calendars gets **Share my calendar with my team lead** (on
   by default) and a list of every macOS calendar and every Google calendar connected in Pacenote, each with its own
   **Show to my team lead** box. A ticked calendar shares all its events, an unticked one nothing, and every calendar
-  starts unticked, so nothing is shared until the person ticks one. Only the title, start and end, the number of other
+  starts unticked, so nothing is shared until the person ticks one. The ticks belong to the Pacenote account: another
+  account signing in on the same Mac starts with nothing ticked and sees the Home line again. Only the title, start and end, the number of other
   people and the call link of a shared event leave the Mac. Events hidden with Not my call stay. Onboarding mentions it,
   and people in a team get a Home line once whose **Choose calendars** opens the list; neither the line nor its
   buttons send anything. Sharing works with exactly one team organization where someone sees the person's calls; with

@@ -331,7 +331,7 @@ struct CalendarsPane: View {
             // the macOS access block: a Google account in Pacenote is enough.
             Section {
                 Toggle(L("teamcal.share"), isOn: $teamShare)
-                TeamCalendarList().disabled(!teamShare)
+                TeamCalendarList().disabled(!teamShare || TeamCalendarSync.me.isEmpty)     // ticks are kept per account
             } header: { Text(L("teamcal.section")) } footer: {
                 Text(L("teamcal.footer")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
             }

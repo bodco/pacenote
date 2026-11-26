@@ -23,13 +23,19 @@ final class TeamCalendarSync {
     private var notThereUntil: Date?
 
     static var enabled: Bool { TeamCalendar.enabled(UserDefaults.standard.object(forKey: TeamCalendar.enabledKey)) }
-    /// The ticked calendars (Settings > Integrations > Calendars > Team). Setting it syncs a few seconds later.
+    /// The signed-in account's email: ticks and the notice are kept per account (TeamCalendar.ticked).
+    static var me: String { PacenoteAccount.shared.session?.email ?? "" }
+    /// The calendars this account ticked (Settings > Integrations > Calendars > Team). Setting it syncs a few seconds later.
     static var ticked: Set<String> {
-        get { TeamCalendar.ticked(UserDefaults.standard.object(forKey: TeamCalendar.calendarsKey)) }
-        set { UserDefaults.standard.set(newValue.sorted(), forKey: TeamCalendar.calendarsKey); shared.soon() }
+        get { TeamCalendar.ticked(UserDefaults.standard.object(forKey: TeamCalendar.calendarsKey), me: me) }
+        set {
+            let d = TeamCalendar.storing(newValue, me: me, into: UserDefaults.standard.object(forKey: TeamCalendar.calendarsKey))
+            UserDefaults.standard.set(d, forKey: TeamCalendar.calendarsKey); shared.soon()
+        }
     }
     /// The Home line was answered. Uploads nothing by itself: no calendar is ticked until the person ticks it.
-    static func markNoticeSeen() { UserDefaults.standard.set(true, forKey: TeamCalendar.noticeKey) }
+    static func markNoticeSeen() { UserDefaults.standard.set(me, forKey: TeamCalendar.noticeKey) }
+    static var noticeSeen: Bool { TeamCalendar.noticeSeen(UserDefaults.standard.object(forKey: TeamCalendar.noticeKey), me: me) }
 
     private static var demo: Bool { SheetShots.active || ProcessInfo.processInfo.environment["LT_SUPPORT_DIR"] != nil }
 
@@ -85,7 +91,7 @@ final class TeamCalendarSync {
             guard let r = try? await acct.api("PUT", TeamCalendar.sharePath, body: put.body) else { return }   // no network: next time
             if put.clear {
                 // the old organization: gone or refused for good is as good as emptied; then the new one goes
-                if TeamCalendar.cleared(r.1) { UserDefaults.standard.removeObject(forKey: key); soon() }
+                if TeamCalendar.cleared(r.1, body: r.0) { UserDefaults.standard.removeObject(forKey: key); soon() }
                 else { AppLog.app("team calendar: clear \(r.1)") }
             } else if (200..<300).contains(r.1) {
                 if let s = put.after { UserDefaults.standard.set(s.stored, forKey: key) } else { UserDefaults.standard.removeObject(forKey: key) }
@@ -124,21 +130,31 @@ final class HomeTeamStore: ObservableObject {
         if !force, let t = loadedAt, Date().timeIntervalSince(t) < 120 { return }
         loading = true; defer { loading = false }
         let now = Date()
+        let myID = PacenoteAccount.shared.me?.userID ?? ""
         var cs: [Call] = [], sh: [TeamCalendar.Shared] = []
+        var failed = false          // one request failed: keep what is on screen, try again at the next load
         for o in TeamStore.orgs {
             let f = TeamCalls.Filter(from: now.addingTimeInterval(-14 * 86400), to: now)
-            if let r = try? await PacenoteAccount.shared.api("GET", TeamCalls.listPath(org: o.id, filter: f, limit: 10)),
-               r.1 == 200, let p = TeamCalls.page(r.0) {
-                cs += p.items.map { Call(orgID: o.id, item: $0) }
-            }
+            let r1 = try? await PacenoteAccount.shared.api("GET", TeamCalls.listPath(org: o.id, filter: f, limit: 10))
+            if let r = r1, r.1 == 200, let p = TeamCalls.page(r.0) {
+                // the lead's own calls are already under My calls
+                cs += p.items.filter { !TeamCalendar.isMine($0.ownerID, me: myID) }.map { Call(orgID: o.id, item: $0) }
+            } else { failed = true; AppLog.app("team home: calls \(r1.map { String($0.1) } ?? "no network")") }
             let path = TeamCalendar.teamPath(org: o.id, from: now.addingTimeInterval(-3 * 3600), to: now.addingTimeInterval(36 * 3600))
-            if let r = try? await PacenoteAccount.shared.api("GET", path), r.1 == 200, let s = TeamCalendar.shared(r.0, org: o.id) {
+            let r2 = try? await PacenoteAccount.shared.api("GET", path)
+            if let r = r2, r.1 == 200, let s = TeamCalendar.shared(r.0, org: o.id) {
                 sh += s
-            }
+            } else if let r = r2, TeamCalendar.notThereYet(r.1) {
+                // an older server without the team calendar: nothing shared, not an error
+            } else { failed = true; AppLog.app("team home: calendar \(r2.map { String($0.1) } ?? "no network")") }
+        }
+        if failed && (!calls.isEmpty || !shared.isEmpty) {               // keep the old lists, only ended events go
+            shared = shared.filter { $0.end > now }
+            return
         }
         calls = cs
         shared = sh.filter { $0.end > now }.sorted { $0.start < $1.start }
-        loadedAt = now
+        if !failed { loadedAt = now }                                    // a failed load is tried again at once next time
     }
 }
 
@@ -147,14 +163,14 @@ final class HomeTeamStore: ObservableObject {
 /// calendar the person ticks is shared (TeamCalendar.plan).
 struct TeamCalendarHomeLine: View {
     @ObservedObject private var acct = PacenoteAccount.shared
-    @AppStorage(TeamCalendar.noticeKey) private var seen = false
+    @AppStorage(TeamCalendar.noticeKey) private var seenBy = ""      // redraws when answered
 
     static func shows(_ acct: PacenoteAccount) -> Bool {
-        acct.signedIn && !UserDefaults.standard.bool(forKey: TeamCalendar.noticeKey) && TeamCalendar.leadOrg(acct.me?.orgs ?? []) != nil
+        acct.signedIn && !TeamCalendarSync.noticeSeen && TeamCalendar.leadOrg(acct.me?.orgs ?? []) != nil
     }
 
     var body: some View {
-        if !seen && Self.shows(acct) {
+        if !TeamCalendar.noticeSeen(seenBy, me: TeamCalendarSync.me) && Self.shows(acct) {
             HomeBanner(icon: "◷", title: L("teamcal.home.title"),
                        sub: TeamCalendarSync.enabled ? L("teamcal.home.sub") : L("teamcal.home.subOff"),
                        edge: PN.C.text3, iconFill: PN.C.text, iconInk: PN.C.bg,

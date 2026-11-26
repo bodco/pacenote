@@ -5546,9 +5546,20 @@ func teamCalendarSX1() {
 
     // the setting: master switch on by default, every calendar off until ticked
     expect(C.enabled(nil) && !C.enabled(false) && C.enabled(true), "sx1: the master switch is on when never set")
-    expect(C.ticked(nil).isEmpty && C.ticked(["a", "b"]) == ["a", "b"] && C.ticked("junk").isEmpty,
-           "sx1: no calendar is ticked when never set")
-    expect(titles(C.ticked(nil)).isEmpty, "sx1: by default nothing is shared")
+    let mike = "mike@example.com", sarah = "sarah@example.com"
+    let stored = C.storing(["a", "b"], me: mike, into: nil)
+    expect(C.ticked(nil, me: mike).isEmpty && C.ticked(stored, me: mike) == ["a", "b"] && C.ticked("junk", me: mike).isEmpty
+           && C.ticked(["a", "b"], me: mike).isEmpty, "sx1: no calendar is ticked when never set")
+    expect(titles(C.ticked(nil, me: mike)).isEmpty, "sx1: by default nothing is shared")
+    // ticks and the notice belong to the account: another account on the same Mac sees nothing ticked and the notice
+    let both = C.storing(["c"], me: sarah, into: stored)
+    expect(C.ticked(stored, me: sarah).isEmpty && C.ticked(both, me: " Mike@Example.com") == ["a", "b"]
+           && C.ticked(both, me: sarah) == ["c"] && C.ticked(stored, me: "").isEmpty,
+           "sx1: another account on this Mac shares none of the first account's calendars")
+    expect(C.ticked(C.storing([], me: mike, into: both), me: mike).isEmpty && C.ticked(C.storing([], me: mike, into: both), me: sarah) == ["c"],
+           "sx1: unticking everything clears only that account")
+    expect(C.noticeSeen(mike, me: "MIKE@example.com") && !C.noticeSeen(mike, me: sarah) && !C.noticeSeen(nil, me: mike)
+           && !C.noticeSeen(true, me: mike) && !C.noticeSeen("", me: ""), "sx1: the Home notice shows again for another account")
     expect(C.macKey("X") != C.googleKey("X"), "sx1: a macOS and a Google calendar never share a key")
     // a ticked calendar shares all its events, an unticked one nothing (macOS and Google alike)
     expect(titles([work]) == ["Orbit weekly", "Focus time"], "sx1: a ticked macOS calendar shares every event, also a solo block")
@@ -5617,6 +5628,10 @@ func teamCalendarSX1() {
            "sx1: the lead's organization changed or became two: the old organization's set is removed first")
     expect(C.cleared(204) && C.cleared(403) && C.cleared(404) && !C.cleared(401) && !C.cleared(429) && !C.cleared(500) && !C.cleared(0),
            "sx1: a refusal for good from the old organization counts as emptied, so the new one is not held back")
+    expect(!C.cleared(403, body: Data(#"{"type":"two_factor_enrollment_required"}"#.utf8))
+           && !C.cleared(403, body: Data(#"{"type":"https://pacenote/problems/two_factor_enrollment_required"}"#.utf8))
+           && C.cleared(403, body: Data(#"{"type":"not_a_member"}"#.utf8)),
+           "sx1: a two-factor setup hold is not a refusal for good: the old set is cleared again after the setup")
     expect(C.Sent.read(held.stored) == held && C.Sent.read(nil) == nil && C.Sent.read("abc|12") == nil && C.Sent.read("|1|o") == nil,
            "sx1: what the server holds is read back exactly, anything else is nothing")
 
@@ -5644,6 +5659,8 @@ func teamCalendarSX1() {
             .map { (e: C.Either<Date, Date?>) -> String in if case .left = e { return "m" } else { return "t" } }.joined()
     }
     expect(kinds(.mine) == "mm" && kinds(.team) == "tt" && kinds(.all) == "mtm", "sx1: My calls, Team and All, newest first, at most 3")
+    expect(C.isMine("u1", me: "u1") && C.isMine("U1", me: "u1") && !C.isMine("u2", me: "u1") && !C.isMine("", me: "") && !C.isMine("u1", me: ""),
+           "sx1: the lead's own calls stay under My calls, not twice as Team")
 }
 
 teamCallsB9()
