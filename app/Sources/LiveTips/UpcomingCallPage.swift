@@ -406,7 +406,18 @@ struct UpcomingCallPage: View {
     // MARK: tabs
 
     private var setupTab: some View {
-        CallSetupView(model: model, mode: .page, onStart: { start() }, onCancel: { snap?.restore(model) }, onSave: { save() })
+        // PB-134: Save and Cancel end the edit and close the page (Save used to store silently, Cancel to revert and stay)
+        CallSetupView(model: model, mode: .page, onStart: { start() },
+                      onCancel: { exitSetup(.cancel) }, onSave: { exitSetup(.save) })
+    }
+
+    private func exitSetup(_ a: SetupPageExit.Action) {
+        SetupPageExit.run(a, persist: { save() }, restore: { snap?.restore(model) }, leave: leavePage)
+    }
+
+    /// Back to where the page was opened from, only while this call's page is the one on top.
+    private func leavePage() {
+        if HomeNav.shared.path.last == .upcoming(model.id.uuidString) { HomeNav.shared.back() }
     }
 
     @ViewBuilder private var briefTab: some View {
