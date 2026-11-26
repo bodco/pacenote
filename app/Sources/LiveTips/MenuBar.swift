@@ -215,11 +215,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func application(_ application: NSApplication, open urls: [URL]) {
         // PB-14: the invitation email's pacenote://invite/<id> opens Settings > Account with the open invites (it waits
         // for sign-in and Home like a call link; the pending time is shared, the newest link wins)
-        if let invite = urls.lazy.compactMap({ InviteLink.id(of: $0) }).first {
+        // (a damaged invite link waits the same way with an empty id and gets the invite notice, not the call one)
+        if let invite = urls.lazy.compactMap({ InviteLink.id(of: $0) }).first ?? (urls.contains(where: InviteLink.isInvite) ? "" : nil) {
             pendingInviteLink = invite
             pendingCallLink = nil
             pendingCallLinkAt = Date()
-            AppLog.app("invite link: received")
+            AppLog.app("invite link: received\(invite.isEmpty ? " (not an invite id)" : "")")
             MainActor.assumeIsolated { if !gatedToSignIn() { takePendingCallLink() } }
             return
         }
@@ -248,10 +249,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let onboarded = UserDefaults.standard.bool(forKey: "onboardingDone") || UserDefaults.standard.bool(forKey: "onboarded")
             guard PacenoteServer.gate(sessionKnown: a.sessionKnown, signedIn: a.signedIn, onboarded: onboarded, callLive: callIsLive) == .home else { return }
             pendingInviteLink = nil
+            if invite.isEmpty {
+                openHome()
+                NoticeCenter.shared.post(L("org.invite.link.notOpen"), level: .warning)
+                return
+            }
             Task { @MainActor in
                 // open: Settings > Account shows it on top with Join...; not open: Home with the notice (the
                 // organizations section with no invites sits under Advanced, where the line would not be seen)
-                if let key = await a.inviteLinkProblem(invite) {
+                let key = await a.inviteLinkProblem(invite)
+                // a call started or the person signed out during the request: wait again (routeSignIn takes it after
+                // the call or the sign-in, stillWanted still drops it), unless a newer link came meanwhile
+                let onboardedNow = UserDefaults.standard.bool(forKey: "onboardingDone") || UserDefaults.standard.bool(forKey: "onboarded")
+                guard self.homeReady, PacenoteServer.gate(sessionKnown: a.sessionKnown, signedIn: a.signedIn, onboarded: onboardedNow,
+                                                          callLive: self.callIsLive) == .home else {
+                    if self.pendingInviteLink == nil, self.pendingCallLink == nil {
+                        self.pendingInviteLink = invite
+                        AppLog.app("invite link: waiting again (left Home during the request)")
+                    } else { AppLog.app("invite link: dropped (a newer link came during the request)") }
+                    return
+                }
+                if let key {
                     self.openHome()
                     NoticeCenter.shared.post(L(key), level: .warning)
                 } else { SettingsWindow.show(tab: "account") }

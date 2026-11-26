@@ -6772,6 +6772,14 @@ func inviteLinkPB14() {
                 "pacenote://invite/..", "pacenote://call/\(id)", "https://invite/\(id)"] {
         expect(URL(string: bad).flatMap { InviteLink.id(of: $0) } == nil, "PB-14: \(bad) is not an invite link")
     }
+    // a damaged invite link is still an invite link (invite notice, never the "not a call" one)
+    for damaged in ["pacenote://invite/", "pacenote://invite", "pacenote://invite/abc", "pacenote://invite/\(id)/accept",
+                    "pacenote://invite/..", "PACENOTE://INVITE/abc", InviteLink.url(id: id)] {
+        expect(URL(string: damaged).map(InviteLink.isInvite) == true, "PB-14: \(damaged) gets the invite notice")
+    }
+    for other in ["pacenote://call/\(id)", "https://invite/\(id)", "pacenote://invites/\(id)"] {
+        expect(URL(string: other).map(InviteLink.isInvite) == false, "PB-14: \(other) is not an invite link at all")
+    }
     // a call link is still a call link, an invite link is not a call (it never gets the "not a call" notice)
     expect(URL(string: "pacenote://call/2026-11-25-1455-acme-demo").flatMap { CallLink.id(of: $0) } == "2026-11-25-1455-acme-demo",
            "PB-14: call links unchanged")

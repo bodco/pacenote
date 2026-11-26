@@ -65,6 +65,9 @@ public enum InviteLink {
         return uuid.uuidString.lowercased()
     }
 
+    /// Any `pacenote://invite...` link, a damaged one too: it gets the invite notice, never the call one.
+    public static func isInvite(_ u: URL) -> Bool { CallLink.isPacenote(u) && u.host?.lowercased() == host }
+
     public static func url(id: String) -> String { "\(CallLink.scheme)://\(host)/\(id.lowercased())" }
 
     /// What the app says once the open invites are loaded: nil when the invite is among them (its line is the answer),
