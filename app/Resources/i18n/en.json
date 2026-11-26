@@ -2351,7 +2351,7 @@
  "people.merge": "Merge",
  "people.willMean": "{list} will mean {name}",
  "telemetry.toggle": "Help improve Pacenote",
- "telemetry.toggle.sub": "Sends which screens and features you use, errors by code and how fast things are, never the words of a call, names, titles or files. When you are signed in it is linked to your account, so your organization's owner and admins see your usage totals (last active, calls, hours, which features), never the screens and events themselves. On by default. An organization can turn it on for work in that organization; then this switch covers everything else.",
+ "telemetry.toggle.sub": "Sends which screens and features you use, errors by code, how fast things are and, per call, how many tips came, how late and how they were rated (scores only), never the words of a call, names, titles or files. When you are signed in it is linked to your account, so your organization's owner and admins see your usage totals (last active, calls, hours, which features), never the screens and events themselves. On by default. An organization can turn it on for work in that organization; then this switch covers everything else.",
  "telemetry.preview": "Show what is sent",
  "telemetry.previewHelp": "Writes the batches waiting to go to the usage folder and shows them in Finder",
  "telemetry.nowOn": "Help improve Pacenote is on. Every hour the author gets which screens and features you use, errors by code and speed, never the words of a call, names, titles or files. To turn it off: Settings > General > Privacy.",

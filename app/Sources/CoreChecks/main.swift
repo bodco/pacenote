@@ -5846,6 +5846,7 @@ componentsD3()
 whatsNewD3()
 updatesD3()
 orgsB6b()
+callQualityPB93()
 prepSecuritySEC01()
 projectsWizard0170()
 // MARK: 2026-11-19 (theme pass, stage 1): the preparation estimate on Home ("Prepare brief · ~40 s")
@@ -5858,6 +5859,228 @@ func prepEstimateTP1() {
     expect(PrepEstimate.seconds(ledger: "") == nil, "tp1: no ledger, no estimate")
     expect(PrepEstimate.rounded(41) == (40, false) && PrepEstimate.rounded(4) == (10, false), "tp1: seconds round to 10, at least 10")
     expect(PrepEstimate.rounded(170) == (3, true), "tp1: from 90 s whole minutes")
+}
+
+/// PB-93 (CQ4, spec docs/specs/PB-90-cq1-call-quality.md 5 and 8): call_quality and tip_scored from a quality.json.
+func callQualityPB93() {
+    typealias Q = CallQualityEvents
+    typealias A = Analytics
+    let fixture = #"""
+    {"format_version": 1, "rules_version": "0.3.0", "app_version": "0.28.0",
+     "call": {"ended": "2026-11-25T14:32:10Z", "minutes": 42, "type": "sales", "brief": "chosen", "sheet": "quick",
+              "lines": 512, "other_lines": 260, "muted_s": 0},
+     "local": {"tips_shown": 17, "by_kind": {"tip": 12, "answer": 4, "fact": 1}, "retracted": 1, "lag_p50_s": 6,
+               "lag_p90_s": 19, "late": 3, "rated": 4, "used": 2, "partly": 1, "not_useful": 1, "pinned": 1, "hidden": 2,
+               "asks": 9, "asks_open": 2, "asks_muted": 0},
+     "eligibility": {"eligible": true, "why": "judged", "rule": "quality.yaml schema 1", "decided": "2026-11-25T14:32:12Z"},
+     "judge": {"state": "done", "why": "judged", "route": "api", "provider": "claude_api", "model": "claude-sonnet-5-5",
+               "rubric": "v2", "started": "2026-11-25T14:40:02Z", "seconds": 71, "tips_judged": 2,
+               "tokens_in": 15800, "tokens_out": 2100, "cost_usd": 0.07, "estimate_usd": 0.08,
+               "tips": [{"uid": "t-0412", "kind": "tip", "at": "00:12:31", "lag_s": 5, "useful": 4, "timely": true,
+                         "correct": "yes", "concrete": true, "redundant": false, "reason_code": "good",
+                         "reason": "Gave the renewal date before Mike asked twice.", "rated": "used"},
+                        {"uid": "t-0420", "kind": "answer", "at": "00:20:02", "lag_s": 31, "useful": 2, "timely": false,
+                         "correct": "unknown", "concrete": false, "redundant": true, "reason_code": "late",
+                         "reason": "Came after Emily had answered."}],
+               "summary": {"useful_avg": 3.0, "timely_pct": 50, "correct_pct": 100, "concrete_pct": 50}}}
+    """#
+    let q = (try? JSONSerialization.jsonObject(with: Data(fixture.utf8))) as? [String: Any] ?? [:]
+    expect(Q.isFinal(q) && !Q.alreadySent(q), "pb93: a done judge is final")
+    let evs = Q.events(q, personalOn: true, qualityOn: true)
+    expect(evs.map(\.e) == ["call_quality", "tip_scored", "tip_scored"], "pb93: one call_quality and a tip_scored per judged tip")
+    // every parameter passes the catalog as the server checks it: nothing dropped, so no free text could go
+    for x in evs {
+        let c = A.clean(x.e, x.p, scr: nil)
+        expect(c != nil && c?.dropped == 0 && c?.p.count == x.p.count, "pb93: \(x.e) passes the catalog whole")
+    }
+    let cq = evs[0].p
+    expect(cq["judged"] as? Bool == true && cq["why"] as? String == "judged" && cq["type"] as? String == "sales"
+           && cq["brief"] as? String == "chosen" && cq["minutes"] as? Int == 42 && cq["tips"] as? Int == 17
+           && cq["lag_p50"] as? Int == 6 && cq["lag_p90"] as? Int == 19 && cq["late"] as? Int == 3 && cq["asks_open"] as? Int == 2,
+           "pb93: call_quality local numbers")
+    expect(cq["scored"] as? Int == 2 && cq["useful_avg"] as? Int == 60 && cq["timely_pct"] as? Int == 50
+           && cq["provider"] as? String == "claude_api" && cq["model"] as? String == "claude-sonnet-5-5" && cq["judge_s"] as? Int == 71,
+           "pb93: call_quality judge numbers (useful_avg = mean x 20)")
+    let t1 = evs[1].p, t2 = evs[2].p
+    expect(t1["kind"] as? String == "tip" && t1["useful"] as? Int == 4 && t1["correct"] as? String == "yes"
+           && t1["reason"] as? String == "good" && t1["rated"] as? String == "used" && t1["lag"] as? Int == 5
+           && t1["type"] as? String == "sales" && t1["provider"] as? String == "claude_api", "pb93: tip_scored values")
+    expect(t2["rated"] as? String == "none" && t2["reason"] as? String == "late" && t2["timely"] as? Bool == false,
+           "pb93: a tip the PM did not rate is none")
+    let all = evs.map { "\($0.p)" }.joined()
+    expect(!all.contains("Mike") && !all.contains("Emily") && !all.contains("t-0412") && !all.contains("00:12:31"),
+           "pb93: never the judge's reason text, a uid or a time")
+    // a bad reason is dropped by the catalog (the server does the same)
+    expect(!A.valid("tip_scored", "reason", "quality_reason", "Came late", scr: nil)
+           && A.clean("tip_scored", ["reason": "bad_reason", "useful": 3], scr: nil)?.dropped == 1, "pb93: a bad reason is dropped")
+    // the switches: Rate tips off, or Help improve off (an organization's policy): call_quality alone, no judge data
+    for (personal, quality) in [(true, false), (false, true), (false, false)] {
+        let e = Q.events(q, personalOn: personal, qualityOn: quality)
+        expect(e.map(\.e) == ["call_quality"] && e[0].p["judged"] as? Bool == false && e[0].p["scored"] == nil
+               && e[0].p["useful_avg"] == nil && e[0].p["provider"] == nil
+               && e[0].p["why"] as? String == (personal ? "off" : "analytics_off"), "pb93: switches \(personal) \(quality)")
+    }
+    // not final yet (queued or running): nothing; not eligible: call_quality with the skip reason, no judge data
+    var queued = q; queued["judge"] = ["state": "queued"]
+    expect(Q.events(queued, personalOn: true, qualityOn: true).isEmpty, "pb93: a queued judge sends nothing yet")
+    var skipped = q; skipped["judge"] = nil; skipped["eligibility"] = ["eligible": false, "why": "short"]
+    let sk = Q.events(skipped, personalOn: true, qualityOn: true)
+    expect(sk.map(\.e) == ["call_quality"] && sk[0].p["why"] as? String == "short" && sk[0].p["judged"] as? Bool == false,
+           "pb93: a skipped call sends its reason")
+    var pending = q; pending["judge"] = nil; pending["eligibility"] = ["eligible": true, "why": "judged"]
+    expect(Q.events(pending, personalOn: true, qualityOn: true).isEmpty, "pb93: eligible without a judge yet sends nothing")
+    var failed = q; failed["judge"] = ["state": "failed", "route": "openai"]
+    let fe = Q.events(failed, personalOn: true, qualityOn: true)
+    expect(fe.map(\.e) == ["call_quality"] && fe[0].p["why"] as? String == "failed" && fe[0].p["judged"] as? Bool == false,
+           "pb93: a failed judge")
+    // partial: judged, why partial; codex names no model the catalog takes, so none goes
+    var partial = q; var j = q["judge"] as? [String: Any] ?? [:]; j["state"] = "partial"; j["route"] = "codex"; j["model"] = "codex/default"
+    partial["judge"] = j
+    let pe = Q.events(partial, personalOn: true, qualityOn: true)
+    expect(pe[0].p["judged"] as? Bool == true && pe[0].p["why"] as? String == "partial" && pe[0].p["model"] == nil
+           && pe[0].p["provider"] as? String == "codex", "pb93: partial, and no model for codex")
+    // review round 8 (B2, spec 6 "A switch turned off during a run"): CQ3 marks such a run judge.send false. Its scores
+    // never go, even when both switches are back on by the sweep: one call_quality, not judged, no judge fields
+    func stopped(_ change: [String: Any]) -> [String: Any] {
+        var s = q; var sj = q["judge"] as? [String: Any] ?? [:]
+        for (k, v) in change { sj[k] = v }
+        s["judge"] = sj
+        return s
+    }
+    func noScores(_ e: [(e: String, p: [String: Any])]) -> Bool {
+        e.map(\.e) == ["call_quality"] && e[0].p["judged"] as? Bool == false
+            && ["scored", "useful_avg", "timely_pct", "correct_pct", "concrete_pct", "provider", "model", "judge_s"].allSatisfy { e[0].p[$0] == nil }
+    }
+    let marked1 = Q.events(stopped(["state": "partial", "why": "off", "send": false]), personalOn: true, qualityOn: true)
+    expect(noScores(marked1) && marked1[0].p["why"] as? String == "off", "pb93: a run Rate tips stopped (marked off) sends no scores")
+    let marked2 = Q.events(stopped(["state": "failed", "why": "analytics_off", "send": false]), personalOn: true, qualityOn: true)
+    expect(noScores(marked2) && marked2[0].p["why"] as? String == "analytics_off", "pb93: a run Help improve stopped, why analytics_off")
+    // the stop signal alone (the mark did not run): partial with send false, why from the judge
+    let term = Q.events(stopped(["state": "partial", "why": "partial", "send": false]), personalOn: true, qualityOn: true)
+    expect(noScores(term) && term[0].p["why"] as? String == "partial", "pb93: partial with send false sends no scores")
+    let termOff = Q.events(stopped(["state": "partial", "why": "partial", "send": false]), personalOn: true, qualityOn: false)
+    expect(noScores(termOff) && termOff[0].p["why"] as? String == "off", "pb93: and the switch that is off now names the why")
+    // a switch turned off while the call waited: CQ2 said eligible (why judged), the judge not_eligible with why off
+    var waited = q; waited["judge"] = ["state": "not_eligible", "why": "off", "send": false]
+    let we = Q.events(waited, personalOn: true, qualityOn: true)
+    expect(noScores(we) && we[0].p["why"] as? String == "off", "pb93: stopped while waiting goes with why off, not judged \(we.first?.p["why"] ?? "")")
+    // never "not judged" with why judged, whatever the file and the switches
+    for f in [q, partial, failed, skipped, waited, stopped(["send": false]), stopped(["state": "partial", "send": false])] {
+        for (pOn, qOn) in [(true, true), (true, false), (false, true), (false, false)] {
+            for e in Q.events(f, personalOn: pOn, qualityOn: qOn) where e.e == "call_quality" {
+                expect(e.p["judged"] as? Bool == true || e.p["why"] as? String != "judged",
+                       "pb93: not judged never says why judged (\(pOn) \(qOn))")
+            }
+        }
+    }
+    // at most 20 tip_scored; only the judged kinds
+    var many = q; var mj = q["judge"] as? [String: Any] ?? [:]
+    mj["tips"] = (0..<25).map { i in ["kind": i == 0 ? "agenda" : "tip", "useful": 3, "lag_s": 4000 + i, "reason_code": "generic"] as [String: Any] }
+    many["judge"] = mj
+    let me = Q.events(many, personalOn: true, qualityOn: true).filter { $0.e == "tip_scored" }
+    expect(me.count == 20 && me.allSatisfy { $0.p["kind"] as? String == "tip" }, "pb93: at most 20, judged kinds only")
+    // sent once: markSent keeps the other sections and stops a second send; a wrong format sends nothing
+    let sent = Q.markSent(q, tipScored: 2, now: Date(timeIntervalSince1970: 1_795_000_000))
+    expect(Q.alreadySent(sent) && Q.events(sent, personalOn: true, qualityOn: true).isEmpty
+           && (sent["judge"] as? [String: Any])?["tips"] != nil && (sent["sent"] as? [String: Any])?["tip_scored"] as? Int == 2,
+           "pb93: sent once, other sections kept")
+    var old = q; old["format_version"] = 2
+    expect(Q.events(old, personalOn: true, qualityOn: true).isEmpty, "pb93: an unknown format sends nothing")
+    expect(Q.path(transcript: "/tmp/x/2026-11-25-1000-acme-sync.app.md").hasSuffix("2026-11-25-1000-acme-sync.app.quality.json"),
+           "pb93: the file next to the call's other sidecars")
+    // the Rate tips switch is on by default and survives a config without the key
+    let cfg = try? JSONDecoder().decode(AppConfig.self, from: Data("{}".utf8))
+    expect(AppConfig().shareQuality && cfg?.shareQuality == true, "pb93: Rate tips on some calls is on by default")
+    let off = try? JSONDecoder().decode(AppConfig.self, from: Data(#"{"shareQuality": false}"#.utf8))
+    expect(off?.shareQuality == false, "pb93: Rate tips off is kept")
+    expect(A.catalog.screens["console_analytics"]?.contains("quality") == true, "pb93: the console Quality page is in the catalog")
+    // review round 6: Help improve turned off while an organization keeps analytics on; the judge's scores already
+    // queued for that organization do not stay (the policy covers usage, not the judge), its other events do
+    let qd = FileManager.default.temporaryDirectory.appendingPathComponent("pn-pb93-q-\(UUID().uuidString)")
+    let fq = A.Queue(dir: qd), t0 = Date(timeIntervalSince1970: 1_795_000_000)
+    let hh = A.Header(install: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", machine: nil, appVersion: "0.28.0", build: "1",
+                      osVersion: "14.6", arch: "arm64", uiLang: "en", rulesVersion: "0.3.0")
+    let unjudged = Q.events(q, personalOn: false, qualityOn: true)[0].p
+    let queuedEvs: [(String, [String: Any], String?)] = [("call_quality", cq, "t1"), ("tip_scored", t1, "t1"),
+        ("call_quality", unjudged, "t1"), ("tip_shown", ["kind": "tip"], "t1"), ("tip_scored", t2, nil), ("tip_shown", ["kind": "tip"], "t2")]
+    for (i, x) in queuedEvs.enumerated() {
+        fq.append(A.Event(e: x.0, t: t0, s: "s1", seq: i + 1, scr: nil, p: x.1, ms: nil, o: x.2), signedIn: true)
+    }
+    _ = fq.seal(hh, now: t0)
+    let dropped = fq.filter { r, ev in Q.keptWhenSwitchedOff(route: r, ev, on: ["t1"], defaultOrg: "t1") }
+    let kept = fq.batches.compactMap { fq.read($0) }.flatMap { ($0.body["events"] as? [[String: Any]]) ?? [] }
+    let keptNames = kept.map { "\($0["e"] ?? "")" }
+    expect(dropped == 4 && keptNames == ["call_quality", "tip_shown"]
+           && (kept.first?["p"] as? [String: Any])?["judged"] as? Bool == false && (kept.first?["p"] as? [String: Any])?["useful_avg"] == nil,
+           "pb93: switch off with an organization on keeps no judge scores \(keptNames)")
+    expect(Q.needsPersonal(["e": "tip_scored"]) && Q.needsPersonal(["e": "call_quality", "p": ["judged": true]])
+           && !Q.needsPersonal(["e": "call_quality", "p": ["judged": false]]) && !Q.needsPersonal(["e": "tip_shown"]),
+           "pb93: only judge events need the personal switch")
+    expect(!Q.keptWhenSwitchedOff(route: "batch", ["e": "tip_shown", "o": "t1"], on: ["t1"], defaultOrg: nil)
+           && !Q.keptWhenSwitchedOff(route: "events", ["e": "tip_shown"], on: ["t1"], defaultOrg: nil)
+           && Q.keptWhenSwitchedOff(route: "events", ["e": "tip_shown", "o": "T1"], on: ["t1"], defaultOrg: nil),
+           "pb93: the organization rule as before (signed in, an organization that is on)")
+    fq.clear()
+    // review round 7 (B1): the file turns final after the call ended; the launch and hourly sweep sends it once
+    let fm = FileManager.default
+    let live = fm.temporaryDirectory.appendingPathComponent("pn-pb93-live-\(UUID().uuidString)/live").path
+    let now = Date(timeIntervalSince1970: 1_795_000_000)            // 2026-11-18
+    let call = CallLayout.folder(live: live, date: "2026-11-16", slug: "acme-sync", create: true)
+    let transcript = (call as NSString).appendingPathComponent("2026-11-16-1000-acme-sync.app.md")
+    let qf = Q.path(transcript: transcript)
+    expect(qf.contains("/.work/"), "pb93 sweep: the file in .work/")
+    var sentEvents: [String] = []
+    func sweep(mayGo: Bool = true) -> Int {
+        Q.recentFiles(live: live, now: now).reduce(0) { n, f in
+            n + Q.sendOnce(path: f, personalOn: true, qualityOn: true, mayGo: mayGo, now: now) { e, _ in sentEvents.append(e) }
+        }
+    }
+    expect(sweep() == 0 && sentEvents.isEmpty, "pb93 sweep: no quality file yet, nothing")
+    func write(_ obj: [String: Any], _ path: String) {
+        try? JSONSerialization.data(withJSONObject: obj).write(to: URL(fileURLWithPath: path))
+    }
+    write(queued, qf)
+    expect(sweep() == 0 && sentEvents.isEmpty, "pb93 sweep: an unfinished file, nothing")
+    write(skipped, qf)                                              // CQ2 decided after the call ended
+    expect(Q.recentFiles(live: live, now: now) == [qf] && sweep() == 1 && sentEvents == ["call_quality"],
+           "pb93 sweep: the final file goes once \(sentEvents)")
+    expect(sweep() == 0 && sentEvents == ["call_quality"], "pb93 sweep: a second sweep sends nothing")
+    let marked = (try? JSONSerialization.jsonObject(with: fm.contents(atPath: qf) ?? Data())) as? [String: Any] ?? [:]
+    expect(Q.alreadySent(marked) && (marked["eligibility"] as? [String: Any])?["why"] as? String == "short", "pb93 sweep: sent written, the rest kept")
+    // a writer that changes the file between read and write: not marked, not sent; the next sweep sends it
+    let call2 = CallLayout.folder(live: live, date: "2026-11-17", slug: "beta-review", create: true)
+    let qf2 = Q.path(transcript: (call2 as NSString).appendingPathComponent("2026-11-17-0900-beta-review.app.md"))
+    write(q, qf2); sentEvents = []
+    let raced = Q.sendOnce(path: qf2, personalOn: true, qualityOn: true, mayGo: true, now: now,
+                           beforeWrite: { write(failed, qf2) }) { e, _ in sentEvents.append(e) }
+    expect(raced == 0 && sentEvents.isEmpty && !Q.alreadySent((try? JSONSerialization.jsonObject(with: fm.contents(atPath: qf2) ?? Data())) as? [String: Any] ?? [:]),
+           "pb93 sweep: a file changed meanwhile is left as the writer made it")
+    expect(sweep() == 1 && sentEvents == ["call_quality"], "pb93 sweep: and goes on the next sweep")
+    // nothing may go (switch off, no organization on): the file is closed with no scores counted, nothing tracked
+    let call3 = CallLayout.folder(live: live, date: "2026-11-17", slug: "gamma-demo", create: true)
+    let qf3 = Q.path(transcript: (call3 as NSString).appendingPathComponent("2026-11-17-1100-gamma-demo.app.md"))
+    write(q, qf3); sentEvents = []
+    expect(sweep(mayGo: false) == 0 && sentEvents.isEmpty, "pb93 sweep: nothing tracked when nothing may go")
+    let closed = (try? JSONSerialization.jsonObject(with: fm.contents(atPath: qf3) ?? Data())) as? [String: Any] ?? [:]
+    expect(Q.alreadySent(closed) && (closed["sent"] as? [String: Any])?["tip_scored"] as? Int == 0 && sweep() == 0,
+           "pb93 sweep: closed with tip_scored 0, never sent later")
+    // review round 8 (B2): a run a switch stopped, swept with both switches on again: call_quality alone, tip_scored 0
+    let call4 = CallLayout.folder(live: live, date: "2026-11-17", slug: "delta-sync", create: true)
+    let qf4 = Q.path(transcript: (call4 as NSString).appendingPathComponent("2026-11-17-1300-delta-sync.app.md"))
+    write(stopped(["state": "partial", "why": "partial", "send": false]), qf4); sentEvents = []
+    let swept4 = sweep()
+    let closed4 = (try? JSONSerialization.jsonObject(with: fm.contents(atPath: qf4) ?? Data())) as? [String: Any] ?? [:]
+    expect(swept4 == 1 && sentEvents == ["call_quality"] && (closed4["sent"] as? [String: Any])?["tip_scored"] as? Int == 0,
+           "pb93 sweep: a stopped run sends no tip_scored \(sentEvents)")
+    // older than the window, a legacy flat call in live/, and a file that is not a quality file
+    let oldCall = CallLayout.folder(live: live, date: "2026-10-01", slug: "old-call", create: true)
+    write(skipped, Q.path(transcript: (oldCall as NSString).appendingPathComponent("2026-10-01-1000-old-call.app.md")))
+    let flat = (live as NSString).appendingPathComponent("2026-11-15-1400-flat-call.app.quality.json")
+    write(skipped, flat)
+    let found = Q.recentFiles(live: live, now: now)
+    expect(!found.contains { $0.contains("old-call") } && found.contains(flat) && found.allSatisfy { $0.hasSuffix(Q.suffix) },
+           "pb93 sweep: the last 14 days only, both layouts")
+    try? fm.removeItem(atPath: (live as NSString).deletingLastPathComponent)
 }
 
 // MARK: 2026-11-18 (redesign block 1): the style setting (Settings > General > Appearance)
