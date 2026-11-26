@@ -86,11 +86,11 @@ final class UpNext: ObservableObject {
         if items.count != before { persist() }
     }
 
-    /// Adds or updates a call; the list is ordered by the call time.
-    func save(_ m: StartCallModel) {
+    /// Adds or updates a call; the list is ordered by the call time. False: upnext.json could not be written (PB-134).
+    @discardableResult func save(_ m: StartCallModel) -> Bool {
         if !contains(m) { items.append(m) }
         items.sort { $0.callDate < $1.callDate }
-        persist()
+        return persist()
     }
 
     /// Takes a call off the list. `keepPrep`: the call is being started, so its preparation goes on
@@ -185,7 +185,8 @@ final class UpNext: ObservableObject {
         var deck: DeckSetup?              // 0.8.5; older files have none
     }
 
-    private func persist() {
+    /// False when the list could not be encoded or written (PB-134, review 1: the page's Save must not close then).
+    @discardableResult private func persist() -> Bool {
         let list = items.map { m in
             Saved(id: m.id.uuidString, target: m.target, title: m.title, audience: m.audience, callType: m.callType,
                   publicCall: m.publicCall, hiringRole: m.hiringRole, tipModel: m.tipModel, language: m.language,
@@ -194,9 +195,14 @@ final class UpNext: ObservableObject {
                   calEventID: m.calEventID, seriesKey: m.seriesKey, deck: m.deck.phase == .none ? nil : m.deck)
         }
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601; enc.outputFormatting = [.prettyPrinted]
-        if let d = try? enc.encode(list) {
+        do {
+            let d = try enc.encode(list)
             try? FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? d.write(to: path, options: .atomic)
+            try d.write(to: path, options: .atomic)
+            return true
+        } catch {
+            AppLog.app("upnext: save failed: \(error.localizedDescription)")
+            return false
         }
     }
 

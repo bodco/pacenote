@@ -56,6 +56,7 @@ struct UpcomingCallPage: View {
     @State private var exporting = false
     @State private var compareN: Int?
     @State private var snap: SetupSnap?
+    @State private var saveFailed = false        // PB-134 (review 1): Save could not write the call, the page stays
     @State private var note = ""
     @State private var confirmAgain = false
     @State private var newTask = ""
@@ -386,10 +387,12 @@ struct UpcomingCallPage: View {
         pending.restore(model)
     }
 
-    private func save() {
+    /// False when the call could not be written: the snapshot keeps the stored values, so the edits stay unsaved.
+    @discardableResult private func save() -> Bool {
         model.useDefaultTargetIfEmpty()
-        upnext.save(model)
+        guard upnext.save(model) else { return false }
         snap = SetupSnap(model)
+        return true
     }
 
     /// Leaving with unsaved Setup changes: ask, never drop them silently. 0.26.0 (block 3): a bar on top of the
@@ -413,7 +416,19 @@ struct UpcomingCallPage: View {
     // MARK: tabs
 
     private var setupTab: some View {
-        CallSetupView(model: model, mode: .page, onStart: { start() }, onCancel: { snap?.restore(model) }, onSave: { save() })
+        // PB-134: Save and Cancel end the edit and close the page (Save used to store silently, Cancel to revert and stay)
+        // review 1: a Save that could not write keeps the page, with a note next to the Save button
+        CallSetupView(model: model, mode: .page, onStart: { start() },
+                      onCancel: { exitSetup(.cancel) }, onSave: { exitSetup(.save) },
+                      pageNote: saveFailed ? L("page.saveFailed") : nil)
+    }
+
+    /// Back to where the page was opened from (only while this call's page is on top); a failed Save stays here.
+    private func exitSetup(_ a: SetupPageExit.Action) {
+        let r = SetupPageExit.run(a, path: HomeNav.shared.path, page: HomeNav.Route.upcoming(model.id.uuidString),
+                                  persist: { save() }, restore: { snap?.restore(model) })
+        saveFailed = r.outcome == .saveFailed
+        if r.path != HomeNav.shared.path { HomeNav.shared.path = r.path }
     }
 
     @ViewBuilder private var briefTab: some View {

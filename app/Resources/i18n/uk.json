@@ -2007,6 +2007,7 @@
  "page.unsaved.title": "Зберегти зміни в {title}?",
  "page.unsaved.body": "Налаштування змінено, але не збережено.",
  "page.unsaved.discard": "Скасувати зміни",
+ "page.saveFailed": "Pacenote не зміг зберегти цей дзвінок на цьому Mac. Ваші зміни лишились тут; спробуйте Зберегти ще раз.",
  "page.brief.none": "Брифу ще немає",
  "page.brief.getReady": "Підготуватися · 2 хв",
  "page.tasks.onYou": "НА ТОБІ",

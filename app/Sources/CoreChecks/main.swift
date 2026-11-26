@@ -7671,5 +7671,6 @@ func salesScorePB113() {
     expect(TeamCalls.week(f.date(from: "2026-11-26T12:00:00Z")!) == "2026-W48", "PB-113: ISO week")
 }
 salesScorePB113()
+setupPageExitPB134()
 print("core checks: \(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

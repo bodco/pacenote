@@ -2007,6 +2007,7 @@
  "page.unsaved.title": "Save the changes to {title}?",
  "page.unsaved.body": "The setup was changed and not saved.",
  "page.unsaved.discard": "Discard",
+ "page.saveFailed": "Pacenote could not save this call on this Mac. Your changes are still here; try Save again.",
  "page.brief.none": "No brief yet",
  "page.brief.getReady": "Get ready · 2 min",
  "page.tasks.onYou": "ON YOU",
