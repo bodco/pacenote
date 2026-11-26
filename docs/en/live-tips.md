@@ -2695,7 +2695,7 @@ today?" is still only offered with Move to Sources.
 Google Docs, Sheets and Slides are read with your Google account as before. Other Drive files (a PDF or a Word file
 behind a `/file/d/` link) are not readable with those permissions: such a source says No access with **Confirm in
 Google**. The button opens Google Picker on that one file (the file from the link is already selected); confirm it
-and Pacenote reads only that file, keeps its copy in the project's `live/google` folder and the source turns Access
+and Pacenote reads only that file, keeps its text in the project's `live/google` folder and the source turns Access
 ok. This uses the same "files you create or pick" Google permission (`drive.file`) as the export to Google Docs;
 Pacenote never asks for access to all of your Drive. If Google Picker is not set up in your build, the button opens
 the file in the browser and says so in one line; save the file and add it as a file. If your Google account was
@@ -2712,10 +2712,16 @@ Pacenote downloads the file as it is (nothing is copied or converted in your Dri
 | Google Sheet | every sheet by name (up to 20, 400 rows each) |
 | Google Slides | slide text and speaker notes |
 | Word (.docx) | text, headings, lists, tables, content controls (not headers and footers) |
-| Excel (.xlsx), CSV | every sheet by name, hidden ones marked; cells as a table, a formula as its value, dates as dates (up to 2,000 rows a sheet) |
+| Excel (.xlsx, .xls), CSV | every sheet by name, hidden ones marked; cells as a table, a formula as its value, dates as dates (up to 2,000 rows a sheet) |
 | PowerPoint (.pptx) | slide text and speaker notes (hidden slides are skipped) |
 | PDF | the text layer, page by page |
-| Not read | images, scans without text, password-protected files, old .xls and .ppt (save as .xlsx or .pptx) |
+| Not read | images, scans without text, password-protected files, old .ppt and Excel 95 or older .xls (save as .pptx or .xlsx) |
+
+The downloaded file is temporary: it waits in a folder only your Mac user can open (in Pacenote's Application
+Support folder, never in the project), is read right away and deleted, also after an error or a cancel; a download
+left by a quit or a crash is deleted when Pacenote starts. Only the text stays, as `live/google/google-file-<id>.md`.
+A file confirmed with an earlier version, whose original is still in `live/google`, is turned into that text copy
+the next time the preparation reads it, and the original is deleted.
 
 Each source on the prep screen says what was read: **Read in full**, **Cut** with how much (for example "2000 of
 5310 rows read (size limit)"), or **Not read** with the reason and what to do.

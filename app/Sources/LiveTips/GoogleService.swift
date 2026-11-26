@@ -386,10 +386,10 @@ final class GoogleService: ObservableObject {
     // MARK: a Drive file confirmed in Google Picker
 
     /// 0.10.0 (Meeting Sheet, Google Picker): downloads one Drive file the PM confirmed in Google Picker (drive.file
-    /// covers exactly that file) into `folder` as google-file-<id16>.<ext>. Returns the local path.
-    /// PB-116: an uploaded file (Word, Excel, PowerPoint, PDF, CSV) is downloaded as it is (files.get alt=media) and
-    /// parsed on this Mac (sheet/readers.py); a native Google file is read through its API (every tab, every sheet) and
-    /// kept as Markdown. Nothing is copied or converted in the PM's Drive.
+    /// covers exactly that file) and keeps its text in `folder` as google-file-<id16>.md. Returns the local path.
+    /// PB-116: an uploaded file (Word, Excel, PowerPoint, PDF, CSV) is downloaded as it is (files.get alt=media) to a
+    /// temporary folder, parsed on this Mac (sheet/readers.py) and deleted; a native Google file is read through its API
+    /// (every tab, every sheet) and kept as Markdown. Nothing is copied or converted in the PM's Drive.
     func downloadDriveFile(id: String, account: String, folder: String, mimeType: String = "", name: String = "") async throws -> String {
         let token = try await accessToken(account)
         var mime = mimeType, title = name
@@ -415,11 +415,34 @@ final class GoogleService: ObservableObject {
             let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] ?? [:]
             throw GoogleError.http(code, ((o["error"] as? [String: Any])?["message"] as? String) ?? "")
         }
+        // PB-116 (owner, 26.11): the original goes only to a temporary owner-only folder, is parsed there and deleted
+        // (also on an error or a cancel); only its text copy stays in `folder`. A quit in the middle: sweepDownloads.
+        let tmp = try GoogleDriveCopy.makeTempFolder(root: Self.downloadRoot)
+        defer { try? FileManager.default.removeItem(atPath: tmp) }
+        let src = (tmp as NSString).appendingPathComponent(GoogleDriveCopy.fileName(id: id, mimeType: mime, name: title))
+        try d.write(to: URL(fileURLWithPath: src), options: .atomic)
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-        let path = (folder as NSString).appendingPathComponent(GoogleDriveCopy.fileName(id: id, mimeType: mime, name: title))
-        try d.write(to: URL(fileURLWithPath: path), options: .atomic)
+        let path = (folder as NSString).appendingPathComponent(GoogleDriveCopy.textName(id: id))
+        let res = try await Self.extract(src: src, out: path)
+        guard (res.json?["ok"] as? Bool) == true, FileManager.default.fileExists(atPath: path) else {
+            throw GoogleError.noAccess((res.json?["error"] as? String) ?? (res.text.isEmpty ? L("py.failed") : res.text))
+        }
         UsageLog.log("google_picker_copy")
         return path
+    }
+
+    /// PB-116: where a Drive download waits for its parse, <app support>/drive-downloads/<uuid> (0700, never synced).
+    static var downloadRoot: String { AppPaths.support.appendingPathComponent("drive-downloads").path }
+
+    /// PB-116: removes leftover downloads (the app quit or crashed in the middle). App start and quit.
+    static func sweepDownloads() { GoogleDriveCopy.sweep(root: downloadRoot) }
+
+    /// The sidecar's `sheet extract`: the download's text into `out`, the download deleted in any case.
+    private static func extract(src: String, out: String) async throws -> SheetCLI.Result {
+        if SheetShots.active { throw GoogleError.noAccess(L("py.failed")) }
+        return await withCheckedContinuation { c in
+            SheetCLI.run("extract", args: ["--src", src, "--out", out]) { c.resume(returning: $0) }
+        }
     }
 
     // MARK: export

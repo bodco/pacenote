@@ -31,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 0.8.7 (M): the local usage log, on unless Settings > General > Privacy turned it off
         UsageLog.sink = LocalFileSink(dir: FeatureRegistry.usageDir)
         UsageLog.enabled = AppConfig.load(from: AppPaths.config).usageLog
+        MainActor.assumeIsolated { GoogleService.sweepDownloads() }  // PB-116: no Drive download outlives a quit or crash
         MainActor.assumeIsolated { AppSignature.shared.check() }     // 2026-10-29: onboarding and About show it
         MainActor.assumeIsolated { TelemetrySender.start() }         // 0.9.4: Help improve Pacenote (off by default)
         MainActor.assumeIsolated { EntitlementsStore.shared.start() } // 0.18.0 (B3): signed plan info, checked on every read
@@ -567,6 +568,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         EvidenceService.callEnded()                    // PB-52 S5: no call-active.json outlives the app
         MainActor.assumeIsolated { AnalyticsTracker.shared.quit() }   // 0.19.0: app_quit, the queue sealed for next launch
         MainActor.assumeIsolated { LocalAIService.shared.stop() }
+        MainActor.assumeIsolated { GoogleService.sweepDownloads() }  // PB-116: a download cut by the quit is deleted
         tips?.setSplit(false, animate: false)          // keep the saved tips window at its normal width
     }
 

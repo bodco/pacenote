@@ -6,6 +6,7 @@ read(path) -> {"text", "kind", "chars", "pages"?, "slides"?, "sheets"?, "error"?
         pure-Python reader for simple PDFs (Flate streams, Tj/TJ text), else unsupported with the reason.
   pptx  slide order from ppt/presentation.xml (sldIdLst and its relationships, as the app's PptxOrder), hidden
         slides skipped, the speaker notes kept. Slide n is the position in the show, not the file number.
+  xls   the same as xlsx (the old format, BIFF8 in a compound file, stdlib only); Excel 95 and older: old_format.
   xlsx  every sheet by name, hidden ones marked, as tab-separated rows (shared strings, inline strings, numbers,
         dates, the last computed value of a formula), stdlib only. More than max_rows rows: cut, and the result
         says how much (cut = {unit, read, total}).
@@ -29,7 +30,7 @@ from xml.etree import ElementTree as ET
 TEXT_EXT = (".md", ".txt", ".csv", ".tsv", ".json", ".yaml", ".yml", ".log", ".markdown", ".jsonl", ".ndjson")
 HTML_EXT = (".html", ".htm")
 TEXTUTIL_EXT = (".doc", ".rtf", ".odt", ".pages")
-SUPPORTED = TEXT_EXT + HTML_EXT + TEXTUTIL_EXT + (".pdf", ".pptx", ".xlsx", ".docx")
+SUPPORTED = TEXT_EXT + HTML_EXT + TEXTUTIL_EXT + (".pdf", ".pptx", ".xlsx", ".xls", ".docx")
 
 NS = {
     "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
@@ -67,7 +68,7 @@ def _fail(kind: str, reason: str, unsupported: bool = False, why: str = "") -> d
 
 
 IMAGE_EXT = (".png", ".jpg", ".jpeg", ".gif", ".heic", ".heif", ".tif", ".tiff", ".bmp", ".webp", ".svg")
-OLD_OFFICE_EXT = (".xls", ".ppt")
+OLD_OFFICE_EXT = (".ppt",)
 OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"      # an encrypted .docx/.xlsx/.pptx is an OLE container, not a zip
 
 
@@ -94,10 +95,15 @@ def read(path: str) -> dict:
             return _fail(k, "the file is protected with a password", True, "encrypted")
         if low.endswith(OLD_OFFICE_EXT):
             return _fail(k, f"the old .{k} format is not read: save it as .{k}x", True, "old_format")
+        if low.endswith(".xls"):
+            return read_xls(p)
         if low.endswith(IMAGE_EXT):
             return _fail(k, "an image: Pacenote reads no text from images", True, "image")
         if low.endswith(TEXT_EXT):
-            return _done(Path(p).read_text(encoding="utf-8", errors="replace"), k)
+            text = Path(p).read_text(encoding="utf-8", errors="replace")
+            if text.startswith(READ_HEAD) and COPY_NAME.match(os.path.basename(p)):
+                return _from_copy(text)
+            return _done(text, k)
         if low.endswith(HTML_EXT):
             return _done(html_text(Path(p).read_text(encoding="utf-8", errors="replace")), k)
         if low.endswith(".pdf"):
@@ -118,6 +124,79 @@ def read(path: str) -> dict:
         return _fail(k, f"cannot read: {type(e).__name__}", why="damaged")
     return _fail(k, f"{k or 'this'} files are not read (supported: pdf, pptx, xlsx, docx, csv, md, txt)", True,
                  "unsupported")
+
+
+# ---------------------------------------------------------------- a Drive download: text only, the original deleted
+
+READ_HEAD = "<!-- pacenote-read "
+COPY_NAME = re.compile(r"^google-file-[A-Za-z0-9_-]{1,64}\.md$")
+ORIGINAL_NAME = re.compile(r"^google-file-[A-Za-z0-9_-]{1,64}\.(?!md$)[A-Za-z0-9]{1,5}$")
+_KEEP = ("kind", "cut", "why", "error", "unsupported", "pages")
+
+
+def _from_copy(text: str) -> dict:
+    """The text copy of a Drive download: the first line keeps what the reader said of the original (kind, cut, why),
+    so a file that was cut or not read still says so after the original is gone."""
+    import json
+    head, _, body = text.partition("\n")
+    try:
+        meta = json.loads(head[len(READ_HEAD):].rsplit("-->", 1)[0])
+    except ValueError:
+        meta = {}
+    if not isinstance(meta, dict):
+        meta = {}
+    kind = meta.get("kind") or "md"
+    if meta.get("error"):
+        return _fail(kind, meta["error"], bool(meta.get("unsupported")), meta.get("why") or "")
+    return _done(body, kind, **{k: meta[k] for k in ("cut", "pages") if meta.get(k)})
+
+
+def extract(src: str, out: str) -> dict:
+    """PB-116 (owner, 26.11): a Drive file is downloaded only for this: the app writes it to a temporary folder (0700),
+    this reads it and writes its text to `out` (<project>/live/google/google-file-<id16>.md, with the read state on
+    the first line), and the original is deleted here in any case (read, error, interrupt); the app deletes its
+    folder too. Only the text stays, never the original file."""
+    import json
+    tmp = out + ".part"
+    if not os.path.isfile(src):
+        # the download is gone (a sweep on quit, or another run migrated it first): a good copy is never replaced
+        return {"ok": False, "error": "the downloaded file is gone"}
+    try:
+        r = read(src)
+        meta = {k: r[k] for k in _KEEP if r.get(k)}
+        os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(READ_HEAD + json.dumps(meta, ensure_ascii=False) + " -->\n" + (r.get("text") or ""))
+        os.replace(tmp, out)
+        return {"ok": True, "path": out, "kind": r.get("kind"), "chars": r.get("chars", 0),
+                **{k: meta[k] for k in ("cut", "why") if k in meta}}
+    finally:
+        for f in (src, tmp):
+            try:
+                os.remove(f)
+            except OSError:
+                pass
+
+
+def text_copy(path: str) -> str:
+    """PB-116 (owner, 26.11): an original Drive download an earlier version kept in live/google (google-file-<id>.docx,
+    .xlsx, .pdf ...) becomes its text copy (.md) and is deleted. Any other path is given back as it is."""
+    p = os.path.expanduser(path)
+    if not ORIGINAL_NAME.match(os.path.basename(p)) or not os.path.isfile(p):
+        return path
+    out = os.path.splitext(p)[0] + ".md"
+    try:
+        newer = os.path.getmtime(out) >= os.path.getmtime(p)
+    except OSError:
+        newer = False
+    if newer:                                     # the text copy is already the newer one: only the original goes
+        try:
+            os.remove(p)
+        except OSError:
+            pass
+        return out
+    extract(p, out)
+    return out
 
 
 def html_text(t: str) -> str:
@@ -356,6 +435,12 @@ def _col_index(ref: str) -> int:
 DATE_FORMATS = set(range(14, 23)) | {45, 46, 47}      # the built-in date and time number formats of Excel
 
 
+def _is_date_code(code: str) -> bool:
+    """A custom number format that shows a date or a time (d, m, y, h, s outside quotes, no digit placeholders)."""
+    code = re.sub(r'"[^"]*"|\[[^\]]*\]|\\.', "", code or "").lower()
+    return bool(re.search(r"[dmyhs]", code)) and not re.search(r"[0#]", code.replace("0.", "").replace(".0", ""))
+
+
 def _date_styles(z: zipfile.ZipFile) -> set:
     """The cell style indexes (s="n") whose number format is a date or a time."""
     st = _xml(z, "xl/styles.xml")
@@ -364,8 +449,7 @@ def _date_styles(z: zipfile.ZipFile) -> set:
     custom = set()
     fmts = st.find("s:numFmts", NS)
     for f in (fmts if fmts is not None else []):
-        code = re.sub(r'"[^"]*"|\[[^\]]*\]|\\.', "", f.get("formatCode", "")).lower()
-        if re.search(r"[dmyhs]", code) and not re.search(r"[0#]", code.replace("0.", "").replace(".0", "")):
+        if _is_date_code(f.get("formatCode", "")):
             custom.add(int(f.get("numFmtId", "0")))
     out = set()
     xfs = st.find("s:cellXfs", NS)
@@ -376,13 +460,14 @@ def _date_styles(z: zipfile.ZipFile) -> set:
     return out
 
 
-def _excel_date(v: str) -> str:
+def _excel_date(v: str, base1904: bool = False) -> str:
     import datetime as _dt
     try:
         f = float(v)
     except ValueError:
         return v
-    d = _dt.datetime(1899, 12, 30) + _dt.timedelta(days=f)
+    d = _dt.datetime(1904, 1, 1) if base1904 else _dt.datetime(1899, 12, 30)
+    d = d + _dt.timedelta(days=f)
     if f < 1:                                   # a time of day only
         return d.strftime("%H:%M")
     return d.strftime("%Y-%m-%d") if abs(f - int(f)) < 1e-9 else d.strftime("%Y-%m-%d %H:%M")
@@ -444,6 +529,253 @@ def read_xlsx(p: str, max_rows: int = 2000) -> dict:
     return _done("\n\n".join(out), "xlsx", sheets=info, **extra)
 
 
+# ---------------------------------------------------------------- the old Excel format (.xls), stdlib only
+
+class _Cfb:
+    """A reader of the compound file (OLE2) that holds an .xls: the FAT, the directory and the mini stream."""
+    END = 0xFFFFFFFE
+
+    def __init__(self, raw: bytes):
+        import struct
+        if raw[:8] != OLE_MAGIC or len(raw) < 512:
+            raise ValueError("not a compound file")
+        self.raw, self.st = raw, struct
+        u16 = lambda o: struct.unpack_from("<H", raw, o)[0]     # noqa: E731
+        u32 = lambda o: struct.unpack_from("<I", raw, o)[0]     # noqa: E731
+        self.ssz, self.mssz = 1 << u16(0x1E), 1 << u16(0x20)
+        self.cutoff = u32(0x38)
+        difat = [u32(0x4C + 4 * i) for i in range(109)]
+        nxt, n_difat = u32(0x44), u32(0x48)
+        per = self.ssz // 4
+        for _ in range(n_difat):                                  # DIFAT sectors past the 109 in the header
+            if nxt >= 0xFFFFFFFA:
+                break
+            vals = struct.unpack_from("<%dI" % per, raw, self._off(nxt))
+            difat += list(vals[:-1])
+            nxt = vals[-1]
+        self.fat: List[int] = []
+        for s in difat[:u32(0x2C)]:
+            if s < 0xFFFFFFFA:
+                self.fat += struct.unpack_from("<%dI" % per, raw, self._off(s))
+        self.dirs = []
+        d = self._chain_bytes(u32(0x30))
+        for i in range(0, len(d) - 127, 128):
+            nl = struct.unpack_from("<H", d, i + 64)[0]
+            name = d[i:i + max(0, nl - 2)].decode("utf-16-le", "replace")
+            self.dirs.append((name, d[i + 66], struct.unpack_from("<I", d, i + 116)[0],
+                              struct.unpack_from("<I", d, i + 120)[0]))
+        self.minifat: List[int] = []
+        mf = self._chain_bytes(u32(0x3C)) if u32(0x40) else b""
+        self.minifat = list(struct.unpack_from("<%dI" % (len(mf) // 4), mf)) if mf else []
+        root = self.dirs[0] if self.dirs else ("", 5, self.END, 0)
+        self.ministream = self._chain_bytes(root[2])[:root[3]]
+
+    def _off(self, s: int) -> int:
+        return (s + 1) * self.ssz
+
+    def _chain(self, start: int, table: List[int]) -> List[int]:
+        out, s = [], start
+        while s < 0xFFFFFFFA and s < len(table) and len(out) <= len(table):
+            out.append(s)
+            s = table[s]
+        return out
+
+    def _chain_bytes(self, start: int) -> bytes:
+        if start >= 0xFFFFFFFA:
+            return b""
+        return b"".join(self.raw[self._off(s):self._off(s) + self.ssz] for s in self._chain(start, self.fat))
+
+    def stream(self, name: str) -> Optional[bytes]:
+        for n, typ, start, size in self.dirs:
+            if typ == 2 and n.lower() == name.lower():
+                if size < self.cutoff:
+                    secs = self._chain(start, self.minifat)
+                    return b"".join(self.ministream[s * self.mssz:(s + 1) * self.mssz] for s in secs)[:size]
+                return self._chain_bytes(start)[:size]
+        return None
+
+
+def _biff_records(data: bytes, pos: int):
+    """(type, body, offset) of the BIFF records from pos until the substream's EOF."""
+    import struct
+    while pos + 4 <= len(data):
+        t, n = struct.unpack_from("<HH", data, pos)
+        yield t, data[pos + 4:pos + 4 + n], pos
+        pos += 4 + n
+        if t == 0x000A:                                           # EOF
+            return
+
+
+class _Chunks:
+    """The SST record and its CONTINUE records: a string's characters may go on in the next record, which then
+    starts with its own flag byte (8-bit or 16-bit characters)."""
+
+    def __init__(self, parts: List[bytes]):
+        self.parts, self.i, self.o = parts, 0, 0
+
+    def _fit(self):
+        while self.i < len(self.parts) and self.o >= len(self.parts[self.i]):
+            self.i, self.o = self.i + 1, 0
+
+    def take(self, n: int) -> bytes:
+        out = b""
+        while n > 0:
+            self._fit()
+            if self.i >= len(self.parts):
+                raise ValueError("SST ends early")
+            b = self.parts[self.i][self.o:self.o + n]
+            out, self.o, n = out + b, self.o + len(b), n - len(b)
+        return out
+
+    def chars(self, cch: int, high: bool) -> str:
+        out = []
+        while cch > 0:
+            if self.i < len(self.parts) and self.o >= len(self.parts[self.i]):
+                self.i, self.o = self.i + 1, 0
+                high = bool(self.take(1)[0] & 1)                  # a CONTINUE record: a fresh flag byte
+            w = 2 if high else 1
+            room = (len(self.parts[self.i]) - self.o) // w if self.i < len(self.parts) else 0
+            k = min(cch, max(room, 1))
+            b = self.take(k * w)
+            out.append(b.decode("utf-16-le" if high else "latin-1", "replace"))
+            cch -= k
+        return "".join(out)
+
+
+def _xl_string(b: bytes, o: int, len_bytes: int = 2) -> str:
+    """An XLUnicodeString (2-byte length) or ShortXLUnicodeString (1-byte length) of BIFF8 at offset o."""
+    import struct
+    cch = struct.unpack_from("<H", b, o)[0] if len_bytes == 2 else b[o]
+    flags = b[o + len_bytes]
+    s = b[o + len_bytes + 1:]
+    return s[:cch * 2].decode("utf-16-le", "replace") if flags & 1 else s[:cch].decode("latin-1", "replace")
+
+
+def _rk(v: int) -> float:
+    import struct
+    if v & 2:
+        n = float(struct.unpack("<i", struct.pack("<I", v))[0] >> 2)
+    else:
+        n = struct.unpack("<d", struct.pack("<Q", (v & 0xFFFFFFFC) << 32))[0]
+    return n / 100 if v & 1 else n
+
+
+def _num(f: float) -> str:
+    return str(int(f)) if f == int(f) and abs(f) < 1e15 else "%.15g" % f
+
+
+def read_xls(p: str, max_rows: int = 2000) -> dict:
+    """PB-116 (review 1): the old Excel format (BIFF8 in a compound file), the same way as .xlsx: every sheet by name
+    (a hidden one is read and marked), strings, numbers, booleans, a formula as its last computed value, dates as
+    dates. A password-protected file says so; an Excel 95 or older file (BIFF5) is not read (old_format)."""
+    import struct
+    cfb = _Cfb(Path(p).read_bytes())
+    wb = cfb.stream("Workbook")
+    if wb is None:
+        if cfb.stream("Book") is not None:
+            return _fail("xls", "an Excel 95 or older file is not read: save it as .xlsx", True, "old_format")
+        return _fail("xls", "no workbook in the file", why="damaged")
+    sheets, sst_parts, xf_fmt, custom_dates = [], [], [], set()
+    base1904 = False
+    last = None
+    for t, b, _ in _biff_records(wb, 0):
+        if t == 0x002F:                                           # FILEPASS
+            return _fail("xls", "the file is protected with a password", True, "encrypted")
+        if t == 0x0022 and len(b) >= 2:                           # DATEMODE
+            base1904 = struct.unpack_from("<H", b)[0] == 1
+        elif t == 0x0085 and len(b) >= 8:                         # BOUNDSHEET
+            if b[5] == 0:                                         # a worksheet (not a chart or a macro sheet)
+                sheets.append((_xl_string(b, 6, 1), struct.unpack_from("<I", b)[0], b[4] != 0))
+        elif t == 0x00FC:                                         # SST
+            sst_parts = [b]
+        elif t == 0x003C and last == "sst":                       # CONTINUE of the SST
+            sst_parts.append(b)
+            continue
+        elif t == 0x041E and len(b) >= 5:                         # FORMAT
+            if _is_date_code(_xl_string(b, 2)):
+                custom_dates.add(struct.unpack_from("<H", b)[0])
+        elif t == 0x00E0 and len(b) >= 4:                         # XF
+            xf_fmt.append(struct.unpack_from("<H", b, 2)[0])
+        last = "sst" if t == 0x00FC else None
+    shared: List[str] = []
+    if sst_parts:
+        ch = _Chunks(sst_parts)
+        unique = struct.unpack_from("<I", sst_parts[0], 4)[0]
+        ch.take(8)
+        try:
+            for _ in range(unique):
+                cch = struct.unpack("<H", ch.take(2))[0]
+                flags = ch.take(1)[0]
+                runs = struct.unpack("<H", ch.take(2))[0] if flags & 8 else 0
+                ext = struct.unpack("<I", ch.take(4))[0] if flags & 4 else 0
+                shared.append(ch.chars(cch, bool(flags & 1)))
+                ch.take(4 * runs + ext)
+        except (ValueError, struct.error):
+            pass                                                  # a short table: the strings read so far
+    dates = {i for i, f in enumerate(xf_fmt) if f in DATE_FORMATS or f in custom_dates}
+
+    def val(ixfe: int, f: float) -> str:
+        return _excel_date(repr(f), base1904) if ixfe in dates else _num(f)
+
+    out, info = [], []
+    read_rows = total_rows = 0
+    for name, pos, hidden in sheets:
+        grid: Dict[int, Dict[int, str]] = {}
+        pending = None                                            # a string formula: its value is the next STRING
+        for t, b, _ in _biff_records(wb, pos):
+            try:
+                if t in (0x0203, 0x027E, 0x00FD, 0x0204, 0x0205, 0x0006, 0x00BD):
+                    row, col = struct.unpack_from("<HH", b)
+                cell = None
+                if t == 0x0203:                                   # NUMBER
+                    cell = val(struct.unpack_from("<H", b, 4)[0], struct.unpack_from("<d", b, 6)[0])
+                elif t == 0x027E:                                 # RK
+                    cell = val(struct.unpack_from("<H", b, 4)[0], _rk(struct.unpack_from("<I", b, 6)[0]))
+                elif t == 0x00BD:                                 # MULRK
+                    for k in range((len(b) - 6) // 6):
+                        ixfe, rk = struct.unpack_from("<HI", b, 4 + 6 * k)
+                        grid.setdefault(row, {})[col + k] = val(ixfe, _rk(rk))
+                elif t == 0x00FD:                                 # LABELSST
+                    i = struct.unpack_from("<I", b, 6)[0]
+                    cell = shared[i] if i < len(shared) else ""
+                elif t == 0x0204:                                 # LABEL
+                    cell = _xl_string(b, 6)
+                elif t == 0x0205:                                 # BOOLERR
+                    cell = ("TRUE" if b[6] else "FALSE") if b[7] == 0 else "#ERROR"
+                elif t == 0x0006:                                 # FORMULA: the last computed value
+                    res = b[6:14]
+                    if res[6:8] == b"\xff\xff":
+                        kind = res[0]
+                        if kind == 0:
+                            pending = (row, col)
+                        elif kind == 1:
+                            cell = "TRUE" if res[2] else "FALSE"
+                        elif kind == 2:
+                            cell = "#ERROR"
+                    else:
+                        cell = val(struct.unpack_from("<H", b, 4)[0], struct.unpack("<d", res)[0])
+                elif t == 0x0207 and pending:                     # STRING after a string formula
+                    grid.setdefault(pending[0], {})[pending[1]] = _xl_string(b, 0).strip()
+                    pending = None
+                if cell is not None:
+                    grid.setdefault(row, {})[col] = cell.strip()
+            except (struct.error, IndexError):
+                continue
+        rows, n_rows = [], 0
+        for r in sorted(grid):
+            cells = grid[r]
+            if any(cells.values()):
+                n_rows += 1
+                if len(rows) < max_rows:
+                    rows.append("\t".join(cells.get(i, "") for i in range(max(cells) + 1)))
+        read_rows += len(rows)
+        total_rows += n_rows
+        info.append({"name": name, "rows": len(rows), "total_rows": n_rows, "hidden": hidden})
+        out.append(f"[sheet {name}{' (hidden)' if hidden else ''}]\n" + "\n".join(rows))
+    extra = {"cut": {"unit": "rows", "read": read_rows, "total": total_rows}} if total_rows > read_rows else {}
+    return _done("\n\n".join(out), "xls", sheets=info, **extra)
+
+
 def _docx_text(el: ET.Element) -> str:
     """The text of a paragraph or a cell: runs, tabs and line breaks (deleted text, w:delText, is not read)."""
     w = NS["w"]
@@ -456,6 +788,26 @@ def _docx_text(el: ET.Element) -> str:
         elif x.tag in ("{%s}br" % w, "{%s}cr" % w):
             out.append("\n")
     return "".join(out).strip()
+
+
+_DOCX_WRAPPERS = ("customXml", "smartTag", "ins")
+
+
+def _docx_children(parent: ET.Element, name: str) -> List[ET.Element]:
+    """PB-116 (review 1): the rows of a table or the cells of a row, also when a template wraps them in a content
+    control (w:sdt/w:sdtContent) or another wrapper. Only direct children, so a nested table is read once, by its cell."""
+    w = NS["w"]
+    out: List[ET.Element] = []
+    for el in parent:
+        if el.tag == "{%s}%s" % (w, name):
+            out.append(el)
+        elif el.tag == "{%s}sdt" % w:
+            content = el.find("w:sdtContent", NS)
+            if content is not None:
+                out += _docx_children(content, name)
+        elif el.tag in tuple("{%s}%s" % (w, x) for x in _DOCX_WRAPPERS):
+            out += _docx_children(el, name)
+    return out
 
 
 def _docx_blocks(parent: ET.Element, lines: List[str]) -> None:
@@ -481,9 +833,9 @@ def _docx_blocks(parent: ET.Element, lines: List[str]) -> None:
             else:
                 lines.append(t)
         elif el.tag == "{%s}tbl" % w:
-            for tr in el.findall("w:tr", NS):
+            for tr in _docx_children(el, "tr"):
                 cells = []
-                for tc in tr.findall("w:tc", NS):
+                for tc in _docx_children(tr, "tc"):
                     sub: List[str] = []
                     _docx_blocks(tc, sub)                 # a cell holds paragraphs, nested tables, content controls
                     cells.append(" ".join(x.strip() for x in sub if x.strip()).replace("|", "/"))

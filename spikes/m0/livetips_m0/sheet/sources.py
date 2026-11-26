@@ -5,8 +5,9 @@
 - Access per source: access ok | denied | unsupported | pending, access_reason, fix_action (and fix_actions for
   LinkedIn). Google is read by the app through OAuth: the request carries the copies the app already fetched
   (google.copies) or a status hint (google.status: ok | denied | not_found); a Drive file nobody can open is
-  "denied" with confirm_google (drive.file + Google Picker) until the PM confirms it there; the app then keeps a copy
-  in <project>/live/google/google-file-<id16>.<ext> and the source is "ok" with that copy (picked_copy).
+  "denied" with confirm_google (drive.file + Google Picker) until the PM confirms it there; the app then keeps its
+  text in <project>/live/google/google-file-<id16>.md (PB-116: the downloaded original is parsed in a temporary
+  folder and deleted, readers.extract) and the source is "ok" with that copy (picked_copy).
   Notion without a connection: connect_notion. LinkedIn: pending
   with save_as_pdf, open_in_browser, paste_text, fill_by_hand. A web page: ok, read when the sheet is built (the
   robots.txt check lives in the web module of phase 6: web_allowed() is the hook).
@@ -154,7 +155,22 @@ def picked_copy(req: dict, s: dict) -> Optional[str]:
     if not folder or not os.path.isdir(folder):
         return None
     prefix = f"google-file-{g[1][:16]}."
-    hits = [os.path.join(folder, f) for f in os.listdir(folder) if f.startswith(prefix) and not f.endswith(".part")]
+
+    def ls():
+        return [os.path.join(folder, f) for f in os.listdir(folder) if f.startswith(prefix) and not f.endswith(".part")]
+    hits = ls()
+    originals = sorted((h for h in hits if readers.ORIGINAL_NAME.match(os.path.basename(h))), key=os.path.getmtime,
+                       reverse=True)
+    if originals:
+        # PB-116 (owner, 26.11): the newest original an earlier version kept becomes the text copy (unless that is
+        # newer already); every original is deleted
+        readers.text_copy(originals[0])
+        for h in originals[1:]:
+            try:
+                os.remove(h)
+            except OSError:
+                pass
+        hits = ls()
     return max(hits, key=os.path.getmtime) if hits else None
 
 
@@ -162,14 +178,17 @@ GSHEET_CUT = re.compile(r"^\((\d+) of (\d+) rows included\)$", re.M)    # Google
 GSHEET_TABS_CUT = re.compile(r"^\((\d+) of (\d+) sheets included\)$", re.M)
 
 
-def read_state(r: dict, text: str) -> dict:
+def read_state(r: dict, text: str, google: bool = False) -> dict:
     """PB-116: what was read of one source, for the prep screen in the PM's language: {state: full} | {state: cut,
     unit, read, total} | {state: none, why}. The why codes are the readers' (encrypted, old_format, image, no_text,
-    damaged, unsupported) and not_native / no_access for a Google link."""
+    damaged, unsupported) and not_native / no_access for a Google link. The "(N of M rows included)" lines of a
+    Google Sheet copy count only for a Google source (review 1: a local note may say the same words)."""
     if r.get("error") or not text.strip():
         return {"state": "none", "why": r.get("why") or ("no_text" if not r.get("error") else "unsupported")}
     if r.get("cut"):
         return dict({"state": "cut"}, **r["cut"])
+    if not google:
+        return {"state": "full"}
     rows = [(int(a), int(b)) for a, b in GSHEET_CUT.findall(text)]
     tabs = GSHEET_TABS_CUT.search(text)
     if tabs:
@@ -278,6 +297,7 @@ def check(s: dict, req: dict, texts: Dict[str, str], route: str, windows: dict) 
                 copy = picked_copy(req, s) or copy
             status = _lookup(g.get("status") or {}, s)
             if copy and os.path.exists(os.path.expanduser(copy)):
+                copy = readers.text_copy(copy)          # PB-116 (owner, 26.11): never keep an original download
                 r = readers.read(copy)
                 text = r.get("text", "")
                 s["copy"] = copy
@@ -285,7 +305,7 @@ def check(s: dict, req: dict, texts: Dict[str, str], route: str, windows: dict) 
                 if not text.strip():
                     s["access_reason"] = r.get("error") or "the file has no text"
                 if r.get("why") or not r.get("error"):
-                    s["read"] = read_state(r, text)
+                    s["read"] = read_state(r, text, google=True)
                 s["modified_at"] = s.get("modified_at") or _mtime(os.path.expanduser(copy))
             elif not g.get("connected"):
                 s["access"] = "pending"

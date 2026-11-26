@@ -491,6 +491,7 @@ public enum GoogleDriveCopy {
         "application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
         "application/rtf": "rtf", "application/msword": "doc", "application/json": "json",
+        "application/vnd.ms-excel": "xls",
     ]
 
     /// The extension of the copy: the export's, else the file name's, else the MIME type's, else "bin".
@@ -518,7 +519,8 @@ public enum GoogleDriveCopy {
     }
 
     /// PB-116: the Docs, Sheets and Slides APIs answer 400 for a file that is not native to them (an uploaded Office
-    /// file or PDF behind a docs.google.com link): the source is "not native", fixed by Confirm in Google.
+    /// file or PDF behind a docs.google.com link): the source is "not native", fixed by Confirm in Google. Inferred,
+    /// not checked against live Google: a 400 for another reason gets the same wording and the same Confirm button.
     public static func notNative(status: Int) -> Bool { status == 400 }
 
     /// An existing confirmed copy of this file id in `folder` (any extension), the newest first; nil when none.
@@ -528,6 +530,33 @@ public enum GoogleDriveCopy {
         let hits = names.filter { $0.hasPrefix(prefix) && !$0.hasSuffix(".part") }.map { (folder as NSString).appendingPathComponent($0) }
         func m(_ p: String) -> Date { ((try? FileManager.default.attributesOfItem(atPath: p))?[.modificationDate] as? Date) ?? .distantPast }
         return hits.max { m($0) < m($1) }
+    }
+
+    /// PB-116 (owner, 26.11): the text copy every confirmed Drive file ends as, <folder>/google-file-<id16>.md. An
+    /// uploaded file is downloaded to a temporary folder, parsed there (sheet extract) and deleted; only this stays.
+    public static func textName(id: String) -> String { "google-file-\(id.prefix(16)).md" }
+
+    /// PB-116 (owner, 26.11): a new temporary folder for one download, <root>/<uuid>, owner-only (0700) like its root.
+    public static func makeTempFolder(root: String) throws -> String {
+        let fm = FileManager.default
+        let owner: [FileAttributeKey: Any] = [.posixPermissions: 0o700]
+        try fm.createDirectory(atPath: root, withIntermediateDirectories: true, attributes: owner)
+        try fm.setAttributes(owner, ofItemAtPath: root)
+        let dir = (root as NSString).appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(atPath: dir, withIntermediateDirectories: false, attributes: owner)
+        return dir
+    }
+
+    /// PB-116 (owner, 26.11): removes every leftover download folder under `root` (a quit or a crash in the middle of a
+    /// download). Called when the app starts and quits, when no download runs. Returns how many were removed.
+    @discardableResult
+    public static func sweep(root: String) -> Int {
+        let fm = FileManager.default
+        var n = 0
+        for name in (try? fm.contentsOfDirectory(atPath: root)) ?? [] {
+            if (try? fm.removeItem(atPath: (root as NSString).appendingPathComponent(name))) != nil { n += 1 }
+        }
+        return n
     }
 
     /// The Drive API URL that gives the file's bytes (alt=media) or its export (Google-native types).

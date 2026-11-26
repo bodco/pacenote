@@ -2,11 +2,13 @@
 
 The owner's case: a Word file stored in Drive (a .docx, not a native Google Doc) was connected to an Expert prep and
 almost every field came back "Not found". Uploaded files are downloaded by the app (Drive files.get alt=media after
-"Confirm in Google", nothing written to Drive) to <project>/live/google/google-file-<id16>.<ext> and parsed here, on
-this Mac. Fixtures are built in the test (stdlib zip + XML, one per type), with invented data only (Emily Parker,
-Mike Carter, Lumenfield). No network.
+"Confirm in Google", nothing written to Drive) to a temporary folder, parsed here, on this Mac, and deleted: only the
+text copy <project>/live/google/google-file-<id16>.md stays (owner, 26.11). Fixtures are built in the test (stdlib
+zip + XML, a compound file for .xls, one per type), with invented data only (Emily Parker, Mike Carter, Lumenfield).
+No network.
 """
 import json
+import struct
 import zipfile
 import zlib
 from pathlib import Path
@@ -145,6 +147,25 @@ def _copy(root, ext):
     return folder / f"google-file-{FID[:16]}.{ext}"
 
 
+def _confirm(root, ext, make):
+    """What the app does after Confirm in Google: the download in a temporary folder, `sheet extract` into the text
+    copy, the download deleted. Returns the copy; asserts that no original is left anywhere."""
+    dl = root / "drive-downloads" / "one"
+    dl.mkdir(parents=True, exist_ok=True)
+    src = dl / f"google-file-{FID[:16]}.{ext}"
+    make(src)
+    out = _copy(root, "md")
+    res = RD.extract(str(src), str(out))
+    assert res["ok"] and out.exists()
+    _no_original(root)
+    return out
+
+
+def _no_original(root):
+    left = [p for p in root.rglob(f"google-file-{FID[:16]}.*") if p.suffix != ".md"]
+    assert left == [], left
+
+
 def _req(root, **g):
     return {"project": {"root": str(root)}, "google": dict({"connected": True}, **g)}
 
@@ -162,7 +183,7 @@ def test_docx_behind_a_docs_link_is_read_in_full(tmp_path):
     # the owner's case: a .docx opened in Drive has a docs.google.com/document link; the Docs API refuses it, the PM
     # confirms it in Google and the app keeps the download. Before PB-116 the copy was ignored for a Docs link and the
     # reader skipped content controls, so only the name outside them came through.
-    make_docx(_copy(tmp_path, "docx"))
+    _confirm(tmp_path, "docx", make_docx)
     s, text = _check(DOC_URL, _req(tmp_path, status={FID: "not_native"}))
     assert s["type"] == "gdoc" and s["access"] == "ok" and s["read"] == {"state": "full"}
     for want in ("Mike Carter", "# Company overview", "Lumenfield sells lighting software to 40 hospitals.",
@@ -180,7 +201,7 @@ def test_docx_reader_reads_content_controls(tmp_path):
 
 
 def test_xlsx_every_sheet_by_name_formulas_as_values(tmp_path):
-    make_xlsx(_copy(tmp_path, "xlsx"))
+    _confirm(tmp_path, "xlsx", make_xlsx)
     s, text = _check(SHEET_URL, _req(tmp_path))
     assert s["type"] == "gsheet" and s["access"] == "ok" and s["read"] == {"state": "full"}
     assert "[sheet Contacts]" in text and "[sheet Budget]" in text and "[sheet Notes (hidden)]" in text
@@ -191,7 +212,7 @@ def test_xlsx_every_sheet_by_name_formulas_as_values(tmp_path):
 
 
 def test_pptx_slide_text_and_notes(tmp_path):
-    make_pptx(_copy(tmp_path, "pptx"))
+    _confirm(tmp_path, "pptx", make_pptx)
     s, text = _check(SLIDES_URL, _req(tmp_path))
     assert s["type"] == "gslides" and s["access"] == "ok" and s["read"] == {"state": "full"}
     assert "Lumenfield pilot" in text and "Go live with 3 hospitals in January" in text
@@ -199,14 +220,14 @@ def test_pptx_slide_text_and_notes(tmp_path):
 
 
 def test_pdf_in_drive(tmp_path):
-    make_pdf(_copy(tmp_path, "pdf"))
+    _confirm(tmp_path, "pdf", make_pdf)
     s, text = _check(FILE_URL, _req(tmp_path))
     assert s["type"] == "drive_file" and s["access"] == "ok" and s["read"] == {"state": "full"}
     assert "Emily Parker" in text and "90 hours" in text
 
 
 def test_csv_in_drive(tmp_path):
-    _copy(tmp_path, "csv").write_text("name,role\nEmily Parker,VP Operations\n", encoding="utf-8")
+    _confirm(tmp_path, "csv", lambda p: p.write_text("name,role\nEmily Parker,VP Operations\n", encoding="utf-8"))
     s, text = _check(DOC_URL, _req(tmp_path))
     assert s["access"] == "ok" and s["read"] == {"state": "full"} and "Emily Parker,VP Operations" in text
 
@@ -218,6 +239,8 @@ def test_xlsx_over_the_row_limit_says_how_much_was_read(tmp_path):
     make_xlsx(p, extra_rows=2003)
     r = RD.read(str(p))
     assert r["cut"] == {"unit": "rows", "read": 2000 + 4 + 1, "total": 2005 + 4 + 1}
+    p.unlink()
+    _confirm(tmp_path, "xlsx", lambda q: make_xlsx(q, extra_rows=2003))      # the cut survives the original's deletion
     s, _ = _check(SHEET_URL, _req(tmp_path))
     assert s["access"] == "ok" and s["read"] == {"state": "cut", "unit": "rows", "read": 2005, "total": 2010}
     assert SRC.cut_line(s["read"]) == "only 2005 of 2010 rows were read (size limit)"
@@ -243,21 +266,21 @@ def test_office_file_behind_a_docs_link_says_confirm_in_google(tmp_path):
 
 
 def test_unreadable_files_say_why(tmp_path):
-    img = _copy(tmp_path, "png")
-    img.write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 20)
+    # a file that gives no text keeps a text copy with only its read state: it says why, never Confirm in Google again
+    _confirm(tmp_path, "png", lambda p: p.write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 20))
     s, _ = _check(FILE_URL, _req(tmp_path))
     assert s["access"] == "unsupported" and s["read"] == {"state": "none", "why": "image"}
-    img.unlink()
-    enc = _copy(tmp_path, "docx")
-    enc.write_bytes(RD.OLE_MAGIC + b"\0" * 64)                     # a password-protected Word file
+    assert s.get("fix_action") != "confirm_google"
+    _confirm(tmp_path, "docx", lambda p: p.write_bytes(RD.OLE_MAGIC + b"\0" * 64))   # a password-protected Word file
     s, _ = _check(DOC_URL, _req(tmp_path))
     assert s["read"] == {"state": "none", "why": "encrypted"}
-    enc.unlink()
-    xls = _copy(tmp_path, "xls")
-    xls.write_bytes(RD.OLE_MAGIC + b"\0" * 64)
-    s, _ = _check(SHEET_URL, _req(tmp_path))
-    assert s["read"] == {"state": "none", "why": "old_format"} and ".xlsx" in s["access_reason"]
-    xls.unlink()
+    _copy(tmp_path, "md").unlink()
+    ppt = _copy(tmp_path, "ppt")                                   # an original an earlier version kept
+    ppt.write_bytes(RD.OLE_MAGIC + b"\0" * 64)
+    s, _ = _check(SLIDES_URL, _req(tmp_path))
+    assert s["read"] == {"state": "none", "why": "old_format"} and ".pptx" in s["access_reason"]
+    _no_original(tmp_path)                                         # read through its text copy, then deleted
+    _copy(tmp_path, "md").unlink()
     pdf = _copy(tmp_path, "pdf")
     pdf.write_bytes(b"%PDF-1.4\n1 0 obj\n<< >>\nendobj\ntrailer\n<< /Encrypt 2 0 R >>\n%%EOF\n")
     assert RD.read(str(pdf))["why"] == "encrypted"
@@ -298,3 +321,254 @@ def test_build_marks_a_cut_file_as_truncated(tmp_path):
     s1 = next(s for s in sheet["sources"] if s["id"] == "s1")
     assert s1["used"] == "truncated" and s1["read"]["state"] == "cut"
     assert s1["reason"] == "only 2005 of 2010 rows were read (size limit)"
+
+
+# ---------------------------------------------------------------- review 1: Word table rows and cells in content controls
+
+def _docx_body(path, body):
+    doc = f'<?xml version="1.0" encoding="UTF-8"?><w:document {W}><w:body>{body}<w:sectPr/></w:body></w:document>'
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("word/document.xml", doc)
+
+
+def _sdt(inner):
+    return "<w:sdt><w:sdtPr/><w:sdtContent>" + inner + "</w:sdtContent></w:sdt>"
+
+
+def test_docx_table_row_inside_a_content_control(tmp_path):
+    # a template's repeating row: w:tbl/w:sdt/w:sdtContent/w:tr (read before the first round, lost by it)
+    p = tmp_path / "rows.docx"
+    row = "<w:tr><w:tc>" + _p("Emily Parker") + "</w:tc><w:tc>" + _p("VP Operations") + "</w:tc></w:tr>"
+    _docx_body(p, "<w:tbl><w:tr><w:tc>" + _p("Name") + "</w:tc><w:tc>" + _p("Role") + "</w:tc></w:tr>" + _sdt(row) + "</w:tbl>")
+    text = RD.read(str(p))["text"]
+    assert "| Name | Role |" in text and "| Emily Parker | VP Operations |" in text
+
+
+def test_docx_table_cell_inside_a_content_control(tmp_path):
+    # a field in a cell: w:tr/w:sdt/w:sdtContent/w:tc
+    p = tmp_path / "cells.docx"
+    _docx_body(p, "<w:tbl><w:tr><w:tc>" + _p("Owner") + "</w:tc>" + _sdt("<w:tc>" + _p("Mike Carter") + "</w:tc>")
+               + "</w:tr></w:tbl>")
+    assert "| Owner | Mike Carter |" in RD.read(str(p))["text"]
+
+
+def test_docx_nested_table_is_read_once(tmp_path):
+    p = tmp_path / "nested.docx"
+    make_docx(p)
+    assert RD.read(str(p))["text"].count("March 2027") == 1
+
+
+# ---------------------------------------------------------------- review 1: the old Excel format (.xls)
+
+def _rec(t, data=b""):
+    return struct.pack("<HH", t, len(data)) + data
+
+
+def _str16(s, length=2):
+    """An XLUnicodeString (2-byte length) or ShortXLUnicodeString (1-byte length), 16-bit characters."""
+    head = struct.pack("<H", len(s)) if length == 2 else bytes([len(s)])
+    return head + b"\x01" + s.encode("utf-16-le")
+
+
+def _cell(row, col, ixfe=0):
+    return struct.pack("<HHH", row, col, ixfe)
+
+
+def _bof(dt):
+    return _rec(0x0809, struct.pack("<HHHHII", 0x0600, dt, 0, 0, 0, 0))
+
+
+def _xf(fmt):
+    return _rec(0x00E0, struct.pack("<HH", 0, fmt) + b"\0" * 16)
+
+
+def _rk_int(n):
+    return (n << 2) | 2
+
+
+def _biff_workbook(extra_rows=0, encrypted=False):
+    """Three sheets like the .xlsx fixture: Contacts (shared strings, one split over a CONTINUE record), Budget (RK,
+    MULRK, a number formula, a string formula, a boolean, a date) and Notes (hidden, a LABEL)."""
+    strings = ["Name", "Role", "Emily Parker", "VP Operations", "Item", "Amount", "Total", "Kickoff"]
+    sst = struct.pack("<II", len(strings), len(strings))
+    for s in strings[:-1]:
+        sst += struct.pack("<H", len(s)) + b"\x00" + s.encode("latin-1")
+    # the last string, "Kickoff": "Kick" in the SST record, "off" in a CONTINUE record with its own flag byte (16-bit)
+    sst_rec = _rec(0x00FC, sst + struct.pack("<H", 7) + b"\x00" + b"Kick")
+    cont_rec = _rec(0x003C, b"\x01" + "off".encode("utf-16-le"))
+    lsst = lambda r, c, i: _rec(0x00FD, _cell(r, c) + struct.pack("<I", i))      # noqa: E731
+    contacts = [lsst(0, 0, 0), lsst(0, 1, 1), lsst(1, 0, 2), lsst(1, 1, 3)]
+    contacts += [_rec(0x0203, _cell(2 + k, 0) + struct.pack("<d", 1000 + k)) for k in range(extra_rows)]
+    budget = [lsst(0, 0, 4), lsst(0, 1, 5),
+              _rec(0x027E, _cell(1, 0) + struct.pack("<I", _rk_int(1))),
+              _rec(0x00BD, struct.pack("<HH", 1, 1) + struct.pack("<HI", 0, _rk_int(1200))
+                   + struct.pack("<HI", 0, _rk_int(7)) + struct.pack("<H", 2)),
+              lsst(2, 0, 6),
+              _rec(0x0006, _cell(2, 1) + struct.pack("<d", 2400.0) + b"\0" * 6 + b"\x02\x00\x00"),
+              lsst(3, 0, 7),
+              _rec(0x0203, _cell(3, 1, 1) + struct.pack("<d", 46357.0)),
+              _rec(0x0204, _cell(4, 0) + _str16("Owner")),
+              _rec(0x0006, _cell(4, 1) + b"\x00\x00\x00\x00\x00\x00\xff\xff" + b"\0" * 6 + b"\x02\x00\x00"),
+              _rec(0x0207, _str16("Mike Carter")),
+              _rec(0x0205, _cell(5, 0) + b"\x01\x00")]
+    notes = [_rec(0x0204, _cell(0, 0) + _str16("Emily Parker signs on Friday"))]
+    sheets = [("Contacts", 0, contacts), ("Budget", 0, budget), ("Notes", 1, notes)]
+    head = [_bof(0x0005)] + ([_rec(0x002F, b"\x01\x00" + b"\0" * 52)] if encrypted else [])
+    head += [_rec(0x0022, struct.pack("<H", 0)), _xf(0), _xf(14)]
+    tail = [sst_rec, cont_rec, _rec(0x000A)]
+    bound_len = sum(len(_rec(0x0085, b"\0" * 6 + _str16(n, 1))) for n, _, _ in sheets)
+    pos = sum(len(r) for r in head) + bound_len + sum(len(r) for r in tail)
+    bounds, bodies = [], []
+    for name, hidden, recs in sheets:
+        bounds.append(_rec(0x0085, struct.pack("<IBB", pos, hidden, 0) + _str16(name, 1)))
+        body = _bof(0x0010) + b"".join(recs) + _rec(0x000A)
+        bodies.append(body)
+        pos += len(body)
+    return b"".join(head + bounds + tail + bodies)
+
+
+def _nsec(n, size):
+    return max(1, -(-n // size))
+
+
+def _cfb(stream, name="Workbook"):
+    """A compound file (version 3, 512-byte sectors) with one stream; under 4096 bytes it goes to the mini stream.
+    Sector 0 is the FAT, 1 the directory, 2 the mini FAT (when used), then the data."""
+    END, FREE, FATSECT = 0xFFFFFFFE, 0xFFFFFFFF, 0xFFFFFFFD
+    ssz, mini = 512, len(stream) < 4096
+    fat = [FATSECT, END]
+    if mini:
+        nm = _nsec(len(stream), 64)
+        minifat = [i + 1 for i in range(nm - 1)] + [END]
+        fat.append(END)
+        ms_first, ms_n = len(fat), _nsec(nm * 64, ssz)
+        fat += [ms_first + i + 1 for i in range(ms_n - 1)] + [END]
+        data = struct.pack("<128I", *(minifat + [FREE] * (128 - len(minifat)))) + stream.ljust(ms_n * ssz, b"\0")
+        root_start, root_size, start = ms_first, nm * 64, 0
+    else:
+        first, n = len(fat), _nsec(len(stream), ssz)
+        fat += [first + i + 1 for i in range(n - 1)] + [END]
+        data = stream.ljust(n * ssz, b"\0")
+        root_start, root_size, start = END, 0, first
+    assert len(fat) <= 128
+
+    def entry(nm, typ, child, st, size):
+        e = (nm.encode("utf-16-le") + b"\0\0").ljust(64, b"\0") + struct.pack("<HBB", len(nm) * 2 + 2, typ, 1)
+        return e + struct.pack("<III", FREE, FREE, child) + b"\0" * 36 + struct.pack("<IIi", st, size, 0)
+    dirs = (entry("Root Entry", 5, 1, root_start, root_size) + entry(name, 2, FREE, start, len(stream))).ljust(ssz, b"\0")
+    head = bytearray(512)
+    head[0:8] = RD.OLE_MAGIC
+    struct.pack_into("<HHHHH", head, 0x18, 0x3E, 3, 0xFFFE, 9, 6)
+    struct.pack_into("<IIIIIIII", head, 0x2C, 1, 1, 0, 4096, 2 if mini else END, 1 if mini else 0, END, 0)
+    struct.pack_into("<109I", head, 0x4C, *([0] + [FREE] * 108))
+    return bytes(head) + struct.pack("<128I", *(fat + [FREE] * (128 - len(fat)))) + dirs + data
+
+
+def make_xls(path, extra_rows=0, encrypted=False):
+    Path(path).write_bytes(_cfb(_biff_workbook(extra_rows, encrypted)))
+
+
+def test_xls_every_sheet_by_name_formulas_as_values(tmp_path):
+    _confirm(tmp_path, "xls", make_xls)
+    s, text = _check(SHEET_URL, _req(tmp_path))
+    assert s["type"] == "gsheet" and s["access"] == "ok" and s["read"] == {"state": "full"}, s
+    assert "[sheet Contacts]" in text and "[sheet Budget]" in text and "[sheet Notes (hidden)]" in text
+    assert "Emily Parker\tVP Operations" in text
+    assert "1\t1200\t7" in text                                   # RK and MULRK numbers
+    assert "Total\t2400" in text                                  # a formula is its last computed value
+    assert "Kickoff\t2026-12-01" in text                          # split over a CONTINUE record; a date is a date
+    assert "Owner\tMike Carter" in text                           # a string formula: its STRING record
+    assert "TRUE" in text and "Emily Parker signs on Friday" in text
+
+
+def test_xls_in_regular_sectors_and_over_the_row_limit(tmp_path):
+    p = tmp_path / "big.xls"
+    make_xls(p, extra_rows=2003)                                  # over 4096 bytes: regular sectors, not the mini stream
+    assert p.stat().st_size > 4096 + 1024
+    r = RD.read(str(p))
+    assert r["kind"] == "xls" and r["cut"] == {"unit": "rows", "read": 2000 + 6 + 1, "total": 2005 + 6 + 1}
+    assert "1000" in r["text"] and "Mike Carter" in r["text"]
+
+
+def test_xls_with_a_password_or_too_old_says_why(tmp_path):
+    p = tmp_path / "locked.xls"
+    make_xls(p, encrypted=True)
+    assert RD.read(str(p))["why"] == "encrypted"
+    old = tmp_path / "excel95.xls"
+    old.write_bytes(_cfb(_biff_workbook(), name="Book"))
+    r = RD.read(str(old))
+    assert r["why"] == "old_format" and ".xlsx" in r["error"]
+    junk = tmp_path / "junk.xls"
+    junk.write_bytes(b"not an excel file")
+    assert RD.read(str(junk))["why"] == "damaged"
+
+
+# ---------------------------------------------------------------- owner 26.11: no downloaded file stays on disk
+
+def test_extract_after_a_parse_error_keeps_no_original(tmp_path):
+    out = _confirm(tmp_path, "docx", lambda p: p.write_bytes(b"PK\x03\x04 broken"))
+    s, _ = _check(DOC_URL, _req(tmp_path))
+    assert s["access"] == "unsupported" and s["read"] == {"state": "none", "why": "damaged"}
+    assert out.read_text(encoding="utf-8").startswith(RD.READ_HEAD)
+
+
+def test_extract_cancelled_in_the_middle_keeps_no_original(tmp_path, monkeypatch):
+    dl = tmp_path / "drive-downloads" / "one"
+    dl.mkdir(parents=True)
+    src = dl / f"google-file-{FID[:16]}.docx"
+    make_docx(src)
+    out = _copy(tmp_path, "md")
+
+    def stop(_p):
+        raise KeyboardInterrupt                                    # the app stops the sidecar in the middle
+    monkeypatch.setattr(RD, "read", stop)
+    try:
+        RD.extract(str(src), str(out))
+    except KeyboardInterrupt:
+        pass
+    _no_original(tmp_path)
+    assert not out.exists() and not Path(str(out) + ".part").exists()
+
+
+def test_extract_of_a_gone_download_keeps_the_good_copy(tmp_path):
+    out = _confirm(tmp_path, "docx", make_docx)
+    before = out.read_text(encoding="utf-8")
+    res = RD.extract(str(tmp_path / "drive-downloads" / "one" / f"google-file-{FID[:16]}.docx"), str(out))
+    assert res["ok"] is False and out.read_text(encoding="utf-8") == before
+
+
+def test_extract_command_of_the_sidecar(tmp_path, capsys):
+    from livetips_m0.sheet import __main__ as M
+    dl = tmp_path / "drive-downloads" / "one"
+    dl.mkdir(parents=True)
+    src = dl / f"google-file-{FID[:16]}.xlsx"
+    make_xlsx(src)
+    out = _copy(tmp_path, "md")
+    assert M.main(["extract", "--src", str(src), "--out", str(out)]) == 0
+    res = json.loads(capsys.readouterr().out)
+    assert res["ok"] and res["kind"] == "xlsx" and out.exists()
+    _no_original(tmp_path)
+    bad = dl / "google-file-other.pdf"
+    bad.write_bytes(b"%PDF")
+    assert M.main(["extract", "--src", str(bad), "--out", str(tmp_path / "x.txt")]) == 2   # only a .md copy
+    assert not bad.exists()
+
+
+def test_an_original_an_earlier_version_kept_becomes_text(tmp_path):
+    # before the owner's rule the download stayed in live/google as it was: the next check keeps only its text
+    make_xlsx(_copy(tmp_path, "xlsx"), extra_rows=2003)
+    s, text = _check(SHEET_URL, _req(tmp_path))
+    assert s["access"] == "ok" and s["copy"].endswith(".md") and "Emily Parker" in text
+    assert s["read"] == {"state": "cut", "unit": "rows", "read": 2005, "total": 2010}
+    _no_original(tmp_path)
+    s, text = _check(SHEET_URL, _req(tmp_path))                   # and reads the same from the text copy next time
+    assert s["read"]["state"] == "cut" and "Emily Parker" in text and RD.READ_HEAD not in text
+
+
+def test_a_local_note_with_the_google_cut_words_is_full(tmp_path):
+    # review 1: "(N of M rows included)" means a cut only in a Google Sheet copy
+    p = tmp_path / "notes.md"
+    p.write_text("Mike Carter wrote:\n(5 of 10 rows included)\n", encoding="utf-8")
+    s = SRC.normalize([{"path": str(p)}])[0]
+    SRC.check(s, {}, {}, "codex", Z.load_windows())
+    assert s["read"] == {"state": "full"}

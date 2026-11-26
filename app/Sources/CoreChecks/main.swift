@@ -3313,7 +3313,7 @@ func googlePicker0100() {
     expect(GoogleDriveCopy.downloadURL(id: "abc", mimeType: "application/pdf").hasSuffix("/files/abc?alt=media&supportsAllDrives=true"), "picker: download URL")
     expect(GoogleDriveCopy.downloadURL(id: "abc", mimeType: "application/vnd.google-apps.document").hasSuffix("/files/abc/export?mimeType=text%2Fplain"), "picker: export URL")
     // PB-116: a native file confirmed in the Picker is read through its API (every tab, every sheet) into Markdown;
-    // an uploaded Office file keeps its own extension and is parsed on this Mac
+    // an uploaded Office file keeps its own extension in the temporary folder and is parsed on this Mac
     expect(GoogleDriveCopy.native("application/vnd.google-apps.document") == .doc && GoogleDriveCopy.native("application/vnd.google-apps.spreadsheet") == .sheet
            && GoogleDriveCopy.native("application/vnd.google-apps.presentation") == .slides, "picker: native kinds")
     expect(GoogleDriveCopy.native("application/vnd.openxmlformats-officedocument.wordprocessingml.document") == nil && GoogleDriveCopy.native("application/pdf") == nil, "picker: uploaded files are not native")
@@ -3336,6 +3336,16 @@ func googlePicker0100() {
     FileManager.default.createFile(atPath: copy, contents: Data("x".utf8))
     FileManager.default.createFile(atPath: (dir as NSString).appendingPathComponent("google-file-1FileIdABCDEFGHI.txt.part"), contents: Data())
     expect(GoogleDriveCopy.existing(in: dir, id: "1FileIdABCDEFGHIJKL") == copy, "picker: the confirmed copy is found")
+    // PB-116 (owner, 26.11): only the text copy stays; a download waits in an owner-only temporary folder, swept at start
+    expect(GoogleDriveCopy.textName(id: "1FileIdABCDEFGHIJKL") == "google-file-1FileIdABCDEFGHI.md", "picker: the text copy name")
+    expect(GoogleDriveCopy.ext(mimeType: "application/vnd.ms-excel", name: "") == "xls", "picker: an old Excel file is xls")
+    let dlRoot = (dir as NSString).appendingPathComponent("drive-downloads")
+    let t1 = try? GoogleDriveCopy.makeTempFolder(root: dlRoot), t2 = try? GoogleDriveCopy.makeTempFolder(root: dlRoot)
+    func perms(_ p: String?) -> Int { ((p.flatMap { try? FileManager.default.attributesOfItem(atPath: $0) })?[.posixPermissions] as? NSNumber)?.intValue ?? -1 }
+    expect(t1 != nil && t2 != nil && t1 != t2 && perms(t1) == 0o700 && perms(dlRoot) == 0o700, "picker: a download folder per download, 0700")
+    if let t1 { FileManager.default.createFile(atPath: (t1 as NSString).appendingPathComponent("google-file-1FileIdABCDEFGHI.docx"), contents: Data("x".utf8)) }
+    expect(GoogleDriveCopy.sweep(root: dlRoot) == 2 && ((try? FileManager.default.contentsOfDirectory(atPath: dlRoot)) ?? ["x"]).isEmpty, "picker: the sweep leaves no download")
+    expect(GoogleDriveCopy.sweep(root: (dir as NSString).appendingPathComponent("none")) == 0, "picker: the sweep without a folder")
     try? FileManager.default.removeItem(atPath: dir)
 }
 
