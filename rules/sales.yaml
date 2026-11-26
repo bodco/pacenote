@@ -406,6 +406,40 @@ prep:
     objections: "Likely objections: 3-5 with short answers, from the answer cards and past calls."
     questions: "Questions to ask: the questions that close the gaps."
     goal: "Goal of this call: one desired next step."
+  # PB-112 (SX5): with Sales on, the Meeting Sheet is prepared by the call's method (spikes/m0/livetips_m0/sheet/
+  # method_gaps.py). Every criterion not known yet gets a question for the call (its first ask) and a row in the Gaps
+  # block: what is known (with its source), what is missing (explain), where else to look and the question. An
+  # unknown criterion reads "unknown, ask on the call", never "Not found". look: the places per criterion key, in
+  # order (default for the rest); always all of them, the PM knows best which ones were checked already.
+  gaps:
+    words:
+      unknown: {en: "unknown, ask on the call", uk: "невідомо, спитайте на дзвінку"}
+      partial: {en: partly known, uk: відомо частково}
+      known: {en: Known, uk: Відомо}
+      missing: {en: Missing, uk: Бракує}
+      look: {en: Where else to look, uk: Де ще пошукати}
+      ask: {en: Ask, uk: Спитайте}
+    places:
+      crm: {en: the CRM (deal and contacts), uk: CRM (угода і контакти)}
+      previous_calls: {en: earlier calls of this client, uk: попередні дзвінки з цим клієнтом}
+      site: {en: their website, uk: їхній сайт}
+      linkedin: {en: LinkedIn (by hand), uk: LinkedIn (вручну)}
+    look:
+      default: [previous_calls, crm]
+      situation: [site, linkedin, previous_calls]
+      goals: [site, previous_calls, crm]
+      plans: [site, previous_calls]
+      challenges: [previous_calls, site]
+      authority: [crm, linkedin, previous_calls]
+      decision: [crm, linkedin, previous_calls]
+      economic_buyer: [crm, linkedin, previous_calls]
+      champion: [previous_calls, linkedin, crm]
+      decision_process: [crm, previous_calls, linkedin]
+      budget: [crm, previous_calls]
+      timeline: [crm, previous_calls, site]
+      critical_event: [site, previous_calls, crm]
+      competition: [crm, previous_calls, site]
+      personal_impact: [linkedin, previous_calls]
 after_call:
   section: >-
     The call page and the Notion meeting page get a Sales section: the criteria (state, what is known, quote), the

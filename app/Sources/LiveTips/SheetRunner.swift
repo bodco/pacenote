@@ -313,6 +313,9 @@ final class SheetRunner: ObservableObject {
         }
         // PB-111 (SX4): the call's method as chosen (no general -> bant), also over an older wizard choice
         req["method"] = SalesMethod.forPrep(call: r.salesMethod, wizard: req["method"] as? String)
+        // PB-112 (SX5): Sales on or off for this call; on, the sheet is prepared by the method (a question and a Gaps
+        // row per open criterion); off, as before
+        req["sales"] = SalesMethod.prepBySales(call: r.salesMethod)
         return req
     }
 

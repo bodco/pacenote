@@ -1746,6 +1746,16 @@ is shown read only, because the live tips keep the method they started with. If 
 after the sheet is prepared, the Qualification block says "Prepared with BANT; the call uses SPICED" with Refresh.
 One default for the call and the sheet: Essentials. With the switch off nothing of this applies and the call runs as before.
 
+**Preparation by the method (PB-112).** With the Sales call switch on, the Meeting Sheet is prepared by the call's
+method. Every criterion of the method that is not known yet gets a question in Questions for the call (the method's
+own question for that criterion, unless one about it is already there) and a row on top of the Gaps block, in the
+method's order. A row says the criterion and its state ("Budget: unknown, ask on the call" or "Budget: partly known"),
+then what is known with its source number, what is missing, where else to look (the CRM, earlier calls of this
+client, their website, LinkedIn by hand) and the question to ask. In the Qualification block an unknown criterion
+reads "Unknown, ask on the call", not "Not found", and it is not counted as not found on the right. A criterion that
+becomes known loses its row and its question; a question you edited stays, one you deleted does not come back.
+Changing the method in the Qualification header follows at once. With the switch off the sheet is prepared as before.
+
 A questioning method suggests
 the next question of its sequence. Challenger tracks your own moves: a step counts as done when you made it and the
 client reacted, and the tip says "Not done yet: Teach"; it is never a score of the seller.

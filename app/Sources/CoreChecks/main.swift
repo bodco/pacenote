@@ -7222,5 +7222,33 @@ func salesMethodEverywherePB111() {
     expect(SalesMethod.staleBlock(call: nil, block: "bant") == nil, "PB-111: Sales off, no note")
 }
 salesMethodEverywherePB111()
+
+/// PB-112 (SX5): with Sales on the engine gives an unknown criterion the question to ask (value.ask); the sheet shows
+/// "Unknown, ask on the call" and does not count it as "Not found". Sales off (no value.ask): as before.
+func salesPrepPB112() {
+    let block = #"{"id":"b-qualification","type":"qualification","title":"Qualification","visible":true,"only_if_data":false,"order":0,"edited_by_user":false,"method":"bant","facts":[{"id":"f1","label":"Budget","text":"Not found","source_ids":[],"status":"not_found","origin":"model","value":{"key":"budget","level":"unknown","ask":"Is there a budget for this already?"}},{"id":"f2","label":"Need","text":"Not found","source_ids":[],"status":"not_found","origin":"model","value":{"key":"need","level":"unknown"}},{"id":"f3","label":"Timeline","text":"March","source_ids":["s1"],"status":"found","origin":"model","value":{"key":"timeline","level":"green"}}]}"#
+    // the request's sales flag: on only when the call has a method (Sales on), whatever the wizard's block method
+    expect(SalesMethod.prepBySales(call: SalesMethod.forCall(enabled: true, chosen: "spiced")), "PB-112: Sales on, prepared by the method")
+    expect(SalesMethod.prepBySales(call: SalesMethod.forCall(enabled: true, chosen: "")), "PB-112: Sales on with the default, by the method")
+    expect(!SalesMethod.prepBySales(call: SalesMethod.forCall(enabled: false, chosen: "bant")), "PB-112: Sales off, prep as before")
+    guard let b = try? JSONDecoder().decode(SheetBlock.self, from: Data(block.utf8)) else { expect(false, "PB-112: the block decodes"); return }
+    let f = b.facts
+    expect(f[0].value?.ask == "Is there a budget for this already?", "PB-112: value.ask is read")
+    expect(f[0].askOnCall, "PB-112: Sales on, an unknown criterion is a question for the call")
+    expect(!f[1].askOnCall, "PB-112: no value.ask (Sales off), still Not found as before")
+    expect(!f[2].askOnCall, "PB-112: a known criterion is not a question")
+    expect(SheetBlockCount.of(b) == SheetBlockCount(facts: 3, notFound: 1, conflicts: 0), "PB-112: only the Sales-off one counts as not found \(SheetBlockCount.of(b))")
+    // value.ask survives an edit saved by the app and comes back on encode
+    let round = (try? JSONEncoder().encode(f[0])).flatMap { try? JSONDecoder().decode(SheetFact.self, from: $0) }
+    expect(round?.value?.ask == f[0].value?.ask, "PB-112: value.ask round-trips")
+    // both languages say it
+    for lang in ["en", "uk"] {
+        let p = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Resources/i18n/\(lang).json").standardized
+        let d = (try? Data(contentsOf: p)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        let t = d?["sheet.ui.status.askOnCall"] as? String ?? ""
+        expect(!t.isEmpty && !t.contains("\u{2014}"), "PB-112: \(lang) text for Unknown, ask on the call")
+    }
+}
+salesPrepPB112()
 print("core checks: \(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

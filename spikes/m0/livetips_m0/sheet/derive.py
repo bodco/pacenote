@@ -68,10 +68,10 @@ def _when(sheet: dict) -> str:
 
 WORDS = {"en": {"conflict": "sources disagree", "stale": "old", "needs_check": "check", "not_found": "Not found",
                 "goal": "Goal", "sources": "Sources", "owner": "owner", "lead": "lead", "none": "Not found yet.", "was": "was",
-                "questions": "Questions to ask", "verbatimFailed": "Not copied"},
+                "questions": "Questions to ask", "verbatimFailed": "Not copied", "ask_on_call": "Unknown, ask on the call"},
          "uk": {"conflict": "джерела розходяться", "stale": "застаріло", "needs_check": "перевірити", "not_found": "Не знайдено",
                 "goal": "Мета", "sources": "Джерела", "owner": "відповідальний", "lead": "веде", "none": "Поки нічого не знайдено.", "was": "було",
-                "questions": "Питання", "verbatimFailed": "Не скопійовано"}}
+                "questions": "Питання", "verbatimFailed": "Не скопійовано", "ask_on_call": "Невідомо, спитайте на дзвінку"}}
 _LANG = ["en"]
 
 
@@ -167,6 +167,10 @@ def render_md(sheet: dict, for_brief: bool = False) -> str:
             # not "Budget: Not found: Not found".
             if nf and is_placeholder(txt):
                 nf, txt = _w("not_found"), ""
+            ask = (f.get("value") or {}).get("ask")
+            if nf and ask:
+                # PB-112 (SX5): a criterion of the call's method nobody knows yet is a question, never "Not found"
+                nf, txt = _w("ask_on_call") + ": ", str(ask)
             lines.append(f"- {lab}{nf}{txt}{lvl}{own}{_mark(f.get('status', ''))}{_cite(sheet, f.get('source_ids') or [])}"
                          + ("" if for_brief else _was(sheet, f)))
     rd = sheet.get("readiness") or {}

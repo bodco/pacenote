@@ -296,6 +296,8 @@ def auto_questions(sheet: dict, rules: dict, today: DateLike = None, settings: O
 def apply(sheet: dict, rules: dict, today: DateLike = None, settings: Optional[dict] = None, app_root=None) -> dict:
     sett = settings_of(rules, settings)
     auto_questions(sheet, rules, today, sett)
+    from . import method_gaps as MG
+    MG.apply(sheet, rules, today)        # PB-112 (SX5): Sales on: questions and Gaps rows by the method; off: nothing
     mark_stale(sheet, today, int(sett.get("stale_months", 6)))
     r = evaluate(sheet, rules, today, sett, app_root)
     sheet["readiness"] = r

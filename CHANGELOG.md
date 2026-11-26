@@ -5,6 +5,14 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Sales preparation follows the method and says what is missing (PB-112).** With the Sales call switch on, the
+  Meeting Sheet asks one question per criterion of the call's method that is not known yet, and the Gaps block starts
+  with one row per such criterion: "Budget: unknown, ask on the call" (or "partly known"), what is known with its
+  source, what is missing, where else to look (the CRM, earlier calls of this client, their website, LinkedIn by hand)
+  and the question to ask. An unknown criterion in the Qualification block reads "Unknown, ask on the call" instead of
+  "Not found", so a sheet with little in the sources is a list of questions, not a wall of "Not found". Rows and
+  questions go away when the criterion becomes known and follow a change of the method; your edits and deletions stay.
+  Sales off: the preparation is the same as before. English and Ukrainian.
 - **A link to a call page (PB-117).** The "..." menu of a past call page has Copy link, next to Open in Notion: it
   copies `pacenote://call/<id>` (the id is the transcript's name, so the link survives moving the call to another
   project). Paste it in Notion, Slack or a task; opening it on a Mac with Pacenote brings Pacenote forward on that call
