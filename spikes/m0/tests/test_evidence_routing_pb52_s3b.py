@@ -30,7 +30,7 @@ from livetips_m0.evidence import worker as W  # noqa: E402
 
 from livetips_m0.evidence import segments as SG  # noqa: E402
 from test_evidence_extract_pb52_s3 import (  # noqa: E402,F401  (env is a fixture)
-    FakeTransport, big_file, env, honest, ingest, many_sections, open_store, part_lines, put, run_pass)
+    FakeTransport, big_file, call_file_when, env, honest, ingest, many_sections, open_store, part_lines, put, run_pass)
 
 AI_YAML = HERE.parent.parent.parent / "rules" / "ai.yaml"
 
@@ -338,7 +338,6 @@ def test_local_overflow_goes_on_with_the_model_on_this_mac_only_when_turned_on(e
 
 def test_a_call_cancels_a_request_within_2_seconds_at_the_default_poll(env):
     """At the worker's default 1-second poll, from the moment call-active.json is created to the end of the pass."""
-    import os
     import time as T
     root = env
     put_path = Path(root) / "docs" / "a.md"
@@ -347,25 +346,13 @@ def test_a_call_cancels_a_request_within_2_seconds_at_the_default_poll(env):
     st = open_store(root)
     ingest(st, root)
     tr = FakeTransport(delay=10.0)
-    made = {}
-
-    def call():
-        p = W.state_path().with_name("call-active.json")
-        p.write_text(json.dumps({"pid": os.getpid()}))
-        made["t"] = T.monotonic()
-    start = tr.start
-
-    def start_then_call(req):
-        # The call starts once the request is really in flight: a fixed timer could fire before the first request on
-        # a loaded machine, and the pass would then stop before sending anything (nothing to cancel).
-        h = start(req)
-        threading.Timer(0.5, call).start()
-        return h
-
-    tr.start = start_then_call
+    # the call starts once the request is in flight: a fixed 0.5 s timer let a loaded machine write the call file
+    # before the request, so the pass paused before sending and nothing was cancelled
+    fired = call_file_when(lambda: len(tr.requests) >= 1)
     res = W.extract_pass(st, str(root), {"route": "api"}, tr, sleep=lambda s: None)   # poll_s 1.0 (the default)
-    took = T.monotonic() - made["t"]
-    assert res["status"] == "paused_call" and tr.cancelled == 1 and len(tr.requests) == 1, (res.get("status"), len(tr.requests))
+    assert fired, "the request never started"
+    took = T.monotonic() - fired[0]
+    assert res["status"] == "paused_call" and tr.cancelled == 1 and len(tr.requests) == 1
     assert took < 2.0, took
 
 

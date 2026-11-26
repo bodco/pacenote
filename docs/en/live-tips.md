@@ -3356,15 +3356,17 @@ from a trigger line only (tips, 📌 fact cards and answers, not answers to your
 those tips (a tip whose topic the engine counts as the same as an earlier tip's, `repeats_per_topic`); your ratings (the last per card: used, partly, not useful), pinned and
 hidden cards, the questions you typed (not Shorter, which is counted apart as `shorter`, and not the app's own "refresh context"), HELP NOW; questions to you (`asks`, open at the end, and not heard because the mic
 was muted). `call` holds the lines, the other side's lines, the muted seconds, the minutes, the call type and the
-preparation. The file stays on this Mac (call sync does not send it) and moves with the call. To measure a saved or
-replayed call the same way:
+preparation. The file stays on this Mac (call sync does not send it) and moves with the call. Its numbers go with
+product analytics as `call_quality` (PB-93, above) only once the file is final, which needs the call's scoring
+decision from the judge step (CQ3); until then nothing from it is sent. To measure a saved or replayed call the same
+way:
 
 ```bash
 python -m livetips_m0.quality --md <project folder>/live/<date>-<title>/<call>.app.md [--write]
 ```
 
 A rerun with `--write` keeps the minutes, call type, brief and sheet the app wrote at the call's end. Thresholds:
-`rules/quality.yaml > local`. The scoring by an AI judge and the analytics events come in later steps.
+`rules/quality.yaml > local`. The scoring by an AI judge (CQ3) comes in a later step.
 
 ### 14.4 Shortcuts
 

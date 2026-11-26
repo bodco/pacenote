@@ -1,8 +1,7 @@
 # Call and tip quality (CQ, owner request 25.11, owner decisions 24.11, task PB-90). Spec: docs/specs/PB-90-cq1-call-quality.md.
-# STATUS: `sidecar` and `local` are active since PB-91 (CQ2, livetips_m0/quality.py writes <stem>.quality.json after
-# every call). The rest is the CQ1 draft: CQ3 reads `eligibility`, `judge` and `rubric`, CQ4 copies `events` into
-# rules/analytics.yaml. Every number below is a PROPOSED default (spec section 13 lists the ones that need the owner or
-# a measurement); none of them has been measured.
+# STATUS: CQ1 draft. Nothing reads this file yet: CQ2 reads `local` and `sidecar`, CQ3 reads `eligibility`, `judge`
+# and `rubric`, CQ4 copies `events` into rules/analytics.yaml. Every number below is a PROPOSED default (spec section
+# 13 lists the ones that need the owner or a measurement); none of them has been measured.
 #
 # Rule (the same as rules/analytics.yaml): what leaves the Mac is only event names, fixed codes and numbers. The judge
 # sends transcript excerpts and tip text to the user's own AI route (the provider they already use for after-call
@@ -23,16 +22,6 @@ local:
   lag_cap_s: 600                   # a shown tip's lag (shown time minus trigger line time) is capped here
   late_lag_s: 20                   # a tip shown more than 20 s after its trigger line counts as late
   # every shown kind counts (tips_shown equals call_ended.tips); by_kind and lags come from <stem>.app.tips.jsonl
-  # PB-91: tip_lag_* and repeats cover only tip, fact and answer (not an answer to a typed question, not HELP NOW's
-  # answer, a tip without a uid, and not the wrap-up, uid wrap<src>; shown time is the card's first row, the streamed
-  # gist when there is one, as the window keeps it; fact cards can come without a uid, so they are read from the tips file directly, as
-  # livetips_m0.report; a retracted card still counts), the baseline for the live tips work; lag_* covers every shown
-  # card as above. Repeats use the engine's topic sameness (rules/diet.yaml > topic_similarity_min); adoption reads the
-  # inbox (ratings, the last per card) and <stem>.app.actions.jsonl (hide and pin, written by the tips window: a short
-  # hash of every card id, never the text); asks come from the situation rows (asks_open and asks_muted from the last
-  # one, as the call page); local.asks is questions to the PM. local.typed is the PM's own typed questions
-  # (call_ended.asks): the inbox lines the engine takes as an ask or a find, without the app's "refresh context", the
-  # old "off topic" and Shorter, which is counted as local.shorter (quality.request_kind, checked against live.py)
 
 # --- which calls are judged (CQ3) --------------------------------------------------------------------------------------
 # A call is judged only when every rule passes and the caps leave room. The rules are checked in the order of the keys

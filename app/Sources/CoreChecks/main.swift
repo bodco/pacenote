@@ -6542,6 +6542,34 @@ func tailReaderPB30() {
 tailReaderPB30()
 evidenceS5PB88()
 
+/// PB-91 (CQ2): the call's quality file and the window's hide/pin list are service files of the call: in .work/ of a
+/// call folder (the path livetips_m0.quality writes), next to a legacy flat call, and a reassign moves them with it.
+func qualityFilesPB91() {
+    let md = "/p/live/2026-11-25-weekly-sync/2026-11-25-1000-weekly-sync.app.md"
+    expect(CallLayout.sidecar(of: md, ".quality.json") == "/p/live/2026-11-25-weekly-sync/.work/2026-11-25-1000-weekly-sync.app.quality.json",
+           "PB-91: quality.json in the call folder's .work/ (\(CallLayout.sidecar(of: md, ".quality.json")))")
+    expect(CallLayout.sidecar(of: md, ".actions.jsonl").hasSuffix("/.work/2026-11-25-1000-weekly-sync.app.actions.jsonl"), "PB-91: actions.jsonl in .work/")
+    expect(CallLayout.sidecar(of: "/p/live/2026-11-25-1000-weekly-sync.app.md", ".quality.json") == "/p/live/2026-11-25-1000-weekly-sync.app.quality.json",
+           "PB-91: a legacy flat call keeps it next to the transcript")
+    let k = CallReassign.key(md)
+    expect(CallReassign.belongs("2026-11-25-1000-weekly-sync.app.quality.json", key: k)
+           && CallReassign.belongs("2026-11-25-1000-weekly-sync.app.actions.jsonl", key: k), "PB-91: a reassign moves both with the call")
+    // Round 5: hide and pin never write card text. A fact card's id (feed.js 'g:kind|t|gist') becomes a short hash.
+    let fact = "g:fact|10:00:05|Emily Clark owns the Q3 budget"
+    let h = TipActionID.stored(fact)
+    expect(h.hasPrefix("h:") && h.count == 18 && h.dropFirst(2).allSatisfy { $0.isHexDigit } && !h.contains("Emily") && !h.contains("budget"),
+           "PB-91: a card without a uid is stored as a hash, not its text (\(h))")
+    expect(TipActionID.stored(fact) == h && TipActionID.stored("g:fact|10:00:05|Other") != h, "PB-91: the same card maps to the same hash")
+    // Round 6: engine uids carry text too (sales.py: 'sales-<kind>-<what or name>'), so they are hashed as well.
+    let sales = TipActionID.stored("u:sales-objection-Mike says the price is too high")
+    expect(sales.hasPrefix("h:") && sales.count == 18 && !sales.contains("Mike") && !sales.contains("price") && !sales.contains("sales"),
+           "PB-91: an engine uid is stored as a hash, not its text (\(sales))")
+    expect(TipActionID.stored("u:t1") == "h:f190c1c5196067ed", "PB-91: the hash is the first 16 hex of SHA-256 of the whole id (a later join repeats it)")
+    expect(TipActionID.stored("c:pricing-objection").hasPrefix("h:"), "PB-91: a prepared card id (chosen by the prep model) is hashed")
+    expect(TipActionID.stored("Mike asks about pricing").hasPrefix("h:"), "PB-91: an id of an unknown shape is hashed")
+}
+qualityFilesPB91()
+
 /// PB-104: the "Your mic is muted in Pacenote" notice follows the recorder's warning count; the 24.11 run replayed
 /// (muted 7 s after the start, 39 min muted, the other side talking). The recorder's cadence is in pytest.
 func mutedMicNoticePB104() {
@@ -6589,33 +6617,5 @@ func mutedMicNoticePB104() {
     expect(OpenAsks.questions([["what": "a", "type": "question"]]) == ["a"], "PB-104: no mute, no change")
 }
 mutedMicNoticePB104()
-
-/// PB-91 (CQ2): the call's quality file and the window's hide/pin list are service files of the call: in .work/ of a
-/// call folder (the path livetips_m0.quality writes), next to a legacy flat call, and a reassign moves them with it.
-func qualityFilesPB91() {
-    let md = "/p/live/2026-11-25-weekly-sync/2026-11-25-1000-weekly-sync.app.md"
-    expect(CallLayout.sidecar(of: md, ".quality.json") == "/p/live/2026-11-25-weekly-sync/.work/2026-11-25-1000-weekly-sync.app.quality.json",
-           "PB-91: quality.json in the call folder's .work/ (\(CallLayout.sidecar(of: md, ".quality.json")))")
-    expect(CallLayout.sidecar(of: md, ".actions.jsonl").hasSuffix("/.work/2026-11-25-1000-weekly-sync.app.actions.jsonl"), "PB-91: actions.jsonl in .work/")
-    expect(CallLayout.sidecar(of: "/p/live/2026-11-25-1000-weekly-sync.app.md", ".quality.json") == "/p/live/2026-11-25-1000-weekly-sync.app.quality.json",
-           "PB-91: a legacy flat call keeps it next to the transcript")
-    let k = CallReassign.key(md)
-    expect(CallReassign.belongs("2026-11-25-1000-weekly-sync.app.quality.json", key: k)
-           && CallReassign.belongs("2026-11-25-1000-weekly-sync.app.actions.jsonl", key: k), "PB-91: a reassign moves both with the call")
-    // Round 5: hide and pin never write card text. A fact card's id (feed.js 'g:kind|t|gist') becomes a short hash.
-    let fact = "g:fact|10:00:05|Emily Clark owns the Q3 budget"
-    let h = TipActionID.stored(fact)
-    expect(h.hasPrefix("h:") && h.count == 18 && h.dropFirst(2).allSatisfy { $0.isHexDigit } && !h.contains("Emily") && !h.contains("budget"),
-           "PB-91: a card without a uid is stored as a hash, not its text (\(h))")
-    expect(TipActionID.stored(fact) == h && TipActionID.stored("g:fact|10:00:05|Other") != h, "PB-91: the same card maps to the same hash")
-    // Round 6: engine uids carry text too (sales.py: 'sales-<kind>-<what or name>'), so they are hashed as well.
-    let sales = TipActionID.stored("u:sales-objection-Mike says the price is too high")
-    expect(sales.hasPrefix("h:") && sales.count == 18 && !sales.contains("Mike") && !sales.contains("price") && !sales.contains("sales"),
-           "PB-91: an engine uid is stored as a hash, not its text (\(sales))")
-    expect(TipActionID.stored("u:t1") == "h:f190c1c5196067ed", "PB-91: the hash is the first 16 hex of SHA-256 of the whole id (a later join repeats it)")
-    expect(TipActionID.stored("c:pricing-objection").hasPrefix("h:"), "PB-91: a prepared card id (chosen by the prep model) is hashed")
-    expect(TipActionID.stored("Mike asks about pricing").hasPrefix("h:"), "PB-91: an id of an unknown shape is hashed")
-}
-qualityFilesPB91()
 print("core checks: \(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

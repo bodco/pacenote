@@ -11,6 +11,24 @@ spans), `.tips.jsonl` (cards, retractions, situation rows with asks), `.inbox.js
 HELP NOW and ratings as tip_feedback settings, the last per card wins) and `.actions.jsonl` (hide and pin in the tips
 window, PB-91). The same files give the same numbers, so a saved call or a replayed one is measured the same way.
 Thresholds: rules/quality.yaml > local; topic sameness: rules/diet.yaml > topic_similarity_min (as the engine).
+
+What each number covers (the notes that rules/quality.yaml > local leaves to this file):
+- tips_shown, by_kind and lag_* cover every shown card (tips_shown equals call_ended.tips).
+- tip_lag_* and repeats cover only tip, fact and answer: not an answer to a typed question, not HELP NOW's answer, not
+  a tip without a uid and not the wrap-up (uid wrap<src>). Fact cards can come without a uid, so they are read from
+  the tips file directly, as livetips_m0.report. A retracted card still counts. This is the baseline for the live
+  tips work.
+- Shown time is the card's first row, the streamed gist when there is one, as the window keeps it.
+- Repeats use the engine's topic sameness (rules/diet.yaml > topic_similarity_min).
+- Adoption reads the inbox (ratings, the last per card) and .actions.jsonl (hide and pin, written by the tips window:
+  a short hash of every card id, never the text).
+- asks are questions to the PM, from the situation rows (asks_open and asks_muted from the last one, as the call
+  page). typed is the PM's own typed questions (call_ended.asks): the inbox lines the engine takes as an ask or a
+  find, without the app's "refresh context", the old "off topic" and Shorter, which is counted as shorter
+  (request_kind, checked against live.py).
+- With --write it merges format_version, rules_version, app_version, call and local into the quality file; the
+  sections other steps own (eligibility, judge, sent) are kept as they are. It writes no eligibility, so main's
+  CallQualityEvents (PB-93) does not count the file as final and sends no call_quality for it yet.
 """
 import argparse
 import datetime as _dt
