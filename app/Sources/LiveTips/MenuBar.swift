@@ -42,6 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 20) { MainActor.assumeIsolated { DriveRecordings.shared.resumeQueue(); CallSyncService.shared.start(); CRMCallLogger.start() } }
         // PB-127 (review 3): Notion pages left at "The meeting notes are being written" get their notes (or the failed line)
         DispatchQueue.main.asyncAfter(deadline: .now() + 25) { MainActor.assumeIsolated { CallEngine.shared.retryNotionFills() } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { MainActor.assumeIsolated { CallEngine.shared.continueAtLaunch() } }     // PB-130
         // 0.26.2 (call folders, B6): flat calls move into their call folders, a few seconds after launch (move only)
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { CallMigration.runAtLaunch() }
         SetupModel.repairEnginePaths()      // 0.8.3: the engine follows the app after a rename or a move
@@ -116,8 +117,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let root = ce.callRequest["project_dir"] as? String ?? ""
                 CallHistory.shared.recordEnd(file: file, title: ce.renamed ?? (ce.callRequest["title"] as? String) ?? "Call",
                                              project: CallReassignService.shared.pendingName(for: file) ?? self?.lastStatus.project ?? (root as NSString).lastPathComponent,
-                                             lines: n.userInfo?["lines"] as? Int ?? 0, cost: ce.lastCall["tips_usd"] as? Double)
-                SpendDays.add(ce.lastCall["tips_usd"] as? Double ?? 0)
+                                             lines: n.userInfo?["lines"] as? Int ?? 0, cost: ce.lastCall["tips_usd"] as? Double,
+                                             recordedSeconds: n.userInfo?["recorded_seconds"] as? Double,     // PB-130: a continued call
+                                             resumed: n.userInfo?["resumed"] as? Int)
+                // PB-130: this part's spend only (a continued call's total already counted part 1)
+                SpendDays.add(n.userInfo?["part_tips_usd"] as? Double ?? ce.lastCall["tips_usd"] as? Double ?? 0)
                 self?.finishSwitch()
                 self?.routeSignIn()      // 0.22.0 (D50): a session that ended during the call: the sign-in screen now
             }
@@ -403,6 +407,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         m.agentOn = cfg.callAgent.enabled || !SpendWatch.connected.isEmpty
         m.economy = SpendWatch.economyOn
         m.canSendNotion = !m.isLive && (ce.lastFile != nil || (!ce.isRunning && ce.restoreLastCall()))
+        // PB-130: Continue call, while the last ended call can be continued (no notice of any kind, only the row)
+        m.continueOffer = MainActor.assumeIsolated { ce.continueOffer() }
+        m.continueTip = m.continueOffer == nil ? "" : MainActor.assumeIsolated { ce.continueTooltip() }
         m.notionResult = ce.notionResult
         m.micMissing = AVCaptureDevice.authorizationStatus(for: .audio) != .authorized
         m.helpKey = HotKeys.shared.combo(.help).display
@@ -552,7 +559,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func endCallNow() {
         MeetingEndWatch.shared.noteManualEnd()       // 0.27.2: why the call did not stop by itself, in app.log
         let owned = CallEngine.shared.isRunning
-        CallEngine.shared.endReason = "up_next"         // PB-130
+        CallEngine.shared.endReason = "end_call"        // PB-130: the call can be continued
         CallEngine.shared.stop()
         guard let t = tips else { return }
         t.markEnding()
@@ -1121,6 +1128,7 @@ extension AppDelegate {
         guard callIsLive else { if let e = launch(model) { notifySwitchFailed(e, model) }; return }
         UpNext.shared.switchingTo = model
         let owned = CallEngine.shared.isRunning
+        CallEngine.shared.endReason = "up_next"         // PB-130: offered again only when the next call does not start
         CallEngine.shared.stop()
         tips?.markEnding()
         if !owned {
@@ -1148,6 +1156,19 @@ extension AppDelegate {
                 if let e = self.launch(m) { self.notifySwitchFailed(e, m) }
             }
         }
+    }
+
+    /// PB-130: Continue call (menu bar panel, call page): the same call goes on in the same tips window files.
+    @MainActor
+    func continueCall() {
+        if let e = CallEngine.shared.continueCall(onReady: { [weak self] st in
+            self?.openTips(for: CallFiles(tips: st.tipsFile ?? "", inbox: st.inboxFile ?? "",
+                                          status: CallEngine.shared.statusPath,
+                                          control: (CallEngine.shared.appRoot as NSString).appendingPathComponent("control")))
+        }) {
+            NoticeCenter.shared.post(e, level: .error)
+        }
+        refresh()
     }
 
     @MainActor

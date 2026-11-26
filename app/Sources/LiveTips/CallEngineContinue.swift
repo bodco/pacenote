@@ -1,0 +1,284 @@
+import AppKit
+import LiveTipsCore
+
+/// PB-130 (Calls > Continue an ended call with live tips). The rules are pure values in LiveTipsCore
+/// (ResumableCallCore.swift); this file only reads and writes the two state files and runs the steps they plan:
+/// - state/resumable-call.json: the last ended call while it can be continued (60 minutes, no other start since);
+/// - state/resumed-rebuilds.json: the second end's rebuild of a continued call, until its auto-add ran.
+/// This feature posts no notice after any end (R6); only the failure of a Continue the PM pressed is said.
+extension CallEngine {
+    // MARK: state files
+
+    func loadResumable() -> ResumableCall? { ResumableCall.load(path: resumablePath) }
+    func saveResumable(_ s: ResumableCall?) {
+        if let s { s.save(path: resumablePath) } else { try? FileManager.default.removeItem(atPath: resumablePath) }
+    }
+    func loadRebuilds() -> [String: ResumedRebuild] { ResumedRebuild.load(path: rebuildsPath) }
+    func saveRebuilds(_ e: [String: ResumedRebuild]) { ResumedRebuild.save(e, path: rebuildsPath) }
+
+    /// The offer ends (another start, the window passed, the launch cleanup, the call hidden or deleted). A part 1 add
+    /// still held in the state runs once now (never for a hidden or deleted call), through the one test-and-clear step.
+    @MainActor func offerEnds(_ why: AutoAddRelease.RemoveReason) {
+        guard FileManager.default.fileExists(atPath: resumablePath) else { return }
+        var state = loadResumable()
+        var entries = loadRebuilds()
+        let file = state?.file
+        let run = AutoAddRelease.onRemove(reason: why, entries: &entries, state: &state)
+        saveResumable(nil)
+        AppLog.app("continue: offer ended (\(why))" + (file.map { " call=\(AppLog.stem($0))" } ?? ""))
+        if run, let f = file { NotionAutoAdd.afterCall(file: f) }
+    }
+
+    /// What the menu bar panel and the call page show (nil: no button, no text). `page`: the call page's transcript.
+    /// `cleanup` false (the call page's view body): only reads, never removes the state or runs the held add.
+    @MainActor func continueOffer(page: String? = nil, cleanup: Bool = true) -> ResumableCall.Offer? {
+        guard let s = loadResumable() else { return nil }
+        let now = Date()
+        let live = isRunning || ["recording", "standby", "loading_model"].contains(EngineStatus.load(path: statusPath).state)
+        if continueStarting == s.file { return .starting }
+        if live { return nil }          // during a continued part the state holds its add: never removed from here
+        if s.expired(now: now) { if cleanup { offerEnds(.expired) }; return nil }
+        let rec = CallHistory.shared.records.first { $0.file == s.file }
+        if !FileManager.default.fileExists(atPath: s.file) || rec?.hidden == true {
+            if cleanup { offerEnds(.hiddenOrDeleted) }
+            return nil
+        }
+        if let p = page, p != s.file { return nil }
+        return s.offer(now: now, isLive: false, switching: UpNext.shared.switchingTo != nil, transcriptExists: true,
+                       enginePending: sidecar?.isRunning == true, rebuildPending: loadRebuilds()[s.file] != nil,
+                       starting: continueStarting == s.file)
+    }
+
+    /// "Continue "{title}" with live tips. Available until {time}."
+    @MainActor func continueTooltip() -> String {
+        guard let s = loadResumable() else { return "" }
+        let f = DateFormatter(); f.dateFormat = "HH:mm"
+        return L("continue.tooltip", ["title": s.context.title ?? "", "time": f.string(from: s.until())])
+    }
+
+    // MARK: Continue
+
+    /// Continue call was pressed. Returns an error line for the place that asked (nil: started, or nothing to do).
+    @MainActor func continueCall(onReady: @escaping (EngineStatus) -> Void) -> String? {
+        guard var s = loadResumable(), !s.expired(now: Date()) else { return nil }
+        guard FileManager.default.fileExists(atPath: s.file) else {
+            offerEnds(.hiddenOrDeleted)
+            return L("continue.gone")
+        }
+        guard !isRunning, sidecar?.isRunning != true, loadRebuilds()[s.file] == nil else { return nil }
+        // the readiness check of a normal start; a transcript-only answer records the part without the tips engine
+        var tips = s.apiAllowed
+        switch readiness() {
+        case .blocked(let missing):
+            AppLog.app("continue: not started, missing " + missing.joined(separator: ","))
+            SetupWindow.show()
+            return L("continue.failed", ["why": L("ready.blocked", ["parts": missing.compactMap { SetupWindow.model.step($0)?.title }.joined(separator: ", ")])])
+        case .transcriptOnly: startReady = false; tips = false
+        case .ready: startReady = true
+        }
+        // F4.7: the part 1 add is held (written first), then its 40 s timer is cancelled and its decisions stop waiting
+        let hold = ResumableCall.holdOnContinue(s, timerPending: autoAddWork?.file == s.file,
+                                                waitingForNotes: NotionAutoAdd.isWaiting(file: s.file))
+        s = hold.state
+        saveResumable(s)
+        if hold.cancelTimer { autoAddWork?.work.cancel(); autoAddWork = nil }
+        NotionAutoAdd.cancelWaiting(file: s.file)
+        let before = (currentCallID, liveEventID)
+        currentCallID = s.callID.flatMap(UUID.init(uuidString:)); liveEventID = s.liveEventID
+        continueStarting = s.file
+        AppLog.app("continue: pressed call=\(AppLog.stem(s.file))" + (s.heldAfterCall ? " (after-call add held)" : ""))
+        if let err = begin(request: s.request, apiAllowed: tips, resume: s, onReady: onReady) {
+            (currentCallID, liveEventID) = before
+            continueFailed(s, why: err)
+            return nil
+        }
+        return nil
+    }
+
+    /// The recorder refused the resume, or the start failed: say why (it answers the click), run the held add now, once.
+    /// The call stays resumable.
+    @MainActor func continueFailed(_ r: ResumableCall, why: String) {
+        continueStarting = nil
+        let state = loadResumable() ?? r
+        if state.heldAfterCall, state.file == r.file {
+            var entries = loadRebuilds()
+            let x = ResumedRebuild.atExit(state, kind: .heldOnlyNow, now: Date())
+            entries[r.file] = x.entry; saveRebuilds(entries)          // the entry first, then the state without the hold
+            saveResumable(x.state)
+            runRebuild(file: r.file)
+        }
+        AppLog.app("continue: failed call=\(AppLog.stem(r.file)) \(why.prefix(200))")
+        let text = why.isEmpty ? L("continue.unknown") : String(why.prefix(200))
+        notify(L("continue.failed", ["why": text]), level: .error)
+    }
+
+    // MARK: a part's end
+
+    /// The recorder of a part ended (called before callEnded is posted, the one writer of both files). Writes the state
+    /// the offer reads and, for a continued part, its state/resumed-rebuilds.json entry first (the hold moves into it).
+    /// Returns the call's snapshot (nil when there is no transcript: nothing to continue).
+    @MainActor func partEnded(file: String?, resume: ResumableCall?, accepted: Int?, apiAllowed: Bool) -> ResumableCall? {
+        continueStarting = nil
+        guard let f = file else { saveResumable(nil); return nil }
+        let prev = resume.map { r in loadResumable().flatMap { $0.file == f || $0.file == r.file ? $0 : nil } ?? r }
+        let snap = ResumableCall.atPartEnd(previous: prev, file: f, endedAt: Date(), reason: endReason, request: callRequest,
+                                           renamed: renamed, apiAllowed: apiAllowed, projectConfig: projectConfig,
+                                           projectRoot: projectRoot, callID: currentCallID?.uuidString, liveEventID: liveEventID,
+                                           partStarted: partStarted ?? Date(), partLines: lastLines, partTipsUSD: liveSpent,
+                                           partTips: liveTips, resumed: accepted ?? prev?.resumed ?? 0)
+        if resume != nil {
+            let kind = ResumableCall.entryKind(refused: false, partLines: lastLines)
+            let x = ResumedRebuild.atExit(snap, kind: kind, now: Date())
+            if ResumedRebuild.needsEntry(kind: kind, held: x.entry.held) {
+                var e = loadRebuilds(); e[f] = x.entry; saveRebuilds(e)
+            }
+            saveResumable(x.state)
+            AppLog.app("continue: part \(snap.resumed + 1) ended (\(kind.rawValue)) call=\(AppLog.stem(f))")
+        } else {
+            var s = snap; s.heldAfterCall = false
+            saveResumable(s)
+        }
+        return snap
+    }
+
+    /// The app was restarted during a continued part (finishOrphan): the second end from the saved state.
+    @MainActor func orphanPartEnded(file: String, status st: EngineStatus, apiAllowed: Bool) {
+        let prev = loadResumable().flatMap { $0.file == file ? $0 : nil }
+        let started = (st.resumedAt).flatMap { ISO8601DateFormatter().date(from: $0) } ?? Date()
+        let req: [String: Any] = prev?.request ?? ["slug": st.slug ?? ""]
+        let snap = ResumableCall.atPartEnd(previous: prev, file: file, endedAt: Date(), reason: "orphan", request: req,
+                                           renamed: prev?.renamed, apiAllowed: prev?.apiAllowed ?? apiAllowed,
+                                           projectConfig: prev?.projectConfig ?? projectConfig, projectRoot: prev?.projectRoot ?? "",
+                                           callID: nil, liveEventID: nil, partStarted: started, partLines: st.lines,
+                                           partTipsUSD: 0, partTips: 0, resumed: st.resumedN ?? 1)
+        let kind = ResumableCall.entryKind(refused: false, partLines: st.lines)
+        let x = ResumedRebuild.atExit(snap, kind: kind, now: Date())
+        if ResumedRebuild.needsEntry(kind: kind, held: x.entry.held) {
+            var e = loadRebuilds(); e[file] = x.entry; saveRebuilds(e)
+        }
+        saveResumable(x.state)
+        AppLog.app("continue: orphaned part ended (\(kind.rawValue)) call=\(AppLog.stem(file))")
+        runRebuild(file: file)
+    }
+
+    /// The call's files moved to another project: the offer and a pending rebuild follow them.
+    func continueMoved(from old: String, to new: String, root: String, config: String) {
+        if var s = loadResumable(), s.file == old {
+            s.file = new; s.projectConfig = config; s.projectRoot = root; s.request["project_dir"] = root
+            saveResumable(s)
+        }
+        var e = loadRebuilds()
+        if var x = e.removeValue(forKey: old) {
+            x.call.file = new; x.call.projectConfig = config; x.call.projectRoot = root; x.call.request["project_dir"] = root
+            e[new] = x; saveRebuilds(e)
+        }
+    }
+
+    // MARK: the second end: one rebuild over the whole call (2.5)
+
+    /// Runs the entry's remaining steps in order (notes, page, auto-add, judge), each from the snapshot. A step is done
+    /// when its run returns, ok or not, so the entry (and "Finishing the call…") never outlasts the runs.
+    @MainActor func runRebuild(file: String) {
+        guard loadRebuilds()[file] != nil else { return }
+        if Self.rebuildsRunning.contains(file) { return }
+        Self.rebuildsRunning.insert(file)
+        waitForPartOneWork(file: file, tries: 0) { [weak self] in
+            guard let self, let e = self.loadRebuilds()[file] else { Self.rebuildsRunning.remove(file); return }
+            let page = ResumableCall.page(notionURL: CallHistory.shared.records.first { $0.file == file }?.notionURL,
+                                          recordedPageID: ResumableCall.recordedPageID(transcript: file))
+            let steps = e.remaining(now: Date(), page: page)
+            AppLog.app("continue: rebuild \(steps.count) step(s) call=\(AppLog.stem(file))")
+            self.runSteps(file: file, steps: steps[...], call: e.call, entry: e)
+        }
+    }
+
+    /// PB-130: the rebuilds running now (main thread only), so a launch resume never runs one twice.
+    @MainActor private static var rebuildsRunning = Set<String>()
+
+    /// Step 0: part 1's notes and page write must have returned first, so the page is never written twice.
+    @MainActor private func waitForPartOneWork(file: String, tries: Int, then: @escaping @MainActor () -> Void) {
+        let busy = Self.notesInWork.contains(CallNotes.path(file)) || Self.notionWrites.contains(file) || Self.notionFills.contains(file)
+        guard busy, tries < 450 else { then(); return }        // at most 15 minutes
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+            MainActor.assumeIsolated { self.waitForPartOneWork(file: file, tries: tries + 1, then: then) }
+        }
+    }
+
+    @MainActor private func stepDone(file: String) {
+        var e = loadRebuilds()
+        guard var x = e[file] else { return }
+        x.step += 1; e[file] = x; saveRebuilds(e)
+    }
+
+    @MainActor private func runSteps(file: String, steps: ArraySlice<ResumableCall.Step>, call: ResumableCall, entry: ResumedRebuild) {
+        guard let step = steps.first else {
+            var e = loadRebuilds(); e[file] = nil; saveRebuilds(e)
+            Self.rebuildsRunning.remove(file)
+            AppLog.app("continue: rebuild done call=\(AppLog.stem(file))")
+            return
+        }
+        let next: @MainActor () -> Void = { [weak self] in
+            self?.stepDone(file: file)
+            self?.runSteps(file: file, steps: steps.dropFirst(), call: call, entry: entry)
+        }
+        let ctx = call.context
+        switch step {
+        case .normal: next()
+        case .notesRewrite:
+            rewriteCallNotes(file: file, syncNotion: false) { err, _ in
+                if let err { AppLog.app("continue: notes rewrite failed (part 1 notes stay) call=\(AppLog.stem(file)) \(err.prefix(120))") }
+                next()
+            }
+        case .pageFill(let page):
+            fillNotionNotes(file: file, page: page, resumed: true) { [weak self] r in
+                guard let self else { return }
+                if (r["code"] as? String) == "page_gone" {
+                    // the part 1 page is deleted or in the trash: one page as for a normal call, from the snapshot
+                    AppLog.app("continue: Notion page gone, writing it again call=\(AppLog.stem(file))")
+                    CallHistory.shared.setNotion(file: file, url: "")
+                    self.writeToNotion(file: file, lines: call.lines, ctx: ctx) { MainActor.assumeIsolated { next() } }
+                } else { next() }
+            }
+        case .pageWrite:
+            writeToNotion(file: file, lines: call.lines, ctx: ctx) { MainActor.assumeIsolated { next() } }
+        case .autoAdd(let planned):
+            // the part's tips engine writes the register when it exits (up to 25 s after the recorder): a rebuild's add
+            // waits at least 40 s after the part's end, as today's add does, so part 2 items are in the register
+            let floor = entry.kind == .rebuild ? 40 - Date().timeIntervalSince(entry.at) : 0
+            let delay = max(planned, floor, 0)
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    var entries = self.loadRebuilds()
+                    var state = self.loadResumable()
+                    if AutoAddRelease.take(file: file, by: .entryStep, entries: &entries, state: &state) {
+                        self.saveRebuilds(entries)
+                        if let s = state, s.file == file { self.saveResumable(s) }
+                        NotionAutoAdd.afterCall(file: file)          // part 1 (held) and part 2 items, once
+                    }
+                    next()
+                }
+            }
+        case .judge:
+            runJudge(file: file, request: ctx.request, tips: CallPageEdit.tipsFile(file))
+            next()
+        }
+    }
+
+    // MARK: launch
+
+    /// F6: pending rebuilds resume first (they own any held add), then the saved offer is kept only when it is still
+    /// valid; otherwise it is removed (its held add runs once through the same test-and-clear step).
+    @MainActor func continueAtLaunch() {
+        for f in loadRebuilds().keys { runRebuild(file: f) }
+        guard FileManager.default.fileExists(atPath: resumablePath),       // an orphaned live part keeps it
+              !["recording", "standby", "loading_model"].contains(EngineStatus.load(path: statusPath).state) else { return }
+        let reg = ProjectRegistry.load(from: AppPaths.projects)
+        let ok = ResumableCall.restore(loadResumable(), now: Date(), transcriptExists: { FileManager.default.fileExists(atPath: $0) },
+                                       projectKnown: { c in
+                                           c.context.slug.isEmpty || reg.projects.contains { $0.slug == c.context.slug }
+                                               || c.context.projectDir.map { FileManager.default.fileExists(atPath: $0) } == true
+                                       })
+        if ok == nil { offerEnds(.launchCleanup) }
+    }
+}

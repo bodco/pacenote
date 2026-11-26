@@ -74,6 +74,8 @@ final class MenuBarModel: ObservableObject {
     @Published var agentOn = false             // 0.9.6: the call agent's flag or any API key (Б1): the economy leaf shows
     @Published var economy = false             // 0.9.6: economy mode (state/economy)
     @Published var canSendNotion = false
+    @Published var continueOffer: ResumableCall.Offer?      // PB-130: Continue call (nil: no row)
+    @Published var continueTip = ""
     @Published var notionResult = ""
     @Published var micMissing = false
     @Published var showDev = false
@@ -124,6 +126,11 @@ struct MenuBarPanel: View {
                     row(L("menubar.home"), "⌘0", icon: "house") { $0.openHome() }.keyboardShortcut("0")
                 } else {
                     row(L("menubar.startCall"), "⌘N", icon: "play") { $0.startCall() }.keyboardShortcut("n")
+                    if let o = model.continueOffer {        // PB-130: right under the start row, only when not live
+                        row(Self.continueTitle(o), "", icon: "arrow.clockwise") { $0.continueCall() }
+                            .disabled(!Self.continueReady(o))
+                            .help(model.continueTip)
+                    }
                     row(L("menubar.home"), "⌘0", icon: "house") { $0.openHome() }.keyboardShortcut("0")
                     row(L("tr.window"), "", icon: "waveform") { $0.openTranscribe() }
                     if model.canSendNotion {
@@ -353,6 +360,16 @@ struct MenuBarPanel: View {
         }
         .padding(.horizontal, 6)
     }
+
+    /// PB-130: the Continue call row's text for its state (Finishing the call… and Continuing… are disabled).
+    static func continueTitle(_ o: ResumableCall.Offer) -> String {
+        switch o {
+        case .ready: return L("continue.button")
+        case .finishing: return L("continue.finishing")
+        case .starting: return L("continue.starting")
+        }
+    }
+    static func continueReady(_ o: ResumableCall.Offer) -> Bool { if case .ready = o { return true } else { return false } }
 
     private func row(_ title: String, _ key: String, icon: String, _ action: @escaping (AppDelegate) -> Void) -> some View {
         Button { model.run(action) } label: {

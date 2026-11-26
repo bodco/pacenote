@@ -60,6 +60,37 @@ public struct ResumableCall {
         return r
     }
 
+    /// The call as it is at a part's end (the snapshot the second end works on, and the state the offer reads). The
+    /// request gets the renamed title, so a later part and the rebuild write under it; parts add up across continues.
+    public static func atPartEnd(previous: ResumableCall?, file: String, endedAt: Date, reason: String, request: [String: Any],
+                                 renamed: String?, apiAllowed: Bool, projectConfig: String, projectRoot: String,
+                                 callID: String?, liveEventID: String?, partStarted: Date, partLines: Int,
+                                 partTipsUSD: Double, partTips: Int, resumed: Int) -> ResumableCall {
+        var req = previous?.request ?? request
+        if let r = renamed, !r.isEmpty { req["title"] = r }
+        let parts = (previous?.parts ?? []) + [Part(started: partStarted, ended: endedAt, lines: partLines)]
+        return ResumableCall(file: file, endedAt: endedAt, endReason: reason, request: req, apiAllowed: previous?.apiAllowed ?? apiAllowed,
+                             projectConfig: previous?.projectConfig ?? projectConfig, projectRoot: previous?.projectRoot ?? projectRoot,
+                             callID: previous?.callID ?? callID, liveEventID: previous?.liveEventID ?? liveEventID, parts: parts,
+                             tipsUSD: (previous?.tipsUSD ?? 0) + partTipsUSD, tips: (previous?.tips ?? 0) + partTips,
+                             resumed: max(resumed, previous?.resumed ?? 0), heldAfterCall: previous?.heldAfterCall ?? false,
+                             renamed: renamed ?? previous?.renamed)
+    }
+
+    /// F4.7: Continue holds the part 1 automatic add when its 40 s timer has not fired yet or its decisions still wait
+    /// for the notes. The returned state (held) is written BEFORE the timer is cancelled, so the hold is never lost.
+    public static func holdOnContinue(_ s: ResumableCall, timerPending: Bool, waitingForNotes: Bool) -> (state: ResumableCall, cancelTimer: Bool) {
+        var out = s
+        if timerPending || waitingForNotes { out.heldAfterCall = true }
+        return (out, timerPending)
+    }
+
+    /// The settings every after-call run of this call reads (the page title, project, database, root, AI permission),
+    /// taken from the snapshot and never from CallEngine's live fields (an Up next start replaces those 0.4 s later).
+    public var context: CallContext {
+        CallContext(request: request, renamed: renamed, projectConfig: projectConfig, projectRoot: projectRoot, apiAllowed: apiAllowed)
+    }
+
     // MARK: JSON (state/resumable-call.json and the snapshot of state/resumed-rebuilds.json)
     static func iso(_ d: Date) -> String { ISO8601DateFormatter().string(from: d) }
     static func date(_ v: Any?) -> Date? { (v as? String).flatMap { ISO8601DateFormatter().date(from: $0) } }
@@ -160,7 +191,10 @@ public struct ResumableCall {
     /// What a part's end runs. `continued`: this part was started by Continue (the app's own flag, not the status: a
     /// refused resume writes no resumed_n). `page`: the call's Notion page (CallHistory.notionURL, else the page_id of
     /// <stem>.notion-blocks.json), nil when part 1 wrote none.
-    public static func afterEndSteps(continued: Bool, refused: Bool, partLines: Int, held: Bool, page: String?) -> [Step] {
+    /// `apiAllowed` false (the project may not use the AI or send data out): nothing runs, as after a normal call of it.
+    public static func afterEndSteps(continued: Bool, refused: Bool, partLines: Int, held: Bool, page: String?,
+                                     apiAllowed: Bool = true) -> [Step] {
+        guard apiAllowed else { return [] }
         guard continued else { return [.normal] }
         if refused { return held ? [.autoAdd(delay: 0)] : [] }
         if partLines == 0 { return held ? [.autoAdd(delay: 40)] : [] }
@@ -174,12 +208,51 @@ public struct ResumableCall {
     /// A page_gone answer of the fill: one normal page write from the snapshot, and the fill queue entry goes.
     public static let pageGoneSteps: [Step] = [.pageWrite]
 
+    /// The resume marker lines the recorder writes (EN and UK), the same form as every service line.
+    public static let markerPrefixes = ["--- call continued ", "--- дзвінок продовжено "]
+
+    /// The transcript text holds a resume marker: the call was continued (a Notion fill then runs in the resumed mode).
+    public static func isContinued(text: String) -> Bool {
+        text.split(separator: "\n", omittingEmptySubsequences: true).contains { l in markerPrefixes.contains { l.hasPrefix($0) } }
+    }
+
+    public static func isContinued(transcript path: String) -> Bool {
+        (try? String(contentsOfFile: path, encoding: .utf8)).map(isContinued(text:)) ?? false
+    }
+
+    /// The page_id recorded with the call's Notion blocks (<stem>.notion-blocks.json), "" when none.
+    public static func recordedPageID(transcript t: String) -> String {
+        let stem = t.hasSuffix(".md") ? String(t.dropLast(3)) : t
+        guard let d = FileManager.default.contents(atPath: CallLayout.sidecar(stem, ".notion-blocks.json")),
+              let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return "" }
+        return (o["page_id"] as? String) ?? ""
+    }
+
     /// The page of a resumed call: the URL CallHistory has, else the page id recorded with the call's Notion blocks.
     public static func page(notionURL: String?, recordedPageID: String?) -> String? {
         if let u = notionURL, !u.isEmpty { return u }
         if let p = recordedPageID, !p.isEmpty { return p }
         return nil
     }
+}
+
+/// PB-130: the settings of one call that an after-call run needs (Notion page write, notes, judge).
+public struct CallContext {
+    public var request: [String: Any]
+    public var renamed: String?
+    public var projectConfig: String
+    public var projectRoot: String
+    public var apiAllowed: Bool
+    public init(request: [String: Any], renamed: String?, projectConfig: String, projectRoot: String, apiAllowed: Bool) {
+        self.request = request; self.renamed = renamed; self.projectConfig = projectConfig; self.projectRoot = projectRoot
+        self.apiAllowed = apiAllowed
+    }
+    public var slug: String { (request["slug"] as? String) ?? "" }
+    public var projectDir: String? { request["project_dir"] as? String }
+    public var scheduledAt: String? { request["scheduled_at"] as? String }
+    public var callType: String { (request["call_type"] as? String) ?? "" }
+    /// The page title: the title given during the call, else the request's.
+    public var title: String? { renamed ?? (request["title"] as? String) }
 }
 
 /// PB-130: state/resumed-rebuilds.json, one entry per transcript: the call's snapshot, whether the part 1 add is held,
@@ -238,7 +311,8 @@ public struct ResumedRebuild {
         }
         let all: [ResumableCall.Step]
         switch kind {
-        case .rebuild: all = ResumableCall.afterEndSteps(continued: true, refused: false, partLines: 1, held: held, page: page)
+        case .rebuild: all = ResumableCall.afterEndSteps(continued: true, refused: false, partLines: 1, held: held, page: page,
+                                                          apiAllowed: call.apiAllowed)
         case .heldOnlyDelayed: all = held ? [.autoAdd(delay: 40)] : []
         case .heldOnlyNow: all = held ? [.autoAdd(delay: 0)] : []
         }
@@ -307,9 +381,10 @@ public enum RecordingNames {
     static func suffix(_ p: RecordingMeta.Part, _ all: [RecordingMeta.Part]) -> String {
         guard let cp = p.callPart, cp >= 2 else { return fileNumber(p.file).map { " (part \($0))" } ?? "" }
         let before = Array(all.prefix { $0.file != p.file })
-        let used = before.map { suffix($0, Array(all.prefix { x in x.file != $0.file })) }
+        let used = Set(before.map { b in suffix(b, all) })
         if !used.contains(" (part \(cp))") { return " (part \(cp))" }
-        let m = before.filter { $0.callPart == cp }.count + 1
-        return " (part \(cp), file \(max(2, m)))"
+        var m = max(2, before.filter { $0.callPart == cp }.count + 1)
+        while used.contains(" (part \(cp), file \(m))") { m += 1 }
+        return " (part \(cp), file \(m))"
     }
 }

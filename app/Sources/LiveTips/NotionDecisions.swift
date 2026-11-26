@@ -59,6 +59,7 @@ enum NotionAutoAdd {
     /// PB-130 (Continue call): part 1's decisions stop waiting for part 1's notes; the held add runs once after the rebuild.
     /// true when the call was waiting.
     @discardableResult static func cancelWaiting(file: String) -> Bool { waitingForNotes.remove(file) != nil }
+    static func isWaiting(file: String) -> Bool { waitingForNotes.contains(file) }
 
     /// PB-127: the call's notes were written (or failed): the decisions that waited for them are added now.
     static func notesDone(file: String) {

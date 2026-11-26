@@ -325,12 +325,11 @@ public enum Analytics {
         return String(out.prefix(40))
     }
 
-    /// The call type of rules/meeting.yaml (auto, presentation, interview, coach, transcript) as v2 names it.
     /// PB-130 (Continue call): call_resumed once the recorder accepted the continue (its status resumed_n); none for a
     /// refused resume or a failed start. The end reason is a code, never a text.
     public static func callResumed(n: Int?, gapMin: Int, reason: String) -> [String: Any]? {
         guard let n = n, n > 0 else { return nil }
-        return ["n": min(n, 100), "gap_min": min(max(gapMin, 0), 1440), "end_reason": reason.isEmpty ? "end_call" : reason]
+        return ["n": min(n, 100), "gap_min": min(max(gapMin, 0), 1440), "end_reason": ["meeting_end", "up_next", "orphan"].contains(reason) ? reason : "end_call"]
     }
 
     /// PB-130: call_ended of part 2 and later carries the continue count (0 is not sent).
@@ -341,6 +340,7 @@ public enum Analytics {
         return q
     }
 
+    /// The call type of rules/meeting.yaml (auto, presentation, interview, coach, transcript) as v2 names it.
     public static func callType(_ raw: String?) -> String {
         let v = (raw ?? "auto").lowercased()
         switch v {

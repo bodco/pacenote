@@ -184,6 +184,8 @@ final class CallEngine {
     var endReason = "end_call"
     /// Today's 40 s auto-add of the call that just ended: Continue cancels it when it has not run yet.
     var autoAddWork: (file: String, work: DispatchWorkItem)?
+    /// The transcript whose Continue was pressed and the recorder has not answered yet ("Continuing…").
+    var continueStarting: String?
     var resumablePath: String { (appRoot as NSString).appendingPathComponent("state/" + ResumableCall.fileName) }
     var rebuildsPath: String { (appRoot as NSString).appendingPathComponent("state/" + ResumedRebuild.fileName) }
 
@@ -254,6 +256,7 @@ final class CallEngine {
         p.standardError = log
         do { try p.run() } catch { return L("eng.cantStart", ["err": error.localizedDescription]) }
         recorder = p
+        if resume == nil { MainActor.assumeIsolated { self.offerEnds(.otherStart) } }     // PB-130 (R1): any other start ends the offer
         IndexService.shared.pause()        // the indexer waits while Whisper and the tips engine run
         LocalAIService.shared.holdForCall(true)   // 0.26.3: the embedding engine does not fall asleep during the call
         self.onReady = onReady
@@ -270,7 +273,7 @@ final class CallEngine {
             if let f = st.file { self.lastFile = f }
             if let r = resume, accepted == nil, let n = st.resumedN, st.file != nil {
                 accepted = n
-                self.callPart = n + 1
+                self.callPart = n + 1; self.continueStarting = nil
                 let gap = Int(Date().timeIntervalSince(r.endedAt) / 60), why = r.endReason
                 UsageLog.log("call_resumed", ["n": n])
                 AnalyticsTracker.onMain { AnalyticsTracker.shared.callResumed(n: n, gapMin: gap, reason: why) }
@@ -354,10 +357,12 @@ final class CallEngine {
                     info["recorded_seconds"] = e.recordedSeconds; info["resumed"] = e.resumed
                 }
                 NotificationCenter.default.post(name: CallEngine.callEnded, object: nil, userInfo: info)
-                if let file = st.file ?? self.lastFile, apiAllowed || resume != nil {
+                if let file = st.file ?? self.lastFile {
                     if resume != nil {
-                        MainActor.assumeIsolated { self.runRebuild(file: file) }     // PB-130 (R2): one rebuild over the whole call
-                    } else {
+                        // PB-130 (R2): the entry written by partEnded drives it (rebuild, or only the held add; nothing
+                        // for a project without the AI permission); today's three calls never run for a continued part
+                        MainActor.assumeIsolated { self.runRebuild(file: file) }
+                    } else if apiAllowed {
                         self.writeToNotion(file: file, lines: self.lastLines)
                         self.runJudge(file: file)          // background, optional: never blocks the UI or the call
                         self.notionTasksAfterCall(file: file)
@@ -567,11 +572,12 @@ final class CallEngine {
     /// 0.8.5 (owner): Send last call to Notion works after an app restart too (an update, a failed page):
     /// the call's file, project config, title and time are kept in state/last-notion-call.json.
     var notionCallPath: String { (appRoot as NSString).appendingPathComponent("state/last-notion-call.json") }
-    func rememberLastCall(file: String) {
-        var d: [String: Any] = ["file": file, "config": projectConfig]
-        if let v = callRequest["project_dir"] as? String { d["project_dir"] = v }
-        if let v = callRequest["scheduled_at"] as? String { d["scheduled_at"] = v }
-        if let v = renamed { d["title"] = v }
+    func rememberLastCall(file: String, ctx: CallContext? = nil) {
+        let ctx = ctx ?? liveContext
+        var d: [String: Any] = ["file": file, "config": ctx.projectConfig]
+        if let v = ctx.projectDir { d["project_dir"] = v }
+        if let v = ctx.scheduledAt { d["scheduled_at"] = v }
+        if let v = ctx.renamed { d["title"] = v }
         if let data = try? JSONSerialization.data(withJSONObject: d) { try? data.write(to: URL(fileURLWithPath: notionCallPath)) }
     }
     /// Restores the last call for Send last call to Notion when nothing is in memory (not during a call).
@@ -591,7 +597,8 @@ final class CallEngine {
     /// rules/notes.yaml: full notes of the call (<stem>.notes.md) after every call, with or without Notion, once per call; later
     /// preparations read them instead of the older transcripts. On the "After the call" way; Sonnet on Claude.
     /// 0.9.5.2: true when the notes are being written (the meeting page then waits for their Meeting notes).
-    @discardableResult func writeCallNotes(file: String, config c: AppConfig, hasConfig: Bool) -> Bool {
+    @discardableResult func writeCallNotes(file: String, config c: AppConfig, hasConfig: Bool, projectConfig pc: String? = nil) -> Bool {
+        let projectConfig = pc ?? self.projectConfig        // PB-130: a rebuild passes its snapshot's
         let notes = CallLayout.sidecar((file.hasSuffix(".md") ? String(file.dropLast(3)) : file), ".notes.md")
         // 0.26.0 (review 2): Try again on a Notion notice must not start the same notes twice; the page waits for them.
         if Self.notesInWork.contains(notes) { AppLog.app("notes: already in work call=\(AppLog.stem(file))"); return true }
@@ -649,7 +656,7 @@ final class CallEngine {
     }
 
     /// PB-127: notion fills running now, by call file (main thread only), so two never write the same page at once.
-    @MainActor private static var notionFills = Set<String>()
+    @MainActor static var notionFills = Set<String>()
     /// PB-127 (review 3): a fill asked for while one runs for the same call runs again after it, never dropped.
     @MainActor private static var notionFillsAgain = Set<String>()
 
@@ -666,18 +673,30 @@ final class CallEngine {
         d.drop.forEach(q.remove)
         for f in d.fill {
             AppLog.app("notion: notes fill tried again at launch call=\(AppLog.stem(f))")
-            fillNotionNotes(file: f)
+            // PB-130: a continued call (its transcript has a resume marker) is retried in the resumed mode
+            fillNotionNotes(file: f, resumed: ResumableCall.isContinued(transcript: f))
         }
     }
 
     /// PB-127 (owner 25.11): the call's Notion page was written before its notes were ready; now that they are (or failed),
     /// its generated section is replaced in place by the notes, plain Notion API, no model request (wrapup_notion --page
     /// --fill). Nothing when the call has no page yet: the page write itself then fills in what is there.
-    @MainActor func fillNotionNotes(file: String) {
+    /// PB-130: `page` (the recorded page id when CallHistory has no URL), `resumed` (a continued call: the transcript
+    /// sub-page is replaced too; a gone page answers page_gone) and `done` (the second end's next step) are its additions.
+    @MainActor func fillNotionNotes(file: String, page: String? = nil, resumed: Bool? = nil, done: (@MainActor ([String: Any]) -> Void)? = nil) {
         let c = config
-        guard let url = CallHistory.shared.records.first(where: { $0.file == file })?.notionURL, !url.isEmpty,
-              !c.engine.python.isEmpty else { return }
-        if Self.notionFills.contains(file) { Self.notionFillsAgain.insert(file); return }
+        guard let url = page ?? CallHistory.shared.records.first(where: { $0.file == file })?.notionURL, !url.isEmpty,
+              !c.engine.python.isEmpty else { done?([:]); return }
+        if Self.notionFills.contains(file) {
+            if let done {       // PB-130: the second end waits for the running fill, then runs its own
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                    MainActor.assumeIsolated { self.fillNotionNotes(file: file, page: page, resumed: resumed, done: done) }
+                }
+                return
+            }
+            Self.notionFillsAgain.insert(file); return
+        }
+        let resumed = resumed ?? false
         let (proj, ws) = PyTool.project(of: file)
         var args = ["--md", file, "--page", url, "--fill", "--notes", "failed",
                     "--lt", c.engine.python, (appRoot as NSString).appendingPathComponent("bin/lt")]
@@ -686,14 +705,17 @@ final class CallEngine {
         let title = CallPageView.title(file)
         if !title.isEmpty { args += ["--title", title] }
         args += Self.actionsArg(file)
+        if resumed { args += ["--resumed"]; notionFillQueue.add(file) }     // PB-130: kept until it lands, across a relaunch
         Self.notionFills.insert(file)
         PyTool.run("wrapup_notion", args, notion: true, needsAI: false) { [weak self] r in
             Self.notionFills.remove(file)
             let ok = (r["ok"] as? Bool) == true
-            if ok { self?.notionFillQueue.remove(file) }      // a failed fill stays queued: tried again at the next launch
+            // a failed fill stays queued: tried again at the next launch (PB-130: a gone page is not tried again)
+            if ok || (r["code"] as? String) == "page_gone" { self?.notionFillQueue.remove(file) }
             AppLog.app("notion: notes \(ok ? "filled in (" + ((r["notes"] as? String) ?? "") + ")" : "not filled in") call=\(AppLog.stem(file))"
                        + Self.aiCallsNote(r))
             if Self.notionFillsAgain.remove(file) != nil { self?.fillNotionNotes(file: file) }
+            done?(r)
         }
     }
 
@@ -827,26 +849,47 @@ final class CallEngine {
     /// `lines`: the real transcript lines when known (the call just ended); a call under NotionGate.minLines gets no page.
     /// INT S3: the OAuth token is checked (and refreshed on a 401) before wrapup_notion gets it.
     func writeToNotion(file: String, lines: Int? = nil) {
-        NotionAuth.ensureFresh { [weak self] _ in self?.writeToNotionNow(file: file, lines: lines) }
+        let ctx = liveContext
+        NotionAuth.ensureFresh { [weak self] _ in self?.writeToNotionNow(file: file, lines: lines, ctx: ctx) }
     }
 
-    private func writeToNotionNow(file: String, lines: Int?) {
+    /// PB-130: the settings of the live call (a normal end reads them as before).
+    var liveContext: CallContext {
+        CallContext(request: callRequest, renamed: renamed, projectConfig: projectConfig, projectRoot: projectRoot, apiAllowed: true)
+    }
+
+    /// PB-130: the page write of a call's snapshot (the second end of a continued call): nothing read from the live
+    /// fields, which an Up next start replaces. `done` runs once on the main thread when the write returned or did not start.
+    func writeToNotion(file: String, lines: Int?, ctx: CallContext, done: @escaping () -> Void) {
+        NotionAuth.ensureFresh { [weak self] _ in
+            guard let self else { done(); return }
+            self.writeToNotionNow(file: file, lines: lines, ctx: ctx, done: done)
+        }
+    }
+
+    /// PB-130: the page writes running now, by call file (step 0 of a second end waits for part 1's).
+    static let notionWrites = LockedSet()
+
+    private func writeToNotionNow(file: String, lines: Int?, ctx: CallContext, done: (() -> Void)? = nil) {
         let c = config
+        let projectConfig = ctx.projectConfig, callRequest = ctx.request, renamed = ctx.renamed
+        func skip() { if let d = done { DispatchQueue.main.async(execute: d) } }
         // 0.8.5: the call notes do not depend on Notion; they are written even when no meeting page is (once per call).
         let notesComing = writeCallNotes(file: file, config: c,
-                                         hasConfig: !projectConfig.isEmpty && FileManager.default.fileExists(atPath: projectConfig))
-        guard c.notionWriteSummary else { AppLog.app("notion: not written (meeting pages are off) call=\(AppLog.stem(file))"); return }
+                                         hasConfig: !projectConfig.isEmpty && FileManager.default.fileExists(atPath: projectConfig),
+                                         projectConfig: projectConfig)
+        guard c.notionWriteSummary else { AppLog.app("notion: not written (meeting pages are off) call=\(AppLog.stem(file))"); skip(); return }
         // 0.26.0 (owner 19.11): a call this short is not a failure: an info line, Notion is not started
         if NotionGate.tooShort(lines: lines) {
             AppLog.app("notion: not written (\(lines ?? 0) lines) call=\(AppLog.stem(file))")
-            notionResult = L("notion.tooShort"); notify(notionResult); return
+            notionResult = L("notion.tooShort"); notify(notionResult); skip(); return
         }
         let store = SecretStore(service: Bundle.main.bundleIdentifier ?? "io.github.example.livetips")
         // PB-127 (review): the page makes no model request, so it needs the Notion token only, not an AI for After the call
         guard let notionToken = NotionAuth.token() else {
             AppLog.app("notion: not written (no token) call=\(AppLog.stem(file))")
             notionResult = L("notion.err.noToken")
-            notify(notionResult, level: .error, settingsTab: "notion"); return
+            notify(notionResult, level: .error, settingsTab: "notion"); skip(); return
         }
         let hasConfig = !projectConfig.isEmpty && FileManager.default.fileExists(atPath: projectConfig)
         // 0.8.6 (C): a project without a config may send its pages to its own database (Settings > Notion)
@@ -855,10 +898,10 @@ final class CallEngine {
         let meetingsDB = c.notionMeetingsDB      // 0.8.7 (F3): one Meetings database; the project is a property
         guard hasConfig || !meetingsDB.isEmpty else {
             AppLog.app("notion: not written (no meetings database) call=\(AppLog.stem(file))")
-            notionResult = L("notion.err.noDatabase"); notify(notionResult, level: .error, settingsTab: "notion"); return
+            notionResult = L("notion.err.noDatabase"); notify(notionResult, level: .error, settingsTab: "notion"); skip(); return
         }
-        guard !c.engine.sidecarPython.isEmpty, !c.engine.sidecarDir.isEmpty else { return }
-        rememberLastCall(file: file)
+        guard !c.engine.sidecarPython.isEmpty, !c.engine.sidecarDir.isEmpty else { skip(); return }
+        rememberLastCall(file: file, ctx: ctx)
         let p = Process()
         p.executableURL = URL(fileURLWithPath: c.engine.sidecarPython)
         let projectName = ((callRequest["project_dir"] as? String).map { ($0 as NSString).lastPathComponent }) ?? ""
@@ -898,12 +941,13 @@ final class CallEngine {
         p.standardError = log
         notionResult = L("notion.writing")
         p.terminationHandler = { [weak self] proc in
+            Self.notionWrites.remove(file)
             let data = out.fileHandleForReading.readDataToEndOfFile()
             log?.write(data)
             let line = String(data: data, encoding: .utf8)?.split(separator: "\n").last.map(String.init) ?? ""
             let d = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] ?? [:]
             DispatchQueue.main.async {
-                guard let self = self else { return }
+                guard let self = self else { done?(); return }
                 if let c = d["cost_usd"] as? Double, c > 0 {
                     var lc = self.lastCall; lc["notes_usd"] = c; self.lastCall = lc
                     SpendDays.add(c)
@@ -927,11 +971,15 @@ final class CallEngine {
                     let code = Analytics.errorCode(message: (d["error"] as? String) ?? "")      // S5: the code, never the text
                     AnalyticsTracker.onMain { AnalyticsTracker.shared.error("notion", code, provider: "notion") }
                 }
+                done?()
             }
         }
+        Self.notionWrites.insert(file)
         do { try p.run() } catch {
+            Self.notionWrites.remove(file)
             notionResult = L("notion.err.start", ["why": error.localizedDescription])
             notify(notionResult, level: .error, retry: { [weak self] in self?.writeToNotion(file: file) })
+            skip()
         }
     }
 
@@ -953,7 +1001,7 @@ final class CallEngine {
     func notionTasksAfterCall(file: String) {
         // PB-130: kept, so a Continue within the 40 s can hold it (it then runs once after the whole call's rebuild)
         let work = DispatchWorkItem { [weak self] in
-            self?.autoAddWork = nil
+            if self?.autoAddWork?.file == file { self?.autoAddWork = nil }
             // 0.8.8 (rules/decisions.yaml > auto_add): tasks, risks and decisions, each by its own switch
             MainActor.assumeIsolated { NotionAutoAdd.afterCall(file: file) }
         }
@@ -964,7 +1012,8 @@ final class CallEngine {
     /// After the call: the blind judge (Sonnet, at most 25 tips) rates the app's and the skill's tips in the
     /// background and writes <transcript dir>/<stem>.judge/judge.summary.json. Optional (Settings > AI);
     /// any failure only leaves a line in logs/judge.log.
-    func runJudge(file: String) {
+    func runJudge(file: String, request: [String: Any]? = nil, tips: String? = nil) {
+        let callRequest = request ?? self.callRequest, appTipsFile = tips ?? self.appTipsFile     // PB-130: a rebuild passes its snapshot's
         let c = config
         guard c.judgeAfterCall, judgeRunning?.isRunning != true else { return }
         guard !c.engine.sidecarPython.isEmpty, !c.engine.sidecarDir.isEmpty else { return }
@@ -1049,7 +1098,9 @@ final class CallEngine {
                 self.projectConfig = reg.projects.first { $0.slug == slug }?.config ?? ""
             }
             let api = ProjectRegistry.load(from: AppPaths.projects).projects.first { $0.slug == st.slug }?.apiAllowed ?? true
-            if saved && api {
+            if saved, st.resumedN != nil {      // PB-130: an orphaned continued part runs the second end, never the normal chain
+                MainActor.assumeIsolated { self.orphanPartEnded(file: file, status: st, apiAllowed: api) }
+            } else if saved && api {
                 self.writeToNotion(file: file, lines: st.lines > 0 ? st.lines : nil)
                 self.runJudge(file: file)
                 self.notionTasksAfterCall(file: file)
@@ -1157,6 +1208,7 @@ final class CallEngine {
 
     /// 0.10.1 (A2): a call's files moved; the last call (Send last call to Notion) follows them.
     func callMoved(from old: String, to new: String, root: String, config: String) {
+        continueMoved(from: old, to: new, root: root, config: config)       // PB-130: the offer follows the moved call
         if lastFile == old {
             lastFile = new
             callRequest["project_dir"] = root
