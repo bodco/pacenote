@@ -618,7 +618,8 @@ struct TeamCallPage: View {
 }
 
 /// PB-113 (SX6): the scorecard of a colleague's sales call, read only: each criterion's score 0/1/2 (N/A when
-/// skipped) with its short quote (at most 20 words, D49) and time, plan vs fact and the next step's state.
+/// skipped) with its short quote (at most 20 words, D49) and time, plan vs fact, the next step's state and the kinds
+/// of the deal risks.
 struct TeamSalesCard: View {
     let card: SalesScore.Card
     @ObservedObject private var sm = SalesMethods.shared
@@ -641,6 +642,12 @@ struct TeamSalesCard: View {
                 .font(PN.Font.caption).foregroundStyle(PN.C.text2)
             Text(L("team.sales.next." + (["set", "no_owner", "no_date"].contains(card.nextStep) ? card.nextStep : "none")))
                 .font(PN.Font.caption).foregroundStyle(card.nextStep == "set" ? PN.C.text2 : PN.C.onMe)
+            if !card.risks.isEmpty {        // kinds only: the part carries no names or texts with them
+                Text(L("team.sales.risks")).font(PN.Font.caption).foregroundStyle(PN.C.text)
+                ForEach(card.risks, id: \.self) { k in
+                    Text(L("team.sales.risk." + k)).font(PN.Font.caption).foregroundStyle(PN.C.onMe)
+                }
+            }
         }
         .onAppear { sm.load() }
     }

@@ -422,8 +422,8 @@ after_call:
     quote: the criterion's quote cut to 20 words (D49) with its time; on the call page the time opens the transcript line
     plan: >-
       The prep's plan: the method's criteria the Meeting Sheet's Qualification block did not know yet (level other than
-      green, the same rule as the prep's Gaps rows), taken once when the call starts. No visible Qualification block:
-      no plan, no share.
+      green, the same rule as the prep's Gaps rows), taken once when the call starts. No visible Qualification block,
+      or one with no criterion of this method (a prep for another method): no plan, no share.
     plan_vs_fact: >-
       share = points of the planned criteria / (2 x planned), half up to whole percent; a skipped criterion leaves the
       plan; criteria outside the plan that moved are counted as "outside the plan", never a minus. Example: plan 3,
@@ -441,8 +441,8 @@ after_call:
       ("unskip" counts it again); the tracker keeps the PM's choice.
   team: >-
     PB-113: for a team lead's Team tab the app sends the sales part (PUT /v1/calls/{id}/sales): the method, each
-    criterion's score with its short quote and time, plan vs fact, the next step's state and date, the kinds of
-    the risks. Never what is known, the objections, the next step's text, its owner or the stakeholders' names (a
+    criterion's score with its short quote and time, plan vs fact, the next step's state, the kinds of the
+    risks. Never what is known, the objections, the next step's text, date or owner or the stakeholders' names (a
     short quote is what was said on the call, so it may still hold a name). Not for a private call.
     A server without the part answers 404 or 405 and the app skips it. The Team tab shows the scorecard per call
     and plan vs fact per rep by week (from the loaded list, list items carry sales_plan_share). A score of the

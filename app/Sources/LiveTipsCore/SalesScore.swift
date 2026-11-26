@@ -36,6 +36,7 @@ public enum SalesScore {
         public var rows: [Row]
         public var plan: Plan
         public var nextStep: String     // set, no_owner, no_date, none
+        public var risks: [String] = [] // the Team tab's copy only: the kinds of the deal risks, once each
     }
 
     static func str(_ v: Any?) -> String { (v as? String) ?? "" }
@@ -116,26 +117,29 @@ public enum SalesScore {
     }
 
     /// The scorecard a team lead may see (PUT /v1/calls/{id}/sales, Team tab): the method, each criterion's score with
-    /// its short quote and time, plan vs fact, the next step's state and date, the kinds of the risks. Never what is
-    /// known, the objections or names. nil for a file without criteria.
+    /// its short quote and time, plan vs fact, the next step's state (never its text, date or owner: free text that can
+    /// hold a name), the kinds of the risks. Never what is known, the objections or names. nil for a file without criteria.
     public static func teamBody(_ d: [String: Any]) -> [String: Any]? {
         let c = card(d)
         guard !c.rows.isEmpty else { return nil }
         var plan: [String: Any] = ["has": c.plan.has, "planned": c.plan.planned, "points": c.plan.points,
                                    "covered": c.plan.covered, "partly": c.plan.partly, "bonus": c.plan.bonus]
         if let s = c.plan.share { plan["share"] = s }
-        let due = trimmed(((d["next_step"] as? [String: Any]) ?? [:])["due"])
         return ["method": String(c.method.prefix(40)),
                 "criteria": c.rows.prefix(20).map { r -> [String: Any] in
                     var o: [String: Any] = ["key": String(r.key.prefix(40)), "quote": r.quote, "t": String(r.t.prefix(12))]
                     o["score"] = r.score.map { $0 as Any } ?? NSNull()
                     return o
                 },
-                "plan": plan, "next_step": ["status": c.nextStep, "due": String(due.prefix(30))],
+                "plan": plan, "next_step": ["status": c.nextStep],
                 "risks": risks(d).map(\.kind)]
     }
 
-    /// The Team tab's copy of a call's scorecard (the server returns what teamBody sent).
+    /// The kinds a team card can show (teamBody sends no names or texts with them).
+    public static let riskKinds = ["no_next_step", "no_decider", "against", "objection_open", "competitor", "over_limit"]
+
+    /// The Team tab's copy of a call's scorecard (the server returns what teamBody sent). Risk kinds: known ones only,
+    /// once each, in the order they came.
     public static func fromTeam(_ o: [String: Any]) -> Card? {
         guard let rows = o["criteria"] as? [[String: Any]], !rows.isEmpty else { return nil }
         let p = (o["plan"] as? [String: Any]) ?? [:]
@@ -145,7 +149,9 @@ public enum SalesScore {
         plan.share = (p["share"] as? Double) ?? (p["share"] as? Int).map(Double.init)
         return Card(method: str(o["method"]),
                     rows: rows.map { Row(key: str($0["key"]), score: $0["score"] as? Int, quote: shortQuote(str($0["quote"])), t: str($0["t"])) },
-                    plan: plan, nextStep: str(((o["next_step"] as? [String: Any]) ?? [:])["status"]))
+                    plan: plan, nextStep: str(((o["next_step"] as? [String: Any]) ?? [:])["status"]),
+                    risks: ((o["risks"] as? [Any]) ?? []).compactMap { $0 as? String }.filter(riskKinds.contains)
+                        .reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } })
     }
 
     /// "50%" or "-".

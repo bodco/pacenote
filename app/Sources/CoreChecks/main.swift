@@ -7256,7 +7256,7 @@ func salesScorePB113() {
     expect(SalesScore.nextCall(d).count == 5 && SalesScore.nextCall(d).last?.kind == "next_step", "PB-113: at most 5, next step kept")
     // the sales part: scores and short quotes only; private or no file: none
     let long = (0..<30).map { "w\($0)" }.joined(separator: " ")
-    let file: [String: Any] = ["method": "bant", "plan": ["budget"], "next_step": ["what": "Demo with Emily", "due": "2026-12-03", "owner": "Emily"],
+    let file: [String: Any] = ["method": "bant", "plan": ["budget"], "next_step": ["what": "Demo with Emily", "due": "Thu after David's review", "owner": "Emily"],
                                "criteria": [["criterion": "budget", "state": "known", "what": "40k approved by the board", "quote": long, "t": "00:04:12"],
                                             ["criterion": "need", "state": "unknown", "skip": true]],
                                "objections": [["what": "Price is high", "answer": ""]], "stakeholders": [["name": "Mike", "role": "decider"]]]
@@ -7266,8 +7266,9 @@ func salesScorePB113() {
     expect(((crit.first?["quote"] as? String) ?? "").split(separator: " ").count == 20 && crit.first?["score"] as? Int == 2
            && crit.last?["score"] is NSNull, "PB-113: part has scores, a 20-word quote, N/A as null")
     let text = String(data: CallSync.json(b), encoding: .utf8) ?? ""
-    expect(!text.contains("40k approved") && !text.contains("Emily") && !text.contains("Mike") && !text.contains("Price is high"),
-           "PB-113: the part has no what is known, no names, no objections")
+    expect(!text.contains("40k approved") && !text.contains("Emily") && !text.contains("Mike") && !text.contains("Price is high")
+           && !text.contains("David"), "PB-113: the part has no what is known, no names, no objections, no next step due text")
+    expect((b["next_step"] as? [String: Any]).map { Array($0.keys) } == ["status"], "PB-113: the next step goes as its state only")
     expect(((b["plan"] as? [String: Any])?["share"] as? Double) == 1.0 && ((b["next_step"] as? [String: Any])?["status"] as? String) == "set"
            && (b["risks"] as? [String]) == ["objection_open"], "PB-113: part plan, next step, risk kinds")
     expect(CallSync.salesBody(fd, isPrivate: true) == nil, "PB-113: a private call sends no scorecard")
@@ -7278,7 +7279,11 @@ func salesScorePB113() {
     expect(CallSync.salesPath(transcript: "/x/2026-11-26-1000-orbit.app.md").hasSuffix("2026-11-26-1000-orbit.app.sales.json"), "PB-113: the sales file path")
     // the Team tab reads it back; the trend per rep by week
     let back = SalesScore.fromTeam(b)
-    expect(back?.plan.share == 1.0 && back?.rows.map(\.score) == [2, nil] && back?.nextStep == "set", "PB-113: Team detail reads the part")
+    expect(back?.plan.share == 1.0 && back?.rows.map(\.score) == [2, nil] && back?.nextStep == "set" && back?.risks == ["objection_open"],
+           "PB-113: Team detail reads the part")
+    var withRisks = b; withRisks["risks"] = ["objection_open", "weird", "objection_open", "no_decider"]
+    expect(SalesScore.fromTeam(withRisks)?.risks == ["objection_open", "no_decider"] && SalesScore.card(file).risks.isEmpty,
+           "PB-113: Team card risk kinds, known ones once each")
     let detailJSON: [String: Any] = ["id": "c1", "sales": b]
     expect(TeamCalls.detail(CallSync.json(detailJSON))?.sales?.method == "bant", "PB-113: Team detail has the scorecard")
     expect(TeamCalls.detail(CallSync.json(["id": "c2"]))?.sales == nil, "PB-113: a call without it has none")

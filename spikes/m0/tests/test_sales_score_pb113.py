@@ -46,6 +46,8 @@ def test_the_plan_is_what_the_prep_did_not_know_yet():
     assert plan_from_sheet(sheet({"budget": "green"}), keys) == ["authority", "need", "timeline"], "a criterion the sheet lacks is open"
     assert plan_from_sheet(sheet({"budget": "green"}, visible=False), keys) is None, "a hidden block plans nothing"
     assert plan_from_sheet(None, keys) is None and plan_from_sheet({"blocks": []}, keys) is None
+    assert plan_from_sheet(sheet({"metrics": "green", "champion": "unknown"}), keys) is None, \
+        "a prep for another method (no criterion of this one) plans nothing, not everything"
 
 
 def test_the_tracker_keeps_the_plan_from_the_start_and_skip_is_na():

@@ -1774,7 +1774,8 @@ a click on the time opens that line of the transcript. The criterion's menu has 
 purpose counts as N/A, not as a miss (**Count it in the score again** undoes it). **Plan vs fact** compares the
 criteria planned in the prep (the ones the Meeting Sheet's Qualification block did not know yet when the call started)
 with what the call reached, as a share: plan 3, one covered and one partly gives 50%; criteria outside the plan count
-as a bonus, never as a minus. Without a Qualification block in the prep it says "no plan from the prep". The next step
+as a bonus, never as a minus. Without a Qualification block in the prep, or with one prepared for another method, it
+says "no plan from the prep". The next step
 shows its date and owner (the menu sets them) or **No next step**. **Deal risks** come from rules, not from a guess:
 no next step with a date, nobody known who decides, a stakeholder against, an objection without an answer, a
 competitor named, a price over the limit. **For the next call** lists up to 5 points: the planned criteria still open
@@ -3125,8 +3126,8 @@ teams, organization projects and invites are managed in the Pacenote console, no
 - **Sales scorecard in the Team tab (PB-113).** A sales call that is not private also sends the server its score by
   the method: each criterion's score with its short quote (at most 20 words) and time, plan vs fact, whether the next
   step has a date and an owner, and the kinds of the deal risks. Never what is known, the objections, the next step's
-  text, its owner or the stakeholders' names; a short quote is what was said on the call, so it may still hold a name.
-  The colleague's call page then has a **Sales** section with that scorecard, a call row shows "plan 50%", and above
+  text, date or owner or the stakeholders' names; a short quote is what was said on the call, so it may still hold a name.
+  The colleague's call page then has a **Sales** section with that scorecard and the deal risk kinds, a call row shows "plan 50%", and above
   the list **Sales calls: plan vs fact by rep** shows each person's share and its trend by week for the calls in the
   list. It scores the call against the method, not the person. It needs a server that keeps the sales part; an older
   server skips it and the rest of the call syncs as before.

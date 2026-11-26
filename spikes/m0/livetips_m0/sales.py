@@ -24,10 +24,14 @@ def short_quote(s, n: int = QUOTE_WORDS) -> str:
 def plan_from_sheet(sheet: Optional[dict], keys: List[str]) -> Optional[List[str]]:
     """PB-113 (SX6): the call plan of the prep, the method's criteria the Meeting Sheet's Qualification block has not
     known yet (level other than green, the same rule as the prep's Gaps rows, PB-112), in the method's order.
-    None: no prep with a visible Qualification block (no plan)."""
-    from .sheet.readiness import _block, _level
+    None: no prep with a visible Qualification block (no plan), or a block whose criteria are all outside this
+    method (the prep was made for another method, so it says nothing about this one)."""
+    from .sheet.readiness import _block, _level, _live
     qual = _block(sheet, "qualification") if isinstance(sheet, dict) else None
     if qual is None or qual.get("visible", True) is False:
+        return None
+    seen = {(f.get("value") or {}).get("key") for f in qual.get("facts") or [] if isinstance(f, dict) and _live(f)} - {None}
+    if seen and not seen & set(keys):
         return None
     return [k for k in keys if _level(qual, k)[0] != "green"]
 
