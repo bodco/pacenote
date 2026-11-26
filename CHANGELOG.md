@@ -5,6 +5,17 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Start call answers at once, and a double click starts nothing twice (PB-99).** Before, Start call froze the window
+  for up to several seconds (the checks before a call ran on the screen's own thread), so it looked like nothing
+  happened and people clicked again. Now Start call on Home (its main card and the "Start tips for this call" banner
+  when a meeting begins), on a call's page and in Get ready shows Starting… the moment it is clicked (with a small
+  spinner on all but the main card's button), stays disabled until the call starts or says why it cannot, and a second
+  click does nothing; the checks run in the background. If the preparation check at the start of a call ever hangs, the
+  call goes on without it after 20 s (a line in `logs/app.log`). A second click on Get ready brings the already open
+  window to the front (with what was typed in it) instead of opening another one and adding the call to Up next twice.
+  Opening Get ready no longer waits for the config and key reads of its background checks. A moment when the app cannot
+  answer a click for more than about 350 ms (often from 250 ms) is now a line in `logs/app.log`
+  (`stall: main thread busy 412 ms (screen home)`), so slow screens can be found on a real Mac.
 - **A link to a call page (PB-117).** The "..." menu of a past call page has Copy link, next to Open in Notion: it
   copies `pacenote://call/<id>` (the id is the transcript's name, so the link survives moving the call to another
   project). Paste it in Notion, Slack or a task; opening it on a Mac with Pacenote brings Pacenote forward on that call

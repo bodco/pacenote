@@ -7222,5 +7222,46 @@ func salesMethodEverywherePB111() {
     expect(SalesMethod.staleBlock(call: nil, block: "bant") == nil, "PB-111: Sales off, no note")
 }
 salesMethodEverywherePB111()
+/// PB-99 (owner 25.11): a second click while an action is pending starts nothing; a main-thread delay over 250 ms is a stall.
+func responsivenessPB99() {
+    let g = PendingGate()
+    expect(g.begin("call_start"), "PB-99: the first click starts the action")
+    expect(!g.begin("call_start") && g.isPending("call_start"), "PB-99: a second click while it is pending starts nothing")
+    expect(g.begin("get_ready"), "PB-99: another kind of action is not held by it")
+    g.end("call_start")
+    expect(!g.isPending("call_start") && g.begin("call_start"), "PB-99: once it ended, the next click starts it again")
+    expect(StallMeter.budget == 0.25, "PB-99: the stall budget is 250 ms")
+    expect(StallMeter.stall(posted: 10, ran: 10.2) == nil && StallMeter.stall(posted: 10, ran: 10.25) == nil, "PB-99: within 250 ms is no stall")
+    expect(StallMeter.stall(posted: 10, ran: 10.4) == 400, "PB-99: a 400 ms delay is a 400 ms stall")
+    expect(StallMeter.stall(posted: 10, ran: 9.9) == nil, "PB-99: a clock that went back is no stall")
+    expect(StallMeter.line(ms: 400, screen: "home") == "stall: main thread busy 400 ms (screen home)", "PB-99: the app.log line")
+    // The measured screens start a call off the main thread: no sync launch( in Home, the call page or Get ready (before
+    // PB-99 each of them called app.launch, which waited up to 4 s for the audio helper and 6 s for Local AI on it)
+    let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    let src = { (f: String) in (try? String(contentsOf: app.appendingPathComponent("Sources/LiveTips/" + f), encoding: .utf8)) ?? "" }
+    for f in ["HomeWindow.swift", "UpcomingCallPage.swift", "MeetingSheetPrep.swift", "AutoStart.swift"] {    // fix round 1: the Home banner
+        let s = src(f)
+        expect(!s.isEmpty && !s.contains(".launch(") && s.contains("launchAsync("), "PB-99: \(f) starts a call with launchAsync, never the sync launch")
+        expect(s.contains("CallStartState.shared"), "PB-99: \(f) shows Starting... on its Start buttons")
+    }
+    // The prep check of a starting call never waits on the main thread
+    let engine = src("CallEngine.swift")
+    if let a = engine.range(of: "func adoptPrep("), let b = engine.range(of: "nonisolated static func sheetPreset", range: a.upperBound..<engine.endIndex) {
+        expect(!engine[a.upperBound..<b.lowerBound].contains("waitUntilExit"), "PB-99: adoptPrep does not wait for lt prep-check on the main thread")
+    } else { expect(false, "PB-99: adoptPrep found") }
+    // The prep check's completion runs once: when the check ends or after its 20 s timeout, never both
+    var runs = 0
+    let once = PrepDoneOnce { runs += 1 }
+    expect(!once.fired, "PB-99: the prep completion has not run yet")
+    once.fire(); once.fire()
+    expect(runs == 1 && once.fired, "PB-99: the prep completion runs once though the check and its timeout both fire")
+    expect(engine.contains("PrepDoneOnce(") && engine.contains("asyncAfter(deadline: .now() + 20)"), "PB-99: adoptPrep gives the prep check 20 s")
+    // A second Get ready on an open call brings its window forward
+    expect(src("CallSetup.swift").contains("SheetPrepWindow.openWindow(for: m)"), "PB-99: Get ready reuses the open window of the call")
+    // Starting... in both languages
+    let i18n = { (l: String) in ((try? JSONSerialization.jsonObject(with: Data(contentsOf: app.appendingPathComponent("Resources/i18n/\(l).json")))) as? [String: String]) ?? [:] }
+    expect(i18n("en")["call.starting"]?.isEmpty == false && i18n("uk")["call.starting"]?.isEmpty == false, "PB-99: call.starting in EN and UK")
+}
+responsivenessPB99()
 print("core checks: \(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

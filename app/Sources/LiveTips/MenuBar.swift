@@ -28,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSWindow.allowsAutomaticWindowTabbing = false      // 0.8.7 (A1): "Prefer tabs" never glues the windows together
         _ = PNFonts.once                                    // redesign block 1: Barlow, Inter Tight, JetBrains Mono, IBM Plex Mono (Resources/Fonts)
+        MainThreadWatch.start()                             // PB-99: a main-thread stall over 250 ms is a line in logs/app.log
         // 0.8.7 (M): the local usage log, on unless Settings > General > Privacy turned it off
         UsageLog.sink = LocalFileSink(dir: FeatureRegistry.usageDir)
         UsageLog.enabled = AppConfig.load(from: AppPaths.config).usageLog
@@ -1035,6 +1036,36 @@ extension AppDelegate {
     /// being written joins the call when done. Returns an error line, or nil.
     @MainActor
     func launch(_ model: StartCallModel, openMeeting: Bool = true) -> String? {
+        if CallStartState.shared.starting != nil { return L("call.starting") }    // PB-99: a start from Home or Get ready is running
+        if let e = launchRefusal(model) { return e }
+        return launchChecked(model, openMeeting: openMeeting, preflighted: false)
+    }
+
+    /// PB-99 (owner 25.11): Start call from Home, its call page and Get ready. The refusals answer at once; the slow
+    /// part of the start (audio helper, Local AI) runs off the main thread while the button shows Starting, and a
+    /// second click meanwhile starts nothing. `done` gets the error line or nil, on the main thread.
+    @MainActor
+    func launchAsync(_ model: StartCallModel, openMeeting: Bool = true, done: @escaping (String?) -> Void) {
+        let state = CallStartState.shared
+        guard state.begin(model.id) else { return }
+        if let e = launchRefusal(model) { state.end(); done(e); return }
+        let engine = CallEngine.shared
+        let running = engine.isRunning || !engine.problems().isEmpty     // start() answers these itself, before its checks
+        DispatchQueue.global(qos: .userInitiated).async {
+            let err = running ? nil : engine.preflight()
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    let e = err ?? self.launchChecked(model, openMeeting: openMeeting, preflighted: true)
+                    state.end()
+                    done(e)
+                }
+            }
+        }
+    }
+
+    /// The answers that stop a start before anything runs: the module, the sign-in, the base set.
+    @MainActor
+    private func launchRefusal(_ model: StartCallModel) -> String? {
         guard ModuleGate.allow("live_tips") else { return L("lock.callClosed") }      // 0.18.0 (B3)
         if gatedToSignIn() { return L("gate.title") }      // 0.22.0 (D50): no new call without an account
         // 0.24.1 (F6, decision 9): no call without the base set (no transcript, tips or notes would come); without any AI
@@ -1054,6 +1085,11 @@ extension AppDelegate {
         case .ready:
             CallEngine.shared.startReady = true
         }
+        return nil
+    }
+
+    @MainActor
+    private func launchChecked(_ model: StartCallModel, openMeeting: Bool, preflighted: Bool) -> String? {
         model.useDefaultTargetIfEmpty()
         // H2 (PB-58, fix round 7): the prep picked below by title and time becomes chosenPrep too, but never pickedPrep, so
         // crm_chosen stays false on this and every retry; a failed start gives the window back its own choice
@@ -1073,7 +1109,7 @@ extension AppDelegate {
         CallEngine.shared.currentCallID = model.id
         CallEngine.shared.startFrom = model.startFrom          // PB-89: call_started.from, once (a kept model starts again
         model.startFrom = ""                                     // elsewhere without it)
-        let err = CallEngine.shared.start(request: req, apiAllowed: model.project?.apiAllowed ?? true) { [weak self] st in
+        let err = CallEngine.shared.start(request: req, apiAllowed: model.project?.apiAllowed ?? true, preflighted: preflighted) { [weak self] st in
             self?.openTips(for: CallFiles(tips: st.tipsFile ?? "", inbox: st.inboxFile ?? "",
                                           status: CallEngine.shared.statusPath,
                                           control: (CallEngine.shared.appRoot as NSString).appendingPathComponent("control")))

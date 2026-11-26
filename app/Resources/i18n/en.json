@@ -798,6 +798,7 @@
  "reassign.notion.otherDB.yes": "Write a new page",
  "reassign.notion.otherDB.no": "Keep the old page",
  "call.cannotStart": "This call cannot start yet.",
+ "call.starting": "Starting…",
  "sw.current": "the current call",
  "sw.title": "End “{cur}” and start “{next}”?",
  "sw.stops": "Recording stops now. The transcript is saved and the Notion summary is written in the background. ",

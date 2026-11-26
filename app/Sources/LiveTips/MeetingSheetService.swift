@@ -67,10 +67,15 @@ enum SheetFiles {
     }
 
     /// The newest sheet of the series before this call's day (Quick prep repeats its setup).
+    /// PB-99: kept for 3 seconds per call like `path`: Get ready asks on open and in every source check, each a walk of live/.
     static func earlier(for m: StartCallModel) -> String? {
         let day = dayFormat.string(from: m.callDate)
-        return seriesSheets(m).first { $0.day < day }?.path
+        if let r = recentEarlier[m.id], r.day == day, Date().timeIntervalSince(r.at) < 3 { return r.path }
+        let p = seriesSheets(m).first { $0.day < day }?.path
+        recentEarlier[m.id] = (Date(), day, p)
+        return p
     }
+    private static var recentEarlier: [UUID: (at: Date, day: String, path: String?)] = [:]
 
     /// <base>.sheet.v<N>.json, newest first.
     static func versions(of sheetPath: String) -> [(n: Int, path: String)] {
@@ -155,15 +160,33 @@ enum SheetCLI {
     /// `started`: the process, on the caller's thread before it runs, for a caller that must be able to end it.
     static func run(_ cmd: String, request: [String: Any]? = nil, args: [String] = [], started: ((Process) -> Void)? = nil, done: @escaping (Result) -> Void) {
         if SheetShots.active { return }      // 0.10.0 (Meeting Sheet, smoke): offscreen pictures never start the sidecar
-        var a = args
-        if let r = request {
-            let path = (stateDir as NSString).appendingPathComponent("\(cmd)-\(UUID().uuidString.prefix(8)).request.json")
-            guard writeRequest(r, to: path) else { done(Result(code: 3, json: nil, lines: [], text: "request")); return }
-            a = ["--request", path] + a
+        // PB-99: the request file, the config and the child's environment (Keychain reads) are made off the main thread,
+        // so Get ready opens at once; only a caller that must hold the process (`started`) gets it made here, as before
+        let noEngine = L("sheet.ui.err.noEngine")
+        func make() -> (Process?, Result?) {
+            var a = args
+            if let r = request {
+                let path = (stateDir as NSString).appendingPathComponent("\(cmd)-\(UUID().uuidString.prefix(8)).request.json")
+                guard writeRequest(r, to: path) else { return (nil, Result(code: 3, json: nil, lines: [], text: "request")) }
+                a = ["--request", path] + a
+            }
+            guard let p = process(cmd, a) else { return (nil, Result(code: 127, json: nil, lines: [], text: noEngine)) }
+            return (p, nil)
         }
-        guard let p = process(cmd, a) else { done(Result(code: 127, json: nil, lines: [], text: L("sheet.ui.err.noEngine"))); return }
-        started?(p)
+        var early: Process?
+        if let started {
+            let (p, failed) = make()
+            guard let p else { done(failed ?? Result(code: 127, json: nil, lines: [], text: noEngine)); return }
+            started(p)
+            early = p
+        }
         DispatchQueue.global().async {
+            let p: Process
+            if let e = early { p = e } else {
+                let (made, failed) = make()
+                guard let made else { DispatchQueue.main.async { done(failed ?? Result(code: 127, json: nil, lines: [], text: noEngine)) }; return }
+                p = made
+            }
             let o = Pipe(), e = Pipe()
             p.standardOutput = o; p.standardError = e
             var r = Result(code: 127, json: nil, lines: [], text: "")

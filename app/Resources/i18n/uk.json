@@ -798,6 +798,7 @@
  "reassign.notion.otherDB.yes": "Написати нову сторінку",
  "reassign.notion.otherDB.no": "Лишити стару",
  "call.cannotStart": "Цей дзвінок поки не може стартувати.",
+ "call.starting": "Запускаю…",
  "sw.current": "поточний дзвінок",
  "sw.title": "Завершити «{cur}» і почати «{next}»?",
  "sw.stops": "Запис зупиняється зараз. Транскрипт збережено, а підсумок у Notion пишеться у фоні. ",
