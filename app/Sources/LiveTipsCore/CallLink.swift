@@ -55,13 +55,14 @@ public enum CallLink {
 public enum InviteLink {
     public static let host = "invite"
 
-    /// The invite id of a `pacenote://invite/<id>` link; nil for any other link. The id is a server UUID, so anything
-    /// else after `invite/` (a path, an empty id, other characters) has no id: `isInvite` still treats it as a damaged
+    /// The invite id of a `pacenote://invite/<id>` link (one trailing `/` allowed); nil for any other link. The id is a
+    /// server UUID, so anything else after `invite/` (a path, an empty id, other characters) has no id: `isInvite` still treats it as a damaged
     /// invite link.
     public static func id(of u: URL) -> String? {
         guard CallLink.isPacenote(u), u.host?.lowercased() == host,
               let raw = URLComponents(url: u, resolvingAgainstBaseURL: false)?.percentEncodedPath else { return nil }
-        let p = raw.hasPrefix("/") ? String(raw.dropFirst()) : raw
+        var p = raw.hasPrefix("/") ? String(raw.dropFirst()) : raw
+        if p.hasSuffix("/") { p.removeLast() }  // one trailing slash, as a mail client may add it
         guard let uuid = UUID(uuidString: p) else { return nil }
         return uuid.uuidString.lowercased()
     }

@@ -6767,8 +6767,10 @@ func inviteLinkPB14() {
     expect(InviteLink.url(id: id) == "pacenote://invite/\(id)", "PB-14: link of an invite")
     expect(URL(string: InviteLink.url(id: id)).flatMap { InviteLink.id(of: $0) } == id, "PB-14: the link parses back")
     expect(URL(string: "PACENOTE://Invite/\(id.uppercased())").flatMap { InviteLink.id(of: $0) } == id, "PB-14: any case, id lower-cased")
+    // r8: one trailing slash (a mail client or a link shortener may add it) still names the invite
+    expect(URL(string: "pacenote://invite/\(id)/").flatMap { InviteLink.id(of: $0) } == id, "PB-14: trailing slash keeps the id")
     // not an invite link: no id, not a UUID, a nested path, a call link, another scheme
-    for bad in ["pacenote://invite/", "pacenote://invite", "pacenote://invite/abc", "pacenote://invite/\(id)/accept",
+    for bad in ["pacenote://invite/", "pacenote://invite//", "pacenote://invite/\(id)//", "pacenote://invite","pacenote://invite/abc", "pacenote://invite/\(id)/accept",
                 "pacenote://invite/..", "pacenote://call/\(id)", "https://invite/\(id)"] {
         expect(URL(string: bad).flatMap { InviteLink.id(of: $0) } == nil, "PB-14: \(bad) is not an invite link")
     }
