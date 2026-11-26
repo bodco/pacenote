@@ -87,6 +87,39 @@ func aiCreditPB132() {
            "PB-132 a4: older notes with a note line like the coverage line name none")
     expect(MeetingNotes.parse(tricky)?.madeVia == "gemini" && MeetingNotes.parse("## Meeting notes\n\n### TL;DR\nDone.\n")?.madeVia == "",
            "PB-132 a4: the parsed notes say which AI made them, so the call page does not read the file again")
+    // fix round 2: the error rules the app reads (AIRoute.outReason) are tested here, the same texts the engine's
+    // providers write (tests/test_no_credit_pb132.py)
+    let rules: [(String, String, String?)] = [
+        ("gemini", "Gemini: HTTP 429 (RESOURCE_EXHAUSTED credit-depleted)", "credit"),
+        ("gemini", "Gemini: HTTP 429 (RESOURCE_EXHAUSTED daily-quota)", "credit"),
+        ("gemini", "Gemini: HTTP 400 (FAILED_PRECONDITION)", "credit"),
+        ("gemini", "Gemini: HTTP 429 (RESOURCE_EXHAUSTED)", nil),
+        ("gemini", "Gemini: HTTP 400 (INVALID_ARGUMENT)", nil),
+        ("gemini", "Gemini: HTTP 503 (UNAVAILABLE)", nil),
+        ("gemini", "Gemini: HTTP 403 (PERMISSION_DENIED)", "auth"),
+        ("openai", "OpenAI: HTTP 429 (insufficient_quota)", "credit"),
+        ("openai", "OpenAI: HTTP 429 (rate_limit_exceeded)", nil),
+        ("openai", "OpenAI: HTTP 401", "auth"),
+        ("api", "Anthropic: billing_error", "credit"),
+        ("api", "Your credit balance is too low to access the Anthropic API.", "credit"),
+        ("api", "Anthropic: rate_limit_error", nil),
+        ("code", "ClaudeCode: You've hit your limit · resets 3pm (Europe/Kyiv)", "limit"),
+        ("code", "ClaudeCode: Claude usage limit reached. Your limit will reset at 5pm", "limit"),
+        ("code", "ClaudeCode: 5-hour limit reached", "limit"),
+        ("code", "ClaudeCode: 5-hour limit reached|1764291429", "limit"),
+        ("code", "ClaudeCode: API Error: 429 rate limit reached", nil),
+        ("code", "ClaudeCode: prompt is too long: context limit reached", nil),
+        ("code", "ClaudeCode: request timed out", nil),
+        ("codex", "Codex: usage limit reached (try again at 12:48 PM)", "limit"),
+        ("codex", "Codex: stream error: rate limit reached, retrying", nil),
+    ]
+    for (r, text, want) in rules {
+        expect(C.outReason(r, text) == want, "PB-132 r2: \(r) \"\(text)\" is \(want ?? "a passing error")")
+    }
+    // fix round 2: a check with no answer (offline at launch) is not kept, so the next trigger checks again
+    expect(C.keepChecked(status: 0, at: 5000) == 5000, "PB-132 a2: a check that got an answer waits 30 minutes")
+    expect(C.keepChecked(status: C.precheckNoAnswer, at: 5000) == nil && C.keepChecked(status: nil, at: 5000) == nil
+           && C.keepChecked(status: 1, at: 5000) == nil, "PB-132 a2: a check with no answer, or that did not run, is repeated next time")
     // 7. texts in EN and UK, no long dash
     let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     func keys(_ lang: String) -> [String: String] {

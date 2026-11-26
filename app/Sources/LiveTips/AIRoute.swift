@@ -222,28 +222,7 @@ enum AIRoute {
 
     /// Why a way is out (worth switching), from an error text; nil for a passing error. Same rules as
     /// livetips_m0.routing.out_reason.
-    static func outReason(_ r: String, _ text: String) -> String? {
-        let e = text.lowercased()
-        if e.contains("credit balance") || e.contains("billing") { return "credit" }
-        // 0.9.3: Gemini: 401 and 403 a bad key or no permission, 402 the prepaid credit is gone, failed_precondition
-        // billing is off; a plain 429 (rate_limit_exceeded) passes. Same as livetips_m0.routing.
-        if r == gemini {
-            if e.contains("http 401") || e.contains("http 403") { return "auth" }
-            // PB-132: the markers of gemini_provider.error_codes: "daily-quota" (a daily QuotaFailure), "credit-depleted"
-            // (the prepaid credit is gone). Not "quota_exceeded": Google's reason RESOURCE_QUOTA_EXCEEDED, a per-minute
-            // rate limit too, contains it (fix round 1).
-            return e.contains("http 402") || e.contains("daily-quota") || e.contains("failed_precondition")
-                || e.contains("credit-depleted") ? "credit" : nil
-        }
-        if r == openai {      // 0.9.3: same as livetips_m0.routing: 401 and 403 a bad key, insufficient_quota no credit
-            if e.contains("http 401") || e.contains("http 403") { return "auth" }
-            return e.contains("insufficient_quota") ? "credit" : nil
-        }
-        if r == api { return e.contains("invalid api key") || e.contains("x-api-key") || e.contains("authentication_error") ? "auth" : nil }
-        if e.contains("usage limit") || e.contains("limit reached") || e.contains("hit your limit") || e.contains("limit will reset") { return "limit" }
-        if e.contains("/login") || e.contains("not logged in") || e.contains("oauth") || e.contains("authenticate") { return "auth" }
-        return nil
-    }
+    static func outReason(_ r: String, _ text: String) -> String? { AICredit.outReason(r, text) }    // PB-132 fix round 2
 
     static var hasKey: Bool {
         SecretStore(service: Bundle.main.bundleIdentifier ?? "io.github.example.livetips").has(.claudeAPIKey)     // 0.8.7.1: presence only
@@ -375,10 +354,10 @@ enum AIRoute {
     @MainActor private static var creditCheckedAt: [String: Double] = [:]
     @MainActor private static var creditChecking = Set<String>()
 
-    /// The cheap check of the AIs the jobs use: a one-word request each (the key check reads a model list, which shows
-    /// no balance; no free endpoint that tells a key with no credit is cited yet, PB-132), at most once per 30 minutes per
-    /// route (AICredit.checkDue). Only an outage with a reason is written (`--precheck`), so an offline launch moves
-    /// nothing. Called at launch, when Get ready opens and when a call starts. Logs and telemetry name only the route,
+    /// The cheap check of the AIs the jobs use: a one-word request each (the key check only reads a model list to confirm
+    /// the key; no free endpoint that tells a key with no credit is cited yet, PB-132), at most once per 30 minutes per
+    /// route (AICredit.checkDue); a check that got no answer is not kept (AICredit.keepChecked), so the next trigger
+    /// checks again. Only an outage with a reason is written (`--precheck`), so an offline launch moves nothing. Called at launch, when Get ready opens and when a call starts. Logs and telemetry name only the route,
     /// the provider and the state.
     @MainActor static func checkCredit(_ why: String) {
         guard AIStatusModel.shot == nil, !SheetShots.active else { return }     // offscreen pictures: no requests
@@ -392,12 +371,14 @@ enum AIRoute {
         for r in routes { creditCheckedAt[r] = now; creditChecking.insert(r) }
         let before = outStates()
         DispatchQueue.global().async {
-            for r in routes { runPing(r, config: c, precheck: true) }
+            let status = Dictionary(uniqueKeysWithValues: routes.map { ($0, pingStatus($0, config: c, precheck: true)) })
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     let after = outStates()
                     for r in routes {
                         creditChecking.remove(r)
+                        // fix round 2: a check with no answer (offline at launch) is not kept; the next trigger checks again
+                        creditCheckedAt[r] = AICredit.keepChecked(status: status[r] ?? nil, at: now)
                         let out = AICredit.isOut(after[r])
                         if out != AICredit.isOut(before[r]) || out {
                             AppLog.app("AI credit check (\(why)): \(r) " + (out ? "no credit or quota" : "ok"))
@@ -413,7 +394,11 @@ enum AIRoute {
     }
 
     @discardableResult
-    private static func runPing(_ r: String, config c: AppConfig, precheck: Bool = false) -> Bool {
+    private static func runPing(_ r: String, config c: AppConfig) -> Bool { pingStatus(r, config: c, precheck: false) == 0 }
+
+    /// The exit status of `routing ping`, nil when it could not start. With `precheck`, AICredit.precheckNoAnswer
+    /// means the AI gave no answer.
+    private static func pingStatus(_ r: String, config c: AppConfig, precheck: Bool) -> Int32? {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: c.engine.sidecarPython)
         p.arguments = ["-m", "livetips_m0.routing", "ping", "--route", r] + (precheck ? ["--precheck"] : [])
@@ -422,8 +407,8 @@ enum AIRoute {
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         p.environment = env
         p.standardOutput = Pipe(); p.standardError = Pipe()
-        guard (try? p.run()) != nil else { return false }
+        guard (try? p.run()) != nil else { return nil }
         p.waitUntilExit()
-        return p.terminationStatus == 0
+        return p.terminationStatus
     }
 }

@@ -214,8 +214,37 @@ def test_routing_ping_precheck_end_to_end(tmp_path, monkeypatch, capsys):
     assert SECRET not in capsys.readouterr().out
     legs["gemini"] = Leg("URLError: timed out")
     state.unlink()
-    routing.main(["ping", "--route", "gemini", "--precheck"])
+    # fix round 2: no answer exits 3, so the app checks again at the next trigger instead of waiting 30 minutes
+    assert routing.main(["ping", "--route", "gemini", "--precheck"]) == routing.PRECHECK_NO_ANSWER == 3
     assert not RouteState(str(state)).is_down("gemini")         # offline: nothing marked down
+    legs["gemini"] = Leg()
+    assert routing.main(["ping", "--route", "gemini", "--precheck"]) == 0
+    legs["gemini"] = Leg("URLError: timed out")
+    assert routing.main(["ping", "--route", "gemini"]) == 0     # a plain ping (PB-98 Check) keeps its exit status
+
+
+@pytest.mark.parametrize("status,state", [(400, "INVALID_ARGUMENT"), (503, "UNAVAILABLE")])
+def test_gemini_credit_words_count_only_on_a_quota_error(status, state):
+    """Fix round 2 (review blocker 1): a bad-argument or server error whose message speaks of billing or a prepaid
+    credit is not "no credit or quota"; the same message on a 429 RESOURCE_EXHAUSTED is."""
+    msg = "Check your prepaid credits and billing account."
+    codes = error_codes({"code": status, "status": state, "message": msg})
+    assert codes == state
+    assert out_reason("gemini", "Gemini: HTTP " + str(status) + " (" + codes + ")") is None
+    assert error_codes({"code": 429, "status": "RESOURCE_EXHAUSTED", "message": msg}) == "RESOURCE_EXHAUSTED credit-depleted"
+
+
+@pytest.mark.parametrize("text", ["ClaudeCode: API Error: 429 rate limit exceeded", "ClaudeCode: prompt is too long: context limit",
+                                  'ClaudeCode: API Error: 429 {"type":"rate_limit_error"}'])
+def test_claude_account_rate_limit_is_not_the_plan_limit(text):
+    """Fix round 2 (review, 70): a short rate limit or a context limit on the Claude account is a passing error."""
+    assert out_reason("code", text) is None
+
+
+def test_claude_account_plan_limit_still_counts_with_a_429():
+    assert out_reason("code", "ClaudeCode: 429 Claude usage limit reached. Your limit will reset at 5pm") == "limit"
+    assert out_reason("code", "ClaudeCode: weekly limit reached") == "limit"
+    assert out_reason("code", "ClaudeCode: 5-hour limit reached|1764291429") == "limit"     # 429 inside a reset time
 
 
 def test_no_credit_during_the_tips_switches(tmp_path, monkeypatch):

@@ -40,7 +40,10 @@ Pacenote. Earlier versions are described in the commit messages and in
   billing page. Also fixed: an OpenAI key with no credit (HTTP 429 insufficient_quota) was taken for a passing rate
   limit, and a Gemini key with no prepaid credit or with its daily quota used up looked the same as a per-minute
   limit; neither switched the job. A Gemini key on a short per-minute limit is never shown as out of credit, whatever
-  reason Google gives with the error. Logs and analytics name only the AI and the state, never a key, a balance or the
+  reason Google gives with the error, and words about billing or a prepaid credit count only on a quota error (HTTP
+  429), never on a bad-argument or server error. A short rate limit or a context limit on the Claude account is no
+  longer taken for the plan's usage limit. A check that got no answer (a launch without the internet) runs again when
+  Get ready opens or a call starts next, instead of waiting 30 minutes. Logs and analytics name only the AI and the state, never a key, a balance or the
   text of a request. Out of scope: the balance amount, buying credit. **Before release:** the provider error texts
   (spikes/m0/tests/fixtures/provider_errors_pb132.json, all marked unverified, the Gemini prepaid-credit wording
   most of all) and the five billing page links are checked against each provider's current docs.

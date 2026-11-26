@@ -64,12 +64,53 @@ public enum AICredit {
     }
 
     /// The cheap check (a one-word request through the engine, `routing ping --precheck`) runs at most once per 30
-    /// minutes per route: at launch, when Get ready opens and when a call starts.
+    /// minutes per route that got an answer (keepChecked): at launch, when Get ready opens and when a call starts.
     public static let checkEvery: Double = 1800
 
     public static func checkDue(last: Double?, now: Double) -> Bool {
         guard let l = last else { return true }
         return now - l >= checkEvery || now < l
+    }
+
+    /// `routing ping --precheck` exits with this when the AI gave no answer (offline, a timeout, a rate limit).
+    public static let precheckNoAnswer: Int32 = 3
+
+    /// Fix round 2: the time a check is kept as done, from the exit status of `routing ping --precheck`. A check that
+    /// got no answer (or did not run) learned nothing, so it is not kept and the next trigger checks again; an offline
+    /// launch no longer waits 30 minutes.
+    public static func keepChecked(status: Int32?, at: Double) -> Double? {
+        status == 0 ? at : nil
+    }
+
+    /// Why an AI is out (worth switching), from an error text; nil for a passing error. Same rules as
+    /// livetips_m0.routing.out_reason (fix round 2: here in LiveTipsCore so CoreChecks test them).
+    public static func outReason(_ r: String, _ text: String) -> String? {
+        let e = text.lowercased()
+        if e.contains("credit balance") || e.contains("billing") { return "credit" }
+        // 0.9.3: Gemini: 401 and 403 a bad key or no permission, 402 the prepaid credit is gone, failed_precondition
+        // billing is off; a plain 429 (rate_limit_exceeded) passes.
+        if r == "gemini" {
+            if e.contains("http 401") || e.contains("http 403") { return "auth" }
+            // PB-132: the markers of gemini_provider.error_codes: "daily-quota" (a daily QuotaFailure), "credit-depleted"
+            // (the prepaid credit is gone), both only on a 429. Not "quota_exceeded": Google's reason
+            // RESOURCE_QUOTA_EXCEEDED, a per-minute rate limit too, contains it (fix round 1).
+            return e.contains("http 402") || e.contains("daily-quota") || e.contains("failed_precondition")
+                || e.contains("credit-depleted") ? "credit" : nil
+        }
+        if r == "openai" {      // 0.9.3: 401 and 403 a bad key, insufficient_quota no credit
+            if e.contains("http 401") || e.contains("http 403") { return "auth" }
+            return e.contains("insufficient_quota") ? "credit" : nil
+        }
+        if r == "api" { return e.contains("invalid api key") || e.contains("x-api-key") || e.contains("authentication_error") ? "auth" : nil }
+        // fix round 2: an account's plan limit; a rate limit, a 429 or a context limit is a passing error unless the
+        // text also names the plan limit (routing.PLAN_LIMIT_WORDS, PASSING_LIMIT_WORDS). "limit reached" was caught
+        // by "rate limit reached" before.
+        let plan = ["usage limit", "hit your limit", "limit will reset"].contains { e.contains($0) }
+        let passing = ["rate limit", "rate_limit", "context limit", "too long"].contains { e.contains($0) }
+            || e.range(of: "(?<![0-9])429(?![0-9])", options: .regularExpression) != nil
+        if plan || (e.contains("limit reached") && !passing) { return "limit" }
+        if e.contains("/login") || e.contains("not logged in") || e.contains("oauth") || e.contains("authenticate") { return "auth" }
+        return nil
     }
 
     /// The routes to check: the AIs the preparation, the tips and the notes use, once each, connected, not a rejected

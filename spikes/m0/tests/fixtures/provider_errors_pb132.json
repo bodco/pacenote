@@ -103,6 +103,20 @@
       "verified": false,
       "source": "already matched by livetips_m0.routing since 0.9.3; check ai.google.dev/gemini-api/docs/troubleshooting"
     },
+    "server_error_with_billing_words": {
+      "status": 503,
+      "body": {"error": {"code": 503, "message": "The service is unavailable. Check your billing account if this persists.", "status": "UNAVAILABLE"}},
+      "expect": null,
+      "verified": false,
+      "source": "fix round 2: a hand-written negative (review of PB-132): credit words in a non-429 error are not no credit"
+    },
+    "bad_argument_with_prepaid_words": {
+      "status": 400,
+      "body": {"error": {"code": 400, "message": "Invalid argument: prepaid credits field is not supported.", "status": "INVALID_ARGUMENT"}},
+      "expect": null,
+      "verified": false,
+      "source": "fix round 2: a hand-written negative (review of PB-132): credit words in a non-429 error are not no credit"
+    },
     "permission_denied": {
       "status": 403,
       "body": {"error": {"code": 403, "message": "Method doesn't allow unregistered callers.", "status": "PERMISSION_DENIED"}},
@@ -115,10 +129,16 @@
     "usage_limit": {"text": "ClaudeCode: You've hit your limit · resets 3pm (Europe/Kyiv)", "expect": "limit", "verified": false,
                     "source": "the text already matched by livetips_m0.routing since 0.10.0"},
     "credit_balance": {"text": "ClaudeCode: Credit balance is too low", "expect": "credit", "verified": false,
-                       "source": "Claude Code with API billing; already matched by the generic rule"}
+                       "source": "Claude Code with API billing; already matched by the generic rule"},
+    "rate_limit_429": {"text": "ClaudeCode: API Error: 429 rate limit exceeded", "expect": null, "verified": false,
+                       "source": "fix round 2: a hand-written passing error (review of PB-132), no recorded Claude Code 429 text yet"},
+    "context_limit": {"text": "ClaudeCode: prompt is too long: context limit", "expect": null, "verified": false,
+                      "source": "fix round 2: a hand-written passing error (review of PB-132)"}
   },
   "chatgpt_account": {
     "usage_limit": {"text": "Codex: usage limit reached (try again at 12:48 PM)", "expect": "limit", "verified": false,
-                    "source": "codex_provider.limit_error turns Codex's own message (recorded in CoreChecks codexMsg: 'visit https://chatgpt.com/settings/usage to purchase more credits') into this text"}
+                    "source": "codex_provider.limit_error turns Codex's own message (recorded in CoreChecks codexMsg: 'visit https://chatgpt.com/settings/usage to purchase more credits') into this text"},
+    "rate_limit": {"text": "Codex: stream error: rate limit reached, retrying", "expect": null, "verified": false,
+                   "source": "fix round 2: a hand-written passing error (review of PB-132)"}
   }
 }

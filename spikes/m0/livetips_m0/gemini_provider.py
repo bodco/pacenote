@@ -53,7 +53,7 @@ CREDIT_WORDS = ("prepayment", "prepaid", "credits are depleted", "credit balance
 def error_codes(e):
     """PB-132: the safe codes of a Gemini error object: its status ("RESOURCE_EXHAUSTED"), a string code,
     "daily-quota" when a QuotaFailure names a daily quota (a per-minute one is a passing rate limit) and
-    "credit-depleted" when the message speaks of the prepaid credit. Never the message itself. The two own markers
+    "credit-depleted" when the message speaks of the prepaid credit, both only on a 429 RESOURCE_EXHAUSTED. Never the message itself. The two own markers
     carry a hyphen, so no Google status, code or reason (letters and underscores only) can contain them; Google's
     ErrorInfo reasons are not passed on (fix round 1: "RESOURCE_QUOTA_EXCEEDED" on a per-minute 429 matched the old
     "quota_exceeded" marker and showed a working key as having no credit)."""
@@ -61,6 +61,10 @@ def error_codes(e):
         return ""
     out = [str(e[k]) for k in ("status", "code")
            if isinstance(e.get(k), str) and 0 < len(e[k]) <= 40 and e[k].replace("_", "").isalnum()]
+    # fix round 2: both markers only on a quota error (429 RESOURCE_EXHAUSTED); a 400 or a 503 that mentions billing
+    # or a prepaid credit in its message is not "no credit or quota"
+    if e.get("status") != "RESOURCE_EXHAUSTED" and e.get("code") != 429:
+        return " ".join(out)
     for d in e.get("details") or []:
         if not isinstance(d, dict):
             continue

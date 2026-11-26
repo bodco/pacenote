@@ -312,6 +312,25 @@ OUT_REASONS = [
 ]
 
 
+# PB-132 fix round 2: the Claude account's plan limit is said in many ways ("usage limit reached", "hit your limit",
+# "5-hour limit", "weekly limit"), so its rule keeps the bare word "limit"; these explicit phrases always mean the plan
+# limit, and without one of them a text with a passing marker (a rate limit, a 429, a context or length limit) is not
+# the plan limit. The same exclusion is in LiveTipsCore AICredit.outReason (which, as before, needs "limit reached" or
+# an explicit phrase rather than the bare word). "429" counts only as a whole number, not inside a time or a count.
+PLAN_LIMIT_WORDS = ("usage limit", "hit your limit", "limit will reset")
+PASSING_LIMIT_WORDS = ("rate limit", "rate_limit", "context limit", "too long")
+
+
+def passing_limit(e: str) -> bool:
+    import re
+    return any(w in e for w in PASSING_LIMIT_WORDS) or re.search(r"(?<!\d)429(?!\d)", e) is not None
+
+
+# PB-132 fix round 2: `ping --precheck` exits with this when the AI gave no answer (offline, a timeout, a rate limit):
+# nothing was learned about its credit, so the app does not start the 30-minute wait (LiveTipsCore AICredit).
+PRECHECK_NO_ANSWER = 3
+
+
 def out_reason(route: str, err: Optional[str]) -> Optional[str]:
     """Why a route is out (worth switching), or None for a passing error (timeout, overload: hedging helps)."""
     e = (err or "").lower()
@@ -319,6 +338,9 @@ def out_reason(route: str, err: Optional[str]) -> Optional[str]:
         return None         # 0.24.1 (F4): a missing Claude Code says nothing about the API key
     for only, reason, words in OUT_REASONS:
         if e and only in (None, route) and any(w in e for w in words):
+            if (only, reason) == ("code", "limit") and not any(w in e for w in PLAN_LIMIT_WORDS) \
+                    and passing_limit(e):
+                continue
             return reason
     return None
 
@@ -726,7 +748,10 @@ class RoutedProvider(Provider):
             why = out_reason(route, c.error)
             cur = self.state.read().get(route) or {}
             if not why and (precheck or (cur.get("down") and cur.get("reason") in ("credit", "limit"))):
-                return False        # PB-132: a timeout on a recheck keeps "no credit or quota", the truth until it passes
+                # PB-132: a timeout on a recheck keeps "no credit or quota", the truth until it passes. Fix round 2: a
+                # precheck that got no answer says so (`ping --precheck` exits 3), so the app checks again next time
+                self.unsure = precheck
+                return False
             self.state.mark_down(route, why or "error", c.reset_at or reset_time(c.error), error=c.error)
             return False
         self.state.mark_up(route)
@@ -920,7 +945,11 @@ def main(argv=None) -> int:
     st = RouteState()
     if a.cmd == "ping":
         legs = make_legs(os.environ.get("CLAUDE_API", ""), os.environ.get("CLAUDE_WORKSPACE", ""), find_claude_cli(), 30.0, 60.0)
-        RoutedProvider("ping", a.route, legs, auto=False, state=st).probe(a.route, precheck=a.precheck)
+        rp = RoutedProvider("ping", a.route, legs, auto=False, state=st)
+        rp.probe(a.route, precheck=a.precheck)
+        if getattr(rp, "unsure", False):
+            print(json.dumps(st.read()))
+            return PRECHECK_NO_ANSWER
     print(json.dumps(st.read()))
     return 0
 
