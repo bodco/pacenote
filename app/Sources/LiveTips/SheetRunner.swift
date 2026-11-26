@@ -349,7 +349,7 @@ final class SheetRunner: ObservableObject {
                 for (l, p) in res.files { copies[l.id] = p; status[l.id] = "ok" }
                 for p in res.problems {
                     let u = String(p.split(separator: " ").first ?? "").trimmingCharacters(in: CharacterSet(charactersIn: ":"))
-                    if let l = GoogleLink.parse(u) { status[l.id] = "denied" }
+                    if let l = GoogleLink.parse(u) { status[l.id] = res.notNative.contains(l.id) ? "not_native" : "denied" }
                 }
                 var j2 = j
                 j2.prep.googleDone = true

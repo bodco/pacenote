@@ -257,15 +257,18 @@ public enum GoogleText {
     }
 
     /// spreadsheets.values.batchGet: each sheet as rows "a | b | c", at most `maxRows` rows per sheet.
-    public static func sheet(title: String, ranges: [[String: Any]], maxRows: Int = 400) -> String {
+    /// PB-116: a cut says how much was read, "(N of M rows included)" under the sheet and "(N of M sheets included)"
+    /// when `totalSheets` is more than the ranges read; sheet/sources.py turns these lines into the source's read state.
+    public static func sheet(title: String, ranges: [[String: Any]], maxRows: Int = 400, totalSheets: Int? = nil) -> String {
         var out = "# " + title + "\n"
         for r in ranges {
             let name = ((r["range"] as? String) ?? "").components(separatedBy: "!").first?.trimmingCharacters(in: CharacterSet(charactersIn: "'")) ?? ""
             let rows = (r["values"] as? [[Any]]) ?? []
             out += "\n## " + name + "\n"
             for row in rows.prefix(maxRows) { out += "| " + row.map { "\($0)".replacingOccurrences(of: "\n", with: " ") }.joined(separator: " | ") + " |\n" }
-            if rows.count > maxRows { out += "(\(rows.count - maxRows) more rows not included)\n" }
+            if rows.count > maxRows { out += "(\(maxRows) of \(rows.count) rows included)\n" }
         }
+        if let t = totalSheets, t > ranges.count { out += "\n(\(ranges.count) of \(t) sheets included)\n" }
         return out
     }
 }
@@ -428,9 +431,11 @@ public enum GooglePickerPlan {
     }
 
     /// The Drive file id of a link that the Picker can confirm (drive.google.com/file/d/<id> or open?id=<id>).
+    /// PB-116: a Docs, Sheets or Slides link too: a Word, Excel or PowerPoint file opened in Drive has such a link,
+    /// and the Docs, Sheets and Slides APIs refuse it; only its download (after the Picker) can be read.
     public static func fileID(_ url: String) -> String? {
-        guard let l = GoogleLink.parse(url), l.kind == .file else { return nil }
-        return l.id
+        guard url.hasPrefix("https://docs.google.com/") || url.hasPrefix("https://drive.google.com/") else { return nil }
+        return GoogleLink.parse(url)?.id
     }
 
     /// keys nil = the build has no Picker values -> the browser. Accounts: the first one with drive.file wins
@@ -497,8 +502,24 @@ public enum GoogleDriveCopy {
     }
 
     public static func fileName(id: String, mimeType: String, name: String) -> String {
-        "google-file-\(id.prefix(16)).\(ext(mimeType: mimeType, name: name))"
+        "google-file-\(id.prefix(16)).\(native(mimeType) != nil ? "md" : ext(mimeType: mimeType, name: name))"
     }
+
+    /// PB-116: a native Google file confirmed in the Picker is read through its API like a link (every tab of a Doc,
+    /// every sheet of a Sheet, slides with notes) and kept as Markdown; the plain text and CSV exports keep only the
+    /// first tab or sheet. Nil for an uploaded file (Word, Excel, PowerPoint, PDF, CSV): that one is downloaded as it is.
+    public static func native(_ mimeType: String) -> GoogleLink.Kind? {
+        switch mimeType {
+        case "application/vnd.google-apps.document": return .doc
+        case "application/vnd.google-apps.spreadsheet": return .sheet
+        case "application/vnd.google-apps.presentation": return .slides
+        default: return nil
+        }
+    }
+
+    /// PB-116: the Docs, Sheets and Slides APIs answer 400 for a file that is not native to them (an uploaded Office
+    /// file or PDF behind a docs.google.com link): the source is "not native", fixed by Confirm in Google.
+    public static func notNative(status: Int) -> Bool { status == 400 }
 
     /// An existing confirmed copy of this file id in `folder` (any extension), the newest first; nil when none.
     public static func existing(in folder: String, id: String) -> String? {

@@ -5,6 +5,18 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Word, Excel, PowerPoint and PDF files from Google Drive are read in full, and each source says what was read
+  (PB-116).** A company overview in Drive that was a Word file came back almost empty: its link looked like a Google
+  Doc, which Google's Docs access refuses, and the Word reader skipped text kept in content controls (a template's
+  fields), so only a name came through. Now such a source says "an uploaded file stored in Drive" with Confirm in
+  Google, also for a Docs, Sheets or Slides link; once confirmed, Pacenote downloads the file as it is (nothing is
+  copied or converted in your Drive) and reads it on this Mac: Word with headings, lists, tables and content
+  controls; Excel and CSV with every sheet by name (hidden ones marked), formulas as values and dates as dates;
+  PowerPoint slide text with speaker notes; PDF text. A native Google Doc, Sheet or Slides confirmed this way is read
+  through Google's API with every tab and every sheet (before: a plain text or CSV export, which for a Sheet is the
+  first sheet only). Every source on the prep screen and in the
+  sheet's sources report says Read in full, Cut with how much ("2000 of 5310 rows read"), or Not read with why
+  (password, image, scan without text, old .xls or .ppt format), in English and Ukrainian.
 - **A link to a call page (PB-117).** The "..." menu of a past call page has Copy link, next to Open in Notion: it
   copies `pacenote://call/<id>` (the id is the transcript's name, so the link survives moving the call to another
   project). Paste it in Notion, Slack or a task; opening it on a Mac with Pacenote brings Pacenote forward on that call

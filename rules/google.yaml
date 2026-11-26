@@ -38,6 +38,11 @@ links:
     Other Drive files (PDF, docx, any non Docs/Sheets/Slides file) are not read with the scopes above (no restricted
     scope). 0.10.0: the source shows "No access" with "Confirm in Google"; see picker. Until then the brief's sources
     line says the file was not read.
+  not_native: >-
+    PB-116: a Word, Excel or PowerPoint file (or a PDF) uploaded to Drive often has a docs.google.com Docs, Sheets or
+    Slides link; those APIs are expected to answer HTTP 400 for it (a 400 of the token refresh is not counted). The
+    source then says "an uploaded file stored in Drive" (status not_native) with "Confirm in Google"; once confirmed,
+    its Picker copy is read whenever the API cannot read the link.
   accounts: each link is tried with every connected account until one can open it
   copy: <project>/live/google/google-<kind>-<id>.md, a Markdown copy with the link and time in the first line; kept on this Mac
   prompt: >-
@@ -47,13 +52,21 @@ links:
 picker:
   # 0.10.0 (Meeting Sheet, Google Picker): drive.file, the scope of the export, also confirms one linked Drive file
   scope: drive.file (already on the consent screen; an account without it is asked again with include_granted_scopes)
-  when: only on the PM's click on "Confirm in Google" of a Drive file source that the scopes above cannot read
+  when: >-
+    only on the PM's click on "Confirm in Google" of a Google source (a Drive file link, or since PB-116 a Docs, Sheets
+    or Slides link) that the scopes above cannot read
   how: >-
     A Pacenote window hosts Google Picker (Resources/google/picker.html, https://apis.google.com/js/api.js) with the
     account's token, setAppId(<Cloud project number>), setDeveloperKey(<Picker API key>) and a DocsView with
     setFileIds(<the link's file id>), so it opens on that file. After the PM confirms it, drive.file covers that file
-    only; the app downloads it (files/<id>?alt=media, or the export of a Google-native file as text or CSV).
+    only. PB-116: an uploaded file is downloaded as it is (files/<id>?alt=media) and parsed on this Mac
+    (sheet/readers.py: docx, xlsx, pptx, pdf, csv, text); a native Google file is read through its API like a link
+    (every tab, every sheet, slides with notes) into Markdown. Nothing is copied or converted in the PM's Drive.
   copy: <project>/live/google/google-file-<id16>.<ext>; the source becomes ok with that copy (sheet/sources.py picked_copy)
+  read_state: >-
+    PB-116: every source read by sheet/readers.py carries read = full | cut (unit, read, total) | none (why: encrypted,
+    old_format, image, no_text, damaged, unsupported, not_native, no_access); the prep screen says it in the PM's
+    language. Not read: images, scans without text, password-protected files, the old .xls and .ppt formats.
   build: >-
     PACENOTE_GOOGLE_PICKER_API_KEY and PACENOTE_GOOGLE_APP_ID from the build machine's environment go into
     Resources/google_oauth.json (bundle.sh); never in git. Without them "Confirm in Google" opens the file in the

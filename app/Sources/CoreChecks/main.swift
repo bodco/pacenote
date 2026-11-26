@@ -1965,7 +1965,19 @@ func google091() {
     let st = GoogleText.slides(deck)
     expect(st.contains("## Slide 1") && st.contains("Why a pilot") && st.contains("Speaker notes: Say the hour a day"), "slides text")
     let sh = GoogleText.sheet(title: "Budget", ranges: [["range": "'Plan A'!A1:Z1000", "values": [["Item", "Cost"], ["QA", 100]]]], maxRows: 1)
-    expect(sh.contains("## Plan A") && sh.contains("| Item | Cost |") && sh.contains("1 more rows"), "sheet text")
+    expect(sh.contains("## Plan A") && sh.contains("| Item | Cost |") && sh.contains("(1 of 2 rows included)"), "sheet text")
+    // PB-116: sheets left out are said too (sheet/sources.py reads both lines as the source's cut)
+    let sh2 = GoogleText.sheet(title: "Budget", ranges: [["range": "Plan!A1:B2", "values": [["A"]]]], totalSheets: 25)
+    expect(sh2.contains("(1 of 25 sheets included)") && !GoogleText.sheet(title: "B", ranges: [], totalSheets: 0).contains("sheets included"), "sheet text: sheets left out")
+    // PB-116: the per-source read line, its keys in EN and UK
+    expect(SourceRead(json: ["state": "cut", "unit": "rows", "read": 2000, "total": 5310])?.line.key == "sheet.ui.read.cut.rows"
+           && SourceRead(json: ["state": "cut", "unit": "rows", "read": 2000, "total": 5310])?.line.args == ["read": "2000", "total": "5310"], "read line: cut rows")
+    expect(SourceRead(json: ["state": "none", "why": "not_native"])?.line.key == "sheet.ui.read.none.not_native", "read line: not native")
+    expect(SourceRead(json: ["state": "none", "why": "something_new"])?.line.key == "sheet.ui.read.none.unsupported"
+           && SourceRead(json: ["state": "cut", "unit": "pages", "read": 1, "total": 2])?.line.key == "sheet.ui.read.cut.parts", "read line: unknown codes fall back")
+    expect(SourceRead(json: ["state": "full"])?.line.key == "sheet.ui.read.full" && SourceRead(json: ["no": 1]) == nil, "read line: full, and junk")
+    let src = try? JSONDecoder().decode(SheetSource.self, from: Data(#"{"id":"s1","n":1,"type":"gdoc","title":"Plan","access":"ok","used":"truncated","read":{"state":"cut","unit":"rows","read":400,"total":950}}"#.utf8))
+    expect(src?.read == SourceRead(state: "cut", unit: "rows", read: 400, total: 950), "read line: decoded from the sheet")
     // calendar event
     let item: [String: Any] = ["id": "e1", "iCalUID": "UID1@google.com", "summary": "Weekly sync", "status": "confirmed",
         "start": ["dateTime": "2026-11-05T10:00:00+02:00"], "end": ["dateTime": "2026-11-05T10:30:00+02:00"],
@@ -3261,7 +3273,10 @@ func googlePicker0100() {
     let url = "https://drive.google.com/file/d/1FileIdABCDEFGHIJKL/view?usp=sharing"
     expect(GooglePickerPlan.fileID(url) == "1FileIdABCDEFGHIJKL", "picker: file id from /file/d/")
     expect(GooglePickerPlan.fileID("https://drive.google.com/open?id=1OpenIdABCDEFGHIJ") == "1OpenIdABCDEFGHIJ", "picker: file id from open?id=")
-    expect(GooglePickerPlan.fileID("https://docs.google.com/document/d/1AbcDEFghijkLMNOP_qrs/edit") == nil, "picker: a Doc is not a Picker file")
+    // PB-116: a Docs, Sheets or Slides link can be confirmed too (a Word, Excel or PowerPoint file opened in Drive)
+    expect(GooglePickerPlan.fileID("https://docs.google.com/document/d/1AbcDEFghijkLMNOP_qrs/edit?rtpof=true") == "1AbcDEFghijkLMNOP_qrs", "picker: a Doc link can be confirmed")
+    expect(GooglePickerPlan.fileID("https://docs.google.com/spreadsheets/d/1SheetDEFghijkLMNOP/edit") == "1SheetDEFghijkLMNOP", "picker: a Sheets link can be confirmed")
+    expect(GooglePickerPlan.fileID("https://example.com/document/d/1AbcDEFghijkLMNOP_qrs") == nil, "picker: not a Google link")
     expect(GooglePickerPlan.fileID("https://drive.google.com/file/d/short/view") == nil, "picker: short ids are not ids")
     // the build's values: both or nothing; the App ID is the project number
     let keys = GooglePickerKeys.parse(Data(#"{"client_id":"c","client_secret":"s","picker_api_key":"k-test","app_id":"123456789012"}"#.utf8))
@@ -3278,7 +3293,8 @@ func googlePicker0100() {
     expect(GooglePickerPlan.decide(url: url, keys: k, accounts: []) == .connect, "picker: no account = connect")
     expect(GooglePickerPlan.decide(url: url, keys: k, accounts: [noFile, full]) == .picker(account: "emily@example.com"), "picker: the account with drive.file")
     expect(GooglePickerPlan.decide(url: url, keys: k, accounts: [noFile]) == .consent(account: "mike@example.com"), "picker: drive.file missing = consent")
-    expect(GooglePickerPlan.decide(url: "https://docs.google.com/document/d/1AbcDEFghijkLMNOP_qrs/edit", keys: k, accounts: [full]) == .notDrive, "picker: a Doc link")
+    expect(GooglePickerPlan.decide(url: "https://docs.google.com/document/d/1AbcDEFghijkLMNOP_qrs/edit", keys: k, accounts: [full]) == .picker(account: "emily@example.com"), "picker: a Doc link opens the Picker (PB-116)")
+    expect(GooglePickerPlan.decide(url: "https://example.com/plan", keys: k, accounts: [full]) == .notDrive, "picker: a web link")
     let second = GoogleAccount(email: "jake@example.com", refreshToken: "r", scopes: GoogleScopes.all)
     expect(GooglePickerPlan.decide(url: url, keys: k, accounts: [full, second], preferred: "jake@example.com") == .picker(account: "jake@example.com"), "picker: preferred account")
     expect(!GoogleScopes.all.contains { $0.hasSuffix("/drive") || $0.hasSuffix("drive.readonly") }, "picker: still no restricted scope")
@@ -3296,6 +3312,23 @@ func googlePicker0100() {
     expect(GoogleDriveCopy.ext(mimeType: "application/octet-stream", name: "notes") == "bin" && GoogleDriveCopy.ext(mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", name: "Brief") == "docx", "picker: ext from MIME")
     expect(GoogleDriveCopy.downloadURL(id: "abc", mimeType: "application/pdf").hasSuffix("/files/abc?alt=media&supportsAllDrives=true"), "picker: download URL")
     expect(GoogleDriveCopy.downloadURL(id: "abc", mimeType: "application/vnd.google-apps.document").hasSuffix("/files/abc/export?mimeType=text%2Fplain"), "picker: export URL")
+    // PB-116: a native file confirmed in the Picker is read through its API (every tab, every sheet) into Markdown;
+    // an uploaded Office file keeps its own extension and is parsed on this Mac
+    expect(GoogleDriveCopy.native("application/vnd.google-apps.document") == .doc && GoogleDriveCopy.native("application/vnd.google-apps.spreadsheet") == .sheet
+           && GoogleDriveCopy.native("application/vnd.google-apps.presentation") == .slides, "picker: native kinds")
+    expect(GoogleDriveCopy.native("application/vnd.openxmlformats-officedocument.wordprocessingml.document") == nil && GoogleDriveCopy.native("application/pdf") == nil, "picker: uploaded files are not native")
+    expect(GoogleDriveCopy.fileName(id: "1FileIdABCDEFGHIJKL", mimeType: "application/vnd.google-apps.spreadsheet", name: "Budget") == "google-file-1FileIdABCDEFGHI.md", "picker: a native copy is Markdown")
+    expect(GoogleDriveCopy.fileName(id: "1FileIdABCDEFGHIJKL", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", name: "Plan.xlsx") == "google-file-1FileIdABCDEFGHI.xlsx", "picker: an uploaded xlsx stays xlsx")
+    expect(GoogleDriveCopy.notNative(status: 400) && !GoogleDriveCopy.notNative(status: 403) && !GoogleDriveCopy.notNative(status: 404), "picker: 400 from the Docs API = not native")
+    // PB-116: every read line has a text in EN and UK with the same values
+    let i18nDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources/i18n")
+    func i18n(_ lang: String) -> [String: String] {
+        ((try? JSONSerialization.jsonObject(with: (try? Data(contentsOf: i18nDir.appendingPathComponent(lang + ".json"))) ?? Data())) as? [String: String]) ?? [:]
+    }
+    let en = i18n("en"), uk = i18n("uk")
+    let readKeys = ["sheet.ui.read.full"] + (SourceRead.units + ["parts"]).map { "sheet.ui.read.cut." + $0 } + SourceRead.whyCodes.map { "sheet.ui.read.none." + $0 }
+    expect(readKeys.allSatisfy { !(en[$0] ?? "").isEmpty && !(uk[$0] ?? "").isEmpty }, "read line: every key in EN and UK")
+    expect(readKeys.filter { $0.contains(".cut.") }.allSatisfy { k in ["{read}", "{total}"].allSatisfy { (en[k] ?? "").contains($0) && (uk[k] ?? "").contains($0) } }, "read line: the cut says how much in both languages")
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("pn-picker-\(UUID().uuidString)").path
     try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
     expect(GoogleDriveCopy.existing(in: dir, id: "1FileIdABCDEFGHIJKL") == nil, "picker: no copy yet")

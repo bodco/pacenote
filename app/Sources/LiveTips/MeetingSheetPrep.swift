@@ -413,6 +413,9 @@ extension SheetLabels {
 
     static func access(source s: DraftSource) -> String {
         switch s.access {
+        // PB-116: a file the check read says read in full or cut, not only that access is ok
+        case "ok" where s.read?.state == "cut": return L("sheet.ui.used.truncated")
+        case "ok" where s.read?.state == "full": return L("sheet.ui.used.full")
         case "ok": return L("sheet.ui.access.ok")
         case "denied": return L("sheet.ui.access.denied")
         case "unsupported": return L("sheet.ui.access.unsupported")
@@ -1610,6 +1613,9 @@ struct SheetDraftSourceRow: View {
                         .font(th.homeMono(11)).foregroundStyle(PN.C.text3).lineLimit(2)
                     if let f = source.folder {
                         Text(SheetLabels.folderLine(f)).font(th.homeText(13)).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
+                    } else if let rd = source.read, rd.state != "full", let line = SheetLabels.read(rd) {
+                        // PB-116: what was cut (how much) or why the file was not read, in the PM's language
+                        Text(line).font(th.homeText(13)).foregroundStyle(PN.C.pending).fixedSize(horizontal: false, vertical: true)
                     } else if let r = source.reason {
                         Text(r).font(th.homeText(13)).foregroundStyle(source.access == "ok" ? PN.C.text2 : PN.C.pending).fixedSize(horizontal: false, vertical: true)
                     }
@@ -1675,7 +1681,7 @@ struct SheetDraftSourceRow: View {
         .accessibilityLabel(L("ea.s3.days", ["n": "\(now)"]))
     }
 
-    private var color: Color { source.access == "ok" ? PN.C.turn : source.access == "pending" ? PN.C.text3 : PN.C.pending }
+    private var color: Color { source.access == "ok" ? (source.read?.state == "cut" ? PN.C.pending : PN.C.turn) : source.access == "pending" ? PN.C.text3 : PN.C.pending }
 
     @ViewBuilder private var action: some View {
         if source.type == "web" && source.parentURI == nil && draft.research[source.id] == nil {

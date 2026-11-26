@@ -142,9 +142,10 @@ def _lookup(d: dict, s: dict) -> Optional[str]:
 def picked_copy(req: dict, s: dict) -> Optional[str]:
     """0.10.0 (Meeting Sheet, Google Picker): the local copy of a Drive file the PM confirmed in Google Picker,
     <project>/live/google/google-file-<id16>.<ext> (GoogleDriveCopy in LiveTipsCore/GoogleCore.swift), newest first.
-    None until the file was confirmed: the source stays denied with confirm_google."""
+    None until the file was confirmed: the source stays denied with confirm_google. PB-116: any Google link, not only
+    a Drive file link (a Word, Excel or PowerPoint file opened in Drive has a Docs, Sheets or Slides link)."""
     g = google_link(s.get("uri") or s.get("url") or "")
-    if not g or g[0] != "file":
+    if not g:
         return None
     project = req.get("project") or {}
     root = os.path.expanduser(project.get("root") or req.get("root") or "")
@@ -155,6 +156,33 @@ def picked_copy(req: dict, s: dict) -> Optional[str]:
     prefix = f"google-file-{g[1][:16]}."
     hits = [os.path.join(folder, f) for f in os.listdir(folder) if f.startswith(prefix) and not f.endswith(".part")]
     return max(hits, key=os.path.getmtime) if hits else None
+
+
+GSHEET_CUT = re.compile(r"^\((\d+) of (\d+) rows included\)$", re.M)    # GoogleText.sheet in LiveTipsCore
+GSHEET_TABS_CUT = re.compile(r"^\((\d+) of (\d+) sheets included\)$", re.M)
+
+
+def read_state(r: dict, text: str) -> dict:
+    """PB-116: what was read of one source, for the prep screen in the PM's language: {state: full} | {state: cut,
+    unit, read, total} | {state: none, why}. The why codes are the readers' (encrypted, old_format, image, no_text,
+    damaged, unsupported) and not_native / no_access for a Google link."""
+    if r.get("error") or not text.strip():
+        return {"state": "none", "why": r.get("why") or ("no_text" if not r.get("error") else "unsupported")}
+    if r.get("cut"):
+        return dict({"state": "cut"}, **r["cut"])
+    rows = [(int(a), int(b)) for a, b in GSHEET_CUT.findall(text)]
+    tabs = GSHEET_TABS_CUT.search(text)
+    if tabs:
+        return {"state": "cut", "unit": "sheets", "read": int(tabs.group(1)), "total": int(tabs.group(2))}
+    if rows:
+        return {"state": "cut", "unit": "rows", "read": sum(a for a, _ in rows), "total": sum(b for _, b in rows)}
+    return {"state": "full"}
+
+
+def cut_line(rd: dict) -> str:
+    """The English line of a cut (the report's reason; the app shows its own words from `read`)."""
+    return "only %d of %d %s were read (size limit)" % (int(rd.get("read") or 0), int(rd.get("total") or 0),
+                                                        rd.get("unit") or "parts")
 
 
 def _mtime(path: str) -> Optional[str]:
@@ -179,7 +207,7 @@ def check(s: dict, req: dict, texts: Dict[str, str], route: str, windows: dict) 
     its text in texts[id] for the build. Never raises: a source that cannot be read says why."""
     t = s.get("type") or "file"
     s.setdefault("used", "not_used")
-    for k in ("access_reason", "fix_action", "fix_actions"):
+    for k in ("access_reason", "fix_action", "fix_actions", "read"):
         s.pop(k, None)
     text = ""
     g = req.get("google") or {}
@@ -220,6 +248,8 @@ def check(s: dict, req: dict, texts: Dict[str, str], route: str, windows: dict) 
                 s["fix_action"] = "retry" if r["error"] == "file not found" else "paste_text"
             else:
                 s["access"] = "ok"
+            if r.get("why") or not r.get("error"):
+                s["read"] = read_state(r, text)        # PB-116: read in full, cut or not read, on the prep screen
         elif t == "tracker" and not s.get("path") and not (s.get("text") or "").strip():
             # 0.10.0: the Tracker source has no file; it is the open items of the project registers, collected here
             try:
@@ -242,8 +272,10 @@ def check(s: dict, req: dict, texts: Dict[str, str], route: str, windows: dict) 
                 s["fix_action"] = "paste_text" if t != "linkedin_manual" else "fill_by_hand"
         elif t in ("gdoc", "gsheet", "gslides", "drive_file"):
             copy = _lookup(g.get("copies") or {}, s)
-            if not (copy and os.path.exists(os.path.expanduser(copy))) and t == "drive_file":
-                copy = picked_copy(req, s) or copy      # 0.10.0 (Google Picker): confirmed earlier, on this Mac
+            if not (copy and os.path.exists(os.path.expanduser(copy))):
+                # 0.10.0 (Google Picker): confirmed earlier, on this Mac. PB-116: for every Google link, so a Word or
+                # Excel file opened in Drive (a Docs or Sheets link the Google APIs refuse) is read from its download
+                copy = picked_copy(req, s) or copy
             status = _lookup(g.get("status") or {}, s)
             if copy and os.path.exists(os.path.expanduser(copy)):
                 r = readers.read(copy)
@@ -252,16 +284,27 @@ def check(s: dict, req: dict, texts: Dict[str, str], route: str, windows: dict) 
                 s["access"] = "ok" if text.strip() else "unsupported"
                 if not text.strip():
                     s["access_reason"] = r.get("error") or "the file has no text"
+                if r.get("why") or not r.get("error"):
+                    s["read"] = read_state(r, text)
                 s["modified_at"] = s.get("modified_at") or _mtime(os.path.expanduser(copy))
             elif not g.get("connected"):
                 s["access"] = "pending"
                 s["access_reason"] = "Google is not connected"
                 s["fix_action"] = "connect_google"
+            elif status == "not_native":
+                # PB-116: the Docs, Sheets or Slides API refused the link: it is an uploaded file (Word, Excel,
+                # PowerPoint, PDF) stored in Drive. Confirm in Google lets the app download it and read it here.
+                s["access"] = "denied"
+                s["access_reason"] = ("an uploaded file (Word, Excel, PowerPoint or PDF) stored in Drive: confirm it "
+                                      "in Google, and Pacenote downloads it and reads it on this Mac")
+                s["fix_action"] = "confirm_google"
+                s["read"] = {"state": "none", "why": "not_native"}
             elif status in ("denied", "not_found", "forbidden") or (t == "drive_file" and status != "ok"):
                 s["access"] = "denied"
                 s["access_reason"] = ("No access through the connected Google accounts" if status != "not_found"
                                       else "Not found through the connected Google accounts")
                 s["fix_action"] = "confirm_google"
+                s["read"] = {"state": "none", "why": "no_access"}
             else:
                 s["access"] = "pending"
                 s["access_reason"] = "read through Google when the sheet is built"

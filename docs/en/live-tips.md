@@ -2701,6 +2701,25 @@ Pacenote never asks for access to all of your Drive. If Google Picker is not set
 the file in the browser and says so in one line; save the file and add it as a file. If your Google account was
 connected without that permission, Pacenote asks Google once more, then press Confirm in Google again.
 
+**Which Drive files are read (PB-116).** A Word, Excel or PowerPoint file uploaded to Drive often opens in Google Docs,
+Sheets or Slides, so its link looks like a Google Doc, but Google's Docs, Sheets and Slides access refuses it. Such a
+source says "Not read yet: an uploaded file ... stored in Drive" with **Confirm in Google**; after you confirm it,
+Pacenote downloads the file as it is (nothing is copied or converted in your Drive) and reads it on this Mac:
+
+| Type in Drive | What is read |
+|---|---|
+| Google Doc | every tab: headings, lists, tables |
+| Google Sheet | every sheet by name (up to 20, 400 rows each) |
+| Google Slides | slide text and speaker notes |
+| Word (.docx) | text, headings, lists, tables, content controls (not headers and footers) |
+| Excel (.xlsx), CSV | every sheet by name, hidden ones marked; cells as a table, a formula as its value, dates as dates (up to 2,000 rows a sheet) |
+| PowerPoint (.pptx) | slide text and speaker notes (hidden slides are skipped) |
+| PDF | the text layer, page by page |
+| Not read | images, scans without text, password-protected files, old .xls and .ppt (save as .xlsx or .pptx) |
+
+Each source on the prep screen says what was read: **Read in full**, **Cut** with how much (for example "2000 of
+5310 rows read (size limit)"), or **Not read** with the reason and what to do.
+
 **Size.** Before the run the **Size** step counts the sources in tokens for the chosen route and compares them with
 the model's window (from the providers' documentation, `rules/ai.yaml > windows`), keeping room for the answer. It
 shows the biggest sources and one of three states: **Fits in one pass**, **Close to the limit**, **Too much for one

@@ -337,24 +337,32 @@ final class GoogleService: ObservableObject {
 
     /// Reads the Google links of a text through the connected accounts (the first one that can open each) and writes
     /// each as Markdown into `folder`. Returns the files and a line per link that could not be read.
-    func readLinks(in text: String, extra: [String] = [], folder: String) async -> (files: [(GoogleLink, String)], problems: [String]) {
+    /// PB-116: `notNative` holds the ids of Docs, Sheets and Slides links that the APIs refused as not native (an uploaded
+    /// Word, Excel, PowerPoint or PDF file opened in Drive); such a link is read from its Picker download when there is one.
+    func readLinks(in text: String, extra: [String] = [], folder: String) async -> (files: [(GoogleLink, String)], problems: [String], notNative: Set<String>) {
         let links = GoogleLink.find(in: ([text] + extra).joined(separator: "\n"))
-        guard !links.isEmpty, !accounts.isEmpty else { return ([], []) }
+        guard !links.isEmpty, !accounts.isEmpty else { return ([], [], []) }
         try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-        var files: [(GoogleLink, String)] = [], problems: [String] = []
+        var files: [(GoogleLink, String)] = [], problems: [String] = [], notNative: Set<String> = []
         for l in links {
             // 0.10.0 (Meeting Sheet, Google Picker): a Drive file the PM confirmed in Google Picker is already on this Mac
             if l.kind == .file, let p = GoogleDriveCopy.existing(in: folder, id: l.id) { files.append((l, p)); continue }
             var got: String?, last = ""
             for a in accounts where a.has(GoogleScopes.files) {
-                do { got = try await read(l, account: a.email); break } catch { last = error.localizedDescription }
+                // the token first: its invalid_grant is a 400 too, and an expired account is not "not native"
+                do { _ = try await accessToken(a.email) } catch { last = error.localizedDescription; continue }
+                do { got = try await read(l, account: a.email); break } catch {
+                    last = error.localizedDescription
+                    if case GoogleError.http(let c, _) = error, GoogleDriveCopy.notNative(status: c) { notNative.insert(l.id) }
+                }
             }
+            if got == nil, let p = GoogleDriveCopy.existing(in: folder, id: l.id) { files.append((l, p)); continue }   // PB-116
             guard let body = got else { problems.append(l.url + ": " + (last.isEmpty ? L("google.err.noAccount") : last)); continue }
             let path = (folder as NSString).appendingPathComponent("google-\(l.kind.rawValue)-\(l.id.prefix(16)).md")
             let head = "<!-- Read from Google (\(l.url)) at \(ISO8601DateFormatter().string(from: Date())). Pacenote keeps this copy on this Mac. -->\n"
             if (try? (head + body).write(toFile: path, atomically: true, encoding: .utf8)) != nil { files.append((l, path)) }
         }
-        return (files, problems)
+        return (files, problems, notNative)
     }
 
     func read(_ l: GoogleLink, account: String) async throws -> String {
@@ -369,7 +377,7 @@ final class GoogleService: ObservableObject {
             let ranges = titles.prefix(20).map { "ranges=" + Self.q("'" + $0.replacingOccurrences(of: "'", with: "''") + "'") }.joined(separator: "&")
             let v = try await call(account, "https://sheets.googleapis.com/v4/spreadsheets/\(l.id)/values:batchGet?" + ranges)
             return GoogleText.sheet(title: ((meta["properties"] as? [String: Any])?["title"] as? String) ?? "Google Sheet",
-                                    ranges: (v["valueRanges"] as? [[String: Any]]) ?? [])
+                                    ranges: (v["valueRanges"] as? [[String: Any]]) ?? [], totalSheets: titles.count)
         case .file:
             throw GoogleError.noAccess(L("google.err.fileKind"))
         }
@@ -378,8 +386,10 @@ final class GoogleService: ObservableObject {
     // MARK: a Drive file confirmed in Google Picker
 
     /// 0.10.0 (Meeting Sheet, Google Picker): downloads one Drive file the PM confirmed in Google Picker (drive.file
-    /// covers exactly that file) into `folder` as google-file-<id16>.<ext>. Google-native files are exported as text
-    /// or CSV. Returns the local path.
+    /// covers exactly that file) into `folder` as google-file-<id16>.<ext>. Returns the local path.
+    /// PB-116: an uploaded file (Word, Excel, PowerPoint, PDF, CSV) is downloaded as it is (files.get alt=media) and
+    /// parsed on this Mac (sheet/readers.py); a native Google file is read through its API (every tab, every sheet) and
+    /// kept as Markdown. Nothing is copied or converted in the PM's Drive.
     func downloadDriveFile(id: String, account: String, folder: String, mimeType: String = "", name: String = "") async throws -> String {
         let token = try await accessToken(account)
         var mime = mimeType, title = name
@@ -387,6 +397,14 @@ final class GoogleService: ObservableObject {
             let m = try await get("https://www.googleapis.com/drive/v3/files/\(id)?fields=id,name,mimeType&supportsAllDrives=true", token: token)
             if mime.isEmpty { mime = (m["mimeType"] as? String) ?? "" }
             if title.isEmpty { title = (m["name"] as? String) ?? "" }
+        }
+        if let kind = GoogleDriveCopy.native(mime) {
+            let body = try await read(GoogleLink(kind: kind, id: id, url: ""), account: account)
+            try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            let path = (folder as NSString).appendingPathComponent(GoogleDriveCopy.fileName(id: id, mimeType: mime, name: title))
+            try body.write(toFile: path, atomically: true, encoding: .utf8)
+            UsageLog.log("google_picker_copy")
+            return path
         }
         var r = URLRequest(url: URL(string: GoogleDriveCopy.downloadURL(id: id, mimeType: mime))!)
         r.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")

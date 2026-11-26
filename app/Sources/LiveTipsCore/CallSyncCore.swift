@@ -360,7 +360,7 @@ public enum CallSync {
         // its facts go like any block's
         let blockKeys = Set(SheetBlock.CodingKeys.allCases.map(\.rawValue)).subtracting(["verbatim", "custom"])
         let factKeys = Set(SheetFact.CodingKeys.allCases.map(\.rawValue)).subtracting(["from_web"])
-        let sourceKeys = Set(SheetSource.CodingKeys.allCases.map(\.rawValue))
+        let sourceKeys = Set(SheetSource.CodingKeys.allCases.map(\.rawValue)).subtracting(["read"])   // PB-116: this Mac only
         let webSourceKeys: Set<String> = ["id", "n", "type", "parent", "access", "used"]
         var o = only(raw, topKeys)
         let sources = (o["sources"] as? [[String: Any]]) ?? []

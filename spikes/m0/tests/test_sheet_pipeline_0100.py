@@ -171,7 +171,9 @@ def test_readers_office_and_pdf(tmp_path):
     x = tmp_path / "pipeline.xlsx"
     make_xlsx(x)
     r = RD.read(str(x))
-    assert "[sheet Pipeline]" in r["text"] and "Northwind Studio\t\t42" in r["text"] and "hidden" not in r["text"]
+    assert "[sheet Pipeline]" in r["text"] and "Northwind Studio\t\t42" in r["text"]
+    # PB-116 (owner 26.11: every sheet by name): a hidden sheet is read too, and marked
+    assert "[sheet Secret (hidden)]" in r["text"] and [s["hidden"] for s in r["sheets"]] == [False, True]
     d = tmp_path / "notes.docx"
     make_docx(d)
     r = RD.read(str(d))

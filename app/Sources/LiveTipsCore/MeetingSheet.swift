@@ -350,9 +350,46 @@ public struct SheetSource: Codable, Equatable, Identifiable {
     // PB-101: the custom block whose own source this is (only it cites the source; call sync keeps its path, link and
     // title on this Mac)
     public var block: String?
+    // PB-116: what was read of the source (full, cut with how much, not read with why), shown in the PM's language
+    public var read: SourceRead?
     enum CodingKeys: String, CodingKey, CaseIterable {
-        case id, n, type, uri, path, title, chars, access, used, reason, pass, auto, why, deck, parent, days, folder, block
+        case id, n, type, uri, path, title, chars, access, used, reason, pass, auto, why, deck, parent, days, folder, block, read
         case sizeTokens = "size_tokens", accessReason = "access_reason", fixAction = "fix_action", modifiedAt = "modified_at"
+    }
+}
+
+/// PB-116: what was read of one source (sheet/sources.py read_state): state full | cut | none; a cut has unit (rows,
+/// sheets), read and total; a source not read has a why code (encrypted, old_format, image, no_text, damaged,
+/// unsupported, not_native, no_access). `line` gives the i18n key and its values; the app says it in the PM's language.
+public struct SourceRead: Codable, Equatable {
+    public var state: String
+    public var unit: String?
+    public var read: Int?
+    public var total: Int?
+    public var why: String?
+    public init(state: String, unit: String? = nil, read: Int? = nil, total: Int? = nil, why: String? = nil) {
+        self.state = state; self.unit = unit; self.read = read; self.total = total; self.why = why
+    }
+    public init?(json o: Any?) {
+        guard let o = o as? [String: Any], let s = o["state"] as? String else { return nil }
+        self.init(state: s, unit: o["unit"] as? String, read: o["read"] as? Int, total: o["total"] as? Int, why: o["why"] as? String)
+    }
+
+    public static let whyCodes = ["encrypted", "old_format", "image", "no_text", "damaged", "unsupported", "not_native", "no_access"]
+    public static let units = ["rows", "sheets"]
+
+    /// The line's i18n key and values: "sheet.ui.read.full", "sheet.ui.read.cut.<unit>" with read and total,
+    /// "sheet.ui.read.none.<why>". Unknown units and codes fall back to the generic key.
+    public var line: (key: String, args: [String: String]) {
+        switch state {
+        case "cut":
+            let u = Self.units.contains(unit ?? "") ? unit! : "parts"
+            return ("sheet.ui.read.cut." + u, ["read": "\(read ?? 0)", "total": "\(total ?? 0)"])
+        case "none":
+            return ("sheet.ui.read.none." + (Self.whyCodes.contains(why ?? "") ? why! : "unsupported"), [:])
+        default:
+            return ("sheet.ui.read.full", [:])
+        }
     }
 }
 

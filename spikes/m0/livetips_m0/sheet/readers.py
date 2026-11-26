@@ -6,10 +6,14 @@ read(path) -> {"text", "kind", "chars", "pages"?, "slides"?, "sheets"?, "error"?
         pure-Python reader for simple PDFs (Flate streams, Tj/TJ text), else unsupported with the reason.
   pptx  slide order from ppt/presentation.xml (sldIdLst and its relationships, as the app's PptxOrder), hidden
         slides skipped, the speaker notes kept. Slide n is the position in the show, not the file number.
-  xlsx  every sheet as tab-separated rows (shared strings, inline strings, numbers), stdlib only.
-  docx  paragraphs and tables (word/document.xml), stdlib only; .doc/.rtf/.odt/.pages through textutil on a Mac.
+  xlsx  every sheet by name, hidden ones marked, as tab-separated rows (shared strings, inline strings, numbers,
+        dates, the last computed value of a formula), stdlib only. More than max_rows rows: cut, and the result
+        says how much (cut = {unit, read, total}).
+  docx  paragraphs, headings, lists, tables (nested ones too) and content controls (word/document.xml), stdlib only;
+        .doc/.rtf/.odt/.pages through textutil on a Mac.
   csv, md, txt, json, yaml, html (tags stripped): as text.
-Nothing here talks to the network.
+A file that gives no text says why: why = encrypted | old_format | image | no_text | damaged | unsupported (PB-116,
+the prep screen shows it per source in the PM's language). Nothing here talks to the network.
 """
 import html as _html
 import os
@@ -53,11 +57,26 @@ def _done(text: str, kind: str, **extra) -> dict:
     return out
 
 
-def _fail(kind: str, reason: str, unsupported: bool = False) -> dict:
+def _fail(kind: str, reason: str, unsupported: bool = False, why: str = "") -> dict:
     out = {"text": "", "kind": kind, "chars": 0, "error": reason}
     if unsupported:
         out["unsupported"] = True
+    if why:
+        out["why"] = why
     return out
+
+
+IMAGE_EXT = (".png", ".jpg", ".jpeg", ".gif", ".heic", ".heif", ".tif", ".tiff", ".bmp", ".webp", ".svg")
+OLD_OFFICE_EXT = (".xls", ".ppt")
+OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"      # an encrypted .docx/.xlsx/.pptx is an OLE container, not a zip
+
+
+def _head(p: str, n: int = 8) -> bytes:
+    try:
+        with open(p, "rb") as fh:
+            return fh.read(n)
+    except OSError:
+        return b""
 
 
 def read(path: str) -> dict:
@@ -71,6 +90,12 @@ def read(path: str) -> dict:
         return _fail(k, "no permission to read the file")
     try:
         low = p.lower()
+        if low.endswith((".docx", ".xlsx", ".pptx")) and _head(p) == OLE_MAGIC:
+            return _fail(k, "the file is protected with a password", True, "encrypted")
+        if low.endswith(OLD_OFFICE_EXT):
+            return _fail(k, f"the old .{k} format is not read: save it as .{k}x", True, "old_format")
+        if low.endswith(IMAGE_EXT):
+            return _fail(k, "an image: Pacenote reads no text from images", True, "image")
         if low.endswith(TEXT_EXT):
             return _done(Path(p).read_text(encoding="utf-8", errors="replace"), k)
         if low.endswith(HTML_EXT):
@@ -86,12 +111,13 @@ def read(path: str) -> dict:
         if low.endswith(TEXTUTIL_EXT):
             return read_textutil(p)
     except zipfile.BadZipFile:
-        return _fail(k, "the file is damaged (not a valid Office file)")
+        return _fail(k, "the file is damaged (not a valid Office file)", why="damaged")
     except PermissionError:
         return _fail(k, "no permission to read the file")
     except Exception as e:  # noqa: BLE001  one bad file never stops the others
-        return _fail(k, f"cannot read: {type(e).__name__}")
-    return _fail(k, f"{k or 'this'} files are not read (supported: pdf, pptx, xlsx, docx, csv, md, txt)", True)
+        return _fail(k, f"cannot read: {type(e).__name__}", why="damaged")
+    return _fail(k, f"{k or 'this'} files are not read (supported: pdf, pptx, xlsx, docx, csv, md, txt)", True,
+                 "unsupported")
 
 
 def html_text(t: str) -> str:
@@ -128,7 +154,13 @@ def read_pdf(p: str) -> dict:
         parts = []
     if any(x.strip() for x in parts):
         return _done(_pages_marked(parts), "pdf", pages=len(parts), reader="simple")
-    return _fail("pdf", "no text layer could be read (a scanned PDF, or no PDF reader on this Mac)", True)
+    try:
+        encrypted = b"/Encrypt" in Path(p).read_bytes()
+    except OSError:
+        encrypted = False
+    if encrypted:
+        return _fail("pdf", "the PDF is protected with a password", True, "encrypted")
+    return _fail("pdf", "no text layer could be read (a scanned PDF, or no PDF reader on this Mac)", True, "no_text")
 
 
 def _pages_marked(parts: List[str]) -> str:
@@ -321,28 +353,65 @@ def _col_index(ref: str) -> int:
     return max(0, n - 1)
 
 
+DATE_FORMATS = set(range(14, 23)) | {45, 46, 47}      # the built-in date and time number formats of Excel
+
+
+def _date_styles(z: zipfile.ZipFile) -> set:
+    """The cell style indexes (s="n") whose number format is a date or a time."""
+    st = _xml(z, "xl/styles.xml")
+    if st is None:
+        return set()
+    custom = set()
+    fmts = st.find("s:numFmts", NS)
+    for f in (fmts if fmts is not None else []):
+        code = re.sub(r'"[^"]*"|\[[^\]]*\]|\\.', "", f.get("formatCode", "")).lower()
+        if re.search(r"[dmyhs]", code) and not re.search(r"[0#]", code.replace("0.", "").replace(".0", "")):
+            custom.add(int(f.get("numFmtId", "0")))
+    out = set()
+    xfs = st.find("s:cellXfs", NS)
+    for i, xf in enumerate(xfs if xfs is not None else []):
+        n = int(xf.get("numFmtId", "0") or 0)
+        if n in DATE_FORMATS or n in custom:
+            out.add(i)
+    return out
+
+
+def _excel_date(v: str) -> str:
+    import datetime as _dt
+    try:
+        f = float(v)
+    except ValueError:
+        return v
+    d = _dt.datetime(1899, 12, 30) + _dt.timedelta(days=f)
+    if f < 1:                                   # a time of day only
+        return d.strftime("%H:%M")
+    return d.strftime("%Y-%m-%d") if abs(f - int(f)) < 1e-9 else d.strftime("%Y-%m-%d %H:%M")
+
+
 def read_xlsx(p: str, max_rows: int = 2000) -> dict:
+    """PB-116: every sheet by name (a hidden one is read and marked), a formula as its last computed value, a date as a
+    date; more than max_rows rows in a sheet: the first max_rows, and cut = {unit: rows, read, total}."""
     with zipfile.ZipFile(p) as z:
         shared = []
         ss = _xml(z, "xl/sharedStrings.xml")
         if ss is not None:
             for si in ss.findall("s:si", NS):
                 shared.append("".join(t.text or "" for t in si.iter("{%s}t" % NS["s"])))
+        dates = _date_styles(z)
         wb = _xml(z, "xl/workbook.xml")
         rels = _rels(z, "xl/workbook.xml")
         sheets = []
         if wb is not None:
             for sh in wb.iter("{%s}sheet" % NS["s"]):
                 rid = sh.get("{%s}id" % NS["r"])
-                if sh.get("state") in ("hidden", "veryHidden"):
-                    continue
-                sheets.append((sh.get("name", ""), rels.get(rid, "")))
+                sheets.append((sh.get("name", ""), rels.get(rid, ""), sh.get("state") in ("hidden", "veryHidden")))
         out, info = [], []
-        for name, part in sheets:
+        read_rows = total_rows = 0
+        for name, part, hidden in sheets:
             root = _xml(z, part) if part else None
             if root is None:
                 continue
-            rows = []
+            rows, n_rows = [], 0
             for row in root.iter("{%s}row" % NS["s"]):
                 cells: Dict[int, str] = {}
                 for c in row.findall("s:c", NS):
@@ -355,40 +424,88 @@ def read_xlsx(p: str, max_rows: int = 2000) -> dict:
                             val = ""
                     elif t == "inlineStr":
                         val = "".join(x.text or "" for x in c.iter("{%s}t" % NS["s"]))
+                    elif t == "b":
+                        val = "TRUE" if v is not None and v.text == "1" else "FALSE"
                     else:
                         val = v.text if v is not None and v.text else ""
+                        if val and t in (None, "n") and c.get("s") and int(c.get("s")) in dates:
+                            val = _excel_date(val)
                     cells[_col_index(c.get("r", ""))] = val.strip()
                 if any(cells.values()):
-                    width = max(cells) + 1
-                    rows.append("\t".join(cells.get(i, "") for i in range(width)))
-                if len(rows) >= max_rows:
-                    break
-            info.append({"name": name, "rows": len(rows)})
-            out.append(f"[sheet {name}]\n" + "\n".join(rows))
-    return _done("\n\n".join(out), "xlsx", sheets=info)
+                    n_rows += 1
+                    if len(rows) < max_rows:
+                        width = max(cells) + 1
+                        rows.append("\t".join(cells.get(i, "") for i in range(width)))
+            read_rows += len(rows)
+            total_rows += n_rows
+            info.append({"name": name, "rows": len(rows), "total_rows": n_rows, "hidden": hidden})
+            out.append(f"[sheet {name}{' (hidden)' if hidden else ''}]\n" + "\n".join(rows))
+    extra = {"cut": {"unit": "rows", "read": read_rows, "total": total_rows}} if total_rows > read_rows else {}
+    return _done("\n\n".join(out), "xlsx", sheets=info, **extra)
+
+
+def _docx_text(el: ET.Element) -> str:
+    """The text of a paragraph or a cell: runs, tabs and line breaks (deleted text, w:delText, is not read)."""
+    w = NS["w"]
+    out = []
+    for x in el.iter():
+        if x.tag == "{%s}t" % w:
+            out.append(x.text or "")
+        elif x.tag == "{%s}tab" % w:
+            out.append("\t")
+        elif x.tag in ("{%s}br" % w, "{%s}cr" % w):
+            out.append("\n")
+    return "".join(out).strip()
+
+
+def _docx_blocks(parent: ET.Element, lines: List[str]) -> None:
+    """PB-116: paragraphs, tables and content controls (w:sdt) in document order, at any depth: a company template
+    keeps most of its text inside content controls, which the first reader skipped."""
+    w = NS["w"]
+    for el in parent:
+        if el.tag == "{%s}p" % w:
+            t = _docx_text(el)
+            if not t:
+                continue
+            style = el.find("w:pPr/w:pStyle", NS)
+            sv = (style.get("{%s}val" % w) if style is not None else "") or ""
+            m = re.match(r"(?i)heading\s*(\d)", sv)
+            if m:
+                lines.append("#" * int(m.group(1)) + " " + t)
+            elif re.match(r"(?i)title$", sv):
+                lines.append("# " + t)
+            elif el.find("w:pPr/w:numPr", NS) is not None or re.match(r"(?i)list", sv):
+                lvl = el.find("w:pPr/w:numPr/w:ilvl", NS)
+                depth = int(lvl.get("{%s}val" % w, "0")) if lvl is not None else 0
+                lines.append("  " * depth + "- " + t)
+            else:
+                lines.append(t)
+        elif el.tag == "{%s}tbl" % w:
+            for tr in el.findall("w:tr", NS):
+                cells = []
+                for tc in tr.findall("w:tc", NS):
+                    sub: List[str] = []
+                    _docx_blocks(tc, sub)                 # a cell holds paragraphs, nested tables, content controls
+                    cells.append(" ".join(x.strip() for x in sub if x.strip()).replace("|", "/"))
+                if any(cells):
+                    lines.append("| " + " | ".join(cells) + " |")
+        elif el.tag == "{%s}sdt" % w:
+            content = el.find("w:sdtContent", NS)
+            if content is not None:
+                _docx_blocks(content, lines)
+        elif el.tag in ("{%s}customXml" % w, "{%s}smartTag" % w, "{%s}ins" % w):
+            _docx_blocks(el, lines)
 
 
 def read_docx(p: str) -> dict:
     with zipfile.ZipFile(p) as z:
         root = _xml(z, "word/document.xml")
     if root is None:
-        return _fail("docx", "no document part")
-    w = NS["w"]
-    lines = []
+        return _fail("docx", "no document part", why="damaged")
+    lines: List[str] = []
     body = root.find("w:body", NS)
-    for el in (body if body is not None else []):
-        if el.tag == "{%s}p" % w:
-            t = "".join(x.text or "" for x in el.iter("{%s}t" % w)).strip()
-            style = el.find("w:pPr/w:pStyle", NS)
-            if t:
-                sv = (style.get("{%s}val" % w) if style is not None else "") or ""
-                m = re.match(r"(?i)heading(\d)", sv)
-                lines.append(("#" * int(m.group(1)) + " " if m else "") + t)
-        elif el.tag == "{%s}tbl" % w:
-            for tr in el.iter("{%s}tr" % w):
-                cells = ["".join(x.text or "" for x in tc.iter("{%s}t" % w)).strip() for tc in tr.findall("w:tc", NS)]
-                if any(cells):
-                    lines.append(" | ".join(cells))
+    if body is not None:
+        _docx_blocks(body, lines)
     return _done("\n".join(lines), "docx")
 
 
