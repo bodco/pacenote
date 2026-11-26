@@ -1048,6 +1048,8 @@
  "ai.credit.warn.tips.fallback": "Tips: {route} has no credit or quota. {fallback} will give the tips.",
  "ai.credit.warn.tips.none": "Tips: {route} has no credit or quota and no other AI can take over. There will be no tips.",
  "ai.status.state.noCredit": "no credit or quota",
+ "ai.status.state.quotaReached": "quota reached",
+ "ai.reason.quota": "quota reached",
  "page.mn.madeBy": "Notes made by {route}",
  "ai.reason.auth": "signed out or the key is not valid",
  "ai.key.rejected": "key rejected",

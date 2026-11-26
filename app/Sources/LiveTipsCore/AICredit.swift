@@ -3,11 +3,12 @@ import Foundation
 /// PB-132 (owner 26.11): an AI with no credit or quota left. The key is valid (so it is not a rejected key, PB-97) and
 /// the AI is not just slow or offline (a passing error): every real request fails until the PM tops up or the quota
 /// resets. state/ai-routes.json says so as `"down": true` with `"reason": "credit"` (an API: no credit, a billing
-/// error, a daily quota) or `"limit"` (an account: the plan's usage limit). Both mean the same for the PM: this AI
-/// cannot make the notes or the tips now. Same rules as livetips_m0.routing.out_reason. Pure, for CoreChecks.
+/// error), `"quota"` (fix round 8: a Gemini quota used up, shown as "quota reached") or `"limit"` (an account: the
+/// plan's usage limit). All mean the same for the PM: this AI cannot make the notes or the tips now. Same rules as
+/// livetips_m0.routing.out_reason. Pure, for CoreChecks.
 public enum AICredit {
     /// The out reasons that mean no credit or quota.
-    public static let reasons: Set<String> = ["credit", "limit"]
+    public static let reasons: Set<String> = ["credit", "quota", "limit"]
 
     /// The AI is out for credit or quota. Keyed on the state, not on whether its next check is due: the warning must
     /// not vanish every 15 minutes while the credit is still gone (only a passed check or request clears it). An
@@ -18,17 +19,16 @@ public enum AICredit {
         return true
     }
 
-    /// The page where the PM adds credit or sees the quota, per route. Not checked against the providers' docs (no web
-    /// access in the PB-132 steps). Fix round 5: the two Claude ones are the pages the installed Claude Code CLI 2.1.331
-    /// links itself: "api" next to its "Credit balance is too low" text, "code" in its usage limit message (found in its
-    /// binary). The ChatGPT one is the page Codex itself names in its limit message (CoreChecks codexMsg). The OpenAI
-    /// and Gemini ones are still unverified: check them before merge.
+    /// The page where the PM adds credit or sees the quota, per route. Fix round 8: the Claude API, OpenAI and Gemini
+    /// links were verified by the orchestrator on 26.11 with web access (the Gemini one is also the page Google's own
+    /// error body names: "go to AI Studio at https://ai.studio/projects"). The Claude account page is the one the installed Claude Code CLI links in its usage limit message, the ChatGPT one
+    /// the page Codex names in its limit message (CoreChecks codexMsg).
     public static let billingURLs: [String: String] = [
-        "api": "https://platform.claude.com/settings/billing",
+        "api": "https://console.anthropic.com/settings/billing",
         "code": "https://claude.ai/settings/usage",
         "openai": "https://platform.openai.com/settings/organization/billing/overview",
         "codex": "https://chatgpt.com/settings/usage",
-        "gemini": "https://aistudio.google.com/billing",
+        "gemini": "https://ai.studio/projects",
     ]
 
     public static func billingURL(_ route: String) -> URL? { billingURLs[route].flatMap(URL.init(string:)) }
@@ -112,23 +112,25 @@ public enum AICredit {
         let e = text.lowercased()
         // fix round 6 (review, 65): Anthropic's error type "billing_error", not the bare word "billing" (a "billing
         // address" in a preparation log), as in Python
-        if e.contains("credit balance") || e.contains("billing_error") || e.contains("out of credits") { return "credit" }
+        // fix round 8: Anthropic's verified phrase "credit balance is too low" (a 400 without it is a request error)
+        if e.contains("credit balance is too low") || e.contains("billing_error") || e.contains("out of credits") { return "credit" }
         // 0.9.3: Gemini: 401 and 403 a bad key or no permission, 402 the prepaid credit is gone, failed_precondition
         // billing is off; a plain 429 (rate_limit_exceeded) passes.
         if r == "gemini" {
             if e.contains("http 401") || e.contains("http 403") { return "auth" }
-            // PB-132: the markers of gemini_provider.error_codes: "daily-quota" (a daily QuotaFailure), "credit-depleted"
-            // (the prepaid credit is gone), both only on a 429. Not "quota_exceeded": Google's reason
-            // RESOURCE_QUOTA_EXCEEDED, a per-minute rate limit too, contains it (fix round 1). Fix round 7: "zero-quota",
-            // a quota error that says "limit: 0" (Gemini CLI 0.58.0's own rule).
-            return e.contains("http 402") || e.contains("daily-quota") || e.contains("failed_precondition")
-                || e.contains("credit-depleted") || e.contains("zero-quota") ? "credit" : nil
+            // PB-132: the markers of gemini_provider.error_codes. No credit: "credit-depleted" (Google's "Your prepayment
+            // credits are depleted", 429 or 402). Fix round 8: a used-up quota is its own reason, "quota" ("quota
+            // reached"): "daily-quota", "zero-quota" ("limit: 0", Gemini CLI 0.58.0's rule) and "quota-reached"
+            // ("exceeded your current quota" without a per-minute violation). Not "quota_exceeded": Google's reason
+            // RESOURCE_QUOTA_EXCEEDED, a per-minute rate limit too, contains it (fix round 1).
+            if e.contains("http 402") || e.contains("failed_precondition") || e.contains("credit-depleted") { return "credit" }
+            return e.contains("daily-quota") || e.contains("zero-quota") || e.contains("quota-reached") ? "quota" : nil
         }
-        // 0.9.3: 401 and 403 a bad key, insufficient_quota no credit. Fix round 6: billing_not_active (UNVERIFIED against
-        // OpenAI's docs; the bare word "billing" caught it before)
+        // 0.9.3: 401 and 403 a bad key, insufficient_quota no credit (fix round 8: the error type, passed on by
+        // openai_provider.api_error whatever the code: credit_balance_exhausted, organization_usage_limit_exceeded)
         if r == "openai" {
             if e.contains("http 401") || e.contains("http 403") { return "auth" }
-            return e.contains("insufficient_quota") || e.contains("billing_not_active") ? "credit" : nil
+            return e.contains("insufficient_quota") ? "credit" : nil
         }
         if r == "api" { return e.contains("invalid api key") || e.contains("x-api-key") || e.contains("authentication_error") ? "auth" : nil }
         // fix round 5 (review, 50): Codex by its own limit phrases only, as in Python; its sign-in words as before

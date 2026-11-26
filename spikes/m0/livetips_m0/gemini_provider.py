@@ -45,10 +45,15 @@ def api_error(err):
     return error_codes(e)
 
 
-# PB-132: the words of a Gemini error message that mean the prepaid credit of the project is gone or billing is off.
-# Only a fixed code goes on ("credit-depleted"), never the message. UNVERIFIED against Google's docs in the PB-132
-# step (no web access there): check the exact text before merge.
-CREDIT_WORDS = ("prepayment", "prepaid", "credits are depleted", "credit balance", "billing account")
+# PB-132 fix round 8: the only prepaid credit wording Google is known to send (forum reports of the real body:
+# discuss.ai.google.dev/t/169511, /169541, /185524): "Your prepayment credits are depleted. Please go to AI Studio at
+# https://ai.studio/projects to manage your project and billing." on a 429 RESOURCE_EXHAUSTED, on some accounts with
+# code 402. Only a fixed code goes on ("credit-depleted"), never the message. No other words are guessed.
+CREDIT_WORDS = ("prepayment credits are depleted",)
+
+# fix round 8: a 429 RESOURCE_EXHAUSTED that says "exceeded your current quota" (Google's quota wording) without a
+# per-minute violation: the quota is used up, shown as "quota reached", apart from no credit.
+QUOTA_WORDS = ("exceeded your current quota",)
 
 # fix round 7: Gemini CLI 0.58.0's own test for a model with no quota at all, /limit:\s*0(?!\d|\.\d)/ on the lowercase
 # message of a 429 (googleQuotaErrors.ts)
@@ -56,45 +61,37 @@ ZERO_LIMIT = re.compile(r"limit:\s*0(?!\d|\.\d)")
 
 
 def error_codes(e):
-    """PB-132: the safe codes of a Gemini error object: its status ("RESOURCE_EXHAUSTED"), a string code,
-    "daily-quota" when a QuotaFailure names a daily quota and "credit-depleted" when the message speaks of the prepaid
-    credit, both only on a 429 RESOURCE_EXHAUSTED; a per-minute violation alone is a passing rate limit ("per-minute")
-    and the message is not read then, except (fix round 7) "limit: 0", read first, which is "zero-quota". Never the
-    message itself. The four own markers
-    carry a hyphen, so no Google status, code or reason (letters and underscores only) can contain them; Google's
-    ErrorInfo reasons are not passed on (fix round 1: "RESOURCE_QUOTA_EXCEEDED" on a per-minute 429 matched the old
-    "quota_exceeded" marker and showed a working key as having no credit)."""
+    """PB-132: the safe codes of a Gemini error object: its status ("RESOURCE_EXHAUSTED"), a string code, and on a
+    quota error (429, RESOURCE_EXHAUSTED, or 402) one own marker, never the message itself:
+    "credit-depleted" the prepaid credit is gone (no credit); "zero-quota" the message says "limit: 0", read first
+    (Gemini CLI 0.58.0's rule); "daily-quota" a QuotaFailure names a daily quota; "per-minute" a per-minute violation
+    alone, a passing rate limit (the message is not read then); "quota-reached" Google's "exceeded your current quota"
+    without a per-minute violation. The last three but "per-minute" mean "quota reached" (routing.OUT_REASONS).
+    The own markers carry a hyphen, so no Google status, code or reason (letters and underscores only) can contain
+    them; Google's ErrorInfo reasons are not passed on (fix round 1: "RESOURCE_QUOTA_EXCEEDED" on a per-minute 429)."""
     if not isinstance(e, dict):
         return ""
     out = [str(e[k]) for k in ("status", "code")
            if isinstance(e.get(k), str) and 0 < len(e[k]) <= 40 and e[k].replace("_", "").isalnum()]
-    # fix round 2: both markers only on a quota error (429 RESOURCE_EXHAUSTED); a 400 or a 503 that mentions billing
-    # or a prepaid credit in its message is not "no credit or quota"
-    if e.get("status") != "RESOURCE_EXHAUSTED" and e.get("code") != 429:
+    # fix round 2: markers only on a quota error; a 400 or a 503 that mentions billing in its message is not
+    if e.get("status") != "RESOURCE_EXHAUSTED" and e.get("code") not in (429, 402):
         return " ".join(out)
     msg = str(e.get("message") or "").lower()
-    # fix round 7: the rules of Google's own client, Gemini CLI 0.58.0 (packages/core/src/utils/googleQuotaErrors.ts,
-    # classifyGoogleError, read in its installed bundle): a quota error whose message says "limit: 0" is terminal
-    # before any violation is read (the model has no quota at all on this key: "zero-quota", even next to a per-minute
-    # violation), and a quotaId with "PerDay" or "Daily" is terminal (the day's quota is gone). Only the marker goes
-    # on, never the message.
+    if any(w in msg for w in CREDIT_WORDS):
+        out.append("credit-depleted")
+        return " ".join(out)
     if ZERO_LIMIT.search(msg):
         out.append("zero-quota")
         return " ".join(out)
     quota_ids = [str(v.get("quotaId") or "").lower() for d in e.get("details") or [] if isinstance(d, dict)
                  for v in d.get("violations") or [] if isinstance(v, dict)]
-    # fix round 3: a fixed order. A daily violation is "daily-quota" (a violation names a quota that ran out, so a
-    # daily one next to a per-minute one is still a day without quota); else a per-minute violation is a passing rate
-    # limit and stops here, whatever other words the message has ("limit: 0" was read above); only then the words.
+    # fix round 3: a daily violation next to a per-minute one is still a day without quota
     if any("perday" in q or "daily" in q for q in quota_ids):
         out.append("daily-quota")
     elif any("perminute" in q for q in quota_ids):
-        # fix round 7: marked, so the engine tells a known short rate limit (never switches) from a quota error in
-        # words no rule knows (routing.quota_error)
         out.append("per-minute")
-        return " ".join(out)
-    if any(w in msg for w in CREDIT_WORDS):
-        out.append("credit-depleted")
+    elif any(w in msg for w in QUOTA_WORDS):
+        out.append("quota-reached")
     return " ".join(out)
 
 

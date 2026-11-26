@@ -29,28 +29,20 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 - **An AI with no credit or quota left is caught before the call, and the notes go to another AI (PB-132).** A key
   can be valid while its account has no money left (a negative balance in Google AI Studio, an empty Claude or
-  OpenAI balance, a daily quota used up, a Claude or ChatGPT plan limit), so the key check passed and the notes
-  failed after the call. Now "no credit or quota" is its own state, apart from "key rejected" and "not answering".
-  - **Check:** one tiny request to each AI the preparation, the tips and the notes use (on an OpenAI or Gemini key,
-    each job's own model), 60 s after launch, when Get ready opens, when a preparation starts or is queued and when a
-    call starts; at most once per 30 minutes per AI. An AI found with no credit, also one that is only a backup, is
-    checked again at the next of these moments, so a top-up clears the warning without Check now. A lost connection
-    or a timeout changes nothing.
-  - **Before the call:** when the AI of the notes or the tips has no credit, Get ready and the menu bar panel say so and
-    name the AI that takes over (never one past its monthly spending limit), or say "Notes will not be made".
+  OpenAI balance), so the key check passed and the notes failed after the call. Now "no credit or quota" is its own
+  state, apart from "key rejected" and "not answering"; a used-up Gemini quota shows as "quota reached".
+  - **Check:** the smallest request (a one-word answer, a fraction of a cent) to each AI the preparation, the tips and
+    the notes use, 60 s after launch, when Get ready opens, when a preparation starts and when a call starts; at most
+    once per 30 minutes per AI. An AI found out is checked again at the next of these moments, so a top-up clears the
+    warning without Check now.
+  - **Before the call:** Get ready and the menu bar panel say which AI has no credit and name the one that takes
+    over, or say "Notes will not be made".
   - **During and after the call:** an AI that runs out switches to the next one as a rejected key does, and the call
-    page says which AI made the notes ("Notes made by Claude account"). A quota or billing error on an API key in
-    wording Pacenote does not know (Gemini, OpenAI or Claude API) still hands that one request to the next AI, so
-    the notes are made; the key is not marked out for it.
-  - **Settings > AI and the AI status icon** show "no credit or quota" with Open billing page.
-  - **Not taken for no credit:** a short rate limit (OpenAI rate_limit_exceeded, a Gemini per-minute quota), a bad
-    request or server error that mentions billing, "insufficient permissions", a Claude account rate, context or
-    max-turns limit.
-  - Logs and analytics name only the AI and the state, never a key, a balance or request text. Out of scope: the
-    balance amount, buying credit.
-  - **Before release:** the error codes and the OpenAI and Gemini billing links are not yet checked against the
-    providers' current docs (the team's steps have no web access); the list of what to check, with each source, is
-    in spikes/m0/tests/fixtures/provider_errors_pb132.json.
+    page says which AI made the notes ("Notes made by Claude account").
+  - **Settings > AI and the AI status icon** show the state with Open billing page.
+  - What counts follows the providers' own error descriptions (Anthropic, OpenAI, Google), listed with sources in the
+    docs; a short rate limit never counts. Logs and analytics name only the AI and the state, never a key, a balance
+    or request text. Out of scope: the balance amount, buying credit.
 - **A rejected API key is no longer offered as an AI, and you see it at once (PB-97).** Before, a Claude API, OpenAI
   API or Gemini API key that the provider rejected (HTTP 401 or 403) stayed in every AI picker, the automatic choice
   could still put a job on it, and the only sign was inside the key's details. Now a key that fails its check in

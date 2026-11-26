@@ -55,6 +55,11 @@ def api_error(err):
     except Exception:  # noqa: BLE001
         return ""
     parts = [str(e[k]) for k in ("param", "code") if isinstance(e.get(k), str) and len(e[k]) <= 60]
+    # PB-132 fix round 8: no credit is a 429 whose type is "insufficient_quota" whatever its code
+    # ("insufficient_quota", "credit_balance_exhausted", "organization_usage_limit_exceeded", a spend limit code;
+    # developers.openai.com/api/docs/guides/error-codes), so that fixed type goes on too
+    if e.get("type") == "insufficient_quota" and "insufficient_quota" not in parts:
+        parts.append("insufficient_quota")
     return " ".join(parts)
 
 

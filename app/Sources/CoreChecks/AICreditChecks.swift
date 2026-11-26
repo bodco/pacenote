@@ -92,6 +92,23 @@ func aiCreditPB132() {
         expect(C.billingURL(r)?.scheme == "https", "PB-132 a5: a billing page for \(r)")
     }
     expect(C.billingURL("local") == nil, "PB-132 a5: the local model has no billing page")
+    // fix round 8: the billing pages checked on 26.11 (Anthropic console, OpenAI billing overview, Google's own error
+    // body "go to AI Studio at https://ai.studio/projects")
+    expect(C.billingURLs["api"] == "https://console.anthropic.com/settings/billing"
+           && C.billingURLs["openai"] == "https://platform.openai.com/settings/organization/billing/overview"
+           && C.billingURLs["gemini"] == "https://ai.studio/projects", "PB-132 a5: the verified billing pages")
+    // fix round 8: a used-up Gemini quota is its own state, "quota reached", apart from no credit; it still warns
+    let quota = AIOut.State(down: true, reason: "quota", since: 1000, checked: 1000)
+    inp.out = ["gemini": quota]
+    inp.now = 2000
+    expect(AIStatus.rows(inp).first { $0.route == "gemini" }?.status.key == "ai.status.state.quotaReached",
+           "PB-132 a5: a used-up quota shows quota reached, not no credit")
+    inp.now = 100_000
+    expect(AIStatus.rows(inp).first { $0.route == "gemini" }?.status.key == "ai.status.state.quotaReached",
+           "PB-132 a5: quota reached stays until a check passes")
+    expect(C.isOut(quota) && C.warnings(chosen: chosen, chain: chain, connected: ["gemini", "code"], auto: true,
+                                       out: ["gemini": quota], rejected: []).first?.fallback == "code",
+           "PB-132 a3: a used-up quota warns before the call and names the AI that takes over")
     // 4. the call page says which AI made the notes
     let notes = "## Meeting notes\n\n### TL;DR\nDone.\n\nCoverage: numbers 4/4. Made 2026-11-26 10:20 by gemini-3.5-flash via gemini.\n"
     expect(MeetingNotes.madeVia(notes) == "gemini", "PB-132 a4: the notes name the AI that made them")
@@ -108,7 +125,14 @@ func aiCreditPB132() {
     // providers write (tests/test_no_credit_pb132.py)
     let rules: [(String, String, String?)] = [
         ("gemini", "Gemini: HTTP 429 (RESOURCE_EXHAUSTED credit-depleted)", "credit"),
-        ("gemini", "Gemini: HTTP 429 (RESOURCE_EXHAUSTED daily-quota)", "credit"),
+        ("gemini", "Gemini: HTTP 429 (RESOURCE_EXHAUSTED daily-quota)", "quota"),
+        // fix round 8: Google's "exceeded your current quota" is quota reached, apart from no credit; the guessed
+        // OpenAI code billing_not_active and a Claude API 400 without "credit balance is too low" are not no credit
+        ("gemini", "Gemini: HTTP 429 (RESOURCE_EXHAUSTED quota-reached)", "quota"),
+        ("gemini", "Gemini: credit-depleted", "credit"),
+        ("openai", "OpenAI: HTTP 429 (credit_balance_exhausted insufficient_quota)", "credit"),
+        ("openai", "OpenAI: HTTP 429 (billing_not_active)", nil),
+        ("api", "Error code: 400 - your credit balance changed", nil),
         ("gemini", "Gemini: HTTP 400 (FAILED_PRECONDITION)", "credit"),
         ("gemini", "Gemini: HTTP 429 (RESOURCE_EXHAUSTED)", nil),
         ("gemini", "Gemini: HTTP 400 (INVALID_ARGUMENT)", nil),
@@ -180,7 +204,8 @@ func aiCreditPB132() {
     }
     let en = keys("en"), uk = keys("uk")
     let used = ["ai.reason.credit", "ai.credit.alert", "ai.credit.billing", "ai.credit.warn.after.fallback", "ai.credit.warn.after.none",
-                "ai.credit.warn.tips.fallback", "ai.credit.warn.tips.none", "ai.status.state.noCredit", "page.mn.madeBy"]
+                "ai.credit.warn.tips.fallback", "ai.credit.warn.tips.none", "ai.status.state.noCredit", "page.mn.madeBy",
+                "ai.status.state.quotaReached", "ai.reason.quota"]
     for k in used {
         expect(en[k]?.isEmpty == false && uk[k]?.isEmpty == false, "PB-132 a7: \(k) in EN and UK")
         expect(!(en[k] ?? "").contains("\u{2014}") && !(uk[k] ?? "").contains("\u{2014}"), "PB-132 a7: \(k) has no long dash")

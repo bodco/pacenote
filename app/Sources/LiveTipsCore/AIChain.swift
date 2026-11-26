@@ -482,10 +482,13 @@ public enum AIStatus {
             }
             if let o = i.out[r], o.down, !(AIOut.due(o, now: i.now) && o.until != nil) {
                 // an AI out with a reset time that has passed shows as OK until it fails again
-                let isLimit = ["limit", "credit"].contains(o.reason)
+                let isLimit = ["limit", "credit", "quota"].contains(o.reason)
                 if o.reason == "credit" {
                     // PB-132: no credit or quota stays so (with the billing link) until a check or a request passes
                     st = .limit; status = Line("ai.status.state.noCredit")
+                } else if o.reason == "quota" {
+                    // fix round 8: a used-up quota (Gemini) is shown apart from no credit, and stays the same way
+                    st = .limit; status = Line("ai.status.state.quotaReached")
                 } else if AIOut.due(o, now: i.now) {
                     st = isLimit ? .limit : .out; status = Line("ai.status.state.checking")
                 } else if isLimit, let u = o.until {

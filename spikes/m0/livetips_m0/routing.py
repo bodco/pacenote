@@ -306,23 +306,27 @@ OUT_REASONS = [
     ("codex", "auth", ("not logged in",)),
     ("codex", "limit", CODEX_LIMIT_WORDS),
     ("openai", "auth", ("http 401", "http 403")),
-    # PB-132 fix round 6: "billing_not_active" (billing turned off; UNVERIFIED against OpenAI's docs, the bare word
-    # "billing" below caught it before) here, as that word is gone
-    ("openai", "credit", ("insufficient_quota", "billing_hard_limit", "billing_not_active", "exceeded your current quota")),
+    # PB-132 fix round 8: no credit is a 429 of type insufficient_quota (openai_provider.api_error passes the type);
+    # a plain 429 rate_limit_exceeded is not (developers.openai.com/api/docs/guides/error-codes)
+    ("openai", "credit", ("insufficient_quota", "billing_hard_limit", "exceeded your current quota")),
     # 0.9.3: Gemini: 401 a bad key, 403 no permission, 402 prepay credit gone, 400 failed_precondition billing off.
     # A plain 429 (rate_limit_exceeded) is a passing error: not listed.
     ("gemini", "auth", ("http 401", "http 403")),
-    # PB-132: the provider reads the error body into safe codes (gemini_provider.error_codes): a daily QuotaFailure
-    # is "daily-quota", a prepaid credit that is gone "credit-depleted"; a per-minute RESOURCE_EXHAUSTED passes. Fix
-    # round 1: the 0.9.3 word "quota_exceeded" is gone: Google's own reason RESOURCE_QUOTA_EXCEEDED (a per-minute
-    # rate limit too) contains it.
-    # Fix round 7: "zero-quota", a quota error that says "limit: 0" (Gemini CLI 0.58.0's own rule).
-    ("gemini", "credit", ("http 402", "daily-quota", "failed_precondition", "credit-depleted", "zero-quota")),
+    # PB-132: the provider reads the error body into safe codes (gemini_provider.error_codes). No credit: HTTP 402 or
+    # "credit-depleted" (Google's "Your prepayment credits are depleted"). Fix round 8: a quota that is used up is
+    # its own reason, "quota" (shown as "quota reached"): a daily QuotaFailure ("daily-quota"), "limit: 0"
+    # ("zero-quota", Gemini CLI 0.58.0's rule) or "exceeded your current quota" without a per-minute violation
+    # ("quota-reached"). A per-minute RESOURCE_EXHAUSTED passes. Fix round 1: not the 0.9.3 word "quota_exceeded":
+    # Google's own reason RESOURCE_QUOTA_EXCEEDED (a per-minute rate limit too) contains it.
+    ("gemini", "credit", ("http 402", "failed_precondition", "credit-depleted")),
+    ("gemini", "quota", ("daily-quota", "zero-quota", "quota-reached")),
     (None, "no_key", ("no api key",)),
     (None, "missing", ("noroute", "not installed")),
     # PB-132 fix round 6 (review, 65): not the bare words "billing" and "insufficient" ("insufficient permissions", a
-    # "billing address"): Anthropic's error type "billing_error" and the credit phrases only
-    (None, "credit", ("credit balance", "billing_error", "out of credits")),
+    # "billing address"). Fix round 8: Anthropic's two verified signals, HTTP 400 "Your credit balance is too low to
+    # access the Anthropic API." (Claude Code's "Credit balance is too low") and the error type "billing_error" (402,
+    # platform.claude.com/docs/en/api/errors); a 400 without the phrase stays a request error.
+    (None, "credit", ("credit balance is too low", "billing_error", "out of credits")),
     ("api", "auth", ("authentication", "x-api-key", "permissiondenied")),
     # PB-132 fix round 3: only the phrases of the plan's limit (PLAN_LIMIT_WORDS), not the bare word "limit": a rate
     # limit, a context, output, file size or max turns limit is a passing error, not the plan limit
@@ -358,19 +362,16 @@ def precheck_models(route: str, jobs: list) -> list:
 
 
 def quota_error(route: str, err: Optional[str]) -> bool:
-    """PB-132: a quota or billing error on an API key in words no rule reads as no credit and that is not a known short
-    rate limit, so the provider's real wording (not verified against its docs) can never cost the notes: that one
-    request goes to the next AI, the key is not marked out. Fix round 7: Gemini, a 429 or RESOURCE_EXHAUSTED without a
-    per-minute violation. Fix round 8: OpenAI, a 429 without the code rate_limit_exceeded; the Claude API key, a 402
-    (Payment Required) or a 400 that names billing or credit. A known rate limit still never switches (rules/ai.yaml)."""
+    """PB-132: a 429 on an OpenAI or Gemini key that is neither a known no-credit or quota error nor a known short rate
+    limit (an unknown error): that one request goes to the next AI so the notes are made, and the key is not marked
+    out, so no warning or state comes from it. Gemini: a 429 or RESOURCE_EXHAUSTED without a per-minute violation;
+    OpenAI: a 429 without the code rate_limit_exceeded. A known rate limit never switches (rules/ai.yaml). Fix round 8:
+    no Claude API case (a 400 without "credit balance is too low" is a request error)."""
     e = (err or "").lower()
     if route == "gemini":
         return ("http 429" in e or "resource_exhausted" in e) and "per-minute" not in e
     if route == "openai":
         return "http 429" in e and "rate_limit_exceeded" not in e
-    if route == "api":
-        return "error code: 402" in e or "http 402" in e or (
-            "error code: 400" in e and ("billing" in e or "credit" in e))
     return False
 
 
@@ -808,7 +809,7 @@ class RoutedProvider(Provider):
             if c.error and not (precheck and c.incomplete == "max_output_tokens"):
                 why = out_reason(route, c.error)
                 cur = self.state.read().get(route) or {}
-                if not why and (precheck or (cur.get("down") and cur.get("reason") in ("credit", "limit"))):
+                if not why and (precheck or (cur.get("down") and cur.get("reason") in ("credit", "quota", "limit"))):
                     # PB-132: a timeout on a recheck keeps "no credit or quota", the truth until it passes. Fix round 2:
                     # a precheck that got no answer says so (`ping --precheck` exits 3), so the app checks again next time
                     self.unsure = precheck

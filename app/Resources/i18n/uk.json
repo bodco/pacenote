@@ -1048,6 +1048,8 @@
  "ai.credit.warn.tips.fallback": "Підказки: у {route} немає кредиту чи квоти. Підказки дасть {fallback}.",
  "ai.credit.warn.tips.none": "Підказки: у {route} немає кредиту чи квоти, а іншого ШІ на заміну немає. Підказок не буде.",
  "ai.status.state.noCredit": "немає кредиту чи квоти",
+ "ai.status.state.quotaReached": "квоту вичерпано",
+ "ai.reason.quota": "квоту вичерпано",
  "page.mn.madeBy": "Нотатки зробив {route}",
  "ai.reason.auth": "вихід з акаунта або недійсний ключ",
  "ai.key.rejected": "ключ відхилено",

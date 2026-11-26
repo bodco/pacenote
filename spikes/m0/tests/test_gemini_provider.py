@@ -143,7 +143,7 @@ def test_http_errors_say_status_and_code_only(monkeypatch):
         raise http_error(429, {"error": {"code": 429, "status": "RESOURCE_EXHAUSTED", "details": [
             {"violations": [{"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]}]}})
     monkeypatch.setattr("urllib.request.urlopen", daily)
-    assert out_reason("gemini", complete(GeminiProvider("k")).error) == "credit"
+    assert out_reason("gemini", complete(GeminiProvider("k")).error) == "quota"     # PB-132 fix round 8
 
     def plain(*a, **k):
         raise http_error(429, {"error": {"code": "rate_limit_exceeded"}})

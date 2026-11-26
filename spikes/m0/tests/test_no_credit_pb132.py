@@ -15,7 +15,10 @@ from livetips_m0.openai_provider import OpenAIProvider
 from livetips_m0.providers import Completion
 from livetips_m0.routing import RoutedProvider, RouteState, out_reason
 
-FIX = json.loads((Path(__file__).parent / "fixtures" / "provider_errors_pb132.json").read_text(encoding="utf-8"))
+RAW = json.loads((Path(__file__).parent / "fixtures" / "provider_errors_pb132.json").read_text(encoding="utf-8"))
+# fix round 8: the bodies the providers really send ("recorded", each with its source) and the hand-written rule
+# checks ("regression") run the same way; only "recorded" is evidence of provider wording
+FIX = {k: {**RAW["recorded"].get(k, {}), **RAW["regression"].get(k, {})} for k in set(RAW["recorded"]) | set(RAW["regression"])}
 SECRET = "test-key-sk-0000"
 
 
@@ -70,6 +73,9 @@ def test_gemini_codes_are_short_and_fixed():
     assert error_codes(FIX["gemini"]["per_minute_rate_limit"]["body"]["error"]) == "RESOURCE_EXHAUSTED per-minute"
     # fix round 7: Gemini CLI 0.58.0's rules (googleQuotaErrors.ts): "limit: 0" first, a "Daily" quotaId is daily
     assert error_codes(FIX["gemini"]["zero_limit_per_minute"]["body"]["error"]) == "RESOURCE_EXHAUSTED zero-quota"
+    # fix round 8: Google's real bodies: the prepaid credit (429, and 402 with no status) and a quota reached
+    assert error_codes(FIX["gemini"]["prepaid_credit_depleted_402"]["body"]["error"]) == "credit-depleted"
+    assert error_codes(FIX["gemini"]["quota_exceeded"]["body"]["error"]) == "RESOURCE_EXHAUSTED quota-reached"
     assert error_codes(FIX["gemini"]["daily_named_daily"]["body"]["error"]) == "RESOURCE_EXHAUSTED daily-quota"
     assert error_codes({"code": 429, "status": "RESOURCE_EXHAUSTED", "message": "limit: 0.5"}) == "RESOURCE_EXHAUSTED"
     assert error_codes({"code": 429, "status": "RESOURCE_EXHAUSTED", "message": "limit: 05"}) == "RESOURCE_EXHAUSTED"
@@ -239,9 +245,6 @@ def anthropic_leg(status, body):
     # OpenAI: a 429 whose code no rule knows, and one whose body gave no code
     ("openai", 429, {"error": {"message": "Your account is not active.", "type": "x", "param": None, "code": "account_deactivated_x"}}),
     ("openai", 429, {"oops": True}),
-    # Claude API key: a 402 in wording no rule knows, a 400 that names billing in other words
-    ("api", 402, {"type": "error", "error": {"type": "payment_error", "message": "Payment is required."}}),
-    ("api", 400, {"type": "error", "error": {"type": "invalid_request_error", "message": "Billing is not set up for this org."}}),
 ])
 def test_unknown_billing_error_on_a_key_still_makes_the_notes(tmp_path, monkeypatch, route, status, body):
     """Fix round 8, root cause of the repeated docs blocker (the provider wording cannot be checked against its docs
@@ -266,6 +269,9 @@ def test_unknown_billing_error_on_a_key_still_makes_the_notes(tmp_path, monkeypa
 @pytest.mark.parametrize("route,status,body", [
     ("openai", 429, FIX["openai"]["rate_limit_exceeded"]["body"]),
     ("api", 429, FIX["anthropic"]["rate_limit_error"]["body"]),
+    # fix round 8: a Claude API 400 without "credit balance is too low" is a request error (Anthropic's verified
+    # wording), even when it names billing; the previous round handed it to the next AI
+    ("api", 400, FIX["anthropic"]["bad_request_naming_billing"]["body"]),
     ("api", 400, {"type": "error", "error": {"type": "invalid_request_error", "message": "prompt is too long: 300000 tokens"}}),
 ])
 def test_known_passing_error_on_a_key_does_not_move(tmp_path, monkeypatch, route, status, body):
@@ -363,7 +369,7 @@ def test_routing_ping_precheck_end_to_end(tmp_path, monkeypatch, capsys):
 def test_gemini_credit_words_count_only_on_a_quota_error(status, state):
     """Fix round 2 (review blocker 1): a bad-argument or server error whose message speaks of billing or a prepaid
     credit is not "no credit or quota"; the same message on a 429 RESOURCE_EXHAUSTED is."""
-    msg = "Check your prepaid credits and billing account."
+    msg = "Your prepayment credits are depleted. Please go to AI Studio to manage your project and billing."
     codes = error_codes({"code": status, "status": state, "message": msg})
     assert codes == state
     assert out_reason("gemini", "Gemini: HTTP " + str(status) + " (" + codes + ")") is None
@@ -378,7 +384,7 @@ def test_gemini_per_minute_with_billing_words_is_a_passing_error():
     assert out_reason("gemini", "Gemini: HTTP 429 (" + error_codes(e) + ")") is None
     mixed = FIX["gemini"]["daily_and_per_minute"]["body"]["error"]
     assert error_codes(mixed) == "RESOURCE_EXHAUSTED daily-quota"
-    assert out_reason("gemini", "Gemini: HTTP 429 (" + error_codes(mixed) + ")") == "credit"
+    assert out_reason("gemini", "Gemini: HTTP 429 (" + error_codes(mixed) + ")") == "quota"
 
 
 @pytest.mark.parametrize("text", ["ClaudeCode: API Error: 429 rate limit exceeded", "ClaudeCode: prompt is too long: context limit",
@@ -472,7 +478,7 @@ def test_precheck_asks_the_notes_model_and_a_failure_stays(tmp_path, monkeypatch
     assert routing.main(args) == 0
     assert leg.models == ["gemini-3.5-flash-lite", "gemini-3.8-flash"]      # the notes' default model is asked
     st = json.loads(state.read_text())["gemini"]
-    assert st["down"] is True and st["reason"] == "credit"
+    assert st["down"] is True and st["reason"] == "quota"
     leg.bad_model = None
     assert routing.main(["ping", "--route", "gemini", "--precheck", "--job", "after=gemini-3.8-flash"]) == 0
     assert not RouteState(str(state)).is_down("gemini")
@@ -511,3 +517,49 @@ def test_precheck_models_only_for_key_routes_that_pick_a_model():
     assert precheck_models("gemini", ["after=", "tips=gemini-x"]) == ["gemini-3.8-flash", "gemini-x"]
     assert precheck_models("openai", ["after=gpt-q"]) == ["gpt-q"]
     assert precheck_models("code", ["after=sonnet"]) == [] and precheck_models("api", ["after="]) == []
+
+
+def test_recorded_bodies_cite_their_source():
+    """Fix round 8 (review blocker: hand-written bodies, no citations): every recorded body is verified and names its
+    source; the hand-written rule checks are kept apart and never count as provider wording."""
+    for prov, group in RAW["recorded"].items():
+        for name, case in group.items():
+            assert case["verified"] is True, (prov, name)
+            assert "https://" in case["source"] or "Claude Code CLI" in case["source"], (prov, name)
+    for prov, group in RAW["regression"].items():
+        assert all("verified" not in c and "source" not in c for c in group.values()), prov
+
+
+@pytest.mark.parametrize("word", ["prepaid", "credit balance", "billing account", "credits are depleted"])
+def test_gemini_guessed_credit_words_are_gone(word):
+    """Fix round 8: only Google's recorded wording ("prepayment credits are depleted") means no credit; the guessed
+    words of earlier rounds stay an unknown error, which marks nothing (fails before the fix: they gave credit)."""
+    msg = "Something about the " + word + " here."
+    assert error_codes({"code": 429, "status": "RESOURCE_EXHAUSTED", "message": msg}) == "RESOURCE_EXHAUSTED"
+
+
+def test_gemini_quota_reached_is_apart_from_no_credit(tmp_path, monkeypatch):
+    """Fix round 8: Google's "exceeded your current quota" 429 is "quota", not "credit"; the job switches as on no
+    credit and the switch says quota (fails before the fix: no rule read it, the key was never marked)."""
+    def fail(*a, **k):
+        raise http_error(429, FIX["gemini"]["quota_exceeded"]["body"])
+    monkeypatch.setattr("urllib.request.urlopen", fail)
+    code = Leg(text="notes")
+    p = routed(tmp_path, {"gemini": GeminiProvider(SECRET), "code": code})
+    c = complete(p)
+    assert c.error is None and c.route == "code"
+    assert p.state.read()["gemini"]["reason"] == "quota"
+    row = json.loads((tmp_path / "ai-switches.jsonl").read_text().splitlines()[-1])
+    assert row["reason"] == "quota"
+
+
+@pytest.mark.parametrize("name", ["credit_balance_exhausted", "organization_usage_limit_exceeded"])
+def test_openai_no_credit_by_type_whatever_the_code(monkeypatch, name):
+    """Fix round 8: these OpenAI codes carry type insufficient_quota; the type is passed on (fails before the fix:
+    only param and code were, so this no credit was missed)."""
+    def fail(*a, **k):
+        raise http_error(429, FIX["openai"][name]["body"])
+    monkeypatch.setattr("urllib.request.urlopen", fail)
+    c = complete(OpenAIProvider(SECRET))
+    assert c.error == "OpenAI: HTTP 429 (" + name + " insufficient_quota)"
+    assert out_reason("openai", c.error) == "credit"
