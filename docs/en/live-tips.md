@@ -2971,6 +2971,10 @@ teams, organization projects and invites are managed in the Pacenote console, no
   looks for all its words in the titles, summaries, decisions, tasks and risks of the calls that are not private,
   in the period you picked (the latest 2000 calls; pick a shorter period for more). The team's calls are kept in
   memory only and never written to your Mac.
+- **Who viewed my calls (0.20.0).** When a team lead or C-level sees your calls, Settings > Account > **Who viewed my
+  calls** lists who opened which of your calls in the last 90 days. Opening a colleague's call, the team overview
+  (once a day) and each search are recorded on the server; a search is recorded with the number of results, never
+  the words.
 - **Team calendar on Home.** Everyone in a team can show calendars to whoever sees their calls (Settings >
   Integrations > Calendars > Team). **Share my calendar with my team lead** is on by default; below it, every macOS
   calendar and every Google calendar connected in Pacenote has its own **Show to my team lead** box. A ticked calendar
@@ -2985,16 +2989,12 @@ teams, organization projects and invites are managed in the Pacenote console, no
   minutes); off or unticking removes your events from the lead's view, and signing out on this Mac asks the server to
   remove them (if that does not get through, they stay until they end). A call link goes only when it is a Meet, Zoom or Teams https link.
   A team lead gets **My calls / Team / All** next to Recent calls on Home: Team and All add **Team calendar** (the
-  shared events of the next 36 hours with the person's name, the number of people and **Join**) and the team's calls
+  shared events under way or in the next 36 hours, with the person's name, the number of people and **Join**) and the team's calls
   of the last 14 days in Recent calls, each with the person's name; a click opens the same read-only call page as the
   Team tab, with what your role allows. Your own calls stay under My calls only. If the team list cannot be loaded, the
   lists already on screen stay; signing out or another account signing in clears them at once. A shared event has no call page of its own until it becomes a call. Needs the
   server part (`PUT /v1/calendar/shared`, `GET /v1/team/calendar`); with a server that does not have it yet, nothing is
   shared and Team calendar stays empty.
-- **Who viewed my calls (0.20.0).** When a team lead or C-level sees your calls, Settings > Account > **Who viewed my
-  calls** lists who opened which of your calls in the last 90 days. Opening a colleague's call, the team overview
-  (once a day) and each search are recorded on the server; a search is recorded with the number of results, never
-  the words.
 - **Private calls.** On the call page of an organization's call, **Private** keeps it to "it happened, this long" for
   your team lead and leadership. Settings > Projects > a project > Organization > **New calls are private** marks the
   project's new calls private when they end. If the organization turned private calls off, the switch is locked; a

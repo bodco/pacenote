@@ -122,6 +122,12 @@ public enum TeamCalendar {
     /// A server that does not have the endpoint yet answers 404, 405 or 501: nothing is shared, nothing to show, no error.
     public static func notThereYet(_ status: Int) -> Bool { [404, 405, 501].contains(status) }
 
+    /// Review r3: from the moment a sign-out starts no sync goes for a minute, so no older set lands after the empty one.
+    public static func maySync(signingOutAt: Date?, now: Date) -> Bool {
+        guard let t = signingOutAt else { return true }
+        return now.timeIntervalSince(t) >= 60
+    }
+
     // MARK: when a request is made
 
     /// What the server holds from this person, as this Mac last left it: the hash of a non-empty set, when, and for which

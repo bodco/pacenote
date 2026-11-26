@@ -20,6 +20,8 @@ final class TeamCalendarSync {
     private var timer: Timer?
     private var eventsSub: AnyCancellable?
     private var running = false
+    private var inflight: Task<Void, Never>?
+    private var signingOutAt: Date?         // review r3: no sync goes while (or just after) this account signs out
     private var notThereUntil: Date?
 
     static var enabled: Bool { TeamCalendar.enabled(UserDefaults.standard.object(forKey: TeamCalendar.enabledKey)) }
@@ -60,13 +62,18 @@ final class TeamCalendarSync {
 
     /// Before signing out: the set the server holds from this account is emptied, so the lead stops seeing it. Best
     /// effort: when it does not get through, it stays until those events end (at most 36 hours). Never in demo mode.
+    /// Also before the launch sync started (review r3); a PUT already on its way is awaited first and no new one starts
+    /// for a minute, so no older set lands after the empty one.
     func signingOut() async {
-        guard started else { return }
+        guard !Self.demo else { return }
+        signingOutAt = Date()
+        await inflight?.value
         let acct = PacenoteAccount.shared
         let key = sentKey(acct.session?.email ?? "")
         guard acct.signedIn, let last = TeamCalendar.Sent.read(UserDefaults.standard.string(forKey: key)) else { return }
         guard let r = try? await acct.api("PUT", TeamCalendar.sharePath, body: TeamCalendar.body([], org: last.org)) else { return }
         if TeamCalendar.cleared(r.1, body: r.0) { UserDefaults.standard.removeObject(forKey: key) }
+        signingOutAt = Date()                   // the hold covers the logout call that follows
     }
 
     /// The rows of the calendar as the rules see them.
@@ -83,6 +90,7 @@ final class TeamCalendarSync {
         let acct = PacenoteAccount.shared
         guard started, !running, acct.signedIn, let me = acct.me else { return }
         if let u = notThereUntil, u > Date() { return }
+        if !TeamCalendar.maySync(signingOutAt: signingOutAt, now: Date()) { return }
         let org = TeamCalendar.leadOrg(me.orgs)
         let rows = TeamCalendar.select(Self.sources(.shared), on: Self.enabled, ticked: Self.ticked)
         let body = TeamCalendar.body(rows, org: org ?? "")
@@ -97,8 +105,8 @@ final class TeamCalendarSync {
         case .send(let o, let empty): put = (body, empty ? nil : TeamCalendar.Sent(hash: h, at: now, org: o), false)
         }
         running = true
-        Task { @MainActor in
-            defer { running = false }
+        inflight = Task { @MainActor in
+            defer { running = false; inflight = nil }
             guard let r = try? await acct.api("PUT", TeamCalendar.sharePath, body: put.body) else { return }   // no network: next time
             if put.clear {
                 // the old organization: gone or refused for good is as good as emptied; then the new one goes

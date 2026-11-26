@@ -4097,7 +4097,7 @@
  "teamcal.home.ok": "Зрозуміло",
  "teamcal.home.settings": "Вибрати календарі",
  "teamcal.home.section": "Календар команди",
- "teamcal.home.empty": "Команда нічого не показала на найближчі 36 годин.",
+ "teamcal.home.empty": "Команда нічого не показала з того, що йде зараз або буде в найближчі 36 годин.",
  "teamcal.filter": "Чиї дзвінки",
  "teamcal.filter.mine": "Мої дзвінки",
  "teamcal.filter.team": "Команда",
