@@ -33,6 +33,10 @@
     ["codex", "Codex: You've hit your session limit", null],
     ["codex", "Codex: stream error: rate limit reached, retrying", null],
     ["codex", "Codex: You are out of credits", "credit"],
-    ["codex", "Codex: not logged in", "auth"]
+    ["codex", "Codex: not logged in", "auth"],
+    ["openai", "OpenAI: HTTP 429 (billing_not_active)", "credit"],
+    ["codex", "Codex: insufficient permissions to write the file", null],
+    ["code", "ClaudeCode: tool failed: billing address field is empty", null],
+    ["api", "Anthropic: insufficient permissions for this workspace", null]
   ]
 }

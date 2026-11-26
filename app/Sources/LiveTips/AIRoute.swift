@@ -370,12 +370,15 @@ enum AIRoute {
         guard !routes.isEmpty else { return }
         for r in routes { creditCheckedAt[r] = now; creditChecking.insert(r) }
         let before = outStates()
+        // fix round 6 (review, 50): each job's backups too (read here, on the main actor)
+        let avail = connected()
+        let orders = Dictionary(uniqueKeysWithValues: ["prep", "tips", "after"].map { ($0, e.ai.order($0, connected: avail)) })
         DispatchQueue.global().async {
             // fix round 5: an OpenAI or Gemini key is asked on the model of each job that uses it (Settings > AI), so
             // a daily quota on the notes model is not cleared by a pass on a smaller one
             let chosen = ["prep": e.ai.prep, "tips": e.ai.tips, "after": e.ai.after]
             let status = Dictionary(uniqueKeysWithValues: routes.map { r in
-                (r, pingStatus(r, config: c, precheck: true, jobs: AICredit.checkJobs(route: r, chosen: chosen).map {
+                (r, pingStatus(r, config: c, precheck: true, jobs: AICredit.checkJobs(route: r, chosen: chosen, orders: orders).map {
                     "\($0)=" + (r == "gemini" ? c.ai.geminiModel($0) : r == "openai" ? c.ai.openaiModel($0) : "")
                 }))
             })

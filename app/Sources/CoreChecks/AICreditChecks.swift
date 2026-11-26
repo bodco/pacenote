@@ -145,6 +145,10 @@ func aiCreditPB132() {
            "PB-132 r5: the check asks the tips and the notes model of a Gemini key")
     expect(C.checkJobs(route: "openai", chosen: ["prep": "code", "tips": "gemini", "after": "gemini"]).isEmpty,
            "PB-132 r5: a route no job uses asks nothing")
+    // fix round 6 (review, 50): a job that has the route as a backup has its model asked too
+    expect(C.checkJobs(route: "gemini", chosen: ["prep": "code", "tips": "gemini", "after": "code"],
+                       orders: ["prep": ["code", "gemini"], "tips": ["gemini"], "after": ["code", "api"]]) == ["prep", "tips"],
+           "PB-132 r6: the check asks the model of a job that falls back to the Gemini key")
     // fix round 2: a check with no answer (offline at launch) is not kept, so the next trigger checks again
     expect(C.keepChecked(status: 0, out: false, at: 5000) == 5000, "PB-132 a2: a check that found the AI working waits 30 minutes")
     expect(C.keepChecked(status: C.precheckNoAnswer, out: false, at: 5000) == nil && C.keepChecked(status: nil, out: false, at: 5000) == nil

@@ -342,6 +342,34 @@ def test_precheck_asks_the_notes_model_and_a_failure_stays(tmp_path, monkeypatch
     assert not RouteState(str(state)).is_down("gemini")
 
 
+class CutLeg(Leg):
+    """A reasoning model that thinks past the check's output limit: the answer is cut (incomplete max_output_tokens)."""
+    def __init__(self):
+        super().__init__()
+        self.extras = []
+
+    def complete(self, **kw):
+        self.extras.append(kw.get("extra"))
+        self.error = "OpenAI: max_output_tokens"
+        c = super().complete(**kw)
+        c.incomplete = "max_output_tokens"
+        return c
+
+
+def test_precheck_cut_answer_is_a_pass_in_one_request(tmp_path, monkeypatch):
+    """Fix round 6 (review, 45): on gpt-6.1-sol the check's few tokens may all go to reasoning. A cut answer means the
+    key answered (it has credit): the check passes, clears an old "no credit", asks once (single_request) and exits 0."""
+    from livetips_m0 import routing
+    state = tmp_path / "ai-routes.json"
+    monkeypatch.setenv("LT_AI_STATE", str(state))
+    leg = CutLeg()
+    monkeypatch.setattr(routing, "make_legs", lambda *a, **k: {"openai": leg})
+    RouteState(str(state)).mark_down("openai", "credit", error="OpenAI: HTTP 429 (insufficient_quota)")
+    assert routing.main(["ping", "--route", "openai", "--precheck", "--job", "after="]) == 0
+    assert leg.extras == [{"single_request": True}]
+    assert not RouteState(str(state)).is_down("openai")
+
+
 def test_precheck_models_only_for_key_routes_that_pick_a_model():
     from livetips_m0.routing import precheck_models
     assert precheck_models("gemini", ["after=", "tips=gemini-x"]) == ["gemini-3.8-flash", "gemini-x"]

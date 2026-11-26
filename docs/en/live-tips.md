@@ -2862,7 +2862,8 @@ Pacenote shows this as its own state, "no credit or quota", apart from "key reje
 - **The check.** 60 s after launch, when Get ready opens, when a preparation starts or joins the line and when a call
   starts, Pacenote sends one tiny request (a one-word answer) to each AI the preparation, the tips and the notes use,
   at most once per 30 minutes per AI. On an OpenAI or Gemini key it asks the model each of those jobs uses, so a daily
-  quota on the notes model is seen even when a smaller model still answers. The key
+  quota on the notes model is seen even when a smaller model still answers; a job that falls back to that key has its
+  model asked too. There each model is asked once, never a second, longer time, and an answer cut short by its tiny length limit counts as an answer. The key
   check in Settings only reads the model list to confirm the key, so this check makes a real request. A lost
   connection, a timeout or a short rate limit changes nothing; only "no credit or quota", a rejected key or a plan
   limit is written. A check that got no answer (for example a launch without the internet), or that found the AI with no

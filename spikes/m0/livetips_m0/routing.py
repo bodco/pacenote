@@ -306,7 +306,9 @@ OUT_REASONS = [
     ("codex", "auth", ("not logged in",)),
     ("codex", "limit", CODEX_LIMIT_WORDS),
     ("openai", "auth", ("http 401", "http 403")),
-    ("openai", "credit", ("insufficient_quota", "billing_hard_limit", "exceeded your current quota")),
+    # PB-132 fix round 6: "billing_not_active" (billing turned off; UNVERIFIED against OpenAI's docs, the bare word
+    # "billing" below caught it before) here, as that word is gone
+    ("openai", "credit", ("insufficient_quota", "billing_hard_limit", "billing_not_active", "exceeded your current quota")),
     # 0.9.3: Gemini: 401 a bad key, 403 no permission, 402 prepay credit gone, 400 failed_precondition billing off.
     # A plain 429 (rate_limit_exceeded) is a passing error: not listed.
     ("gemini", "auth", ("http 401", "http 403")),
@@ -317,7 +319,9 @@ OUT_REASONS = [
     ("gemini", "credit", ("http 402", "daily-quota", "failed_precondition", "credit-depleted")),
     (None, "no_key", ("no api key",)),
     (None, "missing", ("noroute", "not installed")),
-    (None, "credit", ("credit balance", "billing", "insufficient", "out of credits")),
+    # PB-132 fix round 6 (review, 65): not the bare words "billing" and "insufficient" ("insufficient permissions", a
+    # "billing address"): Anthropic's error type "billing_error" and the credit phrases only
+    (None, "credit", ("credit balance", "billing_error", "out of credits")),
     ("api", "auth", ("authentication", "x-api-key", "permissiondenied")),
     # PB-132 fix round 3: only the phrases of the plan's limit (PLAN_LIMIT_WORDS), not the bare word "limit": a rate
     # limit, a context, output, file size or max turns limit is a passing error, not the plan limit
@@ -764,10 +768,15 @@ class RoutedProvider(Provider):
         self.state.touch(route)
         use = [m for m in (models or []) if m] if precheck and route in PRECHECK_JOB_MODEL_ROUTES else []
         for model in list(dict.fromkeys(use)) or [PING_MODEL[route]]:
+            # PB-132 fix round 6 (review, 45): a precheck on an OpenAI or Gemini key is one billed request
+            # (single_request: no second, longer ask; the Claude API key passes extra to its SDK, so not there)
+            one = precheck and route in PRECHECK_JOB_MODEL_ROUTES
             c = leg.complete(model=model, system=[{"text": "Reply with OK."}], user="OK?", max_tokens=5,
-                             cache_ttl=None, extra=None)
+                             cache_ttl=None, extra={"single_request": True} if one else None)
             note_account_usage(route, c.account_usage, self.state.path)
-            if c.error:
+            # and an answer cut by the output limit (a reasoning model thinking past its 16 tokens) is an answer: the
+            # key has credit
+            if c.error and not (precheck and c.incomplete == "max_output_tokens"):
                 why = out_reason(route, c.error)
                 cur = self.state.read().get(route) or {}
                 if not why and (precheck or (cur.get("down") and cur.get("reason") in ("credit", "limit"))):

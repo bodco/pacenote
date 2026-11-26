@@ -104,7 +104,9 @@ public enum AICredit {
     /// are left out, and a few sign-in words differ.
     public static func outReason(_ r: String, _ text: String) -> String? {
         let e = text.lowercased()
-        if e.contains("credit balance") || e.contains("billing") || e.contains("out of credits") { return "credit" }
+        // fix round 6 (review, 65): Anthropic's error type "billing_error", not the bare word "billing" (a "billing
+        // address" in a preparation log), as in Python
+        if e.contains("credit balance") || e.contains("billing_error") || e.contains("out of credits") { return "credit" }
         // 0.9.3: Gemini: 401 and 403 a bad key or no permission, 402 the prepaid credit is gone, failed_precondition
         // billing is off; a plain 429 (rate_limit_exceeded) passes.
         if r == "gemini" {
@@ -115,9 +117,11 @@ public enum AICredit {
             return e.contains("http 402") || e.contains("daily-quota") || e.contains("failed_precondition")
                 || e.contains("credit-depleted") ? "credit" : nil
         }
-        if r == "openai" {      // 0.9.3: 401 and 403 a bad key, insufficient_quota no credit
+        // 0.9.3: 401 and 403 a bad key, insufficient_quota no credit. Fix round 6: billing_not_active (UNVERIFIED against
+        // OpenAI's docs; the bare word "billing" caught it before)
+        if r == "openai" {
             if e.contains("http 401") || e.contains("http 403") { return "auth" }
-            return e.contains("insufficient_quota") ? "credit" : nil
+            return e.contains("insufficient_quota") || e.contains("billing_not_active") ? "credit" : nil
         }
         if r == "api" { return e.contains("invalid api key") || e.contains("x-api-key") || e.contains("authentication_error") ? "auth" : nil }
         // fix round 5 (review, 50): Codex by its own limit phrases only, as in Python; its sign-in words as before
@@ -146,7 +150,9 @@ public enum AICredit {
 
     /// Fix round 5: the jobs that use `route`, in check order; the check asks each one's model on an OpenAI or Gemini
     /// key (`routing ping --precheck --job <job>=<model>`, livetips_m0.routing.precheck_models).
-    public static func checkJobs(route: String, chosen: [String: String]) -> [String] {
-        ["prep", "tips", "after"].filter { chosen[$0] == route }
+    /// Fix round 6 (review, 50): also the jobs that have the route as a backup (`orders`: each job's AIChain.order), so
+    /// a daily quota on the model a backup would run is seen too. No new route is checked, only more models of one.
+    public static func checkJobs(route: String, chosen: [String: String], orders: [String: [String]] = [:]) -> [String] {
+        ["prep", "tips", "after"].filter { chosen[$0] == route || (orders[$0] ?? []).contains(route) }
     }
 }

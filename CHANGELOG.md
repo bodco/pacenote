@@ -45,12 +45,17 @@ Pacenote. Earlier versions are described in the commit messages and in
   (usage limit, 5-hour, session or weekly limit, out of usage) mean the plan's usage limit; a rate, context, output or file size limit does not. The ChatGPT account has its own limit words in the app and in the engine alike (a Claude phrase such
   as "session limit" no longer counts there), and "out of credits" counts in the app too. A preparation started from
   anywhere (also one waiting in line) runs the check, and on an OpenAI or Gemini key the check asks the model each job
-  uses, so a daily quota on the notes model is no longer cleared by a smaller model that still answers. A check that got no answer (a launch without the internet), or that found the AI with no credit or
-  quota, runs again when Get ready opens or a call starts next, instead of waiting 30 minutes, so a top-up clears the
-  warning there. Logs and analytics name only the AI and the state, never a key, a balance or the
+  uses, so a daily quota on the notes model is no longer cleared by a smaller model that still answers; a job that
+  falls back to that key has its model asked too. On an OpenAI or Gemini key the check asks each model once, never a
+  second, longer time, and an answer cut short by its tiny length limit counts as an answer (the key has credit), so a
+  reasoning model no longer makes the check repeat. A check that got no answer (a launch without the internet), or that found the AI with no credit or
+  quota, runs again at the next moment it runs (Get ready opens, a preparation starts or joins the line, a call
+  starts), instead of waiting 30 minutes, so a top-up clears the warning there. A working AI is no longer taken for
+  one with no credit just because its error mentions "billing" or "insufficient" (for example insufficient
+  permissions). Logs and analytics name only the AI and the state, never a key, a balance or the
   text of a request. Out of scope: the balance amount, buying credit. **Before release:** the provider error texts
   (spikes/m0/tests/fixtures/provider_errors_pb132.json, all unverified except five Claude account texts found in the installed Claude Code CLI, the Gemini
-  prepaid-credit wording most of all) and the OpenAI and Gemini billing page links are checked against each provider's
+  prepaid-credit wording most of all, and the OpenAI code billing_not_active) and the OpenAI and Gemini billing page links are checked against each provider's
   current docs (the two Claude links are the ones the installed Claude Code CLI uses itself; the ChatGPT one is the
   page Codex names in its limit message).
 - **A rejected API key is no longer offered as an AI, and you see it at once (PB-97).** Before, a Claude API, OpenAI
