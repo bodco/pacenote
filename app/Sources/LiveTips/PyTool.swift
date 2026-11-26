@@ -19,7 +19,7 @@ enum PyTool {
         }
     }
 
-    private static func launch(_ module: String, _ args: [String], notionToken: String?, needsAI: Bool, launcher: Launcher?,
+    private static func launch(_ module: String, _ args: [String], notionToken: String?, needsAI: Bool, launcher: Launcher? = nil,
                                done: @escaping ([String: Any]) -> Void) {
         let notion = notionToken != nil
         let c = AppConfig.load(from: AppPaths.config)

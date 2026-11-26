@@ -62,7 +62,7 @@ final class OutputLanguageModel: ObservableObject {
     /// The gate a call start and Regenerate share (held from Regenerate's start to its finish).
     private static var gate = RegenerateGate()
 
-    /// Regenerate's model requests running now (PB-64): the notes run, wrapup_notion, the follow-up.
+    /// Regenerate's steps running now (PB-64): the notes run, the Notion page write (wrapup_notion), the follow-up.
     private static let requests = RegenerateRequests()
 
     /// A call is starting (CallEngine.start): every Regenerate stops here. Its running request (notes run, Notion page or

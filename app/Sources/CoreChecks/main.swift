@@ -6371,18 +6371,27 @@ func outputLanguageS1() {
     let inflight = child("exec /bin/sleep 30")
     expect((try? reqs.launch(inflight, file: "b.md", allowed: g64.mayContinue("b.md", recording: false))) == true && inflight.isRunning
            && inflight.environment?["LT_OWN_PGROUP"] == "1", "outlang requests: a Regenerate request starts while no call started, as its own group")
-    let stubborn = child("trap '' TERM; exec /bin/sleep 30")      // ignores SIGTERM: killed after the timeout
+    // readiness markers instead of a fixed wait: each child touches its file once its trap or group is set
+    let ready64 = FileManager.default.temporaryDirectory.appendingPathComponent("pb64-\(getpid())-\(UUID().uuidString)")
+    try? FileManager.default.createDirectory(at: ready64, withIntermediateDirectories: true)
+    let trapMark = ready64.appendingPathComponent("trap").path, groupMark = ready64.appendingPathComponent("group").path
+    let stubborn = child("trap '' TERM; : > '\(trapMark)'; exec /bin/sleep 30")      // ignores SIGTERM: killed after the timeout
     expect((try? reqs.launch(stubborn, file: "b.md", allowed: true)) == true, "outlang requests: a second request of the same Regenerate")
     // a tool that leads its own group (livetips_m0 with LT_OWN_PGROUP) and runs the AI command as a child (Claude Code, Codex)
     let withAI = Process(); withAI.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
-    withAI.arguments = ["-e", "setpgrp(0,0); if (fork() == 0) { exec '/bin/sleep', '30' } sleep 30"]
+    withAI.arguments = ["-e", "setpgrp(0,0); if (fork() == 0) { open(my $f, '>', '\(groupMark)'); close($f); exec '/bin/sleep', '30' } sleep 30"]
     withAI.standardOutput = FileHandle.nullDevice; withAI.standardError = FileHandle.nullDevice
     _ = try? reqs.launch(withAI, file: "b.md", allowed: true)
     let other = child("exec /bin/sleep 30")             // another call's request that no call start names
     _ = try? reqs.launch(other, file: "c.md", allowed: true)
     let notesRun = child("exec /bin/sleep 30"); try? notesRun.run()     // the notes run, started by CallEngine
-    usleep(300_000)                                     // the trap and the group are set before the call start
     let aiGroup = withAI.processIdentifier
+    let readyBy = Date().addingTimeInterval(10)         // the trap and the group (with its AI child) are set before the call start
+    while Date() < readyBy && !(FileManager.default.fileExists(atPath: trapMark) && FileManager.default.fileExists(atPath: groupMark)
+                                && getpgid(aiGroup) == aiGroup) { usleep(10_000) }
+    expect(FileManager.default.fileExists(atPath: trapMark) && FileManager.default.fileExists(atPath: groupMark),
+           "outlang requests: the SIGTERM-ignoring stand-in set its trap and the AI stand-in started in its group")
+    try? FileManager.default.removeItem(at: ready64)
     expect(getpgid(aiGroup) == aiGroup && killpg(aiGroup, 0) == 0, "outlang requests: the tool leads a group with its AI command in it")
     let t64 = Date()
     let stoppedAll = reqs.stopAndWait(g64.callStarts(), also: [notesRun], timeout: 1)

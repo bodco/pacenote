@@ -1417,7 +1417,7 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   Recap and an existing follow-up draft again in that language and rewrites the Summary, Recap and meeting notes on the
   Notion page in place (blocks outside the Pacenote section and the transcript page stay; the transcript is not uploaded again); a step that fails is named so you can press Regenerate again; it asks first for a call over one hour. A line shows the language each text was written in and marks the ones out of date; a follow-up chosen in the
   client’s language is not marked. The transcript never changes. A one-language call shows no control. Regenerate does
-  not start while a call is recording, and a call you start during Regenerate stops it: the request it is running
+  not start while a call is recording, and a call you start during Regenerate stops it: the step it is running
   (notes, Notion page or follow-up) is ended before recording begins and nothing else of it starts during the call;
   what was not written again stays out of date, press Regenerate after the call. On a Notion page written by an older version the old blocks stay
   next to the new text and the page stays out of date until you delete them.
