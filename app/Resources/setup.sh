@@ -119,6 +119,8 @@ case "$MODE:$STEP" in
     # Mac (the app installs it by itself after an update). The fallback Python of the Mac keeps the 3.10-3.14 rule.
     if [ -x "$OWNPY" ] && [ "$(py_version "$OWNPY")" = "$PY_VERSION" ]; then echo "OK $("$OWNPY" --version 2>&1) (Pacenote's own)"
     elif [ -x "$OWNPY" ]; then echo "MISSING an older Python ($(py_version "$OWNPY")) is installed: will be updated to $PY_VERSION"
+    # Fix round 1: a swap cut short (python moved away, python.old kept): install:python puts it back and updates it.
+    elif [ ! -e "$APPROOT/python" ] && [ -d "$APPROOT/python.old" ]; then echo "MISSING an update of Python was cut short: will be repaired"
     elif p=$(find_python); then echo "OK $("$p" --version 2>&1) ($p, fallback)"
     else echo "MISSING Python $PY_VERSION, about $((PY_SIZE / 1000000)) MB"; fi ;;
   install:python)

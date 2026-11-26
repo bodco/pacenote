@@ -134,19 +134,54 @@ public enum ComponentRefresh {
 
     /// One refresh run: for each step in `order`, `canRun` (no call, no transcription) is asked before its check and
     /// again before its install; only an out-of-date step is installed; the first failure ends the run.
-    public static func run(canRun: () -> Bool, check: (String) async -> String, install: (String) async -> Bool) async -> Outcome {
+    /// Fix round 1: `installing` says which step is being installed (nil when the run ends, also on a failure or a
+    /// wait); while it is set a call or a transcription does not start (startGate). Once the venv was rebuilt it is
+    /// empty until recorder and tips are in it again, so from then on `canRun` is no longer asked: the packages follow.
+    /// On the main actor, like every call start: between `canRun` and `installing(id)` nothing can start a call.
+    @MainActor
+    public static func run(canRun: () -> Bool, installing: (String?) -> Void = { _ in },
+                           check: (String) async -> String, install: (String) async -> Bool) async -> Outcome {
         var updated: [String] = []
+        defer { installing(nil) }
         for id in order {
-            guard canRun() else { return .waiting(updated: updated) }
+            let mustFinish = updated.contains("venv")
+            guard mustFinish || canRun() else { return .waiting(updated: updated) }
             guard action(await check(id)) == .update else { continue }
-            guard canRun() else { return .waiting(updated: updated) }
+            guard mustFinish || canRun() else { return .waiting(updated: updated) }
+            installing(id)
             guard await install(id) else { return .failed(id, updated: updated) }
             updated.append(id)
         }
         return .done(updated: updated)
     }
 
-    /// yt-dlp: at most once a week (the last attempt counts, so a Mac without internet does not retry every launch).
+    /// Fix round 1: what a call or a transcription start does while the background update runs. A step being
+    /// installed holds the start (pip half done or an empty venv would fail it); before and after, it starts.
+    public enum Start: Equatable { case go, hold(String) }
+    public static func startGate(installing: String?) -> Start {
+        guard let id = installing else { return .go }
+        return .hold(id)
+    }
+
+    /// Fix round 1: a failed refresh is tried again after this long (a menu bar app runs for weeks), not every tick.
+    public static let retryAfter: TimeInterval = 3 * 3600
+    public static func retryDue(failedAt: Date?, now: Date) -> Bool {
+        guard let failedAt else { return true }
+        return now.timeIntervalSince(failedAt) >= retryAfter || now < failedAt
+    }
+
+    /// Fix round 1: other jobs that run Pacenote's own Python or venv (a prep, the Notion mirror, memory, after-call
+    /// jobs, call page tools) also hold the refresh. `commands` are the command lines of running processes (`ps`).
+    /// The embedding server is left out: it keeps the Python it started with and sleeps after 10 minutes.
+    public static func pythonJobs(commands: [String], root: String) -> [String] {
+        guard !root.isEmpty else { return [] }
+        let r = root.hasSuffix("/") ? String(root.dropLast()) : root
+        let dirs = [r + "/python/", r + "/.venv/"]
+        return commands.filter { c in dirs.contains { c.contains($0) } && !c.contains("embed_server") }
+    }
+
+    /// yt-dlp: at most once a week (the last attempt counts, so a Mac without internet does not retry every launch;
+    /// fix round 1: an attempt Setup was too busy for, or a call stopped, is not counted).
     public static func ytdlpDue(last: Date?, now: Date) -> Bool {
         guard let last else { return true }
         return now.timeIntervalSince(last) >= ytdlpEvery || now < last

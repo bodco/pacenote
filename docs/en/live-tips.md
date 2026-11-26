@@ -3310,8 +3310,10 @@ the private Python environment, speech recognition and the tips engine modules, 
 what is out of date: a newer Python patch from the app, libraries other than the app's lock files. The new Python is
 downloaded and checked next to the old one and replaces it only when it works. When something fails, the part keeps
 its previous version, Settings > Components shows the reason with Retry, `logs/setup.log` has the details, and Pacenote
-tries again at the next launch. Parts that were never installed are left to Setup; a Python already on the Mac stays as
-it is. When the link downloader is installed, yt-dlp is upgraded at most once a week the same way, so links from
+tries again 3 hours later. It also waits while another job runs on Pacenote's Python (a prep, the Notion mirror,
+memory). If you start a call while a part is being installed, Pacenote asks you to try again in a few minutes (a
+transcription waits and starts by itself), and the update gives way after that part. Parts that were never installed
+are left to Setup; a Python already on the Mac stays as it is. When the link downloader is installed, yt-dlp is upgraded at most once a week the same way, so links from
 YouTube, Drive and Vimeo keep working.
 
 **When the app folder moves (0.26.3).** The app folder follows the work folder. A move asked while Pacenote installs

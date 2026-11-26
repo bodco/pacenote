@@ -7304,6 +7304,53 @@ func refreshRunPB131() async {
     r = await ComponentRefresh.run(canRun: { true }, check: { l.checks.append($0); return $0 == "python" ? "MISSING Python 3.13.18, about 25 MB" : "OK" },
                                    install: { l.installs.append($0); return true })
     expect(r == .done(updated: []) && l.installs.isEmpty && l.checks == ComponentRefresh.order, "PB-131: nothing out of date, nothing installed")
+
+    // fix round 1 (blocker): a call or a transcription that starts while a step installs is held, never half-installed
+    final class Gate { var installing: String?; var held: [String] = []; var started: [String] = [] }
+    func tryStart(_ g: Gate, _ what: String) {
+        if case .hold(let id) = ComponentRefresh.startGate(installing: g.installing) { g.held.append(what + ":" + id) } else { g.started.append(what) }
+    }
+    expect(ComponentRefresh.startGate(installing: nil) == .go, "PB-131 r1: no update, the call starts")
+    expect(ComponentRefresh.startGate(installing: "recorder") == .hold("recorder"), "PB-131 r1: an install holds the call")
+    var g = Gate(); l = Log()
+    r = await ComponentRefresh.run(canRun: { !l.callLive }, installing: { g.installing = $0 },
+                                   check: { lines[$0] ?? "" },
+                                   install: { id in tryStart(g, "call"); if id == "venv" { tryStart(g, "transcription") }; l.installs.append(id); return true })
+    expect(g.held == ["call:python", "call:venv", "transcription:venv", "call:recorder"] && g.started.isEmpty, "PB-131 r1: a call during every install step is held")
+    expect(g.installing == nil, "PB-131 r1: the gate opens when the run ends")
+    tryStart(g, "call")
+    expect(g.started == ["call"], "PB-131 r1: after the run the call starts")
+    // the gate also opens after a failure and after a wait
+    g = Gate()
+    _ = await ComponentRefresh.run(canRun: { true }, installing: { g.installing = $0 }, check: { lines[$0] ?? "" }, install: { $0 != "venv" })
+    expect(g.installing == nil, "PB-131 r1: the gate opens after a failed step")
+    // a held call stops the run, but never between the venv rebuild and its packages (an empty venv would fail it)
+    l = Log(); g = Gate()
+    r = await ComponentRefresh.run(canRun: { !l.callLive }, installing: { g.installing = $0 }, check: { lines[$0] ?? "" },
+                                   install: { id in if id == "python" { l.callLive = true }; l.installs.append(id); return true })
+    expect(r == .waiting(updated: ["python"]) && l.installs == ["python"], "PB-131 r1: a call held during Python stops the run before the venv")
+    l = Log()
+    let all = ["python": older, "venv": "MISSING made with another Python: will be rebuilt",
+               "recorder": "MISSING numpy 2.3.4 -> 2.3.5", "tips": "MISSING anthropic 0.40.0 -> 0.41.0"]
+    r = await ComponentRefresh.run(canRun: { !l.callLive }, check: { all[$0] ?? "" },
+                                   install: { id in if id == "venv" { l.callLive = true }; l.installs.append(id); return true })
+    expect(r == .done(updated: ["python", "venv", "recorder", "tips"]), "PB-131 r1: after the venv rebuild recorder and tips follow")
+    // fix round 1: a failed refresh is tried again after a few hours, not only at the next launch
+    let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+    expect(ComponentRefresh.retryDue(failedAt: nil, now: t0), "PB-131 r1: never failed, due")
+    expect(!ComponentRefresh.retryDue(failedAt: t0.addingTimeInterval(-3600), now: t0), "PB-131 r1: not again within the hour")
+    expect(ComponentRefresh.retryDue(failedAt: t0.addingTimeInterval(-3 * 3600), now: t0), "PB-131 r1: tried again after 3 hours")
+    // fix round 1: other jobs on Pacenote's Python hold the refresh; the sleeping embedding server does not
+    let root = "/Users/example/Library/Application Support/Pacenote"
+    let ps = ["/usr/sbin/cfprefsd agent",
+              root + "/.venv/bin/python " + root + "/bin/lt prep --md x.md",
+              root + "/.venv/bin/python -m livetips_m0.embed_server --port 11435",
+              root + "/python/bin/python3 notion_mirror.py",
+              "/opt/homebrew/bin/python3 other.py"]
+    expect(ComponentRefresh.pythonJobs(commands: ps, root: root) == [ps[1], ps[3]], "PB-131 r1: prep and mirror jobs hold the refresh")
+    expect(ComponentRefresh.pythonJobs(commands: ps, root: root + "/").count == 2 && ComponentRefresh.pythonJobs(commands: ps, root: "").isEmpty, "PB-131 r1: root with or without slash")
+    // fix round 1: a Python swap cut short is out of date, so the background run repairs it
+    expect(ComponentRefresh.action("MISSING an update of Python was cut short: will be repaired") == .update, "PB-131 r1: a cut swap is repaired")
 }
 await refreshRunPB131()
 print("core checks: \(passed) passed, \(failures) failed")

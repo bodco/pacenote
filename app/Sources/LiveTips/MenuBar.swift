@@ -1039,6 +1039,9 @@ extension AppDelegate {
     func launch(_ model: StartCallModel, openMeeting: Bool = true) -> String? {
         guard ModuleGate.allow("live_tips") else { return L("lock.callClosed") }      // 0.18.0 (B3)
         if gatedToSignIn() { return L("gate.title") }      // 0.22.0 (D50): no new call without an account
+        // PB-131 fix round 1: the background update after an app update installs a part of Python (pip half done or an
+        // empty venv would fail the call): the call waits until that step is done; the update then gives way.
+        if let hold = ComponentRefresher.shared.holdStart() { return hold }
         // 0.24.1 (F6, decision 9): no call without the base set (no transcript, tips or notes would come); without any AI
         // a call is recording and transcript only. The same answer for every start point.
         let verdict = CallEngine.shared.readiness()

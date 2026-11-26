@@ -279,14 +279,15 @@ final class SetupModel: ObservableObject {
     /// check and install (ComponentRefresh.run). The first failure ends it: what failed keeps its previous version
     /// (setup.sh), the steps after it are not touched, and the row shows the reason with Retry (Settings > Components);
     /// logs/setup.log has the output. When nothing was out of date no row changes.
-    func refreshAfterUpdate(canRun: () -> Bool) async -> ComponentRefresh.Outcome {
+    /// Fix round 1: `installing` gets the step being installed (nil at the end), so calls and transcriptions wait for it.
+    func refreshAfterUpdate(canRun: () -> Bool, installing: (String?) -> Void) async -> ComponentRefresh.Outcome {
         guard !busy, processes.isEmpty else { return .waiting(updated: []) }
         busy = true
         pinRoot()
         defer { unpinRoot(); busy = false; running = nil; stopping = false }
         cancelled = false
         var logged = false
-        let r = await ComponentRefresh.run(canRun: canRun, check: { id in
+        let r = await ComponentRefresh.run(canRun: canRun, installing: installing, check: { id in
             var out = ""
             _ = await self.run("check", id) { out = $0 }
             return out

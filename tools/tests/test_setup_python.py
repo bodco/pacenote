@@ -164,3 +164,11 @@ def test_a_swap_cut_short_is_put_back(env):
     fake_python(env["root"] / "python.old" / "bin" / "python3", OLD)
     rc, out = run(env, "install", "python")                    # the download fails (no archive)
     assert rc != 0 and own_version(env) == OLD
+
+
+def test_check_sees_a_swap_cut_short_so_the_background_update_repairs_it(env):
+    # fix round 1: the check line must be "out of date" (ComponentRefresh.action -> update), not "not installed" (skip)
+    fake_python(env["root"] / "python.old" / "bin" / "python3", OLD)
+    rc, out = run(env, "check", "python")
+    assert out.startswith("MISSING an update of Python was cut short"), out
+    assert (env["root"] / "python.old").is_dir() and not (env["root"] / "python").exists()   # the check changes nothing

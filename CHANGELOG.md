@@ -12,7 +12,10 @@ Pacenote. Earlier versions are described in the commit messages and in
   and installs again only what is out of date. Python counts as current only at the version pinned in the app; the new
   one is checked next to the old one and swapped in only when it works, so a failed download keeps the Python that
   works. A failure keeps the previous version, shows the reason with Retry in Settings > Components, is written to
-  `logs/setup.log` and is tried again at the next launch. Parts never installed are left to Setup, and a Mac using its
+  `logs/setup.log` and is tried again 3 hours later. It also waits for other jobs on Pacenote's Python (a prep, the
+  Notion mirror, memory). A call or a transcription started while a part installs waits for that part ("Try again in
+  a few minutes"; a transcription starts by itself) and the update gives way after it; after the private environment
+  is rebuilt, the recorder and tips packages are always put back first. Parts never installed are left to Setup, and a Mac using its
   own Python as the fallback keeps it. yt-dlp, when installed, is upgraded at most once a week. For the team:
   `app/buildtools/lock.sh python <3.13.x> <tag>` moves to a new Python patch (checked against the release's
   SHA256SUMS), the release step is in DEVELOPMENT.md, and a core test fails when the supported Python range or the

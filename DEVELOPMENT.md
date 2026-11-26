@@ -97,8 +97,13 @@ After an app update Pacenote brings its own Python and packages in line by itsel
 installs again only what is out of date (a part never installed stays for Setup). `check python` is OK only when the own
 Python is exactly `PY_VERSION`; `install python` unpacks and checks the new one next to the old one and swaps them only
 then, so a failed download or check keeps the Python that works. A failure stops the run, keeps the version it had, shows
-the reason with Retry in Settings > Components and is tried again at the next launch; `logs/setup.log` has the output.
-When the link downloader is installed, yt-dlp is upgraded at most once a week under the same rule.
+the reason with Retry in Settings > Components and is tried again after `ComponentRefresh.retryAfter` (3 hours);
+`logs/setup.log` has the output. Other jobs on the own Python or venv (`ComponentRefresh.pythonJobs` over `ps`, the
+embedding server left out) also hold it. While a step installs, `AppDelegate.launch` refuses a call with `refresh.hold`
+and a transcription waits (`ComponentRefresh.startGate`); the run then stops at the next step, except that after a
+`venv` rebuild `recorder` and `tips` always follow. A swap cut short (`python.old` without `python`) checks as out of
+date and is repaired by `install python`. When the link downloader is installed, yt-dlp is upgraded at most once a
+week under the same rule; an attempt Setup was busy for does not use up the week.
 
 Every release (and out of turn for a security fix):
 
