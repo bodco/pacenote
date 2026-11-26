@@ -427,12 +427,18 @@ public enum AIStatus {
     public static func current(job: String, _ i: Input) -> String? {
         guard let chosen = i.chosen[job] else { return nil }
         let order = AIChain.order(job: job, chosen: chosen, chain: i.chain, connected: Set(i.connected), auto: i.auto)
-        let capped: (String) -> Bool = { r in
-            guard let p = provider(r), let l = i.limits[p], l > 0 else { return false }
-            return (i.spend[p] ?? 0) >= l
-        }
-        return order.first { Set(i.connected).contains($0) && AIOut.due(i.out[$0], now: i.now) && !capped($0) } ?? chosen
+        return order.first { Set(i.connected).contains($0) && AIOut.due(i.out[$0], now: i.now) && !capped($0, i) } ?? chosen
     }
+
+    /// 0.9.6: the provider of this API route reached its monthly limit (Settings > AI > Spending limits), as
+    /// livetips_m0.cost.ProviderCaps.capped_route; the engine never sends it a request then.
+    public static func capped(_ r: String, _ i: Input) -> Bool {
+        guard let p = provider(r), let l = i.limits[p], l > 0 else { return false }
+        return (i.spend[p] ?? 0) >= l
+    }
+
+    /// PB-132 fix round 8: the connected routes that are capped now (for AICredit.warnings).
+    public static func cappedRoutes(_ i: Input) -> Set<String> { Set(i.connected.filter { capped($0, i) }) }
 
     public static func rows(_ i: Input, tz: TimeZone = .current) -> [Row] {
         var serving: [String: [String]] = [:], chosenFor: [String: [String]] = [:]

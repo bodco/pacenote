@@ -92,7 +92,8 @@ final class AIStatusModel: ObservableObject {
         let nc = AICredit.outRoutes(outs, order: AIChain.defaultOrder, now: t).filter { connectedSet.contains($0) }
         if nc != noCredit { noCredit = nc }
         let cw = AICredit.warnings(chosen: ["tips": c.ai.tips, "after": c.ai.after], chain: c.ai.chain, connected: AIRoute.confirmed(),
-                                   auto: c.ai.autoSwitch, out: outs, rejected: Set(rej.keys), now: t)
+                                   auto: c.ai.autoSwitch, out: outs, rejected: Set(rej.keys),
+                                   capped: AIStatus.cappedRoutes(input), now: t)    // fix round 8: never a capped fallback
         if cw != creditWarnings { creditWarnings = cw }
         let now = Date().timeIntervalSince1970
         rows = rs.map { r in

@@ -29,6 +29,13 @@ func aiCreditPB132() {
            "PB-132 a2: never the local model or a rejected key")
     expect(C.checkRoutes(chosen: ["prep": "codex", "tips": "codex", "after": "codex"], connected: [], rejected: []).isEmpty,
            "PB-132 a2: an AI that is not connected is not checked")
+    // fix round 8 (review): a backup that is out is checked again (a top-up clears its row), one that answers is not
+    let bk = C.checkRoutes(chosen: ["prep": "code", "tips": "code", "after": "code"], connected: ["code", "gemini", "openai"], rejected: [],
+                           orders: ["after": ["code", "gemini", "openai"]], outNow: ["gemini"])
+    expect(bk == ["code", "gemini"], "PB-132 a2: an out backup is checked, a working one is not (\(bk))")
+    expect(C.checkRoutes(chosen: ["after": "code"], connected: ["code", "gemini"], rejected: ["gemini"],
+                         orders: ["after": ["code", "gemini"]], outNow: ["gemini"]) == ["code"],
+           "PB-132 a2: an out backup with a rejected key is not checked")
     // 3. the warning before the call names the AI that takes over, or says the notes will not be made
     let chosen = ["prep": "gemini", "tips": "api", "after": "gemini"]
     var w = C.warnings(chosen: chosen, chain: chain, connected: ["gemini", "code", "api"], auto: true, out: ["gemini": credit], rejected: [])
@@ -43,6 +50,13 @@ func aiCreditPB132() {
     w = C.warnings(chosen: chosen, chain: chain, connected: ["gemini", "code", "openai"], auto: true,
                    out: ["gemini": credit, "code": AIOut.State(down: true, reason: "auth")], rejected: ["openai"])
     expect(w.first?.fallback == nil, "PB-132 a3: never a signed-out account or a rejected key as the fallback (\(w))")
+    // fix round 8 (review): never an AI past its monthly spending limit, which the engine skips
+    let capIn = AIStatus.Input(connected: ["gemini", "openai", "code"], chosen: chosen, chain: chain,
+                               spend: ["openai": 20], limits: ["openai": 20, "gemini": 50], now: 2000)
+    expect(AIStatus.cappedRoutes(capIn) == ["openai"], "PB-132 a3: OpenAI at its monthly limit is capped, Gemini under it is not")
+    w = C.warnings(chosen: chosen, chain: chain, connected: ["gemini", "openai"], auto: true,
+                   out: ["gemini": credit], rejected: [], capped: AIStatus.cappedRoutes(capIn))
+    expect(w.first?.fallback == nil, "PB-132 a3: a capped AI is not named as the fallback (\(w))")
     // fix round 1: an AI down for a passing error is named only when no AI that answers is left
     let passing = AIOut.State(down: true, reason: "error", since: 1000, checked: 1000)
     w = C.warnings(chosen: chosen, chain: chain, connected: ["gemini", "code", "openai"], auto: true,

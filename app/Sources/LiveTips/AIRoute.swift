@@ -365,16 +365,18 @@ enum AIRoute {
         guard !c.engine.sidecarPython.isEmpty, !c.engine.sidecarDir.isEmpty else { return }
         let e = effective(c), now = Date().timeIntervalSince1970
         let before = outStates()
-        // fix round 7 (review, 55): an AI marked out by a real request after its last passed check is due now
-        let routes = AICredit.checkRoutes(chosen: ["prep": e.ai.prep, "tips": e.ai.tips, "after": e.ai.after],
-                                          connected: confirmed(), rejected: Set(rejected().keys))
-            .filter { AICredit.checkDue(last: creditCheckedAt[$0], now: now, out: AICredit.isOut(before[$0], now: now))
-                && !creditChecking.contains($0) }
-        guard !routes.isEmpty else { return }
-        for r in routes { creditCheckedAt[r] = now; creditChecking.insert(r) }
         // fix round 6 (review, 50): each job's backups too (read here, on the main actor)
         let avail = connected()
         let orders = Dictionary(uniqueKeysWithValues: ["prep", "tips", "after"].map { ($0, e.ai.order($0, connected: avail)) })
+        // fix round 7 (review, 55): an AI marked out by a real request after its last passed check is due now. Fix
+        // round 8: a backup that is out is checked too, so its top-up is seen without Check now
+        let outNow = Set(before.keys.filter { AICredit.isOut(before[$0], now: now) })
+        let routes = AICredit.checkRoutes(chosen: ["prep": e.ai.prep, "tips": e.ai.tips, "after": e.ai.after],
+                                          connected: confirmed(), rejected: Set(rejected().keys), orders: orders, outNow: outNow)
+            .filter { AICredit.checkDue(last: creditCheckedAt[$0], now: now, out: outNow.contains($0))
+                && !creditChecking.contains($0) }
+        guard !routes.isEmpty else { return }
+        for r in routes { creditCheckedAt[r] = now; creditChecking.insert(r) }
         DispatchQueue.global().async {
             // fix round 5: an OpenAI or Gemini key is asked on the model of each job that uses it (Settings > AI), so
             // a daily quota on the notes model is not cleared by a pass on a smaller one

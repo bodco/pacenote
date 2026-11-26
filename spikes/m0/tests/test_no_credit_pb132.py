@@ -224,6 +224,66 @@ def test_unknown_quota_error_still_makes_the_notes(tmp_path, monkeypatch, body):
     assert not p.state.is_down("gemini") and not (tmp_path / "ai-switches.jsonl").exists()
 
 
+def anthropic_leg(status, body):
+    """The real Anthropic SDK on a mock transport, as test_anthropic_body_to_state."""
+    anthropic = pytest.importorskip("anthropic")
+    httpx = pytest.importorskip("httpx")
+    from livetips_m0.providers import AnthropicProvider
+    p = AnthropicProvider(SECRET, timeout=5)
+    p.client = anthropic.Anthropic(api_key=SECRET, max_retries=0, http_client=httpx.Client(
+        transport=httpx.MockTransport(lambda request: httpx.Response(status, json=body))))
+    return p
+
+
+@pytest.mark.parametrize("route,status,body", [
+    # OpenAI: a 429 whose code no rule knows, and one whose body gave no code
+    ("openai", 429, {"error": {"message": "Your account is not active.", "type": "x", "param": None, "code": "account_deactivated_x"}}),
+    ("openai", 429, {"oops": True}),
+    # Claude API key: a 402 in wording no rule knows, a 400 that names billing in other words
+    ("api", 402, {"type": "error", "error": {"type": "payment_error", "message": "Payment is required."}}),
+    ("api", 400, {"type": "error", "error": {"type": "invalid_request_error", "message": "Billing is not set up for this org."}}),
+])
+def test_unknown_billing_error_on_a_key_still_makes_the_notes(tmp_path, monkeypatch, route, status, body):
+    """Fix round 8, root cause of the repeated docs blocker (the provider wording cannot be checked against its docs
+    from the team's steps): an OpenAI or Claude API key error in words no rule reads as no credit made no notes (the
+    chain returned the error). Now that one request goes to the next AI, through the real provider; the key is not
+    marked out and no switch is written. Fails before the fix."""
+    if route == "openai":
+        def fail(*a, **k):
+            raise http_error(status, body)
+        monkeypatch.setattr("urllib.request.urlopen", fail)
+        leg = OpenAIProvider(SECRET)
+    else:
+        leg = anthropic_leg(status, body)
+    code = Leg(text="notes")
+    p = RoutedProvider("after", route, {route: leg, "code": code}, state=RouteState(str(tmp_path / "ai-routes.json")),
+                       chain=[route, "code"])
+    c = complete(p)
+    assert c.error is None and c.route == "code" and code.calls == 1, c.error
+    assert not p.state.is_down(route) and not (tmp_path / "ai-switches.jsonl").exists()
+
+
+@pytest.mark.parametrize("route,status,body", [
+    ("openai", 429, FIX["openai"]["rate_limit_exceeded"]["body"]),
+    ("api", 429, FIX["anthropic"]["rate_limit_error"]["body"]),
+    ("api", 400, {"type": "error", "error": {"type": "invalid_request_error", "message": "prompt is too long: 300000 tokens"}}),
+])
+def test_known_passing_error_on_a_key_does_not_move(tmp_path, monkeypatch, route, status, body):
+    """The fall-through of fix round 8 stays narrow: a known rate limit and a plain bad request are not handed on."""
+    if route == "openai":
+        def fail(*a, **k):
+            raise http_error(status, body)
+        monkeypatch.setattr("urllib.request.urlopen", fail)
+        leg = OpenAIProvider(SECRET)
+    else:
+        leg = anthropic_leg(status, body)
+    code = Leg(text="notes")
+    p = RoutedProvider("after", route, {route: leg, "code": code}, state=RouteState(str(tmp_path / "ai-routes.json")),
+                       chain=[route, "code"])
+    c = complete(p)
+    assert c.error and code.calls == 0 and not p.state.is_down(route)
+
+
 def test_quota_error_after_a_partial_answer_does_not_move(tmp_path):
     """The text already shown would repeat on the next AI."""
     gem, code = Leg("Gemini: RESOURCE_EXHAUSTED"), Leg(text="notes")

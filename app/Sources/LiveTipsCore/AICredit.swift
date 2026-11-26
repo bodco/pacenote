@@ -52,13 +52,16 @@ public enum AICredit {
 
     /// One warning per job of `warnedJobs` whose chosen AI is out for credit or quota. The fallback is the next AI of
     /// the job's chain order (AIChain.order: connected, on, allowed for the job; the chosen one only when automatic
-    /// switching is off) that is not out for credit and not a rejected key.
+    /// switching is off) that is not out for credit, not a rejected key and (fix round 8) not past its monthly spending
+    /// limit (`capped`, AIStatus.cappedRoutes): the engine skips a capped AI, so the warning must not name it.
     public static func warnings(chosen: [String: String], chain: [AIChain.Entry], connected: Set<String>, auto: Bool,
-                                out: [String: AIOut.State], rejected: Set<String>, now: Double? = nil) -> [Warning] {
+                                out: [String: AIOut.State], rejected: Set<String>, capped: Set<String> = [],
+                                now: Double? = nil) -> [Warning] {
         warnedJobs.compactMap { job in
             guard let r = chosen[job], isOut(out[r], now: now) else { return nil }
             let order = AIChain.order(job: job, chosen: r, chain: chain, connected: connected, auto: auto)
-            let ok = order.dropFirst().filter { !isOut(out[$0], now: now) && !rejected.contains($0) && !(out[$0]?.down == true && out[$0]?.reason == "auth") }
+            let ok = order.dropFirst().filter { !isOut(out[$0], now: now) && !rejected.contains($0) && !capped.contains($0)
+                && !(out[$0]?.down == true && out[$0]?.reason == "auth") }
             // fix round 1: an AI that answers comes first; one down for a passing error (offline, a timeout) only when
             // no other is left, as the chain still tries it
             return Warning(job: job, route: r, fallback: ok.first { out[$0]?.down != true } ?? ok.first)
@@ -143,10 +146,15 @@ public enum AICredit {
     /// The routes to check: the AIs the preparation, the tips and the notes use, once each, connected, not a rejected
     /// key, never the model on this Mac (it has no credit). An account (Claude, ChatGPT) gets the same one-word request:
     /// its usage report alone does not write the out state the warnings read.
-    public static func checkRoutes(chosen: [String: String], connected: Set<String>, rejected: Set<String>) -> [String] {
+    /// Fix round 8 (review): also a backup of a job (`orders`, each job's AIChain.order) that is out for credit or quota
+    /// now (`outNow`): no job uses it, so it was never checked again and its red row and the warning's "no AI can take
+    /// over" stayed after a top-up until Check now. A backup that is not out gets no request.
+    public static func checkRoutes(chosen: [String: String], connected: Set<String>, rejected: Set<String>,
+                                   orders: [String: [String]] = [:], outNow: Set<String> = []) -> [String] {
         var out: [String] = []
-        for job in ["prep", "tips", "after"] {
-            guard let r = chosen[job], r != "local", connected.contains(r), !rejected.contains(r), !out.contains(r) else { continue }
+        let backups = ["prep", "tips", "after"].flatMap { orders[$0] ?? [] }.filter { outNow.contains($0) }
+        for r in ["prep", "tips", "after"].compactMap({ chosen[$0] }) + backups {
+            guard r != "local", connected.contains(r), !rejected.contains(r), !out.contains(r) else { continue }
             out.append(r)
         }
         return out

@@ -358,12 +358,20 @@ def precheck_models(route: str, jobs: list) -> list:
 
 
 def quota_error(route: str, err: Optional[str]) -> bool:
-    """PB-132 fix round 7: a Gemini quota error (HTTP 429, RESOURCE_EXHAUSTED) that is neither a known short rate limit
-    (a per-minute violation, gemini_provider.error_codes "per-minute") nor read as no credit: words no rule knows, as
-    the prepaid credit wording is not verified against Google's docs. OpenAI's codes (insufficient_quota against
-    rate_limit_exceeded) are told apart already, so a plain OpenAI rate limit still never switches (rules/ai.yaml)."""
+    """PB-132: a quota or billing error on an API key in words no rule reads as no credit and that is not a known short
+    rate limit, so the provider's real wording (not verified against its docs) can never cost the notes: that one
+    request goes to the next AI, the key is not marked out. Fix round 7: Gemini, a 429 or RESOURCE_EXHAUSTED without a
+    per-minute violation. Fix round 8: OpenAI, a 429 without the code rate_limit_exceeded; the Claude API key, a 402
+    (Payment Required) or a 400 that names billing or credit. A known rate limit still never switches (rules/ai.yaml)."""
     e = (err or "").lower()
-    return route == "gemini" and ("http 429" in e or "resource_exhausted" in e) and "per-minute" not in e
+    if route == "gemini":
+        return ("http 429" in e or "resource_exhausted" in e) and "per-minute" not in e
+    if route == "openai":
+        return "http 429" in e and "rate_limit_exceeded" not in e
+    if route == "api":
+        return "error code: 402" in e or "http 402" in e or (
+            "error code: 400" in e and ("billing" in e or "credit" in e))
+    return False
 
 
 def out_reason(route: str, err: Optional[str]) -> Optional[str]:
