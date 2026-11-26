@@ -2886,6 +2886,49 @@ opens the key in Settings > AI. A timeout or a lost connection does not clear th
 key again (or a new one): once it passes its check, or a job on it answers again, the mark and the alerts go. The jobs
 stay on the AI they moved to; choose the key's AI again in Settings > AI if you want it back.
 
+**No credit or quota (PB-132).** A key can be valid while its account has no money left (a negative balance in Google
+AI Studio, an empty Claude or OpenAI balance), a Gemini quota can be used up, and an account can reach its plan's
+usage limit. Pacenote shows these as their own states, "no credit or quota" and, for a used-up Gemini quota, "quota
+reached", apart from "key rejected" and "not answering":
+
+- **The check.** 60 s after launch, when Get ready opens, when a preparation starts or joins the line and when a call
+  starts, Pacenote sends the smallest possible request (a one-word answer, the job's own model on an OpenAI or Gemini
+  key) to each AI the preparation, the tips and the notes use, at most once per 30 minutes per AI. It costs a fraction
+  of a cent. A real request is needed: the providers' free model lists still answer with no credit, so the key check
+  in Settings cannot see it. A lost connection, a timeout or a short rate limit changes nothing. A check that got no
+  answer, or that found the AI out (also a backup AI that no job uses now), runs again at the next of these moments,
+  so a top-up is seen there without **Check now**.
+- **Before the call.** When the AI of the notes or the tips has no credit or quota, Get ready and the menu bar panel
+  say so and name the AI that takes over (never one past its monthly spending limit in Settings > AI, which Pacenote
+  skips), preferring one that answers now ("Notes: Gemini API has no credit or quota. Claude account will make the
+  notes."), or say "Notes will not be made" when no other AI can. The menu bar icon gets a dot (red when nothing can
+  take over).
+- **During and after the call.** An AI that runs out moves the job to the next AI of the chain, the same way as a
+  rejected key, and the switch is listed like any other. The call page says which AI made the notes ("Notes made by
+  Claude account"). A 429 on an OpenAI or Gemini key that is neither a known no-credit or quota error nor a short rate
+  limit is an unknown error: that one request still goes to the next AI when one is on, so the notes are made, and
+  the key is not marked out, so no warning shows.
+- **Where to fix it.** Settings > AI (on top) and the AI status icon show the state with **Open billing page**: Claude
+  API console.anthropic.com/settings/billing, OpenAI platform.openai.com/settings/organization/billing/overview,
+  Gemini ai.studio/projects, Claude account claude.ai/settings/usage, ChatGPT account chatgpt.com/settings/usage. Once
+  you top up, the next check or request that passes clears the state.
+- **What counts** (checked against the providers' own sources on 26.11, except the Gemini billing-off and "limit: 0"
+  rules, kept from 0.9.3 and from Google's own Gemini CLI):
+  - Claude API: HTTP 400 "Your credit balance is too low to access the Anthropic API." or HTTP 402 billing_error
+    (platform.claude.com/docs/en/api/errors, code.claude.com/docs/en/errors). A 400 without that phrase is a request
+    error.
+  - OpenAI API: HTTP 429 of type insufficient_quota, whatever its code (insufficient_quota, credit_balance_exhausted,
+    organization_usage_limit_exceeded; developers.openai.com/api/docs/guides/error-codes). A plain 429
+    rate_limit_exceeded is not.
+  - Gemini API: no credit is "Your prepayment credits are depleted" (HTTP 429 RESOURCE_EXHAUSTED, on some accounts
+    HTTP 402), or billing off (FAILED_PRECONDITION). Quota reached is a 429 RESOURCE_EXHAUSTED that names a daily
+    quota or says "limit: 0" (even next to a per-minute limit), or says "exceeded your current quota" without a
+    per-minute limit. A per-minute limit alone is a short rate limit.
+  - Claude account: the plan's usage limit in its own words (usage limit, 5-hour, session or weekly limit, out of
+    usage), and "Credit balance is too low"; any other limit (a rate, context, output or file size limit) is not.
+    ChatGPT account: its own words (usage limit, hit your limit, purchase more credits).
+  - Logs and analytics name only the AI and the state, never a key, a balance or the text of a request.
+
 **The status icon.** On Home (top bar, next to the setup pill) and in the tips window header:
 
 | Icon | When |

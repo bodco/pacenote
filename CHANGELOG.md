@@ -72,6 +72,22 @@ Pacenote. Earlier versions are described in the commit messages and in
   with a server that does not have them nothing changes except the new Touch ID switch. The staff Reset 2FA, the
   organization policy, the email notice and the console sign-in are server and console work.
 
+- **An AI with no credit or quota left is caught before the call, and the notes go to another AI (PB-132).** A key
+  can be valid while its account has no money left (a negative balance in Google AI Studio, an empty Claude or
+  OpenAI balance), so the key check passed and the notes failed after the call. Now "no credit or quota" is its own
+  state, apart from "key rejected" and "not answering"; a used-up Gemini quota shows as "quota reached".
+  - **Check:** the smallest request (a one-word answer, a fraction of a cent) to each AI the preparation, the tips and
+    the notes use, 60 s after launch, when Get ready opens, when a preparation starts and when a call starts; at most
+    once per 30 minutes per AI. An AI found out is checked again at the next of these moments, so a top-up clears the
+    warning without Check now.
+  - **Before the call:** Get ready and the menu bar panel say which AI has no credit and name the one that takes
+    over, or say "Notes will not be made".
+  - **During and after the call:** an AI that runs out switches to the next one as a rejected key does, and the call
+    page says which AI made the notes ("Notes made by Claude account").
+  - **Settings > AI and the AI status icon** show the state with Open billing page.
+  - What counts follows the providers' own error descriptions (Anthropic, OpenAI, Google), listed with sources in the
+    docs; a short rate limit never counts. Logs and analytics name only the AI and the state, never a key, a balance
+    or request text. Out of scope: the balance amount, buying credit.
 - **A rejected API key is no longer offered as an AI, and you see it at once (PB-97).** Before, a Claude API, OpenAI
   API or Gemini API key that the provider rejected (HTTP 401 or 403) stayed in every AI picker, the automatic choice
   could still put a job on it, and the only sign was inside the key's details. Now a key that fails its check in

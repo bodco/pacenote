@@ -79,13 +79,14 @@ struct SheetPrepView: View {
             }
             .padding(.horizontal, 24).frame(minHeight: 52)
             Divider()
+            NoCreditWarnings(inset: EdgeInsets(top: 8, leading: 24, bottom: 0, trailing: 24))   // PB-132: notes or tips on an AI with no credit
             if draft.mode == .quick { SheetQuickView(draft: draft) } else { SheetExpertView(draft: draft) }
         }
         .background(PN.C.bg)
         .frame(minWidth: 720, minHeight: 600)
         // PB-96: the sign-in is checked again when Get ready opens and when the app comes back (a sign-in in Terminal),
         // and the route lines redraw on its answer and on the out state's next check time
-        .onAppear { draft.checkSources(); PrepRunner.shared.refreshAuth() }
+        .onAppear { draft.checkSources(); PrepRunner.shared.refreshAuth(); AIRoute.checkCredit("get ready") }   // PB-132
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             PrepRunner.shared.refreshAuth(); draft.objectWillChange.send()
         }

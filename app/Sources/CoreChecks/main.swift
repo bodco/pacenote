@@ -7700,5 +7700,6 @@ func salesScorePB113() {
 }
 salesScorePB113()
 setupPageExitPB134()
+aiCreditPB132()
 print("core checks: \(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

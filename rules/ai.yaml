@@ -40,7 +40,10 @@ routes:
     Caching is implicit (a stable prefix of 4,096 tokens or more, no write charge). An answer cut by the output limit
     follows the OpenAI rules (a whole JSON object at the start is kept, otherwise asked once more with three times
     the limit). Errors name only the status and a string code, never the message. 0.10.0: an outage (402,
-    quota_exceeded, failed_precondition, 401/403) moves the job down the chain below. Available for tips, after-call jobs and the preparation
+    the prepaid credit gone ("Your prepayment credits are depleted", 429 or 402), failed_precondition, 401/403: reason
+    credit; a quota used up, reason quota: a daily quota or "limit: 0" (Gemini CLI's own rule), even next to a
+    per-minute violation, or "exceeded your current quota" without one) moves the job down the chain below; a
+    per-minute RESOURCE_EXHAUSTED alone, whatever Google reason it carries, is a passing rate limit (PB-132). Available for tips, after-call jobs and the preparation
     (livetips_m0.geminiprep). With tips on Gemini the deep folder lookup follows the preparation's way (deep_lookup).
   gemini_fallback: |
     Replaced in 0.10.0 by the chain below (the setting is no longer shown or read when the app sends a chain).
@@ -179,8 +182,12 @@ chain: |
   model on this Mac is on in the chain: LT_LOCAL_FALLBACK=0 means no step, then nothing is sent). The worker reads the
   PM's ceilings, AI reading on or off and local overflow from LT_EVIDENCE_LIMITS (PB-88).
   What switches: a runtime outage, not only a static check: Codex "usage limit reached", a plan limit, out of credits,
-  a 429 with a quota or limit code (insufficient_quota, quota_exceeded), a bad key (401/403), signed out, not installed.
-  A plain short rate limit (429 rate_limit_exceeded) or a timeout never switches. The out AI is marked in
+  a 429 with a quota or limit code (OpenAI type insufficient_quota, a Gemini quota used up), Claude API "credit balance
+  is too low" or billing_error, a bad key (401/403), signed out, not installed.
+  A plain short rate limit (429 rate_limit_exceeded, a Gemini per-minute quota) or a timeout never switches. PB-132:
+  a 429 on an OpenAI or Gemini key that is neither (an unknown error: Gemini 429 or RESOURCE_EXHAUSTED without a
+  per-minute violation, OpenAI 429 without rate_limit_exceeded) gives that one request to the next AI without marking
+  the key out, so the notes are made. A Claude API 400 without "credit balance is too low" is a request error. The out AI is marked in
   state/ai-routes.json with "until" when the error names a reset time ("try again at 12:48 PM", "resets 9am", "try
   again in 2 hours", Claude Code's "limit reached|<unix time>"), else it is checked again every 15 minutes; the job
   goes back to the chosen AI once it answers. PB-97: a key route (api, openai, gemini) out for a bad key also gets

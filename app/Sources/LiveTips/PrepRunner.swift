@@ -342,6 +342,9 @@ final class PrepRunner: ObservableObject {
     /// Starts the prep. Returns an error line, or nil when it started.
     func start(_ r: Request, route forced: String? = nil) -> String? {
         if running { return L("prep.err.running") }
+        // PB-132 fix round 5: every preparation checks the AIs' credit (Get ready, the queue, Freshness, Live prep,
+        // the sheet); the 30-minute and no-overlap guards make a repeat free
+        AIRoute.checkCredit("preparation")
         // 0.10.0 (Meeting Sheet, phase 3, PM 12.11): Prepare builds a Meeting Sheet for every call type except
         // Transcript (no old briefs any more; SheetRunner writes the live files from the sheet). The path below stays
         // 0.10.0 (Meeting Sheet, round 2, L5): Prepare again during the call refreshes the call's sheet too (the
