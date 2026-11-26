@@ -1337,8 +1337,13 @@ class Engine:
         passes the diet of its own level and is made orange in _topic_record. The streamed gist decides for its full
         tip: the full tip of a gist on screen is only checked for a contradiction. Meeting-role tips keep their own
         limits; a warning (rules/diet.yaml > topic_gate > triggers) and a tip from the PM's own line are never held."""
-        trigger = run.trigger if run.trigger not in (None, "", "none") else obj.get("trigger", "none")
-        if run.span.get("meeting") or run.line.speaker == "me" or not self.topic_gate.gated(trigger):
+        # a warning by either trigger (the run's or the card's own, as the saved card and the replay read it) is never
+        # held; a streamed line has no trigger of its own
+        run_trigger = run.trigger if run.trigger not in (None, "", "none") else None
+        trigger = obj.get("trigger") or run_trigger or "none"
+        warning = not self.topic_gate.gated(trigger) or (run_trigger and not self.topic_gate.gated(run_trigger))
+        if run.span.get("meeting") or run.line.speaker == "me" or warning:
+            run.span.pop("topic_reask", None)  # a warning keeps its level even if its streamed line looked like a re-ask
             return None
         if run.side is None:
             run.side = self.speakers.side(run.line)
@@ -1346,12 +1351,14 @@ class Engine:
             if run.kept:
                 why, rep = None, bool(run.span.get("topic_reask"))
             else:
-                why, rep = self.topic_gate.judge(obj, run.line.text, now, run.uid, ours=run.side == "team")
+                why, rep = self.topic_gate.judge(obj, run.line.text, now, run.uid, ours=run.side == "team",
+                                                 direct=trigger in topic_gate.DIRECT)
             if not why and full:
                 why = self.topic_gate.contradiction(obj, now, run.uid)
         if why:
             run.span["topic_gate"] = why
             return why
+        run.span.pop("topic_gate", None)       # a streamed line held earlier, its full card passes
         if rep:
             run.span["topic_reask"] = True
         return None

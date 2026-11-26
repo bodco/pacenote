@@ -2099,7 +2099,7 @@
 "gist": "Tip 69",
 "gist_at": 36183.0,
 "line_id": 17,
-"outcome": "topic_covered",
+"outcome": "topic_repeat",
 "route": "periodic",
 "seg_end": 36182.0,
 "signals": [],
@@ -2108,7 +2108,7 @@
 "tip_done": 36183.0,
 "tip_start": 36183.0,
 "to_pm": false,
-"topic_gate": "topic_covered",
+"topic_gate": "topic_repeat",
 "written": 36183.0
 },
 {
@@ -2136,7 +2136,7 @@
 "gist": "Tip 1",
 "gist_at": 36214.0,
 "line_id": 20,
-"outcome": "topic_covered",
+"outcome": "topic_repeat",
 "route": "direct",
 "seg_end": 36213.0,
 "signals": [
@@ -2148,7 +2148,7 @@
 "tip_done": 36214.0,
 "tip_start": 36214.0,
 "to_pm": true,
-"topic_gate": "topic_covered",
+"topic_gate": "topic_repeat",
 "written": 36214.0
 },
 {
@@ -2305,7 +2305,7 @@
 "gist": "Tip 59",
 "gist_at": 36320.0,
 "line_id": 31,
-"outcome": "topic_covered",
+"outcome": "topic_repeat",
 "route": "classify",
 "seg_end": 36319.0,
 "signals": [
@@ -2316,7 +2316,7 @@
 "tip_done": 36320.0,
 "tip_start": 36320.0,
 "to_pm": false,
-"topic_gate": "topic_covered",
+"topic_gate": "topic_repeat",
 "written": 36320.0
 },
 {
@@ -2658,7 +2658,7 @@
 "gist": "Tip 47",
 "gist_at": 36572.0,
 "line_id": 59,
-"outcome": "topic_covered",
+"outcome": "topic_repeat",
 "route": "periodic",
 "seg_end": 36571.0,
 "signals": [],
@@ -2667,7 +2667,7 @@
 "tip_done": 36572.0,
 "tip_start": 36572.0,
 "to_pm": false,
-"topic_gate": "topic_covered",
+"topic_gate": "topic_repeat",
 "written": 36572.0
 },
 {
@@ -2796,7 +2796,7 @@
 "gist": "Tip 85",
 "gist_at": 36654.0,
 "line_id": 68,
-"outcome": "topic_covered",
+"outcome": "topic_repeat",
 "route": "classify",
 "seg_end": 36653.0,
 "signals": [
@@ -2807,7 +2807,7 @@
 "tip_done": 36654.0,
 "tip_start": 36654.0,
 "to_pm": false,
-"topic_gate": "topic_covered",
+"topic_gate": "topic_repeat",
 "written": 36654.0
 },
 {
@@ -2986,7 +2986,7 @@
 "gist": "Tip 87",
 "gist_at": 36816.0,
 "line_id": 86,
-"outcome": "topic_covered",
+"outcome": "topic_repeat",
 "route": "direct",
 "seg_end": 36815.0,
 "signals": [
@@ -2998,7 +2998,7 @@
 "tip_done": 36816.0,
 "tip_start": 36816.0,
 "to_pm": true,
-"topic_gate": "topic_covered",
+"topic_gate": "topic_repeat",
 "written": 36816.0
 },
 {
@@ -3007,7 +3007,7 @@
 "gist": "Tip 26",
 "gist_at": 36824.0,
 "line_id": 88,
-"outcome": "topic_covered",
+"outcome": "topic_repeat",
 "route": "direct",
 "seg_end": 36823.0,
 "signals": [
@@ -3019,7 +3019,7 @@
 "tip_done": 36824.0,
 "tip_start": 36824.0,
 "to_pm": true,
-"topic_gate": "topic_covered",
+"topic_gate": "topic_repeat",
 "written": 36824.0
 },
 {

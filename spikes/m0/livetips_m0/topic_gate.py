@@ -13,8 +13,9 @@ requirement, a promise of the PM, a wrong number) and a tip from the PM's own li
    wording or new facts, judged on the other side's trigger line (never on the card's text: the model rewords every
    card). Otherwise topic_repeat. An answer the engine searched itself has no line of its own: it is shown when it
    brings a number or a name the topic has not shown.
-2. The PM (or a teammate: a voice on the PM's side) answered the topic aloud after its card, in words of the card's
-   answer: follow-ups are topic_covered, unless the trigger line brings a number or a name not seen on the topic yet.
+2. The PM (or a teammate: a voice on the PM's side) answered the topic aloud after its card, in words of the topic and
+   of the card's answer: follow-ups are topic_covered, unless the trigger line brings a number or a name not seen on
+   the topic yet, or it is a new direct question to the PM in new words (shown as a re-ask, orange).
 3. A card shown as a re-ask is never red (red is for a new direct question).
 4. A card that states the opposite of a card shown in the last contradiction_window_s on the same fact (a yes and a
    no to one question, or a clause with and one without a negation naming one number and name) is not shown.
@@ -49,6 +50,7 @@ DEFAULTS = {"enabled": True, "window_s": 180, "topic_overlap_min": 0.5, "reask_m
                          "reflect", "add_fact", "none"],
             "new_ask_words_min": 2, "new_ask_share_min": 0.5, "cover_words_min": 6, "cover_overlap_min": 2, "contradiction_window_s": 60,
             "contradiction_anchors_min": 2}
+DIRECT = ("direct_question", "red_direct_question")     # a direct question to the PM
 
 # Function words of English and Ukrainian (and the words every card has), never a topic or a new wording.
 STOP = set("""
@@ -262,10 +264,11 @@ class TopicGate:
         return self.enabled and str(trigger or "none") in set(self.cfg["triggers"])
 
     def judge(self, card: dict, line_text: str, now: float, uid: str = "", searched: bool = False,
-              ours: bool = False) -> Tuple[Optional[str], bool]:
+              ours: bool = False, direct: bool = False) -> Tuple[Optional[str], bool]:
         """(why it is not shown or None, whether it is a re-ask on a topic shown in the window). A re-ask is never red.
         searched: an answer the engine searched by itself (no line of its own) passes with a number or a name the
-        topic has not shown. ours: the trigger line is a teammate's, which is no re-ask on the other side's topic."""
+        topic has not shown. ours: the trigger line is a teammate's, which is no re-ask on the other side's topic.
+        direct: a direct question to the PM; on a covered topic it still passes as a re-ask when asked in new words."""
         if not self.enabled:
             return None, False
         key = topic_key(card)
@@ -280,7 +283,8 @@ class TopicGate:
         elif searched:
             why = None if self._new_fact(claim_text(card), hits) else ("topic_covered" if covered else "topic_repeat")
         elif covered:
-            why = None if self._new_fact(line_text, hits) else "topic_covered"
+            fresh = self._new_fact(line_text, hits) or (direct and not ours and self.new_ask(line_text, hits))
+            why = None if fresh else "topic_covered"
         elif ours and any(t.theirs for t in hits):
             why = "topic_repeat"                # a teammate talking on the client's question does not ask it again
         else:
@@ -347,17 +351,18 @@ class TopicGate:
     def cover(self, text: str, now: float, teammate: bool = False) -> None:
         """The PM or a teammate said the answer: a line (not a question) on a topic shown before that repeats words
         of its cards' answer (phrase, items) answers it. A teammate answers the other side's questions; on a talk
-        among teammates (an internal call) their lines are the talk itself, only the PM's answer counts."""
+        among teammates (an internal call) their lines are the talk itself, only the PM's answer counts. The line must
+        say a word of the topic itself (a shared date or name alone is another point), and covering does not restart
+        the topic's window."""
         if not self.enabled or len(_words(text)) < int(self.cfg["cover_words_min"]) or is_question(text):
             return
         st = stems(text)
         for t in self.topics:
             if teammate and not t.theirs:
                 continue
-            on_it = t.key & st or st & t.anchors        # the topic's words, or one of its numbers and names
+            on_it = {x for x in t.key & st if not NUM.match(x)}
             if now - t.last_at <= float(self.cfg["window_s"]) and on_it and len(st & t.answer) >= int(self.cfg["cover_overlap_min"]):
                 t.covered_at = now
-                t.last_at = now
 
 
 def demote(card: dict) -> dict:
@@ -460,7 +465,8 @@ def replay(recs: List[dict], lines: list, team: set, cfg: dict, trace: Optional[
         elif kind == "heard_answer":
             why = gate.contradiction(card, at, uid)
         else:
-            why, rep = gate.judge(card, trigger, at, uid, searched=kind == "searched", ours=ours)
+            why, rep = gate.judge(card, trigger, at, uid, searched=kind == "searched", ours=ours,
+                                  direct=str(card.get("trigger") or "") in DIRECT)
             why = why or gate.contradiction(card, at, uid)
         if trace is not None:
             trace.append((r.get("at"), kind, why, rep, trigger, card))

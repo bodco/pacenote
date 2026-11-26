@@ -41,7 +41,8 @@ topic_gate:
   new_ask_words_min: 2          # a re-ask: a question of the other side with 2+ stems the topic has not had
   new_ask_share_min: 0.5        # and at least half of the question's stems new (or a number not seen on the topic)
   cover_words_min: 6            # the PM's or a teammate's line of 6+ words
-  cover_overlap_min: 2          # sharing 2+ stems with the topic's cards covers it: follow-ups only with a new number or name
+  cover_overlap_min: 2          # a line with a word of the topic sharing 2+ stems with its cards covers it: follow-ups only
+                                # with a new number or name, or a new direct question to the PM in new words (orange)
   contradiction_window_s: 60    # no card that says the opposite of one shown in the last 60 s on the same fact
   contradiction_anchors_min: 2  # same fact: a number and a name in common
 long_kinds: [speech, agenda, sos, catch_up, your_turn]   # may exceed the length limits

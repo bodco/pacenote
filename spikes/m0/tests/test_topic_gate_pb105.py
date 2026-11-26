@@ -7,14 +7,14 @@ import json
 from livetips_m0 import call_layout, topic_gate as tg
 from test_engine import _feed, _meeting_engine, _out
 
-Q1 = "[10:00:00] Other [S2] (en): Can we sync the Stripe prices with Facebook?"
-Q2 = "[10:00:20] Other [S2] (en): So can the Stripe prices match Facebook?"
-Q3 = "[10:00:40] Other [S2] (en): The Stripe prices and Facebook prices, can they match?"
+Q1 = "[10:00:00] Other [S2] (en): Can we sync the Ledgerly prices with Bluebird?"
+Q2 = "[10:00:20] Other [S2] (en): So can the Ledgerly prices match Bluebird?"
+Q3 = "[10:00:40] Other [S2] (en): The Ledgerly prices and Bluebird prices, can they match?"
 
-GISTS = ["🟠 Mike asks if Stripe prices can follow Facebook", "🟠 Price sync question about the store listing",
+GISTS = ["🟠 Mike asks if Ledgerly prices can follow Bluebird", "🟠 Price sync question about the store listing",
          "🟠 Another word on matching the subscription amounts", "🟠 The billing difference comes up again"]
-TOPICS = ["Stripe and Facebook prices", "Stripe prices vs Facebook", "Price sync of Stripe with Facebook",
-          "Stripe and Facebook prices again"]
+TOPICS = ["Ledgerly and Bluebird prices", "Ledgerly prices vs Bluebird", "Price sync of Ledgerly with Bluebird",
+          "Ledgerly and Bluebird prices again"]
 
 
 def _resp(level="orange", trigger="question_any"):
@@ -27,7 +27,7 @@ def _resp(level="orange", trigger="question_any"):
         n["i"] += 1
         return json.dumps({"gist": GISTS[i] if level != "red" else "🎯" + GISTS[i][1:], "level": level,
                            "topic": TOPICS[i], "trigger": trigger,
-                           "phrase": "Price sync with Facebook to match Stripe is planned for the next phase, case {}.".format(i)})
+                           "phrase": "Price sync with Bluebird to match Ledgerly is planned for the next phase, case {}.".format(i)})
     return resp
 
 
@@ -51,32 +51,32 @@ def test_question_to_anyone_repeat_is_held_within_the_window(tmp_path):
 def test_after_the_window_the_topic_may_come_back(tmp_path):
     eng, clock = _meeting_engine(tmp_path, _resp(), answer_any=True)
     _feed(eng, clock, Q1, 1, 36001)
-    _feed(eng, clock, "[10:03:30] Other [S2] (en): So can the Stripe prices match Facebook?", 2, 36211)
+    _feed(eng, clock, "[10:03:30] Other [S2] (en): So can the Ledgerly prices match Bluebird?", 2, 36211)
     tips, _ = _out(tmp_path)
     assert len(_shown(tips)) == 2
 
 
 def test_a_new_question_on_the_topic_passes_and_the_cap_holds():
     g = tg.TopicGate()
-    card = {"topic": "Stripe and Facebook prices", "phrase": "Price sync is planned for the next phase."}
-    g.record(card, "Can we sync the Stripe prices with Facebook?", 0.0, "a")
+    card = {"topic": "Ledgerly and Bluebird prices", "phrase": "Price sync is planned for the next phase."}
+    g.record(card, "Can we sync the Ledgerly prices with Bluebird?", 0.0, "a")
     # new wording: a question with stems the topic has not had
     q = "What does the vendor contract say about refunds for annual plans?"
-    assert g.judge({"topic": "Stripe prices"}, q, 10.0, "b") == (None, True)
+    assert g.judge({"topic": "Ledgerly prices"}, q, 10.0, "b") == (None, True)
     # a statement on the topic is talk, not a new ask
-    assert g.judge({"topic": "Stripe prices"}, "Vendor contracts and refunds for annual plans differ.", 10.0, "b")[0] == "topic_repeat"
+    assert g.judge({"topic": "Ledgerly prices"}, "Vendor contracts and refunds for annual plans differ.", 10.0, "b")[0] == "topic_repeat"
     # new facts: a number the topic has not had
-    assert g.judge({"topic": "Stripe prices"}, "Is it 49 per month now?", 10.0, "b") == (None, True)
-    g.record({"topic": "Stripe prices"}, q, 10.0, "b", reask=True)
-    g.record({"topic": "Stripe prices"}, "Is it 49 per month now?", 20.0, "c", reask=True)
-    assert g.judge({"topic": "Stripe price sync"}, "Who signs the invoice templates for Canada?", 30.0, "d")[0] == "topic_repeat"
+    assert g.judge({"topic": "Ledgerly prices"}, "Is it 61 per month now?", 10.0, "b") == (None, True)
+    g.record({"topic": "Ledgerly prices"}, q, 10.0, "b", reask=True)
+    g.record({"topic": "Ledgerly prices"}, "Is it 61 per month now?", 20.0, "c", reask=True)
+    assert g.judge({"topic": "Ledgerly price sync"}, "Who signs the invoice templates for Canada?", 30.0, "d")[0] == "topic_repeat"
 
 
 def test_topic_matcher_reads_inflection_and_two_languages():
     k = tg.topic_key
-    assert tg.overlap(k({"topic": "Ціни Stripe і Facebook"}), k({"topic": "Синхронізація цін Stripe і Facebook"})) >= 0.5
-    assert tg.overlap(k({"topic": "NGINX risk"}), k({"topic": "Ризики Nginx і Java"})) >= 0.5
-    assert tg.overlap(k({"topic": "Розділення ручних оплат"}), k({"topic": "Nginx and Java status"})) < 0.5
+    assert tg.overlap(k({"topic": "Ціни Ledgerly і Bluebird"}), k({"topic": "Синхронізація цін Ledgerly і Bluebird"})) >= 0.5
+    assert tg.overlap(k({"topic": "QUOKKA risk"}), k({"topic": "Ризики Quokka і Kestrel"})) >= 0.5
+    assert tg.overlap(k({"topic": "Розклад нічних звітів"}), k({"topic": "Quokka and Kestrel status"})) < 0.5
     assert k({"kind": "answer", "q": "find: release date"}) == tg.stems("release date")
 
 
@@ -84,8 +84,8 @@ def test_topic_matcher_reads_inflection_and_two_languages():
 def test_pm_answer_aloud_suppresses_follow_ups(tmp_path):
     eng, clock = _meeting_engine(tmp_path, _resp(), answer_any=True)
     _feed(eng, clock, Q1, 1, 36001)
-    _feed(eng, clock, "[10:00:10] Me (en): The Stripe price sync with Facebook is planned for the next phase.", 2, 36011)
-    _feed(eng, clock, "[10:00:30] Other [S2] (en): Why can the vendor not change the Stripe prices on Facebook today?", 3, 36031)
+    _feed(eng, clock, "[10:00:10] Me (en): The Ledgerly price sync with Bluebird is planned for the next phase.", 2, 36011)
+    _feed(eng, clock, "[10:00:30] Other [S2] (en): Why can the vendor not change the Ledgerly prices on Bluebird today?", 3, 36031)
     tips, timing = _out(tmp_path)
     assert len(_shown(tips)) == 1
     assert [s for s in timing if s.get("outcome") == "topic_covered"], timing
@@ -97,11 +97,75 @@ def test_teammate_answer_aloud_suppresses_follow_ups(tmp_path):
                                "roster": [{"name": "Emily R.", "side": "team"}, {"name": "David K.", "side": None}]}))
     eng, clock = _meeting_engine(tmp_path, _resp(), answer_any=True, speakers_file=str(spk))
     _feed(eng, clock, Q1, 1, 36001)
-    _feed(eng, clock, "[10:00:10] Other [S1] (en): The Stripe price sync with Facebook is planned for the next phase.", 2, 36011)
-    _feed(eng, clock, "[10:00:30] Other [S2] (en): Why can the vendor not change the Stripe prices on Facebook today?", 3, 36031)
+    _feed(eng, clock, "[10:00:10] Other [S1] (en): The Ledgerly price sync with Bluebird is planned for the next phase.", 2, 36011)
+    _feed(eng, clock, "[10:00:30] Other [S2] (en): Why can the vendor not change the Ledgerly prices on Bluebird today?", 3, 36031)
     tips, timing = _out(tmp_path)
     assert len(_shown(tips)) == 1
     assert [s for s in timing if s.get("outcome") == "topic_covered"], timing
+
+
+COVERED_CARD = {"topic": "Ledgerly and Bluebird prices", "phrase": "Price sync with Bluebird ships on 14 March, Ledgerly first."}
+NEW_DIRECT = "Alex, who approves the refund policy for annual plans?"
+
+
+def test_cover_needs_the_topic_words_and_does_not_restart_the_window():
+    """Before: a PM line sharing only a date and a name with the card covered the topic (and restarted its window),
+    so a new direct question a few seconds later got no card although nobody had answered it."""
+    g = tg.TopicGate()
+    g.record(COVERED_CARD, "Can we sync the Ledgerly prices with Bluebird?", 0.0, "a")
+    g.cover("We moved the review to 14 March for everyone, March works.", 10.0)
+    assert all(t.covered_at is None for t in g.topics)
+    assert g.judge({"topic": "Ledgerly prices"}, NEW_DIRECT, 20.0, "b", direct=True) == (None, True)
+    g2 = tg.TopicGate()
+    g2.record(COVERED_CARD, "Can we sync the Ledgerly prices with Bluebird?", 0.0, "a")
+    g2.cover("The Ledgerly price sync with Bluebird ships on 14 March.", 100.0)
+    assert g2.topics[0].covered_at == 100.0 and g2.topics[0].last_at == 0.0
+    assert g2.judge({"topic": "Ledgerly prices"}, "So can they sync?", 185.0, "c") == (None, False)
+
+
+def test_a_covered_topic_still_takes_a_new_direct_question():
+    g = tg.TopicGate()
+    g.record(COVERED_CARD, "Can we sync the Ledgerly prices with Bluebird?", 0.0, "a")
+    g.cover("The Ledgerly price sync with Bluebird ships on 14 March.", 10.0)
+    # a new direct question to the PM in new words: a re-ask (orange), not covered
+    assert g.judge({"topic": "Ledgerly prices"}, NEW_DIRECT, 20.0, "b", direct=True) == (None, True)
+    # the same question to anyone, or a direct one in the old words: still covered
+    assert g.judge({"topic": "Ledgerly prices"}, NEW_DIRECT, 20.0, "b")[0] == "topic_covered"
+    assert g.judge({"topic": "Ledgerly prices"}, "Alex, can the Ledgerly prices sync with Bluebird?", 20.0, "b",
+                   direct=True)[0] == "topic_covered"
+
+
+def test_a_new_direct_question_after_the_pm_answered_gets_an_orange_card(tmp_path):
+    eng, clock = _meeting_engine(tmp_path, _resp(level="red", trigger="direct_question"))
+    _feed(eng, clock, "[10:00:00] Other [S2] (en): Alex, can we sync the Ledgerly prices with Bluebird?", 1, 36001)
+    _feed(eng, clock, "[10:00:10] Me (en): The Ledgerly price sync with Bluebird is planned for the next phase.", 2, 36011)
+    _feed(eng, clock, "[10:01:10] Other [S2] (en): Alex, what does the vendor contract say about refunds there?", 3, 36071)
+    tips, _ = _out(tmp_path)
+    full = _shown(tips)
+    assert len(full) == 2, full
+    assert full[0]["level"] == "red" and full[1]["level"] == "orange", full
+
+
+def test_a_warning_on_a_shown_topic_keeps_its_level(tmp_path):
+    """A warning (new_requirement) is never held and never made orange, even when its streamed first line (no
+    trigger yet) was judged a re-ask."""
+    n = {"i": 0}
+
+    def resp(model, user):
+        if "ROLE classify" in user:
+            return json.dumps({"need_tip": True, "level": "orange", "trigger": "question_any", "topic": "prices"})
+        n["i"] += 1
+        first = n["i"] == 1
+        return json.dumps({"gist": ("🟠 " if first else "🔴 ") + GISTS[0][2:], "level": "orange" if first else "red",
+                           "topic": TOPICS[0], "trigger": "question_any" if first else "new_requirement",
+                           "phrase": "Price sync with Bluebird to match Ledgerly is planned, case {}.".format(n["i"])})
+    eng, clock = _meeting_engine(tmp_path, resp, answer_any=True)
+    _feed(eng, clock, Q1, 1, 36001)
+    _feed(eng, clock, "[10:01:10] Other [S2] (en): Alex, what does the vendor contract say about refunds there?", 2, 36071)
+    tips, _ = _out(tmp_path)
+    full = _shown(tips)
+    assert len(full) == 2, full
+    assert full[1]["level"] == "red", full[1]
 
 
 def test_a_client_voice_does_not_cover():
@@ -125,7 +189,7 @@ def test_a_red_re_ask_is_shown_orange(tmp_path):
     """Before: a direct question to the PM is red, and the red diet only matched a near-identical topic string, so
     the second red card on the same topic came as red again."""
     eng, clock = _meeting_engine(tmp_path, _resp(level="red", trigger="direct_question"))
-    _feed(eng, clock, "[10:00:00] Other [S2] (en): Alex, can we sync the Stripe prices with Facebook?", 1, 36001)
+    _feed(eng, clock, "[10:00:00] Other [S2] (en): Alex, can we sync the Ledgerly prices with Bluebird?", 1, 36001)
     _feed(eng, clock, "[10:01:10] Other [S2] (en): Alex, what does the vendor contract say about refunds there?", 2, 36071)
     tips, _ = _out(tmp_path)
     full = _shown(tips)
@@ -143,54 +207,54 @@ def test_demote_keeps_other_levels():
 
 # ---------- acceptance 5: no two cards a minute apart that contradict ----------
 def test_contradiction_on_one_fact():
-    a = {"kind": "tip", "topic": "Stripe sync", "phrase": "Stripe sync was not in Phase 2."}
-    b = {"kind": "tip", "topic": "Stripe sync scope", "phrase": "Stripe sync was in Phase 2."}
+    a = {"kind": "tip", "topic": "Ledgerly sync", "phrase": "Ledgerly sync was not in Stage 4."}
+    b = {"kind": "tip", "topic": "Ledgerly sync scope", "phrase": "Ledgerly sync was in Stage 4."}
     assert tg.contradicts(a, b) and tg.contradicts(b, a)
-    # two facts, not one: "not in Phase 2" and "planned for Phase 3"
-    c = {"kind": "tip", "topic": "Stripe sync", "phrase": "It is planned for Phase 3, the change is small."}
+    # two facts, not one: "not in Stage 4" and "planned for Stage 5"
+    c = {"kind": "tip", "topic": "Ledgerly sync", "phrase": "It is planned for Stage 5, the change is small."}
     assert not tg.contradicts(a, c)
     # the same fact said twice agrees
-    assert not tg.contradicts(a, dict(a, phrase="Sync with Stripe was not part of Phase 2 either."))
+    assert not tg.contradicts(a, dict(a, phrase="Sync with Ledgerly was not part of Stage 4 either."))
     # a negation far from the fact is not about it
-    d = {"kind": "tip", "topic": "Stripe sync", "phrase": "Not started yet, it is an item of Phase 2 now."}
+    d = {"kind": "tip", "topic": "Ledgerly sync", "phrase": "Not started yet, it is an item of Stage 4 now."}
     assert not tg.contradicts(b, d)
     # answers that open with opposite yes and no to one question
-    y = {"kind": "answer", "q": "Was Stripe in Phase 2?", "gist": "🔎 Yes, Stripe for subscriptions was in it."}
-    n = {"kind": "answer", "q": "Was Stripe in Phase 2?", "gist": "🎯 Mike asks if Stripe was in Phase 2: no, it moved."}
+    y = {"kind": "answer", "q": "Was Ledgerly in Stage 4?", "gist": "🔎 Yes, Ledgerly for subscriptions was in it."}
+    n = {"kind": "answer", "q": "Was Ledgerly in Stage 4?", "gist": "🎯 Mike asks if Ledgerly was in Stage 4: no, it moved."}
     assert tg.verdict(y) == 1 and tg.verdict(n) == -1 and tg.contradicts(n, y)
     # other topic: no contradiction
-    assert not tg.contradicts(a, {"kind": "tip", "topic": "Audit logs", "phrase": "Audit logs were in Phase 2."})
+    assert not tg.contradicts(a, {"kind": "tip", "topic": "Audit logs", "phrase": "Audit logs were in Stage 4."})
 
 
 def test_contradiction_window_is_60_s():
     g = tg.TopicGate()
-    g.record({"kind": "tip", "topic": "Stripe sync", "phrase": "Stripe sync was not in Phase 2."}, "", 0.0, "a")
-    b = {"kind": "tip", "topic": "Stripe sync scope", "phrase": "Stripe sync was in Phase 2."}
+    g.record({"kind": "tip", "topic": "Ledgerly sync", "phrase": "Ledgerly sync was not in Stage 4."}, "", 0.0, "a")
+    b = {"kind": "tip", "topic": "Ledgerly sync scope", "phrase": "Ledgerly sync was in Stage 4."}
     assert g.contradiction(b, 59.0, "b") == "contradicts"
     assert g.contradiction(b, 61.0, "b") is None
 
 
 def test_a_search_answer_that_contradicts_the_card_on_screen_is_held(tmp_path, monkeypatch):
-    """Before: a search's answer passed no check at all; on the 24.11 call two answers 6 s apart said "not in
-    Phase 2" and "in Phase 2"."""
+    """Before: a search's answer passed no check at all; on a client call two answers 6 s apart said "not in
+    Stage 4" and "in Stage 4"."""
     from livetips_m0 import deep
 
     def tip(model, user):
         if "ROLE classify" in user:
             return json.dumps({"need_tip": True, "level": "orange", "trigger": "question_any", "topic": "scope"})
-        return json.dumps({"gist": "🟠 Mike asks if Stripe sync was in Phase 2", "level": "orange", "topic": "Stripe sync scope",
-                           "phrase": "Stripe sync was not in Phase 2, it is planned later."})
+        return json.dumps({"gist": "🟠 Mike asks if Ledgerly sync was in Stage 4", "level": "orange", "topic": "Ledgerly sync scope",
+                           "phrase": "Ledgerly sync was not in Stage 4, it is planned later."})
     eng, clock = _meeting_engine(tmp_path, tip, answer_any=True)
-    _feed(eng, clock, "[10:00:00] Other [S2] (en): Was the Stripe sync in Phase 2?", 1, 36001)
+    _feed(eng, clock, "[10:00:00] Other [S2] (en): Was the Ledgerly sync in Stage 4?", 1, 36001)
     eng._lookup_ok = lambda: True
     eng._prep_provider = lambda: None
     eng._project_snippets = lambda *a, **k: []
-    answers = iter([{"answered": True, "gist": "Yes, Stripe sync was in Phase 2.", "phrase": "Stripe sync was in Phase 2."},
+    answers = iter([{"answered": True, "gist": "Yes, Ledgerly sync was in Stage 4.", "phrase": "Ledgerly sync was in Stage 4."},
                     {"answered": True, "gist": "The audit log export ships on Friday.", "phrase": "Audit log export ships Friday."}])
     monkeypatch.setattr(deep, "local_lookup", lambda *a, **k: next(answers))
     clock["t"] = 36010
     eng.topic_gate.cfg["window_s"] = 0                 # no topic repeat: only the contradiction check is left
-    eng._run_deep("Stripe sync scope in Phase 2", "quiet", [])
+    eng._run_deep("Ledgerly sync scope in Stage 4", "quiet", [])
     clock["t"] = 36020
     eng._run_deep("audit log export date", "quiet", [])
     tips, timing = _out(tmp_path)
@@ -204,22 +268,22 @@ def test_a_searched_answer_on_a_shown_topic_counts_as_one_of_its_re_asks(tmp_pat
     the replay counted it, so live a topic could get more cards than the replay's numbers said."""
     eng, clock = _meeting_engine(tmp_path, _resp(), answer_any=True)
     with eng.lock:
-        eng.topic_gate.record({"topic": "Stripe and Facebook prices"}, "Can we sync the Stripe prices?", 36000.0, "u1")
-    for i, n in enumerate(("19", "99")):        # each brings a number the topic has not had: shown
-        out = {"kind": "answer", "uid": "s{}".format(i), "q": "Stripe and Facebook prices",
-               "gist": "🔎 The Stripe price is {} per month.".format(n)}
-        assert eng._answer_held(out, "Stripe and Facebook prices", "quiet", 36010.0 + i) is False
+        eng.topic_gate.record({"topic": "Ledgerly and Bluebird prices"}, "Can we sync the Ledgerly prices?", 36000.0, "u1")
+    for i, n in enumerate(("27", "85")):        # each brings a number the topic has not had: shown
+        out = {"kind": "answer", "uid": "s{}".format(i), "q": "Ledgerly and Bluebird prices",
+               "gist": "🔎 The Ledgerly price is {} per month.".format(n)}
+        assert eng._answer_held(out, "Ledgerly and Bluebird prices", "quiet", 36010.0 + i) is False
     assert [t.reasks for t in eng.topic_gate.topics] == [2]
-    out = {"kind": "answer", "uid": "s9", "q": "Stripe and Facebook prices", "gist": "🔎 The Stripe price is 49 now."}
-    assert eng._answer_held(out, "Stripe and Facebook prices", "quiet", 36020.0) is True
+    out = {"kind": "answer", "uid": "s9", "q": "Ledgerly and Bluebird prices", "gist": "🔎 The Ledgerly price is 61 now."}
+    assert eng._answer_held(out, "Ledgerly and Bluebird prices", "quiet", 36020.0) is True
 
 
 def test_retract_frees_the_topic(tmp_path):
     eng, clock = _meeting_engine(tmp_path, _resp(), answer_any=True)
     with eng.lock:
-        eng.topic_gate.record({"topic": "Stripe and Facebook prices"}, "Can we sync them?", 36000.0, "u1")
+        eng.topic_gate.record({"topic": "Ledgerly and Bluebird prices"}, "Can we sync them?", 36000.0, "u1")
     eng._retract("u1")
-    assert eng.topic_gate.judge({"topic": "Stripe prices"}, "Can we sync them?", 36010.0, "u2") == (None, False)
+    assert eng.topic_gate.judge({"topic": "Ledgerly prices"}, "Can we sync them?", 36010.0, "u2") == (None, False)
 
 
 # ---------- acceptance 4 (mechanics): the replay on a saved call ----------
@@ -234,14 +298,18 @@ def _saved_call(tmp_path, cards, lines):
 
 
 def test_replay_keeps_the_first_card_and_drops_the_reworded_repeats(tmp_path):
-    lines = [("10:00:{:02d}".format(i * 10), "Other [S2] (en)", "The Stripe prices still differ from Facebook, right?")
+    lines = [("10:00:{:02d}".format(i * 10), "Other [S2] (en)", "The Ledgerly prices still differ from Bluebird, right?")
              for i in range(6)]
     cards = [{"kind": "tip", "engine": "app", "uid": "u{}".format(i), "src": "10:00:{:02d}".format(i * 10),
               "at": "10:00:{:02d}".format(i * 10 + 5), "level": "red" if i == 3 else "orange", "topic": TOPICS[i % 4],
               "gist": GISTS[i % 4], "phrase": "Price sync is planned, case {}.".format(i)} for i in range(6)]
-    cards.append({"kind": "answer", "engine": "app", "q": "Was Stripe in Phase 2?", "gist": "🎯 Mike asks: no, it moved.",
+    cards.append({"kind": "answer", "engine": "app", "q": "Was Ledgerly in Stage 4?", "gist": "🎯 Mike asks: no, it moved.",
                   "src": "10:00:58", "at": "10:00:59", "level": "red"})
+    help_now = {"kind": "tip", "engine": "app", "src": "10:00:50", "at": "10:00:57", "level": "red", "topic": TOPICS[0],
+                "gist": "🆘 HELP NOW on the Ledgerly prices"}      # HELP NOW has no uid: never held
+    cards.insert(-1, help_now)
     md = _saved_call(tmp_path, cards, lines)
+    assert help_now in tg.load_saved(md)[2]
     res = tg.compare(md)
     assert res["before"]["tips_and_answers"] == 7
     assert res["after"]["tips_and_answers"] == 2            # the first card and the PM's typed question

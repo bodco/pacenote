@@ -9,8 +9,8 @@ Pacenote. Earlier versions are described in the commit messages and in
   the same answer came every 10 to 30 seconds (on one client call 64 tips and answers, up to 20 on one subject). Now
   a topic that got a card in the last 3 minutes gets another only when the other side asks again with new wording or a
   new number, and at most 3 while it stays alive; once you or a teammate (a voice on Our side) answered it aloud,
-  follow-ups stop. A card on a topic already answered is never red: red stays for a new direct
-  question. A card that says the opposite of one shown in the last minute on the same fact ("X was in Phase 2" and
+  follow-ups stop, except a new direct question to you in new words (shown orange). A card on a topic already
+  answered is never red: red stays for a new direct question. A card that says the opposite of one shown in the last minute on the same fact ("X was in Phase 2" and
   "X was not in Phase 2") is not shown. This covers the automatic tips, the "heard, searching" card and the answers of
   the searches Pacenote starts by itself; HELP NOW and your typed questions are never held. No extra AI call, tips come
   as fast as before. On that saved call the same cards through the new check give 31 instead of 64 (by the quality

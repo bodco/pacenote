@@ -3014,7 +3014,9 @@ shows the same answer again every 10 to 30 seconds:
   search Pacenote started by itself is one of them), and while it is still being
   asked about, the 3 minutes count from the last time it was asked.
 - Once you (or a teammate: a voice on Our side, by its own mark or by its name in the call's people) answered the
-  topic aloud, follow-up cards on it are not shown, unless a new number or name comes up.
+  topic aloud (in words of the topic itself, not only a shared date or name), follow-up cards on it are not shown,
+  unless a new number or name comes up or the other side asks you directly a new question in new words (that one
+  comes orange and counts toward the 3).
 - A card on a topic already answered is never red: red stays for a new direct question.
 - A card that says the opposite of a card shown in the last minute on the same fact ("X was in Phase 2" and "X was
   not in Phase 2", or a "yes" and a "no" to one question) is not shown; the first one stays.
