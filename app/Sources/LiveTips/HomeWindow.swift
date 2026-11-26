@@ -1205,7 +1205,7 @@ struct HomeView: View {
         let rs = TeamCalendar.recent(mine: Array(CallFilter.apply(history.visible, org: org, project: project).prefix(5)),
                                      team: homeTeam.calls, filter: f, limit: 5, mineDate: { $0.start }, teamDate: { $0.item.start })
         return VStack(alignment: .leading, spacing: 0) {
-            if f.showsTeam { HomeTeamCalendar(rows: homeTeam.shared).padding(.bottom, 24) }      // PB-115
+            if f.showsTeam { HomeTeamCalendar(rows: homeTeam.shared, failed: homeTeam.loadFailed).padding(.bottom, 24) }      // PB-115
             HStack(spacing: 14) {
                 Text(L("home.recentCalls")).pnSection().foregroundStyle(PN.C.text).accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)

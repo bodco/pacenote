@@ -4105,6 +4105,8 @@
  "teamcal.tag.team": "Team",
  "teamcal.row.help": "Open the call page (what your role lets you see)",
  "teamcal.people": "{n} people",
+ "teamcal.people.one": "1 person",
+ "teamcal.home.failed": "Could not load the team calendar. Pacenote tries again in a few minutes.",
  "teamcal.join": "Join",
  "onboarding.teamcal": "In a team on your Pacenote account, you can show calendars to your team lead, one calendar at a time (title, time, number of people, link). Nothing is shared until you tick a calendar in Settings > Integrations > Calendars.",
  "team.private": "Private call",

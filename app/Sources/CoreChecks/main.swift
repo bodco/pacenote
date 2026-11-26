@@ -5434,6 +5434,33 @@ func teamCalendarSX1() {
     expect(!C.maySync(signingOutAt: t0, now: t0) && !C.maySync(signingOutAt: t0, now: t0.addingTimeInterval(59)),
            "sx1 r4: during and just after a sign-out no sync goes")
     expect(C.maySync(signingOutAt: t0, now: t0.addingTimeInterval(60)), "sx1 r4: a minute later the sync may go again")
+    // review r5: a refused request is not repeated every 5 minutes, and the hold belongs to the account
+    let old = C.hold(after: 404, account: "Emily@example.com", hash: "h1", now: now)
+    expect(C.held(old, account: "emily@example.com", hash: "h2", now: now + 3600) && !C.held(old, account: "emily@example.com", hash: "h1", now: now + 6 * 3600),
+           "sx1 r6: a server without the endpoint holds every sync of the account for 6 hours")
+    expect(!C.held(old, account: "david@example.com", hash: "h1", now: now + 60) && !C.held(old, account: "", hash: "h1", now: now + 60),
+           "sx1 r6: another account signing in on this Mac is not held by the first one's answer")
+    let refused = C.hold(after: 422, account: "emily@example.com", hash: "h1", now: now)
+    expect(C.held(refused, account: "emily@example.com", hash: "h1", now: now + 300) && !C.held(refused, account: "emily@example.com", hash: "h1", now: now + 3600),
+           "sx1 r6: a body refused for good waits an hour, not 5 minutes")
+    expect(!C.held(refused, account: "emily@example.com", hash: "empty", now: now + 300),
+           "sx1 r6: a change in Settings (another set, or the empty one after off) still goes at the next sync")
+    expect([0, 401, 408, 429, 500, 503, 200].allSatisfy { C.hold(after: $0, account: "emily@example.com", hash: "h1", now: now) == nil }
+           && !C.held(nil, account: "emily@example.com", hash: "h1", now: now),
+           "sx1 r6: network errors, 401, 408, 429 and 5xx are tried again at the next sync")
+    expect(C.hold(after: 403, body: Data(#"{"type":"two_factor_enrollment_required"}"#.utf8), account: "emily@example.com", hash: "h1", now: now) == nil
+           && C.hold(after: 403, account: "emily@example.com", hash: "h1", now: now) != nil,
+           "sx1 r6: a two-factor setup hold is not held for an hour: the set goes right after the setup")
+    // review r5: the lead's own shared events are not repeated as Team; ended ones go; by start
+    let mineSh = C.Shared(orgID: "o1", ownerID: "U1", ownerName: "Sarah Brown", title: "Mine", start: t0, end: t0.addingTimeInterval(1800), attendees: 2, link: nil)
+    var teamSh = mineSh; teamSh.ownerID = "u2"; teamSh.title = "Theirs"; teamSh.start = t0.addingTimeInterval(600)
+    var earlySh = teamSh; earlySh.title = "Earlier"; earlySh.start = t0.addingTimeInterval(-600)
+    var endedSh = teamSh; endedSh.title = "Ended"; endedSh.end = t0.addingTimeInterval(-1)
+    expect(C.teamShared([teamSh, mineSh, endedSh, earlySh], me: "u1", now: t0).map(\.title) == ["Earlier", "Theirs"],
+           "sx1 r6: the lead's own shared events stay out of Team calendar, ended ones go, sorted by start")
+    expect(C.teamShared([mineSh], me: "", now: t0).count == 1, "sx1 r6: an unknown own id hides nothing")
+    expect(C.peopleKey(1) == "teamcal.people.one" && C.peopleKey(2) == "teamcal.people" && C.peopleKey(5) == "teamcal.people",
+           "sx1 r6: 1 person, not 1 people")
 }
 
 // 0.20.0 (B9, server 0.12.0, D47): the team's calls. Series key, who gets the tab, periods, paths, answers.

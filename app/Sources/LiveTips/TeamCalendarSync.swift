@@ -22,7 +22,7 @@ final class TeamCalendarSync {
     private var running = false
     private var inflight: Task<Void, Never>?
     private var signingOutAt: Date?         // review r3: no sync goes while (or just after) this account signs out
-    private var notThereUntil: Date?
+    private var hold: TeamCalendar.Hold?    // review r5: a refused request waits (TeamCalendar.hold), per account
 
     static var enabled: Bool { TeamCalendar.enabled(UserDefaults.standard.object(forKey: TeamCalendar.enabledKey)) }
     /// The signed-in account's email: ticks and the notice are kept per account (TeamCalendar.ticked).
@@ -89,7 +89,6 @@ final class TeamCalendarSync {
     func sync() {
         let acct = PacenoteAccount.shared
         guard started, !running, acct.signedIn, let me = acct.me else { return }
-        if let u = notThereUntil, u > Date() { return }
         if !TeamCalendar.maySync(signingOutAt: signingOutAt, now: Date()) { return }
         let org = TeamCalendar.leadOrg(me.orgs)
         let rows = TeamCalendar.select(Self.sources(.shared), on: Self.enabled, ticked: Self.ticked)
@@ -104,6 +103,8 @@ final class TeamCalendarSync {
         case .clear(let o): put = (TeamCalendar.body([], org: o), nil, true)
         case .send(let o, let empty): put = (body, empty ? nil : TeamCalendar.Sent(hash: h, at: now, org: o), false)
         }
+        let who = acct.session?.email ?? "", putHash = TeamCalendar.hash(put.body)
+        if TeamCalendar.held(hold, account: who, hash: putHash, now: now) { return }
         running = true
         inflight = Task { @MainActor in
             defer { running = false; inflight = nil }
@@ -113,11 +114,12 @@ final class TeamCalendarSync {
                 if TeamCalendar.cleared(r.1, body: r.0) { UserDefaults.standard.removeObject(forKey: key); soon() }
                 else { AppLog.app("team calendar: clear \(r.1)") }
             } else if (200..<300).contains(r.1) {
+                hold = nil
                 if let s = put.after { UserDefaults.standard.set(s.stored, forKey: key) } else { UserDefaults.standard.removeObject(forKey: key) }
-            } else if TeamCalendar.notThereYet(r.1) {
-                notThereUntil = Date().addingTimeInterval(6 * 3600)       // an older server: try again later, no error
             } else {
-                AppLog.app("team calendar: server \(r.1)")
+                // an older server (no error) or a refusal for good: not again every 5 minutes
+                hold = TeamCalendar.hold(after: r.1, body: r.0, account: who, hash: putHash, now: Date().timeIntervalSince1970)
+                if !TeamCalendar.notThereYet(r.1) { AppLog.app("team calendar: server \(r.1)") }
             }
         }
     }
@@ -134,6 +136,7 @@ final class HomeTeamStore: ObservableObject {
     @Published private(set) var calls: [Call] = []
     @Published private(set) var shared: [TeamCalendar.Shared] = []
     @Published private(set) var loading = false
+    @Published private(set) var loadFailed = false   // the last load did not get through: an empty list is not "nothing shared"
     private var loadedAt: Date?
     private var loadedFor: String?          // the account (email) the lists on screen belong to
 
@@ -146,7 +149,7 @@ final class HomeTeamStore: ObservableObject {
         }
     }
 
-    func clear() { calls = []; shared = []; loadedAt = nil; loadedFor = nil }
+    func clear() { calls = []; shared = []; loadedAt = nil; loadedFor = nil; loadFailed = false }
 
     func load(force: Bool = false) async {
         let who = TeamCalendarSync.me
@@ -158,6 +161,7 @@ final class HomeTeamStore: ObservableObject {
         let myID = PacenoteAccount.shared.me?.userID ?? ""
         var cs: [Call] = [], sh: [TeamCalendar.Shared] = []
         var failed = false          // one request failed: keep what is on screen, try again at the next load
+        var calFailed = false       // the shared calendar itself did not load (the empty Team calendar says so)
         for o in TeamStore.orgs {
             let f = TeamCalls.Filter(from: now.addingTimeInterval(-14 * 86400), to: now)
             let r1 = try? await PacenoteAccount.shared.api("GET", TeamCalls.listPath(org: o.id, filter: f, limit: 10))
@@ -171,7 +175,7 @@ final class HomeTeamStore: ObservableObject {
                 sh += s
             } else if let r = r2, TeamCalendar.notThereYet(r.1) {
                 // an older server without the team calendar: nothing shared, not an error
-            } else { failed = true; AppLog.app("team home: calendar \(r2.map { String($0.1) } ?? "no network")") }
+            } else { failed = true; calFailed = true; AppLog.app("team home: calendar \(r2.map { String($0.1) } ?? "no network")") }
         }
         guard TeamCalendar.listsBelong(loadedFor: who, me: TeamCalendarSync.me) else {
             // the account changed while this loaded: the answers are the old account's, drop them and load again
@@ -179,12 +183,13 @@ final class HomeTeamStore: ObservableObject {
             if !TeamCalendarSync.me.isEmpty { Task { @MainActor in await HomeTeamStore.shared.load(force: true) } }
             return
         }
+        loadFailed = calFailed
         if failed && (!calls.isEmpty || !shared.isEmpty) {               // keep the old lists, only ended events go
             shared = shared.filter { $0.end > now }
             return
         }
         calls = cs
-        shared = sh.filter { $0.end > now }.sorted { $0.start < $1.start }
+        shared = TeamCalendar.teamShared(sh, me: myID, now: now)          // the lead's own events are not Team (review r5)
         loadedFor = who
         if !failed { loadedAt = now }                                    // a failed load is tried again at once next time
     }
@@ -250,13 +255,14 @@ struct HomeTeamCallRow: View {
 /// call page until it becomes a call (the server keeps only these four things of it).
 struct HomeTeamCalendar: View {
     let rows: [TeamCalendar.Shared]
+    var failed = false
     @Environment(\.pnTheme) private var t
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(L("teamcal.home.section")).pnSection().foregroundStyle(PN.C.text).accessibilityAddTraits(.isHeader).padding(.bottom, 8)
             if rows.isEmpty {
-                Text(L("teamcal.home.empty")).font(t.homeText(14)).foregroundStyle(PN.C.text3).padding(.vertical, 10)
+                Text(L(failed ? "teamcal.home.failed" : "teamcal.home.empty")).font(t.homeText(14)).foregroundStyle(PN.C.text3).padding(.vertical, 10)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .overlay(alignment: .top) { Rectangle().fill(PN.C.rule).frame(height: 1) }
             }
@@ -268,7 +274,7 @@ struct HomeTeamCalendar: View {
         let f = DateFormatter(); f.locale = Locale(identifier: L10n.lang == "uk" ? "uk_UA" : "en_US")
         f.dateFormat = Calendar.current.isDateInToday(r.start) ? "HH:mm" : "EEE HH:mm"
         let who = r.ownerName.isEmpty ? L("team.someone") : r.ownerName
-        let people = r.attendees > 0 ? L("teamcal.people", ["n": "\(r.attendees)"]) : ""
+        let people = r.attendees > 0 ? L(TeamCalendar.peopleKey(r.attendees), ["n": "\(r.attendees)"]) : ""
         return HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text(f.string(from: r.start)).font(t.homeMono(12)).foregroundStyle(PN.C.text3).frame(width: 86, alignment: .leading)
             VStack(alignment: .leading, spacing: 1) {

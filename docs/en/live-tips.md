@@ -2979,7 +2979,8 @@ teams, organization projects and invites are managed in the Pacenote console, no
   Integrations > Calendars > Team). **Share my calendar with my team lead** is on by default; below it, every macOS
   calendar and every Google calendar connected in Pacenote has its own **Show to my team lead** box. A ticked calendar
   shares all its events, an unticked one nothing, and every calendar starts unticked (one that appears later too), so
-  nothing is shared until you tick one. The ticks belong to your Pacenote account: someone else signing in on the same
+  nothing is shared until you tick one. One meeting that is in two calendars (a macOS copy of a Google event) is shared
+  when either of them is ticked. The ticks belong to your Pacenote account: someone else signing in on the same
   Mac starts with nothing ticked. Only calendars Pacenote reads have events to share (ticked in **3. Calendars with your
   calls**, switched on in Settings > Integrations > Google). Each shared event carries only its title, start and end, the
   number of other people and the call link; never names, emails, the description or the calendar. Events hidden with
@@ -2991,8 +2992,8 @@ teams, organization projects and invites are managed in the Pacenote console, no
   A team lead gets **My calls / Team / All** next to Recent calls on Home: Team and All add **Team calendar** (the
   shared events under way or in the next 36 hours, with the person's name, the number of people and **Join**) and the team's calls
   of the last 14 days in Recent calls, each with the person's name; a click opens the same read-only call page as the
-  Team tab, with what your role allows. Your own calls stay under My calls only. If the team list cannot be loaded, the
-  lists already on screen stay; signing out or another account signing in clears them at once. A shared event has no call page of its own until it becomes a call. Needs the
+  Team tab, with what your role allows. Your own calls and shared events stay under My calls only. If the team list
+  cannot be loaded, the lists already on screen stay, and an empty Team calendar says it could not load; signing out or another account signing in clears them at once. A shared event has no call page of its own until it becomes a call. Needs the
   server part (`PUT /v1/calendar/shared`, `GET /v1/team/calendar`); with a server that does not have it yet, nothing is
   shared and Team calendar stays empty.
 - **Private calls.** On the call page of an organization's call, **Private** keeps it to "it happened, this long" for

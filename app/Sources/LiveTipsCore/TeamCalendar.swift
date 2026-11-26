@@ -122,6 +122,32 @@ public enum TeamCalendar {
     /// A server that does not have the endpoint yet answers 404, 405 or 501: nothing is shared, nothing to show, no error.
     public static func notThereYet(_ status: Int) -> Bool { [404, 405, 501].contains(status) }
 
+    /// Review r5: a refused request is not repeated every 5 minutes. A server without the endpoint (404, 405, 501) holds
+    /// every sync of this account for 6 hours; another refusal for good (4xx other than 401, 408 and 429) holds only that
+    /// same body for an hour, so a change in Settings (another set, or the empty one) still goes at the next sync. The hold
+    /// belongs to the account: another account signing in on this Mac is not held. Network errors, 401, 408, 429 and 5xx
+    /// are tried again at the next sync.
+    public struct Hold: Equatable {
+        public var account: String
+        public var hash: String?            // nil: every body
+        public var until: Double
+        public init(account: String, hash: String?, until: Double) { self.account = account; self.hash = hash; self.until = until }
+    }
+
+    public static func hold(after status: Int, body: Data = Data(), account: String, hash: String, now: Double) -> Hold? {
+        if status == 403, twoFactorHold(body) { return nil }        // goes again right after the two-factor setup
+        if notThereYet(status) { return Hold(account: owner(account), hash: nil, until: now + 6 * 3600) }
+        if (400..<500).contains(status) && ![401, 408, 429].contains(status) {
+            return Hold(account: owner(account), hash: hash, until: now + 3600)
+        }
+        return nil
+    }
+
+    public static func held(_ h: Hold?, account: String, hash: String, now: Double) -> Bool {
+        guard let h, now < h.until, !h.account.isEmpty, h.account == owner(account) else { return false }
+        return h.hash == nil || h.hash == hash
+    }
+
     /// Review r3: from the moment a sign-out starts no sync goes for a minute, so no older set lands after the empty one.
     public static func maySync(signingOutAt: Date?, now: Date) -> Bool {
         guard let t = signingOutAt else { return true }
@@ -204,6 +230,10 @@ public enum TeamCalendar {
         public var end: Date
         public var attendees: Int
         public var link: URL?
+        public init(orgID: String, ownerID: String, ownerName: String, title: String, start: Date, end: Date, attendees: Int, link: URL?) {
+            self.orgID = orgID; self.ownerID = ownerID; self.ownerName = ownerName; self.title = title
+            self.start = start; self.end = end; self.attendees = attendees; self.link = link
+        }
     }
 
     /// Only https call links of Meet, Zoom or Teams open from the lead's Home.
@@ -226,6 +256,14 @@ public enum TeamCalendar {
     /// A row of the team list that is the lead's own (the server may list them): it stays under My calls only. An
     /// unknown id on either side is never mine.
     public static func isMine(_ ownerID: String, me: String) -> Bool { !me.isEmpty && ownerID.lowercased() == me.lowercased() }
+
+    /// The team's shared events on the lead's Home without the lead's own (review r5), the ones still under way, by start.
+    public static func teamShared(_ s: [Shared], me: String, now: Date) -> [Shared] {
+        s.filter { !isMine($0.ownerID, me: me) && $0.end > now }.sorted { $0.start < $1.start }
+    }
+
+    /// "1 person" or "{n} people" (review r5).
+    public static func peopleKey(_ n: Int) -> String { n == 1 ? "teamcal.people.one" : "teamcal.people" }
 
     // MARK: the Home filter
 

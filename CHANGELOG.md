@@ -34,12 +34,13 @@ Pacenote. Earlier versions are described in the commit messages and in
   gets **My calls / Team / All** next to Recent calls on Home. Team and All add **Team calendar** (the team's shared
   events under way or in the next 36 hours, with the person's name, the number of people and Join) and put the team's calls of the
   last 14 days into Recent calls, each with the person's name; a click opens the same read-only call page as the Team
-  tab, with what the role allows (the lead's own calls stay under My calls only; if loading fails, the lists already on
-  screen stay; signing out or another account signing in on the same Mac clears them at once, so the next person never
+  tab, with what the role allows (the lead's own calls and shared events stay under My calls only; if loading fails,
+  the lists already on screen stay, and an empty Team calendar says it could not load instead of "shared nothing"; signing out or another account signing in on the same Mac clears them at once, so the next person never
   sees the previous lead's team). Settings > Integrations > Calendars gets **Share my calendar with my team lead** (on
   by default) and a list of every macOS calendar and every Google calendar connected in Pacenote, each with its own
   **Show to my team lead** box. A ticked calendar shares all its events, an unticked one nothing, and every calendar
-  starts unticked, so nothing is shared until the person ticks one. The ticks belong to the Pacenote account: another
+  starts unticked, so nothing is shared until the person ticks one. One meeting in two calendars (a macOS copy of a
+  Google event) is shared when either calendar is ticked. The ticks belong to the Pacenote account: another
   account signing in on the same Mac starts with nothing ticked and sees the Home line again. Only the title, start and end, the number of other
   people and the call link of a shared event leave the Mac. Events hidden with Not my call stay. Onboarding mentions it,
   and people in a team get a Home line once whose **Choose calendars** opens the list; neither the line nor its
@@ -49,7 +50,8 @@ Pacenote. Earlier versions are described in the commit messages and in
   A call link is shared only when it is a Meet, Zoom or Teams https link. PRIVACY and TERMS say so
   (EN and UK). **Server:** needs `PUT /v1/calendar/shared` (with `org_id`) and `GET /v1/team/calendar` in the server
   repository (contract in `docs/team/README.md`); until it has them the app shares nothing, shows an empty Team
-  calendar and reports no error.
+  calendar and reports no error, and asks again only every 6 hours. A set the server refuses is not sent again for an
+  hour, while a changed set still goes at the next sync. Team calendar says "1 person", not "1 people".
 - **A warning when your mic stays muted in Pacenote (PB-104).** On 24.11 the mic was muted in Pacenote 7 s into a
   call and stayed muted for 39 min with no sign of it, so the tips never heard you. Now, once the other side has
   talked for 60 s in all since you muted, the tips window and the menu bar panel show "Your mic is muted in
