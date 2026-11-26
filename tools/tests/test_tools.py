@@ -33,6 +33,14 @@ def test_check_anonymized(tmp_path, capsys):
     assert A.main(["--root", str(tmp_path)]) == 0
 
 
+def test_check_anonymized_sees_review_build(tmp_path, capsys):
+    """PB-116: a reviewer build folder inside the tree is checked, not skipped (it leaked local paths once)."""
+    (tmp_path / "app" / ".build-review").mkdir(parents=True)
+    (tmp_path / "app" / ".build-review" / "description.json").write_text('"' + USERS + 'somebody/x"\n')
+    assert A.main(["--root", str(tmp_path)]) == 1
+    assert "absolute macOS user path" in capsys.readouterr().out
+
+
 def copy_rules(tmp_path):
     rules = tmp_path / "rules"
     shutil.copytree(REPO / "rules", rules)

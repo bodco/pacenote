@@ -96,6 +96,11 @@ enum GoogleError: LocalizedError {
         case .noAccess(let what): return L("google.err.noAccess", ["what": what])
         }
     }
+    /// A log-safe label: the HTTP code only, never the response body (it can name the file).
+    static func logCode(_ error: Error) -> String {
+        if case .http(let c, _) = error as? GoogleError { return "HTTP \(c)" }
+        return "\(type(of: error))"
+    }
 }
 
 @MainActor
@@ -462,7 +467,8 @@ final class GoogleService: ObservableObject {
                 guard let copy = o["id"] as? String else { throw GoogleError.http(0, "no copy id") }
                 return copy
             }, delete: { copy in
-                _ = try? await self.send("DELETE", GoogleDriveTemp.deleteURL(id: copy), token: token)
+                do { _ = try await self.send("DELETE", GoogleDriveTemp.deleteURL(id: copy), token: token) }
+                catch { NSLog("PB-116 temp copy delete failed, the sweep retries: \(GoogleError.logCode(error))") }
             }, body: { copy in
                 try await self.read(GoogleLink(kind: .sheet, id: copy, url: ""), account: account, title: name.isEmpty ? nil : name)
             })
@@ -479,7 +485,8 @@ final class GoogleService: ObservableObject {
             guard let token = try? await accessToken(a.email),
                   let o = try? await get(GoogleDriveTemp.listURL(now: Date()), token: token) else { continue }
             for copy in GoogleDriveTemp.stale((o["files"] as? [[String: Any]]) ?? [], now: Date()) {
-                _ = try? await send("DELETE", GoogleDriveTemp.deleteURL(id: copy), token: token)
+                do { _ = try await send("DELETE", GoogleDriveTemp.deleteURL(id: copy), token: token) }
+                catch { NSLog("PB-116 temp copy sweep delete failed: \(GoogleError.logCode(error))") }
             }
         }
     }
