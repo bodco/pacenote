@@ -10,7 +10,8 @@ Pacenote. Earlier versions are described in the commit messages and in
   events of the next 36 hours with the person's name, the number of people and Join) and put the team's calls of the
   last 14 days into Recent calls, each with the person's name; a click opens the same read-only call page as the Team
   tab, with what the role allows (the lead's own calls stay under My calls only; if loading fails, the lists already on
-  screen stay). Settings > Integrations > Calendars gets **Share my calendar with my team lead** (on
+  screen stay; signing out or another account signing in on the same Mac clears them at once, so the next person never
+  sees the previous lead's team). Settings > Integrations > Calendars gets **Share my calendar with my team lead** (on
   by default) and a list of every macOS calendar and every Google calendar connected in Pacenote, each with its own
   **Show to my team lead** box. A ticked calendar shares all its events, an unticked one nothing, and every calendar
   starts unticked, so nothing is shared until the person ticks one. The ticks belong to the Pacenote account: another
@@ -19,7 +20,8 @@ Pacenote. Earlier versions are described in the commit messages and in
   and people in a team get a Home line once whose **Choose calendars** opens the list; neither the line nor its
   buttons send anything. Sharing works with exactly one team organization where someone sees the person's calls; with
   two or more it shares nothing. A change applies at the next sync (within about 5 minutes), and off or unticking
-  everything sends one empty set, which removes the person's events from the lead's view. PRIVACY and TERMS say so
+  everything sends one empty set, which removes the person's events from the lead's view; signing out on this Mac sends it too (best effort).
+  A call link is shared only when it is a Meet, Zoom or Teams https link. PRIVACY and TERMS say so
   (EN and UK). **Server:** needs `PUT /v1/calendar/shared` (with `org_id`) and `GET /v1/team/calendar` in the server
   repository (contract in `docs/team/README.md`); until it has them the app shares nothing, shows an empty Team
   calendar and reports no error.

@@ -92,7 +92,7 @@ public enum TeamCalendar {
     public static func event(_ e: Source) -> [String: Any] {
         var o: [String: Any] = ["title": e.title, "start": iso.string(from: e.start), "end": iso.string(from: e.end),
                                 "attendees": max(0, e.attendees)]
-        o["link"] = e.hasLink ? e.link! : NSNull()
+        o["link"] = callURL(e.link) != nil ? e.link! : NSNull()      // only a Meet, Zoom or Teams https link leaves the Mac
         return o
     }
 
@@ -175,6 +175,14 @@ public enum TeamCalendar {
     }
 
     // MARK: the lead's side
+
+    /// The lead's Home lists belong to the Pacenote account they were loaded for. Another account signed in on this Mac,
+    /// or nobody: they are dropped before anything is shown or kept, also when a load for the old account ends late.
+    public static func listsBelong(loadedFor: String?, me: String) -> Bool {
+        guard let l = loadedFor else { return false }
+        let m = owner(me)
+        return !m.isEmpty && owner(l) == m
+    }
 
     public static func teamPath(org: String, from: Date, to: Date) -> String {
         "/v1/team/calendar?" + TeamCalls.query([("org_id", org), ("from", iso.string(from: from)), ("to", iso.string(from: to))])

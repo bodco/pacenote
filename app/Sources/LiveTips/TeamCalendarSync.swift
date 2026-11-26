@@ -58,6 +58,17 @@ final class TeamCalendarSync {
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { MainActor.assumeIsolated { TeamCalendarSync.shared.sync() } }
     }
 
+    /// Before signing out: the set the server holds from this account is emptied, so the lead stops seeing it. Best
+    /// effort: when it does not get through, it stays until those events end (at most 36 hours). Never in demo mode.
+    func signingOut() async {
+        guard started else { return }
+        let acct = PacenoteAccount.shared
+        let key = sentKey(acct.session?.email ?? "")
+        guard acct.signedIn, let last = TeamCalendar.Sent.read(UserDefaults.standard.string(forKey: key)) else { return }
+        guard let r = try? await acct.api("PUT", TeamCalendar.sharePath, body: TeamCalendar.body([], org: last.org)) else { return }
+        if TeamCalendar.cleared(r.1, body: r.0) { UserDefaults.standard.removeObject(forKey: key) }
+    }
+
     /// The rows of the calendar as the rules see them.
     static func sources(_ cal: CalendarService) -> [TeamCalendar.Source] {
         cal.events.map {
@@ -105,7 +116,7 @@ final class TeamCalendarSync {
 }
 
 /// The lead's Home: the team's recent calls and shared calendar, in memory only (D47.9), cleared when the organizations
-/// change. Loaded when Home shows Team or All, and every 5 minutes while it does.
+/// change, on sign-out and when another account signs in (TeamCalendar.listsBelong). Loaded when Home shows Team or All, and every 5 minutes while it does.
 @MainActor
 final class HomeTeamStore: ObservableObject {
     static let shared = HomeTeamStore()
@@ -116,16 +127,22 @@ final class HomeTeamStore: ObservableObject {
     @Published private(set) var shared: [TeamCalendar.Shared] = []
     @Published private(set) var loading = false
     private var loadedAt: Date?
+    private var loadedFor: String?          // the account (email) the lists on screen belong to
 
     private init() {
-        NotificationCenter.default.addObserver(forName: PacenoteAccount.orgsChanged, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated { HomeTeamStore.shared.clear() }
+        // signing out, or another account signing in, must not show the previous lead's team (review r2 blocker 2)
+        for n in [PacenoteAccount.orgsChanged, PacenoteAccount.sessionChanged] {
+            NotificationCenter.default.addObserver(forName: n, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { HomeTeamStore.shared.clear() }
+            }
         }
     }
 
-    func clear() { calls = []; shared = []; loadedAt = nil }
+    func clear() { calls = []; shared = []; loadedAt = nil; loadedFor = nil }
 
     func load(force: Bool = false) async {
+        let who = TeamCalendarSync.me
+        if !TeamCalendar.listsBelong(loadedFor: loadedFor, me: who) && (!calls.isEmpty || !shared.isEmpty || loadedAt != nil) { clear() }
         guard !loading, PacenoteAccount.shared.signedIn else { if !PacenoteAccount.shared.signedIn { clear() }; return }
         if !force, let t = loadedAt, Date().timeIntervalSince(t) < 120 { return }
         loading = true; defer { loading = false }
@@ -148,12 +165,19 @@ final class HomeTeamStore: ObservableObject {
                 // an older server without the team calendar: nothing shared, not an error
             } else { failed = true; AppLog.app("team home: calendar \(r2.map { String($0.1) } ?? "no network")") }
         }
+        guard TeamCalendar.listsBelong(loadedFor: who, me: TeamCalendarSync.me) else {
+            // the account changed while this loaded: the answers are the old account's, drop them and load again
+            clear()
+            if !TeamCalendarSync.me.isEmpty { Task { @MainActor in await HomeTeamStore.shared.load(force: true) } }
+            return
+        }
         if failed && (!calls.isEmpty || !shared.isEmpty) {               // keep the old lists, only ended events go
             shared = shared.filter { $0.end > now }
             return
         }
         calls = cs
         shared = sh.filter { $0.end > now }.sorted { $0.start < $1.start }
+        loadedFor = who
         if !failed { loadedAt = now }                                    // a failed load is tried again at once next time
     }
 }
@@ -228,7 +252,7 @@ struct HomeTeamCalendar: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .overlay(alignment: .top) { Rectangle().fill(PN.C.rule).frame(height: 1) }
             }
-            ForEach(rows.prefix(8)) { r in row(r) }
+            ForEach(Array(rows.prefix(8).enumerated()), id: \.offset) { _, r in row(r) }    // two events can share an id
         }
     }
 

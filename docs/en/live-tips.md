@@ -2982,12 +2982,13 @@ teams, organization projects and invites are managed in the Pacenote console, no
   Not my call are not shared. Pacenote says so once in setup, and once on Home when you are in a team (**Choose
   calendars** opens the list; the line itself sends nothing). Sharing works when exactly one team organization has
   someone who sees your calls; with two or more nothing is shared. A change applies at the next sync (within about 5
-  minutes); off or unticking removes your events from the lead's view.
+  minutes); off or unticking removes your events from the lead's view, and signing out on this Mac asks the server to
+  remove them (if that does not get through, they stay until they end). A call link goes only when it is a Meet, Zoom or Teams https link.
   A team lead gets **My calls / Team / All** next to Recent calls on Home: Team and All add **Team calendar** (the
   shared events of the next 36 hours with the person's name, the number of people and **Join**) and the team's calls
   of the last 14 days in Recent calls, each with the person's name; a click opens the same read-only call page as the
   Team tab, with what your role allows. Your own calls stay under My calls only. If the team list cannot be loaded, the
-  lists already on screen stay. A shared event has no call page of its own until it becomes a call. Needs the
+  lists already on screen stay; signing out or another account signing in clears them at once. A shared event has no call page of its own until it becomes a call. Needs the
   server part (`PUT /v1/calendar/shared`, `GET /v1/team/calendar`); with a server that does not have it yet, nothing is
   shared and Team calendar stays empty.
 - **Who viewed my calls (0.20.0).** When a team lead or C-level sees your calls, Settings > Account > **Who viewed my

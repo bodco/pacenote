@@ -5585,6 +5585,14 @@ func teamCalendarSX1() {
     let text = String(data: body, encoding: .utf8) ?? ""
     expect(!text.contains("@") && !text.contains("EK-WORK") && !text.contains("family"), "sx1: no emails or calendar ids in the body")
     expect(evs.contains { $0["link"] is NSNull }, "sx1: an event without a link sends null, not a missing key")
+    // r3: a Google video entry point of another provider, or a non-https link, never leaves the Mac
+    for l in ["https://webex.com/meet/mike", "http://zoom.us/j/1", "javascript:alert(1)"] {
+        let e = (try? JSONSerialization.jsonObject(with: C.body([ev("Other", link: l, in: [work])], org: "o1"))) as? [String: Any]
+        expect(((e?["events"] as? [[String: Any]])?.first?["link"]) is NSNull, "sx1 r3: only a Meet, Zoom or Teams https link is sent (\(l))")
+    }
+    let teamsLink = (try? JSONSerialization.jsonObject(with: C.body([ev("T", link: "https://teams.microsoft.com/l/meetup-join/1", in: [work])], org: "o1"))) as? [String: Any]
+    expect((teamsLink?["events"] as? [[String: Any]])?.first?["link"] as? String == "https://teams.microsoft.com/l/meetup-join/1",
+           "sx1 r3: a Teams link is sent as it is")
     // off sends an empty set (removes the lead's view); a change makes another hash (next sync sends)
     expect(C.select(all, on: false, ticked: [work, gWork]).isEmpty, "sx1: off shares nothing, whatever is ticked")
     let empty = (try? JSONSerialization.jsonObject(with: C.body([], org: "o1"))) as? [String: Any]
@@ -5661,6 +5669,12 @@ func teamCalendarSX1() {
     expect(kinds(.mine) == "mm" && kinds(.team) == "tt" && kinds(.all) == "mtm", "sx1: My calls, Team and All, newest first, at most 3")
     expect(C.isMine("u1", me: "u1") && C.isMine("U1", me: "u1") && !C.isMine("u2", me: "u1") && !C.isMine("", me: "") && !C.isMine("u1", me: ""),
            "sx1: the lead's own calls stay under My calls, not twice as Team")
+    // review r2 blocker 2: the lead's Home lists belong to the account they were loaded for
+    expect(C.listsBelong(loadedFor: "emily@example.com", me: " Emily@Example.com"), "sx1 r3: the same account keeps its lists")
+    expect(!C.listsBelong(loadedFor: "emily@example.com", me: "david@example.com"),
+           "sx1 r3: another account signed in: the previous lead's team is dropped, also when its load ends late")
+    expect(!C.listsBelong(loadedFor: "emily@example.com", me: "") && !C.listsBelong(loadedFor: nil, me: "emily@example.com")
+           && !C.listsBelong(loadedFor: "", me: ""), "sx1 r3: signed out, or lists of nobody: nothing is kept")
 }
 
 teamCallsB9()

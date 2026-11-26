@@ -414,9 +414,13 @@ struct CalendarList: View {
 struct TeamCalendarList: View {
     @ObservedObject var cal = CalendarService.shared
     @ObservedObject var google = GoogleService.shared
-    @State private var ticked = TeamCalendarSync.ticked
+    @ObservedObject private var acct = PacenoteAccount.shared       // another account: its own ticks are shown
+    @State private var rev = 0                                      // redraw after a tick (the ticks live in UserDefaults)
+    /// Read at every draw, never a copy from when Settings opened.
+    private var current: Set<String> { _ = rev; return TeamCalendarSync.ticked }
 
     var body: some View {
+        let ticked = current
         let mac = Dictionary(grouping: cal.calendars, by: { $0.source.title })
         let goo = Dictionary(grouping: google.calendars, by: { $0.account })
         VStack(alignment: .leading, spacing: 10) {
@@ -425,22 +429,23 @@ struct TeamCalendarList: View {
                 Text(L("teamcal.noCalendars")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
             }
             ForEach(mac.keys.sorted(), id: \.self) { acc in
-                group(acc, (mac[acc] ?? []).map { (TeamCalendar.macKey($0.calendarIdentifier), $0.title, Color(nsColor: $0.color ?? .systemBlue)) })
+                group(acc, ticked, (mac[acc] ?? []).map { (TeamCalendar.macKey($0.calendarIdentifier), $0.title, Color(nsColor: $0.color ?? .systemBlue)) })
             }
             ForEach(goo.keys.sorted(), id: \.self) { acc in
-                group(L("teamcal.googleAccount", ["account": acc]),
+                group(L("teamcal.googleAccount", ["account": acc]), ticked,
                       (goo[acc] ?? []).map { (TeamCalendar.googleKey($0.id), $0.title, Color(nsColor: NSColor(hex: $0.color) ?? .systemBlue)) })
             }
         }
     }
 
-    private func group(_ title: String, _ rows: [(key: String, title: String, color: Color)]) -> some View {
+    private func group(_ title: String, _ ticked: Set<String>, _ rows: [(key: String, title: String, color: Color)]) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title).font(PN.Font.caption.weight(.semibold)).foregroundStyle(PN.C.text3)
             ForEach(rows, id: \.key) { r in
                 Toggle(isOn: Binding(get: { ticked.contains(r.key) }, set: { on in
-                    if on { ticked.insert(r.key) } else { ticked.remove(r.key) }
-                    TeamCalendarSync.ticked = ticked
+                    var t = TeamCalendarSync.ticked                 // the signed-in account's set as stored now
+                    if on { t.insert(r.key) } else { t.remove(r.key) }
+                    TeamCalendarSync.ticked = t; rev += 1
                 })) {
                     HStack(spacing: 6) {
                         Circle().fill(r.color).frame(width: 8, height: 8)
