@@ -10,6 +10,7 @@ state/quality-slots.jsonl. Nothing is sent anywhere but the user's own AI route;
     python -m livetips_m0.quality_judge --md <call>.app.md --minutes 42 --brief chosen --type sales \
         [--app-why <code>] [--app-tips <tips.jsonl>] [--ended <iso>] [--state-dir <app>/state]
     python -m livetips_m0.quality_judge --md <call>.app.md --mark off      # a Privacy switch stopped the run
+    python -m livetips_m0.quality_judge --leftover <root>/live ...  # at launch: calls to queue again
 
 Signals: SIGINT (a call started) stops the run and puts it back in the queue once (exit 75); SIGTERM (a Privacy
 switch was turned off) stops it for good.
@@ -19,6 +20,7 @@ import datetime as _dt
 import json
 import os
 import random
+import re
 import signal
 import sys
 import tempfile
@@ -45,6 +47,7 @@ NOT_CARDS = {"retract", "context_reset", "notice"}
 APP_EARLY = ("off", "analytics_off")                                  # rules 1 and 2, checked by the app
 APP_LATE = ("local_route", "no_route", "economy", "near_limit")       # rules 12 to 15, checked by the app
 APP_WHY = APP_EARLY + APP_LATE
+FINAL_STATES = ("done", "partial", "failed", "expired", "not_eligible")   # CallQualityEvents.finalStates (CQ4)
 CHARS_PER_TOKEN = 4
 LAG_CAP_S = 600                                   # rules/quality.yaml > local.lag_cap_s
 
@@ -453,7 +456,82 @@ def mark(qpath: Path, slots: Slots, stem: str, why: str) -> dict:
     return j
 
 
-def run(a, provider=None, rules: Optional[dict] = None, now: Optional[_dt.datetime] = None) -> dict:
+def fail(a, e: BaseException) -> dict:
+    """The run broke before it could end by itself (a bug, a file it could not read): the call ends `failed`, never
+    left without a final state, so CQ4 still sends its call_quality once. A run that sent nothing gives its slot back."""
+    log_failure(e)
+    rules = load_rules()
+    el = rules["eligibility"]
+    md = Path(a.md)
+    stem = md.name[:-3] if md.name.endswith(".md") else md.stem
+    qpath = call_layout.sidecar(md.parent / stem, ".quality.json")
+    state_dir = Path(a.state_dir or os.path.dirname(os.environ.get("LT_AI_STATE", "")) or ".")
+    slots = Slots(state_dir / Path(el.get("slots_file", "state/quality-slots.jsonl")).name, el)
+    j = read_quality(qpath).get("judge") or {}
+    if j.get("state") in FINAL_STATES:
+        return j
+    now = _now()
+    j.update(state="failed", why="failed", error=type(e).__name__, send=False)
+    j.setdefault("decided", _iso(now))
+    slots.put(stem, j["decided"], "failed" if j.get("requests") else None, now)
+    write_quality(qpath, {"judge": j})
+    return j
+
+
+def leftovers(lives: List[Path], state_dir: Path, now: Optional[_dt.datetime] = None, days: int = 14) -> List[dict]:
+    """At launch: the recent calls whose quality file has no final state yet (the app quit while the call waited in
+    its in-memory queue, or during a run). A run left `running` for over 30 minutes ends `failed` here; the others are
+    returned ({"md", "ended"}, and minutes, type and brief when CQ2 kept them) for the app to queue again, and the
+    judge's `expired` rule closes the ones older than expire_hours. `ended` is the call's end as CQ2 wrote it
+    (call.ended), else the transcript's time."""
+    now = now or _now()
+    rules = load_rules()
+    el = rules["eligibility"]
+    slots = Slots(state_dir / Path(el.get("slots_file", "state/quality-slots.jsonl")).name, el)
+    cutoff = (now - _dt.timedelta(days=days)).strftime("%Y-%m-%d")
+    out = []
+    for live in lives:
+        live = Path(live)
+        dirs = [live]
+        for p in (sorted(live.iterdir()) if live.is_dir() else []):
+            if p.is_dir() and "." not in p.name and re.match(r"^\d{4}-\d{2}-\d{2}-", p.name) and p.name[:10] >= cutoff:
+                dirs += [p, p / call_layout.WORK_DIR]
+        for d in dirs:
+            for q in (sorted(d.glob("*.quality.json")) if d.is_dir() else []):
+                meta = call_layout.parse(q.name)
+                if not meta or meta["date"] < cutoff:
+                    continue
+                stem = q.name[:-len(".quality.json")]
+                md = call_layout.place(stem + ".md", d)
+                d_q = read_quality(q)
+                j = d_q.get("judge") or {}
+                el_q = d_q.get("eligibility") or {}
+                if j.get("state") in FINAL_STATES or (not j.get("state") and el_q.get("eligible") is False):
+                    continue
+                if not md.exists():
+                    continue
+                if j.get("state") == "running":
+                    t = _parse(j.get("started") or j.get("decided"))
+                    if t is None or (now - t).total_seconds() > 1800:
+                        j.update(state="partial" if j.get("tips") else "failed", send=False)
+                        j["why"] = j["state"]
+                        slots.put(stem, j.get("decided", ""), j["state"], now)
+                        write_quality(q, {"judge": j})
+                    continue
+                call = d_q.get("call") if isinstance(d_q.get("call"), dict) else {}
+                ended = call.get("ended") or _iso(_dt.datetime.fromtimestamp(md.stat().st_mtime).astimezone())
+                row = {"md": str(md), "ended": ended}
+                if isinstance(call.get("minutes"), int) and not isinstance(call.get("minutes"), bool):
+                    row["minutes"] = call["minutes"]        # CQ2 kept call_ended's facts: the same rules as at the end
+                for k in ("type", "brief"):
+                    if isinstance(call.get(k), str) and call[k]:
+                        row[k] = call[k]
+                out.append(row)
+    return out
+
+
+def run(a, provider=None, rules: Optional[dict] = None, now: Optional[_dt.datetime] = None,
+        restore: bool = True) -> dict:
     rules = rules or load_rules()
     el, jr, rubric = rules["eligibility"], rules["judge"], rules["rubric"]
     md = Path(a.md)
@@ -625,8 +703,8 @@ def run(a, provider=None, rules: Optional[dict] = None, now: Optional[_dt.dateti
         j["error"] = type(e).__name__
         log_failure(e)
     finally:
-        for s, h in old.items():
-            signal.signal(s, h)
+        for s in old:                                   # a late signal can no longer break the final write
+            signal.signal(s, signal.SIG_IGN)
     j["seconds"] = int((_dt.datetime.now() - t0).total_seconds()) + int(prev.get("seconds", 0) if resumed else 0)
     j["tips_judged"] = len(j["tips"])
     j["summary"] = summary(j["tips"])
@@ -644,6 +722,9 @@ def run(a, provider=None, rules: Optional[dict] = None, now: Optional[_dt.dateti
             j["stopped_by"] = "budget"
     slots.put(stem, decided, j["state"], now)
     write_quality(qpath, {"judge": j})
+    if restore:                                         # main() keeps them ignored until the process ends
+        for s, h in old.items():
+            signal.signal(s, h)
     return j
 
 
@@ -654,7 +735,7 @@ def _route_mismatch(c, route: str) -> bool:
 
 def main(argv=None, provider=None) -> int:
     ap = argparse.ArgumentParser(description="Pacenote selective judge v2 (PB-92)")
-    ap.add_argument("--md", required=True, type=Path)
+    ap.add_argument("--md", type=Path, help="the call transcript (required unless --leftover)")
     ap.add_argument("--app-tips", type=Path, help="the app's tips file (default: <stem>.tips.jsonl)")
     ap.add_argument("--me-label", default="Me")
     ap.add_argument("--minutes", type=int)
@@ -667,13 +748,38 @@ def main(argv=None, provider=None) -> int:
     ap.add_argument("--state-dir", default="", help="the app's state folder (default: next to LT_AI_STATE)")
     ap.add_argument("--route", default="", help="the planned route when LT_AI_ROUTE is not set (tests)")
     ap.add_argument("--mark", default="", choices=["", "off", "analytics_off"], help="a Privacy switch stopped the run")
+    ap.add_argument("--leftover", nargs="*", type=Path, default=None,
+                    help="live folders: print the recent calls with no final quality state (at launch)")
     a = ap.parse_args(argv)
-    if provider is None and not a.mark:
-        from .routing import provider_from_env
-        provider = provider_from_env(job="after", background=False)
-    j = run(a, provider)
-    print(json.dumps({"state": j.get("state"), "why": j.get("why"), "tips": len(j.get("tips") or [])}))
-    return REQUEUE_EXIT if j.get("state") == "queued" else 0
+    if a.leftover is not None:
+        state_dir = Path(a.state_dir or os.path.dirname(os.environ.get("LT_AI_STATE", "")) or ".")
+        print(json.dumps(leftovers(a.leftover, state_dir)))
+        return 0
+    if a.md is None:
+        ap.error("--md is required")
+    orig = {s: signal.getsignal(s) for s in (signal.SIGINT, signal.SIGTERM)}
+    for s in orig:                                      # a stop before the run's own loop is handled the same way
+        signal.signal(s, _on_signal)
+    try:
+        if provider is None and not a.mark:
+            from .routing import provider_from_env
+            provider = provider_from_env(job="after", background=False)
+        j = run(a, provider, restore=False)
+        print(json.dumps({"state": j.get("state"), "why": j.get("why"), "tips": len(j.get("tips") or [])}))
+        return REQUEUE_EXIT if j.get("state") == "queued" else 0
+    except Stop as e:                                   # before any request: a call goes back to the queue once
+        return REQUEUE_EXIT if e.kind == "call" else 0
+    except Exception as e:                              # never left without a final state (CQ4 waits for one)
+        for s in orig:
+            signal.signal(s, signal.SIG_IGN)
+        try:
+            fail(a, e)
+        except Exception as e2:
+            log_failure(e2)
+        return 1
+    finally:
+        for s, h in orig.items():                       # the file is final: a late signal changes nothing now
+            signal.signal(s, h)
 
 
 if __name__ == "__main__":

@@ -60,7 +60,7 @@ def _parse(argv):
     captured = {}
     orig = qj.run
 
-    def fake(a, provider, rules=None, now=None):
+    def fake(a, provider, rules=None, now=None, restore=True):
         captured["a"] = a
         return {"state": "x"}
     qj.run = fake
@@ -547,3 +547,126 @@ def test_failure_log_names_the_code_but_never_the_message(tmp_path, capsys):
     assert j["error"] == "ValueError"
     assert "judge failed: ValueError at test_quality_judge_pb92.py:" in err and "quality_judge.py:" in err
     assert "Mike" not in err and "budget" not in err
+
+
+# --- every live call reaches a final state (review round 5, B1) ----------------------------------------------------------
+
+def _final(q):
+    """CallQualityEvents.isFinal of CQ4 (main): the judge's state is final, or CQ2's decision says not eligible."""
+    j = q.get("judge") or {}
+    if j.get("state"):
+        return j["state"] in qj.FINAL_STATES
+    return (q.get("eligibility") or {}).get("eligible") is False
+
+
+def test_project_with_the_ai_off_gets_a_final_skip_and_no_request(tmp_path):
+    md, _ = _call(tmp_path)
+    qp = md.parent / (md.name[:-3] + ".quality.json")
+    qp.write_text(json.dumps({"format_version": 1, "call": {"minutes": 42}, "local": {"tips_shown": 6}}))
+    prov = FakeProvider(_answer)
+    j = _run(_args(md, tmp_path, "--app-why", "no_route"), prov)
+    q = _q(md)
+    assert prov.calls == [] and j["state"] == "not_eligible" and j["why"] == "no_route"
+    assert _final(q) and q["call"] == {"minutes": 42} and q["local"] == {"tips_shown": 6}
+
+
+def test_failure_before_the_first_write_ends_failed_and_gives_the_slot_back(tmp_path, capsys, monkeypatch):
+    md, _ = _call(tmp_path)
+
+    def broken(*a, **kw):
+        raise OSError("disk said no about Sarah's call")
+    monkeypatch.setattr(qj, "load_call", broken)
+    assert qj.main(_args(md, tmp_path), provider=FakeProvider(_answer)) == 1
+    j = _q(md)["judge"]
+    assert j["state"] == "failed" and j["why"] == "failed" and j["error"] == "OSError" and _final(_q(md))
+    slots = tmp_path / "quality-slots.jsonl"
+    assert not slots.exists() or md.name[:-3] not in slots.read_text()      # nothing was sent: no slot held
+    err = capsys.readouterr().err
+    assert "judge failed: OSError" in err and "Sarah" not in err
+
+
+def test_failure_does_not_overwrite_a_final_state(tmp_path):
+    md, _ = _call(tmp_path)
+    _run(_args(md, tmp_path), FakeProvider(_answer))
+    assert _q(md)["judge"]["state"] == "done"
+    qj.fail(_parse(_args(md, tmp_path)), RuntimeError("late"))
+    assert _q(md)["judge"]["state"] == "done"
+
+
+def test_signals_are_ignored_after_the_run_until_main_ends(tmp_path):
+    md, _ = _call(tmp_path)
+    before = signal.getsignal(signal.SIGINT)
+    j = qj.run(_parse(_args(md, tmp_path)), FakeProvider(_answer), now=NOW, restore=False)
+    try:
+        assert j["state"] == "done" and signal.getsignal(signal.SIGINT) is signal.SIG_IGN    # a late SIGINT is harmless
+        os.kill(os.getpid(), signal.SIGINT)
+        assert _q(md)["judge"]["state"] == "done"
+    finally:
+        signal.signal(signal.SIGINT, before)
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    assert qj.main(_args(md, tmp_path), provider=FakeProvider(_answer)) == 0
+    assert signal.getsignal(signal.SIGINT) is before                                       # main() puts them back
+
+
+def _qfile(d, stem, body):
+    d.mkdir(parents=True, exist_ok=True)
+    (d / (stem + ".quality.json")).write_text(json.dumps(body))
+
+
+def test_leftovers_at_launch(tmp_path):
+    live = tmp_path / "live"
+    call = live / "2026-11-25-weekly"
+    work = call / ".work"
+    now = dt.datetime(2026, 11, 26, 15, 0, tzinfo=dt.timezone.utc)
+    call.mkdir(parents=True)
+    for stem in ("2026-11-25-1000-a.app", "2026-11-25-1100-b.app", "2026-11-25-1200-c.app", "2026-11-25-1300-d.app",
+                 "2026-11-25-1400-e.app"):
+        (call / (stem + ".md")).write_text("# Live transcript\n")
+    _qfile(work, "2026-11-25-1000-a.app", {"format_version": 1, "local": {}, "call": {
+        "ended": "2026-11-25T10:40:00Z", "minutes": 42, "type": "sales", "brief": "chosen", "sheet": "quick"}})
+    _qfile(work, "2026-11-25-1100-b.app", {"format_version": 1, "judge": {"state": "done"}})
+    _qfile(work, "2026-11-25-1200-c.app", {"format_version": 1, "eligibility": {"eligible": False, "why": "short"}})
+    _qfile(work, "2026-11-25-1300-d.app", {"format_version": 1, "judge": {
+        "state": "running", "decided": "2026-11-25T13:50:00Z", "started": "2026-11-25T13:50:00Z", "requests": 2}})
+    _qfile(work, "2026-11-25-1400-e.app", {"format_version": 1, "judge": {"state": "queued", "stops": 1},
+                                           "call": {"ended": "2026-11-25T14:30:00Z"}})
+    _qfile(work, "2026-11-25-1600-gone.app", {"format_version": 1})                   # no transcript: left alone
+    _qfile(live, "2026-11-01-0900-old.app", {"format_version": 1})                    # older than 14 days: not read
+    (live / "2026-11-01-0900-old.app.md").write_text("x")
+    out = qj.leftovers([live, tmp_path / "missing"], tmp_path, now=now)
+    got = {os.path.basename(r["md"]): r["ended"] for r in out}
+    assert got == {"2026-11-25-1000-a.app.md": "2026-11-25T10:40:00Z", "2026-11-25-1400-e.app.md": "2026-11-25T14:30:00Z"}
+    a = next(r for r in out if r["md"].endswith("1000-a.app.md"))
+    assert (a["minutes"], a["type"], a["brief"]) == (42, "sales", "chosen") and "sheet" not in a   # CQ2's call facts
+    d = json.loads((work / "2026-11-25-1300-d.app.quality.json").read_text())["judge"]
+    assert d["state"] == "failed" and d["send"] is False and _final({"judge": d})       # a run the quit cut off
+    assert '"failed"' in (tmp_path / "quality-slots.jsonl").read_text()                # it sent requests: slot kept
+
+
+def test_leftover_cli_prints_the_list(tmp_path, capsys):
+    live = tmp_path / "live"
+    _qfile(live, "2026-11-26-1000-x.app", {"format_version": 1})
+    (live / "2026-11-26-1000-x.app.md").write_text("x")
+    assert qj.main(["--leftover", str(live), "--state-dir", str(tmp_path)]) == 0
+    rows = json.loads(capsys.readouterr().out)
+    assert [os.path.basename(r["md"]) for r in rows] == ["2026-11-26-1000-x.app.md"] and rows[0]["ended"]
+
+
+def test_leftover_queued_again_after_expire_hours_is_closed_as_expired(tmp_path):
+    md, _ = _call(tmp_path)
+    prov = FakeProvider(_answer)
+    j = _run(_args(md, tmp_path, "--ended", "2026-11-25T10:00:00Z"), prov)
+    assert prov.calls == [] and j["why"] == "expired" and _final(_q(md))
+
+
+def test_cq2_file_to_a_final_judge_state(tmp_path):
+    """CQ2 (PB-91, main) writes the file with no eligibility; the judge's skip makes it final for CQ4 (PB-93).
+    Skipped on this branch alone: livetips_m0.quality comes with main."""
+    quality = pytest.importorskip("livetips_m0.quality")
+    md, _ = _call(tmp_path)
+    assert quality.main(["--md", str(md), "--write", "--minutes", "42", "--brief", "chosen"]) == 0
+    q = _q(md)
+    assert "eligibility" not in q and not _final(q)                 # CQ2 alone: CQ4 would wait
+    _run(_args(md, tmp_path, "--app-why", "no_route"), FakeProvider(_answer))
+    q = _q(md)
+    assert _final(q) and q["judge"]["why"] == "no_route" and "local" in q and q["call"]["minutes"] == 42

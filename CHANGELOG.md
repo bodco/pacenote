@@ -27,6 +27,15 @@ Pacenote. Earlier versions are described in the commit messages and in
   with a server that does not have them nothing changes except the new Touch ID switch. The staff Reset 2FA, the
   organization policy, the email notice and the console sign-in are server and console work.
 
+- **A rejected API key is no longer offered as an AI, and you see it at once (PB-97).** Before, a Claude API, OpenAI
+  API or Gemini API key that the provider rejected (HTTP 401 or 403) stayed in every AI picker, the automatic choice
+  could still put a job on it, and the only sign was inside the key's details. Now a key that fails its check in
+  Settings, or whose real run gets 401 or 403, is disabled in every AI picker ("OpenAI API · key rejected (401)"),
+  and the jobs on it move to the next connected AI. A red banner on Home and on top of Settings > AI, a red line in
+  the menu bar panel and a red dot on the menu bar icon say so, each with Fix, which opens the key. The mark clears as
+  soon as the key passes its check (or a job on it answers again); a timeout or a lost connection neither sets nor
+  clears it. The engine writes the status into `state/ai-routes.json` (`rejected`), the app reads it from there.
+
 - **Tip quality is scored on a few prepared calls, on your own AI (PB-92, CQ3).** New switch Settings > General >
   Privacy > Rate tips on some calls, on by default and usable only with Help improve Pacenote on. It replaces the
   developer switch Settings > AI > Rate tips after each call, which is gone. After a prepared call of 10 minutes or
@@ -49,15 +58,11 @@ Pacenote. Earlier versions are described in the commit messages and in
   instead of leaving it running and holding a weekly slot; its log line in `logs/judge.log` names the error and the
   code lines, never the message. The privacy policy (EN, UK) now says that a scored call's transcript, up to about
   24,000 characters, goes once to that AI to find missed moments, and the switch's text says the scores stay on this
-  Mac for now.
-- **A rejected API key is no longer offered as an AI, and you see it at once (PB-97).** Before, a Claude API, OpenAI
-  API or Gemini API key that the provider rejected (HTTP 401 or 403) stayed in every AI picker, the automatic choice
-  could still put a job on it, and the only sign was inside the key's details. Now a key that fails its check in
-  Settings, or whose real run gets 401 or 403, is disabled in every AI picker ("OpenAI API · key rejected (401)"),
-  and the jobs on it move to the next connected AI. A red banner on Home and on top of Settings > AI, a red line in
-  the menu bar panel and a red dot on the menu bar icon say so, each with Fix, which opens the key. The mark clears as
-  soon as the key passes its check (or a job on it answers again); a timeout or a lost connection neither sets nor
-  clears it. The engine writes the status into `state/ai-routes.json` (`rejected`), the app reads it from there.
+  Mac for now. Every call with a quality file now gets a final state in it, so its quality event is never left waiting: a project
+  with the AI off is recorded as skipped (no AI request), a failure before the first request ends as failed, and
+  calls a quit app left in the queue are picked up again 2 minutes after launch (older than 24 hours: skipped as
+  expired; a run the quit cut off: ended, never sent).
+
 - **Settings > AI: Sign in and Sign out for the Claude and ChatGPT accounts, and a Check that tells the truth
   (PB-98).** Each account row now says Signed in with a Sign out button, or Signed out in red with Sign in. Sign out
   asks first and runs the tool's own sign-out, so Claude Code or Codex in Terminal on this Mac signs out too. A

@@ -53,8 +53,28 @@ func qualityJudgePB92() {
     expect(again?.stops == 1, "PB-92: a call start puts the run back once")
     expect(again.flatMap { QualityJudge.requeue($0, status: QualityJudge.requeueExit) } == nil, "PB-92: never twice")
     expect(QualityJudge.requeue(job, status: 0) == nil && QualityJudge.requeue(job, status: 1) == nil, "PB-92: a finished or failed run is not requeued")
-    expect(!QualityJudge.expired(job, now: t0.addingTimeInterval(23 * 3600)) && QualityJudge.expired(job, now: t0.addingTimeInterval(25 * 3600)),
-           "PB-92: a call waits 24 h at most")
+    // A project with the AI off: only the skip (no_route), but a Privacy switch turned off still wins (review round 5)
+    let noAI = QualityJudge.Pending(file: "/c/b.app.md", ended: t0, facts: [], why: "no_route")
+    expect(QualityJudge.jobWhy("", noAI) == "no_route" && QualityJudge.jobWhy("economy", noAI) == "no_route",
+           "PB-92: a project with the AI off is skipped as no_route")
+    expect(QualityJudge.jobWhy("off", noAI) == "off" && QualityJudge.jobWhy("analytics_off", noAI) == "analytics_off",
+           "PB-92: the Privacy switches come first")
+    expect(QualityJudge.jobWhy("", job) == "" && QualityJudge.jobWhy("economy", job) == "economy", "PB-92: other calls keep the app's reason")
+    // Calls a quit app left waiting: queued again at launch with their real end (the judge expires them after 24 h)
+    let left = QualityJudge.leftovers(Data(#"[{"md": "/l/a.app.md", "ended": "2026-11-25T10:40:00Z"}, {"md": "/l/b.app.md", "ended": "x"}, {"ended": "2026-11-25T10:40:00Z"}]"#.utf8))
+    expect(left.count == 1 && left.first?.file == "/l/a.app.md" && left.first?.ended == ISO8601DateFormatter().date(from: "2026-11-25T10:40:00Z"),
+           "PB-92: leftovers keep rows with a file and a readable end")
+    expect(left.first?.facts == [] && left.first?.why == "", "PB-92: a leftover with no CQ2 facts and an AI project")
+    let rows = #"[{"md": "/p/off/live/2026-11-25-x/2026-11-25-1000-x.app.md", "ended": "2026-11-25T10:40:00Z", "minutes": 42, "type": "sales", "brief": "chosen"}, {"md": "/p/offline/live/a.app.md", "ended": "2026-11-25T10:40:00Z", "minutes": true}]"#
+    let two = QualityJudge.leftovers(Data(rows.utf8), aiOffRoots: ["/p/off", ""])
+    expect(two.count == 2 && two[0].why == "no_route" && two[1].why == "", "PB-92: a leftover of a project with the AI off gets only the skip (prefix /p/off/live/, not /p/offline)")
+    expect(two[0].facts == ["--minutes", "42", "--brief", "chosen", "--type", "sales"] && two[1].facts == [],
+           "PB-92: CQ2's call facts go back to the judge; a bool is not minutes")
+    expect(QualityJudge.leftovers(Data("not json".utf8)).isEmpty && QualityJudge.leftovers(Data("{}".utf8)).isEmpty,
+           "PB-92: an unreadable leftover list queues nothing")
+    let off2 = ISO8601DateFormatter().date(from: "2026-11-25T12:40:00+02:00")
+    expect(QualityJudge.leftovers(Data(#"[{"md": "/l/c.app.md", "ended": "2026-11-25T12:40:00+02:00"}]"#.utf8)).first?.ended == off2,
+           "PB-92: the judge's own time with an offset is read too")
     let args = QualityJudge.args(job, appWhy: "economy", meLabel: "Me", stateDir: "/s")
     expect(args.starts(with: ["-m", "livetips_m0.quality_judge", "--md", "/c/a.app.md"]) && args.contains("--ended")
            && Array(args.suffix(4)) == ["--minutes", "42", "--brief", "chosen"], "PB-92: the judge gets the call, its end and its facts")

@@ -3506,7 +3506,12 @@ address", `references/sweep.md`, `references/presentation.md`).
    are not shown in the app. Until the v1/v2 replay on recorded calls (spec 4.5) turns `judge.send_scores` on, every
    run is written with `send` false (`send_held: not_validated`) and the scores stay on this Mac; after that only the
    scores as numbers and codes go to Pacenote (PB-93, 14.1z10). A malformed answer counts as one error; an
-   unexpected failure ends the run `failed`, never left `running`.
+   unexpected failure ends the run `failed`, never left `running`. Every call with a
+   `<call>.quality.json` ends with a final state there, so its call quality event (PB-93) goes once: a project with the AI off is written as skipped
+   (`no_route`, no request); a failure before the first request ends `failed`; and 2 minutes after launch the calls
+   of the last 14 days that a quit app left waiting go back to the queue with their real end time
+   (`quality_judge --leftover`), where those older than 24 h are skipped as `expired` and a run the quit cut off ends `partial` (with the
+   scores so far) or `failed`, never sent.
 12. **The speech first.** When the prep has the PM's speech ("Your speech" in the brief), the app
    shows it as the first card the moment the engine starts, without a model call, as the skill does.
 13. **Questions to anyone (0.5.3).** A question asked to anyone on the call gets a tip when the

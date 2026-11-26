@@ -7,8 +7,6 @@ import Foundation
 public enum QualityJudge {
     /// The judge's exit code when a call started during the run: it goes back to the queue once (quality_judge.REQUEUE_EXIT).
     public static let requeueExit: Int32 = 75
-    /// A queued call not started within this time of its end is dropped (rules/quality.yaml > eligibility.expire_hours).
-    public static let expireHours = 24.0
     /// The after-call jobs (notes, follow-up, Notion tasks at 40 s) go first.
     public static let delayAfterCall = 60.0
 
@@ -64,10 +62,36 @@ public enum QualityJudge {
         public var ended: Date
         public var facts: [String]       // --minutes, --brief, --type, --call-type, --role as call_ended knew them
         public var stops = 0
-        public init(file: String, ended: Date, facts: [String]) { self.file = file; self.ended = ended; self.facts = facts }
+        /// A reason the app already knows for this call: "no_route" for a project with the AI off, so the judge only
+        /// writes the skip (no keys, no request) and the call still gets a final state for CQ4.
+        public var why = ""
+        public init(file: String, ended: Date, facts: [String], why: String = "") {
+            self.file = file; self.ended = ended; self.facts = facts; self.why = why
+        }
     }
 
-    public static func expired(_ p: Pending, now: Date) -> Bool { now.timeIntervalSince(p.ended) > expireHours * 3600 }
+    /// The reason passed to the judge: the Privacy switches (rules 1 and 2) first, then the call's own reason, then
+    /// the route rules. A queued call older than expire_hours is closed by the judge itself (`--ended`, why expired).
+    public static func jobWhy(_ app: String, _ p: Pending) -> String {
+        ["off", "analytics_off"].contains(app) || p.why.isEmpty ? app : p.why
+    }
+
+    /// The calls a quit app left without a final quality state (`quality_judge --leftover` prints a list of md and
+    /// ended, with minutes, type and brief when CQ2 kept them), to queue again at launch with those facts. Rows with no
+    /// file or no readable end time are left out. `aiOffRoots`: the roots of projects with the AI off, whose calls
+    /// only get the skip (no_route), as at the end of the call.
+    public static func leftovers(_ data: Data, aiOffRoots: [String] = []) -> [Pending] {
+        guard let rows = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return [] }
+        let iso = ISO8601DateFormatter()
+        return rows.compactMap { r in
+            guard let f = r["md"] as? String, !f.isEmpty, let e = (r["ended"] as? String).flatMap(iso.date) else { return nil }
+            var facts: [String] = []
+            if let m = r["minutes"] as? Int, !Analytics.isBool(r["minutes"] as Any) { facts += ["--minutes", String(m)] }
+            for k in ["brief", "type"] { if let v = r[k] as? String, !v.isEmpty { facts += ["--" + k, v] } }
+            let off = aiOffRoots.contains { !$0.isEmpty && f.hasPrefix(($0 as NSString).appendingPathComponent("live") + "/") }
+            return Pending(file: f, ended: e, facts: facts, why: off ? "no_route" : "")
+        }
+    }
 
     /// The judge's arguments for one call.
     public static func args(_ p: Pending, appWhy: String, meLabel: String, stateDir: String) -> [String] {
