@@ -346,16 +346,7 @@ final class AnalyticsTracker {
         callEndedAt = Date()          // the organization stays for the call's late events (orgFor), until the next call
     }
 
-    /// PB-93 (CQ4, spec PB-90 8): a call's quality events from its <stem>.quality.json once the file is final
-    /// (CallQualityEvents), with `sent` written into it first, so a call goes once. For the judge of CQ3 when it ends;
-    /// every other call is picked up by sweepQuality. A missing, unfinished or already sent file sends nothing. The
-    /// organization is the call's own (its project), not the call running now.
-    func callQuality(transcript: String) {
-        sendQuality(path: CallQualityEvents.path(transcript: transcript), project: PyTool.project(of: transcript).project,
-                    qualityOn: AppConfig.load(from: AppPaths.config).shareQuality)
-    }
-
-    /// Review round 7 (B1): the quality file becomes final some time after the call (CQ2 writes it once the tips engine
+    /// PB-93 (CQ4, spec PB-90 8), review round 7 (B1): the quality file becomes final some time after the call (CQ2 writes it once the tips engine
     /// stops, the judge later), so at launch and every hour the recent calls of every project are swept and each final,
     /// unsent file goes once. Also covers a quit before sending. Waits while the account is settling.
     func sweepQuality(now: Date = Date()) {

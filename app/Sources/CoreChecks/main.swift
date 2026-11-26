@@ -5521,6 +5521,32 @@ func briefSignalPB89() {
     }
 }
 
+teamCallsB9()
+entitlementsB3()
+entitlementsB3UI()
+analyticsS4()
+briefSignalPB89()
+selfServe0190()
+consolePlatform0190()
+componentsD3()
+whatsNewD3()
+updatesD3()
+orgsB6b()
+callQualityPB93()
+prepSecuritySEC01()
+projectsWizard0170()
+// MARK: 2026-11-19 (theme pass, stage 1): the preparation estimate on Home ("Prepare brief · ~40 s")
+func prepEstimateTP1() {
+    let l = [#"{"job":"prep","error":false,"duration_s":38}"#, #"{"job":"prep","error":true,"duration_s":400}"#,
+             #"{"job":"prep_refresh","error":false,"duration_s":900}"#, #"{"job":"prep","error":false,"duration_s":44}"#,
+             #"{"job":"prep","error":false,"duration_s":41.0}"#, "not json"].joined(separator: "\n")
+    expect(PrepEstimate.seconds(ledger: l) == 41, "tp1: the median of the successful prep runs only")
+    expect(PrepEstimate.seconds(ledger: #"{"job":"prep","error":false,"duration_s":38}"#) == nil, "tp1: one run is no estimate")
+    expect(PrepEstimate.seconds(ledger: "") == nil, "tp1: no ledger, no estimate")
+    expect(PrepEstimate.rounded(41) == (40, false) && PrepEstimate.rounded(4) == (10, false), "tp1: seconds round to 10, at least 10")
+    expect(PrepEstimate.rounded(170) == (3, true), "tp1: from 90 s whole minutes")
+}
+
 /// PB-93 (CQ4, spec docs/specs/PB-90-cq1-call-quality.md 5 and 8): call_quality and tip_scored from a quality.json.
 func callQualityPB93() {
     typealias Q = CallQualityEvents
@@ -5599,6 +5625,40 @@ func callQualityPB93() {
     let pe = Q.events(partial, personalOn: true, qualityOn: true)
     expect(pe[0].p["judged"] as? Bool == true && pe[0].p["why"] as? String == "partial" && pe[0].p["model"] == nil
            && pe[0].p["provider"] as? String == "codex", "pb93: partial, and no model for codex")
+    // review round 8 (B2, spec 6 "A switch turned off during a run"): CQ3 marks such a run judge.send false. Its scores
+    // never go, even when both switches are back on by the sweep: one call_quality, not judged, no judge fields
+    func stopped(_ change: [String: Any]) -> [String: Any] {
+        var s = q; var sj = q["judge"] as? [String: Any] ?? [:]
+        for (k, v) in change { sj[k] = v }
+        s["judge"] = sj
+        return s
+    }
+    func noScores(_ e: [(e: String, p: [String: Any])]) -> Bool {
+        e.map(\.e) == ["call_quality"] && e[0].p["judged"] as? Bool == false
+            && ["scored", "useful_avg", "timely_pct", "correct_pct", "concrete_pct", "provider", "model", "judge_s"].allSatisfy { e[0].p[$0] == nil }
+    }
+    let marked1 = Q.events(stopped(["state": "partial", "why": "off", "send": false]), personalOn: true, qualityOn: true)
+    expect(noScores(marked1) && marked1[0].p["why"] as? String == "off", "pb93: a run Rate tips stopped (marked off) sends no scores")
+    let marked2 = Q.events(stopped(["state": "failed", "why": "analytics_off", "send": false]), personalOn: true, qualityOn: true)
+    expect(noScores(marked2) && marked2[0].p["why"] as? String == "analytics_off", "pb93: a run Help improve stopped, why analytics_off")
+    // the stop signal alone (the mark did not run): partial with send false, why from the judge
+    let term = Q.events(stopped(["state": "partial", "why": "partial", "send": false]), personalOn: true, qualityOn: true)
+    expect(noScores(term) && term[0].p["why"] as? String == "partial", "pb93: partial with send false sends no scores")
+    let termOff = Q.events(stopped(["state": "partial", "why": "partial", "send": false]), personalOn: true, qualityOn: false)
+    expect(noScores(termOff) && termOff[0].p["why"] as? String == "off", "pb93: and the switch that is off now names the why")
+    // a switch turned off while the call waited: CQ2 said eligible (why judged), the judge not_eligible with why off
+    var waited = q; waited["judge"] = ["state": "not_eligible", "why": "off", "send": false]
+    let we = Q.events(waited, personalOn: true, qualityOn: true)
+    expect(noScores(we) && we[0].p["why"] as? String == "off", "pb93: stopped while waiting goes with why off, not judged \(we.first?.p["why"] ?? "")")
+    // never "not judged" with why judged, whatever the file and the switches
+    for f in [q, partial, failed, skipped, waited, stopped(["send": false]), stopped(["state": "partial", "send": false])] {
+        for (pOn, qOn) in [(true, true), (true, false), (false, true), (false, false)] {
+            for e in Q.events(f, personalOn: pOn, qualityOn: qOn) where e.e == "call_quality" {
+                expect(e.p["judged"] as? Bool == true || e.p["why"] as? String != "judged",
+                       "pb93: not judged never says why judged (\(pOn) \(qOn))")
+            }
+        }
+    }
     // at most 20 tip_scored; only the judged kinds
     var many = q; var mj = q["judge"] as? [String: Any] ?? [:]
     mj["tips"] = (0..<25).map { i in ["kind": i == 0 ? "agenda" : "tip", "useful": 3, "lag_s": 4000 + i, "reason_code": "generic"] as [String: Any] }
@@ -5654,7 +5714,7 @@ func callQualityPB93() {
     let call = CallLayout.folder(live: live, date: "2026-11-16", slug: "acme-sync", create: true)
     let transcript = (call as NSString).appendingPathComponent("2026-11-16-1000-acme-sync.app.md")
     let qf = Q.path(transcript: transcript)
-    expect(qf.contains("/.work/") && Q.transcript(ofQuality: qf) == transcript, "pb93 sweep: the file in .work/ and back to its transcript")
+    expect(qf.contains("/.work/"), "pb93 sweep: the file in .work/")
     var sentEvents: [String] = []
     func sweep(mayGo: Bool = true) -> Int {
         Q.recentFiles(live: live, now: now).reduce(0) { n, f in
@@ -5690,6 +5750,14 @@ func callQualityPB93() {
     let closed = (try? JSONSerialization.jsonObject(with: fm.contents(atPath: qf3) ?? Data())) as? [String: Any] ?? [:]
     expect(Q.alreadySent(closed) && (closed["sent"] as? [String: Any])?["tip_scored"] as? Int == 0 && sweep() == 0,
            "pb93 sweep: closed with tip_scored 0, never sent later")
+    // review round 8 (B2): a run a switch stopped, swept with both switches on again: call_quality alone, tip_scored 0
+    let call4 = CallLayout.folder(live: live, date: "2026-11-17", slug: "delta-sync", create: true)
+    let qf4 = Q.path(transcript: (call4 as NSString).appendingPathComponent("2026-11-17-1300-delta-sync.app.md"))
+    write(stopped(["state": "partial", "why": "partial", "send": false]), qf4); sentEvents = []
+    let swept4 = sweep()
+    let closed4 = (try? JSONSerialization.jsonObject(with: fm.contents(atPath: qf4) ?? Data())) as? [String: Any] ?? [:]
+    expect(swept4 == 1 && sentEvents == ["call_quality"] && (closed4["sent"] as? [String: Any])?["tip_scored"] as? Int == 0,
+           "pb93 sweep: a stopped run sends no tip_scored \(sentEvents)")
     // older than the window, a legacy flat call in live/, and a file that is not a quality file
     let oldCall = CallLayout.folder(live: live, date: "2026-10-01", slug: "old-call", create: true)
     write(skipped, Q.path(transcript: (oldCall as NSString).appendingPathComponent("2026-10-01-1000-old-call.app.md")))
@@ -5699,32 +5767,6 @@ func callQualityPB93() {
     expect(!found.contains { $0.contains("old-call") } && found.contains(flat) && found.allSatisfy { $0.hasSuffix(Q.suffix) },
            "pb93 sweep: the last 14 days only, both layouts")
     try? fm.removeItem(atPath: (live as NSString).deletingLastPathComponent)
-}
-
-teamCallsB9()
-entitlementsB3()
-entitlementsB3UI()
-analyticsS4()
-briefSignalPB89()
-callQualityPB93()
-selfServe0190()
-consolePlatform0190()
-componentsD3()
-whatsNewD3()
-updatesD3()
-orgsB6b()
-prepSecuritySEC01()
-projectsWizard0170()
-// MARK: 2026-11-19 (theme pass, stage 1): the preparation estimate on Home ("Prepare brief · ~40 s")
-func prepEstimateTP1() {
-    let l = [#"{"job":"prep","error":false,"duration_s":38}"#, #"{"job":"prep","error":true,"duration_s":400}"#,
-             #"{"job":"prep_refresh","error":false,"duration_s":900}"#, #"{"job":"prep","error":false,"duration_s":44}"#,
-             #"{"job":"prep","error":false,"duration_s":41.0}"#, "not json"].joined(separator: "\n")
-    expect(PrepEstimate.seconds(ledger: l) == 41, "tp1: the median of the successful prep runs only")
-    expect(PrepEstimate.seconds(ledger: #"{"job":"prep","error":false,"duration_s":38}"#) == nil, "tp1: one run is no estimate")
-    expect(PrepEstimate.seconds(ledger: "") == nil, "tp1: no ledger, no estimate")
-    expect(PrepEstimate.rounded(41) == (40, false) && PrepEstimate.rounded(4) == (10, false), "tp1: seconds round to 10, at least 10")
-    expect(PrepEstimate.rounded(170) == (3, true), "tp1: from 90 s whole minutes")
 }
 
 // MARK: 2026-11-18 (redesign block 1): the style setting (Settings > General > Appearance)

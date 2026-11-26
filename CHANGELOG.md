@@ -5,28 +5,6 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
-- **Product analytics: call and tip quality events (CQ4, PB-93).** Two new events in the catalog
-  `rules/analytics.yaml`: `call_quality`, one per live call once its quality file `<stem>.quality.json` is final
-  (tips shown, late tips, delay p50 and p90, retracted, the PM's own ratings, open questions, type, length,
-  preparation and the reason it was or was not scored; on a scored call also the average usefulness, timely, correct
-  and concrete shares and the scoring AI's provider and model), and `tip_scored`, one per scored tip (20 at most:
-  kind, usefulness 1 to 5, on time, correct, concrete, repeated, a reason code, delay, the PM's own rating). Only
-  numbers and fixed codes; the judge's written reason, the tip text and its id stay on the Mac. The scores go only
-  with Help improve Pacenote and Rate tips on some calls both on (new setting, on by default; its Settings row comes
-  with the judge, CQ3); an organization's analytics policy sends the call's numbers, never the scores, and turning off Help improve
-  Pacenote drops scores still waiting in the queue even for such an organization. Each call is
-  sent once (`sent` is written into the file before its events are queued). The app looks for final quality files of
-  the last 14 days at launch and every hour, so a call goes within the hour after its file turns final (CQ2 writes it
-  after the call ends, the judge later), also after a quit; a call whose file turned final while nothing could be sent
-  is closed and never sent later. New lists `quality_skip`, `quality_correct`, `quality_reason`, `quality_rated`,
-  `quality_tip_kind`, and the console sub-screen `console_analytics.quality` for CQ5. PRIVACY and TERMS (EN and UK)
-  and the Help improve Pacenote text name the scores. Nothing writes `quality.json` yet: the events start once the
-  local metrics (CQ2) and the judge (CQ3) are merged, so merge this after them. The server's rollup (`app.analytics_rollup`,
-  migration 0013) counts both events and their values like any other: per event, and per parameter its 10 most
-  frequent values with the rest as `other`, so no server code change; the Quality page (CQ5) reads the raw events. **Deploy order:** copy the catalog byte for
-  byte to the server's `analytics_events.yaml` (and the research copy) and deploy the server before this app
-  version; an older server drops both events as unknown.
-
 - **Meeting Sheet: a Verbatim block for text that must stay word for word (PB-102).** + Add a block now offers
   Verbatim, as often as you need it in one call. In its Settings you give it a title, a source (a file of the call,
   any file, or pasted text) and, if you want only part of a Markdown file, sections such as 1-4 by heading. The
@@ -39,6 +17,29 @@ Pacenote. Earlier versions are described in the commit messages and in
   while tips arrive. Headings, lists and emphasis are kept on the sheet page, in the tips window and in the exports.
   The block stays on this Mac: call sync does not send it, and when the next call of the series (or project memory)
   reads this sheet again (also the search during that call), it reads it without the Verbatim text.
+- **Product analytics: call and tip quality events (CQ4, PB-93).** Two new events in the catalog
+  `rules/analytics.yaml`: `call_quality`, one per live call once its quality file `<stem>.quality.json` is final
+  (tips shown, late tips, delay p50 and p90, retracted, the PM's own ratings, open questions, type, length,
+  preparation and the reason it was or was not scored; on a scored call also the average usefulness, timely, correct
+  and concrete shares and the scoring AI's provider and model), and `tip_scored`, one per scored tip (20 at most:
+  kind, usefulness 1 to 5, on time, correct, concrete, repeated, a reason code, delay, the PM's own rating). Only
+  numbers and fixed codes; the judge's written reason, the tip text and its id stay on the Mac. The scores go only
+  with Help improve Pacenote and Rate tips on some calls both on (new setting, on by default; its Settings row comes
+  with the judge, CQ3); an organization's analytics policy sends the call's numbers, never the scores, and turning off Help improve
+  Pacenote drops scores still waiting in the queue even for such an organization. A scoring that one of the two
+  switches stopped while it waited or ran (the judge marks it `send: false`, or `why` off or analytics_off) sends no
+  `tip_scored` and a `call_quality` without scores, even when the switch is back on by the next look. Each call is
+  sent once (`sent` is written into the file before its events are queued). The app looks for final quality files of
+  the last 14 days at launch and every hour, so a call goes within the hour after its file turns final (CQ2 writes it
+  after the call ends, the judge later), also after a quit; a call whose file turned final while nothing could be sent
+  is closed and never sent later. New lists `quality_skip`, `quality_correct`, `quality_reason`, `quality_rated`,
+  `quality_tip_kind`, and the console sub-screen `console_analytics.quality` for CQ5. PRIVACY and TERMS (EN and UK)
+  and the Help improve Pacenote text name the scores. Nothing writes `quality.json` yet: the events start once the
+  local metrics (CQ2) and the judge (CQ3) are merged, so merge this after them. The server's rollup (`app.analytics_rollup`,
+  migration 0013) counts both events and their values like any other: per event, and per parameter its 10 most
+  frequent values with the rest as `other`, so no server code change; the Quality page (CQ5) reads the raw events. **Deploy order:** copy the catalog byte for
+  byte to the server's `analytics_events.yaml` (and the research copy) and deploy the server before this app
+  version; an older server drops both events as unknown.
 - **Product analytics: a real preparation signal on calls (PB-89).** `call_started.has_brief` was always false in
   every version up to 0.27.2 (it read a field no call ever had), so analytics before this release say nothing about
   preparations. Now `has_brief` is true when a preparation was chosen at the start (Pacenote's own pick by title and

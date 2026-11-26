@@ -3157,7 +3157,8 @@ teams, organization projects and invites are managed in the Pacenote console, no
   unknown), concrete, repeated, a reason from a fixed list, the delay and your own rating of it. Never the words of
   the call, the tip's text, the scoring AI's written reason or which tip it was. Scores go only with both Help improve
   Pacenote and Rate tips on some calls on; an organization that turns analytics on gets the call's numbers, not the
-  scores. Each call is sent once (the file records it): the app looks for final quality files of the last 14 days at
+  scores. A scoring that one of these switches stopped while it waited or ran sends no scores at all, even after the
+  switch is back on: its call goes as not scored, with the switch as the reason. Each call is sent once (the file records it): the app looks for final quality files of the last 14 days at
   launch and every hour. Only Pacenote staff see these events.
 
 ### 14.1z11 First run and readiness of a call (0.24.1, beta)

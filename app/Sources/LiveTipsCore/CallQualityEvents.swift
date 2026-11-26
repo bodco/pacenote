@@ -53,29 +53,42 @@ public enum CallQualityEvents {
 
     public static func alreadySent(_ q: [String: Any]) -> Bool { ((q["sent"] as? [String: Any])?["call_quality"]) != nil }
 
+    /// The switch codes of spec 6 rules 1 and 2.
+    static let switchWhys: Set<String> = ["off", "analytics_off"]
+
+    /// The judge ran (done or partial) and no switch stopped it (spec 8.1). CQ3 marks a run a Privacy switch stopped
+    /// (or one another route answered) with `judge.send` false, and a run stopped by the mark with `why` off or
+    /// analytics_off (review round 8, B2): such scores never go, even when the switches are back on at send time.
     static func judged(_ q: [String: Any]) -> Bool {
-        ((q["judge"] as? [String: Any])?["state"] as? String).map(judgedStates.contains) ?? false
+        guard let j = q["judge"] as? [String: Any], let s = j["state"] as? String, judgedStates.contains(s) else { return false }
+        if bool(j["send"]) == false { return false }
+        return !((j["why"] as? String).map(switchWhys.contains) ?? false)
     }
 
-    /// The `why` code: judged or partial when the judge scored, failed or expired when it did not, else the skip reason.
+    /// The `why` code. Judged: judged or partial by the state. Otherwise the judge's own `why` when it wrote one (a
+    /// switch turned off while the call waited is not_eligible with why off, over CQ2's eligible `judged`), else failed,
+    /// partial or expired by its state, else CQ2's skip reason. Never `judged` for a call that is not judged.
     static func why(_ q: [String: Any]) -> String? {
-        if let s = (q["judge"] as? [String: Any])?["state"] as? String {
-            switch s {
-            case "done": return "judged"
-            case "partial", "failed", "expired": return s
-            default: break
-            }
-        }
-        return (q["eligibility"] as? [String: Any])?["why"] as? String
+        let j = q["judge"] as? [String: Any]
+        let s = j?["state"] as? String
+        if judged(q) { return s == "partial" ? "partial" : "judged" }
+        if let jw = j?["why"] as? String, !jw.isEmpty, jw != "judged" { return jw }
+        if let s, ["partial", "failed", "expired"].contains(s) { return s }
+        let ew = (q["eligibility"] as? [String: Any])?["why"] as? String
+        return ew == "judged" ? nil : ew
     }
 
     static func callQuality(_ q: [String: Any], personalOn: Bool, qualityOn: Bool) -> [String: Any] {
         let call = q["call"] as? [String: Any] ?? [:], local = q["local"] as? [String: Any] ?? [:]
         let isJudged = personalOn && qualityOn && judged(q)
         var p: [String: Any] = ["judged": isJudged]
-        // a call judged while the switches were on, sent after one was turned off: no judge data, the switch as the why
-        if judged(q) && !isJudged { p["why"] = personalOn ? "off" : "analytics_off" }
-        else if let w = why(q) { p["why"] = w }
+        let w = why(q)
+        // a call the judge scored, sent while a switch is off: no judge data, the switch that is off now as the why;
+        // a stop CQ3 marked keeps its own code
+        let state = (q["judge"] as? [String: Any])?["state"] as? String
+        if state.map(judgedStates.contains) == true && !(personalOn && qualityOn) && !(w.map(switchWhys.contains) ?? false) {
+            p["why"] = personalOn ? "off" : "analytics_off"
+        } else if let w { p["why"] = w }
         if let t = call["type"] as? String { p["type"] = Analytics.callType(t) }
         if let b = call["brief"] as? String { p["brief"] = b }
         put(&p, "minutes", call["minutes"], max: 1440)
@@ -149,13 +162,6 @@ public enum CallQualityEvents {
             }
         }
         return out
-    }
-
-    /// The transcript a quality file belongs to (`.work/X.app.quality.json` -> `<call folder>/X.app.md`), for its project.
-    public static func transcript(ofQuality path: String) -> String {
-        let name = (path as NSString).lastPathComponent
-        let stem = name.hasSuffix(suffix) ? String(name.dropLast(suffix.count)) : name
-        return CallLayout.place(stem + ".md", in: (path as NSString).deletingLastPathComponent)
     }
 
     /// Sends one quality file at most once. `sent` is written first, and only when the file is still the bytes that

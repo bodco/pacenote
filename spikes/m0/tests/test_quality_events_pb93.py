@@ -97,7 +97,8 @@ def test_app_sends_from_quality_json():
     tracker = (SRC / "LiveTips" / "AnalyticsTracker.swift").read_text(encoding="utf-8")
     engine = (SRC / "LiveTips" / "CallEngine.swift").read_text(encoding="utf-8")
     core = (SRC / "LiveTipsCore" / "CallQualityEvents.swift").read_text(encoding="utf-8")
-    assert "func callQuality(transcript: String)" in tracker and "CallQualityEvents.sendOnce(" in tracker
+    assert "CallQualityEvents.sendOnce(" in tracker
+    assert "func callQuality(transcript:" not in tracker          # review round 8: the dead per-call hook is gone
     # review round 7 (B1): the file turns final after the call ended, so the launch and hourly sweep sends it; the end of
     # the call is never the moment (the old hook there read the file before CQ2 had written it)
     assert "CallQualityEvents.recentFiles(" in tracker
@@ -107,6 +108,8 @@ def test_app_sends_from_quality_json():
     assert "beforeWrite()" in core and "fm.contents(atPath: path) == d" in core   # sent only over the bytes read
     assert '".quality.json"' in core and '"reason_code"' in core
     assert 'p["reason"] = t["reason"]' not in core
+    # review round 8 (B2): the marker CQ3 writes for a run a Privacy switch stopped (judge.send false) is read
+    assert 'bool(j["send"]) == false' in core
 
 
 def test_privacy_and_terms_name_the_scores():
@@ -117,5 +120,13 @@ def test_privacy_and_terms_name_the_scores():
         assert chr(0x2014) not in text, f
     # spec 10: the Rate tips switch stops only the scoring; the counts follow product analytics; provider and model go
     en, uk = (ROOT / "PRIVACY.md").read_text(encoding="utf-8"), (ROOT / "PRIVACY.uk.md").read_text(encoding="utf-8")
-    assert "stops the scoring by the AI provider only" in en and "which AI provider and model gave the scores" in en
-    assert "зупиняє лише оцінювання провайдером ШІ" in uk and "провайдер і модель ШІ дали оцінки" in uk
+    assert "stops the scoring by the AI provider only, including a scoring that is waiting or under way" in en
+    assert "which AI provider and model gave the scores" in en
+    assert "зупиняє лише оцінювання AI-провайдером, зокрема те, що чекає або вже йде" in uk
+    assert "AI-провайдер і модель дали оцінки" in uk
+    # review round 8: the UK texts say AI as spec 10 UK does, not ШІ
+    for f in ("PRIVACY.uk.md", "TERMS.uk.md"):
+        line = next(x for x in (ROOT / f).read_text(encoding="utf-8").splitlines() if "Rate tips on some calls" in x)
+        assert "ШІ" not in line, f
+    # review round 6: scores waiting to be sent are dropped when Help improve is turned off
+    assert "scores still waiting to be sent are dropped" in en and "оцінки, що ще чекають на відправку, видаляються" in uk
