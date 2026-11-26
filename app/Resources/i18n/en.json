@@ -4820,6 +4820,7 @@
  "pb.planning": "Planning the pages to read...",
  "pb.reading": "Reading page {d} of {n}...",
  "pb.read.done": "Done: {n} pages added to the playbook.",
+ "pb.read.kept": "The read did not finish, so the site's earlier pages were kept.",
  "pb.read.failed": "The site could not be read. Check the link and try again.",
  "pb.duringCall": "A call is being recorded: read the website after the call."
 }

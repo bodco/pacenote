@@ -336,6 +336,9 @@ def not_answered(obj: Optional[dict]) -> bool:
 def no_ready_answer(kind: str, uk: bool, searching: bool = True, playbook: bool = False) -> dict:
     gist = ("🆘 " if kind == "sos" else "") + ("Готової відповіді немає, шукаю в папці проєкту" if uk else
                                                    "No ready answer, searching the project folder")
+    if searching and playbook:   # PB-118 r1: the playbook holds nothing for it, the project folder is searched next
+        gist = ("🆘 " if kind == "sos" else "") + ("Немає підтвердження в плейбуці компанії, шукаю в папці проєкту" if uk else
+                                                       "No evidence in the company playbook, searching the project folder")
     if not searching:
         gist = "Готової відповіді немає" if uk else "No ready answer"
         if playbook:     # PB-118 (SX9): the Company playbook was searched too and holds nothing for it

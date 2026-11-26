@@ -7,7 +7,8 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 - **Company playbook: HELP NOW and tips answer from your company's own knowledge (PB-118).** Settings > AI > Company
   playbook sets up one folder per organization on this Mac for site pages, case studies, services, rates and standard
-  answers (`answers.md`), and Read website reads your site into it with Research this website (never during a call).
+  answers (`answers.md`), and Read website reads your site into it with Research this website (never during a call;
+  a read again replaces the earlier pages only when it finishes, a stopped or failed one keeps them).
   Added once, every call of that organization uses it: HELP NOW, typed questions and the auto tips on a question look
   there before they say there is no data, on this Mac only, never the internet. With nothing in it for the question,
   the tip says plainly that there is no evidence ("No evidence in the brief or the company playbook") instead of

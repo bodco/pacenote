@@ -14,6 +14,8 @@ struct CompanyPlaybookSection: View {
     @State private var session: SiteResearchSession?
     @State private var note = ""
     @State private var refresh = 0
+    /// The last read did not finish, so the site's earlier pages were kept.
+    @State private var kept = false
 
     private var orgs: [PacenoteServer.Org] { account.me?.orgs ?? [] }
     private var chosen: String? { org.isEmpty ? account.me?.defaultOrg?.id : org }
@@ -62,7 +64,7 @@ struct CompanyPlaybookSection: View {
         case .planning: return L("pb.planning")
         case .ready: return L("pb.planning")
         case .reading: return L("pb.reading", ["d": "\(min(s.done + 1, max(s.total, 1)))", "n": "\(s.total)"])
-        case .finished: return L("pb.read.done", ["n": "\(s.report?.usable.count ?? 0)"])
+        case .finished: return kept ? L("pb.read.kept") : L("pb.read.done", ["n": "\(s.report?.usable.count ?? 0)"])
         case .failed: return s.error.isEmpty ? L("pb.read.failed") : s.error
         }
     }
@@ -91,21 +93,31 @@ struct CompanyPlaybookSection: View {
         guard !u.isEmpty, !CallEngine.shared.isRunning else { return }
         if !exists { setUp() }
         let s = SiteResearchSession(sourceID: "company-playbook", url: u)
-        session = s
-        let out = CompanyPlaybook.webDir(playbook: folder, host: SiteResearch.host(u))
+        session = s; kept = false
+        let host = SiteResearch.host(u)
+        let out = CompanyPlaybook.webDir(playbook: folder, host: host)
+        let staged = CompanyPlaybook.stagingDir(support: AppPaths.support.path, org: chosen, host: host)
         s.loadPlan(request: SiteResearch.planRequest(url: u, goal: L("pb.goal"), callType: "", audience: "", route: model.config.ai.prep))
-        waitForPlan(s, out: out)
+        waitForPlan(s, out: out, staged: staged)
     }
 
-    private func waitForPlan(_ s: SiteResearchSession, out: String) {
+    private func waitForPlan(_ s: SiteResearchSession, out: String, staged: String) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
             guard session === s else { return }
             switch s.phase {
-            case .planning: waitForPlan(s, out: out)
+            case .planning: waitForPlan(s, out: out, staged: staged)
             case .ready:
-                // a re-read replaces the site's earlier copies (the reader never overwrites a file, so they would double)
-                if !CallEngine.shared.isRunning { try? FileManager.default.removeItem(atPath: out) }
-                s.read(outDir: out) { _ in refresh += 1 }
+                // the pages go to a staging folder outside the playbook; only a complete read replaces the site's earlier
+                // copy (the reader never overwrites a file, so copies would double), a failed or stopped one keeps it
+                try? FileManager.default.removeItem(atPath: staged)
+                s.read(outDir: staged) { rep in
+                    let complete = CompanyPlaybook.readComplete(usable: rep.usable.count, errors: rep.counts["error"] ?? 0,
+                                                                earlier: CompanyPlaybook.fileCount(out), stopped: s.cancelling,
+                                                                cutShort: s.partialFailed)
+                    let replaced = CompanyPlaybook.finishRead(staged: staged, out: out, complete: complete)
+                    if !replaced && StartCallModel.isDir(out) { kept = true }
+                    refresh += 1
+                }
             default: break
             }
         }

@@ -24,10 +24,74 @@ public enum CompanyPlaybook {
         return ((playbook as NSString).appendingPathComponent("web") as NSString).appendingPathComponent(h)
     }
 
+    /// The organization of a call's playbook: where the project's calls go (D36) when the account is known, else the
+    /// project's own organization (offline, or before the account is refreshed), else nil ("local").
+    public static func org(me: PacenoteServer.Me?, homeOrg: String) -> String? {
+        let o = me.map { PacenoteServer.orgForCall(stored: "", onServer: false, linkedOrg: homeOrg, me: $0) } ?? homeOrg
+        return o.isEmpty ? nil : o
+    }
+
+    /// True when `path` is `folder` or inside it (symlinks resolved), so a folder added to a call never brings the
+    /// playbook in as a project folder.
+    public static func inside(_ path: String, _ folder: String) -> Bool {
+        guard !path.isEmpty, !folder.isEmpty else { return false }
+        func norm(_ p: String) -> String { (((p as NSString).expandingTildeInPath as NSString).resolvingSymlinksInPath as NSString).standardizingPath }
+        let a = norm(path), b = norm(folder)
+        return a == b || a.hasPrefix(b.hasSuffix("/") ? b : b + "/")
+    }
+
+    /// Where Read website writes before the pages replace the site's earlier copy: outside every playbook folder
+    /// (`<support>/company/.reading/...`), so a call never searches half a read.
+    public static func stagingDir(support: String, org: String?, host: String) -> String {
+        let name = key(org: org) + "--" + key(org: host.replacingOccurrences(of: ".", with: "-"))
+        return (((support as NSString).appendingPathComponent("company") as NSString).appendingPathComponent(".reading") as NSString)
+            .appendingPathComponent(name)
+    }
+
+    /// Whether a finished Read website may replace the site's earlier copy (`earlier` = its file count): some page read,
+    /// not stopped, not cut short, and when pages failed (a dropped network) only if it holds at least as many pages.
+    public static func readComplete(usable: Int, errors: Int, earlier: Int, stopped: Bool, cutShort: Bool) -> Bool {
+        usable > 0 && !stopped && !cutShort && (errors == 0 || usable >= earlier)
+    }
+
+    /// The end of a Read website: a complete read (pages read, not stopped, not cut short) replaces the site's earlier
+    /// copy in `out`; anything else keeps the earlier copy and drops the staged pages. With no earlier copy, the pages a
+    /// partial read did get are kept. Returns true when `out` now holds the staged pages.
+    @discardableResult
+    public static func finishRead(staged: String, out: String, complete: Bool, fm: FileManager = .default) -> Bool {
+        func hasFiles(_ d: String) -> Bool {
+            guard let e = fm.enumerator(atPath: d) else { return false }
+            for case let rel as String in e {
+                var isDir: ObjCBool = false
+                if fm.fileExists(atPath: (d as NSString).appendingPathComponent(rel), isDirectory: &isDir), !isDir.boolValue { return true }
+            }
+            return false
+        }
+        defer { try? fm.removeItem(atPath: staged) }
+        guard hasFiles(staged) else { return false }
+        let earlier = fm.fileExists(atPath: out)
+        if earlier && !complete { return false }
+        try? fm.createDirectory(atPath: (out as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        guard earlier else { return (try? fm.moveItem(atPath: staged, toPath: out)) != nil }
+        // the earlier copy goes aside next to the staged one (outside the playbook), then the new one moves in
+        let aside = staged + ".old"
+        try? fm.removeItem(atPath: aside)
+        guard (try? fm.moveItem(atPath: out, toPath: aside)) != nil else { return false }
+        if (try? fm.moveItem(atPath: staged, toPath: out)) != nil {
+            try? fm.removeItem(atPath: aside)
+            return true
+        }
+        try? fm.moveItem(atPath: aside, toPath: out)
+        return false
+    }
+
     /// The sidecar config block of a call; nil when the organization has no playbook folder (nothing changes then).
-    public static func sidecarBlock(support: String, org: String?, exists: (String) -> Bool) -> [String: Any]? {
+    /// `orLocal`: the account is not known (offline or signed out), so without the organization's folder the signed-out
+    /// one, `local`, is used (the one Settings shows then).
+    public static func sidecarBlock(support: String, org: String?, orLocal: Bool = false, exists: (String) -> Bool) -> [String: Any]? {
         let d = dir(support: support, org: org)
-        return exists(d) ? ["dir": d, "org": key(org: org)] : nil
+        if exists(d) { return ["dir": d, "org": key(org: org)] }
+        return orLocal && org != nil ? sidecarBlock(support: support, org: nil, exists: exists) : nil
     }
 
     /// The searchable files of a playbook folder (text files the engine reads), without its README.

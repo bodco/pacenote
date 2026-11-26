@@ -1351,12 +1351,15 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   `cases/`, `services/` and `web/`. Put your text files (.md, .txt) there once; every call of that organization (the
   organization of the call's project, else the one new calls go to) uses it. **Read website** reads your company's site
   with Research this website (the same plan, robots.txt and page budget, 15 pages by default) into `web/<site>`; it
-  never runs while a call is being recorded. During a call HELP NOW, typed questions and the auto tips on a question
+  never runs while a call is being recorded. A read again replaces the site's earlier pages only when it finishes:
+  stopped, cut short, with no page read or with failed pages and fewer pages than before, the earlier pages stay.
+  Offline or before your account is loaded, a call of a project that belongs to an organization uses that
+  organization's playbook, else the `local` one. During a call HELP NOW, typed questions and the auto tips on a question
   (and a topic card, when the playbook holds the topic) search the playbook on this Mac, never the internet, and the
   passages reach the model under their own COMPANY PLAYBOOK heading, apart from the project passages. When the
   playbook holds nothing for the question, the model is told to say plainly that there is no evidence instead of
   inventing a case, a client, a rate or a number, and the fallback card reads "No evidence in the brief or the company
-  playbook". The playbook is org-wide: the client scope of a project (PB-70, PB-73) is not applied to it, it is never
+  playbook" (with a project folder: "No evidence in the company playbook, searching the project folder"). The playbook is org-wide: the client scope of a project (PB-70, PB-73) is not applied to it, it is never
   searched as a project folder and never goes to Project memory, so put there only what you would show any client.
   Without a playbook folder nothing changes. It stays on this Mac and is not shared with your team yet.
 - **Project memory (GraphRAG G2, PB-52; behind a flag, off by default).** A local store per project in

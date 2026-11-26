@@ -158,6 +158,15 @@ def test_fallback_card_says_there_is_no_evidence(tmp_path):
     assert uk == "Немає підтвердження ні в брифі, ні в плейбуці компанії"
 
 
+def test_fallback_card_with_a_project_folder_names_the_playbook():
+    # review round 1: with a project folder the card said only "searching the project folder"
+    en = no_ready_answer("sos", False, searching=True, playbook=True)["gist"]
+    assert en == "🆘 No evidence in the company playbook, searching the project folder"
+    uk = no_ready_answer("ask", True, searching=True, playbook=True)["gist"]
+    assert uk == "Немає підтвердження в плейбуці компанії, шукаю в папці проєкту"
+    assert no_ready_answer("ask", False, searching=True)["gist"] == "No ready answer, searching the project folder"
+
+
 def test_weak_matches_still_carry_the_no_invention_rule(tmp_path):
     pb = _playbook(tmp_path)
     eng = _engine(tmp_path, pb, [])

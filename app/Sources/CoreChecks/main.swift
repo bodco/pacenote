@@ -7244,7 +7244,51 @@ func companyPlaybookPB118() {
     for f in ["README.md", "answers.md", "cases/acme.md", ".hidden.md", "cases/logo.png"] { fm.createFile(atPath: tmp + "/" + f, contents: Data("x".utf8)) }
     expect(P.fileCount(tmp) == 2, "PB-118: two searchable files (\(P.fileCount(tmp)))")
     try? fm.removeItem(atPath: tmp)
+    // review round 1: the organization offline or before the account refresh is the project's own, not "local"
+    let team = PacenoteServer.Org(id: "o1", name: "Acme", kind: "team", role: "member", plan: "team")
+    let mine = PacenoteServer.Org(id: "o0", name: "Mike's workspace", kind: "personal", role: "owner", plan: "solo")
+    let me = PacenoteServer.Me(email: "mike@example.com", name: "Mike", orgs: [mine, team], defaultOrgID: "o0")
+    expect(P.org(me: nil, homeOrg: "o1") == "o1", "PB-118 r1: offline, the project's organization")
+    expect(P.org(me: nil, homeOrg: "") == nil, "PB-118 r1: offline, no project organization: local")
+    expect(P.org(me: me, homeOrg: "o1") == "o1" && P.org(me: me, homeOrg: "") == "o0", "PB-118 r1: signed in, D36")
+    let local: Set<String> = ["/S/company/local"]
+    expect((P.sidecarBlock(support: "/S", org: "o1", orLocal: true, exists: { local.contains($0) })?["dir"] as? String) == "/S/company/local",
+           "PB-118 r1: account unknown, no folder for the project's organization: the local one, as before")
+    expect(P.sidecarBlock(support: "/S", org: "o1", exists: { local.contains($0) }) == nil, "PB-118 r1: signed in, never another folder")
+    // a re-read with failed pages never replaces a bigger earlier copy
+    expect(P.readComplete(usable: 15, errors: 0, earlier: 15, stopped: false, cutShort: false), "PB-118 r1: a full read replaces")
+    expect(!P.readComplete(usable: 2, errors: 13, earlier: 15, stopped: false, cutShort: false), "PB-118 r1: a dropped network keeps the earlier copy")
+    expect(P.readComplete(usable: 15, errors: 1, earlier: 12, stopped: false, cutShort: false), "PB-118 r1: one failed page, still more pages")
+    expect(!P.readComplete(usable: 15, errors: 0, earlier: 15, stopped: true, cutShort: false)
+           && !P.readComplete(usable: 15, errors: 0, earlier: 15, stopped: false, cutShort: true)
+           && !P.readComplete(usable: 0, errors: 0, earlier: 0, stopped: false, cutShort: false), "PB-118 r1: stopped, cut short or empty is not complete")
+    // the playbook folder added to a call is never a project folder
+    expect(P.inside("/S/company/o1", "/S/company/o1") && P.inside("/S/company/o1/web/x", "/S/company/o1/"), "PB-118 r1: inside the playbook")
+    expect(!P.inside("/S/company/o10", "/S/company/o1") && !P.inside("/S/proj", "") && !P.inside("", "/S"), "PB-118 r1: not inside")
+    let st = P.stagingDir(support: "/S", org: "o1", host: "www.example.com")
+    expect(!P.inside(st, P.dir(support: "/S", org: "o1")) && st.hasPrefix("/S/company/.reading/"), "PB-118 r1: staging outside the playbook (\(st))")
+    // review round 1 (blocker): Read website never removes the site's earlier copy before a complete read
+    let root = (NSTemporaryDirectory() as NSString).appendingPathComponent("pb118r1-" + UUID().uuidString)
+    let out = root + "/pb/web/site", staged = root + "/company/.reading/o1--site"
+    func put(_ d: String, _ name: String) {
+        try? fm.createDirectory(atPath: d, withIntermediateDirectories: true)
+        fm.createFile(atPath: d + "/" + name, contents: Data("x".utf8))
+    }
+    func names(_ d: String) -> [String] { ((try? fm.contentsOfDirectory(atPath: d)) ?? []).sorted() }
+    put(out, "old.md")
+    try? fm.createDirectory(atPath: staged, withIntermediateDirectories: true)
+    expect(!P.finishRead(staged: staged, out: out, complete: false) && names(out) == ["old.md"], "PB-118 r1: an empty read keeps the earlier copy")
+    put(staged, "half.md")
+    expect(!P.finishRead(staged: staged, out: out, complete: false) && names(out) == ["old.md"] && !fm.fileExists(atPath: staged),
+           "PB-118 r1: a stopped or cut short read keeps the earlier copy and drops the staged pages")
+    put(staged, "new.md")
+    expect(P.finishRead(staged: staged, out: out, complete: true) && names(out) == ["new.md"] && !fm.fileExists(atPath: staged)
+           && !fm.fileExists(atPath: staged + ".old"), "PB-118 r1: a complete read replaces the earlier copy (\(names(out)))")
+    try? fm.removeItem(atPath: out)
+    put(staged, "first.md")
+    expect(P.finishRead(staged: staged, out: out, complete: false) && names(out) == ["first.md"], "PB-118 r1: no earlier copy, a partial read is kept")
+    try? fm.removeItem(atPath: root)
 }
 companyPlaybookPB118()
-print("core checks:\(passed) passed, \(failures) failed")
+print("core checks: \(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)
