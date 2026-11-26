@@ -8,7 +8,7 @@ Pacenote. Earlier versions are described in the commit messages and in
 - **Save and Cancel on a scheduled call respond (PB-134).** On the Setup tab of a call opened from the calendar, Up
   next or Home, Save now stores the call and closes the page, and Cancel puts the saved values back and closes it.
   Before, Save stored the call silently and Cancel reverted the fields but both left the page as it was, so clicks
-  looked dead.
+  looked dead. If the call cannot be written on this Mac, Save keeps the page open with the changes on it and says so.
 - **A link to a call page (PB-117).** The "..." menu of a past call page has Copy link, next to Open in Notion: it
   copies `pacenote://call/<id>` (the id is the transcript's name, so the link survives moving the call to another
   project). Paste it in Notion, Slack or a task; opening it on a Mac with Pacenote brings Pacenote forward on that call

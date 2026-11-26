@@ -25,6 +25,7 @@ struct CallSetupView: View {
     var onSave: () -> Void = {}
     var onSwitch: () -> Void = {}
     var onRemove: () -> Void = {}
+    var pageNote: String?            // PB-134: shown next to the page's Save (a Save that could not write)
     var onPrepare: () -> Void = {}
 
     @AppStorage("callSetupOptions") private var showOptions = false
@@ -898,6 +899,9 @@ struct CallSetupView: View {
         Toggle(L("page.useForSeries", ["title": model.effectiveTitle]), isOn: $useForSeries).toggleStyle(.pnCheckbox)
             .help(L("page.useForSeries.help"))
         Spacer()
+        if let n = pageNote {
+            Text(n).font(t.homeText(12)).foregroundStyle(PN.C.notreadyText).lineLimit(3).frame(maxWidth: 320, alignment: .trailing)
+        }
         Button(L("common.cancel"), action: onCancel).buttonStyle(.pnSecondary).keyboardShortcut(.cancelAction)
         Button(L("common.save")) {
             model.useDefaultTargetIfEmpty()
