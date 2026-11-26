@@ -309,6 +309,20 @@ Pacenote. Earlier versions are described in the commit messages and in
   not been run on a real AI yet, so the estimates still use the assumed 500 output tokens and 2,000-token catalog.
   It replaces the recorded answers only when the whole run finished on the chosen AI, so a run stopped at a ceiling
   or by an error leaves the fixture as it was.
+- **Tip quality numbers on every call, on this Mac (PB-91, CQ2).** After each call Pacenote writes the call's quality
+  file (`<call>.app.quality.json` in the call folder's `.work/`): how late the tips came (lag from the line that
+  triggered them to the moment the card first appeared, its short first line included, p50 and p90, how many over
+  20 s, for every card and for the engine's own tips and fact cards alone, HELP NOW answers and the wrap-up not
+  counted), how often a topic came back (repeats per topic), what you did with the tips (ratings, pinned, hidden, the
+  questions you typed, Shorter presses, HELP NOW; the app's own context refresh is not a question) and the questions
+  to you (open at the end, not heard while muted). It is counted from the call's own files with no AI, no cost and no
+  network, in the background after the tips engine ends, so the notes do not wait for it. The file stays on this Mac
+  (call sync does not send it) and moves with the call. Its numbers go with product analytics as `call_quality`
+  (PB-93) only once the file is final, which needs the call's scoring decision from the judge step (CQ3); until then
+  nothing from it is sent. The tips window now keeps a per-call list of the cards you hide or pin (`.actions.jsonl`,
+  a short hash of each card's id and the time, never the text). These are the "before" numbers for the live tips
+  work; `python -m livetips_m0.quality --md <call>` measures a saved or replayed call the same way. Nothing changes on
+  screen.
 - **Project memory in the app, behind the same flag (GraphRAG G2 S5, PB-88).** Still off by default; with
   `"features": {"evidence_store": true}` in `config.json`, Settings > AI gets a Project memory row: one line saying
   that project text goes to the AI provider chosen for indexing and what the first index is estimated to cost (not
