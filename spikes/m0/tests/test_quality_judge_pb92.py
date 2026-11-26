@@ -245,7 +245,7 @@ def test_another_route_answering_fails_the_run_and_nothing_is_sent(tmp_path):
             c = super().complete(**kw)
             c.route = "local"
             return c
-    j = _run(_args(md, tmp_path), Switched(_answer))
+    j = qj.run(_parse(_args(md, tmp_path)), Switched(_answer), rules=_sending(), now=NOW)  # send would be on
     assert j["state"] == "failed" and j["error"] == "route_mismatch" and j["send"] is False
 
 
@@ -413,7 +413,7 @@ def test_second_stop_ends_partial(tmp_path):
 
 def test_switch_off_during_run_stops_and_marks_not_sent(tmp_path):
     md, _ = _call(tmp_path)
-    j = _run(_args(md, tmp_path), _stopping(signal.SIGTERM, 2))
+    j = qj.run(_parse(_args(md, tmp_path)), _stopping(signal.SIGTERM, 2), rules=_sending(), now=NOW)  # send would be on
     assert j["state"] == "partial" and j["send"] is False and len(j["tips"]) == 2
     assert qj.main(_args(md, tmp_path, "--mark", "off")) == 0
     q = _q(md)["judge"]
@@ -529,8 +529,21 @@ def test_exception_during_the_run_ends_it_failed_not_running(tmp_path):
             if len(self.calls) == 1:
                 raise RuntimeError("provider bug")
             return super().complete(**kw)
-    j = _run(_args(md, tmp_path), Boom(_answer))
+    j = qj.run(_parse(_args(md, tmp_path)), Boom(_answer), rules=_sending(), now=NOW)
     assert j["state"] == "failed" and j["error"] == "RuntimeError" and j["send"] is False and j["requests"] == 1
     assert _q(md)["judge"]["state"] == "failed"
     slots = [json.loads(x) for x in (tmp_path / "quality-slots.jsonl").read_text().splitlines()]
     assert slots[-1]["state"] == "failed"
+
+
+def test_failure_log_names_the_code_but_never_the_message(tmp_path, capsys):
+    md, _ = _call(tmp_path)
+
+    class Leaky(FakeProvider):
+        def complete(self, **kw):
+            raise ValueError("Mike said the budget is 40k")   # a message that could carry call words
+    j = _run(_args(md, tmp_path), Leaky(_answer))
+    err = capsys.readouterr().err
+    assert j["error"] == "ValueError"
+    assert "judge failed: ValueError at test_quality_judge_pb92.py:" in err and "quality_judge.py:" in err
+    assert "Mike" not in err and "budget" not in err

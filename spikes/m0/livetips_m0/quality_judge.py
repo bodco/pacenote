@@ -22,6 +22,7 @@ import random
 import signal
 import sys
 import tempfile
+import traceback
 from pathlib import Path
 from typing import List, Optional
 
@@ -427,6 +428,14 @@ def _on_signal(sig, _frame):
     raise Stop("call" if sig == signal.SIGINT else "switch")
 
 
+def log_failure(e: BaseException, out=None) -> None:
+    """One line to stderr (the app sends it to logs/judge.log): the error class and the code frames only. The message
+    is left out because it can hold a piece of the transcript or of an AI answer."""
+    frames = " < ".join("%s:%d %s" % (Path(f.filename).name, f.lineno, f.name)
+                        for f in reversed(traceback.extract_tb(e.__traceback__)))
+    print("judge failed: %s at %s" % (type(e).__name__, frames or "?"), file=out or sys.stderr, flush=True)
+
+
 def mark(qpath: Path, slots: Slots, stem: str, why: str) -> dict:
     """A Privacy switch stopped the run (or it was turned off while the call waited): why off or analytics_off, the
     scores are never sent (judge.send false). A run that sent nothing gives its slot back."""
@@ -614,6 +623,7 @@ def run(a, provider=None, rules: Optional[dict] = None, now: Optional[_dt.dateti
         stop = e.kind
     except Exception as e:                              # a bug or an odd answer: end the run failed, never left running
         j["error"] = type(e).__name__
+        log_failure(e)
     finally:
         for s, h in old.items():
             signal.signal(s, h)

@@ -2327,7 +2327,7 @@
  "telemetry.preview": "Show what is sent",
  "telemetry.previewHelp": "Writes the batches waiting to go to the usage folder and shows them in Finder",
  "quality.toggle": "Rate tips on some calls",
- "quality.toggle.sub": "A few times a week, after a prepared call of 10 minutes or more, your After the call AI scores up to 20 tips against the transcript and notes moments where a tip was missing. Pacenote gets only the scores, never the words. It uses that AI's credit or plan, like a summary does. Works only with Help improve Pacenote on.",
+ "quality.toggle.sub": "A few times a week, after a prepared call of 10 minutes or more, your After the call AI scores up to 20 tips against the transcript and notes moments where a tip was missing. The transcript goes only to that AI. For now the scores stay on this Mac; later Pacenote will get only the scores, never the words. It uses that AI's credit or plan, like a summary does. Works only with Help improve Pacenote on.",
  "telemetry.nowOn": "Help improve Pacenote is on. Every hour the author gets which screens and features you use, errors by code and speed, never the words of a call, names, titles or files. To turn it off: Settings > General > Privacy.",
  "telemetry.onb.sub": "On by default. Sends which screens and features you use, errors by code and how fast things are, never the words of a call, names, titles or files. Signed in, your organization's owner and admins see your usage totals. You can turn it off here or later in Settings > General > Privacy.",
  "settings.tab.recording": "Call recording",

@@ -46,7 +46,10 @@ Pacenote. Earlier versions are described in the commit messages and in
   with both switches on, PB-93) only after a check of the new rubric on recorded calls turns
   `rules/quality.yaml > judge.send_scores` on. Until then the call's quality event carries only the local numbers.
   A malformed AI answer counts as one error and the run goes on; an unexpected failure ends the run as failed
-  instead of leaving it running and holding a weekly slot.
+  instead of leaving it running and holding a weekly slot; its log line in `logs/judge.log` names the error and the
+  code lines, never the message. The privacy policy (EN, UK) now says that a scored call's transcript, up to about
+  24,000 characters, goes once to that AI to find missed moments, and the switch's text says the scores stay on this
+  Mac for now.
 - **A rejected API key is no longer offered as an AI, and you see it at once (PB-97).** Before, a Claude API, OpenAI
   API or Gemini API key that the provider rejected (HTTP 401 or 403) stayed in every AI picker, the automatic choice
   could still put a job on it, and the only sign was inside the key's details. Now a key that fails its check in
