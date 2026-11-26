@@ -1,7 +1,7 @@
 # PB-130: Calls › Continue an ended call with live tips
 
 Status: spec, implementation plan and test plan (no product code in this step). Date: 26.11.2026.
-Feature: Calls: after-call tools. Notion task: 424666a1bdda814bacb0e35d484660c6.
+Feature: Calls: after-call tools. Notion task: PB-130 in the Product Backlog.
 
 Sources read for this document: the task brief of the team plan (`private/team/plan.json`, keys `PB-130-SPEC` and
 `PB-130`) with the owner decisions of 26.11, and the code on this branch (base `192e299`), cited as `file:line` in
