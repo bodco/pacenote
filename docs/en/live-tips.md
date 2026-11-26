@@ -1036,7 +1036,8 @@ layers are tuned there too: `speakers_enabled`, `speaker_join` (0.45), `speaker_
 The full texts: [privacy policy](https://pacenote.bodco.pm/privacy/) and [terms of use](https://pacenote.bodco.pm/terms/)
 (also [PRIVACY.md](../../PRIVACY.md) and [TERMS.md](../../TERMS.md)). The only thing sent to the author is Help improve Pacenote (Settings > General > Data; on by default since 0.10.1, the switch turns it off): the usage log's event names and numbers of whole days go once a week, with a random id of this Mac. No words of a call, tip texts, your edits or comments, names or files.
 Rate tips on some calls (Settings > General > Privacy, on by default, see 14.5 item 11) sends tip texts and the
-transcript around them only to your own After the call AI, a few times a week, and keeps the scores on this Mac.
+transcript (around each tip, and the whole call, up to about 24,000 characters, once for missed moments) only to
+your own After the call AI, a few times a week, and keeps the scores on this Mac.
 
 - Text goes only to the AI you chose for each job in Settings > AI (Claude, OpenAI or Gemini).
   Gemini requires an API key. With automatic switching enabled, jobs can move to the next connected AI in the
@@ -3486,12 +3487,14 @@ address", `references/sweep.md`, `references/presentation.md`).
    only with Help improve Pacenote on) replaces the developer switch "Rate tips after each call". After a call ends and
    its after-call jobs are done, the judge v2 (`livetips_m0.quality_judge`, rules in `rules/quality.yaml`) decides
    whether the call is scored: a prepared call (a chosen, automatic or late brief) of at least 10 minutes, with at
-   least 3 tips shown, 60 transcript lines, 20 lines of the other side and less than 30% muted, at most 1 call a day
+   least 3 tips shown (of the scored kinds tip, fact, answer; else `few_tips`), 60 transcript lines, 20 lines of the other side and less than 30% muted, at most 1 call a day
    and 3 in 7 days. It runs only on the After the call AI saved in Settings > AI, never another AI and never the
    model on this Mac; an AI that is out or whose key was rejected, economy mode, or a provider at its alert share
    skips the call. It scores up to 20 shown tips (tip, fact, answer) blind against the transcript around each one
    (useful 1 to 5, on time, correct by the transcript with `wrong_fact` when it is contradicted, concrete,
-   repeated, a reason code) and asks once for missed moments (where a tip was needed and none came). Budget guard on
+   repeated, a reason code) and asks once for missed moments (where a tip was needed and none came, checked against
+   every card shown in the call). An AI that fails during the run (a rejected key, no credit, or two errors in a row)
+   ends it at once, `failed` or `partial` with the scores so far, and is not retried. Budget guard on
    key routes: an estimate before the first request ($0.15 a call; fewer tips when it does not fit, the missed
    moments pass dropped first), $1.00 a month of judge spend from the Usage ledger, and a stop with the scores kept
    when a cap is reached during the run; an unpriced model does not run. A call that starts stops the judge, which

@@ -249,6 +249,75 @@ def test_another_route_answering_fails_the_run_and_nothing_is_sent(tmp_path):
     assert j["state"] == "failed" and j["error"] == "route_mismatch" and j["send"] is False
 
 
+def _failing(err, good_first=0):
+    """Answers the first `good_first` requests, then every request comes back with `err`."""
+    class P(FakeProvider):
+        def complete(self, **kw):
+            c = super().complete(**kw)
+            if len(self.calls) > good_first:
+                c.error, c.text = err, ""
+            return c
+    return P(_answer)
+
+
+def test_route_out_ends_the_run_at_the_first_request(tmp_path):
+    md, _ = _call(tmp_path, n_tips=20, n_lines=320)
+    prov = _failing("HTTP 401 authentication_error: invalid x-api-key")
+    j = _run(_args(md, tmp_path), prov)
+    assert len(prov.calls) == 1 and "missed" not in j                    # no further tips, no missed-moments pass
+    assert j["state"] == "failed" and j["stopped_by"] == "route" and j["route_error"] == "auth"
+
+
+def test_two_errors_in_a_row_end_the_run(tmp_path):
+    md, _ = _call(tmp_path, n_tips=20, n_lines=320)
+    prov = _failing("HTTP 401")                                          # not an out reason on api: the streak ends it
+    j = _run(_args(md, tmp_path), prov)
+    assert len(prov.calls) == 2 and j["state"] == "failed" and j["route_error"] == "errors"
+
+
+def test_route_failing_after_scored_tips_is_partial(tmp_path):
+    md, _ = _call(tmp_path, n_tips=20, n_lines=320)
+    prov = _failing("credit balance is too low", good_first=2)
+    j = _run(_args(md, tmp_path), prov)
+    assert len(prov.calls) == 3 and j["state"] == "partial" and len(j["tips"]) == 2 and "missed" not in j
+    assert j["send"] is True and j["route_error"] == "credit"
+
+
+def test_missed_moments_list_every_shown_card_not_only_the_sampled_tips(tmp_path):
+    md, tips = _call(tmp_path, n_tips=30, n_lines=320)
+    extra = [{"engine": "app", "kind": "agenda", "uid": "a1", "src": "10:31:10", "at": "10:31:10", "gist": "x"},
+             {"engine": "app", "kind": "tip", "uid": "r1", "src": "10:31:40", "at": "10:31:40", "gist": "y"},
+             {"kind": "retract", "uid": "r1", "at": "10:31:45"}]
+    with tips.open("a", encoding="utf-8") as f:
+        f.write("".join(json.dumps(r) + "\n" for r in extra))
+    prov = FakeProvider(_answer)
+    rules = qj.load_rules()
+    rules["judge"]["budget"]["per_call_usd"] = 5.0
+    rules["judge"]["budget"]["per_month_usd"] = 5.0
+    j = qj.run(_parse(_args(md, tmp_path)), prov, rules=rules, now=NOW)
+    missed = [c["user"] for c in prov.calls if "HINTS SHOWN AT" in c["user"]]
+    assert len(prov.calls) - len(missed) == 20 and len(missed) == 1 and j["state"] == "done"
+    shown = missed[0].split("\n", 1)[0][len("HINTS SHOWN AT: "):].split(", ")
+    assert len(shown) == 31 and "10:31:10" in shown and "10:31:40" not in shown   # 30 tips and the agenda card
+
+
+@pytest.mark.parametrize("route", ["api", "code"])
+def test_few_judgeable_tips_skip_as_few_tips_on_every_route(tmp_path, route):
+    md, tips = _call(tmp_path, n_tips=1)
+    with tips.open("a", encoding="utf-8") as f:
+        for i in range(5):
+            f.write(json.dumps({"engine": "app", "kind": "agenda", "uid": "a{}".format(i), "src": "10:0{}:10".format(i),
+                                "at": "10:0{}:10".format(i), "gist": "x"}) + "\n")
+    a = _args(md, tmp_path)
+    a[a.index("--route") + 1] = route
+    prov = FakeProvider(_answer)
+    j = _run(a, prov)
+    assert j["why"] == "few_tips" and j["state"] == "not_eligible" and prov.calls == []
+    assert _q(md)["eligibility"]["why"] == "few_tips"
+    slots = tmp_path / "quality-slots.jsonl"
+    assert not slots.exists() or '"running"' not in slots.read_text()
+
+
 def _stopping(sig, after):
     class P(FakeProvider):
         def complete(self, **kw):

@@ -32,6 +32,7 @@ from .cost import cost_usd, price_for, PLAN_PAID
 from .engine import first_json
 from .judge import INTERVIEW, PRESENTATION, compact_plan, shown_tip, in_call, sample_even, window, _hms
 from .report import jl
+from .routing import out_reason
 from .transcript import load_call, hms_to_s, muted_spans
 
 RULES = Path(__file__).resolve().parents[3] / "rules"
@@ -80,6 +81,23 @@ def shown_count(recs: List[dict]) -> int:
             continue
         seen.add(("uid", r["uid"]) if r.get("uid") else (r.get("kind"), r.get("src"), r.get("at"), r.get("gist")))
     return len(seen)
+
+
+def shown_times(recs: List[dict]) -> List[float]:
+    """When every card the PM saw came up (the shown_count filter, retracted cards out), for the missed-moments pass:
+    all shown kinds, before the tips are sampled or a resumed run drops the scored ones."""
+    retracted = {r.get("uid") for r in recs if r.get("kind") == "retract" and r.get("uid")}
+    seen = set()
+    for r in recs:
+        if r.get("partial") or r.get("kind") in NOT_CARDS or not r.get("kind"):
+            continue
+        if r.get("uid") and r["uid"] in retracted:
+            continue
+        try:
+            seen.add(hms_to_s(str(r["at"])[:8]))
+        except (ValueError, TypeError, KeyError):
+            continue
+    return sorted(seen)
 
 
 def muted_seconds(text: str, last_s: Optional[float]) -> int:
@@ -319,12 +337,13 @@ def system_v2(call_type: str = "auto", role: str = "") -> str:
     return SYSTEM_V2
 
 
-def missed_user(lines, items, max_chars: int) -> str:
-    """The whole call, one line per transcript row cut to 160 characters, the oldest rows dropped to fit max_chars."""
+def missed_user(lines, times: List[float], max_chars: int) -> str:
+    """The whole call, one line per transcript row cut to 160 characters, the oldest rows dropped to fit max_chars;
+    `times` are the moments every shown card came up (shown_times), not only the sampled tips."""
     rows = ["[{}] {}: {}".format(ln.t, "PM" if ln.speaker == "me" else (ln.stag or "Other"), ln.text[:160]) for ln in lines]
     while rows and sum(len(r) + 1 for r in rows) > max_chars:
         rows.pop(0)
-    shown = ", ".join(sorted(_hms(it["at_s"]) for it in items)) or "(none)"
+    shown = ", ".join(_hms(s) for s in sorted(times)) or "(none)"
     return "HINTS SHOWN AT: {}\n\nTRANSCRIPT:\n{}".format(shown, "\n".join(rows))
 
 
@@ -440,6 +459,9 @@ def run(a, provider=None, rules: Optional[dict] = None, now: Optional[_dt.dateti
     done_uids = {t.get("uid") for t in (prev.get("tips") or [])} if resumed else set()
     max_tips = int(jr.get("max_tips", 20))
     items = [it for it in judged_items(tip_recs, lines, max_tips) if it["uid"] not in done_uids]
+    min_tips = int(el.get("min_tips_shown", 3))
+    if not resumed and len(items) < min_tips:
+        return skip("few_tips")                                 # rule 6 for the judged kinds (tip, fact, answer)
     model = (jr.get("models") or {}).get("api", "claude-sonnet-5-5")
     real_model = provider.describe(model)["model"] if hasattr(provider, "describe") else model
     system = system_v2(a.call_type, a.role)
@@ -453,7 +475,7 @@ def run(a, provider=None, rules: Optional[dict] = None, now: Optional[_dt.dateti
     missed_cfg = jr.get("missed") or {}
     do_missed = bool(missed_cfg.get("enabled", True)) and not (resumed and "missed" in prev)
     missed_sys = MISSED_SYSTEM.format(n=int(missed_cfg.get("max", 5)), needs=", ".join(missed_cfg.get("needs") or ["other"]))
-    missed_u = missed_user(lines, items, int(missed_cfg.get("max_chars", 24000))) if do_missed else ""
+    missed_u = missed_user(lines, shown_times(tip_recs), int(missed_cfg.get("max_chars", 24000))) if do_missed else ""
     users = [tip_user(lines, it) for it in items]
     est = None
     if metered:
@@ -467,12 +489,13 @@ def run(a, provider=None, rules: Optional[dict] = None, now: Optional[_dt.dateti
                 do_missed = False                               # the missed-moments pass goes first
             else:
                 est += m_est
-        while len(items) >= 3 and est > cap:                    # fewer tips, evenly, until it fits
+        floor = min_tips if not resumed else 1
+        while len(items) > floor and est > cap:                 # fewer tips, evenly, until it fits
             items = sample_even(items, len(items) - 1)
             users = [tip_user(lines, it) for it in items]
             est = estimate_usd(real_model, system, users, out_t)
-        if est > cap or (len(items) < 3 and not done_uids):
-            return skip("budget")
+        if est > cap:
+            return skip("budget")                               # not even min_tips_shown tips fit the cap
     if not items and not do_missed:
         return skip("few_tips")
 
@@ -491,6 +514,8 @@ def run(a, provider=None, rules: Optional[dict] = None, now: Optional[_dt.dateti
         "facts": facts}})})
     spent = 0.0
     cap_hit = False
+    route_out = None                                    # the route failed: the run ends, not retried (spec 7)
+    err_streak = 0
     t0 = _dt.datetime.now()
     old = {s: signal.getsignal(s) for s in (signal.SIGINT, signal.SIGTERM)}
     for s in old:
@@ -516,11 +541,18 @@ def run(a, provider=None, rules: Optional[dict] = None, now: Optional[_dt.dateti
                 j["tips"].append(dict(uid=it["uid"], kind=it["kind"], at=_hms(it["at_s"]), lag_s=lag, **v))
             else:
                 j["errors"] = int(j.get("errors", 0)) + 1
+            err_streak = err_streak + 1 if c.error else 0
+            if c.error and (out_reason(route, c.error) or err_streak >= 2):
+                route_out = out_reason(route, c.error) or "errors"
+                j["stopped_by"] = "route"
+                j["route_error"] = route_out
             write_quality(qpath, {"judge": j})
+            if route_out:
+                break
             if metered and (spent >= per_call or spent >= month_left):
                 cap_hit = True
                 break
-        if do_missed and not cap_hit and not j.get("error"):
+        if do_missed and not cap_hit and not route_out and not j.get("error"):
             c = provider.complete(model=model, system=[{"text": missed_sys, "cache": False}], user=missed_u,
                                   max_tokens=out_t * 2, cache_ttl="5m")
             j["requests"] += 1

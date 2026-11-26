@@ -14,7 +14,10 @@ Pacenote. Earlier versions are described in the commit messages and in
   where a tip was needed. It never moves to another AI or the model on this Mac; an AI that is out or has a rejected
   key, economy mode or a provider near its limit skips the call. Budget guard on key routes: about $0.15 a call
   (fewer tips when the estimate is higher) and $1.00 a month, the spend shows in Settings > Usage with the other after-call work. It never
-  runs during a call (a call that starts pauses it once) and stops at once when either switch is turned off. The
+  runs during a call (a call that starts pauses it once) and stops at once when either switch is turned off. A call
+  needs at least 3 shown tips of the scored kinds (tip, fact, answer), else it is skipped as "few tips". When the AI
+  fails (a rejected key, no credit, or two errors in a row) the run ends at once with the scores so far, without
+  further requests. Missed moments are checked against every card shown in the call, not only the scored tips. The
   result and the reason a call was skipped stay in the call's `.quality.json` on this Mac; nothing is sent to
   Pacenote yet (CQ4) and the scores are not shown in the app.
 - **A link to a call page (PB-117).** The "..." menu of a past call page has Copy link, next to Open in Notion: it
