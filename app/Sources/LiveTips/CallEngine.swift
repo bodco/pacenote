@@ -866,11 +866,13 @@ final class CallEngine {
             p.arguments = args
             p.currentDirectoryURL = URL(fileURLWithPath: dir)
             p.qualityOfService = .background
-            var env = ProcessInfo.processInfo.environment      // not AIRoute.env: no AI route and no key, nothing to send
+            // not AIRoute.env, and the AI route keys taken out (as the recorder with no AI): nothing to send with
+            var env = TranslateRoute.recorderEnv(allowed: false, base: ProcessInfo.processInfo.environment, route: [:])
+            for k in ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS", "CODEX_API_KEY"] { env.removeValue(forKey: k) }
             env["PYTHONDONTWRITEBYTECODE"] = "1"
             p.environment = env
             let log = FileHandle.forAppending(path: logPath)
-            p.standardOutput = log
+            p.standardOutput = FileHandle.nullDevice           // the numbers are in quality.json; the log keeps errors only
             p.standardError = log
             p.terminationHandler = { _ in try? log?.close() }    // one log handle per call, closed when the run ends
             do { try p.run() } catch { try? log?.close(); AppLog.app("quality: not started (\(error.localizedDescription))") }

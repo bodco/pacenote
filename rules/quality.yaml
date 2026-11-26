@@ -23,8 +23,9 @@ local:
   lag_cap_s: 600                   # a shown tip's lag (shown time minus trigger line time) is capped here
   late_lag_s: 20                   # a tip shown more than 20 s after its trigger line counts as late
   # every shown kind counts (tips_shown equals call_ended.tips); by_kind and lags come from <stem>.app.tips.jsonl
-  # PB-91: tip_lag_* and repeats cover only tip, fact and answer (not an answer to a typed question and not HELP NOW's
-  # answer, a tip without a uid; fact cards can come without a uid, so they are read from the tips file directly, as
+  # PB-91: tip_lag_* and repeats cover only tip, fact and answer (not an answer to a typed question, not HELP NOW's
+  # answer, a tip without a uid, and not the wrap-up, uid wrap<src>; shown time is the card's first row, the streamed
+  # gist when there is one, as the window keeps it; fact cards can come without a uid, so they are read from the tips file directly, as
   # livetips_m0.report; a retracted card still counts), the baseline for the live tips work; lag_* covers every shown
   # card as above. Repeats use the engine's topic sameness (rules/diet.yaml > topic_similarity_min); adoption reads the
   # inbox (ratings, the last per card) and <stem>.app.actions.jsonl (hide and pin, written by the tips window: a short

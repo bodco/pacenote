@@ -3349,8 +3349,9 @@ that scores every tip of both sides 1 to 5 without knowing which side wrote it.
 
 **Quality numbers of every call (PB-91).** After every call the app writes `<call>.app.quality.json` (in `.work/`)
 from the call's own files, with no AI and no network, in the background once the tips engine has ended (the notes
-never wait for it). `local` holds: tips shown and by kind, retracted; lag from the trigger line to the shown card
-(p50, p90, late = over 20 s, capped at 600 s) for every card and, as `tip_lag_*`, for the tips the engine offered
+never wait for it). `local` holds: tips shown and by kind, retracted; lag from the trigger line to the moment the card
+first appeared (its short first line when the tip comes in two steps, not the full tip; p50, p90, late = over 20 s,
+capped at 600 s) for every card and, as `tip_lag_*`, for the tips the engine offered
 from a trigger line only (tips, 📌 fact cards and answers, not answers to your typed questions or to HELP NOW; the speech, the wrap-up and HELP NOW carry their own time as the trigger); topics and repeats over
 those tips (a tip whose topic the engine counts as the same as an earlier tip's, `repeats_per_topic`); your ratings (the last per card: used, partly, not useful), pinned and
 hidden cards, the questions you typed (not Shorter, which is counted apart as `shorter`, and not the app's own "refresh context"), HELP NOW; questions to you (`asks`, open at the end, and not heard because the mic

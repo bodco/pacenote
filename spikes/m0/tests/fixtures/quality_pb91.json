@@ -33,6 +33,7 @@
   {"schema_version": 1, "engine": "app", "t": "10:03:25", "src": "10:03:10", "at": "10:03:25", "kind": "tip", "level": "red", "gist": "🆘 Say the pilot has 40 users", "phrase": "We start with 40 users."},
   {"schema_version": 1, "engine": "app", "uid": "n1", "t": "10:03:30", "src": "10:03:30", "at": "10:03:30", "kind": "notice", "gist": "Preparation ready"},
   {"kind": "ack", "key": "tips_lang", "value": "en", "t": "10:03:40"},
+  {"schema_version": 1, "engine": "app", "uid": "t3", "partial": true, "t": "10:04:25", "src": "10:04:00", "kind": "tip", "level": "orange", "gist": "Ask who runs it", "at": "10:04:25"},
   {"schema_version": 1, "engine": "app", "uid": "t3", "t": "10:14:30", "src": "10:04:00", "at": "10:14:30", "kind": "tip", "level": "orange", "gist": "Ask who runs the security review", "topic": "security review"},
   {"schema_version": 1, "engine": "app", "uid": "t1", "t": "10:04:40", "src": "10:00:10", "at": "10:04:40", "kind": "tip", "gist": "Give the release date", "topic": "release date"},
   {"schema_version": 1, "engine": "app", "uid": "t4", "t": "10:09:05", "kind": "tip", "level": "orange", "gist": "Say the pilot size again", "topic": "pilot users count"},

@@ -66,7 +66,8 @@ def _secs(v) -> Optional[float]:
 
 
 def _lag(src, at, cap: int) -> Optional[int]:
-    """Shown time minus trigger line time in whole seconds (over midnight too), capped; None when unknown."""
+    """Shown time (the first time the card was on screen, see first_shown) minus trigger line time in whole seconds
+    (over midnight too), capped; None when unknown."""
     a, s = _secs(at), _secs(src)
     if a is None or s is None:
         return None
@@ -76,6 +77,29 @@ def _lag(src, at, cap: int) -> Optional[int]:
     if d < 0:
         return None
     return int(min(d, cap))
+
+
+def first_shown(recs: List[dict]) -> Dict[str, str]:
+    """uid -> the time the PM first saw the card. The engine streams the gist first (engine._show_early: a partial
+    row with the uid and its own `at`), the full tip replaces it under the same uid later, and the window keeps the
+    card's first time (feed.js put: the earlier `at`). So: the first row of the uid in file order (not the smallest
+    time, a call can go over midnight) with a readable `at` (or, on a partial row, `t`: the window reads at or t)."""
+    out: Dict[str, str] = {}
+    for r in recs:
+        uid = r.get("uid")
+        if not uid or r.get("kind") in NOT_CARDS or uid in out:
+            continue
+        at = r.get("at") or (r.get("t") if r.get("partial") else None)   # a full row without `at`: no lag, as before
+        if _secs(at) is not None:
+            out[uid] = at
+    return out
+
+
+def card_lag(c: dict, first: Dict[str, str], cap: int) -> Optional[int]:
+    """Lag of one card to the moment it was first shown (its partial gist when there was one); the card's own `at`
+    when that gives no lag (a first time before the trigger line)."""
+    lag = _lag(c.get("src"), first.get(c.get("uid")), cap) if c.get("uid") in first else None
+    return lag if lag is not None else _lag(c.get("src"), c.get("at"), cap)
 
 
 def shown_cards(recs: List[dict], kinds: set) -> List[dict]:
@@ -98,17 +122,24 @@ def is_help_now(r: dict) -> bool:
     return r.get("kind") == "tip" and not r.get("uid") and r.get("engine") == "app" and r.get("level") == "red"
 
 
+def is_wrap_up(r: dict) -> bool:
+    """The wrap-up as engine._run_wrap writes it (from the timer or a typed "how do we wrap up"): an app tip with the
+    uid wrap<src>. Not by its trigger: timer_checkpoint is a trigger of rules/triggers.yaml an ordinary tip can carry,
+    and the engine's tips from a line have uids h<line>-<ms>."""
+    return r.get("engine") == "app" and str(r.get("uid") or "").startswith("wrap")
+
+
 def tip_cards(recs: List[dict]) -> List[dict]:
     """The tips the engine offered by itself from a trigger line (the filter of judge.shown_tip and report.skill_tips):
-    tip, fact or answer, not an answer to a typed question, not partial (a card without a trigger line has no lag but
-    still has a topic for repeats). Fact cards carry no uid and no catalog kind, so this does not go through
+    tip, fact or answer, not an answer to a typed question, not the wrap-up, not partial (a card without a trigger
+    line has no lag but still has a topic for repeats). Fact cards carry no uid and no catalog kind, so this does not go through
     shown_cards: once per uid when there is one, otherwise once per identical row. A card retracted later still counts
     (as report.skill_tips)."""
     seen, out = set(), []
     for r in recs:
         if r.get("kind") not in TIP_KINDS or r.get("q") or r.get("partial"):
             continue
-        if is_help_now(r):
+        if is_help_now(r) or is_wrap_up(r):
             continue
         key = ("uid", r["uid"]) if r.get("uid") else (r.get("kind"), r.get("src"), r.get("at"), r.get("gist"))
         if key in seen:
@@ -275,9 +306,11 @@ def compute(md: Path, tips: Optional[Path] = None, inbox: Optional[Path] = None,
     # lag_*: every shown card (the spec, equal to call_ended's scope); tip_lag_*: only the tips the engine offered from
     # a trigger line (tip, fact, answer, not an answer to a typed question). The speech, wrap-up and similar cards carry
     # their own shown time as the trigger, so they would pull the all-cards numbers down: tip_lag_* is the baseline.
+    # Both count to the moment the PM first saw the card (first_shown: the streamed gist), not to the full tip.
     tips_only = tip_cards(recs)
+    first = first_shown(recs)
     for prefix, group in (("", cards), ("tip_", tips_only)):
-        lags = [x for x in (_lag(c.get("src"), c.get("at"), r["lag_cap_s"]) for c in group) if x is not None]
+        lags = [x for x in (card_lag(c, first, r["lag_cap_s"]) for c in group) if x is not None]
         p50, p90 = pct(lags, .5), pct(lags, .9)
         local.update({prefix + "lag_n": len(lags), prefix + "lag_p50_s": None if p50 is None else int(round(p50)),
                       prefix + "lag_p90_s": None if p90 is None else int(round(p90)),

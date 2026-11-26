@@ -41,12 +41,13 @@ def test_fixture_call_numbers(call):
     # shown once per uid, partial and notice lines not, a retracted card still counted (as call_ended.tips)
     assert loc["tips_shown"] == 8 and loc["by_kind"] == {"agenda": 1, "answer": 2, "speech": 1, "tip": 4}
     assert loc["retracted"] == 1
-    # all cards: 0 (speech: its own time), 20 (answer to a typed question), 5, 30, 8, 2, 630 capped at 600 (t4 has no
-    # trigger line); p50 8, p90 258; late (above 20 s): 2
-    assert (loc["lag_n"], loc["lag_p50_s"], loc["lag_p90_s"], loc["late"]) == (7, 8, 258, 2)
-    # the engine's own tips only (no speech, agenda, typed-question answer or HELP NOW answer): 5, 30, 8, 600;
-    # p50 19, p90 429
-    assert (loc["tip_lag_n"], loc["tip_lag_p50_s"], loc["tip_lag_p90_s"], loc["tip_late"]) == (4, 19, 429, 2)
+    # lag counts to the first time the card was on screen (review round 7): t2's gist at 10:01:20 (20 s, its full tip
+    # at 30 s), t3's gist at 10:04:25 (25 s, its full tip 630 s later). All cards: 0 (speech: its own time), 20
+    # (answer to a typed question), 5, 20, 8, 2, 25 (t4 has no trigger line); p50 8, p90 22; late (above 20 s): 1
+    assert (loc["lag_n"], loc["lag_p50_s"], loc["lag_p90_s"], loc["late"]) == (7, 8, 22, 1)
+    # the engine's own tips only (no speech, agenda, typed-question answer or HELP NOW answer): 5, 20, 8, 25;
+    # p50 14, p90 24
+    assert (loc["tip_lag_n"], loc["tip_lag_p50_s"], loc["tip_lag_p90_s"], loc["tip_late"]) == (4, 14, 24, 1)
     # repeats over those tips: "release date plan" and "pilot users count" come back to an earlier topic; the answer
     # to the typed question on "pilot users" is not a repeat (the PM asked for it)
     assert (loc["topics"], loc["repeats"], loc["repeats_per_topic"], loc["max_per_topic"]) == (3, 2, 0.67, 2)
@@ -226,14 +227,67 @@ def test_fact_cards_count_in_tip_lag(tmp_path):
     assert loc["tip_lag_n"] == base["tip_lag_n"] + 1 and loc["tip_late"] == base["tip_late"] + 1
 
 
+def _tips_call(tmp_path: Path, rows) -> dict:
+    fx = json.loads(FIX.read_text(encoding="utf-8"))
+    fx["tips"], fx["inbox"], fx["actions"] = rows, [], []
+    return quality.compute(make_call(tmp_path, fx))["local"]
+
+
+LAGS = ("tips_shown", "lag_n", "lag_p50_s", "late", "tip_lag_n", "tip_lag_p50_s", "tip_late", "retracted")
+
+
+def test_lag_counts_to_the_streamed_gist(tmp_path):
+    """Review round 7: the engine streams the gist first (engine._show_early, a partial row with the uid), the window
+    shows it at once and keeps that time when the full tip replaces it (feed.js put). The PM saw t1 at 6 s, not at
+    25 s: not late. A gist the engine took back with no full tip (t2) is not a shown card, as call_ended.tips."""
+    t1 ={"engine": "app", "uid": "t1", "src": "10:00:00", "kind": "tip", "level": "orange", "gist": "Price 40"}
+    loc = _tips_call(tmp_path / "a", [
+        dict(t1, partial=True, t="10:00:06", at="10:00:06"),
+        dict(t1, t="10:00:25", at="10:00:25", topic="price"),
+        {"engine": "app", "uid": "t2", "partial": True, "src": "10:00:30", "t": "10:00:35", "at": "10:00:35",
+         "kind": "tip", "level": "orange", "gist": "Shown then dropped"},
+        {"engine": "app", "kind": "retract", "uid": "t2"}])
+    assert {k: loc[k] for k in LAGS} == {"tips_shown": 1, "lag_n": 1, "lag_p50_s": 6, "late": 0, "tip_lag_n": 1,
+                                         "tip_lag_p50_s": 6, "tip_late": 0, "retracted": 0}
+    # the first row in file order, not the smallest time: a gist at 23:59:58 and its full tip after midnight
+    night = dict(t1, src="23:59:50")
+    loc = _tips_call(tmp_path / "b", [dict(night, partial=True, at="23:59:58"), dict(night, at="00:00:30")])
+    assert (loc["lag_p50_s"], loc["tip_lag_p50_s"], loc["late"]) == (8, 8, 0)
+    # a gist row with `t` only (as the window reads it: at or t) still gives the shown time
+    loc = _tips_call(tmp_path / "c", [dict(t1, partial=True, t="10:00:04"), dict(t1, at="10:00:40")])
+    assert loc["tip_lag_p50_s"] == 4
+    # a first time before the trigger line gives no lag: the full tip's own time, the card stays counted
+    loc = _tips_call(tmp_path / "d", [dict(t1, partial=True, at="09:59:00"), dict(t1, at="10:00:12")])
+    assert (loc["lag_n"], loc["lag_p50_s"]) == (1, 12)
+
+
+def test_wrap_up_is_not_an_engine_tip(tmp_path):
+    """Review round 7: the wrap-up (engine._run_wrap: kind tip, red, uid wrap<src>, from the
+    timer or a typed "how do we wrap up") is a shown card but not a tip the engine offered from a line: out of
+    tip_lag_* and repeats, like the other non-tip cards."""
+    tip = {"engine": "app", "uid": "t1", "src": "10:00:00", "at": "10:00:05", "kind": "tip", "level": "orange",
+           "gist": "Give the release date", "topic": "release date"}
+    wrap = {"engine": "app", "uid": "wrap101000", "src": "10:10:00", "at": "10:10:40", "kind": "tip", "level": "red",
+            "trigger": "timer_checkpoint", "gist": "Wrap up: confirm the release date", "topic": "release date"}
+    loc = _tips_call(tmp_path, [tip, wrap])
+    assert (loc["tips_shown"], loc["lag_n"], loc["late"]) == (2, 2, 1)
+    assert (loc["tip_lag_n"], loc["tip_late"], loc["topics"], loc["repeats"]) == (1, 0, 1, 0)
+    # an ordinary tip with the timer_checkpoint trigger (rules/triggers.yaml) stays an engine tip
+    pacing = dict(tip, uid="h12-345678", trigger="timer_checkpoint", gist="Ten minutes left", topic="time left")
+    loc = _tips_call(tmp_path / "b", [tip, wrap, pacing])
+    assert (loc["tip_lag_n"], loc["topics"]) == (2, 2)
+
+
 def test_thresholds_come_from_rules(tmp_path, call):
     rules = quality.load_rules()
     assert (rules["lag_cap_s"], rules["late_lag_s"], rules["topic_sim"]) == (600, 20, 0.5)
     assert "tip" in rules["shown_kinds"] and not ({"retract", "notice", "context_reset"} & rules["shown_kinds"])
     stricter = dict(rules, late_lag_s=5, lag_cap_s=60, topic_sim=0.9)
     loc = quality.compute(call, rules=stricter)["local"]
-    # tips: 5, 30, 8, 60 (capped); late above 5 s: 3; p90 k=2.7: 30 + 30 * 0.7 = 51
-    assert loc["tip_late"] == 3 and loc["tip_lag_p90_s"] == 51 and loc["repeats"] == 0
+    # tips: 5, 20, 8, 25; late above 5 s: 3; p90 k=2.7: 20 + 5 * 0.7 = 23.5, 24
+    assert loc["tip_late"] == 3 and loc["tip_lag_p90_s"] == 24 and loc["repeats"] == 0
+    capped = quality.compute(call, rules=dict(rules, lag_cap_s=10))["local"]
+    assert capped["tip_lag_p90_s"] == 10 and capped["tip_late"] == 0
     bare = tmp_path / "bare"
     bare.mkdir()
     (bare / "VERSION").write_text("0.0.1\n", encoding="utf-8")
