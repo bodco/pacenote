@@ -2863,8 +2863,8 @@ Pacenote shows this as its own state, "no credit or quota", apart from "key reje
   one-word answer) to each AI the preparation, the tips and the notes use, at most once per 30 minutes per AI. The key
   check in Settings only reads the model list to confirm the key, so this check makes a real request. A lost
   connection, a timeout or a short rate limit changes nothing; only "no credit or quota", a rejected key or a plan
-  limit is written. A check that got no answer (for example a launch without the internet) runs again at the next of
-  these moments instead of waiting 30 minutes.
+  limit is written. A check that got no answer (for example a launch without the internet), or that found the AI with no
+  credit or quota, runs again at the next of these moments instead of waiting 30 minutes, so a top-up is seen there.
 - **Before the call.** When the AI of the notes or the tips has no credit or quota, Get ready and the menu bar panel
   say so and name the AI that takes over, preferring one that answers now ("Notes: Gemini API has no credit or quota.
   Claude account will make the notes."), or say "Notes will not be made" when no other AI can. The menu bar icon gets a dot (red when nothing can
@@ -2877,7 +2877,7 @@ Pacenote shows this as its own state, "no credit or quota", apart from "key reje
 - **What counts.** Claude API: a billing error or "credit balance is too low". OpenAI API: HTTP 429 with the code
   insufficient_quota (a plain rate limit is not). Gemini API: HTTP 402, a daily quota (a per-minute one is not,
   whatever reason or words Google gives with it), a prepaid credit that is gone (only on HTTP 429), or billing off. Claude and ChatGPT accounts: the plan's usage
-  limit, in its own words (usage limit, 5-hour or weekly limit); any other limit (a rate, context, output or file size
+  limit, in its own words (usage limit, 5-hour, session or weekly limit, out of usage); any other limit (a rate, context, output or file size
   limit) is not. Logs and analytics
   name only the AI and the state, never a key, a balance or the text of a request.
 

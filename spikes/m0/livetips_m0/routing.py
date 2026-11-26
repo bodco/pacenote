@@ -291,9 +291,11 @@ def note_switch(job: str, from_route: str, to_route: str, reason: str, state_pat
 
 # PB-132 fix round 3: the Claude account's plan limit, by the phrases of the Claude Code texts this repo records
 # ("Claude AI usage limit reached|<time>", "You've hit your limit", "5-hour limit reached", "Your limit will reset")
-# plus its weekly limit. Not checked against the current CLI (no access in the step). The same list is LiveTipsCore
-# AICredit.planLimitWords (a pytest keeps the two equal).
-PLAN_LIMIT_WORDS = ("usage limit", "hit your limit", "limit will reset", "5-hour limit", "weekly limit")
+# plus its weekly limit. Fix round 4: "session limit" and "out of usage" ("You've hit your session limit", "You're out
+# of usage credits", "Your org is out of usage") are texts of the installed Claude Code CLI 2.1.331 (its binary). The same
+# list is LiveTipsCore AICredit.planLimitWords (a pytest keeps the two equal).
+PLAN_LIMIT_WORDS = ("usage limit", "hit your limit", "limit will reset", "5-hour limit", "weekly limit", "session limit",
+                    "out of usage")
 
 # Why a route is out, by the words of its error. (route or None for both, reason, words); first match wins.
 OUT_REASONS = [

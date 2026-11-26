@@ -64,7 +64,7 @@ public enum AICredit {
     }
 
     /// The cheap check (a one-word request through the engine, `routing ping --precheck`) runs at most once per 30
-    /// minutes per route that got an answer (keepChecked): at launch, when Get ready opens and when a call starts.
+    /// minutes per route that got an answer and is working (keepChecked): at launch, when Get ready opens and when a call starts.
     public static let checkEvery: Double = 1800
 
     public static func checkDue(last: Double?, now: Double) -> Bool {
@@ -77,15 +77,18 @@ public enum AICredit {
 
     /// Fix round 2: the time a check is kept as done, from the exit status of `routing ping --precheck`. A check that
     /// got no answer (or did not run) learned nothing, so it is not kept and the next trigger checks again; an offline
-    /// launch no longer waits 30 minutes.
-    public static func keepChecked(status: Int32?, at: Double) -> Double? {
-        status == 0 ? at : nil
+    /// launch no longer waits 30 minutes. Fix round 4: an AI still out after the check (no credit or quota, a plan
+    /// limit) is not kept either, so a top-up is seen at the next trigger (Get ready, a call start), not 30 minutes later.
+    public static func keepChecked(status: Int32?, out: Bool, at: Double) -> Double? {
+        status == 0 && !out ? at : nil
     }
 
     /// Fix round 3: the phrases of an account's plan limit (the recorded Claude Code texts "usage limit reached",
     /// "You've hit your limit", "5-hour limit reached", "Your limit will reset", plus the weekly limit; Codex's "usage
     /// limit reached"). Same list as livetips_m0.routing.PLAN_LIMIT_WORDS.
-    public static let planLimitWords = ["usage limit", "hit your limit", "limit will reset", "5-hour limit", "weekly limit"]
+    /// Fix round 4: "session limit" and "out of usage" are texts of the installed Claude Code CLI 2.1.331.
+    public static let planLimitWords = ["usage limit", "hit your limit", "limit will reset", "5-hour limit", "weekly limit",
+                                        "session limit", "out of usage"]
 
     /// Why an AI is out (worth switching), from an error text; nil for a passing error. Same rules as
     /// livetips_m0.routing.out_reason (fix round 2: here in LiveTipsCore so CoreChecks test them).

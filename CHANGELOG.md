@@ -42,11 +42,12 @@ Pacenote. Earlier versions are described in the commit messages and in
   limit; neither switched the job. A Gemini key on a short per-minute limit is never shown as out of credit, whatever
   reason or billing words Google gives with the error, and words about billing or a prepaid credit count only on a
   quota error (HTTP 429), never on a bad-argument or server error. On the Claude account only the plan's own words
-  (usage limit, 5-hour or weekly limit) mean the plan's usage limit; a rate, context, output or file size limit does not. A check that got no answer (a launch without the internet) runs again when
-  Get ready opens or a call starts next, instead of waiting 30 minutes. Logs and analytics name only the AI and the state, never a key, a balance or the
+  (usage limit, 5-hour, session or weekly limit, out of usage) mean the plan's usage limit; a rate, context, output or file size limit does not. A check that got no answer (a launch without the internet), or that found the AI with no credit or
+  quota, runs again when Get ready opens or a call starts next, instead of waiting 30 minutes, so a top-up clears the
+  warning there. Logs and analytics name only the AI and the state, never a key, a balance or the
   text of a request. Out of scope: the balance amount, buying credit. **Before release:** the provider error texts
-  (spikes/m0/tests/fixtures/provider_errors_pb132.json, all marked unverified, the Gemini prepaid-credit wording
-  most of all) and the five billing page links are checked against each provider's current docs.
+  (spikes/m0/tests/fixtures/provider_errors_pb132.json, all unverified except five Claude account texts found in the installed Claude Code CLI, the Gemini
+  prepaid-credit wording most of all) and the five billing page links are checked against each provider's current docs.
 - **A rejected API key is no longer offered as an AI, and you see it at once (PB-97).** Before, a Claude API, OpenAI
   API or Gemini API key that the provider rejected (HTTP 401 or 403) stayed in every AI picker, the automatic choice
   could still put a job on it, and the only sign was inside the key's details. Now a key that fails its check in

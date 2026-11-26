@@ -117,6 +117,10 @@ func aiCreditPB132() {
         ("code", "ClaudeCode: Request exceeds the 20 MB limit", nil),
         ("code", "ClaudeCode: weekly limit", "limit"),
         ("code", "ClaudeCode: 5-hour limit", "limit"),
+        // fix round 4: texts of the installed Claude Code CLI 2.1.331
+        ("code", "ClaudeCode: You've hit your session limit", "limit"),
+        ("code", "ClaudeCode: You're out of usage credits", "limit"),
+        ("code", "ClaudeCode: Your org is out of usage \u{B7} add funds to continue", "limit"),
         ("code", "ClaudeCode: Opus weekly limit reached", "limit"),
         ("code", "ClaudeCode: Claude AI usage limit reached|1793977200", "limit"),
         ("codex", "Codex: usage limit reached (try again at 12:48 PM)", "limit"),
@@ -126,9 +130,11 @@ func aiCreditPB132() {
         expect(C.outReason(r, text) == want, "PB-132 r2: \(r) \"\(text)\" is \(want ?? "a passing error")")
     }
     // fix round 2: a check with no answer (offline at launch) is not kept, so the next trigger checks again
-    expect(C.keepChecked(status: 0, at: 5000) == 5000, "PB-132 a2: a check that got an answer waits 30 minutes")
-    expect(C.keepChecked(status: C.precheckNoAnswer, at: 5000) == nil && C.keepChecked(status: nil, at: 5000) == nil
-           && C.keepChecked(status: 1, at: 5000) == nil, "PB-132 a2: a check with no answer, or that did not run, is repeated next time")
+    expect(C.keepChecked(status: 0, out: false, at: 5000) == 5000, "PB-132 a2: a check that found the AI working waits 30 minutes")
+    expect(C.keepChecked(status: C.precheckNoAnswer, out: false, at: 5000) == nil && C.keepChecked(status: nil, out: false, at: 5000) == nil
+           && C.keepChecked(status: 1, out: false, at: 5000) == nil, "PB-132 a2: a check with no answer, or that did not run, is repeated next time")
+    // fix round 4: a check that found no credit is repeated at the next trigger, so a top-up clears the warning there
+    expect(C.keepChecked(status: 0, out: true, at: 5000) == nil, "PB-132 a2: a check that found the AI out is repeated next time")
     // 7. texts in EN and UK, no long dash
     let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     func keys(_ lang: String) -> [String: String] {

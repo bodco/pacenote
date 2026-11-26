@@ -356,8 +356,8 @@ enum AIRoute {
 
     /// The cheap check of the AIs the jobs use: a one-word request each (the key check only reads a model list to confirm
     /// the key; no free endpoint that tells a key with no credit is cited yet, PB-132), at most once per 30 minutes per
-    /// route (AICredit.checkDue); a check that got no answer is not kept (AICredit.keepChecked), so the next trigger
-    /// checks again. Only an outage with a reason is written (`--precheck`), so an offline launch moves nothing. Called at launch, when Get ready opens and when a call starts. Logs and telemetry name only the route,
+    /// route (AICredit.checkDue); a check that got no answer or found the route out is not kept (AICredit.keepChecked), so
+    /// the next trigger checks again. Only an outage with a reason is written (`--precheck`), so an offline launch moves nothing. Called at launch, when Get ready opens and when a call starts. Logs and telemetry name only the route,
     /// the provider and the state.
     @MainActor static func checkCredit(_ why: String) {
         guard AIStatusModel.shot == nil, !SheetShots.active else { return }     // offscreen pictures: no requests
@@ -377,9 +377,10 @@ enum AIRoute {
                     let after = outStates()
                     for r in routes {
                         creditChecking.remove(r)
-                        // fix round 2: a check with no answer (offline at launch) is not kept; the next trigger checks again
-                        creditCheckedAt[r] = AICredit.keepChecked(status: status[r] ?? nil, at: now)
                         let out = AICredit.isOut(after[r])
+                        // fix round 2: a check with no answer (offline at launch) is not kept; the next trigger checks
+                        // again. Fix round 4: nor is one that found the AI out, so a top-up clears the warning sooner
+                        creditCheckedAt[r] = AICredit.keepChecked(status: status[r] ?? nil, out: out, at: now)
                         if out != AICredit.isOut(before[r]) || out {
                             AppLog.app("AI credit check (\(why)): \(r) " + (out ? "no credit or quota" : "ok"))
                         }

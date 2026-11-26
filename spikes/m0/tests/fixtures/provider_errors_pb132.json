@@ -1,5 +1,5 @@
 {
-  "_about": "PB-132: provider error bodies for no credit or quota, a rejected key and passing errors. None is verified against the providers' current docs yet: the PB-132 step had no web access, so the bodies follow the shapes already in this repo and the local Anthropic SDK, and must be checked (and 'verified' set) before release. The billing page URLs in LiveTipsCore AICredit.billingURLs too. Messages are samples; the providers never pass them on (only codes), except the Claude Code and Codex CLIs, whose text is the only signal.",
+  "_about": "PB-132: provider error bodies for no credit or quota, a rejected key and passing errors. None is verified against the providers' current docs yet (five Claude account texts are verified against the installed Claude Code CLI 2.1.331 only, not a docs page, fix round 4): the PB-132 step had no web access, so the bodies follow the shapes already in this repo and the local Anthropic SDK, and must be checked (and 'verified' set) before release. The billing page URLs in LiveTipsCore AICredit.billingURLs too. Messages are samples; the providers never pass them on (only codes), except the Claude Code and Codex CLIs, whose text is the only signal.",
   "anthropic": {
     "billing_error": {
       "status": 402,
@@ -13,7 +13,7 @@
       "body": {"type": "error", "error": {"type": "invalid_request_error", "message": "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."}},
       "expect": "credit",
       "verified": false,
-      "source": "the text already matched by livetips_m0.routing since 0.8.2 (tests/test_routing.py); check docs.claude.com errors page"
+      "source": "the text already matched by livetips_m0.routing since 0.8.2 (tests/test_routing.py). Fix round 4: the message start \"Your credit balance is too low to access the Anthropic API. Please go\" is matched as an API error in the installed Claude Code CLI 2.1.331 (found in its binary); the HTTP status and error type are not verified; check docs.claude.com errors page"
     },
     "authentication_error": {
       "status": 401,
@@ -141,9 +141,17 @@
   },
   "claude_account": {
     "usage_limit": {"text": "ClaudeCode: You've hit your limit · resets 3pm (Europe/Kyiv)", "expect": "limit", "verified": false,
-                    "source": "the text already matched by livetips_m0.routing since 0.10.0"},
-    "credit_balance": {"text": "ClaudeCode: Credit balance is too low", "expect": "credit", "verified": false,
-                       "source": "Claude Code with API billing; already matched by the generic rule"},
+                    "source": "the text already matched by livetips_m0.routing since 0.10.0. Fix round 4: Claude Code CLI 2.1.331 builds this line from a template, \"You've hit your <name>\", and the calls found pass \"usage limit\"; the exact \"You've hit your limit\" was not found"},
+    "hit_usage_limit": {"text": "ClaudeCode: You've hit your usage limit", "expect": "limit", "verified": true,
+                        "source": "fix round 4: the template \"You've hit your <name>\" called with \"usage limit\" in the installed Claude Code CLI 2.1.331 (found in its binary); evidence is the CLI, not a docs page"},
+    "hit_session_limit": {"text": "ClaudeCode: You've hit your session limit", "expect": "limit", "verified": true,
+                          "source": "fix round 4: the exact string \"You've hit your session limit\" in the installed Claude Code CLI 2.1.331 (found in its binary); evidence is the CLI, not a docs page"},
+    "out_of_usage_credits": {"text": "ClaudeCode: You're out of usage credits", "expect": "limit", "verified": true,
+                             "source": "fix round 4: the exact string \"You're out of usage credits\" in the CLI's list of limit messages, installed Claude Code CLI 2.1.331 (found in its binary); evidence is the CLI, not a docs page"},
+    "org_out_of_usage": {"text": "ClaudeCode: Your org is out of usage \u00b7 add funds to continue", "expect": "limit", "verified": true,
+                         "source": "fix round 4: the exact string in the CLI's list of limit messages, installed Claude Code CLI 2.1.331 (found in its binary); evidence is the CLI, not a docs page"},
+    "credit_balance": {"text": "ClaudeCode: Credit balance is too low", "expect": "credit", "verified": true,
+                       "source": "fix round 4: the exact string \"Credit balance is too low\" is a constant in the installed Claude Code CLI 2.1.331 (found in its binary); evidence is the CLI, not a docs page"},
     "rate_limit_429": {"text": "ClaudeCode: API Error: 429 rate limit exceeded", "expect": null, "verified": false,
                        "source": "fix round 2: a hand-written passing error (review of PB-132), no recorded Claude Code 429 text yet"},
     "context_limit": {"text": "ClaudeCode: prompt is too long: context limit", "expect": null, "verified": false,
