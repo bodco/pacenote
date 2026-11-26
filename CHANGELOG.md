@@ -27,6 +27,17 @@ Pacenote. Earlier versions are described in the commit messages and in
   method such as Challenger gets no rows (its criteria are your own moves). The live brief keeps the Sales-off wording
   and leaves these rows out; the method's questions stay only on the checklist and never count as answers, so a client
   question is not taken as answered and the background lookup still runs. Sales off: the preparation is the same as before. English and Ukrainian.
+- **Sales calls scored by their method, plan vs fact (PB-113).** After a call with Sales on, the call page's Sales
+  section scores each criterion of the chosen method 0 not covered, 1 partly, 2 covered, with a short quote (at most 20
+  words) and its time, which opens the transcript line. Skip in the criterion's menu makes it N/A instead of a miss.
+  Plan vs fact compares the criteria the prep had not known yet (the Meeting Sheet's Qualification block at the start
+  of the call; a block prepared for another method gives no plan) with what the call reached, as a share; the next step shows its date and owner or "No next step"; Deal
+  risks (by rule) and a short For the next call list follow. The Notion Sales section gets the same lines. It uses
+  what the live tracker already found, no second model call. In the Team tab a team lead sees the scorecard of a
+  colleague's sales call (short quotes and the kinds of deal risks; no stakeholder names, next step text, date or owner, or what is known) and plan vs fact per rep by
+  week; **needs the server part:** `PUT /v1/calls/{id}/sales`, and `sales` in the call detail and `sales_plan_share` in the call list (rules/sales.yaml >
+  after_call > team); with a server that does not have them the rest of the call syncs as before and the Team tab
+  shows no Sales section. Sales off: nothing changes.
 - **A link to a call page (PB-117).** The "..." menu of a past call page has Copy link, next to Open in Notion: it
   copies `pacenote://call/<id>` (the id is the transcript's name, so the link survives moving the call to another
   project). Paste it in Notion, Slack or a task; opening it on a Mac with Pacenote brings Pacenote forward on that call

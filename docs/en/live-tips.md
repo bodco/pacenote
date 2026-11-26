@@ -1784,6 +1784,21 @@ blocker spoke) and Price limit (red: your side offered more than a limit allows,
 the call has a HubSpot snapshot, its deal stage is matched to Discovery, Qualification, Proposal, Negotiation or
 Closing and sets which criteria are asked first; a stage that matches none changes nothing.
 
+**The call scored by its method (PB-113).** After a call with Sales on, the call page's Sales section scores each
+criterion of the call's method: 0 not covered, 1 partly, 2 covered, with a short quote (at most 20 words) and its time;
+a click on the time opens that line of the transcript. The criterion's menu has **Skip**: a criterion you left out on
+purpose counts as N/A, not as a miss (**Count it in the score again** undoes it). **Plan vs fact** compares the
+criteria planned in the prep (the ones the Meeting Sheet's Qualification block did not know yet when the call started)
+with what the call reached, as a share: plan 3, one covered and one partly gives 50%; criteria outside the plan count
+as a bonus, never as a minus. Without a Qualification block in the prep, or with one prepared for another method, it
+says "no plan from the prep". The next step
+shows its date and owner (the menu sets them) or **No next step**. **Deal risks** come from rules, not from a guess:
+no next step with a date, nobody known who decides, a stakeholder against, an objection without an answer, a
+competitor named, a price over the limit. **For the next call** lists up to 5 points: the planned criteria still open
+with their question, the objections without an answer, and agreeing on a dated next step. The same lines go to the
+Notion Sales section. The score uses what the live tracker already found during the call; there is no second model
+call. Sales off: nothing changes.
+
 Answer cards have a type: Answer, Competitor (a battlecard: "They win:", "We win:", "Trap:" with a question that
 shows your strength) or Price limit ("Limit: no more than 20% discount"). Settings > Projects > Answer cards has the
 type and these fields; older cards with "Tags: competitor" keep working. The Meeting Sheet presets Sales intro and
@@ -3124,6 +3139,14 @@ teams, organization projects and invites are managed in the Pacenote console, no
   looks for all its words in the titles, summaries, decisions, tasks and risks of the calls that are not private,
   in the period you picked (the latest 2000 calls; pick a shorter period for more). The team's calls are kept in
   memory only and never written to your Mac.
+- **Sales scorecard in the Team tab (PB-113).** A sales call that is not private also sends the server its score by
+  the method: each criterion's score with its short quote (at most 20 words) and time, plan vs fact, whether the next
+  step has a date and an owner, and the kinds of the deal risks. Never what is known, the objections, the next step's
+  text, date or owner or the stakeholders' names; a short quote is what was said on the call, so it may still hold a name.
+  The colleague's call page then has a **Sales** section with that scorecard and the deal risk kinds, a call row shows "plan 50%", and above
+  the list **Sales calls: plan vs fact by rep** shows each person's share and its trend by week for the calls in the
+  list. It scores the call against the method, not the person. It needs a server that keeps the sales part; an older
+  server skips it and the rest of the call syncs as before.
 - **Who viewed my calls (0.20.0).** When a team lead or C-level sees your calls, Settings > Account > **Who viewed my
   calls** lists who opened which of your calls in the last 90 days. Opening a colleague's call, the team overview
   (once a day) and each search are recorded on the server; a search is recorded with the number of results, never

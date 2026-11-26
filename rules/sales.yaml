@@ -450,9 +450,43 @@ after_call:
     The call page and the Notion meeting page get a Sales section: the criteria (state, what is known, quote), the
     objections and how they were answered, the next step with its date, and a suggested deal stage (a suggestion only).
   scorecard: >-
-    For the PM only: criteria known, the PM's share of talk, open questions, whether there is a next step with a date.
+    For the PM: criteria known, the PM's share of talk, open questions, whether there is a next step with a date.
     Facts of the call only, never a rating of people. Kept with the call (<stem>.sales.json); Statistics can filter
-    sales calls.
+    sales calls. A team lead sees only the score by the method (after_call > team).
+  # PB-113 (SX6): the call scored by its method, from the live tracker's own criteria (no second model call).
+  # spikes/m0/livetips_m0/sales.py (method_score, deal_risks, next_call) and app LiveTipsCore/SalesScore.swift compute
+  # the same; both run Fixtures/sales_score_cases.json. Shown on the call page and in the Notion Sales section.
+  method_score:
+    score: per criterion 0 not covered (unknown), 1 partly, 2 covered (known); skipped by the PM = N/A, left out
+    quote: the criterion's quote cut to 20 words (D49) with its time; on the call page the time opens the transcript line
+    plan: >-
+      The prep's plan: the method's criteria the Meeting Sheet's Qualification block did not know yet (level other than
+      green, the same rule as the prep's Gaps rows), taken once when the call starts. No visible Qualification block,
+      or one built with another method than the call's (the block's own method; a block without one is the default
+      method's; methods share criteria, so the keys alone do not tell): no plan, no share.
+    plan_vs_fact: >-
+      share = points of the planned criteria / (2 x planned), half up to whole percent; a skipped criterion leaves the
+      plan; criteria outside the plan that moved are counted as "outside the plan", never a minus. Example: plan 3,
+      one covered and one partly = 50%.
+    next_step: "set (what, date and owner), no_owner, no_date or none (shown as: No next step)"
+    risks: >-
+      By rule, never a model's guess: no next step with a date, not known who decides (no decider among the
+      stakeholders and no known authority, economic_buyer or decision), a stakeholder against, an objection without
+      an answer, a competitor named, a price over the limit. At most 8.
+    next_call: >-
+      At most 5: the planned criteria not covered yet (all criteria without a plan) with the criterion's first ask,
+      objections without an answer, then "agree on a next step" when it has no date (never cut off).
+    skip: >-
+      The PM marks a criterion Skip on the call page (criterion menu) or the window sends deal_edit "<key>|skip"
+      ("unskip" counts it again); the tracker keeps the PM's choice.
+  team: >-
+    PB-113: for a team lead's Team tab the app sends the sales part (PUT /v1/calls/{id}/sales): the method, each
+    criterion's score with its short quote and time, plan vs fact, the next step's state, the kinds of the
+    risks. Never what is known, the objections, the next step's text, date or owner or the stakeholders' names (a
+    short quote is what was said on the call, so it may still hold a name). Not for a private call.
+    A server without the part answers 404 or 405 and the app skips it. The Team tab shows the scorecard per call
+    and plan vs fact per rep by week (from the loaded list, list items carry sales_plan_share). A score of the
+    call against the method, not a rating of the person.
   followup: a recap of the pain, the value, what was agreed, the next step and the mutual action plan (owners, dates)
   blocks: >-
     S1: the call page, the Notion Sales section and <stem>.sales.json also hold the stakeholders (role, stance), the

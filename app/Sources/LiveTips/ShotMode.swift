@@ -568,8 +568,11 @@ final class ShotMode: NSObject, NSApplicationDelegate {
             ["what": "Our data can't leave the US.", "answer": "hosting in the US region; Mike sends the security pack."],
             ["what": "The price looks high for 40 seats.", "answer": ""]
         ],
-        "next_step": ["what": "Pilot scoping call with Emily and David", "due": "Thu 19 Nov, 15:00"],
-        "scorecard": ["open_questions": 2, "pm_talk_share": 0.38]
+        "next_step": ["what": "Pilot scoping call with Emily and David", "due": "Thu 19 Nov, 15:00", "owner": "Mike"],
+        "scorecard": ["open_questions": 2, "pm_talk_share": 0.38],
+        // PB-113 (SX6): the prep's plan and the questions, so the shot shows plan vs fact and the next-call list
+        "plan": ["budget", "authority", "timeline"],
+        "asks": ["budget": "Is there a budget for this already?", "timeline": "When would you like this to be live?"]
     ]
 
     /// One past call shot: the tab, with the Sales picture for "sales" and the notes moved away for "none".

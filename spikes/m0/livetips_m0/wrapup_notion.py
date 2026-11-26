@@ -101,6 +101,16 @@ TXT = {
            "next": "Наступний крок", "objection": "Заперечення", "topics": "Теми", "unclear": "Під питанням", "recap": "Що було",
            "stage": "Стадія", "stakeholder": "Стейкхолдер", "map": "План дій", "competitor": "Конкурент",
            "price": "Ціна", "over_limit": "Понад межу", "us": "ми", "them": "вони",
+           # PB-113 (SX6): the score by the method
+           "sx_score": "Оцінка за методом {method}", "sx_na": "н/з (пропущено)",
+           "sx_plan": "План і факт: {share} (у плані {planned}: покрито {covered}, частково {partly}; поза планом {bonus})",
+           "sx_noplan": "План і факт: плану з підготовки не було", "sx_none": "Немає наступного кроку",
+           "sx_due": "до {due}", "sx_owner": "відповідальний {owner}", "sx_nodate": "без дати", "sx_noowner": "без відповідального",
+           "sx_risk": "Ризик", "sx_next": "На наступний дзвінок", "sx_ask": "Спитайте про {name}",
+           "sx_r_no_next_step": "немає наступного кроку з датою", "sx_r_no_decider": "невідомо, хто ухвалює рішення",
+           "sx_r_against": "проти: {what}", "sx_r_objection_open": "заперечення без відповіді: {what}",
+           "sx_r_competitor": "конкурент: {what}", "sx_r_over_limit": "понад межу ціни: {what}",
+           "sx_n_objection": "Дайте відповідь: {what}", "sx_n_next_step": "Домовтеся про наступний крок з датою і відповідальним",
            "link": "Сторінка дзвінка в Pacenote (вставте в адресний рядок браузера на Mac з Pacenote): ",
            "footer": "Нотатки Pacenote · транскрибовано на пристрої",
            "pending": "Нотатки зустрічі пишуться. Коли будуть готові, вони з'являться тут.",
@@ -115,6 +125,16 @@ TXT = {
            "next": "Next step", "objection": "Objection", "topics": "Topics", "unclear": "Unclear", "recap": "What happened",
            "stage": "Stage", "stakeholder": "Stakeholder", "map": "Mutual plan", "competitor": "Competitor",
            "price": "Price", "over_limit": "Over the limit", "us": "us", "them": "them",
+           # PB-113 (SX6): the score by the method
+           "sx_score": "Score by {method}", "sx_na": "N/A (skipped)",
+           "sx_plan": "Plan vs fact: {share} (planned {planned}: covered {covered}, partly {partly}; outside the plan {bonus})",
+           "sx_noplan": "Plan vs fact: no plan from the prep", "sx_none": "No next step",
+           "sx_due": "due {due}", "sx_owner": "owner {owner}", "sx_nodate": "no date", "sx_noowner": "no owner",
+           "sx_risk": "Risk", "sx_next": "For the next call", "sx_ask": "Ask about {name}",
+           "sx_r_no_next_step": "no next step with a date", "sx_r_no_decider": "not known who decides",
+           "sx_r_against": "against: {what}", "sx_r_objection_open": "objection without an answer: {what}",
+           "sx_r_competitor": "competitor: {what}", "sx_r_over_limit": "over the price limit: {what}",
+           "sx_n_objection": "Answer: {what}", "sx_n_next_step": "Agree on a next step with a date and an owner",
            "link": "Pacenote call page (paste it in a browser's address bar on a Mac with Pacenote): ",
            "footer": "Notes by Pacenote · transcribed on device",
            "pending": "The meeting notes are being written. They appear here when they are ready.",
@@ -320,6 +340,8 @@ def sales_lines(md: Path, T: dict) -> list:
         d = json.loads(p.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return []
+    if "plan" in d:      # PB-113 (SX6): a call scored by its method (older files keep the lines below)
+        return method_lines(d, T)
     out = ["{}: {}{}".format(c.get("criterion", ""), c.get("state", ""), (" · " + c["what"]) if c.get("what") else "")
            for c in d.get("criteria") or []]
     out += ["{}: {}{}".format(T["objection"], o.get("what", ""), (" -> " + o["answer"]) if o.get("answer") else "")
@@ -327,6 +349,44 @@ def sales_lines(md: Path, T: dict) -> list:
     ns = d.get("next_step") or {}
     if ns.get("what"):
         out.append("{}: {}{}".format(T["next"], ns["what"], (" (" + ns["due"] + ")") if ns.get("due") else ""))
+    return out + block_lines(d, T)
+
+
+def method_lines(d: dict, T: dict) -> list:
+    """PB-113 (SX6, rules/sales.yaml > after_call > method_score): the score by the method (0/1/2 per criterion with a
+    short quote and its time in the transcript, N/A when skipped), plan vs fact, the next step with its date and
+    owner or "No next step", the deal risks and the next-call list; then the objections and the S1 blocks. Computed
+    from the file each time, so the PM's edits on the call page are in."""
+    from .sales import deal_risks, method_score, next_call
+    g = lambda k, **kw: T.get(k, k).format(**kw) if kw else T.get(k, k)  # noqa: E731
+    sc = method_score(d)
+    crit = {str(c.get("criterion") or c.get("key") or ""): c for c in d.get("criteria") or [] if isinstance(c, dict)}
+    out = [g("sx_score", method=str(d.get("method") or "").upper())]
+    for r in sc["criteria"]:
+        c = crit.get(r["key"]) or {}
+        if r["score"] is None:
+            out.append("{}: {}".format(r["key"], g("sx_na")))
+            continue
+        out.append("{}: {}/2 {}{}{}".format(r["key"], r["score"], c.get("state", "unknown"),
+                                           (" · " + c["what"]) if c.get("what") else "",
+                                           (" · “" + r["quote"] + "”" + (" (" + r["t"] + ")" if r["t"] else "")) if r["quote"] else ""))
+    p = sc["plan"]
+    out.append(g("sx_plan", share="{}%".format(int(round(p["share"] * 100))) if p["share"] is not None else "-",
+                 planned=p["planned"], covered=p["covered"], partly=p["partly"], bonus=p["bonus"]) if p["has"] else g("sx_noplan"))
+    ns = d.get("next_step") if isinstance(d.get("next_step"), dict) else {}
+    if sc["next_step"] == "none":
+        out.append(g("sx_none"))
+    else:
+        out.append("{}: {} · {} · {}".format(T["next"], ns.get("what", ""),
+                                             g("sx_due", due=ns["due"]) if ns.get("due") else g("sx_nodate"),
+                                             g("sx_owner", owner=ns["owner"]) if ns.get("owner") else g("sx_noowner")))
+    out += ["{}: {}".format(g("sx_risk"), g("sx_r_" + r["kind"], what=r["what"])) for r in deal_risks(d)]
+    for n in next_call(d):
+        text = (n["what"] or g("sx_ask", name=n["key"])) if n["kind"] == "criterion" else \
+            g("sx_n_objection", what=n["what"]) if n["kind"] == "objection" else g("sx_n_next_step")
+        out.append("{}: {}".format(g("sx_next"), text))
+    out += ["{}: {}{}".format(T["objection"], o.get("what", ""), (" -> " + o["answer"]) if o.get("answer") else "")
+            for o in d.get("objections") or [] if isinstance(o, dict)]
     return out + block_lines(d, T)
 
 
