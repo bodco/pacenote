@@ -472,8 +472,8 @@ final class GoogleService: ObservableObject {
             }, body: { copy in
                 try await self.read(GoogleLink(kind: .sheet, id: copy, url: ""), account: account, title: name.isEmpty ? nil : name)
             })
-        } catch GoogleError.http(let code, let m) where [400, 403, 404].contains(code) {   // a refusal; 429 and 5xx stay as they are
-            NSLog("PB-116 xls conversion failed: \(code) \(m)")
+        } catch GoogleError.http(let code, _) where [400, 403, 404].contains(code) {   // a refusal; 429 and 5xx stay as they are
+            NSLog("PB-116 xls conversion failed: HTTP \(code)")   // the code only: Google's message can name the file
             throw GoogleError.noAccess(L("google.err.xlsConvert"))
         }
     }

@@ -183,7 +183,10 @@ def test_docx_behind_a_docs_link_is_read_in_full(tmp_path):
     # the owner's case: a .docx opened in Drive has a docs.google.com/document link; the Docs API refuses it, the PM
     # confirms it in Google and the app keeps the download. Before PB-116 the copy was ignored for a Docs link and the
     # reader skipped content controls, so only the name outside them came through.
-    _confirm(tmp_path, "docx", make_docx)
+    if hasattr(RD, "extract"):
+        _confirm(tmp_path, "docx", make_docx)
+    else:  # before PB-116 the app kept the download itself as the copy: fail on what is read, not on a missing name
+        make_docx(_copy(tmp_path, "docx"))
     s, text = _check(DOC_URL, _req(tmp_path, status={FID: "not_native"}))
     assert s["type"] == "gdoc" and s["access"] == "ok" and s["read"] == {"state": "full"}
     for want in ("Mike Carter", "# Company overview", "Lumenfield sells lighting software to 40 hospitals.",
