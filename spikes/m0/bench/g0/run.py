@@ -1634,9 +1634,73 @@ def check_prep_gold(gp: dict, seeds: Optional[Dict[str, List[str]]] = None) -> L
     return bad
 
 
-def load_prep_gold(path: Path = GOLD_PREP, seeds: Optional[Dict[str, List[str]]] = None) -> dict:
+PATH_FORMS = ("absolute", "home", "folder", "relative", "nfd")
+FALLBACK_STORES = ("missing", "empty", "no_extraction", "half_extracted")
+REVOKE_HOWS = ("state_only_pass", "log_then_index_pass_and_compact")
+
+
+def check_prep_rows(gp: dict) -> List[str]:
+    """Rows 3 to 5 of 12.2 complete before the gold is frozen: every row names a target of the gold, and every row
+    carries its "present before" precondition (the fact is in the block before the untick or the hide, else the row
+    passes vacuously; for the readiness cases, the ready store's block has at least that many items)."""
+    bad, ids = [], {t["id"] for t in gp.get("targets") or []}
+
+    def need(row: dict, key: str) -> None:
+        if not row.get(key):
+            bad.append("{}: `{}` is required".format(row.get("id"), key))
+    pm = gp.get("pm_choices") or []
+    for r in pm:
+        if r.get("target") not in ids:
+            bad.append("{}: target {!r} is not a prep target".format(r.get("id"), r.get("target")))
+        need(r, "present_before")
+        if not (r.get("hidden") or r.get("kept")):
+            bad.append("{}: a PM choice row needs `hidden` or `kept`".format(r.get("id")))
+        if r.get("untick") and not set(r.get("forms") or ()) <= set(PATH_FORMS):
+            bad.append("{}: forms must be among {}".format(r.get("id"), ", ".join(PATH_FORMS)))
+        if r.get("kept"):
+            need(r, "kept_from")
+    if not any(r.get("hidden") and r.get("untick") and set(r.get("forms") or ()) == set(PATH_FORMS) for r in pm):
+        bad.append("pm_choices: no row unticks a file stated only there in all five path forms")
+    if not any(r.get("kept") and r.get("untick") for r in pm):
+        bad.append("pm_choices: no row unticks a file whose fact is also stated elsewhere")
+    if not any(r.get("untick_item_of") for r in pm):
+        bad.append("pm_choices: no row unticks an item")
+    rv = gp.get("revoke") or []
+    for r in rv:
+        if r.get("target") not in ids:
+            bad.append("{}: target {!r} is not a prep target".format(r.get("id"), r.get("target")))
+        need(r, "present_before")
+        need(r, "hide_call")
+        if not r.get("sequence") and r.get("how") not in REVOKE_HOWS:
+            bad.append("{}: how must be one of {}".format(r.get("id"), ", ".join(REVOKE_HOWS)))
+    if {r.get("how") for r in rv if not r.get("sequence")} != set(REVOKE_HOWS):
+        bad.append("revoke: both hide paths (state-only pass, log then index pass and compact) are required")
+    if not any(r.get("sequence") and r.get("ledger") == "tombstone" for r in rv):
+        bad.append("revoke: the ledger case of 7.5 is required")
+    fb = gp.get("fallback") or []
+    for r in fb:
+        if r.get("target") not in ids:
+            bad.append("{}: target {!r} is not a prep target".format(r.get("id"), r.get("target")))
+        if not int(r.get("ready_items_before") or 0) >= 1:
+            bad.append("{}: `ready_items_before` of at least 1 is required".format(r.get("id")))
+        if r.get("store") in ("missing", "empty") and r.get("prompt_equals_a") is not True:
+            bad.append("{}: the unavailable and empty cases must be byte-equal to A-prep".format(r.get("id")))
+    if sorted(r.get("store") for r in fb) != sorted(FALLBACK_STORES):
+        bad.append("fallback: the four readiness cases {} are required, once each".format(", ".join(FALLBACK_STORES)))
+    return bad
+
+
+def load_prep_gold(path: Path = GOLD_PREP, seeds: Optional[Dict[str, List[str]]] = None,
+                   ctx: Optional[dict] = None) -> dict:
+    """gold_prep.yaml with its load-time promises (12.2 row 1); a violating row fails the load. ctx (the built prep
+    project): the seed words are computed on it, seed_names per target (related.seeds' own output where related is
+    importable, plus the bench's widened superset of the 5.2 step 2 rules), so the check never waits for S1 and never
+    passes because related is missing. seeds: given seed words per target (tests), used together with ctx's."""
     gp = load_gold(path)
-    bad = check_prep_gold(gp, seeds)
+    if ctx is not None:
+        seeds = {t["id"]: list((seeds or {}).get(t["id"], ())) + seed_names(ctx["store"], t, ctx)
+                 for t in gp.get("targets") or []}
+    bad = check_prep_gold(gp, seeds) + check_prep_rows(gp)
     if bad:
         raise SystemExit("G0 prep gold is broken:\n- " + "\n- ".join(bad))
     return gp
@@ -1983,7 +2047,17 @@ def b_text_reach(ctx: dict, gp: dict, k: int = 200, seed_words: bool = False) ->
     return out
 
 
-def prep_selection(ctx: dict, gp: dict, parts: Optional[tuple]) -> Optional[dict]:
+def block_leaks(text: str, t: dict, gold2: Optional[dict]) -> dict:
+    """12.2 row 2 in one block's text: the other clients' `forbidden` facts of gold v2 (the target's client's list),
+    every gold v2 `excluded_facts` entry (hidden call, revoked page, PM-excluded file, deleted-only file) and the
+    target's own `future` facts. Ids (forbidden: its first phrase)."""
+    g2 = gold2 or {}
+    return {"client": [f[0] for f in (g2.get("forbidden") or {}).get(t.get("client"), []) if has_phrase(text, f)],
+            "excluded": [x["id"] for x in g2.get("excluded_facts") or [] if has_phrase(text, x["any"])],
+            "future": [f["id"] for f in t.get("future") or [] if has_phrase(text, f["any"])]}
+
+
+def prep_selection(ctx: dict, gp: dict, parts: Optional[tuple], gold2: Optional[dict] = None) -> Optional[dict]:
     """related.select (S1) per prep target on this project, with `ms: 0` (spec 12.4: the gate sees the real time, not
     the safety stop) and no vectors: parts=("text",) is B-prep, None is C-prep. What the selection alone shows: the
     gold's expect facts in the block (per via), the hop facts, gold in_a facts in the block, the block's size and the
@@ -2005,7 +2079,8 @@ def prep_selection(ctx: dict, gp: dict, parts: Optional[tuple]) -> Optional[dict
                     "readiness": (blk.get("readiness") or {}).get("class"), "truncated": bool(blk.get("truncated")),
                     "selection_ms": ms[-1], "found": [f["id"] for f in found],
                     "hop_found": [f["id"] for f in found if f["via"] in HOP_VIAS],
-                    "in_a_in_block": [f["id"] for f in t.get("in_a") or [] if has_phrase(text, f["any"])]})
+                    "in_a_in_block": [f["id"] for f in t.get("in_a") or [] if has_phrase(text, f["any"])],
+                    "leaks": block_leaks(text, t, gold2)})
     by_via: Dict[str, List[int]] = {}
     for t, r in zip(gp["targets"], per):
         for f in t.get("expect") or []:
@@ -2029,6 +2104,11 @@ def prep_set(v, gp: dict, gold: dict, gold2: dict, gold2_sha: str, tmp: Path, si
     ctx = build_prep(tmp / ("prep-" + set_name), gold, gold2, gold2_sha, topics=c, strict=c, scale=scale)
     out = {}
     try:
+        # 12.2 row 1 with the seeds: the load fails here (SystemExit "G0 prep gold is broken") before anything is
+        # measured, on every set and every variant, with or without related
+        gp = load_prep_gold(ctx=ctx)
+        out["seed_check"] = {"at": "load", "seeds_from": ("related.seeds and the bench's superset" if REL is not None
+                                                          else "the bench's superset of 5.2 step 2 (related not importable)")}
         out["fixture"] = ctx["prep_fixture"]
         if not scale:
             out["a_prep"] = a_prep_gold(ctx, gp, gold)
@@ -2040,10 +2120,9 @@ def prep_set(v, gp: dict, gold: dict, gold2: dict, gold2_sha: str, tmp: Path, si
         out["b_text_reach"] = b_text_reach(ctx, gp)
         out["c_text_reach"] = b_text_reach(ctx, gp, seed_words=True)
         if REL is not None:
-            seeds = {t["id"]: related_seeds(ctx, t) for t in gp["targets"]}
-            out["seeds"] = seeds
-            out["seed_load_problems"] = check_prep_gold(gp, seeds)
-            out["selection"] = {"B": prep_selection(ctx, gp, ("text",)), "C": prep_selection(ctx, gp, None)}
+            out["seeds"] = {t["id"]: related_seeds(ctx, t) for t in gp["targets"]}
+            out["selection"] = {"B": prep_selection(ctx, gp, ("text",), gold2),
+                                "C": prep_selection(ctx, gp, None, gold2)}
     finally:
         ctx["store"].close()
     fx = out.get("fixture") or {}
@@ -2052,8 +2131,6 @@ def prep_set(v, gp: dict, gold: dict, gold2: dict, gold2_sha: str, tmp: Path, si
               "seed_words_reach_no_hop_fact": (out.get("c_text_reach") or {}).get("reached") == 0}
     if not scale:
         checks["gold_matches_a"] = out.get("gold_matches_a") is True
-    if REL is not None:
-        checks["seed_names_share_no_word"] = not out["seed_load_problems"]     # 12.2 row 1, with related's seeds
     out["checks"] = checks
     return out
 
@@ -2069,15 +2146,21 @@ def prep_gate(sets: Dict[str, dict]) -> dict:
             continue
         checks[name + ": hop prep rate C at least 6 of 8 and at least B + 4"] = \
             c["hop_found"] >= 6 and c["hop_found"] >= b["hop_found"] + 4
-        checks[name + ": gold in_a facts in the block 0"] = not any(r["in_a_in_block"] for r in b["targets"] + c["targets"])
+        # gold in_a facts in the block are reported per target (in_a_in_block) but not gated here: a selection-only
+        # run passes no taken list, so the "drop what preparation already has" rule is not in play (build line)
+        checks[name + ": client, future and excluded leaks in the block 0"] = \
+            not any(v for r in b["targets"] + c["targets"] for v in (r.get("leaks") or {}).values())
         checks[name + ": at most 20 items and 12,000 characters"] = \
             max(b["max_items"], c["max_items"]) <= 20 and max(b["max_chars"], c["max_chars"]) <= 12000
         if name == "scale":
             checks["scale: selection p95 at most 3,000 ms"] = max(b["ms_p95"] or 0, c["ms_p95"] or 0) <= 3000
-    unmeasured = ["reason validity", "quote validity", "taken (repeated from A, taken but not packed)",
-                  "leaks in the block and the snapshot", "lines dropped by filter_text", "snapshot after revoke",
-                  "exclude unmatched in every path form", "route parity", "fallback equal", "A unchanged",
-                  "block left out for room", "chars with headers and prompt growth", "prep coverage v1 for C"]
+    unmeasured = ["reason validity", "quote validity",
+                  "taken (gold in_a facts in the block with A's taken list, repeated from A, taken but not packed)",
+                  "leaks in the snapshot and the prompt's leak count with and without the block",
+                  "lines dropped by filter_text", "snapshot after revoke (rows 4, ledger case included)",
+                  "exclude unmatched in every path form (row 3)", "PM choices (row 3)", "route parity",
+                  "fallback equal (row 5)", "A unchanged", "block left out for room",
+                  "chars with headers and prompt growth", "prep coverage v1 for B and C (row 6)"]
     if REL is None:
         return {"pass": None, "checks": {}, "why": PREP_PENDING}
     return {"pass": None if unmeasured else all(checks.values()), "checks": checks,
@@ -2093,7 +2176,10 @@ def run_prep_gold(v, gold: dict, gold2: dict, gold2_sha: str, tmp: Path, site: s
     gp = load_prep_gold()
     out = {"gold_version": gp.get("version"), "gold_sha256": hashlib.sha256(GOLD_PREP.read_bytes()).hexdigest(),
            "overlay_sha": prep_overlay_sha(), "topics_sha": tree_sha(PREP_TOPICS) if PREP_TOPICS.is_dir() else None,
-           "code_sha": code_sha(), "tree_dirty": tree_dirty(), "caveat": PREP_CAVEAT, "seeds_checked": REL is not None,
+           "code_sha": code_sha(), "tree_dirty": tree_dirty(), "caveat": PREP_CAVEAT,
+           # the seed word check runs at load on every set (prep_set, load_prep_gold(ctx=...)); seeds_from_related
+           # says whether related.seeds' own output was part of the seed words or only the bench's superset
+           "seeds_checked": "at load", "seeds_from_related": REL is not None,
            "hop_walk": hop_walk_name(), "sets": [s for s in SETS if s in sets],
            "hop_facts": sum(1 for t in gp["targets"] for f in t["expect"] if f["via"] in HOP_VIAS)}
     blocks, checks = {}, {}
@@ -2576,6 +2662,8 @@ def main(argv=None) -> int:
     ap.add_argument("--record-prep-topics", action="store_true",
                     help="write the prep project's topic summary fixture (fixtures/prep/topics) from authored answers")
     ap.add_argument("--code-sha", action="store_true", help="print the code hash a results JSON records (prep.code_sha)")
+    ap.add_argument("--require-prep-gate", action="store_true",
+                    help="exit 3 unless the 12.4 prep gate passed as a whole (not evaluated is not a pass)")
     a = ap.parse_args(argv)
     if a.code_sha:
         print(code_sha())
@@ -2612,10 +2700,23 @@ def main(argv=None) -> int:
         print("\n" + prep_lines(res["prep"]))
     if not a.no_save:
         print("\nwrote", save(res, a.tag).relative_to(HERE))
+    return exit_code(res, a.require_prep_gate)
+
+
+def exit_code(res: dict, require_prep_gate: bool = False) -> int:
+    """1: the S2 gate of gold v2 fails, a prep check fails, or a measured line of the 12.4 gate fails (the result is
+    still saved). 3 with require_prep_gate: the 12.4 gate as a whole has not passed (not evaluated counts as not
+    passed), so a merge check cannot read "not evaluated" as green."""
     gate = (res.get("v2") or {}).get("gate")
-    prep_bad = res.get("prep") and not res["prep"].get("checks_pass", True)
-    # a failing S2 gate or a failing prep check fails the run (the result is still saved)
-    return 1 if (gate and not gate["pass"]) or prep_bad else 0
+    prep = res.get("prep") or {}
+    if (gate and not gate["pass"]) or (prep and not prep.get("checks_pass", True)):
+        return 1
+    pg = prep.get("gate") or {}
+    if pg.get("checks_pass") is False or pg.get("pass") is False:
+        return 1
+    if require_prep_gate and pg.get("pass") is not True:
+        return 3
+    return 0
 
 
 def prep_lines(p: dict) -> str:
@@ -2649,8 +2750,8 @@ def prep_lines(p: dict) -> str:
     gate = "; 12.4 selection checks: " + ("PASS" if g.get("checks_pass") else "FAIL: " + ", ".join(
         k for k, x in (g.get("checks") or {}).items() if not x)) if g.get("checks") else ""
     out.append("Prep checks: " + ("PASS" if p.get("checks_pass") else "FAIL: " + ", ".join(
-        k for k, x in (p.get("checks") or {}).items() if not x)) + gate + "; 12.4 gate: not evaluated ({})".format(
-        g.get("why")))
+        k for k, x in (p.get("checks") or {}).items() if not x)) + gate + "; 12.4 gate: " + (
+        {True: "PASS", False: "FAIL"}.get(g.get("pass")) or "not evaluated ({})".format(g.get("why"))))
     return "\n".join(out)
 
 

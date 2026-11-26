@@ -321,22 +321,28 @@ model's extraction quality. Every results JSON carries this caveat in `prep.cave
 
 Checks at load (`check_prep_gold`): every hop fact's quote shares no content word with the target's title, series,
 agenda, invite names and companies, or note. At least 8 hop facts, at least 2 for Globex. Every hop fact has a
-reason seed and path element and a `start`. A violating row fails the load. Since fix round 8 the seeds join the
-check wherever `related` (PB-53 S1) is importable: the run calls `related.seeds` per target and checks every hop fact
-against the seeds' names, entity names and visible aliases (`prep.seeds`, `prep.seed_load_problems`, gated as
-`seed_names_share_no_word`); `prep.seeds_checked` says whether that ran. Checked on every run against
+reason seed and path element and a `start`. A violating row fails the load. Since fix round 10 the seeds are part
+of the load itself, on every set and every variant, with or without S1: once the prep project is built,
+`load_prep_gold(ctx=...)` computes each target's seed words (`seed_names`: `related.seeds`' own names, entity names and
+visible aliases where `related` is importable, always followed by the bench's widened superset of spec 5.2 step 2) and
+fails the run with "G0 prep gold is broken" before anything is measured (`prep.seed_check` says where the seeds came
+from). Before, the seed check needed S1 and ran after the load as a gated set check. The same load also checks rows 3
+to 5 (`check_prep_rows`): every PM choice and revoke row names a prep target and has `present_before`, the five path
+forms, the extra-source case, the item case, both hide paths and the ledger tombstone case are there, and the four
+readiness cases are there once each with `ready_items_before` (unavailable and empty byte-equal to A). Checked on every run against
 A's actual pack (`a_prep_gold`): every target whose A Tracker text holds an open register task naming its client or
 a person on its invite has a Tracker `in_a` fact (since fix round 3 this comes from the Tracker text, not from a fixed
 client list), worded as only the Tracker line is (in the Tracker source, nowhere else).
 
-Results (fix round 8, `results/{A,B,C}-2026-11-26-pb53s2r4.json`, against `-s4r2`; the earlier S2 result files
-`-pb53s2`, `-pb53s2r`, `-pb53s2r2`, `-pb53s2r3` and `-s2base` are removed): **A, B and C unchanged**. A deep diff of
+Results (fix round 10, `results/{A,B,C}-2026-11-26-pb53s2r5.json`, against `-s4r2`; the earlier S2 result files
+`-pb53s2`, `-pb53s2r`, `-pb53s2r2`, `-pb53s2r3`, `-pb53s2r4` and `-s2base` are removed; round 10 changed the prep
+gold's hash, so the round 8 files no longer matched it): **A, B and C unchanged**. A deep diff of
 each against its `-s4r2` file, leaving out the `prep` block, differs only in the label and timing fields (`cold_ms`,
 `index_build_ms`, lookup times). The S2 gate (B) and the S2+S3+S4 gate (C)
 pass; C answers 10 live questions, as in `s4r2`. Each file records `prep.code_sha`, a hash of the bench, its golds and
 fixtures, the engine package and the shared rules, and `prep.tree_dirty`. The runs were made before the round's commit,
 so `commit` names its parent and `tree_dirty` is true; `python3 bench/g0/run.py --code-sha` at the commit prints the
-same hash (`6cb73ef226f5b0ed`). Since fix round 8 the `prep` block runs on every set of the run (spec 12.4 gates the
+same hash (`07e84bde85dc3464`). Since fix round 8 the `prep` block runs on every set of the run (spec 12.4 gates the
 small and the scale set): the small set's results at the top level, the scale set's under `prep.scale` (its fixture
 state, both word-reach checks and, with S1, the selection), and a failing check of either set fails the run. On the
 scale set the prep topic step counts misses instead of stopping (2 of the scale set's requests have no file), as C's
@@ -372,13 +378,15 @@ topic step does there. Then (small set unless named):
   added every task, decision and risk name of every client and reached 8 of 9, so it proved nothing.
 - Prep checks (`prep.checks`): the gold matches A's pack, the extraction fixture replayed, the word search reaches no
   hop fact, and C's seed-word search reaches no hop fact. A failing check makes the run exit with code 1 (the result
-  is still saved). PASS on A, B and C, on both sets. Run time with both sets: A 13 s (the `prep` block 6 s), B 17 s
+  is still saved). Since fix round 10 a measured line of the 12.4 gate that fails (with S1: C's hop rate) also exits
+  1, where before only `prep.checks` counted; `--require-prep-gate` exits 3 unless the 12.4 gate passed as a whole, so
+  a merge check cannot read "not evaluated" as green. PASS on A, B and C, on both sets. Run time with both sets: A 13 s (the `prep` block 6 s), B 17 s
   (6 s), C 40 s (14 s, with the topic step).
 
 **C's graph step is `related`'s walk (fix round 8).** `hop_items` calls `related.walk` (S1) with the bench's roots,
 frontier and k wherever `related` is importable; the bench's own walk (`bench_hop_walk`) runs only on a base without
 S1 and stays as the reference of a parity test. `prep.hop_walk` names the walk a result used. This branch's base does
-not hold S1 yet, so the committed `-pb53s2r4` results ran `bench_hop_walk`.
+not hold S1 yet, so the committed `-pb53s2r5` results ran `bench_hop_walk`.
 
 **Measured with S1 (fix round 8, not committed).** The S1 branch's engine files (`8a2857a`) were laid over this
 branch in its worktree for one run of A, B and C on both sets, then taken out again. With `related.walk` every
@@ -397,19 +405,30 @@ but **C reaches 3 of 9 hop facts, below the gate's 6 of 8 and B + 4.** What the 
 is full of seed items, some of them the same task said twice, before the hop items rank in; whether each missed hop
 fact was walked and then cut, or never walked (for example a person seed after the 6 walk roots), is not checked yet.
 That check decides whether the fix is in S1's selection or in the gold's chains, and it is the next step for this
-gate. The `in_a` count is without A's taken list: these selection-only runs pass none, so it does not test the
+gate. A first count in fix round 10, on this tree without S1 (an approximation of `related.seeds` rules 1 and 2:
+open register tasks of the series or naming the client, and decisions and risks of the series' last 3 calls, without
+S1's state filter): Acme weekly has 6 tasks and 1 decision ahead of Mike, so Mike is the 8th seed and falls after
+`walk`'s 6 roots, and neither of its two chains is walked. Globex weekly (2 ahead), Acme technical sync (3) and
+Initech kickoff (0) keep their chain starts within the 6 roots, so their misses come later (most likely the 10-place
+linked cut). The `in_a` count is without A's taken list: these selection-only runs pass none, so it does not test the
 "drop what preparation already has" rule.
 
-**Open before the gold is frozen:** rows 3 to 5 (PM choices, revoke, readiness) are draft with no evaluator and need a
-"present before" precondition. `rv-ledger` was rewritten in fix round 8: its X is now "Will do, every Monday.", said
+**Rows 3 to 5: preconditions added (fix round 10), not evaluated, not ready to freeze.** The round 8 run with S1
+found 1 of 7 hop2 facts, and both Acme weekly expect facts the rows rest on are hop2, so at least one precondition
+would fail today; the rows may still change once they are evaluated. Each PM choice and revoke row carries
+`present_before` (the fact is in the block before the untick or the hide, else the row would pass vacuously) and each
+readiness case `ready_items_before`, so the gold's hash moves now, not after the freeze. Evaluating them needs
+`related.select`, the snapshot and the ledger (S1) on this branch's base. `rv-ledger` was rewritten in fix round 8: its X is now "Will do, every Monday.", said
 only in the Oct 27 Acme weekly call, and the row hides that call (`hide_call`) and expects a tombstone in the ledger;
 before, its X sat in two overlay files, so hiding one left it standing (a test checks that X rests on that call file
 alone).
 
 **Not run yet:** B-prep and C-prep through the build (A's taken list, route parity, A unchanged, fallback, revoke,
-the exclude path forms, leaks, quote and reason validity, prompt growth), so the 12.4 gate as a whole. With S1 the
-results list the selection lines of the gate under `prep.gate.checks` and the build lines under
-`prep.gate.unmeasured`; `prep.gate.pass` stays `null` until both are measured.
+the exclude path forms, leaks in the snapshot and in the whole prompt, quote and reason validity, prompt growth), and
+v1 prep facts for B and C (row 6 runs for A only), so the 12.4 gate as a whole. With S1 the results list the selection
+lines of the gate under `prep.gate.checks` (since fix round 10 also the client, future and excluded leaks of row 2 in
+the block, per target under `selection.*.targets[].leaks`) and the build lines under `prep.gate.unmeasured`;
+`prep.gate.pass` stays `null` until both are measured.
 
 ## What is measured
 

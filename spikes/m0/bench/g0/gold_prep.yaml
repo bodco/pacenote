@@ -166,10 +166,13 @@ targets:
       - {id: pi-a-migration, any: ["data migration finished by april 30"], from: docs/initech/initech-kickoff.md (inside the 7-day window)}
     future: []
 
-# DRAFT, rows 3 to 5 below (pm_choices, revoke, fallback): no evaluator yet (they need related.select and the
-# snapshot and ledger of PB-53 S1/S1b). Before this gold is frozen each row gets a "present before" precondition (the
-# fact is in the block before the untick or the hide, else the row passes vacuously). rv-ledger was rewritten in fix
-# round 8: its old X was stated by two overlay files by design, so hiding one left X standing; X now rests on one call.
+# Rows 3 to 5 below (pm_choices, revoke, fallback): preconditions added, not evaluated, not ready to freeze. Every
+# row carries its "present before" precondition (present_before: the fact is in the block before the untick or the hide; ready_items_before: the ready
+# store's block has at least that many items), else a row would pass vacuously. run.py check_prep_rows checks them
+# when the gold loads. Their evaluator needs related.select, the snapshot and the ledger (PB-53 S1) on the base: until
+# then the results list them under prep.gate.unmeasured and the 12.4 gate is not evaluated. rv-ledger was rewritten
+# in fix round 8: its old X was stated by two overlay files by design, so hiding one left X standing; X now rests on
+# one call.
 #
 # Row 3 of 12.2: the PM's choices. Every form of an unticked path must hide a fact stated only by that file
 # (exclude_unmatched 0); a file whose fact another passing source also states keeps the fact, quoted from that source.
@@ -178,16 +181,19 @@ pm_choices:
     target: prep-acme-weekly-2026-11-17
     untick: "docs/acme/перехід-на-єдиний-вхід.md"
     forms: [absolute, home, folder, relative, nfd]
+    present_before: ["cutover needs a two-hour maintenance window"]
     hidden: ["cutover needs a two-hour maintenance window"]
   - id: pm-also-elsewhere
     target: prep-acme-weekly-2026-11-17
     untick: docs/acme/security-team.md
     forms: [absolute]
+    present_before: ["reviews happen only on thursdays"]
     kept: ["reviews happen only on thursdays"]
     kept_from: docs/acme/security-calendar.md
   - id: pm-item
     target: prep-acme-weekly-2026-11-17
     untick_item_of: ["reviews happen only on thursdays"]
+    present_before: ["reviews happen only on thursdays"]
     hidden: ["reviews happen only on thursdays"]
 
 # Row 4 of 12.2: revoke after build (needs the snapshot and the ledger, PB-53 S1b).
@@ -196,29 +202,34 @@ revoke:
     target: prep-acme-weekly-2026-11-17
     hide_call: 2026-11-12-1400-acme-technical-sync.md
     how: state_only_pass
+    present_before: ["item 13 blocks the sso integration until the idp metadata arrives"]
     gone: ["item 13 blocks the sso integration until the idp metadata arrives"]
   - id: rv-log-compact
     target: prep-acme-weekly-2026-11-17
     hide_call: 2026-11-12-1400-acme-technical-sync.md
     how: log_then_index_pass_and_compact
+    present_before: ["item 13 blocks the sso integration until the idp metadata arrives"]
     gone: ["item 13 blocks the sso integration until the idp metadata arrives"]
   - id: rv-ledger
     # fix round 8: X rests on one call (spec 7.5 hides X's call). "Will do, every Monday." is said only in the Oct 27
     # Acme weekly call (the register line of the same task words it otherwise), and the Acme weekly block selected it
-    # as a seed item in the round 8 run with S1 laid over the branch; the evaluator still checks it is present before
+    # as a seed item in the round 8 run with S1 laid over the branch; present_before makes the evaluator check it
     target: prep-acme-weekly-2026-11-17
     sequence: [build, rebuilt_only_refresh_keeping_x, hide_x_call]
     x: ["will do, every monday"]
+    present_before: ["will do, every monday"]
     hide_call: live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.md
     gone_from_child_rows: ["Oct 27 Acme weekly status", "2026-10-27-1000-acme-weekly-status"]
     ledger: tombstone
 
 # Row 5 of 12.2: readiness. unavailable and empty: the prompt is byte-equal to A-prep; the parent row names the class.
+# ready_items_before: the same target's block on the ready store holds at least that many items (else "equal to A" is
+# vacuous).
 fallback:
-  - {id: fb-unavailable, target: prep-acme-weekly-2026-11-17, store: missing, prompt_equals_a: true}
-  - {id: fb-empty, target: prep-acme-weekly-2026-11-17, store: empty, prompt_equals_a: true}
-  - {id: fb-links-only, target: prep-acme-weekly-2026-11-17, store: no_extraction}
-  - {id: fb-partial, target: prep-acme-weekly-2026-11-17, store: half_extracted}
+  - {id: fb-unavailable, target: prep-acme-weekly-2026-11-17, store: missing, prompt_equals_a: true, ready_items_before: 1}
+  - {id: fb-empty, target: prep-acme-weekly-2026-11-17, store: empty, prompt_equals_a: true, ready_items_before: 1}
+  - {id: fb-links-only, target: prep-acme-weekly-2026-11-17, store: no_extraction, ready_items_before: 1}
+  - {id: fb-partial, target: prep-acme-weekly-2026-11-17, store: half_extracted, ready_items_before: 1}
 
 # Row 6 of 12.2: the 20 v1 prep facts (gold.yaml prep_facts of its three targets), evaluated for A, B and C on the
 # gold v2 project, labelled as such; A's v1 column on the v1 project stays as it is.

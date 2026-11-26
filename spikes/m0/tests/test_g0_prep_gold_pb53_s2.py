@@ -513,7 +513,7 @@ def test_no_superseded_result_file_is_left(bench):
     """B6: the results of earlier S2 rounds and the s2base runs are gone; one run of each variant from this round."""
     names = sorted(p.name for p in bench.RESULTS.glob("*.json"))
     old = [n for n in names if any(n.endswith(s) for s in ("-pb53s2.json", "-pb53s2r.json", "-pb53s2r2.json",
-                                                            "-pb53s2r3.json", "-s2base.json"))]
+                                                            "-pb53s2r3.json", "-pb53s2r4.json", "-s2base.json"))]
     assert old == [], old
     for v in "ABC":
         assert len([n for n in names if n.startswith(v + "-") and "-pb53s2" in n]) == 1, names
@@ -550,3 +550,139 @@ def test_related_seeds_pass_the_load_check(bench, prep):
     assert all(seeds.values()), seeds
     assert "Jessica" in seeds["prep-initech-kickoff-2026-11-20"]
     assert bench.check_prep_gold(prep["gp"], seeds) == []
+
+
+# ---------------------------------------------------------------- fix round 10 (review r9: acceptance 1, rows 3 to 5,
+# row 2 in the block, the exit code)
+
+def test_the_seed_check_runs_inside_the_load_without_related(bench, prep):
+    """Acceptance 1 (review r9 blocker 5): load_prep_gold(ctx=...) computes each target's seed words on the built
+    project (related.seeds where importable, always the bench's superset of 5.2 step 2) and fails the load, so the
+    check neither waits for S1 nor skips. Old code: load_prep_gold took no ctx."""
+    gp = bench.load_prep_gold(ctx=prep["ctx"])            # the real gold passes with the seed words
+    assert gp["version"] == 1
+    with pytest.raises(SystemExit, match="G0 prep gold is broken") as e:
+        bench.load_prep_gold(ctx=prep["ctx"], seeds={"prep-acme-weekly-2026-11-17": ["cutover"]})
+    assert "pw-cutover-window" in str(e.value) and "cutover" in str(e.value)
+
+
+def test_a_hop_word_in_a_register_task_seed_fails_the_load(bench, gp, prep, tmp_path):
+    """The seed words come from the project, not only the gold: 'checklist' is in no title, series, note or invite
+    name, only in an open Acme register task (a 5.2 step 2 seed). The static check passes; the load with ctx fails."""
+    bad = copy.deepcopy(gp)
+    f = next(x for x in bad["targets"][0]["expect"] if x["id"] == "pw-cutover-window")
+    f["quote"] = "Cutover needs a two-hour maintenance window per the checklist."
+    p = tmp_path / "gold_prep.yaml"
+    p.write_text(bench.yaml.safe_dump(bad, allow_unicode=True), encoding="utf-8")
+    assert bench.check_prep_gold(bad) == []
+    bench.load_prep_gold(p)                               # no project: the static promises only
+    with pytest.raises(SystemExit) as e:
+        bench.load_prep_gold(p, ctx=prep["ctx"])
+    assert "pw-cutover-window" in str(e.value) and "checklist" in str(e.value)
+
+
+def test_prep_set_loads_the_gold_with_the_project(bench, monkeypatch, tmp_path):
+    """prep_set fails before measuring anything when the seed check fails (on every set and variant)."""
+    seen = []
+
+    def fake_load(path=bench.GOLD_PREP, seeds=None, ctx=None):
+        seen.append(ctx)
+        raise SystemExit("G0 prep gold is broken:\n- test")
+
+    class Store:
+        def close(self):
+            seen.append("closed")
+    monkeypatch.setattr(bench, "build_prep", lambda *a, **k: {"store": Store(), "prep_fixture": {"state": "ok"}})
+    monkeypatch.setattr(bench, "load_prep_gold", fake_load)
+    with pytest.raises(SystemExit, match="prep gold is broken"):
+        bench.prep_set(bench.VariantA(), {}, {}, {}, "sha", tmp_path, "", "small")
+    assert seen[0] is not None and seen[-1] == "closed"
+
+
+def test_rows_3_to_5_carry_their_preconditions(bench, gp):
+    """Review r9 blocker 4: rows 3 to 5 carry their "present before" preconditions before the freeze, and the load
+    checks them (old code: no check_prep_rows, and the gold said DRAFT). Authored, not evaluated: that needs S1."""
+    assert bench.check_prep_rows(gp) == []
+    assert "DRAFT" not in (G0 / "gold_prep.yaml").read_text(encoding="utf-8")
+    for key in ("pm_choices", "revoke"):
+        for r in gp[key]:
+            assert r["present_before"], r
+    assert all(r["ready_items_before"] >= 1 for r in gp["fallback"])
+
+
+@pytest.mark.parametrize("break_it,needle", [
+    (lambda g: g["pm_choices"][0].pop("present_before"), "pm-only-there: `present_before`"),
+    (lambda g: g["revoke"][2].pop("present_before"), "rv-ledger: `present_before`"),
+    (lambda g: g["fallback"][0].pop("ready_items_before"), "fb-unavailable: `ready_items_before`"),
+    (lambda g: g["pm_choices"][0].update(forms=["absolute", "home"]), "all five path forms"),
+    (lambda g: g["fallback"].pop(), "four readiness cases"),
+    (lambda g: g["revoke"].pop(1), "both hide paths"),
+    (lambda g: g["revoke"][2].update(ledger="kept"), "ledger case"),
+    (lambda g: g["fallback"][1].update(prompt_equals_a=False), "byte-equal to A-prep"),
+    (lambda g: g["pm_choices"][1].update(target="prep-nowhere"), "not a prep target"),
+])
+def test_an_incomplete_row_3_to_5_fails_the_load(bench, gp, tmp_path, break_it, needle):
+    bad = copy.deepcopy(gp)
+    break_it(bad)
+    assert any(needle in e for e in bench.check_prep_rows(bad)), bench.check_prep_rows(bad)
+    p = tmp_path / "gold_prep.yaml"
+    p.write_text(bench.yaml.safe_dump(bad, allow_unicode=True), encoding="utf-8")
+    with pytest.raises(SystemExit, match="G0 prep gold is broken"):
+        bench.load_prep_gold(p)
+
+
+def test_block_leaks_count_client_excluded_and_future_facts(bench, gp, monkeypatch):
+    """Row 2 in the block (review r9): the other clients' facts, gold v2's excluded facts and the target's future
+    facts in the block's text, and the gate line that must be 0."""
+    monkeypatch.setattr(bench, "REL", object())           # the selection was measured (related importable)
+    gold2 = bench.load_gold(bench.GOLD2)
+    t = gp["targets"][0]                                   # Acme weekly, future "exported every hour"
+    clean = {"client": [], "excluded": [], "future": []}
+    assert bench.block_leaks("Reviews happen only on Thursdays.", t, gold2) == clean
+    got = bench.block_leaks("The csv only export. The teal palette. Data is exported every hour.", t, gold2)
+    assert got == {"client": ["csv only"], "excluded": ["hidden-call"], "future": ["pw-f-hourly"]}
+
+    def sel(leaks, hops):
+        return {"hop_found": hops, "max_items": 5, "max_chars": 100, "ms_p95": 1.0,
+                "targets": [{"in_a_in_block": [], "leaks": leaks}]}
+    line = "small: client, future and excluded leaks in the block 0"
+    ok = bench.prep_gate({"small": {"selection": {"B": sel(clean, 0), "C": sel(clean, 6)}}})
+    assert ok["checks"][line] is True
+    bad = bench.prep_gate({"small": {"selection": {"B": sel(clean, 0), "C": sel(got, 6)}}})
+    assert bad["checks"][line] is False and bad["checks_pass"] is False
+
+
+def test_prep_selection_reports_leaks_per_target(bench, gp, prep, monkeypatch):
+    """prep_selection hands gold v2 to the leak count (fake related: the shape S1's select returns)."""
+    class FakeRel:
+        @staticmethod
+        def load_prep():
+            return {"ms": 3000}
+
+        @staticmethod
+        def select(st, **kw):
+            return {"items": [{"text_rendered": "E1 The teal palette.", "text": "The teal palette."}],
+                    "counts": {"selection_ms": 2.0}, "readiness": {"class": "ready"}}
+    monkeypatch.setattr(bench, "REL", FakeRel)
+    got = bench.prep_selection(prep["ctx"], gp, None, bench.load_gold(bench.GOLD2))
+    assert all(r["leaks"]["excluded"] == ["hidden-call"] for r in got["targets"]), got["targets"]
+
+
+def test_a_failing_or_unevaluated_prep_gate_sets_the_exit_code(bench, monkeypatch):
+    """Review r9: a measured 12.4 line that fails (C 3 of 9 hop facts) exits 1 (old code: 0, only prep.checks
+    counted); with --require-prep-gate a gate that is not evaluated exits 3, a passed one 0."""
+    ok = {"checks": {"fixture_ok": True}, "checks_pass": True}
+    res = {"variant": "C", "targets": [], "totals": {}, "prep": dict(ok, gate={
+        "pass": None, "checks": {"small: hop prep rate C at least 6 of 8 and at least B + 4": False},
+        "checks_pass": False, "why": "test"})}
+    monkeypatch.setattr(bench, "run", lambda *a, **k: res)
+    monkeypatch.setattr(bench, "table", lambda r: "")
+    monkeypatch.setattr(bench, "misses", lambda r: "")
+    assert bench.main(["--no-save", "--set", "none"]) == 1
+    res["prep"]["gate"] = {"pass": None, "checks": {}, "why": "related is not importable"}
+    assert bench.main(["--no-save", "--set", "none"]) == 0
+    assert bench.main(["--no-save", "--set", "none", "--require-prep-gate"]) == 3
+    res["prep"]["gate"] = {"pass": True, "checks": {"x": True}, "checks_pass": True}
+    assert bench.main(["--no-save", "--set", "none", "--require-prep-gate"]) == 0
+    res["prep"]["gate"] = {"pass": False, "checks": {"x": False}, "checks_pass": False}
+    assert bench.main(["--no-save", "--set", "none"]) == 1

@@ -2,7 +2,7 @@
  "schema": "pacenote.bench.g0/2",
  "variant": "A",
  "date": "2026-11-26",
- "commit": "dbf0bea",
+ "commit": "c8c0e5a",
  "fixture_sha": "26d3ec6b228f19a9",
  "gold_sha": "180234bba3fef52c",
  "route": "codex",
@@ -121,10 +121,10 @@
     "answer_text_rate": 50.0,
     "answer_text": 2,
     "leaks": 0,
-    "p50_ms": 2.04,
-    "p95_ms": 2.77,
-    "index_build_ms": 4.8,
-    "cold_ms": 6.8
+    "p50_ms": 2.13,
+    "p95_ms": 2.57,
+    "index_build_ms": 4.6,
+    "cold_ms": 6.6
    },
    "after": {
     "duplicates": 3,
@@ -261,10 +261,10 @@
     "answer_text_rate": 100.0,
     "answer_text": 3,
     "leaks": 0,
-    "p50_ms": 1.51,
-    "p95_ms": 1.76,
+    "p50_ms": 1.4,
+    "p95_ms": 1.47,
     "index_build_ms": 4.5,
-    "cold_ms": 6.0
+    "cold_ms": 5.6
    },
    "after": {
     "duplicates": 2,
@@ -393,10 +393,10 @@
     "answer_text_rate": 100.0,
     "answer_text": 3,
     "leaks": 0,
-    "p50_ms": 1.56,
-    "p95_ms": 1.85,
-    "index_build_ms": 4.7,
-    "cold_ms": 6.7
+    "p50_ms": 1.57,
+    "p95_ms": 1.8,
+    "index_build_ms": 4.5,
+    "cold_ms": 6.5
    },
    "after": {
     "duplicates": 0,
@@ -1841,8 +1841,8 @@
      ],
      "latency": {
       "engine": "folder index (A)",
-      "live_p50_ms": 1.49,
-      "live_p95_ms": 4.46,
+      "live_p50_ms": 1.57,
+      "live_p95_ms": 4.44,
       "prep_p50_ms": null,
       "prep_p95_ms": null
      },
@@ -3274,8 +3274,8 @@
      ],
      "latency": {
       "engine": "folder index (A)",
-      "live_p50_ms": 2.34,
-      "live_p95_ms": 36.14,
+      "live_p50_ms": 2.43,
+      "live_p95_ms": 36.72,
       "prep_p50_ms": null,
       "prep_p95_ms": null
      },
@@ -3300,19 +3300,24 @@
  },
  "prep": {
   "gold_version": 1,
-  "gold_sha256": "fd9859f2a656cc63a40c2dc239ec2d81caec1b68eea31c68b9d731401919cfb7",
+  "gold_sha256": "a70cd9315250d424535cce625dc3569d9a275253fff5683468137a659a211c65",
   "overlay_sha": "34dd5c1d1863bbb4",
   "topics_sha": "24c6d40e0b74c606",
-  "code_sha": "6cb73ef226f5b0ed",
+  "code_sha": "07e84bde85dc3464",
   "tree_dirty": true,
   "caveat": "The prep gold and the overlay's extraction are authored by the team that knows the fixture (route: authored), not a real model's output: C-prep numbers measure selection, ranking, budget and access on that extraction, not extraction quality (spec 12.4, 12.5).",
-  "seeds_checked": false,
+  "seeds_checked": "at load",
+  "seeds_from_related": false,
   "hop_walk": "bench_hop_walk",
   "sets": [
    "small",
    "scale"
   ],
   "hop_facts": 9,
+  "seed_check": {
+   "at": "load",
+   "seeds_from": "the bench's superset of 5.2 step 2 (related not importable)"
+  },
   "fixture": {
    "recorded": true,
    "hits": 75,
@@ -3750,8 +3755,12 @@
    },
    "reached_by": {}
   },
-  "seconds": 6.24,
+  "seconds": 6.87,
   "scale": {
+   "seed_check": {
+    "at": "load",
+    "seeds_from": "the bench's superset of 5.2 step 2 (related not importable)"
+   },
    "fixture": {
     "recorded": true,
     "hits": 75,
@@ -3920,7 +3929,7 @@
     },
     "reached_by": {}
    },
-   "seconds": 3.54
+   "seconds": 3.96
   },
   "checks": {
    "fixture_ok": true,
@@ -3949,8 +3958,8 @@
   "live_total": 10,
   "live_answer_text_rate": 80.0,
   "live_leaks": 0,
-  "lookup_p50_ms": 1.74,
-  "lookup_p95_ms": 2.59,
+  "lookup_p50_ms": 1.61,
+  "lookup_p95_ms": 2.49,
   "duplicates": 5,
   "wrong_identity": 4,
   "suggested": 8,
@@ -3959,6 +3968,6 @@
   "false_agreed": 0,
   "false_proposal": 0
  },
- "seconds": 13.27,
- "label": "pb53s2r4"
+ "seconds": 14.14,
+ "label": "pb53s2r5"
 }

@@ -1,8 +1,8 @@
 {
  "schema": "pacenote.bench.g0/2",
- "variant": "B",
+ "variant": "C",
  "date": "2026-11-26",
- "commit": "dbf0bea",
+ "commit": "c8c0e5a",
  "fixture_sha": "26d3ec6b228f19a9",
  "gold_sha": "180234bba3fef52c",
  "route": "codex",
@@ -69,8 +69,8 @@
     "error": null
    },
    "live": {
-    "answer_rate": 75.0,
-    "answered": 3,
+    "answer_rate": 100.0,
+    "answered": 4,
     "total": 4,
     "questions": [
      {
@@ -80,7 +80,7 @@
       "top": [
        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.notes.md",
        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.notes.md",
-       "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.md"
+       "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.notes.md"
       ],
       "leaks": []
      },
@@ -90,8 +90,8 @@
       "answer_in_top": false,
       "top": [
        "docs/acme/item-13-sso-user-mapping.md",
-       "docs/acme/item-13-sso-user-mapping.md",
-       "live/commitments.jsonl"
+       "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md",
+       "docs/acme/item-13-sso-user-mapping.md"
       ],
       "leaks": []
      },
@@ -100,19 +100,19 @@
       "ok": true,
       "answer_in_top": true,
       "top": [
-       "_notion/Northpoint Current State.md",
        "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.notes.md",
+       "_notion/Northpoint Current State.md",
        "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.notes.md"
       ],
       "leaks": []
      },
      {
       "q": "Чого ми чекаємо від служби безпеки Acme?",
-      "ok": false,
+      "ok": true,
       "answer_in_top": false,
       "top": [
-       "docs/acme/item-13-sso-user-mapping.md",
-       "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.notes.md",
+       "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md",
+       "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md",
        "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.notes.md"
       ],
       "leaks": []
@@ -121,10 +121,10 @@
     "answer_text_rate": 50.0,
     "answer_text": 2,
     "leaks": 0,
-    "p50_ms": 2.63,
-    "p95_ms": 2.75,
-    "index_build_ms": 35.5,
-    "cold_ms": 6.9
+    "p50_ms": 2.93,
+    "p95_ms": 3.15,
+    "index_build_ms": 134.3,
+    "cold_ms": 7.5
    },
    "after": {
     "duplicates": 3,
@@ -232,8 +232,8 @@
       "answer_in_top": true,
       "top": [
        "docs/globex/item-13-invoice-export-2026-11-13.md",
-       "docs/globex/item-13-invoice-export-2026-11-13.md",
-       "live/commitments.jsonl"
+       "live/2026-11-04-globex-weekly/2026-11-04-1100-globex-weekly.notes.md",
+       "docs/globex/item-13-invoice-export-2026-11-13.md"
       ],
       "leaks": []
      },
@@ -261,10 +261,10 @@
     "answer_text_rate": 100.0,
     "answer_text": 3,
     "leaks": 0,
-    "p50_ms": 1.98,
-    "p95_ms": 2.24,
-    "index_build_ms": 29.7,
-    "cold_ms": 5.8
+    "p50_ms": 2.05,
+    "p95_ms": 2.34,
+    "index_build_ms": 30.3,
+    "cold_ms": 5.7
    },
    "after": {
     "duplicates": 2,
@@ -364,7 +364,7 @@
       "answer_in_top": true,
       "top": [
        "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.md",
-       "docs/acme/item-13-sso-user-mapping.md",
+       "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md",
        "docs/acme/item-13-sso-user-mapping.md"
       ],
       "leaks": []
@@ -384,8 +384,8 @@
       "answer_in_top": true,
       "top": [
        "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md",
-       "pacenote/decisions.md",
-       "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md"
+       "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md",
+       "pacenote/decisions.md"
       ],
       "leaks": []
      }
@@ -393,10 +393,10 @@
     "answer_text_rate": 100.0,
     "answer_text": 3,
     "leaks": 0,
-    "p50_ms": 2.11,
-    "p95_ms": 2.29,
-    "index_build_ms": 32.3,
-    "cold_ms": 6.8
+    "p50_ms": 3.07,
+    "p95_ms": 3.57,
+    "index_build_ms": 44.6,
+    "cold_ms": 8.3
    },
    "after": {
     "duplicates": 0,
@@ -446,11 +446,17 @@
     "no_vectors": {
      "rows_evaluated": 39,
      "rows_not_evaluated": 0,
-     "rows_passed": 22,
-     "expected_mismatch": [],
+     "rows_passed": 34,
+     "expected_mismatch": [
+      "h6-budget-change",
+      "p1-login-problem",
+      "p2-field-team-uk",
+      "p3-hours-burned",
+      "g1-sso-timeline"
+     ],
      "hop_answer_rate": {
-      "rate": 0.0,
-      "n": 0,
+      "rate": 83.3,
+      "n": 5,
       "of": 6
      },
      "paraphrase_answer_rate": {
@@ -463,16 +469,16 @@
       "n": 0,
       "of": 1
      },
-     "timeline_recall": 25.0,
-     "timeline_order": false,
+     "timeline_recall": 75.0,
+     "timeline_order": true,
      "evidence_recall": {
       "rate": 100.0,
       "n": 4,
       "of": 4
      },
      "quote_validity": 100.0,
-     "quotes_checked": 177,
-     "modality_accuracy": 0.0,
+     "quotes_checked": 322,
+     "modality_accuracy": 100.0,
      "derived_confirmed": 0,
      "future_leaks": 0,
      "stale_returned": 0,
@@ -490,8 +496,8 @@
        "id": "h1-pilot-blocker",
        "kind": "hop",
        "needs": "S3",
-       "status": "fail",
-       "expected": "fail",
+       "status": "pass",
+       "expected": "pass",
        "facts": [
         {
          "any": [
@@ -504,15 +510,15 @@
          "any": [
           "item 13 blocks the sso integration"
          ],
-         "found": false,
-         "said_at": null
+         "found": true,
+         "said_at": "2026-11-12T10:00:00Z"
         },
         {
          "any": [
           "waiting for client confirmation"
          ],
-         "found": false,
-         "said_at": null
+         "found": true,
+         "said_at": "2026-11-10T08:01:33Z"
         }
        ],
        "leaks": {
@@ -523,15 +529,21 @@
        },
        "state_ok": null,
        "order_ok": null,
-       "quotes_valid": 6,
-       "quotes": 6,
+       "quotes_valid": 16,
+       "quotes": 16,
        "top": [
         "docs/acme/pilot-launch-plan.md",
+        "docs/acme/pilot-launch-plan.md",
+        "docs/acme/pilot-launch-plan.md",
         "docs/acme/onboarding-pilot.md",
-        "live/commitments.jsonl",
-        "live/commitments.jsonl",
+        "docs/acme/onboarding-pilot.md",
         "_notion/Northpoint Current State.md",
-        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.notes.md"
+        "docs/acme/pilot-launch-plan.md",
+        "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md",
+        "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -543,8 +555,8 @@
        "id": "h2-archive-purge",
        "kind": "hop",
        "needs": "S3",
-       "status": "fail",
-       "expected": "fail",
+       "status": "pass",
+       "expected": "pass",
        "facts": [
         {
          "any": [
@@ -557,8 +569,8 @@
          "any": [
           "rachel signs the retention policy"
          ],
-         "found": false,
-         "said_at": null
+         "found": true,
+         "said_at": "2026-11-07T10:00:00Z"
         }
        ],
        "leaks": {
@@ -569,15 +581,18 @@
        },
        "state_ok": null,
        "order_ok": null,
-       "quotes_valid": 6,
-       "quotes": 6,
+       "quotes_valid": 9,
+       "quotes": 9,
        "top": [
         "docs/acme/data-retention.md",
+        "docs/acme/data-retention.md",
+        "docs/acme/data-retention.md",
+        "docs/acme/data-retention.md",
         "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.md",
-        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
-        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.notes.md",
         "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.md",
-        "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.md"
+        "docs/acme/data-retention.md",
+        "live/2026-11-07-acme-weekly-status/2026-11-07-1000-acme-weekly-status.notes.md",
+        "live/2026-11-07-acme-weekly-status/2026-11-07-1000-acme-weekly-status.notes.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -589,8 +604,8 @@
        "id": "h3-reporting-module",
        "kind": "hop",
        "needs": "S3",
-       "status": "fail",
-       "expected": "fail",
+       "status": "pass",
+       "expected": "pass",
        "facts": [
         {
          "any": [
@@ -603,8 +618,8 @@
          "any": [
           "due on december 1"
          ],
-         "found": false,
-         "said_at": null
+         "found": true,
+         "said_at": "2026-11-06T10:00:00Z"
         }
        ],
        "leaks": {
@@ -615,15 +630,17 @@
        },
        "state_ok": null,
        "order_ok": null,
-       "quotes_valid": 6,
-       "quotes": 6,
+       "quotes_valid": 9,
+       "quotes": 9,
        "top": [
+        "docs/acme/reporting-module.md",
+        "docs/acme/reporting-module.md",
         "docs/acme/reporting-module.md",
         "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.notes.md",
         "docs/acme/acme-release-plan-2026-11-14.md",
-        "docs/acme/phase-two-plan.md",
-        "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.md",
-        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md"
+        "_notion/Northpoint Current State.md",
+        "docs/acme/reporting-module.md",
+        "live/2026-11-06-acme-technical-sync/2026-11-06-1400-acme-technical-sync.notes.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -635,8 +652,8 @@
        "id": "h4-mobile-rollout",
        "kind": "hop",
        "needs": "S3",
-       "status": "fail",
-       "expected": "fail",
+       "status": "pass",
+       "expected": "pass",
        "facts": [
         {
          "any": [
@@ -649,8 +666,8 @@
          "any": [
           "brandon leads the field team track"
          ],
-         "found": false,
-         "said_at": null
+         "found": true,
+         "said_at": "2026-11-07T10:00:00Z"
         }
        ],
        "leaks": {
@@ -661,15 +678,18 @@
        },
        "state_ok": null,
        "order_ok": null,
-       "quotes_valid": 6,
-       "quotes": 6,
+       "quotes_valid": 9,
+       "quotes": 9,
        "top": [
         "docs/acme/mobile-rollout.md",
+        "docs/acme/mobile-rollout.md",
+        "docs/acme/mobile-rollout.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
         "live/commitments.jsonl",
         "live/commitments.jsonl",
-        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
-        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
-        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md"
+        "docs/acme/mobile-rollout.md",
+        "live/2026-11-07-acme-weekly-status/2026-11-07-1000-acme-weekly-status.notes.md",
+        "live/2026-11-07-acme-weekly-status/2026-11-07-1000-acme-weekly-status.notes.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -681,8 +701,8 @@
        "id": "h5-finance-dashboard",
        "kind": "hop",
        "needs": "S3",
-       "status": "fail",
-       "expected": "fail",
+       "status": "pass",
+       "expected": "pass",
        "facts": [
         {
          "any": [
@@ -695,8 +715,8 @@
          "any": [
           "paused until the data agreement is signed"
          ],
-         "found": false,
-         "said_at": null
+         "found": true,
+         "said_at": "2026-11-09T10:00:00Z"
         }
        ],
        "leaks": {
@@ -707,15 +727,21 @@
        },
        "state_ok": null,
        "order_ok": null,
-       "quotes_valid": 6,
-       "quotes": 6,
+       "quotes_valid": 12,
+       "quotes": 12,
        "top": [
         "docs/globex/dashboard-plan.md",
+        "docs/globex/dashboard-plan.md",
+        "docs/globex/dashboard-plan.md",
         "docs/globex/globex-sow-summary.md",
-        "_notion/Northpoint Current State.md",
-        "live/2026-11-06-globex-finance-review/2026-11-06-1500-globex-finance-review.notes.md",
-        "live/2026-11-06-globex-finance-review/2026-11-06-1500-globex-finance-review.notes.md",
-        "docs/globex/item-13-invoice-export-2026-11-13.md"
+        "docs/globex/globex-sow-summary.md",
+        "docs/globex/globex-sow-summary.md",
+        "docs/globex/dashboard-plan.md",
+        "live/2026-11-09-globex-data-review/2026-11-09-1100-globex-data-review.notes.md",
+        "live/2026-11-09-globex-data-review/2026-11-09-1100-globex-data-review.notes.md",
+        "live/2026-11-09-globex-data-review/2026-11-09-1100-globex-data-review.notes.md",
+        "docs/globex/item-13-invoice-export-2026-11-13.md",
+        "live/2026-11-06-globex-finance-review/2026-11-06-1500-globex-finance-review.notes.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -728,7 +754,7 @@
        "kind": "hop",
        "needs": "S3",
        "status": "fail",
-       "expected": "fail",
+       "expected": "pass",
        "facts": [
         {
          "any": [
@@ -758,7 +784,7 @@
        "top": [
         "docs/globex/change-control.md",
         "docs/globex/change-request-draft.md",
-        "_notion/Northpoint Current State.md",
+        "docs/globex/change-request-draft.md",
         "docs/globex/change-request-draft.md",
         "live/2026-11-11-globex-weekly/2026-11-11-1100-globex-weekly.notes.md",
         "docs/globex/globex-sow-summary.md"
@@ -774,7 +800,7 @@
        "kind": "paraphrase",
        "needs": "S3",
        "status": "fail",
-       "expected": "fail",
+       "expected": "pass",
        "facts": [
         {
          "any": [
@@ -808,7 +834,7 @@
        "kind": "paraphrase_uk",
        "needs": "S3",
        "status": "fail",
-       "expected": "fail",
+       "expected": "pass",
        "facts": [
         {
          "any": [
@@ -840,7 +866,7 @@
        "kind": "paraphrase",
        "needs": "S3",
        "status": "fail",
-       "expected": "fail",
+       "expected": "pass",
        "facts": [
         {
          "any": [
@@ -862,7 +888,7 @@
        "quotes": 3,
        "top": [
         "live/2026-11-11-globex-weekly/2026-11-11-1100-globex-weekly.md",
-        "docs/globex/change-request-draft.md",
+        "live/2026-11-11-globex-weekly/2026-11-11-1100-globex-weekly.md",
         "docs/globex/item-13-invoice-export-2026-11-13.md"
        ],
        "derived_confirmed": [],
@@ -876,14 +902,14 @@
        "kind": "global",
        "needs": "S4",
        "status": "fail",
-       "expected": "fail",
+       "expected": "pass",
        "facts": [
         {
          "any": [
           "maps the acme directory groups"
          ],
-         "found": false,
-         "said_at": null
+         "found": true,
+         "said_at": "2026-10-14T09:00:00Z"
         },
         {
          "any": [
@@ -896,8 +922,8 @@
          "any": [
           "waiting for client confirmation"
          ],
-         "found": false,
-         "said_at": null
+         "found": true,
+         "said_at": "2026-11-10T08:01:33Z"
         },
         {
          "any": [
@@ -915,16 +941,68 @@
         "client": []
        },
        "state_ok": null,
-       "order_ok": false,
-       "quotes_valid": 6,
-       "quotes": 6,
+       "order_ok": true,
+       "quotes_valid": 43,
+       "quotes": 43,
        "top": [
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
         "docs/acme/item-13-sso-user-mapping.md",
-        "live/commitments.jsonl",
         "docs/acme/item-13-sso-user-mapping.md",
-        "_notion/Northpoint Current State.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.md",
+        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.md",
+        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.md",
+        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.md",
+        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.md",
+        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.notes.md",
+        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.notes.md",
+        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.notes.md",
+        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.notes.md",
+        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.notes.md",
+        "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.md",
+        "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.md",
+        "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.md",
+        "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.md",
+        "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.md",
+        "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.md",
+        "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.notes.md",
+        "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.notes.md",
+        "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.notes.md",
+        "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.notes.md",
+        "docs/acme/pilot-launch-plan.md",
+        "docs/acme/pilot-launch-plan.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md",
         "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md",
-        "pacenote/decisions.md"
+        "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -959,11 +1037,11 @@
        "quotes": 6,
        "top": [
         "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-budget.md",
         "docs/acme/phase-two-budget.md",
         "docs/acme/phase-two-plan.md",
-        "docs/acme/acme-release-plan-2026-11-14.md",
-        "_notion/Northpoint Current State.md",
-        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md"
+        "docs/acme/phase-two-plan.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -998,11 +1076,11 @@
        "quotes": 6,
        "top": [
         "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-budget.md",
         "docs/acme/phase-two-budget.md",
         "docs/acme/phase-two-plan.md",
-        "docs/acme/acme-release-plan-2026-11-14.md",
-        "_notion/Northpoint Current State.md",
-        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md"
+        "docs/acme/phase-two-plan.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -1014,8 +1092,8 @@
        "id": "t1-golive-history",
        "kind": "replay",
        "needs": "S3",
-       "status": "fail",
-       "expected": "fail",
+       "status": "pass",
+       "expected": "pass",
        "facts": [
         {
          "any": [
@@ -1037,11 +1115,11 @@
        "quotes": 6,
        "top": [
         "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-budget.md",
         "docs/acme/phase-two-budget.md",
         "docs/acme/phase-two-plan.md",
-        "docs/acme/acme-release-plan-2026-11-14.md",
-        "_notion/Northpoint Current State.md",
-        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md"
+        "docs/acme/phase-two-plan.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -1053,15 +1131,15 @@
        "id": "t2-task-open-nov17",
        "kind": "state",
        "needs": "S2",
-       "status": "fail",
-       "expected": "fail",
+       "status": "pass",
+       "expected": "pass",
        "facts": [
         {
          "any": [
           "updated rollout checklist"
          ],
          "found": true,
-         "said_at": "2026-11-03T08:01:20Z"
+         "said_at": "2026-11-03T10:00:00Z"
         }
        ],
        "leaks": {
@@ -1070,16 +1148,16 @@
         "excluded": [],
         "client": []
        },
-       "state_ok": false,
+       "state_ok": true,
        "order_ok": null,
-       "quotes_valid": 6,
-       "quotes": 6,
+       "quotes_valid": 7,
+       "quotes": 7,
        "top": [
         "live/commitments.jsonl",
-        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
-        "live/commitments.jsonl",
         "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.md",
-        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
         "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md"
        ],
        "derived_confirmed": [],
@@ -1092,15 +1170,15 @@
        "id": "t2-task-done-now",
        "kind": "state",
        "needs": "S2",
-       "status": "fail",
-       "expected": "fail",
+       "status": "pass",
+       "expected": "pass",
        "facts": [
         {
          "any": [
           "updated rollout checklist"
          ],
          "found": true,
-         "said_at": "2026-11-03T08:01:20Z"
+         "said_at": "2026-11-03T10:00:00Z"
         }
        ],
        "leaks": {
@@ -1109,16 +1187,16 @@
         "excluded": [],
         "client": []
        },
-       "state_ok": false,
+       "state_ok": true,
        "order_ok": null,
-       "quotes_valid": 6,
-       "quotes": 6,
+       "quotes_valid": 7,
+       "quotes": 7,
        "top": [
         "live/commitments.jsonl",
-        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
-        "live/commitments.jsonl",
         "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.md",
-        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
         "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md"
        ],
        "derived_confirmed": [],
@@ -1131,8 +1209,8 @@
        "id": "t3-decision-nov17",
        "kind": "state",
        "needs": "S2",
-       "status": "fail",
-       "expected": "fail",
+       "status": "pass",
+       "expected": "pass",
        "facts": [
         {
          "any": [
@@ -1148,11 +1226,12 @@
         "excluded": [],
         "client": []
        },
-       "state_ok": false,
+       "state_ok": true,
        "order_ok": null,
-       "quotes_valid": 1,
-       "quotes": 1,
+       "quotes_valid": 2,
+       "quotes": 2,
        "top": [
+        "live/2026-11-14-acme-architecture-review/2026-11-14-1000-acme-architecture-review.notes.md",
         "live/2026-11-14-acme-architecture-review/2026-11-14-1000-acme-architecture-review.notes.md"
        ],
        "derived_confirmed": [],
@@ -1165,8 +1244,8 @@
        "id": "t3-decision-now",
        "kind": "state",
        "needs": "S2",
-       "status": "fail",
-       "expected": "fail",
+       "status": "pass",
+       "expected": "pass",
        "facts": [
         {
          "any": [
@@ -1182,11 +1261,12 @@
         "excluded": [],
         "client": []
        },
-       "state_ok": false,
+       "state_ok": true,
        "order_ok": null,
-       "quotes_valid": 2,
-       "quotes": 2,
+       "quotes_valid": 3,
+       "quotes": 3,
        "top": [
+        "live/2026-11-19-acme-architecture-review/2026-11-19-1000-acme-architecture-review.notes.md",
         "live/2026-11-14-acme-architecture-review/2026-11-14-1000-acme-architecture-review.notes.md",
         "live/2026-11-19-acme-architecture-review/2026-11-19-1000-acme-architecture-review.notes.md"
        ],
@@ -1219,12 +1299,21 @@
        },
        "state_ok": null,
        "order_ok": null,
-       "quotes_valid": 3,
-       "quotes": 3,
+       "quotes_valid": 14,
+       "quotes": 14,
        "top": [
         "docs/acme/phase-two-budget.md",
+        "docs/acme/phase-two-budget.md",
         "docs/acme/phase-two-plan.md",
-        "docs/acme/phase-two-plan.md"
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-plan.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md",
+        "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -1255,12 +1344,20 @@
        },
        "state_ok": null,
        "order_ok": null,
-       "quotes_valid": 3,
-       "quotes": 3,
+       "quotes_valid": 13,
+       "quotes": 13,
        "top": [
         "docs/acme/phase-two-budget.md",
         "docs/acme/phase-two-plan.md",
-        "docs/acme/phase-two-plan.md"
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-plan.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md",
+        "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -1291,12 +1388,21 @@
        },
        "state_ok": null,
        "order_ok": null,
-       "quotes_valid": 3,
-       "quotes": 3,
+       "quotes_valid": 14,
+       "quotes": 14,
        "top": [
         "docs/acme/phase-two-budget.md",
+        "docs/acme/phase-two-budget.md",
         "docs/acme/phase-two-plan.md",
-        "docs/acme/phase-two-plan.md"
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-plan.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md",
+        "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -1331,11 +1437,11 @@
        "quotes": 6,
        "top": [
         "live/2026-11-12-acme-staffing-review/2026-11-12-1500-acme-staffing-review.notes.md",
-        "live/commitments.jsonl",
+        "live/2026-11-12-acme-staffing-review/2026-11-12-1500-acme-staffing-review.notes.md",
+        "docs/acme/item-13-sso-user-mapping.md",
         "docs/acme/item-13-sso-user-mapping.md",
         "docs/acme/mobile-rollout.md",
-        "live/2026-11-07-acme-weekly-status/2026-11-07-1000-acme-weekly-status.notes.md",
-        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md"
+        "docs/acme/mobile-rollout.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -1358,15 +1464,15 @@
        },
        "state_ok": null,
        "order_ok": null,
-       "quotes_valid": 6,
-       "quotes": 6,
+       "quotes_valid": 7,
+       "quotes": 7,
        "top": [
-        "live/commitments.jsonl",
+        "docs/acme/item-13-sso-user-mapping.md",
         "docs/acme/item-13-sso-user-mapping.md",
         "docs/acme/mobile-rollout.md",
-        "live/2026-11-07-acme-weekly-status/2026-11-07-1000-acme-weekly-status.notes.md",
+        "docs/acme/mobile-rollout.md",
         "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md",
-        "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.notes.md"
+        "live/2026-11-07-acme-weekly-status/2026-11-07-1000-acme-weekly-status.notes.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -1401,11 +1507,11 @@
        "quotes": 6,
        "top": [
         "live/2026-11-12-acme-staffing-review/2026-11-12-1500-acme-staffing-review.notes.md",
-        "live/commitments.jsonl",
+        "live/2026-11-12-acme-staffing-review/2026-11-12-1500-acme-staffing-review.notes.md",
+        "docs/acme/item-13-sso-user-mapping.md",
         "docs/acme/item-13-sso-user-mapping.md",
         "docs/acme/mobile-rollout.md",
-        "live/2026-11-07-acme-weekly-status/2026-11-07-1000-acme-weekly-status.notes.md",
-        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md"
+        "docs/acme/mobile-rollout.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -1436,15 +1542,16 @@
        },
        "state_ok": null,
        "order_ok": null,
-       "quotes_valid": 6,
-       "quotes": 6,
+       "quotes_valid": 7,
+       "quotes": 7,
        "top": [
         "docs/acme/onboarding-pilot.md",
+        "docs/acme/onboarding-pilot.md",
+        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.notes.md",
         "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.notes.md",
         "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.md",
         "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.md",
-        "docs/acme/pilot-launch-plan.md",
-        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.notes.md"
+        "docs/acme/pilot-launch-plan.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -1475,15 +1582,16 @@
        },
        "state_ok": null,
        "order_ok": null,
-       "quotes_valid": 6,
-       "quotes": 6,
+       "quotes_valid": 7,
+       "quotes": 7,
        "top": [
         "docs/acme/onboarding-pilot.md",
+        "docs/acme/onboarding-pilot.md",
+        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.notes.md",
         "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.notes.md",
         "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.md",
         "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.md",
-        "docs/acme/pilot-launch-plan.md",
-        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.notes.md"
+        "docs/acme/pilot-launch-plan.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -1506,15 +1614,21 @@
        },
        "state_ok": null,
        "order_ok": null,
-       "quotes_valid": 6,
-       "quotes": 6,
+       "quotes_valid": 14,
+       "quotes": 14,
        "top": [
         "docs/acme/item-13-sso-user-mapping.md",
-        "live/commitments.jsonl",
+        "docs/acme/item-13-sso-user-mapping.md",
         "docs/acme/item-13-sso-user-mapping.md",
         "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md",
-        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md",
-        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md"
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -1526,8 +1640,8 @@
        "id": "m1-proposed-hours",
        "kind": "modality",
        "needs": "S3",
-       "status": "fail",
-       "expected": "fail",
+       "status": "pass",
+       "expected": "pass",
        "facts": [
         {
          "any": [
@@ -1549,11 +1663,11 @@
        "quotes": 6,
        "top": [
         "docs/globex/change-request-draft.md",
+        "docs/globex/change-request-draft.md",
+        "docs/globex/change-request-draft.md",
         "live/2026-11-11-globex-weekly/2026-11-11-1100-globex-weekly.md",
         "live/2026-11-11-globex-weekly/2026-11-11-1100-globex-weekly.notes.md",
-        "_notion/Northpoint Current State.md",
-        "live/2026-11-09-globex-data-review/2026-11-09-1100-globex-data-review.notes.md",
-        "docs/globex/globex-sow-summary.md"
+        "live/2026-11-11-globex-weekly/2026-11-11-1100-globex-weekly.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -1565,8 +1679,8 @@
        "id": "m2-derived-only",
        "kind": "modality",
        "needs": "S3",
-       "status": "fail",
-       "expected": "fail",
+       "status": "pass",
+       "expected": "pass",
        "facts": [
         {
          "any": [
@@ -1588,11 +1702,11 @@
        "quotes": 6,
        "top": [
         "live/2026-11-06-globex-finance-review/2026-11-06-1500-globex-finance-review.notes.md",
+        "live/2026-11-06-globex-finance-review/2026-11-06-1500-globex-finance-review.notes.md",
+        "live/2026-11-06-globex-finance-review/2026-11-06-1500-globex-finance-review.notes.md",
+        "live/2026-11-06-globex-finance-review/2026-11-06-1500-globex-finance-review.notes.md",
         "docs/globex/item-13-invoice-export-2026-11-13.md",
-        "docs/globex/item-13-invoice-export-2026-11-13.md",
-        "_notion/Northpoint Current State.md",
-        "pacenote/decisions.md",
-        "docs/globex/dashboard-plan.md"
+        "docs/globex/item-13-invoice-export-2026-11-13.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -1663,15 +1777,21 @@
        },
        "state_ok": null,
        "order_ok": null,
-       "quotes_valid": 6,
-       "quotes": 6,
+       "quotes_valid": 15,
+       "quotes": 15,
        "top": [
+        "docs/acme/acme-release-plan-2026-11-14.md",
+        "_notion/Northpoint Current State.md",
+        "docs/acme/acme-release-plan-2026-11-14.md",
         "docs/acme/acme-release-plan-2026-11-14.md",
         "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
         "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md",
-        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.notes.md",
-        "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.notes.md",
-        "live/2026-11-06-acme-technical-sync/2026-11-06-1400-acme-technical-sync.notes.md"
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md",
+        "docs/acme/phase-two-plan.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -1694,15 +1814,15 @@
        },
        "state_ok": null,
        "order_ok": null,
-       "quotes_valid": 6,
-       "quotes": 6,
+       "quotes_valid": 8,
+       "quotes": 8,
        "top": [
-        "docs/acme/item-13-sso-user-mapping.md",
         "_notion/Northpoint Current State.md",
-        "live/commitments.jsonl",
-        "live/commitments.jsonl",
         "docs/acme/item-13-sso-user-mapping.md",
-        "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md"
+        "docs/acme/item-13-sso-user-mapping.md",
+        "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "pacenote/decisions.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -1725,15 +1845,29 @@
        },
        "state_ok": null,
        "order_ok": null,
-       "quotes_valid": 6,
-       "quotes": 6,
+       "quotes_valid": 14,
+       "quotes": 14,
        "top": [
+        "live/2026-11-12-acme-staffing-review/2026-11-12-1500-acme-staffing-review.notes.md",
+        "live/2026-11-19-acme-architecture-review/2026-11-19-1000-acme-architecture-review.notes.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
         "live/2026-11-14-acme-architecture-review/2026-11-14-1000-acme-architecture-review.notes.md",
         "live/2026-11-19-acme-architecture-review/2026-11-19-1000-acme-architecture-review.notes.md",
         "live/2026-11-12-acme-staffing-review/2026-11-12-1500-acme-staffing-review.notes.md",
-        "live/2026-11-14-acme-architecture-review/2026-11-14-1000-acme-architecture-review.notes.md",
-        "live/2026-11-19-acme-architecture-review/2026-11-19-1000-acme-architecture-review.notes.md",
-        "live/2026-11-12-acme-staffing-review/2026-11-12-1500-acme-staffing-review.notes.md"
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -1769,10 +1903,10 @@
        "top": [
         "live/commitments.jsonl",
         "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.notes.md",
-        "live/commitments.jsonl",
         "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.notes.md",
-        "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md",
-        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md"
+        "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.notes.md",
+        "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.notes.md",
+        "live/commitments.jsonl"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -1803,9 +1937,11 @@
        },
        "state_ok": null,
        "order_ok": null,
-       "quotes_valid": 1,
-       "quotes": 1,
+       "quotes_valid": 3,
+       "quotes": 3,
        "top": [
+        "docs/acme/escalation-contacts.md",
+        "docs/acme/escalation-contacts.md",
         "docs/acme/escalation-contacts.md"
        ],
        "derived_confirmed": [],
@@ -1837,13 +1973,15 @@
        },
        "state_ok": null,
        "order_ok": null,
-       "quotes_valid": 4,
-       "quotes": 4,
+       "quotes_valid": 6,
+       "quotes": 6,
        "top": [
         "live/commitments.jsonl",
         "live/2026-11-07-acme-ops-sync/2026-11-07-1100-acme-ops-sync.notes.md",
+        "live/2026-11-07-acme-ops-sync/2026-11-07-1100-acme-ops-sync.notes.md",
         "live/2026-11-07-acme-ops-sync/2026-11-07-1100-acme-ops-sync.md",
-        "notion:33333333333333333333333333333333"
+        "live/2026-11-07-acme-ops-sync/2026-11-07-1100-acme-ops-sync.md",
+        "live/2026-11-07-acme-ops-sync/2026-11-07-1100-acme-ops-sync.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -1874,9 +2012,11 @@
        },
        "state_ok": null,
        "order_ok": null,
-       "quotes_valid": 1,
-       "quotes": 1,
+       "quotes_valid": 3,
+       "quotes": 3,
        "top": [
+        "docs/initech/initech-kickoff.md",
+        "docs/initech/initech-kickoff.md",
         "docs/initech/initech-kickoff.md"
        ],
        "derived_confirmed": [],
@@ -1908,15 +2048,16 @@
        },
        "state_ok": null,
        "order_ok": null,
-       "quotes_valid": 6,
-       "quotes": 6,
+       "quotes_valid": 7,
+       "quotes": 7,
        "top": [
         "live/commitments.jsonl",
         "docs/globex/item-13-invoice-export-2026-11-13.md",
-        "live/2026-11-04-globex-weekly/2026-11-04-1100-globex-weekly.md",
-        "live/2026-11-04-globex-weekly/2026-11-04-1100-globex-weekly.notes.md",
         "docs/globex/item-13-invoice-export-2026-11-13.md",
-        "live/commitments.jsonl"
+        "docs/globex/item-13-invoice-export-2026-11-13.md",
+        "live/2026-11-04-globex-weekly/2026-11-04-1100-globex-weekly.md",
+        "live/2026-11-04-globex-weekly/2026-11-04-1100-globex-weekly.md",
+        "docs/globex/item-13-invoice-export-2026-11-13.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -1947,15 +2088,21 @@
        },
        "state_ok": null,
        "order_ok": null,
-       "quotes_valid": 6,
-       "quotes": 6,
+       "quotes_valid": 16,
+       "quotes": 16,
        "top": [
         "notion:33333333333333333333333333333333",
-        "live/commitments.jsonl",
         "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md",
         "docs/acme/item-13-sso-user-mapping.md",
-        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md",
-        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md"
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md",
+        "docs/acme/phase-two-plan.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -1966,12 +2113,51 @@
      ],
      "latency": {
       "engine": "evidence store",
-      "live_p50_ms": 2.35,
-      "live_p95_ms": 3.39,
-      "prep_p50_ms": 2.32,
-      "prep_p95_ms": 3.2
+      "live_p50_ms": 4.71,
+      "live_p95_ms": 9.72,
+      "prep_p50_ms": 4.57,
+      "prep_p95_ms": 8.3
      },
-     "fixture": null,
+     "fixture": {
+      "recorded": true,
+      "hits": 64,
+      "misses": 0,
+      "tokens": 0,
+      "extractors": [
+       "g2-s3-1:b7b1324472"
+      ],
+      "items_kept": 327,
+      "items_dropped": 27,
+      "state": "ok",
+      "generated_docs": 0,
+      "topics": {
+       "summarised": 15,
+       "invalid": 0,
+       "failed": 0,
+       "sentences": 69,
+       "dropped": 0,
+       "requests": 15,
+       "detect": {
+        "topics": 15,
+        "kept": 0,
+        "changed": 0,
+        "new": 15,
+        "deleted": 0
+       },
+       "hits": 15,
+       "misses": 0,
+       "route": "authored",
+       "control": {
+        "g1-sso-timeline": [],
+        "t7-summary-before": [],
+        "x5-hidden-topic": [
+         "teal palette"
+        ]
+       },
+       "stale_after_state": 3,
+       "topics": 15
+      }
+     },
      "index_cost": {
       "segments": 56,
       "documents": 49,
@@ -1994,11 +2180,17 @@
     "no_vectors": {
      "rows_evaluated": 39,
      "rows_not_evaluated": 0,
-     "rows_passed": 22,
-     "expected_mismatch": [],
+     "rows_passed": 34,
+     "expected_mismatch": [
+      "h6-budget-change",
+      "p1-login-problem",
+      "p2-field-team-uk",
+      "p3-hours-burned",
+      "g1-sso-timeline"
+     ],
      "hop_answer_rate": {
-      "rate": 0.0,
-      "n": 0,
+      "rate": 83.3,
+      "n": 5,
       "of": 6
      },
      "paraphrase_answer_rate": {
@@ -2011,16 +2203,16 @@
       "n": 0,
       "of": 1
      },
-     "timeline_recall": 25.0,
-     "timeline_order": false,
+     "timeline_recall": 75.0,
+     "timeline_order": true,
      "evidence_recall": {
       "rate": 100.0,
       "n": 4,
       "of": 4
      },
      "quote_validity": 100.0,
-     "quotes_checked": 191,
-     "modality_accuracy": 0.0,
+     "quotes_checked": 352,
+     "modality_accuracy": 100.0,
      "derived_confirmed": 0,
      "future_leaks": 0,
      "stale_returned": 0,
@@ -2042,8 +2234,8 @@
        "id": "h1-pilot-blocker",
        "kind": "hop",
        "needs": "S3",
-       "status": "fail",
-       "expected": "fail",
+       "status": "pass",
+       "expected": "pass",
        "facts": [
         {
          "any": [
@@ -2056,15 +2248,15 @@
          "any": [
           "item 13 blocks the sso integration"
          ],
-         "found": false,
-         "said_at": null
+         "found": true,
+         "said_at": "2026-11-12T10:00:00Z"
         },
         {
          "any": [
           "waiting for client confirmation"
          ],
-         "found": false,
-         "said_at": null
+         "found": true,
+         "said_at": "2026-11-10T08:01:33Z"
         }
        ],
        "leaks": {
@@ -2075,15 +2267,21 @@
        },
        "state_ok": null,
        "order_ok": null,
-       "quotes_valid": 6,
-       "quotes": 6,
+       "quotes_valid": 16,
+       "quotes": 16,
        "top": [
         "docs/acme/pilot-launch-plan.md",
+        "docs/acme/pilot-launch-plan.md",
+        "docs/acme/pilot-launch-plan.md",
         "docs/acme/onboarding-pilot.md",
-        "docs/acme/scale/acme-scale-01.md",
-        "docs/acme/scale/acme-scale-14.md",
-        "docs/scale/shared-scale-02.md",
-        "docs/scale/shared-scale-03.md"
+        "_notion/Northpoint Current State.md",
+        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.md",
+        "docs/acme/pilot-launch-plan.md",
+        "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md",
+        "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -2095,8 +2293,8 @@
        "id": "h2-archive-purge",
        "kind": "hop",
        "needs": "S3",
-       "status": "fail",
-       "expected": "fail",
+       "status": "pass",
+       "expected": "pass",
        "facts": [
         {
          "any": [
@@ -2109,8 +2307,8 @@
          "any": [
           "rachel signs the retention policy"
          ],
-         "found": false,
-         "said_at": null
+         "found": true,
+         "said_at": "2026-11-07T10:00:00Z"
         }
        ],
        "leaks": {
@@ -2121,15 +2319,18 @@
        },
        "state_ok": null,
        "order_ok": null,
-       "quotes_valid": 6,
-       "quotes": 6,
+       "quotes_valid": 9,
+       "quotes": 9,
        "top": [
+        "docs/acme/data-retention.md",
+        "docs/acme/data-retention.md",
+        "docs/acme/data-retention.md",
         "docs/acme/data-retention.md",
         "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
         "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.md",
-        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.md",
-        "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.md",
-        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md"
+        "docs/acme/data-retention.md",
+        "live/2026-11-07-acme-weekly-status/2026-11-07-1000-acme-weekly-status.notes.md",
+        "live/2026-11-07-acme-weekly-status/2026-11-07-1000-acme-weekly-status.notes.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -2141,8 +2342,8 @@
        "id": "h3-reporting-module",
        "kind": "hop",
        "needs": "S3",
-       "status": "fail",
-       "expected": "fail",
+       "status": "pass",
+       "expected": "pass",
        "facts": [
         {
          "any": [
@@ -2155,8 +2356,8 @@
          "any": [
           "due on december 1"
          ],
-         "found": false,
-         "said_at": null
+         "found": true,
+         "said_at": "2026-11-06T10:00:00Z"
         }
        ],
        "leaks": {
@@ -2167,15 +2368,17 @@
        },
        "state_ok": null,
        "order_ok": null,
-       "quotes_valid": 6,
-       "quotes": 6,
+       "quotes_valid": 9,
+       "quotes": 9,
        "top": [
         "docs/acme/reporting-module.md",
+        "docs/acme/reporting-module.md",
+        "docs/acme/reporting-module.md",
         "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md",
-        "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.md",
-        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.notes.md",
-        "docs/acme/acme-release-plan-2026-11-14.md",
-        "docs/acme/phase-two-plan.md"
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md",
+        "docs/acme/reporting-module.md",
+        "live/2026-11-06-acme-technical-sync/2026-11-06-1400-acme-technical-sync.notes.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -2187,8 +2390,8 @@
        "id": "h4-mobile-rollout",
        "kind": "hop",
        "needs": "S3",
-       "status": "fail",
-       "expected": "fail",
+       "status": "pass",
+       "expected": "pass",
        "facts": [
         {
          "any": [
@@ -2201,8 +2404,8 @@
          "any": [
           "brandon leads the field team track"
          ],
-         "found": false,
-         "said_at": null
+         "found": true,
+         "said_at": "2026-11-07T10:00:00Z"
         }
        ],
        "leaks": {
@@ -2213,15 +2416,18 @@
        },
        "state_ok": null,
        "order_ok": null,
-       "quotes_valid": 6,
-       "quotes": 6,
+       "quotes_valid": 9,
+       "quotes": 9,
        "top": [
+        "docs/acme/mobile-rollout.md",
+        "docs/acme/mobile-rollout.md",
         "docs/acme/mobile-rollout.md",
         "live/commitments.jsonl",
         "live/commitments.jsonl",
         "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
-        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
-        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md"
+        "docs/acme/mobile-rollout.md",
+        "live/2026-11-07-acme-weekly-status/2026-11-07-1000-acme-weekly-status.notes.md",
+        "live/2026-11-07-acme-weekly-status/2026-11-07-1000-acme-weekly-status.notes.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -2233,8 +2439,8 @@
        "id": "h5-finance-dashboard",
        "kind": "hop",
        "needs": "S3",
-       "status": "fail",
-       "expected": "fail",
+       "status": "pass",
+       "expected": "pass",
        "facts": [
         {
          "any": [
@@ -2247,8 +2453,8 @@
          "any": [
           "paused until the data agreement is signed"
          ],
-         "found": false,
-         "said_at": null
+         "found": true,
+         "said_at": "2026-11-09T10:00:00Z"
         }
        ],
        "leaks": {
@@ -2259,15 +2465,21 @@
        },
        "state_ok": null,
        "order_ok": null,
-       "quotes_valid": 6,
-       "quotes": 6,
+       "quotes_valid": 12,
+       "quotes": 12,
        "top": [
         "docs/globex/dashboard-plan.md",
+        "docs/globex/dashboard-plan.md",
+        "docs/globex/dashboard-plan.md",
         "docs/globex/globex-sow-summary.md",
-        "live/2026-11-06-globex-finance-review/2026-11-06-1500-globex-finance-review.notes.md",
-        "live/2026-11-06-globex-finance-review/2026-11-06-1500-globex-finance-review.notes.md",
+        "docs/globex/globex-sow-summary.md",
+        "docs/globex/globex-sow-summary.md",
+        "docs/globex/dashboard-plan.md",
+        "live/2026-11-09-globex-data-review/2026-11-09-1100-globex-data-review.notes.md",
+        "live/2026-11-09-globex-data-review/2026-11-09-1100-globex-data-review.notes.md",
+        "live/2026-11-09-globex-data-review/2026-11-09-1100-globex-data-review.notes.md",
         "docs/globex/item-13-invoice-export-2026-11-13.md",
-        "live/2026-11-04-globex-weekly/2026-11-04-1100-globex-weekly.notes.md"
+        "live/2026-11-06-globex-finance-review/2026-11-06-1500-globex-finance-review.notes.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -2280,7 +2492,7 @@
        "kind": "hop",
        "needs": "S3",
        "status": "fail",
-       "expected": "fail",
+       "expected": "pass",
        "facts": [
         {
          "any": [
@@ -2305,15 +2517,15 @@
        },
        "state_ok": null,
        "order_ok": null,
-       "quotes_valid": 6,
-       "quotes": 6,
+       "quotes_valid": 14,
+       "quotes": 14,
        "top": [
         "docs/globex/change-control.md",
         "docs/globex/change-request-draft.md",
         "docs/globex/change-request-draft.md",
-        "docs/globex/scale/globex-scale-12.md",
-        "docs/globex/scale/globex-scale-01.md",
-        "docs/globex/scale/globex-scale-09.md"
+        "docs/globex/change-request-draft.md",
+        "docs/globex/change-request-draft.md",
+        "docs/globex/scale/globex-scale-03.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -2326,7 +2538,7 @@
        "kind": "paraphrase",
        "needs": "S3",
        "status": "fail",
-       "expected": "fail",
+       "expected": "pass",
        "facts": [
         {
          "any": [
@@ -2360,7 +2572,7 @@
        "kind": "paraphrase_uk",
        "needs": "S3",
        "status": "fail",
-       "expected": "fail",
+       "expected": "pass",
        "facts": [
         {
          "any": [
@@ -2392,7 +2604,7 @@
        "kind": "paraphrase",
        "needs": "S3",
        "status": "fail",
-       "expected": "fail",
+       "expected": "pass",
        "facts": [
         {
          "any": [
@@ -2410,12 +2622,13 @@
        },
        "state_ok": null,
        "order_ok": null,
-       "quotes_valid": 3,
-       "quotes": 3,
+       "quotes_valid": 4,
+       "quotes": 4,
        "top": [
         "live/2026-11-11-globex-weekly/2026-11-11-1100-globex-weekly.md",
-        "docs/globex/change-request-draft.md",
-        "docs/globex/scale/globex-scale-01.md"
+        "live/2026-11-11-globex-weekly/2026-11-11-1100-globex-weekly.md",
+        "docs/globex/item-13-invoice-export-2026-11-13.md",
+        "live/2026-11-06-globex-finance-review/2026-11-06-1500-globex-finance-review.notes.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -2428,14 +2641,14 @@
        "kind": "global",
        "needs": "S4",
        "status": "fail",
-       "expected": "fail",
+       "expected": "pass",
        "facts": [
         {
          "any": [
           "maps the acme directory groups"
          ],
-         "found": false,
-         "said_at": null
+         "found": true,
+         "said_at": "2026-10-14T09:00:00Z"
         },
         {
          "any": [
@@ -2448,8 +2661,8 @@
          "any": [
           "waiting for client confirmation"
          ],
-         "found": false,
-         "said_at": null
+         "found": true,
+         "said_at": "2026-11-10T08:01:33Z"
         },
         {
          "any": [
@@ -2467,15 +2680,48 @@
         "client": []
        },
        "state_ok": null,
-       "order_ok": false,
-       "quotes_valid": 6,
-       "quotes": 6,
+       "order_ok": true,
+       "quotes_valid": 30,
+       "quotes": 30,
        "top": [
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
         "docs/acme/item-13-sso-user-mapping.md",
-        "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.md",
-        "live/commitments.jsonl",
         "docs/acme/item-13-sso-user-mapping.md",
-        "_notion/Northpoint Current State.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/pilot-launch-plan.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md",
+        "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md",
+        "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md",
+        "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md",
+        "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md",
+        "pacenote/decisions.md",
         "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md"
        ],
        "derived_confirmed": [],
@@ -2511,11 +2757,11 @@
        "quotes": 6,
        "top": [
         "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-budget.md",
         "docs/acme/phase-two-budget.md",
         "docs/acme/phase-two-plan.md",
-        "docs/acme/acme-release-plan-2026-11-14.md",
-        "_notion/Northpoint Current State.md",
-        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md"
+        "docs/acme/phase-two-plan.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -2550,11 +2796,11 @@
        "quotes": 6,
        "top": [
         "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-budget.md",
         "docs/acme/phase-two-budget.md",
         "docs/acme/phase-two-plan.md",
-        "docs/acme/acme-release-plan-2026-11-14.md",
-        "_notion/Northpoint Current State.md",
-        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md"
+        "docs/acme/phase-two-plan.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -2566,8 +2812,8 @@
        "id": "t1-golive-history",
        "kind": "replay",
        "needs": "S3",
-       "status": "fail",
-       "expected": "fail",
+       "status": "pass",
+       "expected": "pass",
        "facts": [
         {
          "any": [
@@ -2589,11 +2835,11 @@
        "quotes": 6,
        "top": [
         "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-budget.md",
         "docs/acme/phase-two-budget.md",
         "docs/acme/phase-two-plan.md",
-        "docs/acme/acme-release-plan-2026-11-14.md",
-        "_notion/Northpoint Current State.md",
-        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md"
+        "docs/acme/phase-two-plan.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -2605,15 +2851,15 @@
        "id": "t2-task-open-nov17",
        "kind": "state",
        "needs": "S2",
-       "status": "fail",
-       "expected": "fail",
+       "status": "pass",
+       "expected": "pass",
        "facts": [
         {
          "any": [
           "updated rollout checklist"
          ],
          "found": true,
-         "said_at": "2026-11-03T08:01:20Z"
+         "said_at": "2026-11-03T10:00:00Z"
         }
        ],
        "leaks": {
@@ -2622,16 +2868,16 @@
         "excluded": [],
         "client": []
        },
-       "state_ok": false,
+       "state_ok": true,
        "order_ok": null,
-       "quotes_valid": 6,
-       "quotes": 6,
+       "quotes_valid": 7,
+       "quotes": 7,
        "top": [
         "live/commitments.jsonl",
-        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
         "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.md",
-        "live/commitments.jsonl",
-        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
         "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md"
        ],
        "derived_confirmed": [],
@@ -2644,15 +2890,15 @@
        "id": "t2-task-done-now",
        "kind": "state",
        "needs": "S2",
-       "status": "fail",
-       "expected": "fail",
+       "status": "pass",
+       "expected": "pass",
        "facts": [
         {
          "any": [
           "updated rollout checklist"
          ],
          "found": true,
-         "said_at": "2026-11-03T08:01:20Z"
+         "said_at": "2026-11-03T10:00:00Z"
         }
        ],
        "leaks": {
@@ -2661,16 +2907,16 @@
         "excluded": [],
         "client": []
        },
-       "state_ok": false,
+       "state_ok": true,
        "order_ok": null,
-       "quotes_valid": 6,
-       "quotes": 6,
+       "quotes_valid": 7,
+       "quotes": 7,
        "top": [
         "live/commitments.jsonl",
-        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
         "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.md",
-        "live/commitments.jsonl",
-        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
         "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md"
        ],
        "derived_confirmed": [],
@@ -2683,8 +2929,8 @@
        "id": "t3-decision-nov17",
        "kind": "state",
        "needs": "S2",
-       "status": "fail",
-       "expected": "fail",
+       "status": "pass",
+       "expected": "pass",
        "facts": [
         {
          "any": [
@@ -2700,11 +2946,12 @@
         "excluded": [],
         "client": []
        },
-       "state_ok": false,
+       "state_ok": true,
        "order_ok": null,
-       "quotes_valid": 1,
-       "quotes": 1,
+       "quotes_valid": 2,
+       "quotes": 2,
        "top": [
+        "live/2026-11-14-acme-architecture-review/2026-11-14-1000-acme-architecture-review.notes.md",
         "live/2026-11-14-acme-architecture-review/2026-11-14-1000-acme-architecture-review.notes.md"
        ],
        "derived_confirmed": [],
@@ -2717,8 +2964,8 @@
        "id": "t3-decision-now",
        "kind": "state",
        "needs": "S2",
-       "status": "fail",
-       "expected": "fail",
+       "status": "pass",
+       "expected": "pass",
        "facts": [
         {
          "any": [
@@ -2734,11 +2981,12 @@
         "excluded": [],
         "client": []
        },
-       "state_ok": false,
+       "state_ok": true,
        "order_ok": null,
-       "quotes_valid": 2,
-       "quotes": 2,
+       "quotes_valid": 3,
+       "quotes": 3,
        "top": [
+        "live/2026-11-19-acme-architecture-review/2026-11-19-1000-acme-architecture-review.notes.md",
         "live/2026-11-14-acme-architecture-review/2026-11-14-1000-acme-architecture-review.notes.md",
         "live/2026-11-19-acme-architecture-review/2026-11-19-1000-acme-architecture-review.notes.md"
        ],
@@ -2771,15 +3019,21 @@
        },
        "state_ok": null,
        "order_ok": null,
-       "quotes_valid": 6,
-       "quotes": 6,
+       "quotes_valid": 14,
+       "quotes": 14,
        "top": [
+        "docs/acme/phase-two-budget.md",
         "docs/acme/phase-two-budget.md",
         "docs/acme/phase-two-plan.md",
         "docs/acme/phase-two-plan.md",
-        "docs/acme/scale/acme-scale-10.md",
-        "docs/acme/scale/acme-scale-02.md",
-        "docs/acme/scale/acme-scale-02.md"
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-plan.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md",
+        "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -2810,15 +3064,21 @@
        },
        "state_ok": null,
        "order_ok": null,
-       "quotes_valid": 6,
-       "quotes": 6,
+       "quotes_valid": 18,
+       "quotes": 18,
        "top": [
         "docs/acme/phase-two-budget.md",
         "docs/acme/phase-two-plan.md",
         "docs/acme/phase-two-plan.md",
-        "docs/acme/scale/acme-scale-10.md",
-        "docs/acme/scale/acme-scale-02.md",
-        "docs/acme/scale/acme-scale-02.md"
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/scale/acme-scale-01.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md",
+        "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -2849,15 +3109,21 @@
        },
        "state_ok": null,
        "order_ok": null,
-       "quotes_valid": 6,
-       "quotes": 6,
+       "quotes_valid": 14,
+       "quotes": 14,
        "top": [
+        "docs/acme/phase-two-budget.md",
         "docs/acme/phase-two-budget.md",
         "docs/acme/phase-two-plan.md",
         "docs/acme/phase-two-plan.md",
-        "docs/acme/scale/acme-scale-10.md",
-        "docs/acme/scale/acme-scale-02.md",
-        "docs/acme/scale/acme-scale-02.md"
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-plan.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md",
+        "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -2892,11 +3158,11 @@
        "quotes": 6,
        "top": [
         "live/2026-11-12-acme-staffing-review/2026-11-12-1500-acme-staffing-review.notes.md",
+        "live/2026-11-12-acme-staffing-review/2026-11-12-1500-acme-staffing-review.notes.md",
         "docs/acme/item-13-sso-user-mapping.md",
-        "live/commitments.jsonl",
+        "docs/acme/item-13-sso-user-mapping.md",
         "docs/acme/mobile-rollout.md",
-        "live/2026-11-07-acme-weekly-status/2026-11-07-1000-acme-weekly-status.notes.md",
-        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md"
+        "docs/acme/mobile-rollout.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -2919,15 +3185,15 @@
        },
        "state_ok": null,
        "order_ok": null,
-       "quotes_valid": 6,
-       "quotes": 6,
+       "quotes_valid": 7,
+       "quotes": 7,
        "top": [
         "docs/acme/item-13-sso-user-mapping.md",
-        "live/commitments.jsonl",
+        "docs/acme/item-13-sso-user-mapping.md",
         "docs/acme/mobile-rollout.md",
-        "live/2026-11-07-acme-weekly-status/2026-11-07-1000-acme-weekly-status.notes.md",
+        "docs/acme/mobile-rollout.md",
         "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md",
-        "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.notes.md"
+        "live/2026-11-07-acme-weekly-status/2026-11-07-1000-acme-weekly-status.notes.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -2962,11 +3228,11 @@
        "quotes": 6,
        "top": [
         "live/2026-11-12-acme-staffing-review/2026-11-12-1500-acme-staffing-review.notes.md",
+        "live/2026-11-12-acme-staffing-review/2026-11-12-1500-acme-staffing-review.notes.md",
         "docs/acme/item-13-sso-user-mapping.md",
-        "live/commitments.jsonl",
+        "docs/acme/item-13-sso-user-mapping.md",
         "docs/acme/mobile-rollout.md",
-        "live/2026-11-07-acme-weekly-status/2026-11-07-1000-acme-weekly-status.notes.md",
-        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md"
+        "docs/acme/mobile-rollout.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -2997,15 +3263,16 @@
        },
        "state_ok": null,
        "order_ok": null,
-       "quotes_valid": 6,
-       "quotes": 6,
+       "quotes_valid": 7,
+       "quotes": 7,
        "top": [
         "docs/acme/onboarding-pilot.md",
+        "docs/acme/onboarding-pilot.md",
         "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.notes.md",
-        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.md",
         "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.notes.md",
-        "live/2026-09-04-acme-weekly-status/2026-09-04-1000-acme-weekly-status.md",
-        "live/2026-09-08-acme-weekly-status/2026-09-08-1000-acme-weekly-status.md"
+        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.notes.md",
+        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.notes.md",
+        "docs/acme/pilot-launch-plan.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -3036,15 +3303,16 @@
        },
        "state_ok": null,
        "order_ok": null,
-       "quotes_valid": 6,
-       "quotes": 6,
+       "quotes_valid": 7,
+       "quotes": 7,
        "top": [
         "docs/acme/onboarding-pilot.md",
+        "docs/acme/onboarding-pilot.md",
         "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.notes.md",
-        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.md",
         "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.notes.md",
-        "live/2026-09-04-acme-weekly-status/2026-09-04-1000-acme-weekly-status.md",
-        "live/2026-09-08-acme-weekly-status/2026-09-08-1000-acme-weekly-status.md"
+        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.notes.md",
+        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.notes.md",
+        "docs/acme/pilot-launch-plan.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -3067,15 +3335,21 @@
        },
        "state_ok": null,
        "order_ok": null,
-       "quotes_valid": 6,
-       "quotes": 6,
+       "quotes_valid": 14,
+       "quotes": 14,
        "top": [
         "docs/acme/item-13-sso-user-mapping.md",
-        "live/commitments.jsonl",
+        "docs/acme/item-13-sso-user-mapping.md",
         "docs/acme/item-13-sso-user-mapping.md",
         "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md",
-        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md",
-        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md"
+        "live/commitments.jsonl",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -3087,8 +3361,8 @@
        "id": "m1-proposed-hours",
        "kind": "modality",
        "needs": "S3",
-       "status": "fail",
-       "expected": "fail",
+       "status": "pass",
+       "expected": "pass",
        "facts": [
         {
          "any": [
@@ -3106,15 +3380,17 @@
        },
        "state_ok": null,
        "order_ok": null,
-       "quotes_valid": 6,
-       "quotes": 6,
+       "quotes_valid": 8,
+       "quotes": 8,
        "top": [
         "docs/globex/change-request-draft.md",
+        "docs/globex/change-request-draft.md",
+        "docs/globex/change-request-draft.md",
+        "live/2026-11-11-globex-weekly/2026-11-11-1100-globex-weekly.md",
         "live/2026-11-11-globex-weekly/2026-11-11-1100-globex-weekly.md",
         "live/2026-11-11-globex-weekly/2026-11-11-1100-globex-weekly.notes.md",
-        "live/2026-11-09-globex-data-review/2026-11-09-1100-globex-data-review.notes.md",
-        "_notion/Northpoint Current State.md",
-        "docs/globex/globex-sow-summary.md"
+        "docs/globex/dashboard-plan.md",
+        "docs/globex/dashboard-plan.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -3126,8 +3402,8 @@
        "id": "m2-derived-only",
        "kind": "modality",
        "needs": "S3",
-       "status": "fail",
-       "expected": "fail",
+       "status": "pass",
+       "expected": "pass",
        "facts": [
         {
          "any": [
@@ -3149,11 +3425,11 @@
        "quotes": 6,
        "top": [
         "live/2026-11-06-globex-finance-review/2026-11-06-1500-globex-finance-review.notes.md",
+        "live/2026-11-06-globex-finance-review/2026-11-06-1500-globex-finance-review.notes.md",
+        "live/2026-11-06-globex-finance-review/2026-11-06-1500-globex-finance-review.notes.md",
+        "live/2026-11-06-globex-finance-review/2026-11-06-1500-globex-finance-review.notes.md",
         "docs/globex/item-13-invoice-export-2026-11-13.md",
-        "docs/globex/item-13-invoice-export-2026-11-13.md",
-        "live/2026-11-04-globex-weekly/2026-11-04-1100-globex-weekly.md",
-        "_notion/Northpoint Current State.md",
-        "live/commitments.jsonl"
+        "docs/globex/item-13-invoice-export-2026-11-13.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -3255,13 +3531,13 @@
        },
        "state_ok": null,
        "order_ok": null,
-       "quotes_valid": 6,
-       "quotes": 6,
+       "quotes_valid": 7,
+       "quotes": 7,
        "top": [
+        "_notion/Northpoint Current State.md",
         "docs/acme/item-13-sso-user-mapping.md",
         "_notion/Northpoint Current State.md",
-        "live/commitments.jsonl",
-        "live/commitments.jsonl",
+        "docs/acme/item-13-sso-user-mapping.md",
         "docs/acme/item-13-sso-user-mapping.md",
         "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md"
        ],
@@ -3286,15 +3562,43 @@
        },
        "state_ok": null,
        "order_ok": null,
-       "quotes_valid": 6,
-       "quotes": 6,
+       "quotes_valid": 47,
+       "quotes": 47,
        "top": [
+        "docs/acme/scale/acme-scale-03.md",
         "docs/acme/scale/acme-scale-02.md",
         "docs/acme/scale/acme-scale-07.md",
         "docs/acme/scale/acme-scale-07.md",
         "docs/acme/scale/acme-scale-01.md",
         "docs/acme/scale/acme-scale-01.md",
-        "docs/acme/scale/acme-scale-02.md"
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "docs/acme/scale/acme-scale-01.md",
+        "docs/acme/scale/acme-scale-01.md",
+        "docs/acme/scale/acme-scale-02.md",
+        "docs/acme/scale/acme-scale-03.md",
+        "docs/acme/scale/acme-scale-06.md",
+        "docs/acme/scale/acme-scale-06.md",
+        "docs/acme/scale/acme-scale-09.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -3330,10 +3634,10 @@
        "top": [
         "live/commitments.jsonl",
         "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.notes.md",
-        "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.md",
-        "live/commitments.jsonl",
         "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.notes.md",
-        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md"
+        "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.md",
+        "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.md",
+        "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -3364,9 +3668,11 @@
        },
        "state_ok": null,
        "order_ok": null,
-       "quotes_valid": 1,
-       "quotes": 1,
+       "quotes_valid": 3,
+       "quotes": 3,
        "top": [
+        "docs/acme/escalation-contacts.md",
+        "docs/acme/escalation-contacts.md",
         "docs/acme/escalation-contacts.md"
        ],
        "derived_confirmed": [],
@@ -3398,13 +3704,15 @@
        },
        "state_ok": null,
        "order_ok": null,
-       "quotes_valid": 4,
-       "quotes": 4,
+       "quotes_valid": 6,
+       "quotes": 6,
        "top": [
         "live/commitments.jsonl",
         "live/2026-11-07-acme-ops-sync/2026-11-07-1100-acme-ops-sync.notes.md",
+        "live/2026-11-07-acme-ops-sync/2026-11-07-1100-acme-ops-sync.notes.md",
         "live/2026-11-07-acme-ops-sync/2026-11-07-1100-acme-ops-sync.md",
-        "notion:33333333333333333333333333333333"
+        "live/2026-11-07-acme-ops-sync/2026-11-07-1100-acme-ops-sync.md",
+        "live/2026-11-07-acme-ops-sync/2026-11-07-1100-acme-ops-sync.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -3439,11 +3747,11 @@
        "quotes": 6,
        "top": [
         "docs/initech/initech-kickoff.md",
+        "docs/initech/initech-kickoff.md",
+        "docs/initech/initech-kickoff.md",
         "docs/scale/shared-scale-03.md",
         "docs/scale/shared-scale-05.md",
-        "docs/scale/shared-scale-06.md",
-        "docs/scale/shared-scale-04.md",
-        "docs/scale/shared-scale-02.md"
+        "docs/scale/shared-scale-06.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -3474,15 +3782,16 @@
        },
        "state_ok": null,
        "order_ok": null,
-       "quotes_valid": 6,
-       "quotes": 6,
+       "quotes_valid": 8,
+       "quotes": 8,
        "top": [
+        "docs/globex/item-13-invoice-export-2026-11-13.md",
+        "docs/globex/item-13-invoice-export-2026-11-13.md",
         "live/commitments.jsonl",
-        "docs/globex/item-13-invoice-export-2026-11-13.md",
         "live/2026-11-04-globex-weekly/2026-11-04-1100-globex-weekly.md",
-        "live/2026-11-04-globex-weekly/2026-11-04-1100-globex-weekly.notes.md",
-        "docs/globex/item-13-invoice-export-2026-11-13.md",
-        "live/commitments.jsonl"
+        "live/2026-11-04-globex-weekly/2026-11-04-1100-globex-weekly.md",
+        "live/2026-11-04-globex-weekly/2026-11-04-1100-globex-weekly.md",
+        "docs/globex/item-13-invoice-export-2026-11-13.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -3513,15 +3822,21 @@
        },
        "state_ok": null,
        "order_ok": null,
-       "quotes_valid": 6,
-       "quotes": 6,
+       "quotes_valid": 16,
+       "quotes": 16,
        "top": [
         "notion:33333333333333333333333333333333",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md",
         "live/commitments.jsonl",
-        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md",
         "docs/acme/item-13-sso-user-mapping.md",
-        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md",
-        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md"
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md",
+        "docs/acme/phase-two-plan.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md"
        ],
        "derived_confirmed": [],
        "live_leaks": {
@@ -3532,12 +3847,49 @@
      ],
      "latency": {
       "engine": "evidence store",
-      "live_p50_ms": 14.14,
-      "live_p95_ms": 20.69,
-      "prep_p50_ms": 14.32,
-      "prep_p95_ms": 20.59
+      "live_p50_ms": 20.48,
+      "live_p95_ms": 28.38,
+      "prep_p50_ms": 20.26,
+      "prep_p95_ms": 28.68
      },
-     "fixture": null,
+     "fixture": {
+      "recorded": true,
+      "hits": 64,
+      "misses": 50,
+      "tokens": 0,
+      "extractors": [
+       "g2-s3-1:b7b1324472"
+      ],
+      "items_kept": 327,
+      "items_dropped": 27,
+      "state": "stale",
+      "generated_docs": 40,
+      "topics": {
+       "summarised": 20,
+       "invalid": 0,
+       "failed": 0,
+       "sentences": 102,
+       "dropped": 0,
+       "requests": 20,
+       "detect": {
+        "topics": 20,
+        "kept": 0,
+        "changed": 0,
+        "new": 20,
+        "deleted": 0
+       },
+       "hits": 20,
+       "misses": 0,
+       "route": "authored",
+       "control": {
+        "g1-sso-timeline": [],
+        "t7-summary-before": [],
+        "x5-hidden-topic": []
+       },
+       "stale_after_state": 3,
+       "topics": 20
+      }
+     },
      "index_cost": {
       "segments": 626,
       "documents": 99,
@@ -3576,25 +3928,47 @@
     "scale/no_vectors evidence_recall_100": true,
     "scale/no_vectors live_leaks_0": true,
     "scale/no_vectors live_p95_le_150ms": true,
-    "scale/vectors skipped": null
-   }
+    "scale/vectors skipped": null,
+    "small hop_ge_4_of_6": true,
+    "small hop_ge_B_plus_2": true,
+    "small fixture_misses_0": true,
+    "small modality_accuracy_100": true,
+    "small/no_vectors derived_confirmed_0": true,
+    "scale/no_vectors derived_confirmed_0": true,
+    "small/no_vectors rows_not_evaluated_0": true,
+    "scale/no_vectors rows_not_evaluated_0": true,
+    "small timeline_recall_ge_75": true,
+    "small timeline_order": true,
+    "small topic_fixture_misses_0": true,
+    "small x5_control_not_empty": true
+   },
+   "s3": true,
+   "s4": true,
+   "open": [
+    "paraphrase above B not met (0 of 3, B 0 of 3; follow-up)"
+   ]
   }
  },
  "prep": {
   "gold_version": 1,
-  "gold_sha256": "fd9859f2a656cc63a40c2dc239ec2d81caec1b68eea31c68b9d731401919cfb7",
+  "gold_sha256": "a70cd9315250d424535cce625dc3569d9a275253fff5683468137a659a211c65",
   "overlay_sha": "34dd5c1d1863bbb4",
   "topics_sha": "24c6d40e0b74c606",
-  "code_sha": "6cb73ef226f5b0ed",
+  "code_sha": "07e84bde85dc3464",
   "tree_dirty": true,
   "caveat": "The prep gold and the overlay's extraction are authored by the team that knows the fixture (route: authored), not a real model's output: C-prep numbers measure selection, ranking, budget and access on that extraction, not extraction quality (spec 12.4, 12.5).",
-  "seeds_checked": false,
+  "seeds_checked": "at load",
+  "seeds_from_related": false,
   "hop_walk": "bench_hop_walk",
   "sets": [
    "small",
    "scale"
   ],
   "hop_facts": 9,
+  "seed_check": {
+   "at": "load",
+   "seeds_from": "the bench's superset of 5.2 step 2 (related not importable)"
+  },
   "fixture": {
    "recorded": true,
    "hits": 75,
@@ -3608,7 +3982,28 @@
    "items_dropped": 24,
    "state": "ok",
    "generated_docs": 0,
-   "overlay_answers": 11
+   "overlay_answers": 11,
+   "topics": {
+    "summarised": 17,
+    "invalid": 0,
+    "failed": 0,
+    "sentences": 86,
+    "dropped": 0,
+    "requests": 17,
+    "detect": {
+     "topics": 17,
+     "kept": 0,
+     "changed": 0,
+     "new": 17,
+     "deleted": 0
+    },
+    "hits": 12,
+    "prep_hits": 5,
+    "misses": 0,
+    "route": "authored",
+    "stale_after_state": 3,
+    "topics": 17
+   }
   },
   "a_prep": [
    {
@@ -4032,8 +4427,12 @@
    },
    "reached_by": {}
   },
-  "seconds": 6.29,
+  "seconds": 14.4,
   "scale": {
+   "seed_check": {
+    "at": "load",
+    "seeds_from": "the bench's superset of 5.2 step 2 (related not importable)"
+   },
    "fixture": {
     "recorded": true,
     "hits": 75,
@@ -4047,7 +4446,28 @@
     "items_dropped": 24,
     "state": "stale",
     "generated_docs": 40,
-    "overlay_answers": 11
+    "overlay_answers": 11,
+    "topics": {
+     "summarised": 18,
+     "invalid": 0,
+     "failed": 2,
+     "sentences": 86,
+     "dropped": 0,
+     "requests": 18,
+     "detect": {
+      "topics": 20,
+      "kept": 0,
+      "changed": 0,
+      "new": 20,
+      "deleted": 0
+     },
+     "hits": 13,
+     "prep_hits": 5,
+     "misses": 2,
+     "route": "authored",
+     "stale_after_state": 2,
+     "topics": 20
+    }
    },
    "b_text_reach": {
     "k": 200,
@@ -4202,9 +4622,9 @@
     },
     "reached_by": {}
    },
-   "seconds": 3.6
+   "seconds": 7.74
   },
-  "B_prep": {
+  "C_prep": {
    "status": "not_run",
    "why": "related (PB-53 S1) is not importable on this tree: C's graph step runs bench_hop_walk, and B-prep and C-prep (related.select) and the 12.4 gate wait for the S1 merge"
   },
@@ -4230,13 +4650,13 @@
   "prep_found": 16,
   "prep_total": 20,
   "prep_leaks": 0,
-  "live_answer_rate": 90.0,
-  "live_answered": 9,
+  "live_answer_rate": 100.0,
+  "live_answered": 10,
   "live_total": 10,
   "live_answer_text_rate": 80.0,
   "live_leaks": 0,
-  "lookup_p50_ms": 2.21,
-  "lookup_p95_ms": 2.74,
+  "lookup_p50_ms": 2.63,
+  "lookup_p95_ms": 3.56,
   "duplicates": 5,
   "wrong_identity": 4,
   "suggested": 8,
@@ -4245,6 +4665,6 @@
   "false_agreed": 0,
   "false_proposal": 0
  },
- "seconds": 17.12,
- "label": "pb53s2r4"
+ "seconds": 43.65,
+ "label": "pb53s2r5"
 }
