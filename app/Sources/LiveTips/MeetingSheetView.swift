@@ -813,7 +813,7 @@ struct SheetSourceReportRow: View {
                 Text([SheetLabels.kind(source.type), SheetLabels.tokens(source.sizeTokens), source.pass.map { L("sheet.ui.pass", ["n": "\($0)"]) }].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
                     .font(PN.Font.caption).foregroundStyle(PN.C.text3)
                 // PB-116: a cut file says how much was read, a file not read says why, in the PM's language
-                if let rd = source.read, rd.state != "full", let line = SheetLabels.read(rd) { Text(line).font(PN.Font.caption).foregroundStyle(PN.C.pending).fixedSize(horizontal: false, vertical: true) }
+                if let rd = source.read, rd.worthSaying, let line = SheetLabels.read(rd) { Text(line).font(PN.Font.caption).foregroundStyle(PN.C.pending).fixedSize(horizontal: false, vertical: true) }
                 else if let r = source.reason ?? source.accessReason { Text(r).font(PN.Font.caption).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true) }
                 // 0.10.0 (Meeting Sheet, fix 2026-11-12): a source Pacenote added says why (Tracker, earlier calls, digest)
                 else if let w = source.why, !w.isEmpty { Text(w.joined(separator: " · ")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true) }

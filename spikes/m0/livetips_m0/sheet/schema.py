@@ -248,7 +248,7 @@ def _source(v, s, p):
     rd = s.get("read")               # PB-116: what was read of the source (full / cut / none with a why)
     if rd is not None and v.obj(rd, f"{p}.read"):
         v.enum(rd, "state", ("full", "cut", "none"), f"{p}.read")
-        for k in ("read", "total"):
+        for k in ("read", "total", "hidden"):        # hidden: hidden sheets skipped (round 3, owner 26.11)
             v.typ(rd, k, int, f"{p}.read")
         for k in ("unit", "why"):
             v.typ(rd, k, str, f"{p}.read")

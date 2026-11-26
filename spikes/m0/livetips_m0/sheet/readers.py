@@ -7,7 +7,7 @@ read(path) -> {"text", "kind", "chars", "pages"?, "slides"?, "sheets"?, "error"?
   pptx  slide order from ppt/presentation.xml (sldIdLst and its relationships, as the app's PptxOrder), hidden
         slides skipped, the speaker notes kept. Slide n is the position in the show, not the file number.
   xls   the same as xlsx (the old format, BIFF8 in a compound file, stdlib only); Excel 95 and older: old_format.
-  xlsx  every sheet by name, hidden ones marked, as tab-separated rows (shared strings, inline strings, numbers,
+  xlsx  every visible sheet by name (hidden ones skipped, hidden_skipped = N), as tab-separated rows (shared strings, inline strings, numbers,
         dates, the last computed value of a formula), stdlib only. More than max_rows rows: cut, and the result
         says how much (cut = {unit, read, total}).
   docx  paragraphs, headings, lists, tables (nested ones too) and content controls (word/document.xml), stdlib only;
@@ -131,7 +131,7 @@ def read(path: str) -> dict:
 READ_HEAD = "<!-- pacenote-read "
 COPY_NAME = re.compile(r"^google-file-[A-Za-z0-9_-]{1,64}\.md$")
 ORIGINAL_NAME = re.compile(r"^google-file-[A-Za-z0-9_-]{1,64}\.(?!md$)[A-Za-z0-9]{1,5}$")
-_KEEP = ("kind", "cut", "why", "error", "unsupported", "pages")
+_KEEP = ("kind", "cut", "why", "error", "unsupported", "pages", "hidden_skipped")
 
 
 def _from_copy(text: str) -> dict:
@@ -148,7 +148,7 @@ def _from_copy(text: str) -> dict:
     kind = meta.get("kind") or "md"
     if meta.get("error"):
         return _fail(kind, meta["error"], bool(meta.get("unsupported")), meta.get("why") or "")
-    return _done(body, kind, **{k: meta[k] for k in ("cut", "pages") if meta.get(k)})
+    return _done(body, kind, **{k: meta[k] for k in ("cut", "pages", "hidden_skipped") if meta.get(k)})
 
 
 def extract(src: str, out: str) -> dict:
@@ -474,8 +474,9 @@ def _excel_date(v: str, base1904: bool = False) -> str:
 
 
 def read_xlsx(p: str, max_rows: int = 2000) -> dict:
-    """PB-116: every sheet by name (a hidden one is read and marked), a formula as its last computed value, a date as a
-    date; more than max_rows rows in a sheet: the first max_rows, and cut = {unit: rows, read, total}."""
+    """PB-116: every visible sheet by name, a formula as its last computed value, a date as a date; more than max_rows
+    rows in a sheet: the first max_rows, and cut = {unit: rows, read, total}. A hidden sheet is skipped, never read
+    (owner 26.11, the 0.10.0 rule), and counted in hidden_skipped."""
     with zipfile.ZipFile(p) as z:
         shared = []
         ss = _xml(z, "xl/sharedStrings.xml")
@@ -485,14 +486,17 @@ def read_xlsx(p: str, max_rows: int = 2000) -> dict:
         dates = _date_styles(z)
         wb = _xml(z, "xl/workbook.xml")
         rels = _rels(z, "xl/workbook.xml")
-        sheets = []
+        sheets, hidden = [], 0
         if wb is not None:
             for sh in wb.iter("{%s}sheet" % NS["s"]):
                 rid = sh.get("{%s}id" % NS["r"])
-                sheets.append((sh.get("name", ""), rels.get(rid, ""), sh.get("state") in ("hidden", "veryHidden")))
+                if sh.get("state") in ("hidden", "veryHidden"):
+                    hidden += 1
+                    continue
+                sheets.append((sh.get("name", ""), rels.get(rid, "")))
         out, info = [], []
         read_rows = total_rows = 0
-        for name, part, hidden in sheets:
+        for name, part in sheets:
             root = _xml(z, part) if part else None
             if root is None:
                 continue
@@ -523,10 +527,10 @@ def read_xlsx(p: str, max_rows: int = 2000) -> dict:
                         rows.append("\t".join(cells.get(i, "") for i in range(width)))
             read_rows += len(rows)
             total_rows += n_rows
-            info.append({"name": name, "rows": len(rows), "total_rows": n_rows, "hidden": hidden})
-            out.append(f"[sheet {name}{' (hidden)' if hidden else ''}]\n" + "\n".join(rows))
+            info.append({"name": name, "rows": len(rows), "total_rows": n_rows})
+            out.append(f"[sheet {name}]\n" + "\n".join(rows))
     extra = {"cut": {"unit": "rows", "read": read_rows, "total": total_rows}} if total_rows > read_rows else {}
-    return _done("\n\n".join(out), "xlsx", sheets=info, **extra)
+    return _done("\n\n".join(out), "xlsx", sheets=info, hidden_skipped=hidden, **extra)
 
 
 # ---------------------------------------------------------------- the old Excel format (.xls), stdlib only
@@ -666,8 +670,10 @@ def _num(f: float) -> str:
 
 def read_xls(p: str, max_rows: int = 2000) -> dict:
     """PB-116 (review 1): the old Excel format (BIFF8 in a compound file), the same way as .xlsx: every sheet by name
-    (a hidden one is read and marked), strings, numbers, booleans, a formula as its last computed value, dates as
-    dates. A password-protected file says so; an Excel 95 or older file (BIFF5) is not read (old_format)."""
+    (a hidden one skipped and counted, as in .xlsx), strings, numbers, booleans, a formula as its last computed value,
+    dates as dates. A password-protected file says so; an Excel 95 or older file (BIFF5) is not read (old_format).
+    Round 3 (owner 26.11): this reads .xls files on this Mac only; an .xls in Drive is read through a temporary Google
+    Sheets copy (GoogleService.readConverted), never downloaded."""
     import struct
     cfb = _Cfb(Path(p).read_bytes())
     wb = cfb.stream("Workbook")
@@ -676,6 +682,7 @@ def read_xls(p: str, max_rows: int = 2000) -> dict:
             return _fail("xls", "an Excel 95 or older file is not read: save it as .xlsx", True, "old_format")
         return _fail("xls", "no workbook in the file", why="damaged")
     sheets, sst_parts, xf_fmt, custom_dates = [], [], [], set()
+    hidden = 0
     base1904 = False
     last = None
     for t, b, _ in _biff_records(wb, 0):
@@ -684,8 +691,10 @@ def read_xls(p: str, max_rows: int = 2000) -> dict:
         if t == 0x0022 and len(b) >= 2:                           # DATEMODE
             base1904 = struct.unpack_from("<H", b)[0] == 1
         elif t == 0x0085 and len(b) >= 8:                         # BOUNDSHEET
-            if b[5] == 0:                                         # a worksheet (not a chart or a macro sheet)
-                sheets.append((_xl_string(b, 6, 1), struct.unpack_from("<I", b)[0], b[4] != 0))
+            if b[5] == 0 and b[4] != 0:                           # a hidden worksheet: skipped, counted
+                hidden += 1
+            elif b[5] == 0:                                       # a worksheet (not a chart or a macro sheet)
+                sheets.append((_xl_string(b, 6, 1), struct.unpack_from("<I", b)[0]))
         elif t == 0x00FC:                                         # SST
             sst_parts = [b]
         elif t == 0x003C and last == "sst":                       # CONTINUE of the SST
@@ -719,7 +728,7 @@ def read_xls(p: str, max_rows: int = 2000) -> dict:
 
     out, info = [], []
     read_rows = total_rows = 0
-    for name, pos, hidden in sheets:
+    for name, pos in sheets:
         grid: Dict[int, Dict[int, str]] = {}
         pending = None                                            # a string formula: its value is the next STRING
         for t, b, _ in _biff_records(wb, pos):
@@ -770,10 +779,10 @@ def read_xls(p: str, max_rows: int = 2000) -> dict:
                     rows.append("\t".join(cells.get(i, "") for i in range(max(cells) + 1)))
         read_rows += len(rows)
         total_rows += n_rows
-        info.append({"name": name, "rows": len(rows), "total_rows": n_rows, "hidden": hidden})
-        out.append(f"[sheet {name}{' (hidden)' if hidden else ''}]\n" + "\n".join(rows))
+        info.append({"name": name, "rows": len(rows), "total_rows": n_rows})
+        out.append(f"[sheet {name}]\n" + "\n".join(rows))
     extra = {"cut": {"unit": "rows", "read": read_rows, "total": total_rows}} if total_rows > read_rows else {}
-    return _done("\n\n".join(out), "xls", sheets=info, **extra)
+    return _done("\n\n".join(out), "xls", sheets=info, hidden_skipped=hidden, **extra)
 
 
 def _docx_text(el: ET.Element) -> str:

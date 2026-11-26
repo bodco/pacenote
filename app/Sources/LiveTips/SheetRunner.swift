@@ -388,6 +388,8 @@ final class SheetRunner: ObservableObject {
         pr.failure = nil
         pr.costUSD = nil
         set(0.02, L("sheet.st.sources"))
+        // PB-116 round 3 (owner 26.11): temporary .xls copies a quit or a crash left in Drive go before each preparation
+        Task { await GoogleService.shared.sweepTempCopies() }
     }
 
     private func set(_ p: Double, _ s: String, _ d: String = "") {

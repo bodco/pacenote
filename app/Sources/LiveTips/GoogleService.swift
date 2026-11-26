@@ -139,7 +139,8 @@ final class GoogleService: ObservableObject {
         }
     }
 
-    private func loaded(_ list: [GoogleAccount]) { accounts = list; Task { await refreshAll() } }
+    // round 3 (PB-116): the accounts are known only now, so the sweep of temporary .xls copies runs here at app start
+    private func loaded(_ list: [GoogleAccount]) { accounts = list; Task { await refreshAll(); await sweepTempCopies() } }
 
     func reload() { accounts = GoogleAccount.decode(store.get(.googleAccounts)); Task { await refreshAll() } }
 
@@ -365,19 +366,25 @@ final class GoogleService: ObservableObject {
         return (files, problems, notNative)
     }
 
-    func read(_ l: GoogleLink, account: String) async throws -> String {
+    /// `title`: the name to show instead of the file's own (a temporary converted copy shows its original's name).
+    func read(_ l: GoogleLink, account: String, title: String? = nil) async throws -> String {
         switch l.kind {
         case .doc:
             return GoogleText.doc(try await call(account, "https://docs.googleapis.com/v1/documents/\(l.id)?includeTabsContent=true"))
         case .slides:
             return GoogleText.slides(try await call(account, "https://slides.googleapis.com/v1/presentations/\(l.id)"))
         case .sheet:
-            let meta = try await call(account, "https://sheets.googleapis.com/v4/spreadsheets/\(l.id)?fields=properties.title,sheets.properties.title")
-            let titles = ((meta["sheets"] as? [[String: Any]]) ?? []).compactMap { ($0["properties"] as? [String: Any])?["title"] as? String }
-            let ranges = titles.prefix(20).map { "ranges=" + Self.q("'" + $0.replacingOccurrences(of: "'", with: "''") + "'") }.joined(separator: "&")
-            let v = try await call(account, "https://sheets.googleapis.com/v4/spreadsheets/\(l.id)/values:batchGet?" + ranges)
-            return GoogleText.sheet(title: ((meta["properties"] as? [String: Any])?["title"] as? String) ?? "Google Sheet",
-                                    ranges: (v["valueRanges"] as? [[String: Any]]) ?? [], totalSheets: titles.count)
+            // round 3 (owner 26.11): a hidden sheet is skipped, never read, and counted
+            let meta = try await call(account, "https://sheets.googleapis.com/v4/spreadsheets/\(l.id)?fields="
+                                      + Self.q("properties.title,sheets.properties(title,hidden)"))
+            let (titles, hidden) = GoogleText.visibleTitles(meta)
+            var ranges: [[String: Any]] = []
+            if !titles.isEmpty {
+                let q = titles.prefix(20).map { "ranges=" + Self.q("'" + $0.replacingOccurrences(of: "'", with: "''") + "'") }.joined(separator: "&")
+                ranges = (try await call(account, "https://sheets.googleapis.com/v4/spreadsheets/\(l.id)/values:batchGet?" + q)["valueRanges"] as? [[String: Any]]) ?? []
+            }
+            return GoogleText.sheet(title: title ?? ((meta["properties"] as? [String: Any])?["title"] as? String) ?? "Google Sheet",
+                                    ranges: ranges, totalSheets: titles.count, hiddenSkipped: hidden)
         case .file:
             throw GoogleError.noAccess(L("google.err.fileKind"))
         }
@@ -389,7 +396,9 @@ final class GoogleService: ObservableObject {
     /// covers exactly that file) and keeps its text in `folder` as google-file-<id16>.md. Returns the local path.
     /// PB-116: an uploaded file (Word, Excel, PowerPoint, PDF, CSV) is downloaded as it is (files.get alt=media) to a
     /// temporary folder, parsed on this Mac (sheet/readers.py) and deleted; a native Google file is read through its API
-    /// (every tab, every sheet) and kept as Markdown. Nothing is copied or converted in the PM's Drive.
+    /// (every tab, every sheet) and kept as Markdown. Round 3 (owner 26.11): an old Excel .xls is the one exception,
+    /// read through a temporary Google Sheets copy deleted at once (readConverted); nothing else is copied or
+    /// converted in the PM's Drive.
     func downloadDriveFile(id: String, account: String, folder: String, mimeType: String = "", name: String = "") async throws -> String {
         let token = try await accessToken(account)
         var mime = mimeType, title = name
@@ -402,6 +411,14 @@ final class GoogleService: ObservableObject {
             let body = try await read(GoogleLink(kind: kind, id: id, url: ""), account: account)
             try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
             let path = (folder as NSString).appendingPathComponent(GoogleDriveCopy.fileName(id: id, mimeType: mime, name: title))
+            try body.write(toFile: path, atomically: true, encoding: .utf8)
+            UsageLog.log("google_picker_copy")
+            return path
+        }
+        if GoogleDriveCopy.needsConversion(mimeType: mime, name: title) {
+            let body = try await readConverted(id: id, account: account, token: token, name: title)
+            try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            let path = (folder as NSString).appendingPathComponent(GoogleDriveCopy.textName(id: id))
             try body.write(toFile: path, atomically: true, encoding: .utf8)
             UsageLog.log("google_picker_copy")
             return path
@@ -432,6 +449,56 @@ final class GoogleService: ObservableObject {
         }
         UsageLog.log("google_picker_copy")
         return path
+    }
+
+    /// Round 3 (owner 26.11): an old .xls through a temporary Google Sheets copy (GoogleDriveTemp): copied, read through
+    /// the Sheets API (hidden sheets skipped) and deleted on every path. The original is only read by files.copy.
+    /// Google refusing the copy or its read (no drive.file on the account, a file Google cannot open): "save as .xlsx".
+    private func readConverted(id: String, account: String, token: String, name: String) async throws -> String {
+        do {
+            return try await GoogleDriveTemp.withCopy(create: {
+                let o = try await self.send("POST", GoogleDriveTemp.copyURL(id: id), token: token,
+                                            json: GoogleDriveTemp.copyBody(name: name, now: Date()))
+                guard let copy = o["id"] as? String else { throw GoogleError.http(0, "no copy id") }
+                return copy
+            }, delete: { copy in
+                _ = try? await self.send("DELETE", GoogleDriveTemp.deleteURL(id: copy), token: token)
+            }, body: { copy in
+                try await self.read(GoogleLink(kind: .sheet, id: copy, url: ""), account: account, title: name.isEmpty ? nil : name)
+            })
+        } catch GoogleError.http(let code, let m) where [400, 403, 404].contains(code) {   // a refusal; 429 and 5xx stay as they are
+            NSLog("PB-116 xls conversion failed: \(code) \(m)")
+            throw GoogleError.noAccess(L("google.err.xlsConvert"))
+        }
+    }
+
+    /// Round 3: deletes this app's tagged temporary copies older than 15 minutes (a quit or a crash in the middle of a
+    /// conversion), for every account with drive.file. App start (once the accounts are loaded) and each preparation.
+    func sweepTempCopies() async {
+        for a in accounts where a.has(GoogleScopes.export) {
+            guard let token = try? await accessToken(a.email),
+                  let o = try? await get(GoogleDriveTemp.listURL(now: Date()), token: token) else { continue }
+            for copy in GoogleDriveTemp.stale((o["files"] as? [[String: Any]]) ?? [], now: Date()) {
+                _ = try? await send("DELETE", GoogleDriveTemp.deleteURL(id: copy), token: token)
+            }
+        }
+    }
+
+    /// A Drive call with a method and an optional JSON body; any 2xx is fine (files.delete answers 204, no body).
+    nonisolated func send(_ method: String, _ url: String, token: String, json: [String: Any]? = nil) async throws -> [String: Any] {
+        var r = URLRequest(url: URL(string: url)!)
+        r.httpMethod = method
+        r.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        r.timeoutInterval = 60
+        if let j = json {
+            r.httpBody = try JSONSerialization.data(withJSONObject: j)
+            r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        let (d, resp) = try await URLSession.shared.data(for: r)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] ?? [:]
+        guard (200..<300).contains(code) else { throw GoogleError.http(code, ((o["error"] as? [String: Any])?["message"] as? String) ?? "") }
+        return o
     }
 
     /// PB-116: where a Drive download waits for its parse, <app support>/drive-downloads/<uuid> (0700, never synced).

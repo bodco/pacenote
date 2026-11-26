@@ -60,8 +60,23 @@ picker:
     account's token, setAppId(<Cloud project number>), setDeveloperKey(<Picker API key>) and a DocsView with
     setFileIds(<the link's file id>), so it opens on that file. After the PM confirms it, drive.file covers that file
     only. PB-116: an uploaded file is downloaded as it is (files/<id>?alt=media) and parsed on this Mac
-    (sheet/readers.py: docx, xlsx, xls, pptx, pdf, csv, text); a native Google file is read through its API like a link
-    (every tab, every sheet, slides with notes) into Markdown. Nothing is copied or converted in the PM's Drive.
+    (sheet/readers.py: docx, xlsx, pptx, pdf, csv, text); a native Google file is read through its API like a link
+    (every tab, every visible sheet, slides with notes) into Markdown. Nothing is copied or converted in the PM's
+    Drive, except an old .xls (convert_xls below).
+  convert_xls: >-
+    PB-116 round 3 (owner 26.11): an old Excel .xls (by its extension, so a CSV labeled application/vnd.ms-excel is
+    still downloaded) is converted by Google, never downloaded: files.copy?supportsAllDrives=true with mimeType
+    application/vnd.google-apps.spreadsheet, parents [root] (never next to the original, whose folder may be shared)
+    and appProperties {pacenote_tmp: "1", pacenote_created: <ISO time>}; the copy is read through the Sheets API and
+    removed with files.delete (permanent, not the trash) on every path: success, an error, a cancel (GoogleDriveTemp
+    .withCopy, CoreChecks). Tagged copies older than 15 minutes (files.list q appProperties has pacenote_tmp=1) are
+    deleted when the accounts load at app start and when each preparation begins. The original is only read by
+    files.copy, never changed, moved or shared. Scope: drive.file (the export scope), which covers files the app
+    creates; no new or wider scope. Google refusing the copy or its read: "not read: save it as .xlsx".
+  hidden_sheets: >-
+    PB-116 round 3 (owner 26.11, the 0.10.0 rule): hidden Excel sheets (state hidden or veryHidden in .xlsx, a hidden
+    BOUNDSHEET in .xls) and hidden Google sheets (sheets.properties.hidden) are skipped, never read, in Drive and on
+    this Mac. The source's read state carries hidden = N and the prep screen says "Hidden sheets skipped: N".
   download: >-
     PB-116 (owner, 26.11): the downloaded original is temporary. It is written only to <Application Support>/
     drive-downloads/<uuid> (0700), read there by `python -m livetips_m0.sheet extract --src <file> --out <copy>.md`
@@ -73,7 +88,8 @@ picker:
   read_state: >-
     PB-116: every source read by sheet/readers.py carries read = full | cut (unit, read, total) | none (why: encrypted,
     old_format, image, no_text, damaged, unsupported, not_native, no_access); the prep screen says it in the PM's
-    language. Not read: images, scans without text, password-protected files, .ppt and Excel 95 or older .xls.
+    language; hidden = N on any state when hidden sheets were skipped. Not read: images, scans without text,
+    password-protected files, .ppt, and an Excel 95 or older .xls on this Mac.
   build: >-
     PACENOTE_GOOGLE_PICKER_API_KEY and PACENOTE_GOOGLE_APP_ID from the build machine's environment go into
     Resources/google_oauth.json (bundle.sh); never in git. Without them "Confirm in Google" opens the file in the

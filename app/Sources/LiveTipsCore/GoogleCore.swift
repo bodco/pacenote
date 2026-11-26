@@ -4,7 +4,8 @@ import Foundation
 // 0.9.1 (owner, 2026-11-04): Google accounts in Pacenote. Several accounts like Notion workspaces; each one gives its
 // calendars, the Google Docs, Sheets and Slides links of the call context, the export of notes to Google Docs and the
 // Google Meet participants and transcript after the call. Pure helpers here (CoreChecks); the network is in the app.
-// rules/google.yaml is the rule; nothing is written to Google without a click (the export only).
+// rules/google.yaml is the rule; nothing is written to Google without a click (the export, and the temporary copy of
+// an old .xls confirmed in Google, deleted at once: GoogleDriveTemp).
 
 public enum GoogleScopes {
     public static let identity = ["openid", "https://www.googleapis.com/auth/userinfo.email"]
@@ -259,7 +260,10 @@ public enum GoogleText {
     /// spreadsheets.values.batchGet: each sheet as rows "a | b | c", at most `maxRows` rows per sheet.
     /// PB-116: a cut says how much was read, "(N of M rows included)" under the sheet and "(N of M sheets included)"
     /// when `totalSheets` is more than the ranges read; sheet/sources.py turns these lines into the source's read state.
-    public static func sheet(title: String, ranges: [[String: Any]], maxRows: Int = 400, totalSheets: Int? = nil) -> String {
+    /// Round 3 (owner 26.11): hidden sheets are never asked for (`visibleTitles`); `hiddenSkipped` > 0 adds
+    /// "(N hidden sheets skipped)", which sources.py turns into the read state's `hidden`.
+    public static func sheet(title: String, ranges: [[String: Any]], maxRows: Int = 400, totalSheets: Int? = nil,
+                             hiddenSkipped: Int = 0) -> String {
         var out = "# " + title + "\n"
         for r in ranges {
             let name = ((r["range"] as? String) ?? "").components(separatedBy: "!").first?.trimmingCharacters(in: CharacterSet(charactersIn: "'")) ?? ""
@@ -269,7 +273,19 @@ public enum GoogleText {
             if rows.count > maxRows { out += "(\(maxRows) of \(rows.count) rows included)\n" }
         }
         if let t = totalSheets, t > ranges.count { out += "\n(\(ranges.count) of \(t) sheets included)\n" }
+        if hiddenSkipped > 0 { out += "\n(\(hiddenSkipped) hidden sheet\(hiddenSkipped == 1 ? "" : "s") skipped)\n" }
         return out
+    }
+
+    /// Round 3 (owner 26.11): the sheet titles to read from spreadsheets.get (sheets.properties(title,hidden)) and how
+    /// many hidden ones were skipped. A hidden sheet is never read, as in a local Excel file.
+    public static func visibleTitles(_ meta: [String: Any]) -> (titles: [String], hidden: Int) {
+        var titles: [String] = [], hidden = 0
+        for s in (meta["sheets"] as? [[String: Any]]) ?? [] {
+            guard let p = s["properties"] as? [String: Any], let t = p["title"] as? String else { continue }
+            if (p["hidden"] as? Bool) == true { hidden += 1 } else { titles.append(t) }
+        }
+        return (titles, hidden)
     }
 }
 
@@ -559,6 +575,13 @@ public enum GoogleDriveCopy {
         return n
     }
 
+    /// Round 3 (owner 26.11): an old Excel .xls in Drive is read through a temporary Google Sheets copy
+    /// (GoogleDriveTemp), never downloaded. Decided by the extension, so a CSV that Drive labels
+    /// application/vnd.ms-excel is still downloaded and read on this Mac, with nothing written to Drive.
+    public static func needsConversion(mimeType: String, name: String) -> Bool {
+        native(mimeType) == nil && ext(mimeType: mimeType, name: name) == "xls"
+    }
+
     /// The Drive API URL that gives the file's bytes (alt=media) or its export (Google-native types).
     public static func downloadURL(id: String, mimeType: String) -> String {
         let base = "https://www.googleapis.com/drive/v3/files/\(id)"
@@ -566,5 +589,69 @@ public enum GoogleDriveCopy {
             return base + "/export?mimeType=" + (e.mime.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? e.mime)
         }
         return base + "?alt=media&supportsAllDrives=true"
+    }
+}
+
+/// Round 3 (owner 26.11): an old Excel .xls confirmed in Google is converted by Google: files.copy into a Google Sheet
+/// in the PM's My Drive root (never next to the original, which may sit in a shared folder), tagged with
+/// appProperties, read through the Sheets API (hidden sheets skipped) and deleted at once (a permanent files.delete,
+/// not the trash), also on an error or a cancel. A copy left by a quit or a crash is found by its tag and deleted at
+/// app start and before each preparation once it is older than 15 minutes. The original is never changed, moved or
+/// shared. Scope: drive.file (GoogleScopes.export), which covers the files the app creates; no new or wider scope.
+/// Only .xls goes this way; .docx, .xlsx, .pptx, .csv and PDF are read on this Mac with nothing written to Drive.
+public enum GoogleDriveTemp {
+    public static let tag = "pacenote_tmp"
+    public static let createdKey = "pacenote_created"
+    public static let maxAge: TimeInterval = 15 * 60
+    public static let sheetMime = "application/vnd.google-apps.spreadsheet"
+    static let api = "https://www.googleapis.com/drive/v3/files"
+
+    public static func copyURL(id: String) -> String { "\(api)/\(id)/copy?supportsAllDrives=true&fields=id" }
+    public static func deleteURL(id: String) -> String { "\(api)/\(id)?supportsAllDrives=true" }
+
+    /// The files.copy body: a Google Sheet in My Drive's root, named so the PM knows what it is if a crash leaves it.
+    public static func copyBody(name: String, now: Date) -> [String: Any] {
+        ["name": "Pacenote temporary copy, deleted automatically: " + (name.isEmpty ? "Excel file" : name),
+         "mimeType": sheetMime, "parents": ["root"],
+         "appProperties": [tag: "1", createdKey: ISO8601DateFormatter().string(from: now)]]
+    }
+
+    /// files.list of this app's tagged copies older than `maxAge` (drive.file lists only files the app created).
+    public static func listURL(now: Date) -> String {
+        let before = ISO8601DateFormatter().string(from: now.addingTimeInterval(-maxAge))
+        let q = "appProperties has { key='\(tag)' and value='1' } and createdTime < '\(before)' and trashed = false"
+        let enc = q.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? q
+        return "\(api)?q=\(enc)&fields=files(id,createdTime,appProperties)&pageSize=100&supportsAllDrives=true"
+    }
+
+    /// The ids to delete from a files.list answer: tagged and older than `maxAge` (checked here too, so a copy of a
+    /// preparation still running is never deleted, whatever the query returned).
+    public static func stale(_ files: [[String: Any]], now: Date) -> [String] {
+        let f = ISO8601DateFormatter(), g = ISO8601DateFormatter()
+        g.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return files.compactMap { o in
+            let props = o["appProperties"] as? [String: Any]
+            guard let id = o["id"] as? String, (props?[tag] as? String) == "1" else { return nil }
+            let made = (props?[createdKey] as? String).flatMap { f.date(from: $0) }
+                ?? (o["createdTime"] as? String).flatMap { g.date(from: $0) ?? f.date(from: $0) }
+            guard let m = made, now.timeIntervalSince(m) > maxAge else { return nil }
+            return id
+        }
+    }
+
+    /// Makes the copy, gives its id to `body` and deletes it on every path: success, an error, a cancel. Creating and
+    /// deleting run in their own tasks, so a cancel of the caller neither loses the id of a copy Google already made
+    /// nor stops the delete; the delete is awaited before this returns.
+    public static func withCopy<T>(create: @escaping @Sendable () async throws -> String,
+                                   delete: @escaping @Sendable (String) async -> Void,
+                                   body: (String) async throws -> T) async throws -> T {
+        let id = try await Task { try await create() }.value
+        let result: Result<T, Error>
+        do {
+            try Task.checkCancellation()
+            result = .success(try await body(id))
+        } catch { result = .failure(error) }
+        await Task { await delete(id) }.value
+        return try result.get()
     }
 }

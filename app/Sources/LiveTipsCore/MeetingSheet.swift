@@ -367,12 +367,24 @@ public struct SourceRead: Codable, Equatable {
     public var read: Int?
     public var total: Int?
     public var why: String?
-    public init(state: String, unit: String? = nil, read: Int? = nil, total: Int? = nil, why: String? = nil) {
-        self.state = state; self.unit = unit; self.read = read; self.total = total; self.why = why
+    /// Round 3 (owner 26.11): hidden Excel or Google sheets skipped (never read); shown on any state.
+    public var hidden: Int?
+    public init(state: String, unit: String? = nil, read: Int? = nil, total: Int? = nil, why: String? = nil, hidden: Int? = nil) {
+        self.state = state; self.unit = unit; self.read = read; self.total = total; self.why = why; self.hidden = hidden
     }
     public init?(json o: Any?) {
         guard let o = o as? [String: Any], let s = o["state"] as? String else { return nil }
-        self.init(state: s, unit: o["unit"] as? String, read: o["read"] as? Int, total: o["total"] as? Int, why: o["why"] as? String)
+        self.init(state: s, unit: o["unit"] as? String, read: o["read"] as? Int, total: o["total"] as? Int, why: o["why"] as? String,
+                  hidden: o["hidden"] as? Int)
+    }
+
+    /// Something to say on the prep screen: a cut, a file not read, or hidden sheets skipped ("Read in full" alone is not shown).
+    public var worthSaying: Bool { state != "full" || (hidden ?? 0) > 0 }
+
+    /// Round 3: "sheet.ui.read.hidden" with n, when hidden sheets were skipped; nil otherwise.
+    public var hiddenLine: (key: String, args: [String: String])? {
+        guard let h = hidden, h > 0 else { return nil }
+        return ("sheet.ui.read.hidden", ["n": "\(h)"])
     }
 
     public static let whyCodes = ["encrypted", "old_format", "image", "no_text", "damaged", "unsupported", "not_native", "no_access"]

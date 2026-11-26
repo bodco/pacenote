@@ -176,13 +176,28 @@ def picked_copy(req: dict, s: dict) -> Optional[str]:
 
 GSHEET_CUT = re.compile(r"^\((\d+) of (\d+) rows included\)$", re.M)    # GoogleText.sheet in LiveTipsCore
 GSHEET_TABS_CUT = re.compile(r"^\((\d+) of (\d+) sheets included\)$", re.M)
+GSHEET_HIDDEN = re.compile(r"^\((\d+) hidden sheets? skipped\)$", re.M)
+SHEET_KINDS = ("xlsx", "xls")
 
 
 def read_state(r: dict, text: str, google: bool = False) -> dict:
     """PB-116: what was read of one source, for the prep screen in the PM's language: {state: full} | {state: cut,
     unit, read, total} | {state: none, why}. The why codes are the readers' (encrypted, old_format, image, no_text,
     damaged, unsupported) and not_native / no_access for a Google link. The "(N of M rows included)" lines of a
-    Google Sheet copy count only for a Google source (review 1: a local note may say the same words)."""
+    Google Sheet copy count only for a Google source (review 1: a local note may say the same words).
+    Round 3 (owner 26.11): hidden Excel and Google sheets are skipped; a spreadsheet that had some carries
+    hidden = N on any state, so the screen says "N hidden sheets skipped"."""
+    hidden = int(r.get("hidden_skipped") or 0) if r.get("kind") in SHEET_KINDS else 0
+    if google and not hidden:
+        m = GSHEET_HIDDEN.search(text)
+        hidden = int(m.group(1)) if m else 0
+    out = _read_state(r, text, google)
+    if hidden:
+        out["hidden"] = hidden
+    return out
+
+
+def _read_state(r: dict, text: str, google: bool) -> dict:
     if r.get("error") or not text.strip():
         return {"state": "none", "why": r.get("why") or ("no_text" if not r.get("error") else "unsupported")}
     if r.get("cut"):

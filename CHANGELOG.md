@@ -12,11 +12,16 @@ Pacenote. Earlier versions are described in the commit messages and in
   Google, also for a Docs, Sheets or Slides link (Pacenote takes Google's refusal of such a link as "an uploaded
   file"; any other refusal gets the same Confirm in Google); once confirmed, Pacenote downloads the file as it is
   (nothing is copied or converted in your Drive) and reads it on this Mac: Word with headings, lists, tables
-  (also rows and cells inside content controls) and content controls; Excel (.xlsx and the old .xls) and CSV with
-  every sheet by name (hidden ones marked), formulas as values and dates as dates;
-  PowerPoint slide text with speaker notes; PDF text. A native Google Doc, Sheet or Slides confirmed this way is read
-  through Google's API with every tab and every sheet (before: a plain text or CSV export, which for a Sheet is the
-  first sheet only). Every source on the prep screen and in the
+  (also rows and cells inside content controls) and content controls; Excel (.xlsx) and CSV with every visible
+  sheet by name, formulas as values and dates as dates; PowerPoint slide text with speaker notes; PDF text. The one
+  exception is an old Excel .xls: Google turns it into a temporary Google Sheet in your My Drive (never next to the
+  original, which is not changed, moved or shared), Pacenote reads that and deletes it at once for good, also after
+  an error or a cancel; a copy left by a quit or a crash is deleted when Pacenote starts or prepares next, after 15
+  minutes. This needs no new Google permission. If Google cannot open the .xls, the source says to save it as
+  .xlsx. Hidden Excel and Google sheets are skipped, never read (the 0.10.0 rule), and the source says how many,
+  for example "Hidden sheets skipped: 2"; an .xls on this Mac is read here the same way. A native Google Doc, Sheet
+  or Slides confirmed this way is read through Google's API with every tab and every visible sheet (before: a plain
+  text or CSV export, which for a Sheet is the first sheet only). Every source on the prep screen and in the
   sheet's sources report says Read in full, Cut with how much ("2000 of 5310 rows read"), or Not read with why
   (password, image, scan without text, .ppt or an Excel 95 or older .xls), in English and Ukrainian. The downloaded
   file is temporary: it waits in a folder only your Mac user can open, is read right away and deleted, also after an

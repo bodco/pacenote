@@ -2704,18 +2704,29 @@ connected without that permission, Pacenote asks Google once more, then press Co
 **Which Drive files are read (PB-116).** A Word, Excel or PowerPoint file uploaded to Drive often opens in Google Docs,
 Sheets or Slides, so its link looks like a Google Doc, but Google's Docs, Sheets and Slides access refuses it. Such a
 source says "Not read yet: an uploaded file ... stored in Drive" with **Confirm in Google**; after you confirm it,
-Pacenote downloads the file as it is (nothing is copied or converted in your Drive) and reads it on this Mac:
+Pacenote downloads the file as it is (nothing is copied or converted in your Drive) and reads it on this Mac. The one
+exception is an old Excel .xls, see below the table:
 
 | Type in Drive | What is read |
 |---|---|
 | Google Doc | every tab: headings, lists, tables |
-| Google Sheet | every sheet by name (up to 20, 400 rows each) |
+| Google Sheet | every visible sheet by name (up to 20, 400 rows each); hidden sheets are skipped |
 | Google Slides | slide text and speaker notes |
 | Word (.docx) | text, headings, lists, tables, content controls (not headers and footers) |
-| Excel (.xlsx, .xls), CSV | every sheet by name, hidden ones marked; cells as a table, a formula as its value, dates as dates (up to 2,000 rows a sheet) |
+| Excel (.xlsx), CSV | every visible sheet by name, hidden sheets skipped; cells as a table, a formula as its value, dates as dates (up to 2,000 rows a sheet) |
+| Old Excel (.xls) | through a temporary Google Sheet, deleted at once (below); read like a Google Sheet |
 | PowerPoint (.pptx) | slide text and speaker notes (hidden slides are skipped) |
 | PDF | the text layer, page by page |
-| Not read | images, scans without text, password-protected files, old .ppt and Excel 95 or older .xls (save as .pptx or .xlsx) |
+| Not read | images, scans without text, password-protected files, old .ppt (save as .pptx) |
+
+Hidden sheets are never read, in Drive and on this Mac; the source says how many were skipped ("Hidden sheets
+skipped: 2"). An old .xls in Drive is converted by Google, not read from its bytes: Pacenote asks Google for a
+temporary Google Sheet copy in your My Drive (never next to the original, which is not changed, moved or shared),
+reads it and deletes it for good at once (not to the trash), also after an error or a cancel. Each copy is tagged
+as Pacenote's, so a copy left by a quit or a crash is deleted when Pacenote starts and before each preparation,
+once it is 15 minutes old. This uses the same Google permission as Confirm in Google (only files you pick or
+Pacenote makes); nothing more is asked. If Google cannot open the .xls, the source says to save it as .xlsx. An
+.xls on this Mac is read here, hidden sheets skipped the same way.
 
 The downloaded file is temporary: it waits in a folder only your Mac user can open (in Pacenote's Application
 Support folder, never in the project), is read right away and deleted, also after an error or a cancel; a download

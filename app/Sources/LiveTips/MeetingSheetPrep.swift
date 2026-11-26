@@ -1613,7 +1613,7 @@ struct SheetDraftSourceRow: View {
                         .font(th.homeMono(11)).foregroundStyle(PN.C.text3).lineLimit(2)
                     if let f = source.folder {
                         Text(SheetLabels.folderLine(f)).font(th.homeText(13)).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
-                    } else if let rd = source.read, rd.state != "full", let line = SheetLabels.read(rd) {
+                    } else if let rd = source.read, rd.worthSaying, let line = SheetLabels.read(rd) {
                         // PB-116: what was cut (how much) or why the file was not read, in the PM's language
                         Text(line).font(th.homeText(13)).foregroundStyle(PN.C.pending).fixedSize(horizontal: false, vertical: true)
                     } else if let r = source.reason {

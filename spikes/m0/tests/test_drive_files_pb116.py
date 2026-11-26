@@ -203,12 +203,40 @@ def test_docx_reader_reads_content_controls(tmp_path):
 def test_xlsx_every_sheet_by_name_formulas_as_values(tmp_path):
     _confirm(tmp_path, "xlsx", make_xlsx)
     s, text = _check(SHEET_URL, _req(tmp_path))
-    assert s["type"] == "gsheet" and s["access"] == "ok" and s["read"] == {"state": "full"}
-    assert "[sheet Contacts]" in text and "[sheet Budget]" in text and "[sheet Notes (hidden)]" in text
+    # round 3 (owner 26.11): the hidden sheet is skipped, never read, and the count survives the text copy
+    assert s["type"] == "gsheet" and s["access"] == "ok" and s["read"] == {"state": "full", "hidden": 1}, s
+    assert "[sheet Contacts]" in text and "[sheet Budget]" in text and "Notes" not in text
     assert "Emily Parker\tVP Operations" in text
     assert "Total\t2400" in text and "SUM(" not in text          # a formula is its value
     assert "Kickoff\t2026-12-01" in text                          # a date cell is a date, not 46357
-    assert "Mike Carter owns the pilot" in text                   # the hidden sheet is read too
+    assert "Mike Carter owns the pilot" not in text               # the hidden sheet is not read
+
+
+def test_xlsx_hidden_sheets_skipped_on_this_mac_too(tmp_path):
+    # round 3: the same rule for a local Excel file, everywhere
+    p = tmp_path / "Plan.xlsx"
+    make_xlsx(p)
+    r = RD.read(str(p))
+    assert r["hidden_skipped"] == 1 and "Mike Carter owns the pilot" not in r["text"]
+    assert [x["name"] for x in r["sheets"]] == ["Contacts", "Budget"]
+    s = SRC.normalize([{"path": str(p)}])[0]
+    SRC.check(s, {}, {}, "codex", Z.load_windows())
+    assert s["read"] == {"state": "full", "hidden": 1}
+
+
+def test_google_sheet_copy_with_hidden_sheets_says_so(tmp_path):
+    # round 3: a native Google Sheet (or an .xls converted by Google) skips hidden sheets; GoogleText.sheet writes the
+    # count, and the read state carries it, also with a cut
+    c = _copy(tmp_path, "md")
+    c.write_text("# Budget\n\n## Plan\n| A |\n(1 of 3 rows included)\n\n(2 hidden sheets skipped)\n", encoding="utf-8")
+    s, _ = _check(SHEET_URL, _req(tmp_path, copies={FID: str(c)}))
+    assert s["read"] == {"state": "cut", "unit": "rows", "read": 1, "total": 3, "hidden": 2}, s
+    # a deck or a note never says "hidden sheets"
+    p = tmp_path / "notes.md"
+    p.write_text("(2 hidden sheets skipped)", encoding="utf-8")
+    s = SRC.normalize([{"path": str(p)}])[0]
+    SRC.check(s, {}, {}, "codex", Z.load_windows())
+    assert s["read"] == {"state": "full"}
 
 
 def test_pptx_slide_text_and_notes(tmp_path):
@@ -238,12 +266,13 @@ def test_xlsx_over_the_row_limit_says_how_much_was_read(tmp_path):
     p = _copy(tmp_path, "xlsx")
     make_xlsx(p, extra_rows=2003)
     r = RD.read(str(p))
-    assert r["cut"] == {"unit": "rows", "read": 2000 + 4 + 1, "total": 2005 + 4 + 1}
+    # Contacts 2000 of 2005, Budget 4 of 4; the hidden Notes sheet is skipped (round 3)
+    assert r["cut"] == {"unit": "rows", "read": 2000 + 4, "total": 2005 + 4}
     p.unlink()
     _confirm(tmp_path, "xlsx", lambda q: make_xlsx(q, extra_rows=2003))      # the cut survives the original's deletion
     s, _ = _check(SHEET_URL, _req(tmp_path))
-    assert s["access"] == "ok" and s["read"] == {"state": "cut", "unit": "rows", "read": 2005, "total": 2010}
-    assert SRC.cut_line(s["read"]) == "only 2005 of 2010 rows were read (size limit)"
+    assert s["access"] == "ok" and s["read"] == {"state": "cut", "unit": "rows", "read": 2004, "total": 2009, "hidden": 1}
+    assert SRC.cut_line(s["read"]) == "only 2004 of 2009 rows were read (size limit)"
 
 
 def test_google_sheet_copy_with_rows_left_out_is_cut(tmp_path):
@@ -320,7 +349,7 @@ def test_build_marks_a_cut_file_as_truncated(tmp_path):
     assert S.validate(sheet) == []
     s1 = next(s for s in sheet["sources"] if s["id"] == "s1")
     assert s1["used"] == "truncated" and s1["read"]["state"] == "cut"
-    assert s1["reason"] == "only 2005 of 2010 rows were read (size limit)"
+    assert s1["reason"] == "only 2004 of 2009 rows were read (size limit)" and s1["read"]["hidden"] == 1
 
 
 # ---------------------------------------------------------------- review 1: Word table rows and cells in content controls
@@ -469,16 +498,22 @@ def make_xls(path, extra_rows=0, encrypted=False):
 
 
 def test_xls_every_sheet_by_name_formulas_as_values(tmp_path):
-    _confirm(tmp_path, "xls", make_xls)
-    s, text = _check(SHEET_URL, _req(tmp_path))
-    assert s["type"] == "gsheet" and s["access"] == "ok" and s["read"] == {"state": "full"}, s
-    assert "[sheet Contacts]" in text and "[sheet Budget]" in text and "[sheet Notes (hidden)]" in text
+    # round 3 (owner 26.11): this reader is for an .xls on this Mac; an .xls in Drive goes through a temporary Google
+    # Sheets copy in the app (GoogleDriveTemp, CoreChecks). The hidden sheet is skipped and counted.
+    p = tmp_path / "Budget.xls"
+    make_xls(p)
+    s = SRC.normalize([{"path": str(p)}])[0]
+    texts = {}
+    SRC.check(s, {}, texts, "codex", Z.load_windows())
+    text = texts.get(s["id"], "")
+    assert s["access"] == "ok" and s["read"] == {"state": "full", "hidden": 1}, s
+    assert "[sheet Contacts]" in text and "[sheet Budget]" in text and "Notes" not in text
     assert "Emily Parker\tVP Operations" in text
     assert "1\t1200\t7" in text                                   # RK and MULRK numbers
     assert "Total\t2400" in text                                  # a formula is its last computed value
     assert "Kickoff\t2026-12-01" in text                          # split over a CONTINUE record; a date is a date
     assert "Owner\tMike Carter" in text                           # a string formula: its STRING record
-    assert "TRUE" in text and "Emily Parker signs on Friday" in text
+    assert "TRUE" in text and "Emily Parker signs on Friday" not in text   # the hidden sheet is not read
 
 
 def test_xls_in_regular_sectors_and_over_the_row_limit(tmp_path):
@@ -486,7 +521,8 @@ def test_xls_in_regular_sectors_and_over_the_row_limit(tmp_path):
     make_xls(p, extra_rows=2003)                                  # over 4096 bytes: regular sectors, not the mini stream
     assert p.stat().st_size > 4096 + 1024
     r = RD.read(str(p))
-    assert r["kind"] == "xls" and r["cut"] == {"unit": "rows", "read": 2000 + 6 + 1, "total": 2005 + 6 + 1}
+    assert r["kind"] == "xls" and r["cut"] == {"unit": "rows", "read": 2000 + 6, "total": 2005 + 6}   # Notes is hidden
+    assert r["hidden_skipped"] == 1
     assert "1000" in r["text"] and "Mike Carter" in r["text"]
 
 
@@ -559,7 +595,7 @@ def test_an_original_an_earlier_version_kept_becomes_text(tmp_path):
     make_xlsx(_copy(tmp_path, "xlsx"), extra_rows=2003)
     s, text = _check(SHEET_URL, _req(tmp_path))
     assert s["access"] == "ok" and s["copy"].endswith(".md") and "Emily Parker" in text
-    assert s["read"] == {"state": "cut", "unit": "rows", "read": 2005, "total": 2010}
+    assert s["read"] == {"state": "cut", "unit": "rows", "read": 2004, "total": 2009, "hidden": 1}
     _no_original(tmp_path)
     s, text = _check(SHEET_URL, _req(tmp_path))                   # and reads the same from the text copy next time
     assert s["read"]["state"] == "cut" and "Emily Parker" in text and RD.READ_HEAD not in text
