@@ -9,6 +9,9 @@ the Qualification block that is not known yet (level other than green):
 - a not_found criterion fact gets value.ask, so the app says "Unknown, ask on the call" instead of "Not found".
 The rows and questions follow the criteria: a criterion that becomes known (or leaves the method) loses its row and
 question, unless the user edited them; a deleted one never comes back. Sales off: clear() takes back what is left.
+Review round 1: a fact the PM typed in (status edited) is known; a red one reads "known, a risk"; an approach method
+(judge: seller, Challenger) gets nothing (prepares()). The live brief leaves the rows out (derive.render_md) and
+brief_covers() skips the method's checklist questions.
 """
 import datetime as _dt
 from typing import Dict, List, Optional, Tuple
@@ -49,12 +52,22 @@ def _sentence(s: str) -> str:
     return s if not s or s[-1] in ".?!" else s + "."
 
 
+def prepares(sheet: dict, rules: dict) -> bool:
+    """The sheet is prepared by its method: Sales on, a visible Qualification block, and a method about the client
+    (an approach such as Challenger, judge: seller, lists the seller's own moves: nothing to find out before the call)."""
+    qual = R._block(sheet, "qualification")
+    if not active(sheet) or qual is None or qual.get("visible", True) is False:
+        return False
+    return ((rules.get("sales_methods") or {}).get(R._method(rules, qual)) or {}).get("judge") != "seller"
+
+
 def open_criteria(sheet: dict, rules: dict) -> List[Tuple[dict, str, Optional[dict]]]:
     """(criterion, level, fact) of the method's criteria not known yet, in the method's order. No visible
-    Qualification block: none (a hidden block is not asked about, like settings.auto_questions)."""
-    qual = R._block(sheet, "qualification")
-    if qual is None or qual.get("visible", True) is False:
+    Qualification block: none (a hidden block is not asked about, like settings.auto_questions); an approach
+    method (judge: seller): none."""
+    if not prepares(sheet, rules):
         return []
+    qual = R._block(sheet, "qualification")
     out = []
     for c in R._criteria(rules, R._method(rules, qual)):
         level, fact = R._level(qual, c["key"])
@@ -65,7 +78,11 @@ def open_criteria(sheet: dict, rules: dict) -> List[Tuple[dict, str, Optional[di
 
 def _known(fact: Optional[dict], level: str) -> bool:
     from .derive import is_placeholder
-    return bool(fact) and level != "unknown" and fact.get("status") != "not_found" and not is_placeholder(fact.get("text"))
+    if not fact or is_placeholder(fact.get("text")):
+        return False
+    if fact.get("status") == "edited":
+        return True                   # the PM typed it in (the app has no level picker, the level stays unknown)
+    return level != "unknown" and fact.get("status") != "not_found"
 
 
 def row(crit: dict, level: str, fact: Optional[dict], gaps: dict, lang: str, checked_at: str) -> dict:
@@ -76,14 +93,15 @@ def row(crit: dict, level: str, fact: Optional[dict], gaps: dict, lang: str, che
     key = crit["key"]
     name = _t(crit.get("name"), lang) or key
     known = _known(fact, level)
-    state = _t(words.get("partial"), lang) if known else _t(words.get("unknown"), lang)
+    risk = known and level == "red"   # known, just bad ("No budget this year"): not "partly known"
+    state = _t(words.get("risk" if risk else "partial" if known else "unknown"), lang)
     where = [p for p in (look.get(key) or look.get("default") or []) if p in places]
     ask = _ask(crit, lang)
     parts = []
     if known:
         parts.append(f"{_t(words.get('known'), lang)}: {fact['text']}")
     explain = _t(crit.get("explain"), lang)
-    if explain:
+    if explain and not risk:
         parts.append(f"{_t(words.get('missing'), lang)}: {explain}")
     if where:
         parts.append(f"{_t(words.get('look'), lang)}: " + ", ".join(_t(places[p], lang) for p in where))

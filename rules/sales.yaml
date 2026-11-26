@@ -410,11 +410,16 @@ prep:
   # method_gaps.py). Every criterion not known yet gets a question for the call (its first ask) and a row in the Gaps
   # block: what is known (with its source), what is missing (explain), where else to look and the question. An
   # unknown criterion reads "unknown, ask on the call", never "Not found". look: the places per criterion key, in
-  # order (default for the rest); always all of them, the PM knows best which ones were checked already.
+  # order (default for the rest); always all of them, the PM knows best which ones were checked already. A red
+  # criterion reads "known, a risk"; a fact the PM typed in counts as known. An approach method (judge: seller, such
+  # as Challenger) gets no rows: its criteria are the seller's moves. The live brief keeps the Sales-off wording and
+  # leaves the rows out; the method's questions stay only on its checklist and brief_covers() skips them, so a client
+  # question is not taken as answered because the brief holds only the question.
   gaps:
     words:
       unknown: {en: "unknown, ask on the call", uk: "невідомо, спитайте на дзвінку"}
       partial: {en: partly known, uk: відомо частково}
+      risk: {en: "known, a risk", uk: "відомо, ризик"}
       known: {en: Known, uk: Відомо}
       missing: {en: Missing, uk: Бракує}
       look: {en: Where else to look, uk: Де ще пошукати}

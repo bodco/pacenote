@@ -1498,7 +1498,10 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
     # is prepared by the call's method and the Gaps block lists its criteria (method_gaps), not "Not found" rows
     sales_on = bool(req["sales"]) if "sales" in req else bool((old or {}).get("sales"))
     if gb is not None:
-        gb["facts"] = gap_facts(allf, sheet["blocks"], checked, ("qualification",) if sales_on else ())
+        # review round 1: only when the method's rows replace them (visible Qualification, a method about the client)
+        from . import method_gaps as MG
+        prep = sales_on and MG.prepares({"blocks": sheet["blocks"], "sales": {}}, rules)
+        gb["facts"] = gap_facts(allf, sheet["blocks"], checked, ("qualification",) if prep else ())
     if old:
         keep_cited_sources(sheet["blocks"], srcs, old)
     for s in srcs:                       # 0.10.0 (Meeting Sheet, hardening): a cut page is never reported as whole

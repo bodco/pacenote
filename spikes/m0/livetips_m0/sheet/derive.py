@@ -122,7 +122,10 @@ def render_md(sheet: dict, for_brief: bool = False) -> str:
             dec = [f for b in blocks if b["type"] == "best_outcome" for f in b.get("facts") or [] if _live(f)]
             if dec:
                 lines += ["", "**Decisions to obtain:** " + " ".join(f"({chr(97 + i)}) {f['text']}" for i, f in enumerate(dec[:6]))]
-        qs = [f for b in blocks if b["type"] == "questions" for f in b.get("facts") or [] if _live(f)]
+        # PB-112 (review round 1): the method's questions (q-method-*) stay out of this plain list, like the Gaps rows
+        # below: brief_covers() would take a client question as answered; the window has them from the sheet
+        qs = [f for b in blocks if b["type"] == "questions" for f in b.get("facts") or [] if _live(f)
+              and not str(f.get("id", "")).startswith("q-method-")]
         if qs and agenda_type(sheet) != "questions":      # 0.10.0 (hardening): already the checklist above
             # 0.10.0 (round 2): a plain list, not checkboxes: the window ticks them in the questions checklist only
             lines += ["", "## " + _w("questions")] + [f"- {f['text']}" for f in qs]
@@ -143,6 +146,13 @@ def render_md(sheet: dict, for_brief: bool = False) -> str:
             continue
         facts = b.get("facts") or []
         shown = [f for f in facts if _live(f) or f.get("status") == "not_found"]
+        if for_brief and b["type"] == "gaps":
+            # PB-112 (review round 1): the method's Gaps rows (with the question to ask) stay out of the live brief:
+            # brief_covers() would take a client question as answered when the brief holds only the question
+            rest = [f for f in shown if not str(f.get("id", "")).startswith("f-gap-crit-")]
+            if shown and not rest:
+                continue                 # only the method's rows: no empty "Gaps" heading (Sales off never gets here)
+            shown = rest
         if not shown and b.get("only_if_data"):
             continue
         if b["type"] == "header" and sheet.get("goal"):
@@ -168,8 +178,9 @@ def render_md(sheet: dict, for_brief: bool = False) -> str:
             if nf and is_placeholder(txt):
                 nf, txt = _w("not_found"), ""
             ask = (f.get("value") or {}).get("ask")
-            if nf and ask:
+            if nf and ask and not for_brief:
                 # PB-112 (SX5): a criterion of the call's method nobody knows yet is a question, never "Not found"
+                # (the PM's sheet; the live brief keeps the Sales-off line, without the question, see above)
                 nf, txt = _w("ask_on_call") + ": ", str(ask)
             lines.append(f"- {lab}{nf}{txt}{lvl}{own}{_mark(f.get('status', ''))}{_cite(sheet, f.get('source_ids') or [])}"
                          + ("" if for_brief else _was(sheet, f)))

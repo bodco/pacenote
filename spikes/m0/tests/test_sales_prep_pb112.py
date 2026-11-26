@@ -99,7 +99,7 @@ def test_a_gaps_row_per_open_criterion_in_the_methods_order():
 def test_every_criterion_has_a_place_to_look_and_a_question_in_both_languages():
     rules = P.load_rules()
     g = rules["sales_gaps"]
-    for w in ("unknown", "partial", "known", "missing", "look", "ask"):
+    for w in ("unknown", "partial", "risk", "known", "missing", "look", "ask"):
         assert g["words"][w]["en"] and g["words"][w]["uk"], w
     assert set(g["places"]) == {"crm", "previous_calls", "site", "linkedin"}
     for keys in g["look"].values():
@@ -249,3 +249,90 @@ def test_a_refresh_keeps_or_turns_off_sales(tmp_path):
     ids = [f["id"] for bl in off["blocks"] for f in bl.get("facts") or []]
     assert "sales" not in off and not any(i.startswith(("q-method-", "f-gap-crit-")) for i in ids)
     assert S.validate(off) == []
+
+
+# ---- review round 1
+
+def test_a_criterion_the_pm_typed_in_is_known_with_their_text():
+    # the app's edit keeps value.level "unknown" (no level picker): the row must not say "unknown" and drop the text
+    rules, s = _sheet("bant")
+    _block(s, "qualification")["facts"] = [
+        _fact("f-q1", "budget", "unknown", "$40k approved by the CFO", status="edited", sources=())]
+    R.apply(s, rules, TODAY)
+    row = next(f for f in _block(s, "gaps")["facts"] if f["id"] == "f-gap-crit-budget")
+    assert row["label"] == "Budget: partly known"
+    assert row["text"].startswith("Known: $40k approved by the CFO. Missing: ")
+    assert "ask" not in _block(s, "qualification")["facts"][0]["value"]
+
+
+def test_a_red_criterion_is_known_a_risk_not_partly_known():
+    rules, s = _sheet("bant")
+    _block(s, "qualification")["facts"] = [_fact("f-q1", "budget", "red", "No budget this year")]
+    R.apply(s, rules, TODAY)
+    row = next(f for f in _block(s, "gaps")["facts"] if f["id"] == "f-gap-crit-budget")
+    assert row["label"] == "Budget: known, a risk"
+    assert row["text"].startswith("Known: No budget this year. Where else to look: ") and "Missing:" not in row["text"]
+    rules, s = _sheet("bant", lang="uk")
+    _block(s, "qualification")["facts"] = [_fact("f-q1", "budget", "red", "Цього року бюджету немає")]
+    R.apply(s, rules, TODAY)
+    assert _block(s, "gaps")["facts"][0]["label"] == "Бюджет: відомо, ризик"
+
+
+def test_an_approach_method_gets_no_rows_and_keeps_the_not_found_rows(tmp_path):
+    # Challenger lists the seller's own moves (judge: seller): nothing to find out about the client before the call
+    rules, s = _sheet("challenger")
+    R.apply(s, rules, TODAY)
+    assert not any(i.startswith(("q-method-", "f-gap-crit-")) for b in s["blocks"] for i in _ids(s, b["type"]))
+    root, a, b = _project(tmp_path)
+    ans = copy.deepcopy(ANSWER)
+    ans["blocks"]["qualification"] = [{"label": "Teach", "text": "Not found", "source_ids": [], "status": "not_found",
+                                       "value": {"key": "teach", "level": "unknown"}}]
+    res = B.build(_req(root, a, b, method="challenger", sales=True), emit=quiet, responder=lambda s, u: json.dumps(ans))
+    assert res.get("done"), res
+    sheet = json.loads(Path(res["sheet"]).read_text(encoding="utf-8"))
+    gaps = _block(sheet, "gaps")["facts"]
+    assert any(g["label"] == "Not found: Qualification" for g in gaps)           # nothing replaces them: they stay
+    assert not any(g["id"].startswith("f-gap-crit-") for g in gaps)
+
+
+def test_a_hidden_qualification_keeps_its_not_found_rows():
+    rules, s = _sheet("bant")
+    assert MG.prepares(s, rules)
+    _block(s, "qualification")["visible"] = False
+    assert not MG.prepares(s, rules)                     # build.py then keeps Qualification's "Not found" rows
+    rules, s = _sheet("bant", sales=False)
+    assert not MG.prepares(s, rules)
+
+
+def _client_questions(rules, method, lang="en"):
+    qs = ["How long does the rollout usually take to go live?", "Who else should be in the room for this decision?",
+          "Is there a budget approved for the pilot?", "What problem does the team want to solve first?",
+          "How do you measure the success of the current reporting?", "What happens if nothing changes this year?"]
+    for c in rules["sales_methods"][method]["criteria"]:
+        qs += list((c.get("ask") or {}).get(lang) or [])          # the worst case: the client asks our own question
+    return qs
+
+
+def test_the_live_brief_does_not_take_a_question_as_answered_with_sales_on(tmp_path):
+    from livetips_m0.engine import brief_covers
+    from livetips_m0.sheet.derive import render_md
+    rules = P.load_rules()
+    blocks = _req(tmp_path, "a", "b")["blocks"]
+    # with an agenda block the questions are a plain list; without one they are the checklist (the agenda strip reads
+    # it, so the method's questions stay there and brief_covers() skips their lines)
+    for layout in (blocks, [x for x in blocks if x != "agenda"]):
+        for method in ("bant", "spiced", "meddpicc"):
+            briefs = {}
+            for on in (False, True):
+                root, a, b = _project(tmp_path / f"{len(layout)}-{method}-{on}")
+                res = B.build(_req(root, a, b, method=method, sales=on, blocks=layout), emit=quiet,
+                              responder=lambda s, u: json.dumps(ANSWER))
+                assert res.get("done"), res
+                sheet = json.loads(Path(res["sheet"]).read_text(encoding="utf-8"))
+                assert ("sales" in sheet) is on
+                briefs[on] = render_md(sheet, for_brief=True)
+            assert "f-gap-crit-" not in briefs[True] and "ask on the call" not in briefs[True].lower()
+            if "agenda" not in layout:
+                assert "<!-- agenda:q-method-" in briefs[True]            # still on the strip
+            for q in _client_questions(rules, method):
+                assert brief_covers(q, briefs[True]) == brief_covers(q, briefs[False]), (layout, method, q)

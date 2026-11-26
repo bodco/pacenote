@@ -1754,7 +1754,13 @@ then what is known with its source number, what is missing, where else to look (
 client, their website, LinkedIn by hand) and the question to ask. In the Qualification block an unknown criterion
 reads "Unknown, ask on the call", not "Not found", and it is not counted as not found on the right. A criterion that
 becomes known loses its row and its question; a question you edited stays, one you deleted does not come back.
-Changing the method in the Qualification header follows at once. With the switch off the sheet is prepared as before.
+Changing the method in the Qualification header follows at once. A criterion you typed in yourself counts as known:
+its row reads "partly known" with your text. A red criterion (known, but bad, such as "No budget this year") reads
+"known, a risk". An approach method such as Challenger gets no rows and no questions: its criteria are your own moves
+on the call, not facts about the client. The live brief the tips read keeps the Sales-off wording ("Not found") and
+leaves out these rows; the method's questions stay only on the checklist and never count as answers, so a client
+question is not taken as already answered by the brief just because it holds the same question (the background lookup
+still runs). With the switch off the sheet is prepared as before.
 
 A questioning method suggests
 the next question of its sequence. Challenger tracks your own moves: a step counts as done when you made it and the
