@@ -56,8 +56,9 @@ final class FollowUpModel: ObservableObject {
         Learning.prompt(Learning.standing(EditLog.all(), kinds: ["followup_instruction", "followup_edit"]))
     }
 
-    /// `launcher`: Regenerate's (PB-64), so a call start stops this request or keeps it from starting.
-    func write(replacingDraft: Bool = false, launcher: PyTool.Launcher? = nil) {
+    /// `launcher`: Regenerate's (PB-64), so a call start stops this request or keeps it from starting; `stoppedByCall`:
+    /// true when a call start ended it, so its failure shows no error (Regenerate reports the stop).
+    func write(replacingDraft: Bool = false, launcher: PyTool.Launcher? = nil, stoppedByCall: @escaping () -> Bool = { false }) {
         guard CallLanguage.followUpMayWrite(busy: busy, hasDraft: hasDraft, replacingDraft: replacingDraft) else { return }
         logHandEdits()
         let target = preferredLanguage ?? FollowUpWindow.language(of: file)
@@ -79,6 +80,7 @@ final class FollowUpModel: ObservableObject {
                 CallLanguage.writeSidecar(transcript: self.file, artifact: "followup", writtenIn: self.draftLanguage,
                                           followUpUsesClientLanguage: usesClientLanguage)
                 self.subject = r["subject"] as? String ?? ""; self.body = r["body"] as? String ?? ""; self.lastWritten = self.draftText
+            } else if stoppedByCall() {                          // PB-64: ended by a call start, not a failure of the draft
             } else { self.error = L("followup.failed", ["err": r["error"] as? String ?? ""]) }
             self.onChange?()
         }

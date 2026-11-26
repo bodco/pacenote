@@ -119,7 +119,7 @@ final class OutputLanguageModel: ObservableObject {
             if fu.hasDraft, !CallLanguage.readSidecar(transcript: self.file).followUpUsesClientLanguage {
                 while fu.busy { try? await Task.sleep(nanoseconds: 500_000_000) }     // a revision in flight first: write(replacingDraft:) would be refused while it runs
                 if self.stopped { self.finish(problems); return }     // no follow-up model request once a call started
-                fu.write(replacingDraft: true, launcher: self.launcher)
+                fu.write(replacingDraft: true, launcher: self.launcher, stoppedByCall: { [weak self] in self?.stopped ?? false })
                 if !fu.busy {                                                          // refused anyway: never report success for a draft that stayed in the old language
                     if self.stopped { self.finish(problems); return }
                     problems.append(L("call.outlang.followUpFailed", ["why": fu.error]))
