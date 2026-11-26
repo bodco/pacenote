@@ -7,9 +7,9 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 - **Tip quality numbers on every call, on this Mac (PB-91, CQ2).** After each call Pacenote writes the call's quality
   file (`<call>.app.quality.json` in the call folder's `.work/`): how late the tips came (lag from the line that
-  triggered them, p50 and p90, how many over 20 s, for every card and for the engine's own tips and fact cards alone), how often a
+  triggered them, p50 and p90, how many over 20 s, for every card and for the engine's own tips and fact cards alone, HELP NOW answers not counted), how often a
   topic came back (repeats per topic), what you did with
-  the tips (ratings, pinned, hidden, typed questions, HELP NOW) and the questions to you (open at the end, not heard
+  the tips (ratings, pinned, hidden, the questions you typed, Shorter presses, HELP NOW; the app's own context refresh is not a question) and the questions to you (open at the end, not heard
   while muted). It is counted from the call's own files with no AI, no cost and no network, in the background after
   the tips engine ends, so the notes do not wait for it. Nothing is sent: the file stays on this Mac and moves with the
   call. The tips window now keeps a per-call list of the cards you hide or pin (`.actions.jsonl`, a short hash of

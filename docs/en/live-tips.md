@@ -3351,9 +3351,9 @@ that scores every tip of both sides 1 to 5 without knowing which side wrote it.
 from the call's own files, with no AI and no network, in the background once the tips engine has ended (the notes
 never wait for it). `local` holds: tips shown and by kind, retracted; lag from the trigger line to the shown card
 (p50, p90, late = over 20 s, capped at 600 s) for every card and, as `tip_lag_*`, for the tips the engine offered
-from a trigger line only (tips, 📌 fact cards and answers, not answers to your typed questions; the speech or the wrap-up carry their own time as the trigger); topics and repeats over
+from a trigger line only (tips, 📌 fact cards and answers, not answers to your typed questions or to HELP NOW; the speech, the wrap-up and HELP NOW carry their own time as the trigger); topics and repeats over
 those tips (a tip whose topic the engine counts as the same as an earlier tip's, `repeats_per_topic`); your ratings (the last per card: used, partly, not useful), pinned and
-hidden cards, typed questions and HELP NOW; questions to you (`asks`, open at the end, and not heard because the mic
+hidden cards, the questions you typed (not Shorter, which is counted apart as `shorter`, and not the app's own "refresh context"), HELP NOW; questions to you (`asks`, open at the end, and not heard because the mic
 was muted). `call` holds the lines, the other side's lines, the muted seconds, the minutes, the call type and the
 preparation. The file stays on this Mac (call sync does not send it) and moves with the call. To measure a saved or
 replayed call the same way:

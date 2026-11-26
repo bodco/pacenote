@@ -44,14 +44,19 @@ def test_fixture_call_numbers(call):
     # all cards: 0 (speech: its own time), 20 (answer to a typed question), 5, 30, 8, 2, 630 capped at 600 (t4 has no
     # trigger line); p50 8, p90 258; late (above 20 s): 2
     assert (loc["lag_n"], loc["lag_p50_s"], loc["lag_p90_s"], loc["late"]) == (7, 8, 258, 2)
-    # the engine's own tips only (no speech, agenda or typed-question answer): 5, 30, 8, 600; p50 19, p90 429
+    # the engine's own tips only (no speech, agenda, typed-question answer or HELP NOW answer): 5, 30, 8, 600;
+    # p50 19, p90 429
     assert (loc["tip_lag_n"], loc["tip_lag_p50_s"], loc["tip_lag_p90_s"], loc["tip_late"]) == (4, 19, 429, 2)
     # repeats over those tips: "release date plan" and "pilot users count" come back to an earlier topic; the answer
     # to the typed question on "pilot users" is not a repeat (the PM asked for it)
     assert (loc["topics"], loc["repeats"], loc["repeats_per_topic"], loc["max_per_topic"]) == (3, 2, 0.67, 2)
-    # adoption: the last rating per card wins (a cross then a check is used); a pin taken back does not count
-    assert {k: loc[k] for k in ("rated", "used", "partly", "not_useful", "pinned", "hidden", "typed", "help_now")} == \
-        {"rated": 3, "used": 2, "partly": 1, "not_useful": 0, "pinned": 1, "hidden": 1, "typed": 1, "help_now": 1}
+    # adoption: the last rating per card wins (a cross then a check is used); a pin taken back does not count;
+    # typed is only the PM's question (call_ended.asks): not the app's "refresh context", Shorter, "off topic" or an
+    # empty find (review round 6)
+    assert {k: loc[k] for k in ("rated", "used", "partly", "not_useful", "pinned", "hidden", "typed", "help_now",
+                                "shorter")} == \
+        {"rated": 3, "used": 2, "partly": 1, "not_useful": 0, "pinned": 1, "hidden": 1, "typed": 1, "help_now": 1,
+         "shorter": 1}
     # asks: 2 distinct questions (whitespace and case do not split one), the muted one is not open (PB-104)
     assert (loc["asks"], loc["asks_open"], loc["asks_muted"]) == (2, 1, 1)
     assert r["call"] == {"lines": 10, "other_lines": 6, "muted_s": 90, "span_min": 12}
@@ -150,6 +155,63 @@ def test_mute_span_edges(tmp_path):
     md.write_text("[23:59:00] Me (en): hi\n[00:00:30] Other (en): there?\n--- microphone muted 00:01:00 ---\n"
                   "[00:03:00] Other (en): hello?\n", encoding="utf-8")
     assert quality.call_numbers(md, "Me")["muted_s"] == 120         # a span that starts after midnight
+
+
+def test_typed_matches_what_the_engine_takes_as_a_question():
+    """One rule for the inbox lines (review round 6): request_kind says typed or shorter exactly when the engine's
+    live.handle_request sends the line on as an ask or a find, and sos exactly when it is HELP NOW."""
+    from test_live_inbox import FakeEngine
+    from livetips_m0.live import handle_inbox
+    lines = ["sos", " SOS ", "refresh context", "Refresh Context", "off topic", "Off Topic", "find: pilot start",
+             "find:  ", "", "   ", "shorter: one sentence I can say now, same facts: 40 users",
+             "When is the release?", "what about refresh context later", "sos please"]
+    for text in lines:
+        eng = FakeEngine()
+        handle_inbox(eng, json.dumps({"text": text}))
+        engine_kind = eng.calls[0][0] if eng.calls else ""
+        mine = quality.request_kind(text)
+        assert (mine in ("typed", "shorter")) == (engine_kind in ("ask", "find")), (text, mine, eng.calls)
+        assert (mine == "sos") == (engine_kind == "sos"), (text, mine, eng.calls)
+        assert (mine == "refresh") == (engine_kind == "reload"), (text, mine, eng.calls)
+    # the window's Shorter writes exactly this prefix (Prompter.swift, action "shorter")
+    swift = (Path(__file__).resolve().parents[3] / "app" / "Sources" / "LiveTips" / "Prompter.swift").read_text("utf-8")
+    assert '"' + quality.SHORTER + ' ' in swift
+
+
+def test_help_now_answer_is_not_an_engine_tip(tmp_path):
+    """HELP NOW's answer (engine.request_item: kind tip, level red, no uid) has the button press as its trigger, so it
+    stays out of tip_lag_* and repeats (review round 6); every engine tip from a line carries a uid."""
+    fx = json.loads(FIX.read_text(encoding="utf-8"))
+    fx["tips"] = [t for t in fx["tips"] if not quality.is_help_now(t)]
+    base = quality.compute(make_call(tmp_path / "a", fx))["local"]
+    sos = {"schema_version": 1, "engine": "app", "t": "10:08:00", "src": "10:07:00", "at": "10:08:00", "kind": "tip",
+           "level": "red", "gist": "🆘 Name the owner", "topic": "security review"}
+    fx["tips"] = fx["tips"] + [sos, dict(sos, at="10:08:30")]
+    loc = quality.compute(make_call(tmp_path / "b", fx))["local"]
+    keys = ("tip_lag_n", "tip_lag_p50_s", "tip_late", "topics", "repeats")
+    assert {k: loc[k] for k in keys} == {k: base[k] for k in keys}
+    from livetips_m0.engine import request_item
+    assert quality.is_help_now(request_item({"gist": "x"}, "sos", "", "10:00:00", 600.0))   # the engine's own row
+    assert not quality.is_help_now(request_item({"gist": "x"}, "ask", "q", "10:00:00", 600.0))
+    # a tip the skill writes may have no uid: still a tip from a line, in tip_lag (a saved skill call keeps its numbers)
+    fx["tips"] = fx["tips"] + [dict(sos, engine="skill", gist="Name the owner", topic="budget owner")]
+    skill = quality.compute(make_call(tmp_path / "c", fx))["local"]
+    assert skill["tip_lag_n"] == base["tip_lag_n"] + 1 and skill["topics"] == base["topics"] + 1
+
+
+def test_typed_counts_only_the_pms_questions(call):
+    """Review round 6: the fixture inbox has one typed question, HELP NOW, a Shorter press, the app's "refresh
+    context", the old "off topic" and an empty find; typed is 1 (call_ended.asks), Shorter is counted apart."""
+    fx = json.loads(FIX.read_text(encoding="utf-8"))
+    loc = quality.adoption(fx["inbox"], [])
+    assert (loc["typed"], loc["shorter"], loc["help_now"]) == (1, 1, 1)
+
+
+def test_span_over_midnight(tmp_path):
+    md = tmp_path / "a.md"
+    md.write_text("[23:50:00] Me (en): hi\n[23:59:30] Other (en): there?\n[00:05:00] Other (en): bye\n",
+                  encoding="utf-8")
+    assert quality.call_numbers(md, "Me")["span_min"] == 15       # not almost a day (review round 6)
 
 
 def test_fact_cards_count_in_tip_lag(tmp_path):

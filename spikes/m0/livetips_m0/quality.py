@@ -91,6 +91,13 @@ def shown_cards(recs: List[dict], kinds: set) -> List[dict]:
     return out
 
 
+def is_help_now(r: dict) -> bool:
+    """HELP NOW's answer as engine.request_item writes it: a red tip of the app's engine with no uid (every tip the
+    engine gives from a line has one, engine.tip_item). Its trigger time is the press, not a line. A tip the skill
+    writes (engine skill) may have no uid and stays a tip."""
+    return r.get("kind") == "tip" and not r.get("uid") and r.get("engine") == "app" and r.get("level") == "red"
+
+
 def tip_cards(recs: List[dict]) -> List[dict]:
     """The tips the engine offered by itself from a trigger line (the filter of judge.shown_tip and report.skill_tips):
     tip, fact or answer, not an answer to a typed question, not partial (a card without a trigger line has no lag but
@@ -100,6 +107,8 @@ def tip_cards(recs: List[dict]) -> List[dict]:
     seen, out = set(), []
     for r in recs:
         if r.get("kind") not in TIP_KINDS or r.get("q") or r.get("partial"):
+            continue
+        if is_help_now(r):
             continue
         key = ("uid", r["uid"]) if r.get("uid") else (r.get("kind"), r.get("src"), r.get("at"), r.get("gist"))
         if key in seen:
@@ -156,12 +165,36 @@ def asks(recs: List[dict]) -> dict:
             "asks_muted": sum(1 for a in last if a.get("unheard") is True)}
 
 
+SHORTER = "shorter:"        # Prompter "shorter": the window asks the engine for a shorter card, the PM typed nothing
+
+
+def request_kind(text: str) -> str:
+    """What one inbox text line is, by the rules of live.handle_request (the engine) plus the window's Shorter:
+    sos (HELP NOW), refresh (the app or the window reloads the context), off_topic (the old Not this topic button,
+    nothing for the engine), shorter, typed (a question the PM typed: an ask or a find, what the window's ask action
+    writes and call_ended.asks counts), or "" for a line the engine drops. tests/test_quality_pb91.py checks it
+    against live.handle_request."""
+    low = str(text or "").strip().lower()
+    if not low or (low.startswith("find:") and not low[5:].strip()):
+        return ""
+    if low == "sos":
+        return "sos"
+    if low == "refresh context":
+        return "refresh"
+    if low == "off topic":
+        return "off_topic"
+    if low.startswith(SHORTER):
+        return "shorter"
+    return "typed"
+
+
 def adoption(inbox: List[dict], actions: List[dict]) -> dict:
     """What the PM did with the tips. Ratings: tip_feedback settings, 'verdict|card key[|r=..][|c=..]', the last per
-    card wins (as the engine and CallSyncCore.analysis); Said is a 'used'. Typed questions and HELP NOW: the inbox's
-    text lines. Hidden and pinned: .actions.jsonl, a card counts once; a pin taken back does not count."""
+    card wins (as the engine and CallSyncCore.analysis); Said is a 'used'. Typed questions, HELP NOW and Shorter: the
+    inbox's text lines by request_kind (the app's own lines are not the PM's questions). Hidden and pinned:
+    .actions.jsonl, a card counts once; a pin taken back does not count."""
     verdicts: Dict[str, str] = {}
-    typed = help_now = 0
+    typed = help_now = shorter = 0
     for o in inbox:
         if o.get("kind") == "setting":
             if o.get("key") != "tip_feedback":
@@ -176,10 +209,12 @@ def adoption(inbox: List[dict], actions: List[dict]) -> dict:
             verdicts.pop(rest, None)
             verdicts[rest] = verdict
         elif o.get("kind") is None:
-            text = " ".join(str(o.get("text") or "").split()).lower()
-            if text == "sos":
+            what = request_kind(o.get("text"))
+            if what == "sos":
                 help_now += 1
-            elif text:
+            elif what == "shorter":
+                shorter += 1
+            elif what == "typed":
                 typed += 1
     hidden, pins = set(), {}
     for a in actions:
@@ -192,7 +227,8 @@ def adoption(inbox: List[dict], actions: List[dict]) -> dict:
             pins[card] = a.get("on") is not False
     v = list(verdicts.values())
     return {"rated": len(v), "used": v.count("used"), "partly": v.count("partly"), "not_useful": v.count("not_useful"),
-            "pinned": sum(1 for on in pins.values() if on), "hidden": len(hidden), "typed": typed, "help_now": help_now}
+            "pinned": sum(1 for on in pins.values() if on), "hidden": len(hidden), "typed": typed, "help_now": help_now,
+            "shorter": shorter}
 
 
 def call_numbers(md: Path, me_label: str) -> dict:
@@ -210,7 +246,12 @@ def call_numbers(md: Path, me_label: str) -> dict:
             if d < -DAY / 2:                    # over midnight
                 d += DAY
             muted += int(max(d, 0))             # an open span after the last line: 0, never almost a day
-    span = int((max(times) - min(times)) // 60) if times else 0
+    span = 0
+    if times:
+        d = times[-1] - times[0]                # first to last line in file order
+        if d < -DAY / 2:                        # over midnight
+            d += DAY
+        span = int(max(d, 0) // 60)
     return {"lines": len(lines), "other_lines": sum(1 for ln in lines if ln.speaker != "me"), "muted_s": muted,
             "span_min": span}
 
