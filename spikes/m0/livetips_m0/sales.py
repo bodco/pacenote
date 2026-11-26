@@ -11,6 +11,90 @@ from . import call_layout
 from typing import Dict, List, Optional
 
 ORDER = {"unknown": 0, "partial": 1, "known": 2}
+DECIDER_KEYS = ("authority", "economic_buyer", "decision")
+QUOTE_WORDS = 20        # D49: a quote that leaves the call page is at most 20 words
+
+
+def short_quote(s, n: int = QUOTE_WORDS) -> str:
+    """PB-113 (D49): a quote cut to n words ("..." when cut)."""
+    w = str(s or "").split()
+    return " ".join(w) if len(w) <= n else " ".join(w[:n]) + "..."
+
+
+def plan_from_sheet(sheet: Optional[dict], keys: List[str]) -> Optional[List[str]]:
+    """PB-113 (SX6): the call plan of the prep, the method's criteria the Meeting Sheet's Qualification block has not
+    known yet (level other than green, the same rule as the prep's Gaps rows, PB-112), in the method's order.
+    None: no prep with a visible Qualification block (no plan)."""
+    from .sheet.readiness import _block, _level
+    qual = _block(sheet, "qualification") if isinstance(sheet, dict) else None
+    if qual is None or qual.get("visible", True) is False:
+        return None
+    return [k for k in keys if _level(qual, k)[0] != "green"]
+
+
+def method_score(d: dict) -> dict:
+    """PB-113 (SX6, rules/sales.yaml > after_call > method_score): the call against its method, from the tracker's
+    own criteria (no second model call). A criterion: 0 not covered, 1 partly, 2 covered; skipped = None (N/A).
+    Plan vs fact: the points of the planned criteria over 2 x planned (skipped ones leave the plan; criteria
+    outside the plan are a bonus, never a minus); share None without a plan. The next step: set (what, date and
+    owner), no_owner, no_date or none. The app computes the same (LiveTipsCore SalesScore, Fixtures/sales-score)."""
+    crit = [c for c in d.get("criteria") or [] if isinstance(c, dict)]
+    rows = []
+    for c in crit:
+        skip = bool(c.get("skip"))
+        rows.append({"key": str(c.get("criterion") or c.get("key") or ""), "score": None if skip else ORDER.get(c.get("state"), 0),
+                     "quote": short_quote(c.get("quote")), "t": str(c.get("t") or "")})
+    plan = d.get("plan")
+    by = {r["key"]: r for r in rows}
+    planned = [by[k] for k in plan or [] if k in by and by[k]["score"] is not None]
+    points = sum(r["score"] for r in planned)
+    ns = d.get("next_step") if isinstance(d.get("next_step"), dict) else {}
+    what, due, owner = (str(ns.get(k) or "").strip() for k in ("what", "due", "owner"))
+    status = "none" if not what else "no_date" if not due else "no_owner" if not owner else "set"
+    return {"criteria": rows,
+            "plan": {"has": plan is not None, "planned": len(planned), "points": points,
+                     "covered": sum(1 for r in planned if r["score"] == 2), "partly": sum(1 for r in planned if r["score"] == 1),
+                     "bonus": sum(1 for r in rows if r["key"] not in (plan or []) and (r["score"] or 0) > 0),
+                     # half up, as the app rounds (round() would give 0.12 for 1 of 8 points, the app 0.13)
+                     "share": int(points * 100.0 / (2 * len(planned)) + 0.5) / 100.0 if planned else None},
+            "next_step": status}
+
+
+def deal_risks(d: dict) -> List[dict]:
+    """PB-113 (SX6): the deal's risks by rule, never a model's guess: no next step with a date, nobody known who
+    decides, a stakeholder against, an objection left without an answer, a competitor named, a price over the limit."""
+    out: List[dict] = []
+    ns = d.get("next_step") if isinstance(d.get("next_step"), dict) else {}
+    if not (str(ns.get("what") or "").strip() and str(ns.get("due") or "").strip()):
+        out.append({"kind": "no_next_step", "what": ""})
+    crit = {str(c.get("criterion") or c.get("key") or ""): c for c in d.get("criteria") or [] if isinstance(c, dict)}
+    people = [p for p in d.get("stakeholders") or [] if isinstance(p, dict)]
+    if not any(p.get("role") == "decider" for p in people) and \
+            not any((crit.get(k) or {}).get("state") == "known" for k in DECIDER_KEYS):
+        out.append({"kind": "no_decider", "what": ""})
+    out += [{"kind": "against", "what": str(p.get("name") or "")} for p in people
+            if p.get("name") and (p.get("role") == "blocker" or p.get("stance") == "against")]
+    out += [{"kind": "objection_open", "what": str(o.get("what") or "")} for o in d.get("objections") or []
+            if isinstance(o, dict) and o.get("what") and not str(o.get("answer") or "").strip()]
+    out += [{"kind": "competitor", "what": str(c.get("name") or "")} for c in d.get("competitors") or [] if isinstance(c, dict) and c.get("name")]
+    out += [{"kind": "over_limit", "what": str(b.get("what") or "")} for b in d.get("limit_breach") or [] if isinstance(b, dict) and b.get("what")]
+    return out[:8]
+
+
+def next_call(d: dict, limit: int = 5) -> List[dict]:
+    """PB-113 (SX6): a short "for the next call" list: the planned criteria not covered yet (all criteria without a
+    plan; skipped ones never), each with its question (d["asks"]), then objections without an answer, then the next
+    step when it has no date."""
+    sc = method_score(d)
+    plan = d.get("plan")
+    asks = d.get("asks") if isinstance(d.get("asks"), dict) else {}
+    out = [{"kind": "criterion", "key": r["key"], "what": str(asks.get(r["key"]) or "")} for r in sc["criteria"]
+           if r["score"] is not None and r["score"] < 2 and (plan is None or r["key"] in plan) and r["key"] != "next_step"]
+    out += [{"kind": "objection", "key": "", "what": str(o.get("what") or "")} for o in d.get("objections") or []
+            if isinstance(o, dict) and o.get("what") and not str(o.get("answer") or "").strip()]
+    if sc["next_step"] in ("none", "no_date"):       # always on the list, even when it is full
+        return out[:limit - 1] + [{"kind": "next_step", "key": "", "what": ""}]
+    return out[:limit]
 
 
 def words(s: str) -> set:
@@ -181,6 +265,7 @@ class SalesTracker:
         self.pm_fixed: Dict[str, dict] = {}
         self.fired: set = set()
         self.observed = False        # 0.8.7 (H2): tips address the seller the PM watches (rules/sales.yaml > coach)
+        self.plan: Optional[List[str]] = None   # PB-113 (SX6): the prep's plan (plan_from_sheet), None = no prep plan
 
     # ---- the call picture
     def criteria_text(self) -> str:
@@ -273,9 +358,18 @@ class SalesTracker:
         self.mutual_plan = self.mutual_plan[:12]
         self.stakeholders = self.stakeholders[:12]
 
+    def set_plan(self, sheet: Optional[dict]) -> None:
+        """PB-113 (SX6): the plan is taken once, from the prep as it was when the call started."""
+        if self.plan is None:
+            self.plan = plan_from_sheet(sheet, list(self.deal))
+
     def fix(self, key: str, state: str, what: str = "") -> None:
-        """The PM's click in the Deal tab wins over the model (rules/learning.yaml > deal_edit)."""
-        if key in self.deal and state in ORDER:
+        """The PM's click in the Deal tab wins over the model (rules/learning.yaml > deal_edit). PB-113: "skip" marks
+        a criterion as left out on purpose (N/A in the score), "unskip" counts it again."""
+        if key in self.deal and state in ("skip", "unskip"):
+            self.deal[key] = dict(self.deal[key], skip=state == "skip")
+            self.pm_fixed[key] = self.deal[key]
+        elif key in self.deal and state in ORDER:
             self.deal[key] = dict(self.deal[key], state=state, what=what or self.deal[key]["what"])
             self.pm_fixed[key] = self.deal[key]
 
@@ -382,10 +476,16 @@ class SalesTracker:
 
     # ---- after the call (rules/sales.yaml > after_call)
     def summary(self, pm_share: Optional[float] = None, open_questions: int = 0) -> dict:
-        return {"method": self.method, "criteria": list(self.deal.values()), "objections": self.objections,
-                "next_step": self.next_step, "signals": self.signals, **self._blocks(),
-                "scorecard": {"known": self.known(), "total": len(self.deal), "pm_talk_share": pm_share,
-                              "open_questions": open_questions, "next_step_with_date": bool(self.next_step.get("due"))}}
+        d = {"method": self.method, "criteria": list(self.deal.values()), "objections": self.objections,
+             "next_step": self.next_step, "signals": self.signals, **self._blocks(),
+             "scorecard": {"known": self.known(), "total": len(self.deal), "pm_talk_share": pm_share,
+                           "open_questions": open_questions, "next_step_with_date": bool(self.next_step.get("due"))}}
+        # PB-113 (SX6, rules/sales.yaml > after_call > method_score): the prep's plan and each criterion's question
+        # are kept with the call; the score, the deal risks and the next-call list are computed from the same data
+        pick = lambda c: ((c.get("ask") or {}).get(self.lang) or (c.get("ask") or {}).get("en") or [""])[0]  # noqa: E731
+        d.update(plan=self.plan, asks={c["key"]: pick(c) for c in self.spec.get("criteria", [])})
+        d.update(method_score=method_score(d), risks=deal_risks(d), next_call=next_call(d))
+        return d
 
     def write(self, path: Path, **kw) -> None:
         path.write_text(json.dumps(self.summary(**kw), ensure_ascii=False, indent=1), encoding="utf-8")

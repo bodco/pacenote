@@ -386,6 +386,10 @@ final class CallSyncService: ObservableObject {
             if let s = CallSync.sheetBody(FileManager.default.contents(atPath: CallSync.sheetPath(transcript: t))) {
                 parts.append(("sheet", CallSync.json(s)))
             }
+            // PB-113 (SX6): the sales scorecard for the Team tab; a server without the part skips it (partMissing)
+            if let s = CallSync.salesBody(FileManager.default.contents(atPath: CallSync.salesPath(transcript: t)), isPrivate: st.isPrivate) {
+                parts.append(("sales", CallSync.json(s)))
+            }
             let assets = CallSync.assets(recording: RecordingMeta.load(RecordingFiles.metaPath(transcript: t)),
                                          transcript: DriveTranscriptMeta.load(DriveTranscript.metaPath(transcript: t)))
             if !assets.isEmpty || st.hashes["assets"] != nil { parts.append(("assets", CallSync.json(assets))) }
