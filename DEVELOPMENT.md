@@ -83,11 +83,33 @@ memory, series), `Rehearsal.swift`; statistics in `HomeStats.swift` (`CallMetric
 
 Requirements: macOS 14.4 or newer on Apple silicon. Since 0.24.1 Setup downloads its own Python 3.13
 (python-build-standalone, pinned URL and SHA-256 in `app/Resources/setup.sh`, `PY_*`); a Python 3.10 to 3.14 already
-on the Mac is only the fallback. Expect rough edges: this is a beta.
+on the Mac is only the fallback when no own Python works yet. Expect rough edges: this is a beta.
 
 Python packages (0.24.1): `app/Resources/python/{recorder,tips,voices}.lock` hold exact versions with hashes, made from
 the `*.in` files by `app/buildtools/lock.sh` (needs uv); setup.sh installs them with `--require-hashes` and its `check`
 compares the installed versions with the lock, so a release with new locks updates every Mac at its next Install.
+
+### Python and package updates (release step, PB-131)
+
+After an app update Pacenote brings its own Python and packages in line by itself (`ComponentRefresher.swift`,
+`SetupModel.refreshAfterUpdate`): once per app version, in the background, never during a call or a transcription
+(including standby and a transcription waiting for a call), it checks `python`, `venv`, `recorder` and `tips` and
+installs again only what is out of date (a part never installed stays for Setup). `check python` is OK only when the own
+Python is exactly `PY_VERSION`; `install python` unpacks and checks the new one next to the old one and swaps them only
+then, so a failed download or check keeps the Python that works. A failure stops the run, keeps the version it had, shows
+the reason with Retry in Settings > Components and is tried again at the next launch; `logs/setup.log` has the output.
+When the link downloader is installed, yt-dlp is upgraded at most once a week under the same rule.
+
+Every release (and out of turn for a security fix):
+
+1. Check [python-build-standalone releases](https://github.com/astral-sh/python-build-standalone/releases) and the
+   CPython security releases for the minor in `PY_VERSION`.
+2. A new patch: `app/buildtools/lock.sh python <3.13.x> <tag>` (downloads the archive, checks its SHA-256 against the
+   release's `SHA256SUMS`, writes `PY_VERSION`, `PY_TAG`, `PY_SHA`, `PY_SIZE` into `setup.sh`). It refuses another
+   minor: a new minor is a deliberate decision (the upper bound of `py_supported`, `--python-version` in `lock.sh`; a
+   CoreChecks test fails when they drift from `PY_VERSION`).
+3. New package versions: `app/buildtools/lock.sh` (needs uv), then commit the locks with the release.
+4. Say it in the CHANGELOG ("Python 3.13.x" or the packages and why).
 
 ## Using Pacenote: start a call
 

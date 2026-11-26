@@ -96,6 +96,63 @@ public enum SetupPlan {
     }
 }
 
+/// PB-131 (owner 26.11): after an app update Pacenote brings its own Python and packages in line with the app by itself,
+/// in the background, never during a call or a transcription; yt-dlp is upgraded at most once a week. Pure, so
+/// CoreChecks can test it; the app runs setup.sh (ComponentRefresher, SetupModel.refreshAfterUpdate).
+public enum ComponentRefresh {
+    /// The steps checked and, when out of date, installed again after an app update, in this order.
+    public static let order = ["python", "venv", "recorder", "tips"]
+    public static let ytdlpEvery: TimeInterval = 7 * 86_400
+
+    /// Due when this app version has not been refreshed yet (the stamp is written only after a refresh that worked).
+    public static func due(app: String, refreshed: String?) -> Bool { !app.isEmpty && app != refreshed }
+
+    /// Background work starts only when nothing needs Python: no call (also standby and loading the model), no
+    /// transcription (running or waiting for a call to end), no install of the parts.
+    public static func idle(callLive: Bool, transcribing: Bool, setupBusy: Bool) -> Bool { !callLive && !transcribing && !setupBusy }
+
+    public enum Action: Equatable { case ok, update, skip }
+
+    /// What one setup.sh `check` line means for the refresh: OK, out of date (installed, but not as the app wants it),
+    /// or not installed at all (skip: a first install is Setup's, never a silent download in the background).
+    public static func action(_ check: String) -> Action {
+        if check.hasPrefix("OK") { return .ok }
+        guard check.hasPrefix("MISSING") else { return .skip }
+        let d = check.dropFirst("MISSING".count).trimmingCharacters(in: .whitespaces)
+        if d.isEmpty || d.hasPrefix("Python ") || d.hasPrefix("not installed") || d.hasPrefix("not checked") { return .skip }
+        return .update
+    }
+
+    public enum Outcome: Equatable {
+        case done(updated: [String])
+        case waiting(updated: [String])                 // a call or a transcription started: the rest waits
+        case failed(String, updated: [String])          // the step that failed; the steps after it were not touched
+        public var updated: [String] {
+            switch self { case .done(let u), .waiting(let u), .failed(_, let u): return u }
+        }
+    }
+
+    /// One refresh run: for each step in `order`, `canRun` (no call, no transcription) is asked before its check and
+    /// again before its install; only an out-of-date step is installed; the first failure ends the run.
+    public static func run(canRun: () -> Bool, check: (String) async -> String, install: (String) async -> Bool) async -> Outcome {
+        var updated: [String] = []
+        for id in order {
+            guard canRun() else { return .waiting(updated: updated) }
+            guard action(await check(id)) == .update else { continue }
+            guard canRun() else { return .waiting(updated: updated) }
+            guard await install(id) else { return .failed(id, updated: updated) }
+            updated.append(id)
+        }
+        return .done(updated: updated)
+    }
+
+    /// yt-dlp: at most once a week (the last attempt counts, so a Mac without internet does not retry every launch).
+    public static func ytdlpDue(last: Date?, now: Date) -> Bool {
+        guard let last else { return true }
+        return now.timeIntervalSince(last) >= ytdlpEvery || now < last
+    }
+}
+
 /// 0.24.1 (F1): signing in to an account's command line tool from the app, without Terminal. The tool runs as a child
 /// process; the browser opens for the sign-in; if the tool asks for a code, the app shows a field and writes it to
 /// the tool's input.

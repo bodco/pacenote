@@ -7222,5 +7222,89 @@ func salesMethodEverywherePB111() {
     expect(SalesMethod.staleBlock(call: nil, block: "bant") == nil, "PB-111: Sales off, no note")
 }
 salesMethodEverywherePB111()
+/// PB-131 (owner 26.11): own Python and packages follow the app after an update, never during a call or a transcription.
+func pythonCurrentPB131() {
+    // never starts while anything needs Python
+    expect(ComponentRefresh.idle(callLive: false, transcribing: false, setupBusy: false), "PB-131: idle Mac refreshes")
+    expect(!ComponentRefresh.idle(callLive: true, transcribing: false, setupBusy: false), "PB-131: never during a call")
+    expect(!ComponentRefresh.idle(callLive: false, transcribing: true, setupBusy: false), "PB-131: never during a transcription")
+    expect(!ComponentRefresh.idle(callLive: false, transcribing: false, setupBusy: true), "PB-131: never during an install")
+    // once per app version, the stamp only after it worked
+    expect(ComponentRefresh.due(app: "0.28.0 (280)", refreshed: nil) && ComponentRefresh.due(app: "0.28.0 (281)", refreshed: "0.28.0 (280)"), "PB-131: due after an update")
+    expect(!ComponentRefresh.due(app: "0.28.0 (280)", refreshed: "0.28.0 (280)") && !ComponentRefresh.due(app: "", refreshed: nil), "PB-131: not due again")
+    expect(ComponentRefresh.order == ["python", "venv", "recorder", "tips"], "PB-131: python, venv, recorder, tips in that order")
+    expect(ComponentRefresh.order.allSatisfy { SetupPlan.base.contains($0) }, "PB-131: refreshed steps are base steps")
+    // what a check line means: out of date is updated, never installed for the first time in the background
+    typealias A = ComponentRefresh.Action
+    expect(ComponentRefresh.action("OK Python 3.13.18 (Pacenote's own)") == A.ok, "PB-131: OK stays")
+    expect(ComponentRefresh.action("MISSING an older Python (3.13.17) is installed: will be updated to 3.13.18") == A.update, "PB-131: older own Python is updated")
+    expect(ComponentRefresh.action("MISSING Python 3.13.18, about 25 MB") == A.skip, "PB-131: no Python yet is Setup's")
+    expect(ComponentRefresh.action("MISSING made with another Python: will be rebuilt") == A.update, "PB-131: venv of another minor is rebuilt")
+    expect(ComponentRefresh.action("MISSING") == A.skip, "PB-131: no venv yet is Setup's")
+    expect(ComponentRefresh.action("MISSING numpy 2.3.4 -> 2.3.5, mlx-whisper missing") == A.update, "PB-131: packages other than the lock are reinstalled")
+    expect(ComponentRefresh.action("MISSING not installed") == A.skip && ComponentRefresh.action("MISSING not checked") == A.skip, "PB-131: packages never installed are Setup's")
+    expect(ComponentRefresh.action("") == A.skip, "PB-131: no answer, nothing done")
+    // yt-dlp at most once a week
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    expect(ComponentRefresh.ytdlpDue(last: nil, now: now), "PB-131: yt-dlp never tried is due")
+    expect(!ComponentRefresh.ytdlpDue(last: now.addingTimeInterval(-6 * 86_400), now: now), "PB-131: not twice in a week")
+    expect(ComponentRefresh.ytdlpDue(last: now.addingTimeInterval(-7 * 86_400), now: now), "PB-131: a week later it is due")
+    // setup.sh: the own Python is OK only at PY_VERSION; the upper bound of py_supported and lock.sh's Python follow
+    // PY_VERSION's minor (a test fails when they drift: a new minor without a new bound would refuse the own Python)
+    let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    let sh = (try? String(contentsOf: app.appendingPathComponent("Resources/setup.sh"), encoding: .utf8)) ?? ""
+    let lock = (try? String(contentsOf: app.appendingPathComponent("buildtools/lock.sh"), encoding: .utf8)) ?? ""
+    func minor(_ s: String, _ re: String) -> Int? {
+        guard let r = s.range(of: re, options: .regularExpression) else { return nil }
+        return Int(String(s[r]).components(separatedBy: CharacterSet.decimalDigits.inverted).filter { !$0.isEmpty }.dropFirst().first ?? "")
+    }
+    let pyMinor = minor(sh, #"PY_VERSION="3\.[0-9]+"#)
+    let capMinor = minor(sh, #"<= \(3, [0-9]+\) else 1"#)
+    let lockMinor = minor(lock, #"--python-version 3\.[0-9]+"#)
+    expect(pyMinor != nil && capMinor != nil && lockMinor != nil, "PB-131: versions found in setup.sh and lock.sh")
+    if let p = pyMinor, let c = capMinor { expect(c == p + 1, "PB-131: py_supported allows up to one minor above PY_VERSION (3.\(c) vs 3.\(p))") }
+    if let p = pyMinor, let l = lockMinor { expect(l == p, "PB-131: lock.sh locks for PY_VERSION's minor (3.\(l) vs 3.\(p))") }
+    expect(sh.contains("[ \"$(py_version \"$OWNPY\")\" = \"$PY_VERSION\" ]"), "PB-131: own Python OK only at PY_VERSION")
+    expect(sh.contains("mv \"$APPROOT/python\" \"$APPROOT/python.old\"") && sh.contains("py_version \"$new/python/bin/python3\""), "PB-131: the new Python is checked before the swap")
+}
+pythonCurrentPB131()
+/// PB-131: the refresh run itself, with fake checks and installs (the risks: the venv rebuild never starts during a
+/// call; a failed Python download never touches what comes after it).
+func refreshRunPB131() async {
+    let older = "MISSING an older Python (3.13.17) is installed: will be updated to 3.13.18"
+    let lines = ["python": older, "venv": "MISSING made with another Python: will be rebuilt",
+                 "recorder": "MISSING numpy 2.3.4 -> 2.3.5", "tips": "OK"]
+    final class Log { var checks: [String] = []; var installs: [String] = []; var callLive = false }
+    // all out of date, idle: python, venv, recorder installed in order; tips OK is left alone
+    var l = Log()
+    var r = await ComponentRefresh.run(canRun: { !l.callLive }, check: { l.checks.append($0); return lines[$0] ?? "" },
+                                       install: { l.installs.append($0); return true })
+    expect(r == .done(updated: ["python", "venv", "recorder"]) && l.installs == ["python", "venv", "recorder"], "PB-131: out-of-date steps installed in order")
+    // a call starts while Python installs: the venv is neither checked nor rebuilt
+    l = Log()
+    r = await ComponentRefresh.run(canRun: { !l.callLive }, check: { l.checks.append($0); return lines[$0] ?? "" },
+                                   install: { id in l.installs.append(id); if id == "python" { l.callLive = true }; return true })
+    expect(r == .waiting(updated: ["python"]) && l.installs == ["python"] && l.checks == ["python"], "PB-131: a call that starts stops the run before the venv")
+    // a call between the venv check and its install: no rebuild
+    l = Log()
+    r = await ComponentRefresh.run(canRun: { !l.callLive }, check: { id in l.checks.append(id); if id == "venv" { l.callLive = true }; return lines[id] ?? "" },
+                                   install: { l.installs.append($0); return true })
+    expect(r == .waiting(updated: ["python"]) && !l.installs.contains("venv"), "PB-131: never rebuilds the venv once a call is live")
+    // a call live from the start: nothing runs at all
+    l = Log(); l.callLive = true
+    r = await ComponentRefresh.run(canRun: { !l.callLive }, check: { l.checks.append($0); return "" }, install: { l.installs.append($0); return true })
+    expect(r == .waiting(updated: []) && l.checks.isEmpty && l.installs.isEmpty, "PB-131: nothing during a call")
+    // the Python download fails: nothing after it is touched
+    l = Log()
+    r = await ComponentRefresh.run(canRun: { true }, check: { l.checks.append($0); return lines[$0] ?? "" },
+                                   install: { l.installs.append($0); return $0 != "python" })
+    expect(r == .failed("python", updated: []) && l.installs == ["python"] && l.checks == ["python"], "PB-131: a failed Python stops the run, the rest untouched")
+    // everything current or never installed: no install at all
+    l = Log()
+    r = await ComponentRefresh.run(canRun: { true }, check: { l.checks.append($0); return $0 == "python" ? "MISSING Python 3.13.18, about 25 MB" : "OK" },
+                                   install: { l.installs.append($0); return true })
+    expect(r == .done(updated: []) && l.installs.isEmpty && l.checks == ComponentRefresh.order, "PB-131: nothing out of date, nothing installed")
+}
+await refreshRunPB131()
 print("core checks: \(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

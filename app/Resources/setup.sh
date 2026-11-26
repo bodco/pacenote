@@ -6,7 +6,8 @@
 #   setup.sh remove <step>    removes an optional add-on (linkdl, agent); a required step exits 3
 # 0.24.1 (F1): long steps print "PROGRESS <done> <total> <B|pkg>" lines (the app's one loader: MB, percent, ETA).
 # Python is Pacenote's own (python-build-standalone 3.13, pinned URL and SHA-256, in APPROOT/python); a Python
-# already on the Mac (3.10-3.14) is only the fallback when that download fails. Packages come from the lock files
+# already on the Mac (3.10-3.14) is only the fallback when that download fails and no own Python works yet (PB-131:
+# a failed update keeps the own Python it has). Packages come from the lock files
 # in BUNDLE/python (exact versions and hashes, --require-hashes): a new app version with a new lock updates them.
 # Env: APPROOT (the app folder), BUNDLE (the app's Resources folder).
 # Nothing here needs admin rights; everything goes into APPROOT (and the Hugging Face cache for Whisper).
@@ -26,7 +27,8 @@ if [ "$MODE" = install ]; then
   fi
 fi
 
-# 0.24.1 (F1): Pacenote's own Python. Updating it = a new tag, URL, SHA-256 and size here (app/buildtools/lock.sh).
+# 0.24.1 (F1): Pacenote's own Python. Updating it = a new tag, URL, SHA-256 and size here, then app/buildtools/lock.sh
+# (DEVELOPMENT.md, "Python and package updates"). PB-131: after the app update every Mac installs it by itself.
 PY_VERSION="3.13.18"; PY_TAG="20261110"
 PY_URL="https://github.com/astral-sh/python-build-standalone/releases/download/$PY_TAG/cpython-$PY_VERSION%2B$PY_TAG-aarch64-apple-darwin-install_only_stripped.tar.gz"
 PY_SHA="7a2384641584ab9984221fcb0fc9265df465922af71be71410529e2a9c3f0540"; PY_SIZE=25479437
@@ -35,7 +37,12 @@ LOCKS="$BUNDLE/python"
 # Packages that may fail without failing their step (a simpler speech detector is used without webrtcvad).
 SOFT_PKGS=" webrtcvad-wheels "
 
+# PB-131: the upper bound stays one minor above PY_VERSION's (CoreChecks fails when they drift apart).
 py_supported() { "$1" -c 'import sys; sys.exit(0 if (3, 10) <= sys.version_info[:2] <= (3, 14) else 1)' 2>/dev/null; }
+# PB-131: the exact version of a Python ("3.13.18"), empty when it does not start.
+py_version() { "$1" -c 'import platform; print(platform.python_version())' 2>/dev/null; }
+# PB-131: the end of an error line of install:python when Pacenote's own Python still works and stays.
+py_kept() { [ -x "$OWNPY" ] && py_supported "$OWNPY" && echo "; the installed Python $(py_version "$OWNPY") stays"; }
 # The Python the venv is made with: Pacenote's own, else the fallback a failed download chose (3.10-3.14 only;
 # 0.24.1: 3.15 from the Python website has no wheels for onnxruntime and broke the first outside user's install).
 find_python() {
@@ -108,24 +115,37 @@ SITE="$(ls -d "$VENV"/lib/python3*/site-packages 2>/dev/null | head -1)"; SITE="
 
 case "$MODE:$STEP" in
   check:python)
-    if [ -x "$OWNPY" ] && py_supported "$OWNPY"; then echo "OK $("$OWNPY" --version 2>&1) (Pacenote's own)"
+    # PB-131 (owner 26.11): Pacenote's own Python is OK only at the pinned version, so a new PY_VERSION reaches every
+    # Mac (the app installs it by itself after an update). The fallback Python of the Mac keeps the 3.10-3.14 rule.
+    if [ -x "$OWNPY" ] && [ "$(py_version "$OWNPY")" = "$PY_VERSION" ]; then echo "OK $("$OWNPY" --version 2>&1) (Pacenote's own)"
+    elif [ -x "$OWNPY" ]; then echo "MISSING an older Python ($(py_version "$OWNPY")) is installed: will be updated to $PY_VERSION"
     elif p=$(find_python); then echo "OK $("$p" --version 2>&1) ($p, fallback)"
     else echo "MISSING Python $PY_VERSION, about $((PY_SIZE / 1000000)) MB"; fi ;;
   install:python)
     # Pacenote's own Python: no browser, no Terminal, no admin rights (0.24.1, Bohdan 18.11).
+    # PB-131: the new one is unpacked and checked next to the old one, then swapped in; on any failure the old one stays.
+    [ ! -e "$APPROOT/python" ] && [ -d "$APPROOT/python.old" ] && mv "$APPROOT/python.old" "$APPROOT/python"   # a swap cut short
     echo "Downloading Python $PY_VERSION (about $((PY_SIZE / 1000000)) MB)..."
-    t="$STAGE/python.tar.gz"; rm -f "$t"
+    t="$STAGE/python.tar.gz"; new="$STAGE/python.new"; rm -f "$t"
     if dl "$PY_URL" "$t" "$PY_SIZE" && [ -s "$t" ] && sha_ok "$t" "$PY_SHA"; then
-      rm -rf "$STAGE/python.new" && mkdir -p "$STAGE/python.new" && tar -xzf "$t" -C "$STAGE/python.new" || { echo "ERROR could not unpack Python"; exit 1; }
-      rm -rf "$APPROOT/python" && mv "$STAGE/python.new/python" "$APPROOT/python" && rm -rf "$STAGE/python.new" "$t"
-      xattr -dr com.apple.quarantine "$APPROOT/python" 2>/dev/null
+      rm -rf "$new" && mkdir -p "$new" && tar -xzf "$t" -C "$new" && rm -f "$t" || { echo "ERROR could not unpack Python$(py_kept)"; exit 1; }
+      xattr -dr com.apple.quarantine "$new/python" 2>/dev/null
+      [ "$(py_version "$new/python/bin/python3")" = "$PY_VERSION" ] || { echo "ERROR the downloaded Python does not start$(py_kept)"; exit 1; }
+      rm -rf "$APPROOT/python.old"
+      if [ -e "$APPROOT/python" ]; then mv "$APPROOT/python" "$APPROOT/python.old" || { echo "ERROR could not replace Python$(py_kept)"; exit 1; }; fi
+      if ! { mv "$new/python" "$APPROOT/python" && py_supported "$OWNPY"; }; then
+        rm -rf "$APPROOT/python"; [ -d "$APPROOT/python.old" ] && mv "$APPROOT/python.old" "$APPROOT/python"
+        echo "ERROR the new Python does not start in the app folder$(py_kept)"; exit 1
+      fi
+      rm -rf "$APPROOT/python.old" "$new"
       rm -f "$APPROOT/python.fallback"
-      py_supported "$OWNPY" || { echo "ERROR the downloaded Python does not start"; exit 1; }
       echo "Python $PY_VERSION ready"
     else
       [ -s "$t" ] && ! sha_ok "$t" "$PY_SHA" && echo "ERROR checksum mismatch for Python: refused (the file on the server changed)"
       rm -f "$t"
-      if p=$(system_python); then echo "$p" > "$APPROOT/python.fallback"; echo "Download failed: using the Python already on this Mac ($("$p" --version 2>&1))"
+      # PB-131: an update that cannot download keeps the own Python that works; the Mac's Python is for a first install.
+      if [ -x "$OWNPY" ] && py_supported "$OWNPY"; then echo "ERROR could not download Python $PY_VERSION$(py_kept)"; exit 1
+      elif p=$(system_python); then echo "$p" > "$APPROOT/python.fallback"; echo "Download failed: using the Python already on this Mac ($("$p" --version 2>&1))"
       else echo "ERROR could not download Python. Check the internet connection and press Install again."; exit 1; fi
     fi ;;
 

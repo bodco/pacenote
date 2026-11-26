@@ -5,6 +5,18 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Pacenote's own Python and its packages update themselves after an app update (PB-131).** Before, only the recorder
+  core followed a new app; a newer Python patch never reached a Mac that already had one, new package locks waited for
+  someone to press Install, and yt-dlp went stale. Now, once per app version, in the background and never during a call
+  or a transcription, Pacenote checks Python, the private environment, the recorder and the tips packages in that order
+  and installs again only what is out of date. Python counts as current only at the version pinned in the app; the new
+  one is checked next to the old one and swapped in only when it works, so a failed download keeps the Python that
+  works. A failure keeps the previous version, shows the reason with Retry in Settings > Components, is written to
+  `logs/setup.log` and is tried again at the next launch. Parts never installed are left to Setup, and a Mac using its
+  own Python as the fallback keeps it. yt-dlp, when installed, is upgraded at most once a week. For the team:
+  `app/buildtools/lock.sh python <3.13.x> <tag>` moves to a new Python patch (checked against the release's
+  SHA256SUMS), the release step is in DEVELOPMENT.md, and a core test fails when the supported Python range or the
+  lock's Python drift from `PY_VERSION`.
 - **A link to a call page (PB-117).** The "..." menu of a past call page has Copy link, next to Open in Notion: it
   copies `pacenote://call/<id>` (the id is the transcript's name, so the link survives moving the call to another
   project). Paste it in Notion, Slack or a task; opening it on a Mac with Pacenote brings Pacenote forward on that call
