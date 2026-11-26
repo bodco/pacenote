@@ -24,6 +24,12 @@ public enum SalesMethod {
         call ?? wizard
     }
 
+    /// PB-112 (SX5): the preparation request's "sales" flag: true only with Sales on (the call has a method), so the
+    /// sheet is prepared by the method; false keeps the preparation as before Sales mode.
+    public static func prepBySales(call: String?) -> Bool {
+        call != nil
+    }
+
     /// A pick in the Qualification header (sheet or Get ready wizard) changes the call's method only with Sales on and
     /// before the call starts: the live tips read the method once, at start, so a mid-call change would split the call.
     public static func pickChangesCall(salesOn: Bool, live: Bool) -> Bool {

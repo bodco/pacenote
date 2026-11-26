@@ -1746,6 +1746,22 @@ is shown read only, because the live tips keep the method they started with. If 
 after the sheet is prepared, the Qualification block says "Prepared with BANT; the call uses SPICED" with Refresh.
 One default for the call and the sheet: Essentials. With the switch off nothing of this applies and the call runs as before.
 
+**Preparation by the method (PB-112).** With the Sales call switch on, the Meeting Sheet is prepared by the call's
+method. Every criterion of the method that is not known yet gets a question in Questions for the call (the method's
+own question for that criterion, unless one about it is already there) and a row on top of the Gaps block, in the
+method's order. A row says the criterion and its state ("Budget: unknown, ask on the call" or "Budget: partly known"),
+then what is known with its source number, what is missing, where else to look (the CRM, earlier calls of this
+client, their website, LinkedIn by hand) and the question to ask. In the Qualification block an unknown criterion
+reads "Unknown, ask on the call", not "Not found", and it is not counted as not found on the right. A criterion that
+becomes known loses its row and its question; a question you edited stays, one you deleted does not come back.
+Changing the method in the Qualification header follows at once. A criterion you typed in yourself counts as known:
+its row reads "partly known" with your text. A red criterion (known, but bad, such as "No budget this year") reads
+"known, a risk". An approach method such as Challenger gets no rows and no questions: its criteria are your own moves
+on the call, not facts about the client. The live brief the tips read keeps the Sales-off wording ("Not found") and
+leaves out these rows; the method's questions stay only on the checklist and never count as answers, so a client
+question is not taken as already answered by the brief just because it holds the same question (the background lookup
+still runs). With the switch off the sheet is prepared as before.
+
 A questioning method suggests
 the next question of its sequence. Challenger tracks your own moves: a step counts as done when you made it and the
 client reacted, and the tip says "Not done yet: Teach"; it is never a score of the seller.
@@ -1767,6 +1783,21 @@ follow-up email lists the plan. Two more tips: Stakeholder (after 40% of the cal
 blocker spoke) and Price limit (red: your side offered more than a limit allows, with a phrase to walk it back). When
 the call has a HubSpot snapshot, its deal stage is matched to Discovery, Qualification, Proposal, Negotiation or
 Closing and sets which criteria are asked first; a stage that matches none changes nothing.
+
+**The call scored by its method (PB-113).** After a call with Sales on, the call page's Sales section scores each
+criterion of the call's method: 0 not covered, 1 partly, 2 covered, with a short quote (at most 20 words) and its time;
+a click on the time opens that line of the transcript. The criterion's menu has **Skip**: a criterion you left out on
+purpose counts as N/A, not as a miss (**Count it in the score again** undoes it). **Plan vs fact** compares the
+criteria planned in the prep (the ones the Meeting Sheet's Qualification block did not know yet when the call started)
+with what the call reached, as a share: plan 3, one covered and one partly gives 50%; criteria outside the plan count
+as a bonus, never as a minus. Without a Qualification block in the prep, or with one prepared for another method, it
+says "no plan from the prep". The next step
+shows its date and owner (the menu sets them) or **No next step**. **Deal risks** come from rules, not from a guess:
+no next step with a date, nobody known who decides, a stakeholder against, an objection without an answer, a
+competitor named, a price over the limit. **For the next call** lists up to 5 points: the planned criteria still open
+with their question, the objections without an answer, and agreeing on a dated next step. The same lines go to the
+Notion Sales section. The score uses what the live tracker already found during the call; there is no second model
+call. Sales off: nothing changes.
 
 Answer cards have a type: Answer, Competitor (a battlecard: "They win:", "We win:", "Trap:" with a question that
 shows your strength) or Price limit ("Limit: no more than 20% discount"). Settings > Projects > Answer cards has the
@@ -3087,7 +3118,12 @@ teams, organization projects and invites are managed in the Pacenote console, no
 
 - **Invites.** When someone invites your email to an organization, a line on Home and in Settings > Account says
   who invited you and where: **Join...** or **Decline**. Joining asks once whether new calls go there ("Use Acme for
-  new calls", on). Calls you already made stay in your personal space. The server sends no emails about invites.
+  new calls", on). Calls you already made stay in your personal space. The server sends no emails about invites yet.
+  The app is ready for the invitation email (PB-14): its Accept link `pacenote://invite/<id>` brings Pacenote forward
+  on Settings > Account with your open invites (after sign-in if the app was closed, within 3 minutes of the click),
+  and you join there with **Join...**; the link alone never joins. An invite that is no longer open (an invite link
+  works for 14 days, or it was answered, withdrawn or sent to another email) opens Home with a notice asking the
+  person who invited you to send a new one. A damaged invite link shows the same notice, not the one about calls.
 - **Where calls go.** Settings > Account > Organizations lists your personal space and every organization you are
   in, with your role and plan, and **New calls go to** (shown with more than one). A call keeps its organization once
   it is on the server; if you leave an organization (or it is deleted), its calls come back to your personal space.
@@ -3108,6 +3144,14 @@ teams, organization projects and invites are managed in the Pacenote console, no
   looks for all its words in the titles, summaries, decisions, tasks and risks of the calls that are not private,
   in the period you picked (the latest 2000 calls; pick a shorter period for more). The team's calls are kept in
   memory only and never written to your Mac.
+- **Sales scorecard in the Team tab (PB-113).** A sales call that is not private also sends the server its score by
+  the method: each criterion's score with its short quote (at most 20 words) and time, plan vs fact, whether the next
+  step has a date and an owner, and the kinds of the deal risks. Never what is known, the objections, the next step's
+  text, date or owner or the stakeholders' names; a short quote is what was said on the call, so it may still hold a name.
+  The colleague's call page then has a **Sales** section with that scorecard and the deal risk kinds, a call row shows "plan 50%", and above
+  the list **Sales calls: plan vs fact by rep** shows each person's share and its trend by week for the calls in the
+  list. It scores the call against the method, not the person. It needs a server that keeps the sales part; an older
+  server skips it and the rest of the call syncs as before.
 - **Who viewed my calls (0.20.0).** When a team lead or C-level sees your calls, Settings > Account > **Who viewed my
   calls** lists who opened which of your calls in the last 90 days. Opening a colleague's call, the team overview
   (once a day) and each search are recorded on the server; a search is recorded with the number of results, never
@@ -3292,6 +3336,18 @@ teams, organization projects and invites are managed in the Pacenote console, no
   where Start was pressed; its end says which preparation the call had: none, the chosen one, one Pacenote picked up
   by itself, or one that finished during the call. Never its name or text. Up to version 0.27.2 "has a brief" was
   always "no" (fixed in PB-89), so earlier numbers of it say nothing.
+  Call and tip quality (PB-93): once a call's quality file (`<stem>.quality.json`, on this Mac) is final, one
+  `call_quality` goes with the call's numbers: tips shown, how many came late, the delay (median and 90th
+  percentile, in seconds), retracted tips, your own ratings, questions asked and left open, the call type, its length
+  and its preparation, and why it was or was not scored (a code such as `short` or `no_brief`). On a scored call it
+  also carries the scores (average usefulness, shares of timely, correct and concrete tips), the scoring AI's provider
+  and model, and one `tip_scored` per scored tip (20 at most): kind, usefulness 1 to 5, on time, correct (yes, no,
+  unknown), concrete, repeated, a reason from a fixed list, the delay and your own rating of it. Never the words of
+  the call, the tip's text, the scoring AI's written reason or which tip it was. Scores go only with both Help improve
+  Pacenote and Rate tips on some calls on; an organization that turns analytics on gets the call's numbers, not the
+  scores. A scoring that one of these switches stopped while it waited or ran sends no scores at all, even after the
+  switch is back on: its call goes as not scored, with the switch as the reason. Each call is sent once (the file records it): the app looks for final quality files of the last 14 days at
+  launch and every hour. Only Pacenote staff see these events.
 
 ### 14.1z11 First run and readiness of a call (0.24.1, beta)
 
@@ -3346,6 +3402,14 @@ every run of a log starts with a header (date and time zone, app, Python and pac
 the date, files are appended and rotated by size. Help > Export diagnostics saves a zip of logs/ and state/ with the
 versions and the components (not your prompt additions or their log); the home folder is written as ~ and anything
 that looks like a key is cut.
+Since PB-99 app.log also notes a moment the app could not answer a click for more than about 350 ms (often from 250 ms), as
+`stall: main thread busy 412 ms (screen home)` (the screen's name only, never a call title).
+
+**Start call answers at once.** Start call (on Home, in its "Start tips for this call" banner, on a call's page and in
+Get ready) shows Starting… (with a small spinner on most of these buttons) the moment it is clicked and takes no second
+click until the call has started or said why it cannot; the checks before a call (the audio helper, Local AI) no longer
+freeze the window. A second click on Get ready brings the window that is already open to the front, with what was typed
+in it, instead of opening another one.
 
 **A participant's voice is named right away.** When a voice matches a person in the voice library closely (cosine
 0.72 or more, clearly ahead of the next person) and that person is a participant of this call (Start call or the

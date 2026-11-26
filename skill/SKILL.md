@@ -418,7 +418,7 @@ Generated from `rules/sales.yaml` and `rules/crm.yaml`; do not edit here.
 - Preparation, questions: Questions to ask: the questions that close the gaps.
 - Preparation, goal: Goal of this call: one desired next step.
 - After the call, section: The call page and the Notion meeting page get a Sales section: the criteria (state, what is known, quote), the objections and how they were answered, the next step with its date, and a suggested deal stage (a suggestion only).
-- After the call, scorecard: For the PM only: criteria known, the PM's share of talk, open questions, whether there is a next step with a date. Facts of the call only, never a rating of people. Kept with the call (<stem>.sales.json); Statistics can filter sales calls.
+- After the call, scorecard: For the PM: criteria known, the PM's share of talk, open questions, whether there is a next step with a date. Facts of the call only, never a rating of people. Kept with the call (<stem>.sales.json); Statistics can filter sales calls. A team lead sees only the score by the method (after_call > team).
 - After the call, followup: a recap of the pain, the value, what was agreed, the next step and the mutual action plan (owners, dates)
 - After the call, blocks: S1: the call page, the Notion Sales section and <stem>.sales.json also hold the stakeholders (role, stance), the mutual action plan, the competitors named, the prices said, any limit breach and the CRM stage. Empty: left out.
 - Stage `discovery` Discovery: matched by appointment, discovery, lead, intro, new, contact, знайомство, лід; asks first situation, pain, problem, surface_problem, identify_pain, goals, need, metrics.
