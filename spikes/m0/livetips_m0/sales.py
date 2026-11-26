@@ -21,14 +21,19 @@ def short_quote(s, n: int = QUOTE_WORDS) -> str:
     return " ".join(w) if len(w) <= n else " ".join(w[:n]) + "..."
 
 
-def plan_from_sheet(sheet: Optional[dict], keys: List[str]) -> Optional[List[str]]:
+def plan_from_sheet(sheet: Optional[dict], keys: List[str], method: Optional[str] = None,
+                    default_method: str = "general") -> Optional[List[str]]:
     """PB-113 (SX6): the call plan of the prep, the method's criteria the Meeting Sheet's Qualification block has not
     known yet (level other than green, the same rule as the prep's Gaps rows, PB-112), in the method's order.
-    None: no prep with a visible Qualification block (no plan), or a block whose criteria are all outside this
-    method (the prep was made for another method, so it says nothing about this one)."""
+    None: no prep with a visible Qualification block (no plan), or a block built with another method than the call's
+    (the block's own method, a block without one is the default method's, as the sheet and the call page read it;
+    methods can share criteria, so the keys alone do not tell). Without the call's method: a block whose criteria are
+    all outside this method."""
     from .sheet.readiness import _block, _level, _live
     qual = _block(sheet, "qualification") if isinstance(sheet, dict) else None
     if qual is None or qual.get("visible", True) is False:
+        return None
+    if method and str(qual.get("method") or default_method).strip() != method:
         return None
     seen = {(f.get("value") or {}).get("key") for f in qual.get("facts") or [] if isinstance(f, dict) and _live(f)} - {None}
     if seen and not seen & set(keys):
@@ -365,7 +370,7 @@ class SalesTracker:
     def set_plan(self, sheet: Optional[dict]) -> None:
         """PB-113 (SX6): the plan is taken once, from the prep as it was when the call started."""
         if self.plan is None:
-            self.plan = plan_from_sheet(sheet, list(self.deal))
+            self.plan = plan_from_sheet(sheet, list(self.deal), self.method, self.rules.get("default_method", "general"))
 
     def fix(self, key: str, state: str, what: str = "") -> None:
         """The PM's click in the Deal tab wins over the model (rules/learning.yaml > deal_edit). PB-113: "skip" marks

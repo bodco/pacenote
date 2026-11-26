@@ -423,7 +423,8 @@ after_call:
     plan: >-
       The prep's plan: the method's criteria the Meeting Sheet's Qualification block did not know yet (level other than
       green, the same rule as the prep's Gaps rows), taken once when the call starts. No visible Qualification block,
-      or one with no criterion of this method (a prep for another method): no plan, no share.
+      or one built with another method than the call's (the block's own method; a block without one is the default
+      method's; methods share criteria, so the keys alone do not tell): no plan, no share.
     plan_vs_fact: >-
       share = points of the planned criteria / (2 x planned), half up to whole percent; a skipped criterion leaves the
       plan; criteria outside the plan that moved are counted as "outside the plan", never a minus. Example: plan 3,

@@ -14,10 +14,13 @@ def tracker(method="bant", lang="en"):
     return SalesTracker(Rules().sales, method, lang, [], 1800)
 
 
-def sheet(levels, visible=True):
+def sheet(levels, visible=True, method="bant"):
     facts = [{"id": "f" + k, "status": "not_found" if lv == "not_found" else "found",
               "value": {"key": k, "level": "unknown" if lv == "not_found" else lv}} for k, lv in levels.items()]
-    return {"schema": "pacenote.sheet/1", "blocks": [{"type": "qualification", "method": "bant", "visible": visible, "facts": facts}]}
+    block = {"type": "qualification", "visible": visible, "facts": facts}
+    if method:
+        block["method"] = method
+    return {"schema": "pacenote.sheet/1", "blocks": [block]}
 
 
 def test_the_shared_table_scores_like_the_app():
@@ -48,6 +51,25 @@ def test_the_plan_is_what_the_prep_did_not_know_yet():
     assert plan_from_sheet(None, keys) is None and plan_from_sheet({"blocks": []}, keys) is None
     assert plan_from_sheet(sheet({"metrics": "green", "champion": "unknown"}), keys) is None, \
         "a prep for another method (no criterion of this one) plans nothing, not everything"
+
+
+def test_a_prep_for_another_method_plans_nothing_even_when_the_methods_share_criteria():
+    # bant and gpctba share budget, authority and timeline: the block's own method decides, not its keys
+    bant = {"budget": "green", "authority": "unknown", "need": "red", "timeline": "yellow"}
+    t = tracker("gpctba")
+    assert {"budget", "authority", "timeline"} <= set(t.deal), "the overlap this test is about"
+    t.set_plan(sheet(bant, method="bant"))
+    assert t.plan is None, "a BANT prep on a GPCTBA call gives no plan"
+    t = tracker("bant")
+    t.set_plan(sheet(bant, method="bant"))
+    assert t.plan == ["authority", "need", "timeline"], "the same method still plans"
+    # a block without a method was built with the default one (general), as the sheet and the call page read it
+    t = tracker("bant")
+    t.set_plan(sheet(bant, method=None))
+    assert t.plan is None, "a block without a method is a general prep, not a BANT one"
+    t = tracker("general")
+    t.set_plan(sheet({"pain": "green"}, method=None))
+    assert t.plan == [k for k in t.deal if k != "pain"], "a block without a method plans a general call"
 
 
 def test_the_tracker_keeps_the_plan_from_the_start_and_skip_is_na():
