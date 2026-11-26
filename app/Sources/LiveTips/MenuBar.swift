@@ -216,7 +216,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // PB-14: the invitation email's pacenote://invite/<id> opens Settings > Account with the open invites (it waits
         // for sign-in and Home like a call link; the pending time is shared, the newest link wins)
         // (a damaged invite link waits the same way with an empty id and gets the invite notice, not the call one)
-        if let invite = urls.lazy.compactMap({ InviteLink.id(of: $0) }).first ?? (urls.contains(where: InviteLink.isInvite) ? "" : nil) {
+        if let invite = InviteLink.pick(urls) {
             pendingInviteLink = invite
             pendingCallLink = nil
             pendingCallLinkAt = Date()
@@ -241,38 +241,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// A call this Mac does not have (unknown id, removed file, a colleague's call) gets a notice on Home, no alert.
     @MainActor func takePendingCallLink() {
         if let invite = pendingInviteLink {
-            guard CallLink.stillWanted(receivedAt: pendingCallLinkAt, now: Date()) else {
-                pendingInviteLink = nil; AppLog.app("invite link: dropped (waited too long for sign-in or Home)"); return
-            }
-            guard homeReady else { return }
             let a = PacenoteAccount.shared
-            let onboarded = UserDefaults.standard.bool(forKey: "onboardingDone") || UserDefaults.standard.bool(forKey: "onboarded")
-            guard PacenoteServer.gate(sessionKnown: a.sessionKnown, signedIn: a.signedIn, onboarded: onboarded, callLive: callIsLive) == .home else { return }
-            pendingInviteLink = nil
-            if invite.isEmpty {
+            // PB-14: the gate with the 2FA setup flag, like routeSignIn (the link waits through a required setup)
+            let gate: () -> PacenoteServer.Gate = {
+                let onboarded = UserDefaults.standard.bool(forKey: "onboardingDone") || UserDefaults.standard.bool(forKey: "onboarded")
+                return PacenoteServer.gate(sessionKnown: a.sessionKnown, signedIn: a.signedIn, onboarded: onboarded,
+                                           callLive: self.callIsLive, twoFactorSetup: a.twoFactorGate)
+            }
+            switch InviteLink.step(id: invite, receivedAt: pendingCallLinkAt, now: Date(), homeReady: homeReady, gate: gate()) {
+            case .wait: return
+            case .drop:
+                pendingInviteLink = nil; AppLog.app("invite link: dropped (waited too long for sign-in or Home)"); return
+            case .notice:
+                pendingInviteLink = nil
                 openHome()
                 NoticeCenter.shared.post(L("org.invite.link.notOpen"), level: .warning)
                 return
+            case .fetch:
+                pendingInviteLink = nil
             }
+            let stamp = pendingCallLinkAt
             Task { @MainActor in
                 // open: Settings > Account shows it on top with Join...; not open: Home with the notice (the
                 // organizations section with no invites sits under Advanced, where the line would not be seen)
                 let key = await a.inviteLinkProblem(invite)
-                // a call started or the person signed out during the request: wait again (routeSignIn takes it after
-                // the call or the sign-in, stillWanted still drops it), unless a newer link came meanwhile
-                let onboardedNow = UserDefaults.standard.bool(forKey: "onboardingDone") || UserDefaults.standard.bool(forKey: "onboarded")
-                guard self.homeReady, PacenoteServer.gate(sessionKnown: a.sessionKnown, signedIn: a.signedIn, onboarded: onboardedNow,
-                                                          callLive: self.callIsLive) == .home else {
-                    if self.pendingInviteLink == nil, self.pendingCallLink == nil {
-                        self.pendingInviteLink = invite
-                        AppLog.app("invite link: waiting again (left Home during the request)")
-                    } else { AppLog.app("invite link: dropped (a newer link came during the request)") }
-                    return
-                }
-                if let key {
+                // a newer link came during the request: it wins; the app left Home (sign-out, a required 2FA setup): wait
+                // again (routeSignIn takes it later, stillWanted still drops it after 3 minutes from the first arrival)
+                switch InviteLink.after(sameLink: self.pendingCallLinkAt == stamp, homeReady: self.homeReady, gate: gate(), problem: key) {
+                case .drop: AppLog.app("invite link: dropped (a newer link came during the request)")
+                case .waitAgain:
+                    self.pendingInviteLink = invite
+                    AppLog.app("invite link: waiting again (left Home during the request)")
+                case .notice(let k):
                     self.openHome()
-                    NoticeCenter.shared.post(L(key), level: .warning)
-                } else { SettingsWindow.show(tab: "account") }
+                    NoticeCenter.shared.post(L(k), level: .warning)
+                case .settings: SettingsWindow.show(tab: "account")
+                }
             }
             return
         }

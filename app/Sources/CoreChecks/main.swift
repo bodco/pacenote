@@ -6788,6 +6788,36 @@ func inviteLinkPB14() {
     expect(InviteLink.problem(id: id, open: [id.uppercased(), "other"], loaded: true) == nil, "PB-14: open invite: its line is the answer")
     expect(InviteLink.problem(id: id, open: ["other"], loaded: true) == "org.invite.link.notOpen", "PB-14: expired or used: explain")
     expect(InviteLink.problem(id: id, open: [], loaded: false) == nil, "PB-14: invites not loaded: claim nothing")
+    // which opened link is the invite (application(open:))
+    let u = { (s: String) in URL(string: s)! }
+    expect(InviteLink.pick([u(InviteLink.url(id: id))]) == id, "PB-14: pick: a good invite link")
+    expect(InviteLink.pick([u("pacenote://invite/abc")]) == "", "PB-14: pick: a damaged invite link waits with an empty id")
+    expect(InviteLink.pick([u("pacenote://call/2026-11-25-1455-acme-demo")]) == nil, "PB-14: pick: a call link is left to PB-117")
+    expect(InviteLink.pick([u("file:///tmp/demo.m4a")]) == nil, "PB-14: pick: a file is left to Transcribe")
+    expect(InviteLink.pick([u("pacenote://call/x"), u(InviteLink.url(id: id))]) == id, "PB-14: pick: an invite beats a call link")
+    expect(InviteLink.pick([u("pacenote://invite/abc"), u(InviteLink.url(id: id))]) == id, "PB-14: pick: a good id beats a damaged one")
+    // what a waiting link does now (takePendingCallLink)
+    let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+    expect(InviteLink.step(id: id, receivedAt: t0, now: t0 + 10, homeReady: true, gate: .home) == .fetch, "PB-14: step: at Home, load invites")
+    expect(InviteLink.step(id: "", receivedAt: t0, now: t0 + 10, homeReady: true, gate: .home) == .notice, "PB-14: step: damaged link, notice")
+    expect(InviteLink.step(id: id, receivedAt: t0, now: t0 + 10, homeReady: false, gate: .home) == .wait, "PB-14: step: first screen not up, wait")
+    for g: PacenoteServer.Gate in [.loading, .signIn, .afterCall, .onboarding, .twoFactorSetup] {
+        expect(InviteLink.step(id: id, receivedAt: t0, now: t0 + 10, homeReady: true, gate: g) == .wait, "PB-14: step: \(g), wait")
+    }
+    expect(InviteLink.step(id: id, receivedAt: t0, now: t0 + 3600, homeReady: true, gate: .home) == .drop, "PB-14: step: waited too long, drop")
+    // a required 2FA setup holds the link (the gate the app passes includes the flag)
+    expect(InviteLink.step(id: id, receivedAt: t0, now: t0 + 10, homeReady: true,
+                           gate: PacenoteServer.gate(sessionKnown: true, signedIn: true, onboarded: true, callLive: false,
+                                                     twoFactorSetup: true)) == .wait, "PB-14: step: 2FA setup required, wait")
+    // when the invites came back
+    expect(InviteLink.after(sameLink: true, homeReady: true, gate: .home, problem: nil) == .settings, "PB-14: after: open, Settings > Account")
+    expect(InviteLink.after(sameLink: true, homeReady: true, gate: .home, problem: "org.invite.link.notOpen") == .notice("org.invite.link.notOpen"),
+           "PB-14: after: not open, Home notice")
+    expect(InviteLink.after(sameLink: true, homeReady: true, gate: .afterCall, problem: nil) == .waitAgain, "PB-14: after: left Home, wait again")
+    expect(InviteLink.after(sameLink: true, homeReady: true, gate: .twoFactorSetup, problem: nil) == .waitAgain, "PB-14: after: 2FA setup, wait again")
+    // round 2 race: a second link came during the first request; only the newest opens a screen
+    expect(InviteLink.after(sameLink: false, homeReady: true, gate: .home, problem: nil) == .drop, "PB-14: after: a newer link came, drop")
+    expect(InviteLink.after(sameLink: false, homeReady: true, gate: .signIn, problem: nil) == .drop, "PB-14: after: a newer link came, never wait again")
     let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     for lang in ["en", "uk"] {
         let d = (try? Data(contentsOf: dir.appendingPathComponent("Resources/i18n/\(lang).json")))
