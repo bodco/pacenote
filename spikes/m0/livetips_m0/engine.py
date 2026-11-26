@@ -633,7 +633,9 @@ def brief_covers(question: str, brief: str, share: float = 0.6) -> bool:
     stems = {w[:5] for w in words if w not in _STOP}
     if not stems:
         return True
-    text = (brief or "").lower()
+    # PB-112: the method's questions on the checklist (Sales on, a sheet without an agenda block) are questions, not
+    # answers: their lines do not count (Sales off has none)
+    text = "\n".join(ln for ln in (brief or "").splitlines() if "<!-- agenda:q-method-" not in ln).lower()
     if not text.strip() or text.strip().startswith("(no brief)") and len(text.strip()) < 20:
         return False
     hit = sum(1 for st in stems if st in text)

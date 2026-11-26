@@ -648,6 +648,8 @@ enum SheetOpen {
 enum SheetLabels {
     static func status(_ f: SheetFact) -> (text: String, icon: String, color: Color)? {
         switch f.status {
+        case .notFound where f.askOnCall:      // PB-112 (SX5): Sales on, a criterion to ask about, not a dead end
+            return (L("sheet.ui.status.askOnCall"), "questionmark.bubble", PN.C.pending)
         case .notFound: return (L("sheet.ui.status.notFound"), "questionmark.circle", PN.C.pending)
         case .needsCheck: return (L("sheet.ui.status.check"), "exclamationmark.circle", PN.C.pending)
         case .conflict: return (L("sheet.ui.status.conflict"), "arrow.left.arrow.right.circle", PN.C.pending)

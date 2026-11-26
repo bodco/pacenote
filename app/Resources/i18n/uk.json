@@ -3099,6 +3099,7 @@
  "sheet.ui.status.conflict": "Суперечність",
  "sheet.ui.status.edited": "Змінено",
  "sheet.ui.status.notFound": "Не знайдено",
+ "sheet.ui.status.askOnCall": "Невідомо, спитайте на дзвінку",
  "sheet.ui.status.old": "Застаріле",
  "sheet.ui.step.1": "Зустріч",
  "sheet.ui.step.2": "Що готуємо",

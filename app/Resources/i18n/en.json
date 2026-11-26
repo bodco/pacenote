@@ -3099,6 +3099,7 @@
  "sheet.ui.status.conflict": "Conflict",
  "sheet.ui.status.edited": "Edited",
  "sheet.ui.status.notFound": "Not found",
+ "sheet.ui.status.askOnCall": "Unknown, ask on the call",
  "sheet.ui.status.old": "Old",
  "sheet.ui.step.1": "Meeting",
  "sheet.ui.step.2": "What to prepare",
