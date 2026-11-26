@@ -3320,7 +3320,7 @@ The model is WeSpeaker ResNet34-LM trained on VoxCeleb, CC BY 4.0.
   the icon: Pacenote's own Notion requests (Settings, setup, the Notion pickers), the meeting page after a call and
   every HubSpot request; the other Notion tools (local copy, risk register) do not feed it yet.
 - **Platform health badge (staff).** For Pacenote staff the Console tab title gets a dot when the server's health check
-  of external services is in Warning (orange) or Alarm (red); open Console > Platform > Health for the details. The app
+  of external services is in Warning (orange) or Alarm (red); the details will be on Platform > Health once the server side ships. The app
   asks `GET /v1/console/health/summary` at most every 15 minutes, only for staff. Without an answer (a server that does
   not have the check yet, an error) there is no dot, so the badge never depends on the service that failed. The
   answer the app expects (the contract for the server side): `200` with
