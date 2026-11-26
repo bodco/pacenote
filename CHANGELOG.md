@@ -12,8 +12,8 @@ Pacenote. Earlier versions are described in the commit messages and in
   of the call) with what the call reached, as a share; the next step shows its date and owner or "No next step"; Deal
   risks (by rule) and a short For the next call list follow. The Notion Sales section gets the same lines. It uses
   what the live tracker already found, no second model call. In the Team tab a team lead sees the scorecard of a
-  colleague's sales call (short quotes, no names) and plan vs fact per rep by week; **needs the server part:** `PUT
-  /v1/calls/{id}/sales`, and `sales` in the call detail and `sales_plan_share` in the call list (rules/sales.yaml >
+  colleague's sales call (short quotes; no stakeholder names, owner or what is known) and plan vs fact per rep by
+  week; **needs the server part:** `PUT /v1/calls/{id}/sales`, and `sales` in the call detail and `sales_plan_share` in the call list (rules/sales.yaml >
   after_call > team); with a server that does not have them the rest of the call syncs as before and the Team tab
   shows no Sales section. Sales off: nothing changes.
 - **A link to a call page (PB-117).** The "..." menu of a past call page has Copy link, next to Open in Notion: it

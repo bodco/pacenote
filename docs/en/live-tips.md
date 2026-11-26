@@ -3125,10 +3125,11 @@ teams, organization projects and invites are managed in the Pacenote console, no
 - **Sales scorecard in the Team tab (PB-113).** A sales call that is not private also sends the server its score by
   the method: each criterion's score with its short quote (at most 20 words) and time, plan vs fact, whether the next
   step has a date and an owner, and the kinds of the deal risks. Never what is known, the objections, the next step's
-  text or any name. The colleague's call page then has a **Sales** section with that scorecard, a call row shows
-  "plan 50%", and above the list **Sales calls: plan vs fact by rep** shows each person's share and its trend by week
-  for the calls in the list. It scores the call against the method, not the person. It needs a server that keeps the
-  sales part; an older server skips it and the rest of the call syncs as before.
+  text, its owner or the stakeholders' names; a short quote is what was said on the call, so it may still hold a name.
+  The colleague's call page then has a **Sales** section with that scorecard, a call row shows "plan 50%", and above
+  the list **Sales calls: plan vs fact by rep** shows each person's share and its trend by week for the calls in the
+  list. It scores the call against the method, not the person. It needs a server that keeps the sales part; an older
+  server skips it and the rest of the call syncs as before.
 - **Who viewed my calls (0.20.0).** When a team lead or C-level sees your calls, Settings > Account > **Who viewed my
   calls** lists who opened which of your calls in the last 90 days. Opening a colleague's call, the team overview
   (once a day) and each search are recorded on the server; a search is recorded with the number of results, never

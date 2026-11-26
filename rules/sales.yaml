@@ -442,7 +442,8 @@ after_call:
   team: >-
     PB-113: for a team lead's Team tab the app sends the sales part (PUT /v1/calls/{id}/sales): the method, each
     criterion's score with its short quote and time, plan vs fact, the next step's state and date, the kinds of
-    the risks. Never what is known, the objections, the next step's text or any name. Not for a private call.
+    the risks. Never what is known, the objections, the next step's text, its owner or the stakeholders' names (a
+    short quote is what was said on the call, so it may still hold a name). Not for a private call.
     A server without the part answers 404 or 405 and the app skips it. The Team tab shows the scorecard per call
     and plan vs fact per rep by week (from the loaded list, list items carry sales_plan_share). A score of the
     call against the method, not a rating of the person.
