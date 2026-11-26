@@ -7226,6 +7226,82 @@ func callLinkPB117() {
     }
 }
 callLinkPB117()
+/// PB-14 (owner 25.11): the invitation email's Accept, pacenote://invite/<id>, brings the app to the open invites.
+func inviteLinkPB14() {
+    let id = "01234567-89ab-cdef-0123-456789abcdef"
+    expect(InviteLink.url(id: id) == "pacenote://invite/\(id)", "PB-14: link of an invite")
+    expect(URL(string: InviteLink.url(id: id)).flatMap { InviteLink.id(of: $0) } == id, "PB-14: the link parses back")
+    expect(URL(string: "PACENOTE://Invite/\(id.uppercased())").flatMap { InviteLink.id(of: $0) } == id, "PB-14: any case, id lower-cased")
+    // r8: one trailing slash (a mail client or a link shortener may add it) still names the invite
+    expect(URL(string: "pacenote://invite/\(id)/").flatMap { InviteLink.id(of: $0) } == id, "PB-14: trailing slash keeps the id")
+    // not an invite link: no id, not a UUID, a nested path, a call link, another scheme
+    for bad in ["pacenote://invite/", "pacenote://invite//", "pacenote://invite/\(id)//", "pacenote://invite","pacenote://invite/abc", "pacenote://invite/\(id)/accept",
+                "pacenote://invite/..", "pacenote://call/\(id)", "https://invite/\(id)"] {
+        expect(URL(string: bad).flatMap { InviteLink.id(of: $0) } == nil, "PB-14: \(bad) is not an invite link")
+    }
+    // a damaged invite link is still an invite link (invite notice, never the "not a call" one)
+    for damaged in ["pacenote://invite/", "pacenote://invite", "pacenote://invite/abc", "pacenote://invite/\(id)/accept",
+                    "pacenote://invite/..", "PACENOTE://INVITE/abc", InviteLink.url(id: id)] {
+        expect(URL(string: damaged).map(InviteLink.isInvite) == true, "PB-14: \(damaged) gets the invite notice")
+    }
+    for other in ["pacenote://call/\(id)", "https://invite/\(id)", "pacenote://invites/\(id)"] {
+        expect(URL(string: other).map(InviteLink.isInvite) == false, "PB-14: \(other) is not an invite link at all")
+    }
+    // a call link is still a call link, an invite link is not a call (it never gets the "not a call" notice)
+    expect(URL(string: "pacenote://call/2026-11-25-1455-acme-demo").flatMap { CallLink.id(of: $0) } == "2026-11-25-1455-acme-demo",
+           "PB-14: call links unchanged")
+    expect(URL(string: InviteLink.url(id: id)).flatMap { CallLink.id(of: $0) } == nil, "PB-14: an invite link is not a call link")
+    // what the app says after loading the open invites
+    expect(InviteLink.problem(id: id, open: [id.uppercased(), "other"], loaded: true) == nil, "PB-14: open invite: its line is the answer")
+    expect(InviteLink.problem(id: id, open: ["other"], loaded: true) == "org.invite.link.notOpen", "PB-14: expired or used: explain")
+    expect(InviteLink.problem(id: id, open: [], loaded: false) == nil, "PB-14: invites not loaded: claim nothing")
+    // round 4: a 200 answer that is not a list counts as no answer (never a false "no longer open")
+    for bad in ["", "not json", "{\"invites\": []}", "null", "[1, 2]"] {
+        expect(PacenoteServer.inviteList(Data(bad.utf8)) == nil, "PB-14: unreadable invites body '\(bad)' is no answer")
+    }
+    expect(PacenoteServer.inviteList(Data("[]".utf8))?.isEmpty == true, "PB-14: an empty list is a real answer")
+    let one = PacenoteServer.inviteList(Data("[{\"id\": \"\(id)\", \"org_id\": \"o1\", \"org_name\": \"Acme\"}]".utf8))
+    expect(one.map { PacenoteServer.invites($0).map(\.id) } == [id], "PB-14: a good body gives its invite")
+    // which opened link is the invite (application(open:))
+    let u = { (s: String) in URL(string: s)! }
+    expect(InviteLink.pick([u(InviteLink.url(id: id))]) == id, "PB-14: pick: a good invite link")
+    expect(InviteLink.pick([u("pacenote://invite/abc")]) == "", "PB-14: pick: a damaged invite link waits with an empty id")
+    expect(InviteLink.pick([u("pacenote://call/2026-11-25-1455-acme-demo")]) == nil, "PB-14: pick: a call link is left to PB-117")
+    expect(InviteLink.pick([u("file:///tmp/demo.m4a")]) == nil, "PB-14: pick: a file is left to Transcribe")
+    expect(InviteLink.pick([u("pacenote://call/x"), u(InviteLink.url(id: id))]) == id, "PB-14: pick: an invite beats a call link")
+    expect(InviteLink.pick([u("pacenote://invite/abc"), u(InviteLink.url(id: id))]) == id, "PB-14: pick: a good id beats a damaged one")
+    // what a waiting link does now (takePendingCallLink)
+    let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+    expect(InviteLink.step(id: id, receivedAt: t0, now: t0 + 10, homeReady: true, gate: .home) == .fetch, "PB-14: step: at Home, load invites")
+    expect(InviteLink.step(id: "", receivedAt: t0, now: t0 + 10, homeReady: true, gate: .home) == .notice, "PB-14: step: damaged link, notice")
+    expect(InviteLink.step(id: id, receivedAt: t0, now: t0 + 10, homeReady: false, gate: .home) == .wait, "PB-14: step: first screen not up, wait")
+    for g: PacenoteServer.Gate in [.loading, .signIn, .afterCall, .onboarding, .twoFactorSetup] {
+        expect(InviteLink.step(id: id, receivedAt: t0, now: t0 + 10, homeReady: true, gate: g) == .wait, "PB-14: step: \(g), wait")
+    }
+    expect(InviteLink.step(id: id, receivedAt: t0, now: t0 + 3600, homeReady: true, gate: .home) == .drop, "PB-14: step: waited too long, drop")
+    // a required 2FA setup holds the link (the gate the app passes includes the flag)
+    expect(InviteLink.step(id: id, receivedAt: t0, now: t0 + 10, homeReady: true,
+                           gate: PacenoteServer.gate(sessionKnown: true, signedIn: true, onboarded: true, callLive: false,
+                                                     twoFactorSetup: true)) == .wait, "PB-14: step: 2FA setup required, wait")
+    // when the invites came back
+    expect(InviteLink.after(sameLink: true, homeReady: true, gate: .home, problem: nil) == .settings, "PB-14: after: open, Settings > Account")
+    expect(InviteLink.after(sameLink: true, homeReady: true, gate: .home, problem: "org.invite.link.notOpen") == .notice("org.invite.link.notOpen"),
+           "PB-14: after: not open, Home notice")
+    expect(InviteLink.after(sameLink: true, homeReady: true, gate: .afterCall, problem: nil) == .waitAgain, "PB-14: after: left Home, wait again")
+    expect(InviteLink.after(sameLink: true, homeReady: true, gate: .twoFactorSetup, problem: nil) == .waitAgain, "PB-14: after: 2FA setup, wait again")
+    // round 2 race: a second link came during the first request; only the newest opens a screen
+    expect(InviteLink.after(sameLink: false, homeReady: true, gate: .home, problem: nil) == .drop, "PB-14: after: a newer link came, drop")
+    expect(InviteLink.after(sameLink: false, homeReady: true, gate: .signIn, problem: nil) == .drop, "PB-14: after: a newer link came, never wait again")
+    let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    for lang in ["en", "uk"] {
+        let d = (try? Data(contentsOf: dir.appendingPathComponent("Resources/i18n/\(lang).json")))
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: String] } ?? [:]
+        let t = d["org.invite.link.notOpen"] ?? ""
+        expect(t.contains("14"), "PB-14: \(lang) says the link works 14 days")
+        expect(!t.isEmpty && !t.contains("\u{2014}") && !t.contains("\u{2013}"), "PB-14: \(lang) text, no long dash")
+    }
+}
+inviteLinkPB14()
 // MARK: PB-12 (owner 25.11): two-factor sign-in, the app part (the server checks the codes)
 func twoFactorPB12() {
     typealias T = TwoFactor

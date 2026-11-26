@@ -38,6 +38,14 @@ Pacenote. Earlier versions are described in the commit messages and in
   week; **needs the server part:** `PUT /v1/calls/{id}/sales`, and `sales` in the call detail and `sales_plan_share` in the call list (rules/sales.yaml >
   after_call > team); with a server that does not have them the rest of the call syncs as before and the Team tab
   shows no Sales section. Sales off: nothing changes.
+- **Invitation link opens the app, the app part of service emails (PB-14).** A `pacenote://invite/<id>` link (the
+  Accept button the invitation email will carry) brings Pacenote forward on Settings > Account with the open invites
+  fresh from the server, after sign-in if the app was closed (within 3 minutes of the click); joining stays a click on
+  Join... in the app, the link never joins by itself. An invite that is no longer open (expired after 14 days,
+  answered, withdrawn or sent to another email) opens Home with a notice asking the person who invited you for a new
+  one, in English or Ukrainian; a damaged invite link gets the same notice, never the one about calls. The emails
+  themselves (invitation, security notices, inactive account warnings, plan requests, new device sign-in, 2FA
+  recovery) are server work and are not in this release.
 - **A link to a call page (PB-117).** The "..." menu of a past call page has Copy link, next to Open in Notion: it
   copies `pacenote://call/<id>` (the id is the transcript's name, so the link survives moving the call to another
   project). Paste it in Notion, Slack or a task; opening it on a Mac with Pacenote brings Pacenote forward on that call

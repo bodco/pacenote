@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var homeReady = false           // PB-117: the first screen is up (Home after the saved keys were read)
     var pendingCallLink: String?    // PB-117: a pacenote://call/<id> link waiting for sign-in and Home ("" = not a call link)
     var pendingCallLinkAt = Date.distantPast
+    var pendingInviteLink: String?  // PB-14: a pacenote://invite/<id> link (the invitation email) waiting the same way
     var aiRouteWatch: AnyCancellable?     // 0.24.1 (F3): the AI of every job follows the accounts' sign-in
 
     var config: AppConfig { AppConfig.load(from: AppPaths.config) }
@@ -215,8 +216,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// 0.8.6 (B): an audio or video file dropped on the Dock icon (or opened with Pacenote) opens Transcribe a recording.
     func application(_ application: NSApplication, open urls: [URL]) {
+        // PB-14: the invitation email's pacenote://invite/<id> opens Settings > Account with the open invites (it waits
+        // for sign-in and Home like a call link; the pending time is shared, the newest link wins)
+        // (a damaged invite link waits the same way with an empty id and gets the invite notice, not the call one)
+        if let invite = InviteLink.pick(urls) {
+            pendingInviteLink = invite
+            pendingCallLink = nil
+            pendingCallLinkAt = Date()
+            AppLog.app("invite link: received\(invite.isEmpty ? " (not an invite id)" : "")")
+            MainActor.assumeIsolated { if !gatedToSignIn() { takePendingCallLink() } }
+            return
+        }
         // PB-117: a pacenote://call/<id> link opens that call page (never a recording to transcribe)
         if let link = urls.first(where: { CallLink.isPacenote($0) }) {
+            pendingInviteLink = nil
             pendingCallLink = CallLink.id(of: link) ?? ""
             pendingCallLinkAt = Date()
             AppLog.app("call link: received (\(pendingCallLink?.isEmpty == true ? "not a call link" : "call"))")
@@ -230,6 +243,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// PB-117: opens the call page of a waiting link once the app is in (signed in, onboarded, first screen up).
     /// A call this Mac does not have (unknown id, removed file, a colleague's call) gets a notice on Home, no alert.
     @MainActor func takePendingCallLink() {
+        if let invite = pendingInviteLink {
+            let a = PacenoteAccount.shared
+            // PB-14: the gate with the 2FA setup flag, like routeSignIn (the link waits through a required setup)
+            let gate: () -> PacenoteServer.Gate = {
+                let onboarded = UserDefaults.standard.bool(forKey: "onboardingDone") || UserDefaults.standard.bool(forKey: "onboarded")
+                return PacenoteServer.gate(sessionKnown: a.sessionKnown, signedIn: a.signedIn, onboarded: onboarded,
+                                           callLive: self.callIsLive, twoFactorSetup: a.twoFactorGate)
+            }
+            switch InviteLink.step(id: invite, receivedAt: pendingCallLinkAt, now: Date(), homeReady: homeReady, gate: gate()) {
+            case .wait: return
+            case .drop:
+                pendingInviteLink = nil; AppLog.app("invite link: dropped (waited too long for sign-in or Home)"); return
+            case .notice:
+                pendingInviteLink = nil
+                openHome()
+                NoticeCenter.shared.post(L("org.invite.link.notOpen"), level: .warning)
+                return
+            case .fetch:
+                pendingInviteLink = nil
+            }
+            let stamp = pendingCallLinkAt
+            Task { @MainActor in
+                // open: Settings > Account shows it on top with Join...; not open: Home with the notice (the
+                // organizations section with no invites sits under Advanced, where the line would not be seen)
+                let key = await a.inviteLinkProblem(invite)
+                // a newer link came during the request: it wins; the app left Home (sign-out, a required 2FA setup): wait
+                // again (routeSignIn takes it later, stillWanted still drops it after 3 minutes from the first arrival)
+                switch InviteLink.after(sameLink: self.pendingCallLinkAt == stamp, homeReady: self.homeReady, gate: gate(), problem: key) {
+                case .drop: AppLog.app("invite link: dropped (a newer link came during the request)")
+                case .waitAgain:
+                    self.pendingInviteLink = invite
+                    AppLog.app("invite link: waiting again (left Home during the request)")
+                case .notice(let k):
+                    self.openHome()
+                    NoticeCenter.shared.post(L(k), level: .warning)
+                case .settings: SettingsWindow.show(tab: "account")
+                }
+            }
+            return
+        }
         guard let id = pendingCallLink else { return }
         guard CallLink.stillWanted(receivedAt: pendingCallLinkAt, now: Date()) else {
             pendingCallLink = nil; AppLog.app("call link: dropped (waited too long for sign-in or Home)"); return

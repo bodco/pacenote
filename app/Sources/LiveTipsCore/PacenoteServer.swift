@@ -250,6 +250,12 @@ public enum PacenoteServer {
         return f.date(from: s) ?? ISO8601DateFormatter().date(from: s)
     }
 
+    /// PB-14: the body of GET /v1/invites as a list; nil when it is not a JSON array of objects (an unreadable answer
+    /// counts as no answer, so an invite link never says "no longer open" because of it).
+    public static func inviteList(_ body: Data) -> [[String: Any]]? {
+        (try? JSONSerialization.jsonObject(with: body)) as? [[String: Any]]
+    }
+
     /// Expired invites are dropped here too (the server already leaves them out).
     public static func invites(_ a: [[String: Any]], now: Date = Date()) -> [Invite] {
         a.compactMap { i in

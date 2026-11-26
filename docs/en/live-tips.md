@@ -3118,7 +3118,12 @@ teams, organization projects and invites are managed in the Pacenote console, no
 
 - **Invites.** When someone invites your email to an organization, a line on Home and in Settings > Account says
   who invited you and where: **Join...** or **Decline**. Joining asks once whether new calls go there ("Use Acme for
-  new calls", on). Calls you already made stay in your personal space. The server sends no emails about invites.
+  new calls", on). Calls you already made stay in your personal space. The server sends no emails about invites yet.
+  The app is ready for the invitation email (PB-14): its Accept link `pacenote://invite/<id>` brings Pacenote forward
+  on Settings > Account with your open invites (after sign-in if the app was closed, within 3 minutes of the click),
+  and you join there with **Join...**; the link alone never joins. An invite that is no longer open (an invite link
+  works for 14 days, or it was answered, withdrawn or sent to another email) opens Home with a notice asking the
+  person who invited you to send a new one. A damaged invite link shows the same notice, not the one about calls.
 - **Where calls go.** Settings > Account > Organizations lists your personal space and every organization you are
   in, with your role and plan, and **New calls go to** (shown with more than one). A call keeps its organization once
   it is on the server; if you leave an organization (or it is deleted), its calls come back to your personal space.

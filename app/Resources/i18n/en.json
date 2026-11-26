@@ -3779,6 +3779,7 @@
  "org.invite.err.expired": "This invite has expired. Ask for a new one.",
  "org.invite.err.seats": "{org} has no free seats. Ask its owner to free one.",
  "org.invite.err.other": "Could not answer the invite (HTTP {code}). Try again later.",
+ "org.invite.link.notOpen": "The invite from that link is no longer open: it has expired (an invite link works for 14 days), was already answered or withdrawn, or was sent to another email. Ask the person who invited you to send a new one.",
  "org.join.title": "Join {org}?",
  "org.join.what": "Your personal space stays yours. Calls of projects that sync go to the organization you choose below; who sees them there is shown next to each call.",
  "org.join.usage": "{org} can see your usage totals, not your calls: which parts of Pacenote you use and how often, never what is said.",
