@@ -1,0 +1,61 @@
+{
+  "": {
+    "swift-dependencies": "/Users/knubisoft/PacenoteTeam/wt/PB-8-prompts-in-settings/app/.build-review/arm64-apple-macosx/debug/CoreChecks.build/primary.swiftdeps"
+  },
+  "/Users/knubisoft/PacenoteTeam/wt/PB-8-prompts-in-settings/app/Sources/CoreChecks/AccountAuthChecks.swift": {
+    "dependencies": "/Users/knubisoft/PacenoteTeam/wt/PB-8-prompts-in-settings/app/.build-review/arm64-apple-macosx/debug/CoreChecks.build/AccountAuthChecks.d",
+    "object": "/Users/knubisoft/PacenoteTeam/wt/PB-8-prompts-in-settings/app/.build-review/arm64-apple-macosx/debug/CoreChecks.build/AccountAuthChecks.swift.o",
+    "swiftmodule": "/Users/knubisoft/PacenoteTeam/wt/PB-8-prompts-in-settings/app/.build-review/arm64-apple-macosx/debug/CoreChecks.build/AccountAuthChecks~partial.swiftmodule",
+    "swift-dependencies": "/Users/knubisoft/PacenoteTeam/wt/PB-8-prompts-in-settings/app/.build-review/arm64-apple-macosx/debug/CoreChecks.build/AccountAuthChecks.swiftdeps",
+    "diagnostics": "/Users/knubisoft/PacenoteTeam/wt/PB-8-prompts-in-settings/app/.build-review/arm64-apple-macosx/debug/CoreChecks.build/AccountAuthChecks.dia"
+  },
+  "/Users/knubisoft/PacenoteTeam/wt/PB-8-prompts-in-settings/app/Sources/CoreChecks/CRMDealsChecks.swift": {
+    "dependencies": "/Users/knubisoft/PacenoteTeam/wt/PB-8-prompts-in-settings/app/.build-review/arm64-apple-macosx/debug/CoreChecks.build/CRMDealsChecks.d",
+    "object": "/Users/knubisoft/PacenoteTeam/wt/PB-8-prompts-in-settings/app/.build-review/arm64-apple-macosx/debug/CoreChecks.build/CRMDealsChecks.swift.o",
+    "swiftmodule": "/Users/knubisoft/PacenoteTeam/wt/PB-8-prompts-in-settings/app/.build-review/arm64-apple-macosx/debug/CoreChecks.build/CRMDealsChecks~partial.swiftmodule",
+    "swift-dependencies": "/Users/knubisoft/PacenoteTeam/wt/PB-8-prompts-in-settings/app/.build-review/arm64-apple-macosx/debug/CoreChecks.build/CRMDealsChecks.swiftdeps",
+    "diagnostics": "/Users/knubisoft/PacenoteTeam/wt/PB-8-prompts-in-settings/app/.build-review/arm64-apple-macosx/debug/CoreChecks.build/CRMDealsChecks.dia"
+  },
+  "/Users/knubisoft/PacenoteTeam/wt/PB-8-prompts-in-settings/app/Sources/CoreChecks/CRMTaskFlowChecks.swift": {
+    "dependencies": "/Users/knubisoft/PacenoteTeam/wt/PB-8-prompts-in-settings/app/.build-review/arm64-apple-macosx/debug/CoreChecks.build/CRMTaskFlowChecks.d",
+    "object": "/Users/knubisoft/PacenoteTeam/wt/PB-8-prompts-in-settings/app/.build-review/arm64-apple-macosx/debug/CoreChecks.build/CRMTaskFlowChecks.swift.o",
+    "swiftmodule": "/Users/knubisoft/PacenoteTeam/wt/PB-8-prompts-in-settings/app/.build-review/arm64-apple-macosx/debug/CoreChecks.build/CRMTaskFlowChecks~partial.swiftmodule",
+    "swift-dependencies": "/Users/knubisoft/PacenoteTeam/wt/PB-8-prompts-in-settings/app/.build-review/arm64-apple-macosx/debug/CoreChecks.build/CRMTaskFlowChecks.swiftdeps",
+    "diagnostics": "/Users/knubisoft/PacenoteTeam/wt/PB-8-prompts-in-settings/app/.build-review/arm64-apple-macosx/debug/CoreChecks.build/CRMTaskFlowChecks.dia"
+  },
+  "/Users/knubisoft/PacenoteTeam/wt/PB-8-prompts-in-settings/app/Sources/CoreChecks/CRMTasksChecks.swift": {
+    "dependencies": "/Users/knubisoft/PacenoteTeam/wt/PB-8-prompts-in-settings/app/.build-review/arm64-apple-macosx/debug/CoreChecks.build/CRMTasksChecks.d",
+    "object": "/Users/knubisoft/PacenoteTeam/wt/PB-8-prompts-in-settings/app/.build-review/arm64-apple-macosx/debug/CoreChecks.build/CRMTasksChecks.swift.o",
+    "swiftmodule": "/Users/knubisoft/PacenoteTeam/wt/PB-8-prompts-in-settings/app/.build-review/arm64-apple-macosx/debug/CoreChecks.build/CRMTasksChecks~partial.swiftmodule",
+    "swift-dependencies": "/Users/knubisoft/PacenoteTeam/wt/PB-8-prompts-in-settings/app/.build-review/arm64-apple-macosx/debug/CoreChecks.build/CRMTasksChecks.swiftdeps",
+    "diagnostics": "/Users/knubisoft/PacenoteTeam/wt/PB-8-prompts-in-settings/app/.build-review/arm64-apple-macosx/debug/CoreChecks.build/CRMTasksChecks.dia"
+  },
+  "/Users/knubisoft/PacenoteTeam/wt/PB-8-prompts-in-settings/app/Sources/CoreChecks/CRMTimelineChecks.swift": {
+    "dependencies": "/Users/knubisoft/PacenoteTeam/wt/PB-8-prompts-in-settings/app/.build-review/arm64-apple-macosx/debug/CoreChecks.build/CRMTimelineChecks.d",
+    "object": "/Users/knubisoft/PacenoteTeam/wt/PB-8-prompts-in-settings/app/.build-review/arm64-apple-macosx/debug/CoreChecks.build/CRMTimelineChecks.swift.o",
+    "swiftmodule": "/Users/knubisoft/PacenoteTeam/wt/PB-8-prompts-in-settings/app/.build-review/arm64-apple-macosx/debug/CoreChecks.build/CRMTimelineChecks~partial.swiftmodule",
+    "swift-dependencies": "/Users/knubisoft/PacenoteTeam/wt/PB-8-prompts-in-settings/app/.build-review/arm64-apple-macosx/debug/CoreChecks.build/CRMTimelineChecks.swiftdeps",
+    "diagnostics": "/Users/knubisoft/PacenoteTeam/wt/PB-8-prompts-in-settings/app/.build-review/arm64-apple-macosx/debug/CoreChecks.build/CRMTimelineChecks.dia"
+  },
+  "/Users/knubisoft/PacenoteTeam/wt/PB-8-prompts-in-settings/app/Sources/CoreChecks/CallSeriesChecks.swift": {
+    "dependencies": "/Users/knubisoft/PacenoteTeam/wt/PB-8-prompts-in-settings/app/.build-review/arm64-apple-macosx/debug/CoreChecks.build/CallSeriesChecks.d",
+    "object": "/Users/knubisoft/PacenoteTeam/wt/PB-8-prompts-in-settings/app/.build-review/arm64-apple-macosx/debug/CoreChecks.build/CallSeriesChecks.swift.o",
+    "swiftmodule": "/Users/knubisoft/PacenoteTeam/wt/PB-8-prompts-in-settings/app/.build-review/arm64-apple-macosx/debug/CoreChecks.build/CallSeriesChecks~partial.swiftmodule",
+    "swift-dependencies": "/Users/knubisoft/PacenoteTeam/wt/PB-8-prompts-in-settings/app/.build-review/arm64-apple-macosx/debug/CoreChecks.build/CallSeriesChecks.swiftdeps",
+    "diagnostics": "/Users/knubisoft/PacenoteTeam/wt/PB-8-prompts-in-settings/app/.build-review/arm64-apple-macosx/debug/CoreChecks.build/CallSeriesChecks.dia"
+  },
+  "/Users/knubisoft/PacenoteTeam/wt/PB-8-prompts-in-settings/app/Sources/CoreChecks/EvidenceChecks.swift": {
+    "dependencies": "/Users/knubisoft/PacenoteTeam/wt/PB-8-prompts-in-settings/app/.build-review/arm64-apple-macosx/debug/CoreChecks.build/EvidenceChecks.d",
+    "object": "/Users/knubisoft/PacenoteTeam/wt/PB-8-prompts-in-settings/app/.build-review/arm64-apple-macosx/debug/CoreChecks.build/EvidenceChecks.swift.o",
+    "swiftmodule": "/Users/knubisoft/PacenoteTeam/wt/PB-8-prompts-in-settings/app/.build-review/arm64-apple-macosx/debug/CoreChecks.build/EvidenceChecks~partial.swiftmodule",
+    "swift-dependencies": "/Users/knubisoft/PacenoteTeam/wt/PB-8-prompts-in-settings/app/.build-review/arm64-apple-macosx/debug/CoreChecks.build/EvidenceChecks.swiftdeps",
+    "diagnostics": "/Users/knubisoft/PacenoteTeam/wt/PB-8-prompts-in-settings/app/.build-review/arm64-apple-macosx/debug/CoreChecks.build/EvidenceChecks.dia"
+  },
+  "/Users/knubisoft/PacenoteTeam/wt/PB-8-prompts-in-settings/app/Sources/CoreChecks/main.swift": {
+    "dependencies": "/Users/knubisoft/PacenoteTeam/wt/PB-8-prompts-in-settings/app/.build-review/arm64-apple-macosx/debug/CoreChecks.build/main.d",
+    "object": "/Users/knubisoft/PacenoteTeam/wt/PB-8-prompts-in-settings/app/.build-review/arm64-apple-macosx/debug/CoreChecks.build/main.swift.o",
+    "swiftmodule": "/Users/knubisoft/PacenoteTeam/wt/PB-8-prompts-in-settings/app/.build-review/arm64-apple-macosx/debug/CoreChecks.build/main~partial.swiftmodule",
+    "swift-dependencies": "/Users/knubisoft/PacenoteTeam/wt/PB-8-prompts-in-settings/app/.build-review/arm64-apple-macosx/debug/CoreChecks.build/main.swiftdeps",
+    "diagnostics": "/Users/knubisoft/PacenoteTeam/wt/PB-8-prompts-in-settings/app/.build-review/arm64-apple-macosx/debug/CoreChecks.build/main.dia"
+  }
+}
