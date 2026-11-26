@@ -295,12 +295,14 @@ OUT_REASONS = [
     ("codex", "limit", ("usage limit", "hit your limit", "purchase more credits")),
     ("openai", "auth", ("http 401", "http 403")),
     ("openai", "credit", ("insufficient_quota", "billing_hard_limit", "exceeded your current quota")),
-    # 0.9.3: Gemini: 401 a bad key, 403 no permission, 402 prepay credit gone, 429 quota_exceeded the day's quota,
-    # 400 failed_precondition billing off. A plain 429 (rate_limit_exceeded) is a passing error: not listed.
+    # 0.9.3: Gemini: 401 a bad key, 403 no permission, 402 prepay credit gone, 400 failed_precondition billing off.
+    # A plain 429 (rate_limit_exceeded) is a passing error: not listed.
     ("gemini", "auth", ("http 401", "http 403")),
     # PB-132: the provider reads the error body into safe codes (gemini_provider.error_codes): a daily QuotaFailure
-    # is "quota_exceeded", a prepaid credit that is gone "credits_depleted"; a per-minute RESOURCE_EXHAUSTED passes.
-    ("gemini", "credit", ("http 402", "quota_exceeded", "failed_precondition", "credits_depleted")),
+    # is "daily-quota", a prepaid credit that is gone "credit-depleted"; a per-minute RESOURCE_EXHAUSTED passes. Fix
+    # round 1: the 0.9.3 word "quota_exceeded" is gone: Google's own reason RESOURCE_QUOTA_EXCEEDED (a per-minute
+    # rate limit too) contains it.
+    ("gemini", "credit", ("http 402", "daily-quota", "failed_precondition", "credit-depleted")),
     (None, "no_key", ("no api key",)),
     (None, "missing", ("noroute", "not installed")),
     (None, "credit", ("credit balance", "billing", "insufficient", "out of credits")),

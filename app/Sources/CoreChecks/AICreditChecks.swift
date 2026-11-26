@@ -13,7 +13,7 @@ func aiCreditPB132() {
         expect(!C.isOut(AIOut.State(down: true, reason: r)), "PB-132 a1: \(r.isEmpty ? "no reason" : r) is not no credit")
     }
     expect(!C.isOut(AIOut.State(down: false, reason: "credit")) && !C.isOut(nil), "PB-132 a1: an AI that answers again is not out")
-    expect(AIKeyRejected.mark(route: "gemini", reason: "credit", text: "Gemini: HTTP 429 (RESOURCE_EXHAUSTED credits_depleted)", previous: nil) == nil,
+    expect(AIKeyRejected.mark(route: "gemini", reason: "credit", text: "Gemini: HTTP 429 (RESOURCE_EXHAUSTED credit-depleted)", previous: nil) == nil,
            "PB-132 a1: no credit never marks the key rejected")
     // 2. the cheap check: at most once per 30 min per route, only the AIs the jobs use, never the local model or a
     // rejected key
@@ -40,6 +40,13 @@ func aiCreditPB132() {
     w = C.warnings(chosen: chosen, chain: chain, connected: ["gemini", "code", "openai"], auto: true,
                    out: ["gemini": credit, "code": AIOut.State(down: true, reason: "auth")], rejected: ["openai"])
     expect(w.first?.fallback == nil, "PB-132 a3: never a signed-out account or a rejected key as the fallback (\(w))")
+    // fix round 1: an AI down for a passing error is named only when no AI that answers is left
+    let passing = AIOut.State(down: true, reason: "error", since: 1000, checked: 1000)
+    w = C.warnings(chosen: chosen, chain: chain, connected: ["gemini", "code", "openai"], auto: true,
+                   out: ["gemini": credit, "code": passing], rejected: [])
+    expect(w.first?.fallback == "openai", "PB-132 a3: the fallback skips an AI down for a passing error (\(w))")
+    w = C.warnings(chosen: chosen, chain: chain, connected: ["gemini", "code"], auto: true, out: ["gemini": credit, "code": passing], rejected: [])
+    expect(w.first?.fallback == "code", "PB-132 a3: still named when it is the only one left (\(w))")
     w = C.warnings(chosen: ["tips": "gemini", "after": "gemini"], chain: chain, connected: ["gemini", "api"], auto: true,
                    out: ["gemini": credit], rejected: [])
     expect(w.map(\.job) == ["after", "tips"], "PB-132 a3: one warning for the notes and one for the tips")
@@ -73,6 +80,13 @@ func aiCreditPB132() {
     expect(MeetingNotes.madeVia(notes) == "gemini", "PB-132 a4: the notes name the AI that made them")
     expect(MeetingNotes.madeVia("Coverage: numbers 4/4. Made 2026-11-05 10:20 by claude-sonnet-5-5.\n") == nil, "PB-132 a4: older notes name none")
     expect(MeetingNotes.madeVia("Made by Mike via email.") == nil, "PB-132 a4: only a known AI route")
+    // fix round 1: a note line that looks like the coverage line never wins over it, and the parsed notes carry it
+    let tricky = "## Meeting notes\n\n### TL;DR\nMade the fix via code.\n\nCoverage: numbers 4/4. Made 2026-11-26 10:20 by gemini-3.5-flash via gemini.\n"
+    expect(MeetingNotes.madeVia(tricky) == "gemini", "PB-132 a4: the last match, the coverage line")
+    expect(MeetingNotes.madeVia("### TL;DR\nMade the fix via code.\n\nCoverage: numbers 4/4. Made 2026-11-05 10:20 by claude-sonnet-5-5.\n") == nil,
+           "PB-132 a4: older notes with a note line like the coverage line name none")
+    expect(MeetingNotes.parse(tricky)?.madeVia == "gemini" && MeetingNotes.parse("## Meeting notes\n\n### TL;DR\nDone.\n")?.madeVia == "",
+           "PB-132 a4: the parsed notes say which AI made them, so the call page does not read the file again")
     // 7. texts in EN and UK, no long dash
     let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     func keys(_ lang: String) -> [String: String] {

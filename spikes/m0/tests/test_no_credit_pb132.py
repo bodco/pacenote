@@ -65,17 +65,17 @@ def test_gemini_body_to_state(monkeypatch, name, case):
 
 def test_gemini_codes_are_short_and_fixed():
     e = FIX["gemini"]["prepaid_credit_depleted"]["body"]["error"]
-    assert error_codes(e) == "RESOURCE_EXHAUSTED credits_depleted"
-    assert error_codes(FIX["gemini"]["daily_quota"]["body"]["error"]) == "RESOURCE_EXHAUSTED quota_exceeded"
+    assert error_codes(e) == "RESOURCE_EXHAUSTED credit-depleted"
+    assert error_codes(FIX["gemini"]["daily_quota"]["body"]["error"]) == "RESOURCE_EXHAUSTED daily-quota"
     assert error_codes(FIX["gemini"]["per_minute_rate_limit"]["body"]["error"]) == "RESOURCE_EXHAUSTED"
     assert error_codes({"status": "INVALID_ARGUMENT", "details": [{"reason": "API_KEY_INVALID"}, {"reason": "has spaces in it"}]}) \
-        == "INVALID_ARGUMENT API_KEY_INVALID"
+        == "INVALID_ARGUMENT"
     assert error_codes(None) == "" and error_codes({"details": "odd"}) == ""
 
 
 def test_gemini_stream_error_reads_the_same_codes():
     from livetips_m0.gemini_provider import chunk_error
-    assert chunk_error({"error": FIX["gemini"]["prepaid_credit_depleted"]["body"]["error"]}) == "Gemini: RESOURCE_EXHAUSTED credits_depleted"
+    assert chunk_error({"error": FIX["gemini"]["prepaid_credit_depleted"]["body"]["error"]}) == "Gemini: RESOURCE_EXHAUSTED credit-depleted"
     assert out_reason("gemini", chunk_error({"error": FIX["gemini"]["prepaid_credit_depleted"]["body"]["error"]})) == "credit"
 
 
@@ -119,7 +119,7 @@ def routed(tmp_path, legs, preferred="gemini", chain=None):
 
 
 def test_precheck_writes_no_credit(tmp_path):
-    p = routed(tmp_path, {"gemini": Leg("Gemini: HTTP 429 (RESOURCE_EXHAUSTED credits_depleted)")})
+    p = routed(tmp_path, {"gemini": Leg("Gemini: HTTP 429 (RESOURCE_EXHAUSTED credit-depleted)")})
     assert p.probe("gemini", precheck=True) is False
     st = p.state.read()["gemini"]
     assert st["down"] is True and st["reason"] == "credit" and "rejected" not in st
@@ -154,7 +154,7 @@ def test_precheck_pass_clears_a_credit_outage(tmp_path):
 def test_no_credit_during_a_job_switches_like_a_rejected_key(tmp_path, monkeypatch):
     """Acceptance 4: the notes go on the next AI of the chain, the switch is written with reason credit."""
     monkeypatch.setenv("LT_AI_STAGE", "after_notes")
-    gem, code = Leg("Gemini: HTTP 429 (RESOURCE_EXHAUSTED credits_depleted)"), Leg(text="notes")
+    gem, code = Leg("Gemini: HTTP 429 (RESOURCE_EXHAUSTED credit-depleted)"), Leg(text="notes")
     p = routed(tmp_path, {"gemini": gem, "code": code})
     c = complete(p)
     assert c.error is None and c.route == "code" and c.switched_from == "gemini"
@@ -174,12 +174,60 @@ def test_notes_written_after_a_switch_name_the_ai_that_took_over(tmp_path):
     (which the call page reads) says the Claude account made them."""
     md = tmp_path / "2026-11-26-1000-sync.md"
     md.write_text("# Live transcript: Sync\n[10:00:01] Mike: Let us ship on Friday.\n[10:00:09] Emily: Agreed.\n")
-    gem = Leg("Gemini: HTTP 429 (RESOURCE_EXHAUSTED credits_depleted)")
+    gem = Leg("Gemini: HTTP 429 (RESOURCE_EXHAUSTED credit-depleted)")
     code = Leg(text="## Summary\nShip on Friday.\n## Topics\n- release")
     res = callnotes.make_notes(md, "m", "en", provider=routed(tmp_path, {"gemini": gem, "code": code}))
     assert res["ok"] and gem.calls == 1 and code.calls >= 2
     text = Path(res["path"]).read_text(encoding="utf-8")
     assert " via code." in text and "via gemini" not in text
+
+
+@pytest.mark.parametrize("text", [
+    "Gemini: HTTP 429 (RESOURCE_EXHAUSTED RESOURCE_QUOTA_EXCEEDED)",      # the review's two cases, fix round 1
+    "Gemini: HTTP 429 (RESOURCE_EXHAUSTED QUOTA_EXCEEDED)",
+    "Gemini: HTTP 429 (RESOURCE_EXHAUSTED)",
+    "Gemini: RESOURCE_EXHAUSTED",
+])
+def test_gemini_rate_limit_with_a_google_reason_is_a_passing_error(text):
+    """Fix round 1: a working paid key on a per-minute limit must not show "no credit or quota"."""
+    assert out_reason("gemini", text) is None
+
+
+def test_gemini_reasons_never_reach_the_error_text():
+    """Fix round 1: only the status and the app's own markers leave the provider; the markers carry a hyphen, which no
+    Google status or reason has, so a Google token can never match them."""
+    assert error_codes(FIX["gemini"]["per_minute_with_reason"]["body"]["error"]) == "RESOURCE_EXHAUSTED"
+    assert error_codes(FIX["gemini"]["per_minute_reason_quota_exceeded"]["body"]["error"]) == "RESOURCE_EXHAUSTED"
+
+
+def test_routing_ping_precheck_end_to_end(tmp_path, monkeypatch, capsys):
+    """Fix round 1: the command the app runs (`routing ping --route gemini --precheck`) writes no credit to the shared
+    state file, and an offline answer leaves the file untouched."""
+    from livetips_m0 import routing
+    state = tmp_path / "ai-routes.json"
+    monkeypatch.setenv("LT_AI_STATE", str(state))
+    legs = {"gemini": Leg("Gemini: HTTP 429 (RESOURCE_EXHAUSTED credit-depleted)")}
+    monkeypatch.setattr(routing, "make_legs", lambda *a, **k: legs)
+    assert routing.main(["ping", "--route", "gemini", "--precheck"]) == 0
+    st = json.loads(state.read_text())["gemini"]
+    assert st["down"] is True and st["reason"] == "credit"
+    assert SECRET not in capsys.readouterr().out
+    legs["gemini"] = Leg("URLError: timed out")
+    state.unlink()
+    routing.main(["ping", "--route", "gemini", "--precheck"])
+    assert not RouteState(str(state)).is_down("gemini")         # offline: nothing marked down
+
+
+def test_no_credit_during_the_tips_switches(tmp_path, monkeypatch):
+    """Fix round 1: the tips job switches on no credit like the notes do, with reason credit."""
+    monkeypatch.setenv("LT_AI_STAGE", "tips")
+    gem, api = Leg("Gemini: HTTP 429 (RESOURCE_EXHAUSTED credit-depleted)"), Leg(text="a tip")
+    p = RoutedProvider("tips", "gemini", {"gemini": gem, "api": api}, state=RouteState(str(tmp_path / "ai-routes.json")),
+                       chain=["gemini", "api"])
+    c = complete(p)
+    assert c.error is None and c.route == "api" and c.switched_from == "gemini"
+    row = json.loads((tmp_path / "ai-switches.jsonl").read_text().splitlines()[-1])
+    assert (row["job"], row["from"], row["to"], row["reason"]) == ("tips", "gemini", "api", "credit")
 
 
 def test_notes_say_which_ai_made_them():

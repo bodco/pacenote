@@ -39,7 +39,8 @@ Pacenote. Earlier versions are described in the commit messages and in
   notes ("Notes made by Claude account"). Settings > AI and the AI status icon show "no credit or quota" with Open
   billing page. Also fixed: an OpenAI key with no credit (HTTP 429 insufficient_quota) was taken for a passing rate
   limit, and a Gemini key with no prepaid credit or with its daily quota used up looked the same as a per-minute
-  limit; neither switched the job. Logs and analytics name only the AI and the state, never a key, a balance or the
+  limit; neither switched the job. A Gemini key on a short per-minute limit is never shown as out of credit, whatever
+  reason Google gives with the error. Logs and analytics name only the AI and the state, never a key, a balance or the
   text of a request. Out of scope: the balance amount, buying credit. **Before release:** the provider error texts
   (spikes/m0/tests/fixtures/provider_errors_pb132.json, all marked unverified, the Gemini prepaid-credit wording
   most of all) and the five billing page links are checked against each provider's current docs.

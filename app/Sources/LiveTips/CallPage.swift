@@ -571,8 +571,8 @@ struct CallPageView: View {
                 .font(t.homeText(13)).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
         }
         // PB-132: which AI made the notes (another one than chosen after a switch, e.g. on no credit)
-        if let via = (try? String(contentsOfFile: CallNotes.path(file), encoding: .utf8)).flatMap(MeetingNotes.madeVia) {
-            Text(L("page.mn.madeBy", ["route": AIRoute.name(via)])).font(t.homeText(13)).foregroundStyle(PN.C.text3)
+        if !m.madeVia.isEmpty {     // read with the notes (MeetingNotes.parse), not from the file again on each redraw
+            Text(L("page.mn.madeBy", ["route": AIRoute.name(m.madeVia)])).font(t.homeText(13)).foregroundStyle(PN.C.text3)
         }
     }
 

@@ -69,7 +69,7 @@ def test_runtime_failures_that_switch():
     assert out_reason("codex", "Codex: usage limit reached (try again at 12:48 pm)") == "limit"
     assert out_reason("openai", "OpenAI: HTTP 429 insufficient_quota") == "credit"
     assert out_reason("openai", "OpenAI: HTTP 429 rate_limit_exceeded") is None        # a plain rate limit: no switch
-    assert out_reason("gemini", "Gemini: HTTP 429 RESOURCE_EXHAUSTED quota_exceeded") == "credit"
+    assert out_reason("gemini", "Gemini: HTTP 429 RESOURCE_EXHAUSTED daily-quota") == "credit"
     assert out_reason("api", "AuthenticationError: invalid x-api-key") == "auth"
     assert out_reason("code", "ClaudeCode: Please run /login") == "auth"
     assert out_reason("api", "APITimeoutError: Request timed out.") is None

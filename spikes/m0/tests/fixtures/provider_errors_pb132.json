@@ -82,6 +82,20 @@
       "verified": false,
       "source": "google.rpc.QuotaFailure shape; check ai.google.dev/gemini-api/docs/rate-limits"
     },
+    "per_minute_with_reason": {
+      "status": 429,
+      "body": {"error": {"code": 429, "message": "Resource has been exhausted (e.g. check quota).", "status": "RESOURCE_EXHAUSTED", "details": [{"@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": "RESOURCE_QUOTA_EXCEEDED", "domain": "googleapis.com"}, {"@type": "type.googleapis.com/google.rpc.QuotaFailure", "violations": [{"quotaMetric": "generativelanguage.googleapis.com/generate_content_paid_tier_requests", "quotaId": "GenerateRequestsPerMinutePerProjectPerModel"}]}]}},
+      "expect": null,
+      "verified": false,
+      "source": "fix round 1 (review of PB-132): a per-minute 429 that carries a Google ErrorInfo reason containing quota_exceeded must stay a passing error; google.rpc.ErrorInfo and QuotaFailure shapes; check ai.google.dev/gemini-api/docs/rate-limits"
+    },
+    "per_minute_reason_quota_exceeded": {
+      "status": 429,
+      "body": {"error": {"code": 429, "message": "Quota exceeded for quota metric 'Generate Content requests' and limit 'per minute'.", "status": "RESOURCE_EXHAUSTED", "details": [{"@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": "QUOTA_EXCEEDED", "domain": "googleapis.com"}]}},
+      "expect": null,
+      "verified": false,
+      "source": "fix round 1: the second reason the review tried; check ai.google.dev/gemini-api/docs/rate-limits"
+    },
     "billing_off": {
       "status": 400,
       "body": {"error": {"code": 400, "message": "Gemini API free tier is not available in your country. Please enable billing on your project in Google AI Studio.", "status": "FAILED_PRECONDITION"}},

@@ -225,13 +225,15 @@ enum AIRoute {
     static func outReason(_ r: String, _ text: String) -> String? {
         let e = text.lowercased()
         if e.contains("credit balance") || e.contains("billing") { return "credit" }
-        // 0.9.3: Gemini: 401 and 403 a bad key or no permission, 402 the prepaid credit is gone, quota_exceeded the day's quota,
-        // failed_precondition billing is off; a plain 429 (rate_limit_exceeded) passes. Same as livetips_m0.routing.
+        // 0.9.3: Gemini: 401 and 403 a bad key or no permission, 402 the prepaid credit is gone, failed_precondition
+        // billing is off; a plain 429 (rate_limit_exceeded) passes. Same as livetips_m0.routing.
         if r == gemini {
             if e.contains("http 401") || e.contains("http 403") { return "auth" }
-            // PB-132: "credits_depleted" (the prepaid credit is gone, gemini_provider.error_codes)
-            return e.contains("http 402") || e.contains("quota_exceeded") || e.contains("failed_precondition")
-                || e.contains("credits_depleted") ? "credit" : nil
+            // PB-132: the markers of gemini_provider.error_codes: "daily-quota" (a daily QuotaFailure), "credit-depleted"
+            // (the prepaid credit is gone). Not "quota_exceeded": Google's reason RESOURCE_QUOTA_EXCEEDED, a per-minute
+            // rate limit too, contains it (fix round 1).
+            return e.contains("http 402") || e.contains("daily-quota") || e.contains("failed_precondition")
+                || e.contains("credit-depleted") ? "credit" : nil
         }
         if r == openai {      // 0.9.3: same as livetips_m0.routing: 401 and 403 a bad key, insufficient_quota no credit
             if e.contains("http 401") || e.contains("http 403") { return "auth" }
@@ -373,8 +375,8 @@ enum AIRoute {
     @MainActor private static var creditCheckedAt: [String: Double] = [:]
     @MainActor private static var creditChecking = Set<String>()
 
-    /// The cheap check of the AIs the jobs use: a one-word request each (no provider has a free endpoint that tells a
-    /// key with no credit from a working one: the model lists answer either way), at most once per 30 minutes per
+    /// The cheap check of the AIs the jobs use: a one-word request each (the key check reads a model list, which shows
+    /// no balance; no free endpoint that tells a key with no credit is cited yet, PB-132), at most once per 30 minutes per
     /// route (AICredit.checkDue). Only an outage with a reason is written (`--precheck`), so an offline launch moves
     /// nothing. Called at launch, when Get ready opens and when a call starts. Logs and telemetry name only the route,
     /// the provider and the state.

@@ -56,8 +56,10 @@ public enum AICredit {
         warnedJobs.compactMap { job in
             guard let r = chosen[job], isOut(out[r], now: now) else { return nil }
             let order = AIChain.order(job: job, chosen: r, chain: chain, connected: connected, auto: auto)
-            let fb = order.dropFirst().first { !isOut(out[$0], now: now) && !rejected.contains($0) && !(out[$0]?.down == true && out[$0]?.reason == "auth") }
-            return Warning(job: job, route: r, fallback: fb)
+            let ok = order.dropFirst().filter { !isOut(out[$0], now: now) && !rejected.contains($0) && !(out[$0]?.down == true && out[$0]?.reason == "auth") }
+            // fix round 1: an AI that answers comes first; one down for a passing error (offline, a timeout) only when
+            // no other is left, as the chain still tries it
+            return Warning(job: job, route: r, fallback: ok.first { out[$0]?.down != true } ?? ok.first)
         }
     }
 

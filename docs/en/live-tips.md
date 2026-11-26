@@ -2861,12 +2861,12 @@ Pacenote shows this as its own state, "no credit or quota", apart from "key reje
 
 - **The check.** 60 s after launch, when Get ready opens and when a call starts, Pacenote sends one tiny request (a
   one-word answer) to each AI the preparation, the tips and the notes use, at most once per 30 minutes per AI. The key
-  check in Settings reads a free model list, which answers even with no credit, so this is a real request. A lost
+  check in Settings only reads the model list, which does not show a balance, so this check makes a real request. A lost
   connection, a timeout or a short rate limit changes nothing; only "no credit or quota", a rejected key or a plan
   limit is written.
 - **Before the call.** When the AI of the notes or the tips has no credit or quota, Get ready and the menu bar panel
-  say so and name the AI that takes over ("Notes: Gemini API has no credit or quota. Claude account will make the
-  notes."), or say "Notes will not be made" when no other AI can. The menu bar icon gets a dot (red when nothing can
+  say so and name the AI that takes over, preferring one that answers now ("Notes: Gemini API has no credit or quota.
+  Claude account will make the notes."), or say "Notes will not be made" when no other AI can. The menu bar icon gets a dot (red when nothing can
   take over).
 - **During and after the call.** An AI that runs out moves the job to the next AI of the chain, the same way as a
   rejected key, and the switch is listed like any other. The call page says which AI made the notes ("Notes made by
@@ -2874,8 +2874,8 @@ Pacenote shows this as its own state, "no credit or quota", apart from "key reje
 - **Where to fix it.** Settings > AI (on top) and the AI status icon show "no credit or quota" with **Open billing
   page**. Once you top up, the next check or request that passes clears the state.
 - **What counts.** Claude API: a billing error or "credit balance is too low". OpenAI API: HTTP 429 with the code
-  insufficient_quota (a plain rate limit is not). Gemini API: HTTP 402, a daily quota (a per-minute one is not), a
-  prepaid credit that is gone, or billing off. Claude and ChatGPT accounts: the plan's usage limit. Logs and analytics
+  insufficient_quota (a plain rate limit is not). Gemini API: HTTP 402, a daily quota (a per-minute one is not,
+  whatever reason Google gives with it), a prepaid credit that is gone, or billing off. Claude and ChatGPT accounts: the plan's usage limit. Logs and analytics
   name only the AI and the state, never a key, a balance or the text of a request.
 
 **The status icon.** On Home (top bar, next to the setup pill) and in the tips window header:

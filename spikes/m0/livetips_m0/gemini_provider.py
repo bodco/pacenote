@@ -36,7 +36,7 @@ def job_model(job=None, chosen=None):
 
 def api_error(err):
     """A short, safe reason from a Gemini error body: only the status and a string code, never the message (it may
-    echo the prompt). For example "RESOURCE_EXHAUSTED" or "quota_exceeded"."""
+    echo the prompt). For example "RESOURCE_EXHAUSTED" or "RESOURCE_EXHAUSTED daily-quota"."""
     try:
         e = json.loads(err.read().decode("utf-8", "replace")).get("error", {}) or {}
     except Exception:  # noqa: BLE001
@@ -45,31 +45,32 @@ def api_error(err):
 
 
 # PB-132: the words of a Gemini error message that mean the prepaid credit of the project is gone or billing is off.
-# Only a fixed code goes on ("credits_depleted"), never the message. UNVERIFIED against Google's docs in the PB-132
+# Only a fixed code goes on ("credit-depleted"), never the message. UNVERIFIED against Google's docs in the PB-132
 # step (no web access there): check the exact text before merge.
 CREDIT_WORDS = ("prepayment", "prepaid", "credits are depleted", "credit balance", "billing account")
 
 
 def error_codes(e):
-    """PB-132: the safe codes of a Gemini error object: its status ("RESOURCE_EXHAUSTED"), a string code, the reason of
-    an ErrorInfo detail, "quota_exceeded" when a QuotaFailure names a daily quota (a per-minute one is a passing rate
-    limit) and "credits_depleted" when the message speaks of the prepaid credit. Never the message itself."""
+    """PB-132: the safe codes of a Gemini error object: its status ("RESOURCE_EXHAUSTED"), a string code,
+    "daily-quota" when a QuotaFailure names a daily quota (a per-minute one is a passing rate limit) and
+    "credit-depleted" when the message speaks of the prepaid credit. Never the message itself. The two own markers
+    carry a hyphen, so no Google status, code or reason (letters and underscores only) can contain them; Google's
+    ErrorInfo reasons are not passed on (fix round 1: "RESOURCE_QUOTA_EXCEEDED" on a per-minute 429 matched the old
+    "quota_exceeded" marker and showed a working key as having no credit)."""
     if not isinstance(e, dict):
         return ""
-    out = [str(e[k]) for k in ("status", "code") if isinstance(e.get(k), str) and 0 < len(e[k]) <= 40]
+    out = [str(e[k]) for k in ("status", "code")
+           if isinstance(e.get(k), str) and 0 < len(e[k]) <= 40 and e[k].replace("_", "").isalnum()]
     for d in e.get("details") or []:
         if not isinstance(d, dict):
             continue
-        r = d.get("reason")
-        if isinstance(r, str) and 0 < len(r) <= 40 and r.replace("_", "").isalnum():
-            out.append(r)
         for v in d.get("violations") or []:
             q = str((v or {}).get("quotaId") or "") if isinstance(v, dict) else ""
-            if "perday" in q.lower() and "quota_exceeded" not in out:
-                out.append("quota_exceeded")
+            if "perday" in q.lower() and "daily-quota" not in out:
+                out.append("daily-quota")
     msg = str(e.get("message") or "").lower()
     if any(w in msg for w in CREDIT_WORDS):
-        out.append("credits_depleted")
+        out.append("credit-depleted")
     return " ".join(out)
 
 
