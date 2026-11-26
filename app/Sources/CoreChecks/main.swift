@@ -7222,5 +7222,29 @@ func salesMethodEverywherePB111() {
     expect(SalesMethod.staleBlock(call: nil, block: "bant") == nil, "PB-111: Sales off, no note")
 }
 salesMethodEverywherePB111()
-print("core checks: \(passed) passed, \(failures) failed")
+/// PB-118 (SX9): one Company playbook folder per organization on this Mac, the same for every call of it; another
+/// organization never gets it; signed out is "local"; no folder, no sidecar block (nothing changes).
+func companyPlaybookPB118() {
+    let P = CompanyPlaybook.self
+    expect(P.key(org: "0b5e-41_aa") == "0b5e-41_aa", "PB-118: an organization id is its folder key")
+    expect(P.key(org: nil) == "local" && P.key(org: "") == "local", "PB-118: signed out is local")
+    expect(P.key(org: "../../etc") == "etc" && P.key(org: "a/b") == "ab" && P.key(org: "..") == "local", "PB-118: no path in the key")
+    expect(P.key(org: "Ørg") == "rg", "PB-118: only ASCII letters, digits, - and _")
+    expect(P.dir(support: "/S", org: "o1") == "/S/company/o1", "PB-118: the folder under the support folder (\(P.dir(support: "/S", org: "o1")))")
+    expect(P.dir(support: "/S", org: "o1") != P.dir(support: "/S", org: "o2"), "PB-118: another organization, another folder")
+    expect(P.webDir(playbook: "/S/company/o1", host: "www.example.com") == "/S/company/o1/web/www-example-com", "PB-118: site pages in web/<host>, not hidden")
+    let have: Set<String> = ["/S/company/o1"]
+    let b = P.sidecarBlock(support: "/S", org: "o1", exists: { have.contains($0) })
+    expect((b?["dir"] as? String) == "/S/company/o1" && (b?["org"] as? String) == "o1", "PB-118: the call gets its organization's playbook")
+    expect(P.sidecarBlock(support: "/S", org: "o2", exists: { have.contains($0) }) == nil, "PB-118: no folder for this organization, no block")
+    // the folder's searchable files: text files, without the README and hidden files
+    let tmp = (NSTemporaryDirectory() as NSString).appendingPathComponent("pb118-" + UUID().uuidString)
+    let fm = FileManager.default
+    try? fm.createDirectory(atPath: tmp + "/cases", withIntermediateDirectories: true)
+    for f in ["README.md", "answers.md", "cases/acme.md", ".hidden.md", "cases/logo.png"] { fm.createFile(atPath: tmp + "/" + f, contents: Data("x".utf8)) }
+    expect(P.fileCount(tmp) == 2, "PB-118: two searchable files (\(P.fileCount(tmp)))")
+    try? fm.removeItem(atPath: tmp)
+}
+companyPlaybookPB118()
+print("core checks:\(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

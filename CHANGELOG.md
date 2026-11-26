@@ -5,6 +5,15 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Company playbook: HELP NOW and tips answer from your company's own knowledge (PB-118).** Settings > AI > Company
+  playbook sets up one folder per organization on this Mac for site pages, case studies, services, rates and standard
+  answers (`answers.md`), and Read website reads your site into it with Research this website (never during a call).
+  Added once, every call of that organization uses it: HELP NOW, typed questions and the auto tips on a question look
+  there before they say there is no data, on this Mac only, never the internet. With nothing in it for the question,
+  the tip says plainly that there is no evidence ("No evidence in the brief or the company playbook") instead of
+  inventing a case or a rate. It is org-wide and kept apart from client evidence: the project's client scope stays
+  as it is, and the playbook is never searched as a project folder or put in Project memory. Without a playbook
+  nothing changes. Not shared with the team yet (stays on this Mac).
 - **A link to a call page (PB-117).** The "..." menu of a past call page has Copy link, next to Open in Notion: it
   copies `pacenote://call/<id>` (the id is the transcript's name, so the link survives moving the call to another
   project). Paste it in Notion, Slack or a task; opening it on a Mac with Pacenote brings Pacenote forward on that call

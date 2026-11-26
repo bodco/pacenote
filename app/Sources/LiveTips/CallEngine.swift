@@ -469,6 +469,12 @@ final class CallEngine {
         var extra: [String] = ws
         for d in dirs where !extra.contains(d) { extra.append(d) }
         if !extra.isEmpty { sc["extra_dirs"] = extra }
+        // PB-118 (SX9): the Company playbook of the call's organization (D36, the same as call_started; signed out: "local"),
+        // searched on this Mac by HELP NOW, typed questions and tips; no folder, nothing changes
+        let org: String? = Thread.isMainThread ? MainActor.assumeIsolated { AnalyticsTracker.shared.callOrg } : nil
+        if let pb = CompanyPlaybook.sidecarBlock(support: AppPaths.support.path, org: org, exists: { StartCallModel.isDir($0) }) {
+            sc["company_playbook"] = pb
+        }
         if let d = try? JSONSerialization.data(withJSONObject: sc, options: [.prettyPrinted]) {
             try? d.write(to: URL(fileURLWithPath: cfgPath), options: .atomic)
         }
