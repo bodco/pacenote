@@ -1335,14 +1335,15 @@ class Engine:
     def _topic_judge(self, run: "TipRun", obj: dict, now: float, full: bool = False) -> Optional[str]:
         """Why the card is not shown (topic_repeat, topic_covered, contradicts) or None. A re-ask (span topic_reask)
         passes the diet of its own level and is made orange in _topic_record. The streamed gist decides for its full
-        tip: the full tip of a gist on screen is only checked for a contradiction. Meeting-role tips keep their own
-        limits; a warning (rules/diet.yaml > topic_gate > triggers) and a tip from the PM's own line are never held."""
+        tip: the full tip of a gist on screen is only checked for a contradiction. Meeting-role tips and every tip of an
+        interview call keep their own limits; a warning (rules/diet.yaml > topic_gate > triggers) and a tip from the PM's own line are never held."""
         # a warning by either trigger (the run's or the card's own, as the saved card and the replay read it) is never
         # held; a streamed line has no trigger of its own
         run_trigger = run.trigger if run.trigger not in (None, "", "none") else None
         trigger = obj.get("trigger") or run_trigger or "none"
         warning = not self.topic_gate.gated(trigger) or (run_trigger and not self.topic_gate.gated(run_trigger))
-        if run.span.get("meeting") or run.line.speaker == "me" or warning:
+        # an interview call (any role): the other side mostly answers, so a held tip would not come back (review 26.11)
+        if run.span.get("meeting") or meeting_role(self.meta()) or run.line.speaker == "me" or warning:
             run.span.pop("topic_reask", None)  # a warning keeps its level even if its streamed line looked like a re-ask
             return None
         if run.side is None:
@@ -1361,6 +1362,8 @@ class Engine:
         run.span.pop("topic_gate", None)       # a streamed line held earlier, its full card passes
         if rep:
             run.span["topic_reask"] = True
+        else:                                  # a gist judged a re-ask, held, then its topic retracted: not a re-ask now
+            run.span.pop("topic_reask", None)
         return None
 
     def _topic_record(self, run: "TipRun", obj: dict, now: float) -> None:
@@ -2339,7 +2342,7 @@ class Engine:
                 span["heard"] = "gap"
                 return
             # PB-105: a question on a topic answered on screen a moment ago gets no card and no search
-            why, rep = self.topic_gate.judge({"q": q}, asked, now, uid)
+            why, rep = (None, False) if meeting_role(self.meta()) else self.topic_gate.judge({"q": q}, asked, now, uid)
             if why:
                 span["heard"] = why
                 return
@@ -2616,6 +2619,8 @@ class Engine:
         uid = str(out.get("uid") or "")
         with self.diet_lock, self.lock:
             why, rep = None, False
+            if meeting_role(self.meta()):       # an interview call: nothing is held (as its tips, _topic_judge)
+                kind = "typed"
             if kind in ("quiet", "proactive"):  # no line of its own: shown when it brings a new number or name
                 why, rep = self.topic_gate.judge(out, question, now, uid, searched=True)
             if not why and kind in ("quiet", "proactive", "heard"):

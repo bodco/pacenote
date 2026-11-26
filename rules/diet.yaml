@@ -28,14 +28,16 @@ answer_in_primary:              # 0.9.2 (audit 04.11): a statement the prepared 
   once_per_topic: true          # never twice on the same topic (topic_similarity_min)
 # PB-105 (owner 25.11): one answer per topic (livetips_m0/topic_gate.py). Applies to the automatic tips of the triggers
 # below (the streamed gist too), the heard card and the answers of the searches the engine starts by itself; never to
-# HELP NOW, a typed question or the meeting-role tips (interview, presentation Q&A), which have their own limits.
+# HELP NOW, a typed question, anything on an interview call (every role) or presentation Q&A tips, which have their
+# own limits.
 topic_gate:
   enabled: true
   # the cards that answer a question or a topic; a warning (new_requirement, pm_commitment, ...) and a tip from the
   # PM's own line are never held, only remembered
   triggers: [direct_question, red_direct_question, question_to_others, question_any, topic_primer, reflect, add_fact, none]
   window_s: 180                 # same topic within 3 minutes of its last card (or of the last time it was asked)
-  topic_overlap_min: 0.5        # same topic: shared 5-letter stems over the smaller topic (own matcher, not topic_similarity_min)
+  topic_overlap_min: 0.5        # same topic: shared 5-letter stems (English endings folded) over the smaller topic (own
+                                # matcher, not topic_similarity_min); one shared word of two 2+ word topics is two topics
   reask_max: 2                  # a re-ask may add at most 2 cards: 1 + 2 per topic while it stays alive
   alive_on_repeat: true         # a held-back repeat keeps the topic alive (the window runs from it)
   new_ask_words_min: 2          # a re-ask: a question of the other side with 2+ stems the topic has not had

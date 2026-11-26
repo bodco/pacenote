@@ -72,6 +72,58 @@ def test_a_new_question_on_the_topic_passes_and_the_cap_holds():
     assert g.judge({"topic": "Ledgerly price sync"}, "Who signs the invoice templates for Canada?", 30.0, "d")[0] == "topic_repeat"
 
 
+SUBJECTS = [("pricing", "Alex, what is the Ledgerly pricing for teams?"), ("roadmap", "Alex, what is on the Ledgerly roadmap?"),
+            ("SSO", "Alex, does Ledgerly support SSO with Keyhaven?"), ("exports", "Alex, can Ledgerly exports go to Boxwell?"),
+            ("onboarding", "Alex, how long does Ledgerly onboarding take?"), ("audit logs", "Alex, does Ledgerly keep audit logs?")]
+
+
+def _subject_resp(model, user):
+    """A red direct-question tip on the subject the line asks about (one product, a different subject each time)."""
+    if "ROLE classify" in user:
+        return json.dumps({"need_tip": True, "level": "red", "trigger": "direct_question", "topic": "Ledgerly"})
+    subj = max(SUBJECTS, key=lambda sq: user.rfind(sq[1]))[0]      # the prompt has the earlier lines too
+    return json.dumps({"gist": "🎯 Answer on Ledgerly " + subj, "level": "red", "topic": "Ledgerly " + subj,
+                       "trigger": "direct_question", "phrase": "Here is what we know about Ledgerly " + subj + "."})
+
+
+def test_different_subjects_of_one_product_are_not_one_topic(tmp_path):
+    """Before (review round 1): one shared stem over a two-word topic was half of it, so "Ledgerly pricing",
+    "Ledgerly roadmap" and "Ledgerly SSO" were one topic: the 2nd and 3rd red cards came orange, the rest were held."""
+    k = tg.topic_key
+    assert tg.overlap(k({"topic": "Ledgerly pricing"}), k({"topic": "Ledgerly roadmap"})) == 0.0
+    assert tg.overlap(k({"topic": "Project timeline"}), k({"topic": "Audit logs timeline"})) == 0.0
+    assert tg.overlap(k({"topic": "Ціни Ledgerly"}), k({"topic": "Дорожня карта Ledgerly"})) == 0.0
+    assert tg.overlap(k({"topic": "Phase 2 scope"}), k({"topic": "Phase 2 budget"})) == 0.0   # a shared number is no word
+    assert tg.overlap(k({"topic": "Ledgerly"}), k({"topic": "Ledgerly pricing"})) == 1.0   # one word: contained
+    # the same subject in other inflections is still one topic
+    assert tg.overlap(k({"topic": "Ledgerly pricing"}), k({"topic": "Ledgerly prices"})) == 1.0
+    assert tg.overlap(k({"topic": "Release date"}), k({"topic": "Release dates"})) == 1.0
+    # known limit, pinned: two shared words still make one topic
+    assert tg.overlap(k({"topic": "Ledgerly Pro pricing"}), k({"topic": "Ledgerly Pro roadmap"})) >= 0.5
+    got = {}
+    for on in (True, False):
+        d = tmp_path / str(on)
+        d.mkdir()
+        eng, clock = _meeting_engine(d, _subject_resp, topic_gate={"enabled": on})
+        for i, (_, q) in enumerate(SUBJECTS):
+            _feed(eng, clock, "[10:{:02d}:00] Other [S2] (en): {}".format(i, q), i + 1, 36001 + 40 * i)
+        tips, timing = _out(d)
+        assert not [s for s in timing if str(s.get("outcome", "")).startswith("topic_")], timing
+        got[on] = [(t.get("level"), t.get("gist"), t.get("topic")) for t in tips if t.get("kind") == "tip"]
+    assert len(got[True]) == 2 * len(SUBJECTS) and got[True] == got[False]   # every subject, the same levels
+    assert all(level == "red" for level, _, _ in got[True]), got[True]       # a new direct question stays red
+
+
+def test_yes_and_no_to_two_questions_on_one_product_is_no_contradiction():
+    g = tg.TopicGate()
+    a = {"kind": "answer", "q": "Is Ledgerly on iPhone?", "gist": "Yes, Ledgerly ships on iPhone."}
+    b = {"kind": "answer", "q": "Does Ledgerly support SSO?", "gist": "No, Ledgerly has no SSO yet."}
+    g.record(a, a["q"], 0.0, "a")
+    assert g.contradiction(b, 30.0, "b") is None
+    same = {"kind": "answer", "q": "Is Ledgerly on the iPhone now?", "gist": "No, Ledgerly is web only."}
+    assert g.contradiction(same, 30.0, "c") == "contradicts"
+
+
 def test_topic_matcher_reads_inflection_and_two_languages():
     k = tg.topic_key
     assert tg.overlap(k({"topic": "Ціни Ledgerly і Bluebird"}), k({"topic": "Синхронізація цін Ledgerly і Bluebird"})) >= 0.5
@@ -322,3 +374,44 @@ def test_rules_carry_the_gate_defaults():
     r = tg.load_rules()
     assert r["window_s"] == 180 and r["contradiction_window_s"] == 60 and r["enabled"] is True
     assert set(tg.DEFAULTS) <= set(r)
+
+
+# ---------- review round 2: scope of the gate ----------
+def test_an_interview_call_does_not_hold_its_tips(tmp_path):
+    """Before: on an interviewer call the ordinary tips (with the interviewer note) went through the gate, so a
+    repeat was held for good: the other side mostly answers there and only a new question reopens a topic."""
+    got = {}
+    for on in (True, False):
+        d = tmp_path / str(on)
+        d.mkdir()
+        eng, clock = _meeting_engine(d, _resp(), answer_any=True, call_type="interview", hiring_role="interviewer",
+                                     topic_gate={"enabled": on})
+        _feed(eng, clock, Q1, 1, 36001)
+        _feed(eng, clock, Q2, 2, 36021)
+        _feed(eng, clock, Q3, 3, 36041)
+        tips, timing = _out(d)
+        assert not [s for s in timing if str(s.get("outcome", "")).startswith("topic_")], timing
+        got[on] = [(t.get("level"), t.get("gist")) for t in _shown(tips)]
+    assert got[True] and got[True] == got[False]              # the same cards as with the gate off
+
+
+def test_an_interview_call_does_not_hold_a_search_answer(tmp_path):
+    shown = {"kind": "tip", "uid": "t1", "topic": "Ledgerly and Bluebird prices", "phrase": "Price sync is planned."}
+    repeat = {"kind": "answer", "uid": "q1", "q": "Ledgerly and Bluebird prices", "gist": "🔎 Price sync is planned."}
+    held = {}
+    for role in ("", "interviewer"):
+        eng, _ = _meeting_engine(tmp_path / (role or "client"), _resp(), call_type="interview" if role else "auto",
+                                 hiring_role=role)
+        eng.topic_gate.record(shown, Q1, 36001.0, "t1")
+        held[role] = eng._answer_held(dict(repeat), "Ledgerly and Bluebird prices", "quiet", 36020.0)
+    assert held == {"": True, "interviewer": False}
+
+
+def test_the_gate_switched_off_holds_nothing(tmp_path):
+    eng, clock = _meeting_engine(tmp_path, _resp(), answer_any=True, topic_gate={"enabled": False})
+    _feed(eng, clock, Q1, 1, 36001)
+    _feed(eng, clock, Q2, 2, 36021)
+    _feed(eng, clock, Q3, 3, 36041)
+    _, timing = _out(tmp_path)
+    assert not [s for s in timing if str(s.get("outcome", "")).startswith("topic_")], timing
+    assert not eng.topic_gate.judge({"topic": TOPICS[0]}, Q2, 36050.0, "x")[0]
