@@ -8258,6 +8258,7 @@ func salesMethodEverywherePB111() {
     expect(SalesMethod.staleBlock(call: nil, block: "bant") == nil, "PB-111: Sales off, no note")
 }
 salesMethodEverywherePB111()
+await companyPlaybookPB118()     // PB-118 + PB-133: CompanyPlaybookChecks.swift
 /// PB-99 (owner 25.11): a second click while an action is pending starts nothing; a main-thread delay over 250 ms is a stall.
 func responsivenessPB99() {
     let g = PendingGate()

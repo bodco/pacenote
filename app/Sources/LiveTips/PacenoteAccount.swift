@@ -275,6 +275,7 @@ final class PacenoteAccount: ObservableObject {
             if var s = session, s.name != m.name || (s.email != m.email && !m.email.isEmpty) {
                 s.name = m.name; s.email = m.email; session = s; _ = store.set(.pacenoteSession, s.encoded())
             }
+            CompanyPlaybookSync.shared.syncAll()     // PB-118: the organizations' Company playbooks, in the background
             let (dd, dc) = try await call("GET", "/v1/devices")
             guard dc == 200 else { throw PacenoteAccountError.server(dc, PacenoteServer.problem(dd, status: dc)) }
             devices = PacenoteServer.devices(((try? JSONSerialization.jsonObject(with: dd)) as? [[String: Any]]) ?? [])
@@ -436,6 +437,7 @@ final class PacenoteAccount: ObservableObject {
         twoFactorGate = false; afterTwoFactor = nil; unlockAsked = nil
         _ = store.remove(.pacenoteSession)
         EntitlementsStore.shared.signedOut()
+        CompanyPlaybookSync.shared.signedOut()      // PB-118: no organization's playbook stays after sign-out
         NotificationCenter.default.post(name: Self.sessionChanged, object: nil)     // 0.22.0 (D50): back to the sign-in screen
     }
 

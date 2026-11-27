@@ -333,11 +333,17 @@ def not_answered(obj: Optional[dict]) -> bool:
     return (not obj) or bool(obj.get("skip")) or obj.get("answered") is False
 
 
-def no_ready_answer(kind: str, uk: bool, searching: bool = True) -> dict:
+def no_ready_answer(kind: str, uk: bool, searching: bool = True, playbook: bool = False) -> dict:
     gist = ("🆘 " if kind == "sos" else "") + ("Готової відповіді немає, шукаю в папці проєкту" if uk else
                                                    "No ready answer, searching the project folder")
+    if searching and playbook:   # PB-118 r1: the playbook holds nothing for it, the project folder is searched next
+        gist = ("🆘 " if kind == "sos" else "") + ("Немає підтвердження в плейбуці компанії, шукаю в папці проєкту" if uk else
+                                                       "No evidence in the company playbook, searching the project folder")
     if not searching:
         gist = "Готової відповіді немає" if uk else "No ready answer"
+        if playbook:     # PB-118 (SX9): the Company playbook was searched too and holds nothing for it
+            gist = ("🆘 " if kind == "sos" else "") + ("Немає підтвердження ні в брифі, ні в плейбуці компанії" if uk else
+                                                           "No evidence in the brief or the company playbook")
     phrase = ("Дайте мені хвилину, я перевірю і скажу точно." if uk else "Give me a minute, I will check and tell you exactly.")
     return {"gist": gist, "phrase": phrase, "level": "info", "topic": kind}
 
@@ -1239,7 +1245,12 @@ class Engine:
         span["tip_start"] = self.clock()
         run = TipRun(line, trigger, span, span.pop("gate", None),        # parallel route: classify's verdict arrives here
                      "a{}-{}".format(line.line_id, int(span["tip_start"] * 1000) % 1000000))
-        c = self._tip_call(line, span.get("event") or trigger, functools.partial(self._early_gist, run))
+        event = span.get("event") or trigger
+        if trigger == "direct_question" and "COMPANY PLAYBOOK" not in event:
+            cb = self._company_block(line.text)      # PB-118 (SX9): a question to the PM ("what is your rate?") too
+            if cb:
+                event += "\n\n" + cb
+        c = self._tip_call(line, event, functools.partial(self._early_gist, run))
         run.done = self.clock()
         self._tip_search(c, span)
         run.kept = run.shown is True
@@ -1823,11 +1834,27 @@ class Engine:
     def _search_roots(self) -> List[str]:
         """The project folder and every folder added to the call (2026-11-06: the added ones were searched only by
         the Claude Code lookup, so a typed question never saw them)."""
+        from . import company
+        pb = company.playbook_dir(self.cfg)
         roots = []
         for d in [self.cfg.get("project_root")] + list(self.cfg.get("extra_dirs") or []):
             if isinstance(d, str) and d and d not in roots and Path(d).is_dir():
+                if pb and company.inside(d, pb):
+                    continue     # PB-118: the Company playbook is never searched as a project folder (own block, no client scope)
                 roots.append(d)
         return roots
+
+    def _company_block(self, text: str, only_found: bool = False) -> str:
+        """PB-118 (SX9): the Company playbook's passages for the text (org-wide, no client scope, searched here on the
+        Mac, never the internet), or the plain no-evidence rule; "" when the call's organization has no playbook."""
+        from . import company
+        pb = company.playbook_dir(self.cfg)
+        if not pb or not (text or "").strip():
+            return ""
+        snips = company.search(pb, text, max_seconds=float(self.cfg.get("company_search_s", 0.5)))
+        if only_found and not snips:
+            return ""
+        return company.block(snips, True)
 
     def _sheet(self):
         """0.10.0 (Meeting Sheet, phase 7): the call's Meeting Sheet next to its brief, or None (read each time: small)."""
@@ -2105,6 +2132,9 @@ class Engine:
             snips = self._project_snippets(q, budget_chars=6000) if q.strip() else []
             if snips:
                 event += "\n\nPASSAGES FROM THE PROJECT FOLDERS (search for the open question; newest facts win):\n" + passages(snips)
+            cb = self._company_block(q)                 # PB-118 (SX9): the Company playbook before "no data"
+            if cb:
+                event += "\n\n" + cb
         event = self._sales_cards_first(kind, text) + event   # 0.8.7 (H4.5): answer cards first in sales mode
         span["tip_start"] = self.clock()
         strong = kind == "ask" and self._ask_on_prep()
@@ -2195,6 +2225,9 @@ class Engine:
         snips = self._project_snippets(text, budget_chars=9000)
         if snips:
             event += "\n\nPASSAGES FROM THE PROJECT FOLDER (search for this question; newest facts win):\n" + passages(snips)
+        cb = self._company_block(text)                  # PB-118 (SX9): the Company playbook, its own block
+        if cb:
+            event += "\n\n" + cb
         return event + ASK_TAIL
 
     def _request_answer(self, c, kind: str, text: str, line: Line) -> dict:
@@ -2203,7 +2236,9 @@ class Engine:
         unanswered = not_answered(obj) or (kind == "ask" and obj.get("answered") is not True)   # 2026-11-06: a typed question without "answered": true digs
         uk = self._ui_uk()
         if not obj or obj.get("skip"):
-            obj = no_ready_answer(kind, uk, self.cfg.get("deep_lookup", True) and self._lookup_ok())
+            from . import company
+            obj = no_ready_answer(kind, uk, self.cfg.get("deep_lookup", True) and self._lookup_ok(),
+                                  playbook=bool(company.playbook_dir(self.cfg)) and not c.error)
         # 2026-11-10 (owner, MinuteDesk KT #2): the model decides whether the project must be searched and for what
         # ("search"), from the moment and the PM's intent; no rule on the PM's words. Answered but with a search: the
         # search runs quietly and its card comes only when it found something.
@@ -2255,6 +2290,9 @@ class Engine:
             return None
         text = " ".join(h.text for h in self._after_tail(line))
         span["event"] = codriver.event_for("question_any", who=who, passages=self._quick_passages(text), lang="Ukrainian" if self._ui_uk() else "English")
+        cb = self._company_block(text)                  # PB-118 (SX9): auto tips look in the Company playbook too
+        if cb:
+            span["event"] += "\n\n" + cb
         span["rate_exempt"] = True
         return None
 
@@ -2320,6 +2358,9 @@ class Engine:
     def _run_primer(self, line: Line, topic: str, span: dict) -> None:
         span["event"] = codriver.event_for("topic_primer", topic=topic, passages=self._quick_passages(topic),
                                            lang="Ukrainian" if self._ui_uk() else "English")
+        cb = self._company_block(topic, only_found=True)    # PB-118: a primer gets the playbook only when it holds the topic
+        if cb:
+            span["event"] += "\n\n" + cb
         span["rate_exempt"] = True
         self._run_tip(line, "topic_primer", span)
 

@@ -5,6 +5,21 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Company playbook: HELP NOW and tips answer from your company's own knowledge (PB-118, app side of PB-133).** Each
+  team organization has one Company playbook on the Pacenote server (case studies, services, rates, standard answers,
+  links to your site), managed by owners and admins in the console; Settings > AI > Company playbook shows, per
+  organization, how many files are on this Mac and when they were updated, with Sync now and, for owners and admins,
+  Manage in the console. Pacenote keeps a text copy per organization on this Mac, updated in the background when it
+  reads your account and never during a call: only changed items are downloaded (ETag and version), files deleted in
+  the console are deleted here, each download is turned into text on this Mac and deleted, a link is kept as its name
+  and address (never opened), leaving the organization or signing out removes the copy. Added once, every call of that
+  organization uses it: HELP NOW, typed questions and the auto tips on a question look there before they say there is
+  no data, on this Mac only, never the internet. With nothing in it for the question, the tip says plainly that there
+  is no evidence ("No evidence in the brief or the company playbook") instead of inventing a case or a rate. It is
+  org-wide and kept apart from client evidence: the project's client scope stays as it is, and the playbook is never
+  searched as a project folder or put in Project memory. The server sends nothing to an AI. Without a playbook, or with an
+  empty one, nothing changes. **Needs the server part:** `GET /v1/orgs/{org}/playbook` and `/playbook/{item}` (PB-133); with a server
+  that does not have them the playbook stays empty.
 - **Prompts in Settings: read every prompt and add your own instructions (PB-8).** Settings > General > Advanced >
   During calls > Prompts has three collapsed groups: Before the call (Brief, Meeting Sheet),
   During the call (Tips, Help now) and After the call (Notes, Summary, Recap, Follow-up email). Each row says Default
