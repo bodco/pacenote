@@ -797,7 +797,10 @@ class Engine:
         self.classify_enabled = bool(self.models.get("classify"))
         self.periodic_s = cfg.get("periodic_classify_s", 20)
         d = rules.diet
-        self.rate_s = cfg.get("active_rate_seconds", d["active_rate_seconds"])
+        self.tip_frequency = str(cfg.get("tip_frequency") or "normal").lower()      # PB-121 (SX12): Settings > AI > Tips
+        # the level scales every gap of the automatic cards: the orange rate, co-driver reflection and topic cards
+        self.freq_k = float((d.get("tip_frequency") or {}).get(self.tip_frequency, 1.0))
+        self.rate_s = cfg.get("active_rate_seconds", d["active_rate_seconds"]) * self.freq_k
         self.pm_window = d["pm_speaking_window_s"]
         self.topic_sim = d["topic_similarity_min"]
         self.stale_s = d["stale_after_s"]
@@ -1826,6 +1829,8 @@ class Engine:
         """rules/meeting.yaml > tips: off by the switch, or a Transcript call; asks typed by the PM still answer."""
         if self.tips_set is not None:
             return not self.tips_set
+        if self.tip_frequency == "off":                 # PB-121 (SX12): Settings > AI > Tips > Off is the default; HELP NOW still answers
+            return True
         return (self.meta().get("tips") == "off") or (self.meta().get("call_type") == "transcript")
 
     def speech_card(self, brief_text: str) -> Optional[dict]:
@@ -2450,7 +2455,7 @@ class Engine:
         if trig == "reflect":
             topic = str(obj.get("topic") or "")
             with self.lock:
-                if self.cd_reflect_at is not None and now - self.cd_reflect_at < float(self.cfg.get("codriver_reflect_gap_s", 90)):
+                if self.cd_reflect_at is not None and now - self.cd_reflect_at < float(self.cfg.get("codriver_reflect_gap_s", 90)) * self.freq_k:
                     return "reflect_gap"
                 if topic and any(jaccard(topic, t) >= self.topic_sim for t in self.cd_reflect_topics[-5:]):
                     return "reflect_same_topic"
@@ -2521,7 +2526,7 @@ class Engine:
         now = self.clock()
         sim = lambda a, b: jaccard(a, b) >= self.topic_sim      # noqa: E731
         if not codriver.primer_due(topic, self.cd_primer_topics, self.cd_primer_at,
-                                   now, float(self.cfg.get("codriver_primer_gap_s", 60)), sim):
+                                   now, float(self.cfg.get("codriver_primer_gap_s", 60)) * self.freq_k, sim):   # PB-121
             return
         # a card on this topic in the last minute already says it (replay 12.11: a primer next to a pushback tip)
         if any(t.get("_at", -1e9) >= now - 60 and sim(topic, str(t.get("topic") or "")) for t in self.tips):

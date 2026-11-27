@@ -33,6 +33,13 @@ Pacenote. Earlier versions are described in the commit messages and in
   at once) and takes the card once 6 seconds have passed and the pointer is off the card. Docs: live-tips.md, the
   compact card.
 
+- **Tip frequency in Settings (PB-121).** Settings > AI > Tips has a new "Tip frequency" choice for automatic tips:
+  Fewer (at least 90 seconds between tips that do not answer a live question, and twice the usual gap between topic and
+  reflection cards), Normal (45, as before), More (22, half the gaps) and Off (no automatic cards on a call, red warnings
+  included; the Tips switch in the call's settings can turn them on for that call). Help Now and typed questions always
+  work; on Fewer, Normal and More answers to live questions and red warnings keep their own timing. Normal changes
+  nothing for anyone who does not touch it. Read at the start of a call; if the tips engine restarts during a call, it
+  keeps the level and the call's Tips switch.
 - **Tips stop repeating the same answer (PB-105).** When the other side kept asking about one subject, a card with
   the same answer came every 10 to 30 seconds (on one client call 64 tips and answers, up to 18 on one subject). Now
   a topic that got a card in the last 3 minutes gets another only when the other side asks again with new wording or a

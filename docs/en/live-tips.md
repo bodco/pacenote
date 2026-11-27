@@ -967,6 +967,7 @@ the package).
 | `languages.client` | The same for client calls; `from_project` = `client_language` from the config |
 | `languages.per_project.<slug>.<internal\|client>` | Override for a specific project |
 | `tips.active_rate_seconds` | Minimum gap between non-red tips that do not answer the live topic (default 45). A tip that answers what is being discussed goes out as soon as it is ready |
+| Settings > AI > Tips > Tip frequency | `fewer` / `normal` (default) / `more` / `off` (PB-121). Multiplies the gap above by 2, 1 and 0.5 (`rules/diet.yaml` > `tip_frequency`), so 90, 45 or 22 seconds, and the co-driver gaps the same way (`codriver_reflect_gap_s` 90, `codriver_primer_gap_s` 60). Answers to a live question and red warnings keep their own timing. `off`: no automatic cards on a call by default, red warnings included; the Tips switch in ⚙ Call can turn them on for that call, with the Normal gaps. Help Now and typed questions always work. Read at the start of a call; a tips engine restart keeps the level and the call's Tips switch |
 | `tips.rate_seconds` | The same, when active mode is off (default 90) |
 | `tips.proactive` | `off` (default since 1.8.0) or `on`: comment moments and initiative tips. Also in ⚙ Call |
 | `tips.comment_rate_seconds` | Only with proactive on: minimum gap between comment and initiative tips (default 60; ⚙ Call overrides it, `0` = off). `tips.comment_prompts` from older settings still works as the on/off for comment moments |

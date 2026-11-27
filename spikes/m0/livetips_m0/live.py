@@ -138,6 +138,18 @@ def _tips(eng, value) -> None:
     eng.tips_set = str(value).lower() not in ("off", "false", "0", "no")   # 0.8.5: the Tips switch in Call settings
 
 
+def seed_tips_switch(eng, status: Path) -> None:
+    """PB-121: an engine that joins a running call (a restart) takes the call's Tips switch from the recorder status:
+    the window's commands before it attached are skipped, so Settings > Tip frequency = Off would undo an "on" (and a
+    Normal call would undo an "off"). No status or no "tips" key: the engine decides as on a fresh start."""
+    try:
+        v = json.loads(status.read_text()).get("tips") if status and status.exists() else None
+    except (OSError, ValueError, AttributeError):
+        return
+    if v in ("on", "off"):
+        eng.tips_set = v == "on"
+
+
 def _call_type(eng, value) -> None:
     if (str(value or "").lower() == "transcript") != (eng.meta().get("call_type") == "transcript"):
         eng.tips_set = str(value or "").lower() != "transcript"          # the type switches tips, as in the recorder
@@ -505,6 +517,8 @@ def run(cfg, md: Path, out: Path, status: Path = None, idle_min: float = 6.0, po
         eng.provider, cfg, md=md.name, mode="live", variant=cfg.get("variant"),
         cache_ttl=cfg.get("cache_ttl"), started=time.strftime("%Y-%m-%d %H:%M:%S")), ensure_ascii=False, indent=1))
     lr = LiveRun(cfg, eng, md, inbox, from_start)
+    if not from_start:
+        seed_tips_switch(eng, status)          # PB-121: a restart keeps the call's Tips switch
     while True:
         lr.step()
         lr.touch_state(state_dir)

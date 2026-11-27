@@ -1060,6 +1060,10 @@ struct SettingsView: View {
                     ModelPicker(title: L("set.classify"), selection: $model.config.models.classify, choices: model.modelChoices, provider: .claude).help(L("set.decidesIfATip"))
                     ModelPicker(title: L("set.tip"), selection: $model.config.models.tip, choices: model.modelChoices, provider: .claude).help(L("set.writesTheTipYou"))
                 }
+                Picker(L("set.tipFrequency"), selection: $model.config.tipFrequency) {
+                    ForEach(TipFrequency.levels, id: \.self) { Text(L("set.tipFrequency." + $0)).tag($0) }
+                }
+                .help(L("set.tipFrequency.help"))
                 Toggle(L("set.answerQuestionsToAnyone"), isOn: $model.config.answerAny)
                     .help(L("set.aQuestionAskedTo"))
                 if [AIRoute.api, AIRoute.code].contains(run("tips")) {      // Claude runs the tips
