@@ -671,6 +671,8 @@ final class CallEngine {
             Self.notionFills.remove(file)
             let ok = (r["ok"] as? Bool) == true
             if ok { self?.notionFillQueue.remove(file) }      // a failed fill stays queued: tried again at the next launch
+            // PB-13: the fill is a Notion answer too (no notify: it runs in the background)
+            if ok { IntegrationIssues.shared.clear(.notion) } else { Self.notionWriterFailed((r["error"] as? String) ?? "") }
             AppLog.app("notion: notes \(ok ? "filled in (" + ((r["notes"] as? String) ?? "") + ")" : "not filled in") call=\(AppLog.stem(file))"
                        + Self.aiCallsNote(r))
             if Self.notionFillsAgain.remove(file) != nil { self?.fillNotionNotes(file: file) }
@@ -891,6 +893,7 @@ final class CallEngine {
                 }
                 if (d["ok"] as? Bool) == true, let url = d["url"] as? String {
                     self.notionResult = url; UsageLog.log("notion_page_written")
+                    IntegrationIssues.shared.clear(.notion)      // PB-13: a written page is a good answer
                     let ai = Self.aiCallsNote(d)
                     if !ai.isEmpty { AppLog.app("notion: page written call=\(AppLog.stem(file))" + ai) }
                     MainActor.assumeIsolated {
@@ -919,12 +922,28 @@ final class CallEngine {
     /// The raw text stays in logs/notion.log and app.log.
     func notionFailed(_ raw: String, file: String) {
         let k = NotionFailure.classify(raw)
+        Self.notionWriterFailed(raw)
         AppLog.app("notion: failed (\(k.rawValue)) call=\(AppLog.stem(file)) \(raw.prefix(300))")
         notionResult = L(k == .tooShort ? "notion.tooShort" : "notion.err." + k.rawValue)
         switch k.fix {
         case .settings: notify(notionResult, level: k.level, settingsTab: "notion")
         case .retry: notify(notionResult, level: k.level, retry: { [weak self] in self?.writeToNotion(file: file) })
         case .none: notify(notionResult, level: k.level)
+        }
+    }
+
+    /// PB-13: what a failed meeting page step (the write after a call or the PB-127 notes fill) says to the integrations
+    /// icon. A writer 401 may be a stale token (ensureFresh's window, a renewal the server could not do): one
+    /// GET /users/me through NotionAPI.call renews it and records the answer; "expired" only when that fails too.
+    nonisolated static func notionWriterFailed(_ raw: String) {
+        switch IntegrationProblem.afterWriter(raw: raw) {
+        case .report(let p): IntegrationIssues.shared.report(.notion, p)
+        case .recheck:
+            Task.detached(priority: .utility) {
+                guard let tok = NotionAuth.token() else { return }      // Keychain off the main thread
+                _ = try? await NotionAPI.call(tok, "GET", "/users/me")
+            }
+        case .none: break
         }
     }
 

@@ -803,6 +803,8 @@ h5.who{margin:10px 0 2px;font-size:12px;font-weight:600;color:var(--text-2, var(
 [data-style] .hero .src b{color:var(--pn-link);font-weight:600}
 /* Roadbook fills with yellow in both modes since the theme pass (19.11; dark since 0.23.0): text on it in on-accent, never white */
 [data-style="roadbook"] .btn1,[data-style="roadbook"] .icon-btn.pause.resume,[data-style="roadbook"] .menu button:hover,[data-style="roadbook"] .dk-b.pri,[data-style="roadbook"] .dk-card.cur .dk-head .dk-num{color:var(--pn-on-accent)}
+/* PB-74: Volya fills with turquoise (#39D1E8) in both modes: white on it is 1.83:1, so text on it in on-accent */
+[data-style="volya"] .btn1,[data-style="volya"] .menu button:hover,[data-style="volya"] .menu.langmenu .tipsin button[aria-checked=true],[data-style="volya"] .dk-b.pri,[data-style="volya"] .dk-card.cur .dk-head .dk-num{color:var(--pn-on-accent)}
 /* 0.26.0 (owner 19.11): one button family across the app in Roadbook and Broadsheet. Square corners, the face of On me
    (display, heavy, the style's capitals). A button filled with a colour gets no frame; a button on the page's own background
    is drawn by its frame (2 px, rule-strong), like Help and Start without prep. Links (.btn3) stay text. */

@@ -159,6 +159,51 @@ def test_contrast_spec_3_2(i):
         assert v["link"] != "39D1E8", "the turquoise is never text on a light ground"
 
 
+def white_on_accent_fill_selectors(css):
+    """Selectors in tips.css that draw hard white text on the accent fill (the main buttons in the tips window)."""
+    out = []
+    for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
+        decl = body.replace(" ", "")
+        if "background:var(--accent-fill" in decl and re.search(r"(^|;)color:#fff\b", decl):
+            out += [s.strip() for s in sel.split(",") if not s.strip().startswith("[data-style")]
+    # a rule for every style ([data-style] sel) that moves the button off the accent fill and sets its own text
+    # colour (Help, the paused Resume) already takes it out of white on turquoise
+    for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
+        decl = body.replace(" ", "")
+        if "background:" in decl and "accent-fill" not in decl and re.search(r"(^|;)color:", decl):
+            for s in sel.split(","):
+                s = s.strip()
+                if s.startswith("[data-style] ") and s[len("[data-style] "):] in out:
+                    out.remove(s[len("[data-style] "):])
+    return out
+
+
+def style_text_colour(css, style, selector):
+    """The last colour a [data-style] override gives to the selector, or None."""
+    want = f'[data-style="{style}"] {selector}'
+    colour = None
+    for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
+        if want in [s.strip() for s in sel.split(",")]:
+            m = re.search(r"(?:^|;)\s*color:\s*([^;]+)", body)
+            if m:
+                colour = m.group(1).strip()
+    return colour
+
+
+@pytest.mark.parametrize("mode", ["light", "dark"])
+def test_tips_window_text_on_turquoise_is_readable(mode):
+    """Review r11 blocker: in Volya the tips window's main buttons drew white on #39D1E8 (1.83:1)."""
+    css = re.sub(r"/\*.*?\*/", "", TIPS_CSS.read_text(), flags=re.S)
+    fill = css_block(mode)["accent-fill"].strip().lstrip("#")
+    sels = white_on_accent_fill_selectors(css)
+    assert ".btn1" in sels and ".dk-b.pri" in sels, sels
+    for sel in sels:
+        colour = style_text_colour(css, "volya", sel)
+        assert colour == "var(--pn-on-accent)", f"{sel}: Volya keeps white text on the turquoise ({contrast('FFFFFF', fill):.2f}:1)"
+    on = css_block(mode)["pn-on-accent"].strip().lstrip("#")
+    assert contrast(on, fill) >= 4.5, f"on-accent {on} on {fill}: {contrast(on, fill):.2f}"
+
+
 # --- acceptance: Route P in Volya colours; rounded statuses; no big highlighted numbers ---
 
 def test_route_p_in_volya_colours():
