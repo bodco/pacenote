@@ -294,7 +294,8 @@ struct CalendarsPane: View {
     @AppStorage(MeetingEndWatch.defaultsKey) private var meetEndStop = true
     @AppStorage(MeetingLauncher.enabledKey) private var openMeeting = true
     @State private var launches = MeetingLauncher.shared.rememberedCount
-    @AppStorage(TeamCalendar.enabledKey) private var teamShare = true
+    @ObservedObject private var acct = PacenoteAccount.shared       // the switch and the ticks are per account
+    @State private var teamShareRev = 0                             // redraws after the switch is set
 
     var body: some View {
         Form {
@@ -329,13 +330,17 @@ struct CalendarsPane: View {
             } header: { Text(L("cal.2Access")) }
             // PB-115 (SX1, owner 25.11): the master switch is on by default; each calendar is off until ticked. Outside
             // the macOS access block: a Google account in Pacenote is enough.
+            // review r9: the switch belongs to the signed-in account, so another account's "on" never undoes this one's "off"
+            let signedOut = TeamCalendarSync.me.isEmpty
+            let teamShare = teamShareRev >= 0 && TeamCalendarSync.enabled
             Section {
-                Toggle(L("teamcal.share"), isOn: $teamShare)
-                TeamCalendarList().disabled(!teamShare || TeamCalendarSync.me.isEmpty)     // ticks are kept per account
+                Toggle(L("teamcal.share"), isOn: Binding(get: { teamShare },
+                                                         set: { TeamCalendarSync.enabled = $0; teamShareRev += 1 }))
+                    .disabled(signedOut)
+                TeamCalendarList().disabled(!teamShare || signedOut)     // ticks are kept per account
             } header: { Text(L("teamcal.section")) } footer: {
                 Text(L("teamcal.footer")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
             }
-            .onChange(of: teamShare) { _, _ in TeamCalendarSync.shared.soon() }
             if cal.access == .granted {
                 Section {
                     if cal.calendars.isEmpty {

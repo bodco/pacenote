@@ -5,6 +5,20 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Prompts in Settings: read every prompt and add your own instructions (PB-8).** Settings > General > Advanced >
+  During calls > Prompts has three collapsed groups: Before the call (Brief, Meeting Sheet),
+  During the call (Tips, Help now) and After the call (Notes, Summary, Recap, Follow-up email). Each row says Default
+  or Your additions (with the date) and has Open: the full default text, read only and copyable, and a Your additions
+  field with Save and Reset. Your additions go at the very end of that prompt on every AI (Claude, ChatGPT, Gemini,
+  the model on this Mac), after its safety and language rules, with a line that those rules win, so additions cannot
+  switch them off. Every brief, Meeting Sheet, notes, Summary, Recap and follow-up remembers which prompt wrote it
+  (default, or your additions of a date, as they were when it started; a revised follow-up gets its own) and the call
+  page shows that as a small line under the title. Each change is logged on this Mac with its date and the old and
+  new text (the additions and this log stay out of Export diagnostics); product analytics get only
+  `prompt_additions` (which prompt, and whether it now has additions), never the text. Without additions every prompt is exactly as before.
+  Catalog `rules/analytics.yaml`: new list `prompt_id` and event `prompt_additions`. **Deploy order:** copy the
+  catalog byte for byte to the server's `analytics_events.yaml` and deploy the server before this app version; an
+  older server drops the new event.
 - **Notion and HubSpot problems show on Home, staff see the Platform health on the Console tab (PB-13, app side).**
   When Notion or HubSpot stops working for you, an orange triangle appears on Home's top bar (red for an expired
   connection); hover it for one row per service and one action: an expired or revoked connection (401) has
@@ -329,8 +343,8 @@ Pacenote. Earlier versions are described in the commit messages and in
   by default) and a list of every macOS calendar and every Google calendar connected in Pacenote, each with its own
   **Show to my team lead** box. A ticked calendar shares all its events, an unticked one nothing, and every calendar
   starts unticked, so nothing is shared until the person ticks one. One meeting in two calendars (a macOS copy of a
-  Google event) is shared when either calendar is ticked. The ticks belong to the Pacenote account: another
-  account signing in on the same Mac starts with nothing ticked and sees the Home line again. Only the title, start and end, the number of other
+  Google event) is shared when either calendar is ticked. The switch and the ticks belong to the Pacenote account: another
+  account signing in on the same Mac starts with nothing ticked and sees the Home line again, and turning the switch on there never undoes your off. Only the title, start and end, the number of other
   people and the call link of a shared event leave the Mac. Events hidden with Not my call stay. Onboarding mentions it,
   and people in a team get a Home line once whose **Choose calendars** opens the list; neither the line nor its
   buttons send anything. Sharing works with exactly one team organization where someone sees the person's calls; with

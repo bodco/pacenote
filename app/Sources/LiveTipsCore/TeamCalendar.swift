@@ -11,11 +11,29 @@ public enum TeamCalendar {
 
     // MARK: the setting
 
-    public static let enabledKey = "teamCalShare"          // Bool, on when missing
+    public static let enabledKey = "teamCalShareBy"        // [account email: Bool]: the master switch, on when missing
     public static let calendarsKey = "teamCalCalendars"    // [account email: [String]]: the ticked calendar keys (opt-in)
     public static let noticeKey = "teamCalNoticeSeen"      // String: the account email that answered the Home line
 
-    public static func enabled(_ stored: Any?) -> Bool { (stored as? Bool) ?? true }
+    /// The master switch of `me` (review r9: per account like the ticks, so another account turning it on on this Mac
+    /// never undoes this account's off). On when never set; off when signed out (empty email), so nothing is shared.
+    public static func enabled(_ stored: Any?, me: String) -> Bool {
+        let m = owner(me)
+        guard !m.isEmpty else { return false }
+        return (stored as? [String: Bool])?[m] ?? true
+    }
+
+    /// The stored value after `me` set the master switch to `on`; other accounts' switches stay as they were.
+    public static func storingEnabled(_ on: Bool, me: String, into stored: Any?) -> [String: Bool] {
+        var d = (stored as? [String: Bool]) ?? [:]
+        let m = owner(me)
+        guard !m.isEmpty else { return d }
+        d[m] = on ? nil : false
+        return d
+    }
+
+    /// The key of the record of what the server holds from `email` (the same lowercased owner as the ticks).
+    public static func sentKey(_ email: String) -> String { "teamCalSent." + owner(email) }
 
     /// The ticks and the notice belong to the Pacenote account, not the Mac: another account signing in on this Mac sees
     /// nothing ticked and the notice again, so nothing is shared for a person who never saw the list.

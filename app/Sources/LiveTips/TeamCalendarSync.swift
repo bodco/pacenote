@@ -24,7 +24,14 @@ final class TeamCalendarSync {
     private var signingOutAt: Date?         // review r3: no sync goes while (or just after) this account signs out
     private var hold: TeamCalendar.Hold?    // review r5: a refused request waits (TeamCalendar.hold), per account
 
-    static var enabled: Bool { TeamCalendar.enabled(UserDefaults.standard.object(forKey: TeamCalendar.enabledKey)) }
+    /// The master switch of the signed-in account (review r9: per account, like the ticks). Setting it syncs a few seconds later.
+    static var enabled: Bool {
+        get { TeamCalendar.enabled(UserDefaults.standard.object(forKey: TeamCalendar.enabledKey), me: me) }
+        set {
+            let d = TeamCalendar.storingEnabled(newValue, me: me, into: UserDefaults.standard.object(forKey: TeamCalendar.enabledKey))
+            UserDefaults.standard.set(d, forKey: TeamCalendar.enabledKey); shared.soon()
+        }
+    }
     /// The signed-in account's email: ticks and the notice are kept per account (TeamCalendar.ticked).
     static var me: String { PacenoteAccount.shared.session?.email ?? "" }
     /// The calendars this account ticked (Settings > Integrations > Calendars > Team). Setting it syncs a few seconds later.
@@ -69,7 +76,7 @@ final class TeamCalendarSync {
         signingOutAt = Date()
         await inflight?.value
         let acct = PacenoteAccount.shared
-        let key = sentKey(acct.session?.email ?? "")
+        let key = TeamCalendar.sentKey(acct.session?.email ?? "")
         guard acct.signedIn, let last = TeamCalendar.Sent.read(UserDefaults.standard.string(forKey: key)) else { return }
         guard let r = try? await acct.api("PUT", TeamCalendar.sharePath, body: TeamCalendar.body([], org: last.org)) else { return }
         if TeamCalendar.cleared(r.1, body: r.0) { UserDefaults.standard.removeObject(forKey: key) }
@@ -84,8 +91,6 @@ final class TeamCalendarSync {
         }
     }
 
-    private func sentKey(_ who: String) -> String { "teamCalSent." + who }
-
     func sync() {
         let acct = PacenoteAccount.shared
         guard started, !running, acct.signedIn, let me = acct.me else { return }
@@ -94,7 +99,7 @@ final class TeamCalendarSync {
         let rows = TeamCalendar.select(Self.sources(.shared), on: Self.enabled, ticked: Self.ticked)
         let body = TeamCalendar.body(rows, org: org ?? "")
         let h = TeamCalendar.hash(body)
-        let key = sentKey(acct.session?.email ?? "")
+        let key = TeamCalendar.sentKey(acct.session?.email ?? "")
         let last = TeamCalendar.Sent.read(UserDefaults.standard.string(forKey: key))
         let now = Date().timeIntervalSince1970
         let put: (body: Data, after: TeamCalendar.Sent?, clear: Bool)      // what the server holds after a 2xx (nil: nothing)
@@ -140,6 +145,7 @@ final class HomeTeamStore: ObservableObject {
     private var loadedAt: Date?
     @Published private(set) var loadedFor: String?   // the account (email) the lists on screen belong to; nil: not loaded yet
     private var lastTry: Date?              // review r7: when a load last started (nil after a clear: load at once)
+    private var generation = 0              // review r9: bumped by every clear, so a load that ran across one is dropped
 
     /// The lists on screen were loaded for the signed-in account (else Team calendar says Loading, not "shared nothing").
     var loaded: Bool { TeamCalendar.listsBelong(loadedFor: loadedFor, me: TeamCalendarSync.me) }
@@ -159,7 +165,7 @@ final class HomeTeamStore: ObservableObject {
         }
     }
 
-    func clear() { calls = []; shared = []; loadedAt = nil; loadedFor = nil; loadFailed = false; lastTry = nil }
+    func clear() { calls = []; shared = []; loadedAt = nil; loadedFor = nil; loadFailed = false; lastTry = nil; generation += 1 }
 
     func load(force: Bool = false) async {
         let who = TeamCalendarSync.me
@@ -167,11 +173,13 @@ final class HomeTeamStore: ObservableObject {
         guard !loading, PacenoteAccount.shared.signedIn else { if !PacenoteAccount.shared.signedIn { clear() }; return }
         if !force, let t = loadedAt, Date().timeIntervalSince(t) < 120 { return }
         loading = true; defer { loading = false }
+        let gen = generation
         let now = Date()
         lastTry = now
         let myID = PacenoteAccount.shared.me?.userID ?? ""
         var cs: [Call] = [], sh: [TeamCalendar.Shared] = []
         var failed = false          // one request failed: keep what is on screen, try again at the next load
+        var callsFailed = false     // the calls did not load (the old calls stay on screen)
         var calFailed = false       // the shared calendar itself did not load (the empty Team calendar says so)
         for o in TeamStore.orgs {
             let f = TeamCalls.Filter(from: now.addingTimeInterval(-14 * 86400), to: now)
@@ -179,7 +187,7 @@ final class HomeTeamStore: ObservableObject {
             if let r = r1, r.1 == 200, let p = TeamCalls.page(r.0) {
                 // the lead's own calls are already under My calls
                 cs += p.items.filter { !TeamCalendar.isMine($0.ownerID, me: myID) }.map { Call(orgID: o.id, item: $0) }
-            } else { failed = true; AppLog.app("team home: calls \(r1.map { String($0.1) } ?? "no network")") }
+            } else { failed = true; callsFailed = true; AppLog.app("team home: calls \(r1.map { String($0.1) } ?? "no network")") }
             let path = TeamCalendar.teamPath(org: o.id, from: now.addingTimeInterval(-3 * 3600), to: now.addingTimeInterval(36 * 3600))
             let r2 = try? await PacenoteAccount.shared.api("GET", path)
             if let r = r2, r.1 == 200, let s = TeamCalendar.shared(r.0, org: o.id) {
@@ -188,15 +196,17 @@ final class HomeTeamStore: ObservableObject {
                 // an older server without the team calendar: nothing shared, not an error
             } else { failed = true; calFailed = true; AppLog.app("team home: calendar \(r2.map { String($0.1) } ?? "no network")") }
         }
-        guard TeamCalendar.listsBelong(loadedFor: who, me: TeamCalendarSync.me) else {
-            // the account changed while this loaded: the answers are the old account's, drop them and load again
+        guard gen == generation, TeamCalendar.listsBelong(loadedFor: who, me: TeamCalendarSync.me) else {
+            // the account or the organizations changed while this loaded: the answers are stale, drop them and load again
             clear()
             if !TeamCalendarSync.me.isEmpty { Task { @MainActor in await HomeTeamStore.shared.load(force: true) } }
             return
         }
         loadFailed = calFailed
-        if failed && (!calls.isEmpty || !shared.isEmpty) {               // keep the old lists, only ended events go
-            shared = shared.filter { $0.end > now }
+        if failed && (!calls.isEmpty || !shared.isEmpty) {
+            // keep what did not load (only ended events go); a part that did load replaces the old one (review r9)
+            shared = calFailed ? shared.filter { $0.end > now } : TeamCalendar.teamShared(sh, me: myID, now: now)
+            if !callsFailed { calls = cs }
             return
         }
         calls = cs

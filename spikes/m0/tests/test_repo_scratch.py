@@ -30,3 +30,10 @@ def test_no_swift_build_output_is_tracked():
         return part == ".build" or part.startswith(".build-")
     tracked = [name for name in _tracked_files() if any(is_build_dir(p) for p in name.split("/")[:-1])]
     assert tracked == []
+
+
+def test_no_swiftpm_build_folders_are_tracked():
+    # A reviewer step once committed app/.build-review (5000+ third-party files).
+    build = [name for name in _tracked_files()
+             if any(part == ".build" or part.startswith(".build-") for part in name.split("/"))]
+    assert build[:3] == []
