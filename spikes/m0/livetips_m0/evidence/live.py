@@ -119,6 +119,7 @@ class LiveMemory:
         self._sig = None
         self._cache: Dict[str, List[dict]] = {}
         self._items: List[tuple] = []
+        self._gen = 0               # bumped by every load(): a search that overlapped a reload keeps nothing
         self._lock = threading.Lock()
 
     @classmethod
@@ -180,6 +181,7 @@ class LiveMemory:
         index = self._index(doc) if doc else []
         with self._lock:
             self.doc, self._sig, self._cache, self._items = doc, sig, {}, index
+            self._gen += 1
         return doc
 
     @staticmethod
@@ -257,12 +259,15 @@ class LiveMemory:
     def search(self, text: str) -> List[dict]:
         """search(mode="live") for a question the snapshot does not answer. Opens the store read-only in the calling
         thread (one connection per call), no query vector, no topics; the call's own files are dropped. The result is
-        kept for cached()."""
+        kept for cached(). A hide or revoke that lands while it runs (the snapshot reloads, now or by the check after
+        the search) drops the whole result: it was read before the hide (G2 11.4)."""
         key = " ".join(LK.terms(text))
         if not key:
             return []
         try:
             self._fresh()
+            with self._lock:
+                gen = self._gen
             st = S.Store.open(path=self.store_path, readonly=True)
         except Exception:  # noqa: BLE001  no store yet, corrupt, newer schema: the call runs as today
             return []
@@ -289,7 +294,13 @@ class LiveMemory:
                         "text": _cut(body, 900), "uri": uri})
             if len(out) >= LIMITS["search_k"]:
                 break
+        try:
+            self._fresh()           # a hide during the search that no request has reloaded for yet
+        except Exception:  # noqa: BLE001
+            return []
         with self._lock:
+            if self._gen != gen:
+                return []
             self._cache[key] = out
         return out
 

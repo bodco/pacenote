@@ -150,9 +150,10 @@ def test_the_request_thread_opens_no_store_no_socket_and_adds_no_model_call(worl
     for q in (TERMS, ITEM13, FREEZE):
         off._ask_event(q)
         on._ask_event(q)
-    assert not [h for h in hits if h[1] == me], hits          # the store search of FREEZE ran in its own thread
-    assert len(seen_on) == len(seen_off) > 0
     _wait_threads()
+    assert not [h for h in hits if h[1] == me], hits          # the store search of FREEZE ran in its own thread
+    assert [h for h in hits if h[0] == "sqlite" and h[1] != me], hits     # and the spy did see that background open
+    assert len(seen_on) == len(seen_off) > 0
 
 
 # ---------------------------------------------------------------- an unexpected topic: the background search
@@ -233,6 +234,34 @@ def test_a_cached_background_result_never_outlives_a_hide_of_a_call_the_snapshot
         assert json.loads(r.stdout)["status"] == "applied", r.stderr
     assert not any(old in p["uri"] for p in mem.cached(FREEZE))
     assert not any(old in p["uri"] for p in mem.search(FREEZE))
+    assert k_in(mem.search(ITEM13)) and k_in(mem.cached(ITEM13))     # after the hide a search still keeps its result
+
+
+@pytest.mark.parametrize("reload_between", [True, False])
+def test_a_hide_while_a_background_search_runs_never_puts_the_hidden_call_back(world, monkeypatch, reload_between):
+    """The search has read the store, then the hide lands (and, reload_between, a request reloads the snapshot) before
+    the search finishes: neither its return value (the deep lookup uses it) nor cached() may carry the hidden call."""
+    monkeypatch.setenv("LT_EVIDENCE", "1")
+    old = "2026-10-20-1000-acme-weekly-status"
+    mem = LV.LiveMemory(world["path"], STEM, scope=world["scope"], config=FLAG)
+    mem.load()
+    real = SE.search
+    raw = []
+
+    def slow(st, q, **kw):
+        res = real(st, q, **kw)                          # read before the hide
+        if not raw:
+            raw.append(any(old in (it.get("source") or "") for it in res.get("items") or []))
+            assert cli("exclude", "--store", world["path"], "--hidden-calls", old)["status"] == "applied"
+            if reload_between:
+                mem.passages(TERMS)                      # a HELP NOW or typed question reloads on another thread
+        return res
+    monkeypatch.setattr(SE, "search", slow)
+    got = mem.search(FREEZE)
+    monkeypatch.setattr(SE, "search", real)
+    assert raw == [True]                                 # the store did return the call before the hide
+    assert not any(old in p["uri"] for p in got)
+    assert not any(old in p["uri"] for p in mem.cached(FREEZE))
 
 
 # ---------------------------------------------------------------- G3 7.4: late client
@@ -301,4 +330,9 @@ def test_the_g0_bench_times_the_request_path_with_project_memory_and_finds_no_le
     assert g["lookup_p95_ms"] == res["totals"]["lookup_p95_ms"]          # the same samples as the A column
     assert g["with_memory_p95_ms"] >= g["lookup_p95_ms"]
     assert set(g) >= {"ratio", "memory_p95_ms", "background_p95_ms", "gate"}
+    assert g["gate"] == (g["ratio"] is not None and g["ratio"] <= 1.05 and g["leaks"] == 0)   # live run: the rule
     assert "g4" not in bench.run("A", sets=())                          # opt-in: A's result is unchanged without --g4
+    for v in "ABC":                                                     # the committed runs: the acceptance numbers
+        c = json.loads((Path(__file__).parents[1] / "bench" / "g0" / "results" / (v + "-2026-11-27-g4.json"))
+                       .read_text(encoding="utf-8"))["g4"]
+        assert c["gate"] is True and c["ratio"] <= 1.05 and c["leaks"] == 0, (v, c)

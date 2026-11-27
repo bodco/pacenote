@@ -1417,8 +1417,10 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   passages; the match runs in memory on this Mac, with no AI request, no network and no wait. A question the copy has
   nothing on is looked up in the project memory in the background (read only, the call's client scope applied, the
   call's own files left out); what it finds joins the deeper search Pacenote already runs for an unanswered question,
-  and the same question asked again gets it at once. A call hidden or a document that lost access during the call
-  is gone from it before the next question. When the call's client scope differs from the one of the preparation,
+  and the same question asked again gets it at once. When the folders give that deeper search nothing, it now asks
+  the AI with the memory items instead of answering "nothing found" on its own (in the background). A call hidden or
+  a document that lost access during the call is gone from it before the next question, also when it happens while
+  a background lookup is running. When the call's client scope differs from the one of the preparation,
   only items from the call client's own folders are used. An item whose file changed after the preparation is shown
   as prepared, with its date; the folder passages next to it carry the current text. With the flag off, or with no
   saved copy, HELP NOW and questions work exactly as before. The app's preparation saves the copy from a later G3
