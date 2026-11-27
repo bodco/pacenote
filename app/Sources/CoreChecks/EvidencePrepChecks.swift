@@ -47,7 +47,7 @@ func evidencePrepS3PB53() {
     var envOn: [String: String] = [:]
     EvidencePrep.env(&envOn, on: true, support: "/S")
     expect(envOff == ["PATH": "/bin"] && envOn["LT_SUPPORT_DIR"] == "/S", "g3 s3: the sheet process gets the store's folder only with the flag on")
-    let support = "/Users/mike/Library/Application Support/LiveTips"
+    let support = "/Users/you/Library/Application Support/LiveTips"
     let paths = EvidenceSnapshots.removalPaths(support: support, listing: ["u1", "u2", "", ".."])
     let snaps = support + "/evidence/snapshots/"
     expect(paths == [snaps + "u1", snaps + "u2"], "g3 s3: flag off in Settings: each project's snapshots/<uid> folder, from the folder's listing")
