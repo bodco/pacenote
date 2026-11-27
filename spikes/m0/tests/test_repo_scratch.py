@@ -24,6 +24,17 @@ def test_no_scratch_files_are_tracked():
     assert [name for name in _tracked_files() if name.endswith(SCRATCH)] == []
 
 
+def test_no_probe_or_debug_leftovers_are_tracked():
+    # PB-105: a reviewer's probe folder (spikes/m0/.review_probe_tmp/), a copy of an older module kept for a
+    # comparison (livetips_m0/_head_tg_check.py) and dbg_* scripts were committed by the step that followed.
+    def scratch(name):
+        parts = name.split("/")
+        base = parts[-1]
+        return (base.endswith((".bak", ".out")) or base.startswith(("dbg_", "_head_"))
+                or any(p.startswith(".") and p.endswith("tmp") for p in parts[:-1]))
+    assert [name for name in _tracked_files() if scratch(name)] == []
+
+
 def test_no_swift_build_output_is_tracked():
     # PB-115: a reviewer's `swift build --build-path app/.build-review115` got committed (5064 files)
     def is_build_dir(part):

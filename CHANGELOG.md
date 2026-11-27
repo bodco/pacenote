@@ -5,6 +5,42 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Tips stop repeating the same answer (PB-105).** When the other side kept asking about one subject, a card with
+  the same answer came every 10 to 30 seconds (on one client call 64 tips and answers, up to 18 on one subject). Now
+  a topic that got a card in the last 3 minutes gets another only when the other side asks again with new wording or a
+  new number or name ("And does it support Azure?" after a card on Okta, shown orange; a question counts as one without its "?" too, as speech to text often drops it: "Mike, what...", "So
+  how...", and so does a request worded as a command: "Please walk us through...", "Поясніть..."; in a short question, "How much does it cost?" or "And the timeline?", one new word is enough, while
+  "Are you sure?" or "So SSO works with Okta, right?" after a card on it stays a repeat), and at most 3 while it stays alive; past that only a direct question to you with a new number or name
+  comes through (orange; the name it is addressed to, "So Mike, ...", is no new name), and a topic asked about without a break gets one orange card 3 minutes after its last shown
+  one instead of being held for good; once you or a teammate (a voice on Our side) answered it aloud,
+  follow-ups stop, except a new direct question to you in new words (shown orange, its "heard, searching" card
+  too). "Let me check and get back to you" is no answer: follow-ups keep coming, and
+  the answer of the search Pacenote started by itself is shown after such a card. A card on a topic already
+  answered is never red, its short first line neither (a red first line waits the moment it takes for its topic):
+  red stays for a new direct question. A warning (a new requirement, your promise, a wrong number) and a tip on
+  your own line are never held and do not use up their topic, so a direct question on it right after is judged as
+  a new question (the usual limits still apply). A card that says the opposite of one shown in the last minute on the same fact ("X was in Phase 2" and
+  "X was not in Phase 2", or a stand-alone "yes" and "no" to one question; "No information on...", "Так само" or a search that found
+  nothing are no "no" or "yes") is not shown. A "yes" and a "no" to two questions on one subject ("Can the prices
+  sync?" and "Is there an annual discount?") both show, and so do two questions that name another thing ("SSO with
+  Okta?" and "SSO with Azure?") and two facts that only share a stage ("Ledgerly sync
+  was in Stage 4" and "Export to Bluebird is not in Stage 4"; a question said in two sentences, "Was the Ledgerly
+  sync in Stage 4? Thank you.", is still one question); when the later one is the answer to your own question (always shown), the
+  earlier automatic tip, "heard, searching" card or quick answer is taken away instead (on that call the
+  quick answer to a typed question said "no" and its folder search said "yes" 6 seconds later, both stayed on
+  screen; this holds also when the quick answer did not say "searching" and the folder search ran next to it). This covers the automatic tips, the "heard, searching" card and the answers of
+  the searches Pacenote starts by itself; HELP NOW, your typed questions and anything on an interview call (with
+  your role set) are never held. Two subjects of one product ("Ledgerly pricing" and "Ledgerly roadmap") are two
+  topics, not one, also in Ukrainian with an English name in one of them ("Календар дзвінків і Notion" and "Тестові
+  дзвінки"; only an English topic and its Ukrainian translation, "QUOKKA risk" and "Ризики Quokka", stay one; two
+  shared words still make one topic: "Google Drive integration" and "Google Drive permissions");
+  a search's long question is on a topic only with most of its words, and each card is judged on the one topic it
+  matches best, so a new subject is not held because it shares "payment" and "status" with a 4-word topic that had
+  its 3 cards (a topic of 3 words or fewer still matches a question with 2 of them). No extra AI call, tips come as fast as before. On that saved call the same cards through the new
+  check give 37 instead of 64 (by the quality numbers: 33 tips instead of 57, repeats 8 instead of 27, at most 2 per
+  topic instead of 9, the lag the same).
+  `python -m livetips_m0.topic_gate --md <call>.app.md` shows it for any saved call; limits in `rules/diet.yaml >
+  topic_gate`.
 - **Company playbook: HELP NOW and tips answer from your company's own knowledge (PB-118, app side of PB-133).** Each
   team organization has one Company playbook on the Pacenote server (case studies, services, rates, standard answers,
   links to your site), managed by owners and admins in the console; Settings > AI > Company playbook shows, per

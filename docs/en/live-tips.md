@@ -3079,6 +3079,77 @@ changes what the window shows:
 The diet still applies: no tip about whose turn it is, no commitments for you, no invented numbers. To get the
 behaviour before co-driver, set `codriver: false` in the sidecar config.
 
+**One answer per topic (PB-105).** When the other side keeps coming back to one subject, the tips window no longer
+shows the same answer again every 10 to 30 seconds:
+
+- A topic that got a card in the last 3 minutes gets another one only when the other side asks again with new wording
+  (a question with words the topic has not had) or new facts (a number or a name not said on it yet: "And does it
+  support Azure?" after a card on Okta, shown orange; the name the question opens with, "So Mike, ...", is not one,
+  while a name that opens the line, "Azure for...?", or one at its end, "..., Mike?", is read like any first word or
+  name). A plain remark on the
+  topic is talk, not a new question. A question counts as one even when the transcript drops its "?" and it opens
+  with your name or a filler ("Mike, what...", "So how...", "А що..."), and so does a request worded as a command
+  ("Please walk us through...", "Explain...", "Поясніть..."); the request words themselves are no new wording. In a
+  short question (one or two content words: "How much does it cost?", "When can we start?", "А терміни?"), asked with
+  a "?" or a question word such as how or when, one new word is enough ("Should work." stays talk); question words ("скільки") and a check ("Are you sure?", "Точно?") are no new wording, and "So SSO
+  works with Okta, right?" after a card on SSO with Okta stays a repeat. Known limit: a short question with one new
+  word of two ("Does SSO work?") passes, within the topic's 3 cards. Two subjects of one product ("Ledgerly pricing" and "Ledgerly roadmap")
+  are two topics: one shared word is not enough, also when one topic has an English name in Ukrainian ("Календар
+  дзвінків і Notion" and "Тестові дзвінки"); only an English topic and its Ukrainian translation share one word and
+  stay one ("QUOKKA risk" and "Ризики Quokka"). Two shared words are one topic, so two subjects of a two-word
+  product ("Google Drive integration" and "Google Drive permissions") still count as one. A search's question or a
+  first line (not a short topic) is on a topic only when it has most of the topic's words, so a long question that
+  shares a couple of common words ("payment", "status") with a topic of 4 or more words is another subject (a topic of
+  3 words or fewer still matches a question with 2 of its words). Each card is judged on the
+  one topic it matches best. A topic gets at most 3 cards while it stays alive (the answer of a
+  search Pacenote started by itself is one of them; that answer is shown only when it brings a number or a name the
+  topic has not had, or when the topic's cards only put the answer off, "let me confirm and get back to you"), and
+  while it is still being asked about, the 3 minutes count from the last time it was asked. After its 3 cards only a
+  direct question to you with a number or a name not said on the topic yet comes through (orange); the name the
+  question is addressed to ("So Mike, ...") is not a new name. A topic the other side keeps asking about
+  without a break is not held for good: it gets one card 3 minutes after its last shown one, orange (not once you or a
+  teammate answered it aloud).
+- Once you (or a teammate: a voice on Our side, by its own mark or by its name in the call's people) answered the
+  topic aloud (in words of the topic itself, not only a shared date or name), follow-up cards on it are not shown,
+  unless a new number or name comes up or the other side asks you directly a new question in new words (that one
+  comes orange and counts toward the 3, its "heard, searching" card too). A line that only puts the answer off ("let
+  me check and get back to you", "I'm not sure") and a question of yours are not an answer.
+- A card on a topic already answered is never red: red stays for a new direct question.
+- A warning (a new requirement, a promise of yours, a wrong number) and a tip on your own line are never held, and
+  they do not use up their topic: a direct question on it right after is judged as a new question (the usual limits
+  on tips still apply).
+- A card that says the opposite of a card shown in the last minute on the same fact ("X was in Phase 2" and "X was
+  not in Phase 2", or a "yes" and a "no" to one question) is not shown; the first one stays. A "yes" and a "no" are
+  opposite only when both cards answer one question: the questions share most of their words and neither names a
+  thing or a number the other does not ("Can the prices sync?" and "Is there an annual discount?" on one subject are
+  two questions, so are "SSO with Okta?" and "SSO with Azure?"). The same holds for a fact
+  stated with and without "not": "Ledgerly sync was in Stage 4" and "Export to Bluebird is not in Stage 4" answer two
+  questions and both show. A question said in two sentences ("Was the Ledgerly sync in Stage 4? Thank you.") stays
+  one question. Only a "yes" or a "no"
+  on its own counts ("No, ...", "Так, ..."): "No information on...", "No problem", "Так само" are not one, and an
+  answer that found nothing ("No direct answer in the project") contradicts no card. The answer to your own
+  question (typed, HELP NOW, or the folder search for your typed question, also the one started next to a quick
+  answer) is always shown: when it says the opposite of an automatic tip, a "heard, searching" card or the quick
+  answer to your question from the last minute, that earlier card is taken away, so the two are never on screen together. So is the answer that replaced a
+  "heard, searching" card. An earlier HELP NOW card or the answer of a search Pacenote started by itself is not taken
+  away yet.
+- This covers the automatic tips (their short first line too: a red one waits the moment it takes for its topic, so
+  a repeat is not shown red first), the "heard, searching" card and the answers of the
+  searches Pacenote starts by itself (also the search a question to you starts at once). HELP NOW, your typed questions, anything on an interview call with your role set (any role:
+  observer, coach, interviewer; there the other side mostly answers, so a held card would not come back) and the
+  presentation Q&A tips are never held; your typed answers count as shown, so an automatic card repeating one is held.
+
+It uses words and numbers of the cards and the transcript only: no extra AI call and no network, so tips come as
+fast as before. The limits are in `rules/diet.yaml > topic_gate`. To see the effect on a saved call (before and after,
+with the quality numbers of PB-91 for both):
+
+```bash
+python -m livetips_m0.topic_gate --md <project folder>/live/<date>-<title>/<call>.app.md
+```
+
+It runs the cards the call showed, in their order, through the same check; a card held back live could have let
+another card through, so the numbers are an estimate.
+
 ### 14.1z2 Change a call's project, Prepare again, a fuller Quick, Help improve Pacenote (0.10.1, beta)
 
 - **Every way into a preparation opens the Meeting Sheet.** "Start a call now" on Home (⌘N), "Start a call" in the

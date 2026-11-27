@@ -19,6 +19,7 @@ import jsonschema
 from . import call_layout
 from . import usage
 from . import codriver
+from . import topic_gate
 from . import agenda as agenda_mod
 from . import commitments as register
 from .cost import cost_usd
@@ -769,6 +770,7 @@ class TipRun:
     kept: bool = False                # the early gist was on screen when the full tip arrived
     obj: Optional[dict] = None
     done: float = 0.0
+    side: Optional[str] = None        # PB-105: the trigger line's side (SpeakerNames.side), read once per tip
 
 
 class Engine:
@@ -822,6 +824,9 @@ class Engine:
         self.tip_cache_warm = threading.Event()
         self.tip_warm_lock = threading.Lock()
         self.red_repeat_s = d.get("red_repeat_window_s", 60)
+        # PB-105: one answer per topic (rules/diet.yaml > topic_gate); its state is read and changed under self.lock
+        self.topic_gate = topic_gate.TopicGate(dict(topic_gate.as_cfg(d.get("topic_gate")),
+                                                    **topic_gate.as_cfg(cfg.get("topic_gate"))))
         self.diet_lock = threading.Lock()     # diet check + "shown" bookkeeping are one step
         # Names the PM gave to voices in the tips window (<stem>.speakers.json, written by the recorder).
         self.speakers = SpeakerNames(cfg.get("speakers_file"))
@@ -939,6 +944,9 @@ class Engine:
         now = self.clock()
         with self.lock:
             self.history.append(line)
+        if line.speaker == "me" or self.speakers.side(line) == "team":
+            with self.lock:                   # PB-105: the PM or a teammate answered aloud: no follow-up cards
+                self.topic_gate.cover(line.text, now, teammate=line.speaker != "me")
         self._every_fifth_line(line)
         sig = self.detector.detect(line)
         span = line_span(line, sig, now)
@@ -1252,7 +1260,7 @@ class Engine:
                 event += "\n\n" + cb
         c = self._tip_call(line, event, functools.partial(self._early_gist, run))
         run.done = self.clock()
-        self._tip_search(c, span)
+        self._tip_search(c, span, line)
         run.kept = run.shown is True
         tip_timing(span, c, run.done)
         outcome = self._judge_tip(run, c)
@@ -1264,12 +1272,12 @@ class Engine:
             return
         self._emit_tip(run)
 
-    def _tip_search(self, c, span: dict) -> None:
+    def _tip_search(self, c, span: dict, line: Optional[Line] = None) -> None:
         """2026-11-10 (owner): a tip (or a skip) may ask for a search of the project ("search"): the model saw that
         someone needs something from the PM that the context does not hold. Runs quietly, a card only when found."""
         obj = first_json(c.text) if not c.error else None
         if self.codriver and isinstance(obj, dict) and obj.get("skip") and str(obj.get("heard") or "").strip():
-            self._heard(obj, span)            # 0.10.0 co-driver: heard, searching, the answer follows
+            self._heard(obj, span, line)      # 0.10.0 co-driver: heard, searching, the answer follows
             return
         want = str((obj or {}).get("search") or "").strip() if isinstance(obj, dict) else ""
         if not want or not self.cfg.get("deep_lookup", True) or self._economy() or not self._lookup_ok():
@@ -1302,6 +1310,9 @@ class Engine:
         if self.meeting_block(part, run.trigger, run.span):
             run.shown = None
             return
+        if part["level"] == "red" and "topic" not in part and not self._topic_free(run, part):
+            return                             # PB-105: a gated red line waits for its topic (streamed next): judged
+                                               # by its gist alone, a repeat on that topic came through red
         now = self.clock()
         hold = self._early_hold(run)
         if hold == "wait":
@@ -1326,13 +1337,78 @@ class Engine:
     def _early_admit(self, run: "TipRun", part: dict, now: float) -> bool:
         exempt = bool(run.span.get("rate_exempt"))
         with self.diet_lock:
-            if self._diet(part, now, exempt=exempt):
+            if self._topic_judge(run, part, now) or self._diet(part, now, exempt=exempt):
                 return False
             with self.lock:                    # counts for the rate and same-topic checks at once
-                self.tips.append(dict(part, uid=run.uid, partial=True, _at=now, _exempt=exempt))
                 if part["level"] != "red":
                     self.last_nonred_emit = now
+                self._topic_record(run, part, now)     # PB-105: a re-ask is orange from its first shown row
+                self.tips.append(dict(part, uid=run.uid, partial=True, _at=now, _exempt=exempt))
         return True
+
+    # PB-105 (rules/diet.yaml > topic_gate): one answer per topic, a re-ask never red, no card against a recent one
+    def _topic_judge(self, run: "TipRun", obj: dict, now: float, full: bool = False) -> Optional[str]:
+        """Why the card is not shown (topic_repeat, topic_covered, contradicts) or None. A re-ask (span topic_reask)
+        passes the diet of its own level and is made orange in _topic_record. The streamed gist decides for its full
+        tip: the full tip of a gist on screen is only checked for a contradiction. Meeting-role tips and every tip of an
+        interview call keep their own limits; a warning (rules/diet.yaml > topic_gate > triggers) and a tip from the PM's own line are never held."""
+        if self._topic_free(run, obj):
+            run.span.pop("topic_reask", None)  # a warning keeps its level even if its streamed line looked like a re-ask
+            return None
+        trigger = self._topic_trigger(run, obj)
+        if run.side is None:
+            run.side = self.speakers.side(run.line)
+        with self.lock:
+            if run.kept:
+                why, rep = None, bool(run.span.get("topic_reask"))
+            else:
+                why, rep = self.topic_gate.judge(obj, run.line.text, now, run.uid, ours=run.side == "team",
+                                                 direct=trigger in topic_gate.DIRECT, question=self._routed_question(run))
+            if not why and full:
+                why = self.topic_gate.contradiction(obj, now, run.uid, run.line.text)
+        if why:
+            run.span["topic_gate"] = why
+            return why
+        run.span.pop("topic_gate", None)       # a streamed line held earlier, its full card passes
+        if rep:
+            run.span["topic_reask"] = True
+        else:                                  # a gist judged a re-ask, held, then its topic retracted: not a re-ask now
+            run.span.pop("topic_reask", None)
+        return None
+
+    @staticmethod
+    def _routed_question(run: "TipRun") -> bool:
+        """The router's question signal on the line ("?" or a question word in its first two words): speech to text
+        drops the mark (review round 4). Its own reading of the line, never the model's label nor the route name (the
+        question-to-anyone route takes statements too: "The weather is nice today")."""
+        return "question" in (run.span.get("signals") or [])
+
+    @staticmethod
+    def _topic_trigger(run: "TipRun", obj: dict) -> str:
+        """The card's own trigger, else the run's (a streamed line has no trigger of its own)."""
+        run_trigger = run.trigger if run.trigger not in (None, "", "none") else None
+        return obj.get("trigger") or run_trigger or "none"
+
+    def _topic_free(self, run: "TipRun", obj: dict) -> bool:
+        """True when the topic gate never holds this tip: a warning by either trigger (the run's or the card's own, as
+        the saved card and the replay read it), a meeting-role tip, any tip of an interview call (the other side mostly
+        answers, so a held tip would not come back, review 26.11) and a tip from the PM's own line."""
+        run_trigger = run.trigger if run.trigger not in (None, "", "none") else None
+        warning = (not self.topic_gate.gated(self._topic_trigger(run, obj))
+                   or (run_trigger and not self.topic_gate.gated(run_trigger)))
+        return bool(run.span.get("meeting") or meeting_role(self.meta()) or run.line.speaker == "me" or warning)
+
+    def _topic_record(self, run: "TipRun", obj: dict, now: float) -> None:
+        """Called under self.lock with the card that goes on screen, after its diet: a re-ask becomes orange here."""
+        if run.span.get("meeting"):
+            return
+        reask = bool(run.span.get("topic_reask"))
+        if reask:
+            topic_gate.demote(obj)
+        theirs = run.line.speaker != "me" and run.side != "team"     # side read in _topic_judge; None: not gated
+        # a warning or a tip from the PM's own line answers no topic: kept for the contradiction check only (review r5)
+        self.topic_gate.record(obj, run.line.text, now, run.uid, reask=reask, theirs=theirs and run.side is not None,
+                               opens=not self._topic_free(run, obj))
 
     def _show_early(self, run: "TipRun", part: dict, now: float) -> None:
         line = run.line
@@ -1346,6 +1422,7 @@ class Engine:
     def _retract(self, uid: str) -> None:
         with self.lock:
             self.tips[:] = [t for t in self.tips if t.get("uid") != uid]
+            self.topic_gate.forget(uid)        # PB-105: a retracted gist does not hold its topic
         self.out_tips.write({"schema_version": 1, "engine": "app", "kind": "retract", "uid": uid})
 
     def _judge_tip(self, run: "TipRun", c) -> Optional[str]:
@@ -1444,13 +1521,17 @@ class Engine:
         return "unseen_number" if obj.pop("_unseen_number_in_phrase", False) else None
 
     def _tip_diet(self, run: "TipRun") -> Optional[str]:
-        if run.kept:
-            return None                        # a gist already on screen is kept
         with self.diet_lock:
-            verdict = self._diet(run.obj, run.done, exempt=bool(run.span.get("rate_exempt")))
-            if not verdict and run.obj.get("level") != "red":
+            why = self._topic_judge(run, run.obj, run.done, full=True)    # PB-105, also for a gist on screen
+            if why:
+                return why
+            # a gist already on screen is kept: no diet for its full tip
+            verdict = None if run.kept else self._diet(run.obj, run.done, exempt=bool(run.span.get("rate_exempt")))
+            if not verdict:
                 with self.lock:
-                    self.last_nonred_emit = run.done
+                    if not run.kept and run.obj.get("level") != "red":
+                        self.last_nonred_emit = run.done
+                    self._topic_record(run, run.obj, run.done)
         return "diet_" + verdict if verdict else None
 
     def _emit_tip(self, run: "TipRun") -> None:
@@ -2149,9 +2230,18 @@ class Engine:
         item = request_item(obj, kind, text, span["src"], done, sources=getattr(self.prompt, "fact_sources", None))
         if kind == "ask":
             self._log_ask(text, obj)
+        # PB-105: a typed answer that says "searching" gets a uid (as the heard card has), so the search's answer that
+        # says the opposite can take it away; request_item does not copy the mark
+        if kind == "ask" and obj.pop("_searching", False) and self.topic_gate.enabled:
+            item["uid"] = "r{}-{}".format(line.line_id, int(done * 1000) % 1000000)
+        gone: List[str] = []
         with self.lock:
             self.tips.append(item)
+            if kind in ("ask", "sos"):         # PB-105: never held, remembered for the automatic cards after it
+                gone = self._topic_supersede(item, text or self._open_question(line), done)
         self.out_tips.write(item)
+        for uid in gone:
+            self._retract(uid)
         span.update({"outcome": "emitted", "emit_at": done, "tip_ms": c.ms(c.t_done), "error": c.error})
         self.out_timing.write(span)
 
@@ -2247,8 +2337,12 @@ class Engine:
         if unanswered and kind in ("ask", "sos") and self.cfg.get("deep_lookup", True) and self._lookup_ok():
             self._start_deep(query, kind)
             obj["note"] = with_deep_note(obj.get("note"), uk, fast=self.agent_fast())
+            obj["_searching"] = True          # PB-105: its search's answer may take this card away (_run_request)
         elif want and kind == "ask" and self.cfg.get("deep_lookup", True) and self._lookup_ok():
-            self._start_deep(query, "quiet")
+            # PB-105 (review round 10): still the answer to the PM's typed question: never held, it takes away the
+            # quick answer it contradicts, so the quick answer gets a uid too (without the "searching" note)
+            self._start_deep(query, "quiet", typed=True)
+            obj["_searching"] = True
         obj.pop("search", None)
         return obj
 
@@ -2302,14 +2396,17 @@ class Engine:
             hist = [h for h in self.history if h.line_id <= line.line_id]
         return hist[-3:]
 
-    def _heard(self, obj: dict, span: dict) -> None:
+    def _heard(self, obj: dict, span: dict, line: Optional[Line] = None) -> None:
         """A real question the context does not answer: a card at once, then the search's answer (found or not)."""
         q = codriver.heard_text(obj.get("heard"))
         now = self.clock()
         if not codriver.looks_like_question(q):       # Z3 (2026-11-14): never a heard card for a statement
             span["heard"] = "not_question"
             return
-        with self.lock:
+        asked = line.text if line is not None else q
+        uid = "h{}-{}".format(span.get("line_id", 0), int(now * 1000) % 1000000)
+        ours = line is not None and self.speakers.side(line) == "team"
+        with self.diet_lock, self.lock:
             if any(codriver.same_question(q, x) and now - at < 240 for x, at in self.cd_heard):
                 span["heard"] = "dup"
                 return
@@ -2317,9 +2414,18 @@ class Engine:
             if self.cd_heard and now - self.cd_heard[-1][1] < float(self.cfg.get("codriver_heard_gap_s", 20)):
                 span["heard"] = "gap"
                 return
+            # PB-105: a question on a topic answered on screen a moment ago gets no card and no search
+            # a heard card is a question (looks_like_question above); one to the PM may still reopen a covered topic
+            why, rep = (None, False) if meeting_role(self.meta()) else self.topic_gate.judge(
+                {"q": q}, asked, now, uid, ours=ours, direct=bool(span.get("to_pm")), question=True)
+            if why:
+                span["heard"] = why
+                return
             self.cd_heard.append((q, now))
+            # theirs: a teammate's answer aloud covers a topic the other side opened with a heard card (review r5)
+            self.topic_gate.record({"kind": "answer", "q": q}, asked, now, uid, reask=rep,
+                                   theirs=line is not None and not ours)
         uk = self._ui_uk()
-        uid = "h{}-{}".format(span.get("line_id", 0), int(now * 1000) % 1000000)
         card = codriver.heard_card(obj, uid, str(span.get("src") or ""), s_to_hms(now), uk, self.agent_fast())
         with self.lock:
             self.tips.append(dict(card, _at=now))
@@ -2364,7 +2470,7 @@ class Engine:
         span["rate_exempt"] = True
         self._run_tip(line, "topic_primer", span)
 
-    def _start_deep(self, question: str, kind: str) -> None:
+    def _start_deep(self, question: str, kind: str, auto: bool = False, typed: bool = False) -> None:
         if not self.cfg.get("deep_lookup", True) or not question.strip():
             return
         with self.lock:
@@ -2375,9 +2481,11 @@ class Engine:
             self.deep_running = running + 1
             self.deep_count = done + 1
             tail = ["{}: {}".format(h.speaker, h.text) for h in list(self.history)[-8:]]
-        threading.Thread(target=self._run_deep, args=(question, kind, tail), daemon=True).start()
+        threading.Thread(target=self._run_deep, args=(question, kind, tail, auto, typed), daemon=True).start()
 
-    def _run_deep(self, question: str, kind: str, tail: List[str]) -> None:
+    def _run_deep(self, question: str, kind: str, tail: List[str], auto: bool = False, typed: bool = False) -> None:
+        """kind says how the answer is shown ("quiet": silent when not found); auto and typed say who asked: auto, a
+        search the engine started for a question to the PM; typed, the quiet search the PM's typed question asked for."""
         from . import deep
         uk = self._ui_uk()
         t0 = self.clock()
@@ -2446,6 +2554,10 @@ class Engine:
         out = {"schema_version": 1, "engine": "app", "t": s_to_hms(done), "src": s_to_hms(t0), "kind": "answer",
                "q": question.split(" | ")[0], "at": s_to_hms(done), **body}
         out = {k: v for k, v in out.items() if v not in ("", [], None)}
+        # PB-105: auto, a search the engine started for a question to the PM, is gated like its own searches; the
+        # search a typed question asked for answers the PM (never held, review round 10)
+        if self._answer_held(out, question, "auto_ask" if auto else ("ask" if typed else kind), done):
+            return
         if kind in ("ask", "quiet"):
             self._log_ask(question, out)
         with self.lock:
@@ -2575,9 +2687,55 @@ class Engine:
         out = {"schema_version": 1, "engine": "app", "t": s_to_hms(done), "src": s_to_hms(t0), "kind": "answer",
                "q": question, "who": who, "at": s_to_hms(done), "auto": True, **deep_item(res, uk)}
         out = {k: v for k, v in out.items() if v not in ("", [], None)}
+        if self._answer_held(out, question, "proactive", done):
+            return
         with self.lock:
             self.tips.append(out)
         self.out_tips.write(out)
+
+    def _topic_supersede(self, card: dict, question: str, now: float) -> List[str]:
+        """PB-105, under self.lock: an answer to the PM's own question (typed, HELP NOW, the search for a typed one) is
+        never held. It is remembered for the cards after it, and the cards of the last minute it says the opposite of
+        are taken away (the uids to retract after the lock), so two contradicting cards are never on screen together.
+        Not on an interview call (nothing is held or taken away there)."""
+        c = dict(card, q=question)
+        uid = str(card.get("uid") or "")
+        self.topic_gate.record(c, question, now, uid)
+        if meeting_role(self.meta()):
+            return []
+        return [s.uid for s in self.topic_gate.contradicted(c, now, uid, question) if not s.uid.startswith("_")]
+
+    def _answer_held(self, out: dict, question: str, kind: str, now: float) -> bool:
+        """PB-105 (rules/diet.yaml > topic_gate): True when a search's answer is not shown. The engine's own searches
+        (quiet, proactive, auto_ask: the search a question to the PM starts by itself) pass the topic gate (with a
+        number or a name the topic has not shown) and the contradiction check, and one shown on a topic already shown
+        is one of its re-asks (as in the replay); the answer to a heard card only the contradiction check (the heard
+        card passed the gate), and a held one takes its heard card away. The answer to a typed question and HELP NOW
+        is never held: it takes away the cards it contradicts (_topic_supersede); the quiet search a typed question
+        asked for comes here as "ask" (_run_deep typed)."""
+        uid = str(out.get("uid") or "")
+        gone: List[str] = []
+        with self.diet_lock, self.lock:
+            why, rep = None, False
+            if meeting_role(self.meta()):       # an interview call: nothing is held (as its tips, _topic_judge)
+                kind = "typed"
+            searched = kind in ("quiet", "proactive", "auto_ask")
+            if searched:                        # no line of its own: shown when it brings a new number or name
+                why, rep = self.topic_gate.judge(out, question, now, uid, searched=True)
+            if not why and (searched or kind == "heard"):
+                why = self.topic_gate.contradiction(out, now, uid, question)
+            if not why and kind in ("ask", "sos"):
+                gone = self._topic_supersede(out, question, now)
+            elif not why:                       # a searched answer on a shown topic is one of its re-asks (replay too)
+                self.topic_gate.record(out, question, now, uid, reask=rep)
+        for u in gone:
+            self._retract(u)
+        if not why:
+            return False
+        self.out_timing.write({"outcome": why, "route": "answer_" + kind, "src": out.get("src"), "emit_at": now})
+        if kind == "heard" and uid:
+            self._retract(uid)
+        return True
 
     def _log_ask(self, question: str, answer: dict) -> None:
         """Earlier asks go into the next ask's prompt ("more detail", "and the other one")."""
@@ -2777,7 +2935,7 @@ class Engine:
             # 2026-10-27 (owner): with no preparation, a question to the PM also starts a search of the project
             # folder at once, so the answer may be there before the PM has to ask for it.
             if a.get("type") == "question" and (getattr(self.prompt, "_brief", "") or "(no brief)").strip() == "(no brief)":
-                self._start_deep(a.get("what", ""), "ask")
+                self._start_deep(a.get("what", ""), "ask", auto=True)
             elif a.get("type") == "question":
                 self._maybe_proactive(a.get("what", ""), a.get("who") or self.speakers.who(line))   # 0.9.6 point 2
 
@@ -3147,6 +3305,7 @@ class SpeakerNames:
         self.path = Path(path) if path else None
         self.mtime = None
         self.clusters, self.merged, self.overrides = {}, {}, {}
+        self.roster = {}
 
     def _load(self):
         if not self.path:
@@ -3164,17 +3323,34 @@ class SpeakerNames:
         self.mtime = m
         g = lambda k: d.get(k) if isinstance(d.get(k), dict) else {}
         self.clusters, self.merged, self.overrides = g("clusters"), g("merged"), g("overrides")
+        self.roster = {str(r.get("name")): r.get("side") for r in (d.get("roster") or []) if isinstance(r, dict)}
 
-    def name(self, t, sid):
-        self._load()
+    def _sid(self, t, sid):
         s, seen = self.overrides.get(t) or sid, set()
         while s in self.merged and s not in seen:
             seen.add(s)
             s = self.merged[s]
+        return s
+
+    def name(self, t, sid):
+        self._load()
+        s = self._sid(t, sid)
         if isinstance(s, str) and s.startswith("name:"):
             return s[5:]
         c = self.clusters.get(s) if s else None
         return c.get("name") if isinstance(c, dict) and c.get("name") else None
+
+    def side(self, line) -> str:
+        """PB-105: "team" for the PM and a voice on the PM's side (the cluster's side, else the roster's side of its
+        name, as the recorder's VoiceTracker.side_for without the people library), "client", or "" unknown."""
+        if line.speaker == "me":
+            return "team"
+        self._load()
+        s = self._sid(line.t, line.stag)
+        c = self.clusters.get(s) if isinstance(s, str) else None
+        side = c.get("side") if isinstance(c, dict) else None
+        name = self.name(line.t, line.stag)
+        return side or (self.roster.get(name) if name else None) or ""
 
     def who(self, line) -> str:
         if line.speaker == "me":
