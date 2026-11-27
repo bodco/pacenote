@@ -976,6 +976,43 @@ def test_a_taken_task_still_seeds_the_walk(env):
     assert any(i.get("root") == "c-acme-13" and "e-sso-mapping" in i["item_key"] for i in b["items"])
 
 
+def test_a_seed_fact_whose_only_quotes_are_taken_is_dropped_in_select(env):
+    """5.2 step 6 on the seed route (review r10): a fact on a seed entity stated only in a taken file leaves the block
+    and is counted as taken_dropped; a fact on the same seed also stated in an untaken file stays with that quote."""
+    root, path = world(env)
+    only, both = "docs/acme/item-13-notes.md", "docs/acme/item-13-recap.md"
+    G.put(root, only, "# Item 13 notes\n\nItem 13 owner is Sarah from the platform team.\n"
+                      "Item 13 target date is December 5 per the notes.\n", "2026-11-13")
+    G.put(root, both, "# Item 13 recap\n\nItem 13 target date is December 5.\n", "2026-11-14")
+    st = S.Store.open(path=path)
+    IG.ingest(st, str(root), quiet_s=0, voices={})
+    extract(st, only, claims=[
+        {"subject": "c-acme-13", "predicate": "owner", "value": "Sarah", "modality": "statement",
+         "quote": "Item 13 owner is Sarah from the platform team."},
+        {"subject": "c-acme-13", "predicate": "due", "value": "December 5", "modality": "statement",
+         "quote": "Item 13 target date is December 5 per the notes."}])
+    extract(st, both, claims=[{"subject": "c-acme-13", "predicate": "due", "value": "December 5",
+                               "modality": "statement", "quote": "Item 13 target date is December 5."}])
+    st.close()
+    owner = lambda b: [i for i in b["items"] if i["item_key"].startswith("claim:c-acme-13|owner|")]
+    due = lambda b: [i for i in b["items"] if i["item_key"].startswith("claim:c-acme-13|due|")]
+    free = _select(root, path)
+    assert any(s["id"] == "c-acme-13" for s in free["_seeds"])
+    assert [(i["via"], i["root"]) for i in owner(free)] == [("seed", "c-acme-13")]    # control: the seed route
+    assert [(i["via"], len(i["quotes"])) for i in due(free)] == [("seed", 2)]
+    assert free["counts"].get("taken_dropped", 0) == 0
+    taken = _select(root, path, taken={"paths": [str(root / only)], "tasks": []})
+    assert not owner(taken), "a seed fact stated only in a taken file never reaches the block"
+    assert taken["counts"].get("taken_dropped", 0) == 1
+    assert taken["counts"]["hits_taken"] == free["counts"]["hits_taken"], "the drop is select's, not the search's"
+    rest = {i["item_key"] for i in free["items"]} - {i["item_key"] for i in owner(free)}
+    assert rest <= {i["item_key"] for i in taken["items"]}, "the drop skips one item, every other item stays"
+    kept = due(taken)
+    assert [i["via"] for i in kept] == ["seed"]
+    assert [q["uri"] for q in kept[0]["quotes"]] == [both] and kept[0]["uri"] == both
+    assert only not in kept[0]["text_rendered"] and "December 5" in kept[0]["text_rendered"]
+
+
 def test_every_item_key_survives_a_store_rebuild(env):
     from livetips_m0.evidence import __main__ as EM
     root, path = world(env)
