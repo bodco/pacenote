@@ -20,8 +20,11 @@ Pacenote. Earlier versions are described in the commit messages and in
   took 120 hours", "We spent 4 hours on Phase 2": a topic's number counts only next to its word) or a date for a
   talk about the topic ("let's meet on Phase 4 next week"); "yesterday" is re-dated only in a sentence about the dated
   fact itself ("Stripe closed the dispute yesterday" stays), and a person the brief writes in Cyrillic is never a
-  dated subject; no date is
-  promised for what the brief marks as waiting on others. The headline of an answer (and of a tip whose phrase is
+  dated subject; a value the brief gives on another topic passes only in its own unit ("29 USD" never allows
+  "29 hours", the numbers of a date or a clock time allow nothing), and a date is found as "15.12.2026" and
+  "2026-12-15" too, a yearless one taken nearest the call ("15.01" on a November call is next January); no date is
+  promised for what the brief marks as waiting on others. If a check fails on a phrase, the card goes out as it is
+  and `brief_guard_error` is logged once. The headline of an answer (and of a tip whose phrase is
   gone) is checked too, since the window shows it as the line to say. HELP NOW, typed questions and the wrap check
   only lose the sentence, never the card. When the other side opens the topic of the brief's goal, a card "🎯 Your
   ask: ..." reminds you of it (not on an interview call). Text matching only, no extra AI call; without a brief
@@ -29,6 +32,41 @@ Pacenote. Earlier versions are described in the commit messages and in
   checked headlines lose the hours they named; no card is dropped.
   `python -m livetips_m0.brief_guard --md <call>.app.md` checks any saved call; the words of one meaning in both
   languages are in `rules/diet.yaml > brief_guard`.
+- **Volya layouts for group 1: Home, the menu bar and the screens opened from Home (PB-77, step 4 of 4).** With Volya on,
+  the header of Home rebuilds itself in a narrow window (down to its 680 pt minimum): first the buttons become icons and
+  the problems a count, then the header takes two rows, so New call, Settings and the other actions always stay on screen,
+  also in Ukrainian. The menu bar panel, Tracker, Statistics, All past calls, a series, the Team tab, the notices, the
+  questions such as End call? and the AI status now have their Volya layouts too: white cards, state chips with a word
+  (Ready, Needs you, Recording), filters and tabs as chips or one segmented group, and the numbers of Statistics as chips
+  instead of big figures. End call is a link in the menu bar panel and a question's confirm button is never red. Same data
+  and same buttons as before; Roadbook and Broadsheet are unchanged. Still on the current layouts in Volya: call pages,
+  preparation, Settings and onboarding (groups 2 to 5).
+- **Volya layout on the Home window (PB-77, group 1 of the app screens, step 4 of 4 started).** With Volya on, Home no
+  longer keeps today's layout in new colours: the tabs are chips, the next call is one white card (the time to it and
+  its state are chips, there is no big number), the rest of today is a second card, Recent calls is a white card with a
+  state chip per call, and This week is the one deep blue panel (a glass card in Dark). "Nothing else today" shows
+  only its one existing line, and End call is a plain link, not red. Same data and same buttons as before, only the
+  layout differs. Roadbook and Broadsheet are unchanged.
+- **Sales: reminders about open criteria during the call, not only near the end (PB-114).** A row of chips under
+  the header shows each criterion of your method as open, partly or covered (skipped ones struck through); a click
+  opens the Deal tab. A reminder with one question now comes when the client touches the topic of an open criterion,
+  at a pause when you have the floor, or at 25%, 50% and 75% of the planned length for the criteria of your prep's
+  plan (all criteria without a prep). None in the first 3 minutes, at most one per 5 minutes, each criterion once.
+  5 minutes before the end one final card lists what is still open together with the next step: "Not covered:
+  Impact, Decision. And a next step with a date". Before, the first reminder waited until 40% of the call or 10
+  minutes before the end (minute 12 of a 30-minute call).
+- **A card stays while it is being read (PB-120).** In the compact tips card a new tip no longer replaces the tip
+  under the pointer or one shown less than 6 seconds ago. It waits (the card marks it "new", "Latest tip" opens it
+  at once) and takes the card once 6 seconds have passed and the pointer is off the card. Docs: live-tips.md, the
+  compact card.
+
+- **Tip frequency in Settings (PB-121).** Settings > AI > Tips has a new "Tip frequency" choice for automatic tips:
+  Fewer (at least 90 seconds between tips that do not answer a live question, and twice the usual gap between topic and
+  reflection cards), Normal (45, as before), More (22, half the gaps) and Off (no automatic cards on a call, red warnings
+  included; the Tips switch in the call's settings can turn them on for that call). Help Now and typed questions always
+  work; on Fewer, Normal and More answers to live questions and red warnings keep their own timing. Normal changes
+  nothing for anyone who does not touch it. Read at the start of a call; if the tips engine restarts during a call, it
+  keeps the level and the call's Tips switch.
 - **Tips stop repeating the same answer (PB-105).** When the other side kept asking about one subject, a card with
   the same answer came every 10 to 30 seconds (on one client call 64 tips and answers, up to 18 on one subject). Now
   a topic that got a card in the last 3 minutes gets another only when the other side asks again with new wording or a
@@ -65,6 +103,35 @@ Pacenote. Earlier versions are described in the commit messages and in
   topic instead of 9, the lag the same).
   `python -m livetips_m0.topic_gate --md <call>.app.md` shows it for any saved call; limits in `rules/diet.yaml >
   topic_gate`.
+- **Project memory during the call: HELP NOW and typed questions (GraphRAG G4, PB-54).** Still behind the flag
+  `evidence_store` (off by default); with the flag off nothing changes, the request the tips AI gets is byte for byte
+  the one of the previous version. With the flag on, the call loads the copy of project memory its preparation saved
+  (quotes with their source and date) when it starts, and HELP NOW and a typed question get the matching items as
+  one more block next to the folder passages, found in memory on this Mac: no new AI request, no network, no wait.
+  A question about something the preparation did not expect is looked up in the project memory in the background;
+  what it finds goes into the deeper search Pacenote already runs for an unanswered question, and a repeat of the
+  question gets it at once. One case gains an AI request in the background: when the folders give that deeper
+  search nothing, it used to answer "nothing found" on its own and now asks the AI with the memory items. Hiding a
+  call or losing access to a document during the call takes its items out before the next question, also when it
+  happens while a background lookup is running; a slow background lookup on a busy Mac still delivers what it found; when the call's client scope changed since the preparation, only
+  items from the call client's own folders are used. Measured on the G0 benchmark (variants A, B and C): the match adds about 0.1 ms to a question
+  (0.07 to 0.12 ms at p95), 1.5% to 1.6% of the lookup's p95 on this run, inside the 5% limit. Note: the app's preparation does not save that copy yet (a
+  later G3 step), so until then only the background lookup works in the app.
+- **Project memory in call preparation, step 2: you see and choose the related evidence (GraphRAG G3 S3, PB-53).**
+  Still behind the flag `evidence_store` (off by default); with it off no row appears, no project memory command runs
+  and the preparation request is the same as before. With it on, Expert step 3 has a row "Related evidence (project
+  memory)" that says how ready the memory is and how many items the build would add; Show items lists each item
+  with why it is there, all ticked: untick an item, or the whole row to prepare this sheet without project memory.
+  A source you untick in step 3 is also kept out of the block, so it never brings back a file you took out (the
+  Tracker too: unticked, the block adds no Tracker or register items), and the
+  series remembers your unticked items, files and the switch for its next sheet. The sheet's Sources tab shows the
+  same row with its readiness, "9 items, about 3,700 tokens", and when it applies that the block did not fit the
+  chosen AI, that items changed in their files after the preparation, or that items were removed (a call hidden, a
+  document no longer shared, a file deleted, a fact you rejected); a click on an item shows its quote, read from the
+  copy in Application Support, never from the sheet. Turning project memory off in Settings removes those copies.
+  Before this step the app never turned the block on: it now sends the flag and the project's memory with each
+  preparation and refresh while the flag is on, and takes them out again once it is off. All texts in English and
+  Ukrainian.
 - **Project memory in call preparation, step 1: related evidence in the Meeting Sheet build (GraphRAG G3 S1,
   PB-53).** Still behind the flag `evidence_store` (off by default); with the flag off nothing changes: no store is
   opened and the prompt is byte for byte the one of the previous version on every AI route (checked against prompts

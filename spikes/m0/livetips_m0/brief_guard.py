@@ -103,7 +103,9 @@ DATE_VALUE = re.compile(r"\b(?:monday|tuesday|wednesday|thursday|friday|saturday
                         r"in \d+ (?:days?|weeks?)|понеділ(?:ок|ка|ку)|вівтор(?:ок|ка|ку)|серед(?:а|у|и|ою)|четвер(?:а|у|ом)?|"
                         r"п['’]ятниц(?:я|і|ю)|субот(?:а|и|у)|неділ(?:я|і|ю)|завтра|наступного тижня|"
                         r"до кінця (?:дня|тижня|місяця)|(?:січ|берез|квіт|трав|черв|лип|серп|верес|жовт|груд)(?:ень|ня|ні)|"
-                        r"лют(?:ий|ого|ому)|листопад(?:а|і)?)\b|(?<![\d.])(?!24/7\b)\d{1,2}[./]\d{1,2}(?!\d|\.\d)",
+                        r"лют(?:ий|ого|ому)|листопад(?:а|і)?)\b|"
+                        # review round 5: "15.12.2026" and "2026-12-15" too; "8.3.1" stays a version
+                        r"(?<![\d.])(?!24/7\b)\d{1,2}[./]\d{1,2}(?:\.20\d\d(?![\d.]\d)|(?!\d|\.\d))|\b20\d\d-\d\d-\d\d\b",
                         re.I | re.U)
 COMPLETE = re.compile(r"\b(?:done|ready|live|fixed|finished|resolved|working|готов\w*|запрац\w*|зроблен\w*)\b", re.I | re.U)
 HOURS_VALUE = re.compile(r"\b\d+(?:[.,]\d+)?\s*(?:-\s*\d+\s*)?(?:hours?|hrs?|h|год\w*|годин\w*)\b", re.I | re.U)
@@ -184,7 +186,7 @@ class Rule:
         self.groups: List[Set[str]] = kw.get("groups") or []
         self.quote: str = kw.get("quote", "")
         self.about: Set[str] = kw.get("about") or set()      # the names of its label ("Stripe: status"): the phrase needs one
-        self.allowed: Set[str] = set()                        # numbers the brief gives as facts on other topics
+        self.allowed: Set[str] = set()                        # values the brief gives as facts on other topics (h:30)
         self.bound: Set[str] = kw.get("bound") or set()      # its numbers written next to a topic word ("Фазу 4")
 
     def brief(self) -> dict:
@@ -204,13 +206,20 @@ def version_like(text: str, m, month: str, year: bool) -> bool:
     return bool(n) and n.group(1).lower() not in NOT_PRODUCT | NOT_NAME | DATE_WORDS and not DONE.fullmatch(n.group(1))
 
 
+def unit_values(text: str) -> Set[str]:
+    """The values a fact line gives with a unit, as "h:30" (hours) and "p:29" (a price)."""
+    return {f"{unit}:{n}" for unit, rx in (("h", HOURS_VALUE), ("p", PRICE_VALUE))
+            for m in rx.finditer(text) for n in re.findall(r"\d+", m.group().replace(",", ""))}
+
+
 def date_value(sent: str):
     """A date named in a sentence (DATE_VALUE), a version number left out ("we moved to PHP 8.2")."""
     for m in DATE_VALUE.finditer(sent):
         g = m.group()
-        if g[0].isdigit():
-            month = re.split(r"[./]", g)[1]
-            if version_like(sent, m, month.zfill(2) if "/" in g else month, False):
+        if g[0].isdigit() and "-" not in g:       # an ISO date is never a version
+            parts = re.split(r"[./]", g)
+            month = parts[1]
+            if version_like(sent, m, month.zfill(2) if "/" in g else month, len(parts) > 2):
                 continue
         return m
     return None
@@ -372,7 +381,9 @@ class Guard:
                             if skeleton(w) in skel and w.lower() not in labels}
         rule_lines = {i for i, (lab, txt, _) in enumerate(lines) if SAY.search(txt) or PROMISE.search(txt)}
         # review round 2: each fact line's terms and numbers once (they were recomputed for every rule and line)
-        facts = [(self.terms(lab + " " + txt), set(re.findall(r"\d+", txt.replace(",", ""))))
+        # review round 5: only values of a unit ("30 hours", "29 USD"), each kept with its unit; the parts of dates,
+        # clock times and years are no value ("15:00" allowed "15 hours")
+        facts = [(self.terms(lab + " " + txt), unit_values(txt))
                  for i, (lab, txt, _) in enumerate(lines) if i not in rule_lines]
         for ts, _ in facts:
             for t in ts:
@@ -392,7 +403,8 @@ class Guard:
                 for ts, nums in facts:
                     if len(r.topic & ts) < max(1, r.need):
                         r.allowed |= nums
-                r.allowed -= r.topic                  # "Phase 3 takes 3 hours" names the hours all the same
+                # "Phase 3 takes 3 hours" names the hours all the same
+                r.allowed = {v for v in r.allowed if v.split(":", 1)[1] not in r.topic}
         self._goal(brief, lines)
 
     def _clause(self, sent: str, m) -> Tuple[str, str]:
@@ -515,17 +527,36 @@ class Guard:
     def done_subjects(self) -> Set[str]:
         return set(self.done)
 
-    def _dates(self, text: str) -> List[dt.date]:
-        out, y = [], self.call_date.year
+    def _dates(self, text: str, nearest: bool = False) -> List[dt.date]:
+        """The d.m and ISO dates of a text. A yearless d.m of the brief is this year, or last year when it is more
+        than 40 days ahead (a fact is past); of a phrase (nearest), the year that puts it nearest the call date
+        (review round 5: "15.01" on a November call is next January). A date with no such day (29.02) is skipped."""
+        out, y, call = [], self.call_date.year, self.call_date
         for m in DATE_DM.finditer(text):
             if version_like(text, m, m.group(2), bool(m.group(3))):
                 continue                          # "версії 8.3", "Node 20.11": never a fact's date
-            try:
-                d = dt.date(int(m.group(3) or y), int(m.group(2)), int(m.group(1)))
-            except ValueError:
+            day, month = int(m.group(1)), int(m.group(2))
+            years = [int(m.group(3))] if m.group(3) else [y - 1, y, y + 1] if nearest else [y, y - 1]
+            ds = []
+            for yy in years:
+                try:
+                    ds.append(dt.date(yy, month, day))
+                except ValueError:
+                    pass
+            if not ds:
                 continue
-            if d > self.call_date + dt.timedelta(days=40) and not m.group(3):
-                d = d.replace(year=y - 1)
+            if m.group(3):
+                d = ds[0]
+            elif nearest:
+                d = min(ds, key=lambda x: abs((x - call).days))
+            else:
+                if ds[0].year != y:
+                    continue                      # 29.02 that is no day this year: skipped, as before
+                d = ds[0]
+                if d > call + dt.timedelta(days=40):
+                    if len(ds) < 2:
+                        continue                  # 29.02 of a leap year 40 days ahead: no day last year
+                    d = ds[1]
             out.append(d)
         for m in DATE_ISO.finditer(text):
             try:
@@ -690,11 +721,13 @@ class Guard:
 
     @staticmethod
     def _new_value(rx, sent: str, r: Rule) -> Optional[int]:
-        """Where the sentence names a value (hours, a price) the brief does not give as a fact of another topic."""
+        """Where the sentence names a value (hours, a price) the brief does not give as a fact of another topic, in
+        the same unit."""
+        unit = "h" if rx is HOURS_VALUE else "p"
         for m in rx.finditer(sent):
             if WINDOW.search(sent[:m.start()]):
                 continue                          # "a recap within 24 hours": a follow-up window, not the estimate
-            nums = set(re.findall(r"\d+", m.group().replace(",", "")))
+            nums = {f"{unit}:{n}" for n in re.findall(r"\d+", m.group().replace(",", ""))}
             if not nums or not nums <= r.allowed:
                 return m.start()
         return None
@@ -749,7 +782,7 @@ class Guard:
         """A date before the call ("in December 2025", "on 18.11"): a past fact, not a date named for the future."""
         if any(int(y) < self.call_date.year for y in YEAR.findall(sent)):
             return True
-        ds = self._dates(sent)
+        ds = self._dates(sent, nearest=True)
         return bool(ds) and all(d < self.call_date for d in ds) and not re.search(
             r"\b(?:monday|tuesday|wednesday|thursday|friday|tomorrow|next|завтра|наступн\w*)\b", sent, re.I)
 

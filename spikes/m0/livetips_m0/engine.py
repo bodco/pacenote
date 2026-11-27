@@ -798,7 +798,10 @@ class Engine:
         self.classify_enabled = bool(self.models.get("classify"))
         self.periodic_s = cfg.get("periodic_classify_s", 20)
         d = rules.diet
-        self.rate_s = cfg.get("active_rate_seconds", d["active_rate_seconds"])
+        self.tip_frequency = str(cfg.get("tip_frequency") or "normal").lower()      # PB-121 (SX12): Settings > AI > Tips
+        # the level scales every gap of the automatic cards: the orange rate, co-driver reflection and topic cards
+        self.freq_k = float((d.get("tip_frequency") or {}).get(self.tip_frequency, 1.0))
+        self.rate_s = cfg.get("active_rate_seconds", d["active_rate_seconds"]) * self.freq_k
         self.pm_window = d["pm_speaking_window_s"]
         self.topic_sim = d["topic_similarity_min"]
         self.stale_s = d["stale_after_s"]
@@ -834,6 +837,7 @@ class Engine:
         self._bg: Optional[brief_guard.Guard] = None
         self._bg_text: Optional[str] = None
         self._bg_lock = threading.Lock()      # its own: callers may hold self.lock or diet_lock
+        self._bg_failed = False               # a check error of this brief text is already logged
         self.goal_card_at = -1e9
         self.brief_guard()                    # parsed at the start (about 0.1 s on a 35k brief), never on a tip
         self.diet_lock = threading.Lock()     # diet check + "shown" bookkeeping are one step
@@ -1553,8 +1557,16 @@ class Engine:
                         # logged once per brief text: the error's class only, never the brief
                         self.out_timing.write({"outcome": "brief_guard_error", "error": type(e).__name__,
                                                "emit_at": self.clock()})
-                self._bg, self._bg_text = g, text
+                self._bg, self._bg_text, self._bg_failed = g, text, False
             return self._bg
+
+    def _brief_guard_failed(self, e: Exception) -> None:
+        """A check of the brief's rules raised: logged once per brief text, the error's class only, never the text."""
+        with self._bg_lock:
+            if self._bg_failed:
+                return
+            self._bg_failed = True
+        self.out_timing.write({"outcome": "brief_guard_error", "error": type(e).__name__, "emit_at": self.clock()})
 
     def guard_phrase(self, obj: dict, span: Optional[dict] = None, drop: bool = False) -> Optional[str]:
         """Cuts the sentences of obj["phrase"] that break a rule of the brief and re-dates a wrong "today" or
@@ -1566,13 +1578,18 @@ class Engine:
         gist = obj.get("gist") or ""
         if g is None or not g.active or not (phrase.strip() or gist.strip()):
             return None
-        new, log = g.check(phrase)
-        # review round 1: the gist too where it is what you say: an answer's gist is the answer, and the tips window
-        # shows the gist when the phrase is gone. A tip's gist with its phrase says what the other side said
-        # ("Mike wants Phase 4 by Friday"): no rule of ours, and a tip with no phrase is never dropped on its gist
-        lead = re.match(r"^[^\w\d]*", gist).group()
-        said = obj.get("kind") in ("answer", "card") or bool(phrase.strip()) and not new.strip()
-        new_gist, glog = g.check(gist[len(lead):]) if said else (gist, [])
+        # review round 5: the check fails open like the parse: on an error the card goes out as it is, logged once
+        try:
+            new, log = g.check(phrase)
+            # review round 1: the gist too where it is what you say: an answer's gist is the answer, and the tips
+            # window shows the gist when the phrase is gone. A tip's gist with its phrase says what the other side
+            # said ("Mike wants Phase 4 by Friday"): no rule of ours, and a tip with no phrase is never dropped on it
+            lead = re.match(r"^[^\w\d]*", gist).group()
+            said = obj.get("kind") in ("answer", "card") or bool(phrase.strip()) and not new.strip()
+            new_gist, glog = g.check(gist[len(lead):]) if said else (gist, [])
+        except Exception as e:  # noqa: BLE001
+            self._brief_guard_failed(e)
+            return None
         if not log and not glog:
             return None
         log = log + glog
@@ -1607,7 +1624,14 @@ class Engine:
         if meeting_role(self.meta()):         # an interview call (any role) keeps its own cards
             return
         g = self.brief_guard()
-        if g is None or not g.goal or not g.goal_hit(line.text) or self.speakers.side(line) == "team":
+        if g is None or not g.goal:
+            return
+        try:
+            hit = g.goal_hit(line.text)
+        except Exception as e:  # noqa: BLE001  (review round 5: no card, the line goes on)
+            self._brief_guard_failed(e)
+            return
+        if not hit or self.speakers.side(line) == "team":
             return
         self.goal_card_at = now
         uk = self._ui_uk()
@@ -1929,6 +1953,8 @@ class Engine:
         """rules/meeting.yaml > tips: off by the switch, or a Transcript call; asks typed by the PM still answer."""
         if self.tips_set is not None:
             return not self.tips_set
+        if self.tip_frequency == "off":                 # PB-121 (SX12): Settings > AI > Tips > Off is the default; HELP NOW still answers
+            return True
         return (self.meta().get("tips") == "off") or (self.meta().get("call_type") == "transcript")
 
     def speech_card(self, brief_text: str) -> Optional[dict]:
@@ -2118,6 +2144,80 @@ class Engine:
             self._folder_index(self._search_roots())
         except Exception:  # noqa: BLE001
             pass
+        self._memory()          # PB-54 G4: the call's project memory snapshot, loaded in the background
+
+    # ---------- PB-54 GraphRAG G4: project memory during the call (docs/specs/PB-54-g4-live.md) ----------
+    _MEM_LOCK = threading.Lock()
+    MEMORY_HEAD = ("PROJECT MEMORY (prepared for this call from the project's calls, notes and files; each item "
+                   "with its source and date; newest facts win, a proposal is not a decision):\n")
+
+    def _memory(self):
+        """The call's evidence.live.LiveMemory, or None (flag evidence_store off, or no project uid from the app).
+        Built once, its snapshot loaded in a background thread; with the flag off nothing of the store is imported."""
+        with self._MEM_LOCK:
+            if "_mem" in self.__dict__:
+                return self._mem
+            self._mem = None
+            from . import evidence as EVF           # the flag only (json, os)
+            if not (EVF.enabled(self.cfg) and isinstance(self.cfg.get("evidence"), dict)):
+                return None
+            try:
+                from .evidence.live import LiveMemory
+                sheet = self._sheet()
+                self._mem = LiveMemory.for_call(self.cfg, getattr(self.prompt, "_brief_path", None),
+                                                self._client_scope(sheet), self._call_prefix(),
+                                                sheet_id=str((sheet or {}).get("id") or ""))
+            except Exception:  # noqa: BLE001  (the call runs as without project memory)
+                self._mem = None
+            if self._mem is not None:
+                threading.Thread(target=self._mem.load, name="pacenote-memory-load", daemon=True).start()
+            return self._mem
+
+    def _memory_passages(self, q: str, span: Optional[dict] = None) -> List[dict]:
+        """HELP NOW and typed questions: the snapshot items that match (memory only, no file, store or model), or a
+        finished background search of the same question. Nothing matched: the store is searched in a background
+        thread (an unexpected topic); its items reach the deep lookup and a repeat of the question."""
+        mem = self._memory()
+        if mem is None or not (q or "").strip():
+            return []
+        got = mem.passages(q) or mem.cached(q)
+        if not got:
+            self._memory_search_later(mem, q)
+        if span is not None:
+            span["memory_items"] = len(got)
+        return got
+
+    def _memory_search_later(self, mem, q: str) -> None:
+        with self._MEM_LOCK:
+            if getattr(self, "_mem_searching", 0) >= 1:
+                return
+            self._mem_searching = 1
+
+        def run():
+            try:
+                mem.search(q)
+            finally:
+                with self._MEM_LOCK:
+                    self._mem_searching = 0
+        threading.Thread(target=run, name="pacenote-memory-search", daemon=True).start()
+
+    def _memory_block(self, q: str, span: Optional[dict] = None) -> str:
+        snips = self._memory_passages(q, span)
+        return ("\n\n" + self.MEMORY_HEAD + passages(snips)) if snips else ""
+
+    def _deep_snippets(self, question: str) -> List[dict]:
+        """The deep lookup's passages (a background thread): the folders' as before, with project memory first when
+        it is on (the snapshot, else the store's search(mode="live"), which takes as long as its queries here)."""
+        snips = self._project_snippets(question, budget_chars=36000, k=10, max_s=3.0)
+        mem = self._memory()
+        if mem is None:
+            return snips
+        try:
+            extra = mem.passages(question) or mem.cached(question) or mem.search(question)
+        except Exception:  # noqa: BLE001
+            extra = []
+        seen = {(x.get("src"), (x.get("text") or "")[:60]) for x in snips}
+        return [x for x in extra if (x.get("src"), (x.get("text") or "")[:60]) not in seen] + snips
 
     def _project_snippets(self, text: str, budget_chars: int = 14000, k: int = 6, max_s: Optional[float] = None) -> List[dict]:
         roots, lt = self._search_roots(), self.cfg.get("lt_cmd")
@@ -2311,12 +2411,13 @@ class Engine:
         if kind == "wrap":
             self._run_wrap(line, span)
             return
-        event = SOS_EVENT if kind == "sos" else self._ask_event(text)
+        event = SOS_EVENT if kind == "sos" else self._ask_event(text, span)
         if kind == "sos":            # 2026-11-06 (owner): HELP NOW also gets the folders' passages for the open question
             q = self._open_question(line)
             snips = self._project_snippets(q, budget_chars=6000) if q.strip() else []
             if snips:
                 event += "\n\nPASSAGES FROM THE PROJECT FOLDERS (search for the open question; newest facts win):\n" + passages(snips)
+            event += self._memory_block(q, span)        # PB-54 G4: project memory, "" with the flag off
             cb = self._company_block(q)                 # PB-118 (SX9): the Company playbook before "no data"
             if cb:
                 event += "\n\n" + cb
@@ -2411,7 +2512,7 @@ class Engine:
     def _about_speech(self, text: str) -> bool:
         return bool(self.SPEECH_ASK.search(text) or (self.speech_item and self.SPEECH_SHOW.search(text)))
 
-    def _ask_event(self, text: str) -> str:
+    def _ask_event(self, text: str, span: Optional[dict] = None) -> str:
         hist = ""
         if self.ask_log:
             hist = " Earlier asks in this call (the PM may refer to them, e.g. 'more detail', 'and the other one'): " + \
@@ -2421,6 +2522,7 @@ class Engine:
         snips = self._project_snippets(text, budget_chars=9000)
         if snips:
             event += "\n\nPASSAGES FROM THE PROJECT FOLDER (search for this question; newest facts win):\n" + passages(snips)
+        event += self._memory_block(text, span)         # PB-54 G4: project memory, "" with the flag off
         cb = self._company_block(text)                  # PB-118 (SX9): the Company playbook, its own block
         if cb:
             event += "\n\n" + cb
@@ -2480,7 +2582,7 @@ class Engine:
         if trig == "reflect":
             topic = str(obj.get("topic") or "")
             with self.lock:
-                if self.cd_reflect_at is not None and now - self.cd_reflect_at < float(self.cfg.get("codriver_reflect_gap_s", 90)):
+                if self.cd_reflect_at is not None and now - self.cd_reflect_at < float(self.cfg.get("codriver_reflect_gap_s", 90)) * self.freq_k:
                     return "reflect_gap"
                 if topic and any(jaccard(topic, t) >= self.topic_sim for t in self.cd_reflect_topics[-5:]):
                     return "reflect_same_topic"
@@ -2551,7 +2653,7 @@ class Engine:
         now = self.clock()
         sim = lambda a, b: jaccard(a, b) >= self.topic_sim      # noqa: E731
         if not codriver.primer_due(topic, self.cd_primer_topics, self.cd_primer_at,
-                                   now, float(self.cfg.get("codriver_primer_gap_s", 60)), sim):
+                                   now, float(self.cfg.get("codriver_primer_gap_s", 60)) * self.freq_k, sim):   # PB-121
             return
         # a card on this topic in the last minute already says it (replay 12.11: a primer next to a pushback tip)
         if any(t.get("_at", -1e9) >= now - 60 and sim(topic, str(t.get("topic") or "")) for t in self.tips):
@@ -2624,7 +2726,7 @@ class Engine:
                         self.out_llm.write({"at": s_to_hms(self.clock()), "role": "deep_account_error", "error": res.get("error"),
                                             "economy": True})
                     res = deep.local_lookup(self.provider, self.models["tip"], question, tail, lang,
-                                            self._project_snippets(question, budget_chars=36000, k=10, max_s=3.0), passages)
+                                            self._deep_snippets(question), passages)
             elif self._deep_via_claude_code():
                 res = deep.lookup(self.cfg, question, tail, lang)
             else:     # 2026-11-06 (owner): every other way searches the folders here and asks the preparation's model
@@ -2632,7 +2734,7 @@ class Engine:
                 # 0.10.0: no preparation way known: the tips model answers (the deep model id may not be of this way)
                 prov, model = (prov, self._deep_model()) if prov is not None else (self.provider, self.models["tip"])
                 res = deep.local_lookup(prov, model, question, tail, lang,
-                                        self._project_snippets(question, budget_chars=36000, k=10, max_s=3.0), passages)
+                                        self._deep_snippets(question), passages)
         finally:
             with self.lock:
                 self.deep_running = max(0, getattr(self, "deep_running", 1) - 1)
@@ -3021,7 +3123,12 @@ class Engine:
         hms = s_to_hms(now)
         self.out_tips.write(dict(self.sales.item(), schema_version=1, engine="app", t=hms, at=hms))
         recent = " ".join(str(a.get("what", "")) for a in (sit.get("objections") or []))
-        for tip in self.sales.tips(sit, max(0.0, now - self.t_started), recent):
+        # PB-114 (SX7): a pause = the client finished and the floor just passed to the PM (the last line heard is the
+        # PM's and the one before it the client's); a PM monologue is no pause
+        with self.lock:
+            tail = list(self.history[-2:])
+        pause = len(tail) == 2 and tail[0].speaker == "them" and tail[1].speaker == "me"
+        for tip in self.sales.tips(sit, max(0.0, now - self.t_started), recent, pause=pause):
             if self.paused or self.tips_off():
                 break
             self.out_tips.write(dict(tip, schema_version=1, engine="app", t=hms, at=hms))

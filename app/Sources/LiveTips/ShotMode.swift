@@ -162,6 +162,8 @@ final class ShotMode: NSObject, NSApplicationDelegate {
             steps.append { [unowned self] in self.window("rehearsal-\(theme)") {
                 let b = ShotMode.demoRoot + "/work/Northwind Studio/Orbit SaaS Launch/live/prep-" + ShotMode.day() + "-1400-orbit-pilot-demo"
                 RehearsalWindow.show(base: b, title: "Orbit pilot demo") } }
+            // PB-77: the Volya layouts of group 1 (Home and the menu bar) for the gate; Ukrainian: Home at its minimum only.
+            if lang == "en" || theme == "light" { volyaGroup1(theme, uk: lang == "uk") }
             }
             steps.append { [unowned self] in self.tips(theme, presentation: false) }
             steps.append { [unowned self] in self.tips(theme, presentation: true) }
@@ -792,6 +794,36 @@ final class ShotMode: NSObject, NSApplicationDelegate {
             UpcomingCallPage.shotTab = nil
             next()
         }
+    }
+
+    /// PB-77: the Volya screens of Task 4 group 1 in this mode (files volya-<screen>-<mode>[-uk].png): Home at 820 and 1200
+    /// (home()) and at the window's minimum 680 pt, where the header must keep every action; the menu bar panel before and
+    /// during a call; Tracker, All past calls, Statistics, the Team tab and a series. The style goes back afterwards.
+    func volyaGroup1(_ theme: String, uk: Bool) {
+        let tt = theme + (uk ? "-uk" : "")
+        steps.append { [unowned self] in PNThemeModel.shared.style = .volya; self.next(after: 0.6) }
+        if !uk {
+            steps.append { [unowned self] in HomeView.shotState = ""; self.home("volya-" + tt) }
+            steps.append { [unowned self] in self.menuPanel("volya-" + tt, live: false) }
+            steps.append { [unowned self] in self.menuPanel("volya-" + tt, live: true) }
+            for (r, n) in [(HomeNav.Route.tracker, "tracker"), (.pastCalls, "past"), (.stats, "stats"), (.team, "team")] {
+                steps.append { [unowned self] in self.r4Route(r, "volya-\(n)-\(tt)") }
+            }
+            steps.append { [unowned self] in
+                HomeNav.shared.path = []
+                if let r = self.demoCall { self.r4Route(.series(r.file), "volya-series-\(tt)") } else { self.next() }
+            }
+        }
+        steps.append { [unowned self] in
+            HomeNav.shared.path = []
+            if HomeWindow.window == nil { HomeWindow.show(delegate: AppDelegate()) }
+            HomeWindow.window?.setContentSize(NSSize(width: 680, height: 900))
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [self] in
+                if let w = HomeWindow.window { capture(w, "volya-home-680-\(tt)"); w.close(); HomeWindow.window = nil }
+                next()
+            }
+        }
+        steps.append { [unowned self] in HomeNav.shared.path = []; PNThemeModel.shared.style = PNStyle.buildDefault; self.next() }
     }
 
     /// One picture of Home on the demo day of home(): 1280 pt wide like the boards, and 820 pt for the narrow layout.

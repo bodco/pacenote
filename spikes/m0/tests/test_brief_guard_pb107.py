@@ -769,3 +769,73 @@ def test_a_label_name_is_never_taken_for_a_person(cfg):
     # a person named after the subject of a label is still a person
     guard = bg.Guard("- **Nginx: David:** David уже оновив Nginx на prod 10.03. (відповідальний: Девід)\n", DAY, cfg)
     assert "david" in guard.people and "david" not in guard.dated and "nginx" in guard.dated
+
+
+# ---------- review round 5 ----------
+def test_only_values_of_the_same_unit_are_facts(cfg):
+    """Blocker: every number of a fact line (the parts of dates, clock times and years) was an allowed value, so
+    "Phase 4 is about 15 hours" passed because the brief's time line holds 15:00."""
+    for brief in (BRIEF, BRIEF + "- **Time:** 19:30 - 20:00 [1]\n"):
+        guard = bg.Guard(brief, DAY, cfg)
+        for phrase in ("Phase 4 is about 15 hours.", "Phase 4 would cost $12.", "Phase 4 would cost $11.",
+                       "For Phase 4 that is roughly 30 hours of work.", "Phase 4 would be $20 per hour."):
+            assert kept(guard, phrase) == "", (brief[-30:], phrase)
+        same(guard, "Phase 4 comes later. We keep the plan at $29, as Mike decided.")   # 29 USD is a price fact
+    # hours the brief gives as a fact allow those hours, never the same number as a price
+    guard = bg.Guard(BRIEF + "- **Gatewall effort:** Gatewall upgrade took 30 hours. [2]\n", DAY, cfg)
+    same(guard, "Phase 4 comes later. The Gatewall upgrade took 30 hours.")
+    assert kept(guard, "Phase 4 would cost $30.") == ""
+
+
+LATE = dt.date(2026, 11, 24)
+
+
+def test_a_numeric_date_with_a_year_or_late_in_the_year_is_found(cfg):
+    """Blocker: "15.12.2026" and "2026-12-15" were no date in a phrase, and a yearless 15.01 on a November call was
+    read as last January (a past fact), so all three passed a "no dates" rule."""
+    guard = bg.Guard(BRIEF, LATE, cfg)
+    for phrase in ("Phase 4 starts on 15.12.2026.", "Phase 4 starts on 2026-12-15.", "Phase 4 starts on 15.01.",
+                   "Phase 4 starts on 15.12."):
+        assert kept(guard, phrase) == "", phrase
+    same(guard, "Phase 4 was discussed on 18.11, it is a separate call.")       # a past date stays
+    same(guard, "We moved to PHP 8.3.1 for Phase 4.")                           # a version, no date
+    assert kept(bg.Guard(BRIEF, dt.date(2026, 6, 10), cfg), "Phase 4 starts on 15.09.") == ""
+
+
+def test_a_leap_day_never_breaks_the_guard(cfg):
+    """Blocker: a yearless 29.02 more than 40 days after the call date raised ValueError in the year roll, which
+    turned the guard off for the whole call (in the brief) or broke the tip (in a phrase)."""
+    guard = bg.Guard(BRIEF + "- **Billing:** Billing оновлено 29.02. [2]\n", dt.date(2028, 1, 5), cfg)
+    assert guard.active
+    assert kept(guard, "Phase 4 starts on 29.02.") == ""
+
+
+def test_an_error_in_the_check_lets_the_card_out_unchanged(tmp_path, monkeypatch):
+    """Blocker: only the parse failed open. A check that raises lost the tip in the worker pool, left the early headline
+    on screen and broke the typed answer path. Now the card goes out as it is, logged once per brief."""
+    def boom(self, phrase):
+        raise ValueError("probe")
+    phrase = "Our Gatewall was affected. We are patching it now."
+    eng, clock = _engine(tmp_path, _tip(phrase))
+    monkeypatch.setattr(bg.Guard, "check", boom)
+    _feed(eng, clock, ASK, 1, 36012)
+    _feed(eng, clock, "[10:01:30] Other [S2] (en): And what about the Gatewall servers, Alex?", 2, 36090)
+    assert not [f for f in eng.futures if f.done() and f.exception()]
+    tips, timing = _out(tmp_path)
+    assert phrase in [t.get("phrase") for t in _shown(tips)]
+    assert [s.get("error") for s in timing if s.get("outcome") == "brief_guard_error"] == ["ValueError"]
+    out = {"kind": "answer", "gist": "Gatewall is done", "phrase": phrase}
+    eng._answer_held(out, "What about Gatewall?", "ask", 36100)
+    assert out["phrase"] == phrase
+
+
+def test_an_error_in_the_goal_match_sends_no_card_and_breaks_nothing(tmp_path, monkeypatch):
+    def boom(self, text):
+        raise ValueError("probe")
+    eng, clock = _engine(tmp_path, _tip("Gatewall is on the latest version."))
+    monkeypatch.setattr(bg.Guard, "goal_hit", boom)
+    _feed(eng, clock, "[10:00:12] Other [S2] (en): Can we talk about an hourly support contract?", 1, 36012)
+    assert not [f for f in eng.futures if f.done() and f.exception()]
+    tips, timing = _out(tmp_path)
+    assert not [t for t in tips if str(t.get("card", "")).startswith("brief-goal")]
+    assert [s.get("error") for s in timing if s.get("outcome") == "brief_guard_error"] == ["ValueError"]

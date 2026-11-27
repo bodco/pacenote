@@ -21,6 +21,8 @@ final class CallEngine {
     var liveEventID: String?
     var callContext = ""
     var callRequest: [String: Any] = [:]
+    /// PB-121: Settings > Tip frequency as it was when this call started; a tips engine restart keeps it.
+    var callTipFrequency = "normal"
     var projectConfig = ""          // projects/<slug>.md of this call (Meetings DB and page IDs for Notion)
     var lastFile: String?
     var notionResult = ""      // last post-call Notion write: link or error
@@ -220,6 +222,7 @@ final class CallEngine {
         if judgeRunning?.isRunning == true { judgeRunning?.interrupt() }    // PB-92: never during a call; back to the queue once
         callContext = (request["context"] as? String) ?? ""
         callRequest = request
+        callTipFrequency = TipFrequency.clean(config.tipFrequency)     // PB-121: read once per call
         lateBrief = false
         let tipsRoute = config.ai.tips, from = startFrom
         AnalyticsTracker.onMain { AnalyticsTracker.shared.callStarted(request: request, tipsRoute: tipsRoute, from: from) }     // 0.19.0 (S4): v2 call_started
@@ -238,6 +241,7 @@ final class CallEngine {
         var req = request
         req["prompter"] = false            // Live Tips shows its own window
         req["stem_suffix"] = ".app"        // own files (<stem>.app.*): the skill can record the same call
+        if callTipFrequency == "off" { req["tip_frequency"] = "off" }   // PB-121: the call starts with the Tips switch off
         req["ui_lang"] = config.uiLanguage == "uk" ? "uk" : "en"   // service lines in the transcript follow the window language
         guard let d = try? JSONSerialization.data(withJSONObject: req, options: [.prettyPrinted, .sortedKeys]) else { return L("eng.badRequest") }
         try? d.write(to: URL(fileURLWithPath: (control as NSString).appendingPathComponent("start.json")), options: .atomic)
@@ -490,6 +494,7 @@ final class CallEngine {
                        "economy_file": Economy.path(stateDir: (AIRoute.statePath as NSString).deletingLastPathComponent)] as [String: Any]
         sc["hedge"] = ["enabled": c.hedgeEnabled]
         sc["answer_any"] = c.answerAny
+        sc["tip_frequency"] = callTipFrequency     // PB-121 (SX12): the level of this call, also after a restart
         // 2026-10-26: the running call picture needs who the PM is on this call.
         for k in ["participants", "pm_projects"] { if let v = callRequest[k] as? [String], !v.isEmpty { sc[k] = v } }
         sc["situation"] = true
@@ -500,6 +505,11 @@ final class CallEngine {
         if let p = callRequest["project_dir"] as? String { sc["project_dir"] = p }
         sc["proactive"] = ((UserDefaults.standard.dictionary(forKey: "prompterPrefs") ?? [:])["proactive"] as? String) == "1"   // remembered in the tips window
         sc["project_root"] = projectRoot
+        // PB-54 G4: project memory for HELP NOW and typed questions, only with the flag evidence_store on
+        if let ev = EvidenceLive.sidecarBlock(flagOn: EvidenceFlag.on(c), registry: ProjectRegistry.load(from: AppPaths.projects),
+                                              root: projectRoot) {
+            for (k, v) in ev { sc[k] = v }
+        }
         sc["edits_log"] = EditLog.url.path     // 0.9.4 (rules/learning.yaml > tip_rating): recurring tip ratings for the tips
         // lt search: by meaning with Local AI on, plain text search otherwise (2026-10-26: "Search the project" works either way).
         sc["lt_cmd"] = [c.engine.python, (appRoot as NSString).appendingPathComponent("bin/lt")]
