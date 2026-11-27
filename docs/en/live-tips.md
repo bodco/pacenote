@@ -1370,7 +1370,7 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   in the company playbook, searching the project folder"). The playbook is org-wide: the client scope of a project
   (PB-70, PB-73) is not applied to it, it is never searched as a project folder and never goes to Project memory, so
   put there only what you would show any client. The server only stores the playbook and sends nothing to an AI.
-  Without a playbook nothing changes.
+  Without a playbook, or with an empty one, nothing changes.
 - **Project memory (GraphRAG G2, PB-52; behind a flag, off by default).** A local store per project in
   `~/Library/Application Support/LiveTips/evidence/` (never in the project folder, never synced, never sent to the
   Pacenote server) that keeps who and what your calls, notes, files, the commitments register, the Tracker items and

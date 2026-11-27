@@ -516,13 +516,13 @@ final class CallEngine {
         // PB-118 (SX9): the copy on this Mac of the Company playbook of the call's organization (D36: where the project's
         // calls go; offline or before the account is refreshed, the project's own organization, else the last known
         // default), synced from the server before the call and searched on this Mac by HELP NOW, typed questions and
-        // tips; no copy, nothing changes
+        // tips; no copy or an empty one, nothing changes
         let me: PacenoteServer.Me? = Thread.isMainThread ? MainActor.assumeIsolated { PacenoteAccount.shared.me } : nil
         let pdir = (callRequest["project_dir"] as? String) ?? ""
         let home = pdir.isEmpty ? "" : (ProjectRegistry.load(from: AppPaths.projects).projects.first { $0.root == pdir }?.homeOrg ?? "")
         let pb = CompanyPlaybook.sidecarBlock(support: AppPaths.support.path,
                                               org: CompanyPlaybook.org(me: me, homeOrg: home, lastDefault: CompanyPlaybookSync.lastDefault),
-                                              exists: { StartCallModel.isDir($0) })
+                                              searchable: CompanyPlaybook.hasFiles)
         let pbDir = (pb?["dir"] as? String) ?? ""
         var extra: [String] = []
         // the playbook folder (or a folder inside it) added to the call is never searched as a project folder

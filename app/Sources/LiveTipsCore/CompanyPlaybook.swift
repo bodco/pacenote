@@ -43,11 +43,17 @@ public enum CompanyPlaybook {
         return a == b || a.hasPrefix(b.hasSuffix("/") ? b : b + "/")
     }
 
-    /// The sidecar config block of a call; nil when the organization has no copy on this Mac (nothing changes then).
-    public static func sidecarBlock(support: String, org: String?, exists: (String) -> Bool) -> [String: Any]? {
+    /// The sidecar config block of a call; nil when the organization has no copy on this Mac or its copy has no
+    /// searchable file (an empty playbook is no playbook: no no-evidence rule, no playbook card; nothing changes then).
+    public static func sidecarBlock(support: String, org: String?, searchable: (String) -> Bool) -> [String: Any]? {
         guard let org, !key(org: org).isEmpty else { return nil }
         let d = dir(support: support, org: org)
-        return exists(d) ? ["dir": d, "org": key(org: org)] : nil
+        return searchable(d) ? ["dir": d, "org": key(org: org)] : nil
+    }
+
+    /// True when the copy holds at least one text copy (a sync keeps only the server items' files there, never hidden).
+    public static func hasFiles(_ folder: String) -> Bool {
+        ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).contains { !$0.hasPrefix(".") && $0 != "README.md" }
     }
 
     // MARK: server list (GET /v1/orgs/{org}/playbook)

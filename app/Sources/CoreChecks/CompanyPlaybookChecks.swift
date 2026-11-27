@@ -45,10 +45,10 @@ func companyPlaybookPB118() async {
            "PB-118: one copy per organization")
     expect(P.manifestPath(support: "/S", org: "o1") == "/S/company/.sync/o1.json", "PB-118: the sync state outside the copy")
     let have: Set<String> = ["/S/company/o1"]
-    let b = P.sidecarBlock(support: "/S", org: "o1", exists: { have.contains($0) })
+    let b = P.sidecarBlock(support: "/S", org: "o1", searchable: { have.contains($0) })
     expect((b?["dir"] as? String) == "/S/company/o1" && (b?["org"] as? String) == "o1", "PB-118: the call gets its organization's copy")
-    expect(P.sidecarBlock(support: "/S", org: "o2", exists: { have.contains($0) }) == nil
-           && P.sidecarBlock(support: "/S", org: nil, exists: { _ in true }) == nil, "PB-118: no copy or no organization, no block (no local folder)")
+    expect(P.sidecarBlock(support: "/S", org: "o2", searchable: { have.contains($0) }) == nil
+           && P.sidecarBlock(support: "/S", org: nil, searchable: { _ in true }) == nil, "PB-118: no copy or no organization, no block (no local folder)")
     // the call's organization (D36), offline the project's one, else the last known default
     let team = PacenoteServer.Org(id: "o1", name: "Acme", kind: "team", role: "member", plan: "team")
     let mine = PacenoteServer.Org(id: "o0", name: "Mike's workspace", kind: "personal", role: "owner", plan: "solo")
@@ -169,5 +169,20 @@ func companyPlaybookPB118() async {
     expect(fm.fileExists(atPath: dir) && !fm.fileExists(atPath: other) && P.manifest(support: support, org: org) != nil, "PB-118: another organization's copy is removed")
     P.prune(support: support, keep: [])
     expect(!fm.fileExists(atPath: dir) && P.manifest(support: support, org: org) == nil, "PB-118: signed out, no copy stays")
+    // review round 2: an empty playbook is no playbook (no block, so the call has no no-evidence rule or card)
+    func block() -> [String: Any]? { P.sidecarBlock(support: support, org: org, searchable: P.hasFiles) }
+    srv.items = []; srv.deleted = []; srv.files = [:]
+    r = await run(); expect(r == .updated && fm.fileExists(atPath: dir) && files().isEmpty && block() == nil,
+                            "PB-118: an empty server playbook gives no block (\(files()))")
+    srv.put("abababab-0007", "Scan.pdf", 1, "")
+    let noText = await P.sync(org: org, support: support, get: srv.get, toText: { src, out in
+        try? fm.removeItem(atPath: src); return fm.createFile(atPath: out, contents: Data("<!-- pacenote-read {\"why\":\"image\"} -->\n".utf8))
+    }, inCall: { false })
+    expect(noText == .updated && P.manifest(support: support, org: org)?.unreadable == 1 && block() == nil,
+           "PB-118: a playbook of files without text gives no block")
+    srv.put("cdcdcdcd-0008", "answers.md", 1, "We start within two weeks.")
+    r = await run(); expect(r == .updated && (block()?["dir"] as? String) == dir, "PB-118: a readable item gives the block")
+    srv.items = []; srv.files = [:]
+    r = await run(); expect(r == .updated && files().isEmpty && block() == nil, "PB-118: every item deleted on the server, no block again")
     try? fm.removeItem(atPath: support)
 }

@@ -43,12 +43,19 @@ HEADER = ("COMPANY PLAYBOOK (our own organization's knowledge: site pages, case 
 NO_EVIDENCE = "COMPANY PLAYBOOK: nothing in it matches this question. " + NO_INVENT
 
 def playbook_dir(cfg: Optional[dict]) -> str:
-    """The call's playbook folder (the app sends company_playbook.dir), "" when none or not a folder."""
+    """The call's playbook folder (the app sends company_playbook.dir), "" when none, not a folder or without a
+    searchable file: an empty playbook is no playbook (no no-evidence rule, no playbook card; nothing changes)."""
     pb = (cfg or {}).get("company_playbook")
     d = pb.get("dir") if isinstance(pb, dict) else None
-    if isinstance(d, str) and d and Path(d).expanduser().is_dir():
+    if isinstance(d, str) and d and Path(d).expanduser().is_dir() and has_files(str(Path(d).expanduser())):
         return str(Path(d).expanduser())
     return ""
+
+
+def has_files(folder: str) -> bool:
+    """True when the copy has at least one searchable file (stops at the first one: asked on every question)."""
+    from .sheet.lookup import walk_files
+    return any(p.name != "README.md" for p in walk_files(Path(folder), max_files=2000))
 
 
 def inside(path: str, folder: str) -> bool:

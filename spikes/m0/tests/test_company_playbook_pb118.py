@@ -28,8 +28,8 @@ def _playbook(tmp_path):
     d.mkdir(parents=True)
     (d / "Rates-aaaaaaaa.md").write_text("# Rates.docx\n\n" + RATE + "\n", encoding="utf-8")
     (d / "Kafka migration-bbbbbbbb.md").write_text("# Kafka migration.pdf\n\n" + CASE + "\n", encoding="utf-8")
-    (d / "Services page-cccccccc.md").write_text(
-        "# Services page\n\nWe build data platforms on Kafka and Postgres for fintech teams.\n", encoding="utf-8")
+    (d / "Services-cccccccc.md").write_text(
+        "# Services.md\n\nWe build data platforms on Kafka and Postgres for fintech teams.\n", encoding="utf-8")
     return d
 
 
@@ -60,13 +60,13 @@ def _line(text, speaker="them"):
 
 def test_the_synced_copy_is_searched_file_by_file(tmp_path):
     d = _playbook(tmp_path)
-    assert sorted(company.files(str(d))) == ["Kafka migration-bbbbbbbb.md", "Rates-aaaaaaaa.md", "Services page-cccccccc.md"]
+    assert sorted(company.files(str(d))) == ["Kafka migration-bbbbbbbb.md", "Rates-aaaaaaaa.md", "Services-cccccccc.md"]
     (d / "Pricing page-dddddddd.md").write_text("# Pricing page\n\nLink: https://example.com/pricing\n", encoding="utf-8")
     hits = company.search(str(d), "pricing page link")          # a link is kept as its name and address, not opened
     assert hits and "example.com/pricing" in hits[0]["text"]
 
 
-def test_site_pages_cases_services_and_standard_answers_are_all_searched(tmp_path):
+def test_case_studies_services_and_standard_answers_are_all_searched(tmp_path):
     d = _playbook(tmp_path)
     (d / "answers-eeeeeeee.md").write_text("# answers.md\n\n## How fast can you start?\nWe start within two weeks of a signed scope.\n",
                                            encoding="utf-8")
@@ -74,7 +74,7 @@ def test_site_pages_cases_services_and_standard_answers_are_all_searched(tmp_pat
     assert "95 USD" in " ".join(h["text"] for h in company.search(str(d), "what is your hourly rate"))
     assert any("Kafka" in h["text"] and "Kafka migration-bbbbbbbb" in h["src"] for h in company.search(str(d), "kafka migration case"))
     web = company.search(str(d), "data platforms fintech")
-    assert web and web[0]["src"].startswith("Company playbook › Services page-cccccccc")
+    assert web and web[0]["src"].startswith("Company playbook › Services-cccccccc")
 
 
 def test_the_same_playbook_serves_every_call_of_the_org(tmp_path):
@@ -176,6 +176,26 @@ def test_an_empty_playbook_holds_no_company_claim(tmp_path):
     d.mkdir(parents=True)                                   # the server playbook is empty: the copy has no file
     assert company.files(str(d)) == []
     assert company.search(str(d), "how fast can you start within two weeks") == []
+
+
+@pytest.mark.parametrize("readme", [False, True])
+def test_an_empty_playbook_changes_nothing(tmp_path, readme):
+    # review round 2: an empty copy (a team organization without a playbook) counted as a playbook, so every call got
+    # the no-evidence rule and the "no evidence in the company playbook" card
+    d = tmp_path / "company" / "o1"
+    d.mkdir(parents=True)
+    if readme:
+        (d / "README.md").write_text("# not a playbook item\n", encoding="utf-8")
+    seen = []
+    eng = _engine(tmp_path, d, seen)
+    assert company.playbook_dir(eng.cfg) == ""
+    assert "COMPANY PLAYBOOK" not in eng._ask_event("What is your hourly rate?")
+    eng.history.append(_line("Do you support quantum zebra telepathy?"))
+    eng.on_request("sos")
+    _wait(eng)
+    tips = [json.loads(l) for l in (tmp_path / "o" / "demo-call.app.tips.jsonl").read_text().splitlines()]
+    assert tips[-1]["gist"] == no_ready_answer("sos", False, searching=False)["gist"]
+    assert "playbook" not in tips[-1]["gist"]
 
 
 def test_a_question_to_the_pm_gets_the_playbook(tmp_path):
