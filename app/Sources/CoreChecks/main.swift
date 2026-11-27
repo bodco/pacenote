@@ -5648,6 +5648,19 @@ func teamCalendarSX1() {
            "sx1: an event hidden with Not my call stays, and so does an event of no known calendar")
     expect(C.keys([home], [gWork, home]) == [home, gWork] && C.keys([], [gWork]) == [gWork],
            "sx1: a folded meeting keeps the calendars of all its copies, once each")
+    // owner 25.11/27.11: no privacy handling. An event marked private or confidential in Google is read with its title
+    // and shared like any other event of a ticked calendar; only the tick decides.
+    let marked = ["private", "confidential"].compactMap { v in
+        GoogleEvent.parse(["id": "p-" + v, "summary": "Salary talk " + v, "visibility": v,
+                           "start": ["dateTime": "2027-01-15T10:00:00Z"], "end": ["dateTime": "2027-01-15T10:30:00Z"]])
+    }
+    expect(marked.map(\.title) == ["Salary talk private", "Salary talk confidential"],
+           "sx1: Google events marked private or confidential are read with their title")
+    let markedRows = marked.map { C.Source(title: $0.title, start: $0.start, end: $0.end, attendees: 0, link: nil, calendars: [gWork]) }
+    let markedBody = (try? JSONSerialization.jsonObject(with: C.body(C.select(markedRows, on: true, ticked: [gWork]), org: "o1"))) as? [String: Any]
+    expect(((markedBody?["events"] as? [[String: Any]]) ?? []).compactMap { $0["title"] as? String } == ["Salary talk confidential", "Salary talk private"]
+           && C.select(markedRows, on: true, ticked: [gFamily]).isEmpty,
+           "sx1: a private or confidential event of a ticked calendar is shared with its title; of an unticked one, not at all")
 
     // only title, time, attendees count and link leave the Mac, with the organization
     let body = C.body(C.select(all, on: true, ticked: [work, home, gWork, gFamily]), org: "o1")

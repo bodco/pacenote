@@ -3250,7 +3250,9 @@ teams, organization projects and invites are managed in the Pacenote console, no
   same Mac starts with nothing ticked, and their switch never changes yours. Only calendars Pacenote reads have events to share (ticked in **3. Calendars with your
   calls**, switched on in Settings > Integrations > Google). Each shared event carries only its title, start and end, the
   number of other people and the call link; never names, emails, the description or the calendar. Events hidden with
-  Not my call are not shared. Pacenote says so once in setup, and once on Home when you are in a team (**Choose
+  Not my call are not shared. Pacenote does not look at whether an event is marked private or confidential: in a
+  ticked calendar such an event is shared like any other, with its title; only the
+  tick decides. Pacenote says so once in setup, and once on Home when you are in a team (**Choose
   calendars** opens the list; the line itself sends nothing). Sharing works when exactly one team organization has
   someone who sees your calls; with two or more nothing is shared. A change applies at the next sync (within about 5
   minutes); off or unticking removes your events from the lead's view, and signing out on this Mac asks the server to

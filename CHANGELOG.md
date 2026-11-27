@@ -345,7 +345,7 @@ Pacenote. Earlier versions are described in the commit messages and in
   starts unticked, so nothing is shared until the person ticks one. One meeting in two calendars (a macOS copy of a
   Google event) is shared when either calendar is ticked. The switch and the ticks belong to the Pacenote account: another
   account signing in on the same Mac starts with nothing ticked and sees the Home line again, and turning the switch on there never undoes your off. Only the title, start and end, the number of other
-  people and the call link of a shared event leave the Mac. Events hidden with Not my call stay. Onboarding mentions it,
+  people and the call link of a shared event leave the Mac. Events hidden with Not my call stay. There is no privacy filter: an event marked private or confidential in a ticked calendar is shared with its title like any other; only the tick decides. Onboarding mentions it,
   and people in a team get a Home line once whose **Choose calendars** opens the list; neither the line nor its
   buttons send anything. Sharing works with exactly one team organization where someone sees the person's calls; with
   two or more it shares nothing. A change applies at the next sync (within about 5 minutes), and off or unticking
