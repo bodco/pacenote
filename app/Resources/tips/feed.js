@@ -761,8 +761,11 @@
   /** Theme pass stage 4 (2026-11-19): the compact card shows one tip at a time.
    *  list: the visible cards, newest first (tips.js visibleCards). view: {pin, seen}: pin is the tip the PM paged back to
    *  (null follows the newest), seen is the newest tip when the PM paged back, so a tip that arrives later does not take
-   *  the card over, it only shows "new" and "Latest tip". The "N min left" card and quiet "Done?" cards are not paged.
+   *  the card over, it only shows "new" and "Latest tip". PB-120: the same hold for the card on screen (view.shown, shown at
+   *  view.shownAt) while the pointer is over it (view.hover) or it was put there less than 6 s ago (HOLD_MS): a newer tip waits.
+   *  The "N min left" card and quiet "Done?" cards are not paged.
    *  Returns {card, index (1 = the oldest), total, latest, fresh, prevId, latestId}. */
+  const HOLD_MS = 6000;
   function cardPage(list, view, now) {
     // 0.25 (owner, 19.11): a risk and "Decided earlier" reach the card too; "Done?" stays in the full window
     const tips = (list || []).filter((c) => c && c.kind !== 'finish' && (!c.quiet || c.pinned || c.kind === 'risk' || c.kind === 'decision_conflict'));
@@ -771,9 +774,14 @@
     const v = view || {}, t = now == null ? Date.now() : now;
     let i = v.pin ? tips.findIndex((c) => c.id === v.pin) : 0;   // tips[0] is the newest
     if (i < 0) i = 0;
+    let held = false;
+    if (!v.pin && v.shown && (v.hover || t - (v.shownAt || 0) < HOLD_MS)) {
+      const j = tips.findIndex((c) => c.id === v.shown);
+      if (j > 0) { i = j; held = true; }
+    }
     const newest = tips[0], latest = i === 0;
-    const fresh = latest ? t - newest.at < 60000 : newest.id !== v.seen;
-    return { card: tips[i], index: total - i, total, latest, fresh, prevId: i + 1 < total ? tips[i + 1].id : null, latestId: newest.id };
+    const fresh = held ? true : latest ? t - newest.at < 60000 : newest.id !== v.seen;
+    return { card: tips[i], index: total - i, total, latest, fresh, held, prevId: i + 1 < total ? tips[i + 1].id : null, latestId: newest.id };
   }
 
   /** PB-102: a Verbatim block's Markdown as HTML for the tips window: headings, lists, quotes, code, bold, italic,
@@ -832,6 +840,6 @@
     return out.join('');
   }
 
-  if (typeof module !== 'undefined' && module.exports) module.exports = { Feed, clean, hmsToMs, cardPage, verbatimHtml };
+  if (typeof module !== 'undefined' && module.exports) module.exports = { Feed, clean, hmsToMs, cardPage, HOLD_MS, verbatimHtml };
   else { root.PacenoteFeed = Feed; root.PacenoteCardPage = cardPage; root.PacenoteVerbatimHtml = verbatimHtml; }
 })(this);

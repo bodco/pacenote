@@ -3,7 +3,7 @@
 'use strict';
 const assert = require('assert');
 const path = require('path');
-const { Feed, clean, hmsToMs, cardPage } = require(path.join(__dirname, '../Resources/tips/feed.js'));
+const { Feed, clean, hmsToMs, cardPage, HOLD_MS } = require(path.join(__dirname, '../Resources/tips/feed.js'));
 
 let failures = 0, passed = 0;
 function test(name, fn) { try { fn(); passed++; } catch (e) { failures++; console.log('FAIL', name, '\n ', e.message); } }
@@ -754,6 +754,32 @@ test('card pager: a tip that arrives while paging back does not take the card, i
   const p = cardPage(more, { pin: 'b', seen: 'c' }, NOW);
   assert.strictEqual(p.card.id, 'b'); assert.strictEqual(p.index, 2); assert.strictEqual(p.total, 4);
   assert.strictEqual(p.fresh, true); assert.strictEqual(p.latestId, 'd');
+});
+
+test('PB-120: a card shown less than 6 s ago stays, a newer tip waits marked new', () => {
+  const more = [C('d', NOW - 500)].concat(LIST3);
+  const p = cardPage(more, { shown: 'c', shownAt: NOW - 2000 }, NOW);
+  assert.strictEqual(p.card.id, 'c'); assert.strictEqual(p.held, true); assert.strictEqual(p.latest, false);
+  assert.strictEqual(p.fresh, true); assert.strictEqual(p.latestId, 'd');
+  assert.strictEqual(HOLD_MS, 6000);
+});
+
+test('PB-120: after 6 s the newer tip takes the card', () => {
+  const more = [C('d', NOW - 500)].concat(LIST3);
+  const p = cardPage(more, { shown: 'c', shownAt: NOW - 6000 }, NOW);
+  assert.strictEqual(p.card.id, 'd'); assert.strictEqual(p.held, false);
+  assert.strictEqual(cardPage(more, { shown: 'c', shownAt: NOW - 5999 }, NOW).card.id, 'c');
+});
+
+test('PB-120: a card under the pointer stays however long it has been shown', () => {
+  const more = [C('d', NOW - 500)].concat(LIST3);
+  assert.strictEqual(cardPage(more, { shown: 'c', shownAt: NOW - 90000, hover: true }, NOW).card.id, 'c');
+  assert.strictEqual(cardPage(more, { shown: 'c', shownAt: NOW - 90000, hover: false }, NOW).card.id, 'd');
+});
+
+test('PB-120: the shown card is the newest, or gone from the list: nothing is held', () => {
+  assert.strictEqual(cardPage(LIST3, { shown: 'c', shownAt: NOW, hover: true }, NOW).held, false);
+  assert.strictEqual(cardPage(LIST3, { shown: 'zz', shownAt: NOW, hover: true }, NOW).card.id, 'c');
 });
 
 test('card pager: a hidden pinned tip falls back to the newest', () => {

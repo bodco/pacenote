@@ -673,7 +673,13 @@
     const recLbl = isReady ? t.readyStatus : ended ? t.ended : paused ? t.paused : micOff ? t.muted : c2.rec;
     const key = (k) => (S.keys && S.keys[k] ? ' (' + S.keys[k] + ')' : '');
     const pager = window.PacenoteCardPage;
-    const pg = pager ? pager(visibleCards(), { pin: S.ui.cardPin, seen: S.ui.cardSeen }) : { card: null, total: 0 };
+    // PB-120: the card under the pointer, or shown less than 6 s ago, stays; a newer tip waits (feed.js cardPage)
+    const sh = S.ui.cardShown || {}, nowMs = Date.now();
+    const pg = pager ? pager(visibleCards(), { pin: S.ui.cardPin, seen: S.ui.cardSeen, shown: sh.id, shownAt: sh.at, hover: el.matches(':hover') }, nowMs) : { card: null, total: 0 };
+    S.ui.cardHeld = !!pg.held;
+    if (pg.card && pg.card.id !== sh.id) S.ui.cardShown = { id: pg.card.id, at: nowMs };
+    clearTimeout(S.ui.cardHoldTimer);
+    if (pg.held && sh.at) S.ui.cardHoldTimer = setTimeout(render, Math.max(50, sh.at + 6000 - nowMs + 20));
     if (S.ui.cardPin && (!pg.card || pg.card.id !== S.ui.cardPin)) { S.ui.cardPin = null; S.ui.cardSeen = null; }   // that tip was hidden
     S.ui.cardPage = pg;
     // 0.26.0 (E): End call is on the card in Ready too (a standby call can be ended before it starts)
@@ -2116,6 +2122,8 @@
   function setView(v) { S.view = v === 'card' ? 'card' : 'window'; if (S.view === 'window' && S.ui.pendingTr) { S.ui.pendingTr = false; openTab('transcript'); return; } render(); }
   // The card's height follows its content: the app keeps the top edge under the camera and sets the panel's height.
   let cardH = 0;
+  // PB-120: when the pointer leaves a card that held a newer tip back, the newer tip comes at once
+  if ($('tcard')) $('tcard').addEventListener('mouseleave', () => { if (S.ui.cardHeld) render(); });
   if (window.ResizeObserver && $('tcard')) new ResizeObserver(() => {
     if (S.view !== 'card') return;
     const h = Math.ceil($('tcard').getBoundingClientRect().height);
