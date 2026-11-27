@@ -233,37 +233,62 @@ def run_of(q, trigger="add_fact", obj=None, span=None):
     return r
 
 
+LATE = 36028.0      # 28 s after the line: past stale_after_s, so only a red tip or a co-driver card is still shown
+CODRIVER = "question_any"
+
+
 def test_late_tip_dropped_when_the_talk_moved_on(tmp_path):
     eng, clock, q = moved_on_engine(tmp_path)
     say(eng, "[10:00:05] Other (en): Yeah.", 2)
     say(eng, "[10:00:07] Other (en): Who joins the team in January?", 3)
     say(eng, "[10:00:09] Me (en): Sure, we plan two new engineers in January.", 4)
-    clock["t"] = 36015.0
-    assert eng._moved_on(run_of(q), run_of(q).obj) is None, "one real line of the other side is not enough"
+    clock["t"] = LATE
+    assert eng._moved_on(run_of(q, CODRIVER), run_of(q).obj) is None, "one real line of the other side is not enough"
     say(eng, "[10:00:10] Other (en): Let us talk about the hiring plan for next quarter.", 5)
-    clock["t"] = 36008.0
-    assert eng._moved_on(run_of(q), run_of(q).obj) is None, "on time: never dropped for the topic"
-    clock["t"] = 36015.0
-    assert eng._moved_on(run_of(q), run_of(q).obj) == "topic_moved_on"
-    assert eng._tip_stale(run_of(q)) == "stale_topic_moved_on"
-    kept = run_of(q)
+    clock["t"] = 36019.0
+    assert eng._moved_on(run_of(q, CODRIVER), run_of(q).obj) is None, "on time: never dropped for the topic"
+    clock["t"] = LATE
+    assert eng._moved_on(run_of(q, CODRIVER), run_of(q).obj) == "topic_moved_on"
+    assert eng._tip_stale(run_of(q, CODRIVER)) == "stale_topic_moved_on"
+    kept = run_of(q, CODRIVER)
     kept.kept = True
     assert eng._tip_stale(kept) is None, "a gist already on screen stays"
     eng.moved_on = dict(eng.moved_on, enabled=False)
-    assert eng._tip_stale(run_of(q)) is None, "switched off in rules/diet.yaml"
+    assert eng._tip_stale(run_of(q, CODRIVER)) is None, "switched off in rules/diet.yaml"
     eng.moved_on = dict(eng.moved_on, enabled=True)
     warn = run_of(q, "new_requirement", {"gist": "New requirement", "level": "red", "topic": "billing export"})
     assert eng._tip_stale(warn) is None, "a warning is never dropped for the topic"
 
 
-def test_follow_up_with_other_words_is_not_moved_on(tmp_path):
-    """Review r1 probe 3: "it" and "those" continue the billing export; both tips were shown before PB-119."""
-    for trigger, span in (("add_fact", {}), ("direct_question", {"to_pm": True})):
-        eng, clock, q = moved_on_engine(tmp_path / trigger)
-        say(eng, "[10:00:04] Other (en): And does it handle invoices from last year too?", 2)
-        say(eng, "[10:00:08] Other (en): We have about ten thousand of those.", 3)
-        clock["t"] = 36015.0
-        assert eng._tip_stale(run_of(q, trigger, None, span)) is None, trigger
+PROBES = [("en", "We need the export to work with the billing system.",
+           ["What file format do you support, CSV or XML?", "Do you mean the SAP integration?"],
+           {"gist": "Billing export ships in 2.4", "level": "orange", "topic": "billing export"}),
+          ("en", "The pricing looks steep to us.",
+           ["What does a seat cost per year?", "Is there a discount for annual billing?"],
+           {"gist": "Pilot pays back in 4 months", "level": "orange", "topic": "pricing"}),
+          ("uk", "Ціна для нас зависока.",
+           ["Яку ціну ви дасте на 20 місць?", "Нам треба вкластися в бюджет."],
+           {"gist": "Пілот окупається за 4 місяці", "level": "orange", "topic": "ціна"})]
+
+
+def talk(eng, lang, first, later):
+    q = parse_line("[10:00:00] Other ({}): {}".format(lang, first), 9, "Me")
+    eng.history[:] = [q]
+    for n, text in enumerate(later):
+        say(eng, "[10:00:{:02d}] Other ({}): {}".format(4 + 4 * n, lang, text), 10 + n)
+    return q
+
+
+def test_tip_inside_stale_after_s_is_never_moved_on(tmp_path):
+    """Review r2 blocker 1: at 15 s a tip is on time (the card's late flag says so too) and main shows it. With
+    late_after_s 10 these probes were dropped; a lower late_after_s in a config is raised to stale_after_s."""
+    for i, (lang, first, later, obj) in enumerate(PROBES):
+        for late_after_s in (10, 20):
+            eng, clock, _ = moved_on_engine(tmp_path / "{}-{}".format(i, late_after_s))
+            eng.moved_on = dict(eng.moved_on, late_after_s=late_after_s)
+            q = talk(eng, lang, first, later)
+            clock["t"] = 36015.0
+            assert eng._tip_stale(run_of(q, "add_fact", dict(obj))) is None, (first, late_after_s)
 
 
 def test_direct_question_to_the_pm_is_kept_inside_the_window(tmp_path):
@@ -272,7 +297,44 @@ def test_direct_question_to_the_pm_is_kept_inside_the_window(tmp_path):
     say(eng, "[10:00:08] Other (en): How many engineers and designers are in the hiring plan?", 3)
     clock["t"] = 36015.0
     assert eng._tip_stale(run_of(q, "direct_question", None, {"to_pm": True})) is None
-    assert eng._tip_stale(run_of(q)) == "stale_topic_moved_on", "the same talk drops an add_fact tip"
+    assert eng._tip_stale(run_of(q)) is None, "an add_fact tip at 15 s is on time too"
+    red = {"gist": "Billing export ships in 2.4", "level": "red", "topic": "billing export"}
+    clock["t"] = 36030.0
+    assert eng._tip_stale(run_of(q, "direct_question", red, {"to_pm": True})) == "stale_topic_moved_on", \
+        "past stale_after_s a late red answer is judged"
+
+
+def test_ukrainian_word_forms_keep_a_late_tip_on_its_topic(tmp_path):
+    """Review r2 blocker 1: "ціна" and "ціну" are one word; a late red answer on the price stays (main shows it)."""
+    eng, clock, _ = moved_on_engine(tmp_path)
+    q = talk(eng, "uk", "Ціна для нас зависока, яка ваша ціна?",
+             ["Яку ціну ви дасте на 20 місць?", "Хто у вас підписує договір?"])
+    clock["t"] = 36030.0
+    red = {"gist": "Ціна: 4 місяці окупності", "level": "red", "topic": "ціна ліцензії"}
+    assert eng._tip_stale(run_of(q, "direct_question", dict(red), {"to_pm": True})) is None
+    budget = {"gist": "Бюджет пілоту", "level": "orange", "topic": "бюджет"}
+    eng2, clock2, _ = moved_on_engine(tmp_path / "b")
+    q2 = talk(eng2, "uk", "Нам треба вкластися в бюджет.",
+              ["Якого бюджету вам вистачить на рік?", "Хто у вас підписує договір?"])
+    clock2["t"] = 36030.0
+    assert eng2._tip_stale(run_of(q2, CODRIVER, dict(budget))) is None
+    eng3, clock3, _ = moved_on_engine(tmp_path / "c")
+    q3 = talk(eng3, "uk", "Нам треба вкластися в бюджет.",
+              ["Хто у вас підписує договір?", "Коли ви плануєте старт команди?"])
+    clock3["t"] = 36030.0
+    assert eng3._tip_stale(run_of(q3, CODRIVER, dict(budget))) == "stale_topic_moved_on", \
+        "another topic in Ukrainian still moves the talk on"
+
+
+def test_follow_up_with_other_words_is_not_moved_on(tmp_path):
+    """Review r1 probe 3: "it" and "those" continue the billing export; both tips were shown before PB-119."""
+    red = {"gist": "Billing export ships in 2.4", "level": "red", "topic": "billing export"}
+    for trigger, span, obj in ((CODRIVER, {}, None), ("direct_question", {"to_pm": True}, red)):
+        eng, clock, q = moved_on_engine(tmp_path / trigger)
+        say(eng, "[10:00:04] Other (en): And does it handle invoices from last year too?", 2)
+        say(eng, "[10:00:08] Other (en): We have about ten thousand of those.", 3)
+        clock["t"] = LATE
+        assert eng._tip_stale(run_of(q, trigger, obj and dict(obj), span)) is None, trigger
 
 
 def test_pm_lines_and_statements_do_not_move_the_talk_on(tmp_path):
@@ -281,8 +343,8 @@ def test_pm_lines_and_statements_do_not_move_the_talk_on(tmp_path):
     say(eng, "[10:00:06] Me (en): How many engineers are in the hiring plan?", 3)
     say(eng, "[10:00:08] Other (en): Let us talk about the hiring plan for next quarter.", 4)
     say(eng, "[10:00:09] Other (en): Our office moves in March.", 5)
-    clock["t"] = 36015.0
-    assert eng._tip_stale(run_of(q)) is None, "only the PM asked; the other side made statements"
+    clock["t"] = LATE
+    assert eng._tip_stale(run_of(q, CODRIVER)) is None, "only the PM asked; the other side made statements"
 
 
 def test_pm_line_still_on_the_topic_keeps_the_tip(tmp_path):
@@ -291,8 +353,8 @@ def test_pm_line_still_on_the_topic_keeps_the_tip(tmp_path):
     say(eng, "[10:00:04] Other (en): Who joins the team in January?", 2)
     say(eng, "[10:00:06] Me (en): Before that, the billing export ships in March.", 3)
     say(eng, "[10:00:08] Other (en): How many engineers are in the hiring plan?", 4)
-    clock["t"] = 36015.0
-    assert eng._tip_stale(run_of(q)) is None
+    clock["t"] = LATE
+    assert eng._tip_stale(run_of(q, CODRIVER)) is None
 
 
 def test_late_red_answer_dropped_when_moved_on_but_kept_on_topic(tmp_path):
@@ -314,12 +376,39 @@ def test_streamed_gist_of_a_moved_on_tip_is_not_shown(tmp_path):
     eng, clock, q = moved_on_engine(tmp_path)
     say(eng, "[10:00:06] Other (en): Let us talk about the hiring plan for next quarter.", 2)
     say(eng, "[10:00:09] Other (en): Who joins the team in January?", 3)
-    clock["t"] = 36014.0
-    r = run_of(q)
+    clock["t"] = LATE
+    r = run_of(q, CODRIVER)
     eng._early_gist(r, '{"gist": "Billing export ships in 2.4", "level": "orange", "topic": "billing export", ')
     assert r.shown is None, "decided against: no early card, the full tip is judged (and dropped) later"
-    on_time = run_of(q)
+    on_time = run_of(q, CODRIVER)
     clock["t"] = 36005.0
     eng.history[:] = eng.history[:1]
     eng._early_gist(on_time, '{"gist": "Billing export ships in 2.4", "level": "orange", "topic": "billing export", ')
     assert on_time.shown is True
+
+
+def test_moved_on_tip_through_the_tip_run_to_its_timing_row(tmp_path):
+    """Review r2: end to end. A co-driver card asked at 10 s comes back at 28 s, after the talk left its topic: no tip
+    in the tips file, a timing row stale_topic_moved_on. The same run with the rule off shows the tip (as main)."""
+    for enabled in (True, False):
+        cfg = dict(CFG, budget=dict(CFG["budget"], ledger=str(tmp_path / "s{}.json".format(enabled))),
+                   stream_gist=False)
+        clock = {"t": 36010.0}
+
+        def tip(model, user):
+            clock["t"] = LATE          # the model took 18 s
+            return json.dumps({"gist": "Billing export ships in 2.4", "level": "orange", "topic": "billing export",
+                               "phrase": "The billing export ships in 2.4."})
+        out = tmp_path / "o{}".format(enabled)
+        eng, _ = build_engine(cfg, FIX / "demo-call.md", out, lambda: clock["t"], FakeProvider(tip))
+        eng.moved_on = dict(eng.moved_on, enabled=enabled)
+        q = parse_line("[10:00:00] Other (en): We need the export to work with the billing system.", 1, "Me")
+        eng.history.append(q)
+        say(eng, "[10:00:06] Other (en): Let us talk about the hiring plan for next quarter.", 2)
+        say(eng, "[10:00:09] Other (en): Who joins the team in January?", 3)
+        eng._run_tip(q, CODRIVER, {"line_id": 1, "src": "10:00:00"})
+        timing, tips = rows(out, "timing"), rows(out, "tips")
+        if enabled:
+            assert timing[-1]["outcome"] == "stale_topic_moved_on" and not tips, timing[-1]
+        else:
+            assert timing[-1].get("outcome") != "stale_topic_moved_on" and tips, timing[-1]

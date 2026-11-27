@@ -462,6 +462,26 @@ MOVED_ON_FOLLOW_UP = tuple("""it its that those these this them they same це �
 MOVED_ON_FOLLOW_UP_OPEN = tuple("""and also plus а і й та також ще""".split())
 
 
+def _on_topic(key: set, words: set) -> bool:
+    """PB-119 review r2: a later line touches a tip's topic. Whole content words (topic_gate.stems with no cut) match
+    by their 5-letter stem, as the topic gate does; two Cyrillic words also by a shared start of max(3, shorter - 2)
+    letters, since topic_gate.stems strips endings of Latin words only ("ціна", "ціну", "ціною"; "бюджет",
+    "бюджету"). A false match keeps the tip, as before PB-119."""
+    cut = {w[:5] for w in key}
+    for w in words:
+        if w[:5] in cut:
+            return True
+        if CYRILLIC.match(w):
+            for k in key:
+                n = max(3, min(len(w), len(k)) - 2)
+                if CYRILLIC.match(k) and len(k) >= n and len(w) >= n and w[:n] == k[:n]:
+                    return True
+    return False
+
+
+CYRILLIC = re.compile(r"^[а-щьюяєіїґ'ʼ’]+$")
+
+
 def is_backchannel(text: str) -> bool:
     t = (text or "").strip()
     if "?" in t:
@@ -808,7 +828,7 @@ class Engine:
         self.pm_window = d["pm_speaking_window_s"]
         self.topic_sim = d["topic_similarity_min"]
         self.stale_s = d["stale_after_s"]
-        self.moved_on = dict({"enabled": True, "late_after_s": 10, "lines_min": 2, "follow_up": MOVED_ON_FOLLOW_UP,
+        self.moved_on = dict({"enabled": True, "late_after_s": self.stale_s, "lines_min": 2, "follow_up": MOVED_ON_FOLLOW_UP,
                               "follow_up_open": MOVED_ON_FOLLOW_UP_OPEN},
                              **(d.get("moved_on") or {}))
         self.history: List[Line] = []
@@ -1094,18 +1114,17 @@ class Engine:
 
     def _moved_on(self, run: "TipRun", obj: dict) -> Optional[str]:
         """PB-119 (SX10, rules/diet.yaml > moved_on): a late automatic tip whose topic the talk has left. Late = its
-        trigger line ended more than late_after_s ago; left = at least lines_min real lines (no "yeah", "mm") of the
-        other side came after it, one of them is a new question (not a follow-up: "And does it handle...", "those"),
-        and none shares a content stem with the tip's topic or its trigger line. The PM's and teammates' lines do not
-        count. A warning, a meeting-role tip, a tip from the PM's own line (_topic_free) and a direct question to the
-        PM inside stale_after_s are never dropped here."""
+        trigger line ended more than late_after_s ago, never less than stale_after_s (review r2: a 15 s tip is on time,
+        as the late flag of the card says), so only the tips shown late today are judged: a red one (up to
+        RED_LATE_FACTOR x stale_after_s) and a co-driver card. Left = at least lines_min real lines (no "yeah", "mm")
+        of the other side came after it, one of them is a new question (not a follow-up: "And does it handle...",
+        "those"), and no real line after it, the PM's too, touches the tip's topic or its trigger line (_on_topic: word
+        forms of one Ukrainian word match). Only the other side's lines are counted toward lines_min and the new
+        question. A warning, a meeting-role tip and a tip from the PM's own line (_topic_free) are never dropped here."""
         mo = self.moved_on
         if not mo.get("enabled", True) or self._topic_free(run, obj):
             return None
-        if self._age(run.line) <= float(mo.get("late_after_s", 10)):
-            return None
-        direct = run.span.get("to_pm") or self._topic_trigger(run, obj) in topic_gate.DIRECT
-        if direct and not self._expired(run.line):
+        if self._age(run.line) <= max(float(mo.get("late_after_s", self.stale_s)), float(self.stale_s)):
             return None
         real = [h for h in self._after(run.line) if not is_backchannel(h.text)]
         after = [h for h in real if h.speaker != "me" and self.speakers.side(h) != "team"]
@@ -1120,11 +1139,11 @@ class Engine:
                     and not (words and words[0] in opens))
         if not any(new_question(h.text) for h in after):
             return None                   # no new question of the other side: a statement or a follow-up
-        key = topic_gate.stems(obj.get("topic") or obj.get("gist") or "") | topic_gate.stems(run.line.text)
+        key = topic_gate.stems(obj.get("topic") or obj.get("gist") or "", 99) | topic_gate.stems(run.line.text, 99)
         if not key:
             return None
         # any real line still on the topic keeps the tip, the PM's too: only the counting above is the other side's
-        return None if key & topic_gate.stems(" ".join(h.text for h in real)) else "topic_moved_on"
+        return None if _on_topic(key, topic_gate.stems(" ".join(h.text for h in real), 99)) else "topic_moved_on"
 
     def stale(self, line: Line, trigger: str, obj: Optional[dict] = None) -> Optional[str]:
         """Review 2026-10-23: in 38 of 52 late tips the trigger was already resolved when the tip came.

@@ -8,15 +8,15 @@ live_topic_window_s: 60        # a tip topic must match the talk of the last N s
 one_tip_per_topic: true
 topic_similarity_min: 0.5      # token Jaccard at or above this = same topic
 stale_after_s: 20              # automatic tips older than N s are suppressed before streaming and final output; historical lines remain context
-# PB-119 (SX10): a late automatic tip (its line ended more than late_after_s ago) is dropped when at least lines_min
-# real lines of the other side came after its line, one of them is a new question (no follow_up word anywhere, no
-# follow_up_open word first: "And does it handle...", "those"), and no real line after it (the PM's too) shares a
-# content stem with the tip's topic or its line: the talk moved on. Only the other side's lines are counted. A gist
-# already on screen stays; warnings, meeting-role tips, tips from the PM's own line and direct questions to the PM
-# inside stale_after_s are never dropped here.
+# PB-119 (SX10): a late automatic tip (its line ended more than late_after_s ago, never less than stale_after_s, so
+# only a red tip or a co-driver card shown late today) is dropped when at least lines_min real lines of the other side
+# came after its line, one of them is a new question (no follow_up word anywhere, no follow_up_open word first: "And
+# does it handle...", "those"), and no real line after it (the PM's too) touches the tip's topic or its line (word
+# forms of one Ukrainian word match: "ціна", "ціну"): the talk moved on. Only the other side's lines are counted. A
+# gist already on screen stays; warnings, meeting-role tips and tips from the PM's own line are never dropped here.
 moved_on:
   enabled: true
-  late_after_s: 10
+  late_after_s: 20
   lines_min: 2
   follow_up: [it, its, that, those, these, this, them, they, same, це, цього, цим, цієї, воно, його, її, їх, ці, цей,
               ця, той, ті]
