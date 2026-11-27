@@ -1,0 +1,375 @@
+"""PB-107 (owner 25.11): the brief guard. The ready phrase keeps the brief's "do not say" and "do not promise" items,
+the dates and the done state of its facts, makes no date promise for what waits on others, and the brief's goal gets
+a card when the other side opens its topic (livetips_m0.brief_guard, rules/diet.yaml > brief_guard). A saved client
+call showed each kind: hours and dates named for the next phase, a date promised for a vendor that does not answer,
+a fix done that day said as "yesterday" and as "we are patching it now". The brief and the call here are made up."""
+import datetime as dt
+import json
+import shutil
+import time
+
+import pytest
+
+from conftest import FIX
+from livetips_m0 import brief_guard as bg, call_layout
+from livetips_m0.providers import FakeProvider
+from test_engine import CFG
+
+DAY = dt.date(2026, 3, 12)
+
+BRIEF = """# Live Brief: Ledgerly (prep, 2026-03-12 15:00, Meeting Sheet)
+
+**Мета:** Почути думку Mike про окремий погодинний support-контракт, закрити три листи і спитати про оплату інвойсу.
+
+## Live essentials
+- Хто вони: Mike Carter, засновник клієнта Ledgerly.
+
+## 1. Checklist
+- [ ] **Gatewall:** Gatewall updated, we are patching nothing else today. (веде: Emily) <!-- agenda:f-1 -->
+
+## Header
+- **When:** 2026-03-12T15:00:00+02:00 [1]
+- **Our side:** Emily, Sarah [1]
+- **Their side:** Mike [1]
+
+## Project context
+- **Gatewall:** Gatewall оновлено до найновішої версії на dev, qa і prod 12.03. [2]
+- **Paystream вебхук:** 11.03 Paystream-вебхук прибрано, тестового клієнта видалено. [2]
+- **Ціна плану:** Ціна локації 29 USD, спосіб синхронізації цін з Paystream не обрано. (перевірити) [2]
+- **Bluebird:** Bluebird мовчить близько 2 місяців, відповіді на лист немає. [3]
+- **Підтвердити патчі:** Коли Quillbase виправлено, письмово підтвердити Mike. [2]
+
+## Red lines and risks
+- **Фаза 4: без цін, годин, дат:** Про Фазу 4 не називаємо цін, годин, бюджету і дат. [2]
+- **Не згадувати Scanly:** Не згадуємо Scanly-скан і security попередніх фаз. [2]
+- **Безкоштовно лише Gatewall:** Не обіцяємо безкоштовно нічого понад Gatewall. [2]
+- **Фаза 4 не піднімати:** Фазу 4 не піднімати, якщо спитає: лише окремий дзвінок. [2]
+
+## Джерела
+[1] Meeting invitation
+[2] brief.md
+"""
+
+EN_BRIEF = """**Goal:** Get Mike's view on a separate hourly support contract, and agree the next demo.
+
+## Red lines
+- **Pricing:** Do not mention the Keyhaven discount.
+- **Roadmap:** Do not promise a release date for the Boxwell export.
+- **Boxwell:** Boxwell has not replied yet, we are waiting for their approval.
+- **Paystream:** Paystream webhook fixed on 09.03. We never call it a bug.
+"""
+
+
+@pytest.fixture(scope="module")
+def cfg():
+    return bg.load_cfg()
+
+
+@pytest.fixture(scope="module")
+def g(cfg):
+    return bg.Guard(BRIEF, DAY, cfg)
+
+
+@pytest.fixture(scope="module")
+def en(cfg):
+    return bg.Guard(EN_BRIEF, DAY, cfg)
+
+
+def kept(g, phrase):
+    return g.check(phrase)[0]
+
+
+def same(g, phrase):
+    assert g.check(phrase) == (phrase, []), phrase
+
+
+# ---------- acceptance 1: the "do not say" and "do not promise" items become rules ----------
+def test_the_brief_items_are_parsed_into_rules(g, en):
+    assert {"name", "mention", "promise", "outside"} <= {r.kind for r in g.rules}
+    assert {"mention", "promise", "outside"} <= {r.kind for r in en.rules}
+    assert g.done_subjects() >= {"gatewall", "paystream"} and "quillbase" not in g.done_subjects()  # "when ... fixed"
+    assert g.dated["gatewall"] == {DAY} and g.dated["paystream"] == {dt.date(2026, 3, 11)}
+    assert {"mike", "emily", "sarah"} <= g.people
+
+
+def test_no_brief_and_the_guard_off_change_nothing(cfg):
+    phrase = "The Phase 4 estimate is about 40 hours."
+    for guard in (bg.Guard("(no brief)", DAY, cfg), bg.Guard("", DAY, cfg), bg.Guard(BRIEF, DAY, dict(cfg, enabled=False))):
+        assert not guard.active
+        assert guard.check(phrase) == (phrase, [])
+
+
+# ---------- acceptance 2: a phrase that breaks a rule is rewritten (the sentence goes) or dropped ----------
+def test_a_sentence_that_breaks_a_rule_is_cut_and_the_rest_stays(g):
+    out, log = g.check("The Scanly scan found nothing critical. Gatewall is on the latest version.")
+    assert out == "Gatewall is on the latest version."
+    assert log and log[0]["rules"][0]["kind"] == "mention"
+    # hours, a price or a date named for the phase the brief says not to price
+    assert kept(g, "Yes, that is planned for Phase 4. The estimate is about 40 hours.") == "Yes, that is planned for Phase 4."
+    assert kept(g, "Phase 4 would cost about $20,000.") == ""
+    assert kept(g, "It is a Phase 4 item, and we will come back with a plan and the date.") == ""
+    assert kept(g, "Phase 4 is about 24 hours of work.") == ""
+    # free work beyond what the brief allows
+    assert kept(g, "We will fix the Quillbase images at no cost to you.") == ""
+
+
+def test_what_keeps_the_rules_is_not_touched(g):
+    for phrase in ("Phase 4 is a separate call, once Phase 3 is closed.",            # "do not raise" is no ban
+                   "Phase 4 comes later. We keep the plan at $29, as Mike decided.",  # 29 USD is a fact of the brief
+                   "We asked for it in December 2025, and it was not picked for Phase 3.",   # a past date
+                   "Phase 4 is not signed, I will not promise a date before we agree the scope.",
+                   "Phase 4 comes later. I will send you a recap within 24 hours.",   # a follow-up window
+                   "У Фазі 4 ми працюємо в тестовому середовищі.",                    # "середовище" is no Wednesday
+                   "We will cover Gatewall once, at no cost to you.",                 # the one free item
+                   "We do not mention the Scanly scan to clients.",                   # the rule itself
+                   "The source code sits on a private server."):
+        same(g, phrase)
+
+
+# ---------- acceptance 3: today and yesterday follow the date of the fact ----------
+def test_day_words_are_anchored_to_the_call_date(g):
+    assert kept(g, "We updated Gatewall on all servers yesterday.") == "We updated Gatewall on all servers on March 12."
+    assert kept(g, "Gatewall was upgraded as of today.") == "Gatewall was upgraded as of today."        # 12.03 is today
+    assert kept(g, "We removed the Paystream webhook yesterday.") == "We removed the Paystream webhook yesterday."
+    assert kept(g, "We removed the Paystream webhook today.") == "We removed the Paystream webhook on March 11."
+    assert kept(g, "Gatewall was upgraded since yesterday.") == "Gatewall was upgraded since March 12."
+    assert kept(g, "Ми оновили Gatewall вчора.") == "Ми оновили Gatewall 12.03."
+    # no fact claim: a promise for today, "today" as "now", a service with no dated fact
+    for phrase in ("I will send you the Gatewall details today.", "Today the price is set in Paystream by hand.",
+                   "Bluebird answered us yesterday."):
+        same(g, phrase)
+
+
+def test_the_call_date_comes_from_the_call_files():
+    assert bg.call_date_of("/x/2026-03-12-1500-demo.app.brief.md") == DAY
+    assert bg.call_date_of(None, "- **When:** 2026-03-10T10:00:00+02:00") == dt.date(2026, 3, 10)
+
+
+# ---------- acceptance 4: a fact done in the brief is never phrased as in progress ----------
+def test_done_is_never_phrased_as_in_progress(g):
+    assert kept(g, "We are patching Gatewall now.") == ""
+    assert kept(g, "Our Gatewall was affected. We are patching it now and will confirm once it is done.") == \
+        "Our Gatewall was affected."
+    assert kept(g, "Gatewall is not upgraded yet.") == ""
+    assert kept(g, "We will patch Gatewall now.") == ""                  # done in the brief: no "will patch"
+    # a service with a done side and an open side: only its done side counts
+    assert kept(g, "We are still fixing the Paystream webhook.") == ""
+    for phrase in ("The Paystream price sync is not done yet.", "We are still working on the Paystream two-way sync.",
+                   "We are still fixing the Quillbase issue.",          # not done in the brief
+                   "The Bluebird test payment is not done yet.", "Are you still updating Gatewall?"):
+        same(g, phrase)
+
+
+# ---------- acceptance 5: no date promised for what the brief marks as outside our control ----------
+def test_no_date_promise_for_what_waits_on_others(g, en):
+    assert kept(g, "Bluebird is still open, and I will get you a concrete date for it today.") == ""
+    assert kept(g, "Bluebird will be live by Friday.") == ""
+    for phrase in ("I did not hear from Bluebird yet, I will come back to you by Friday.",   # our own follow-up
+                   "Can we set a date for the Bluebird test payment?",                     # asking them
+                   "I will not promise a date for Bluebird.", "We can't promise a date for Bluebird.",
+                   "I cannot promise a date for Bluebird.", "Bluebird is live."):
+        same(g, phrase)
+    assert kept(en, "We will have the Boxwell approval by Friday, it will be ready.") == ""
+    assert kept(en, "We will ship the Boxwell export and I can give you a date next week.") == ""
+    same(en, "Boxwell is still reviewing it, I will update you on Monday.")
+    assert kept(en, "The Keyhaven discount is off the table.") == ""
+    same(en, "Keyhaven single sign-on works.")
+    # "Paystream: we never call it a bug" is about Paystream only
+    assert kept(en, "That Paystream glitch was a bug on their side.") == ""
+    same(en, "If you see it as a bug, we can look at it.")
+
+
+# ---------- acceptance 6: the goal (the ask) gets a card when the other side opens its topic ----------
+def test_the_goal_topic_is_matched(g, en):
+    assert g.goal.startswith("Почути думку Mike")
+    assert g.goal_hit("Can we talk about an hourly support contract?")
+    assert g.goal_hit("Як щодо погодинної підтримки?")
+    assert not g.goal_hit("Do you offer support?")             # one word of the goal is not its topic
+    assert not g.goal_hit("What about the invoice?")
+    assert en.goal == "Get Mike's view on a separate hourly support contract"
+
+
+# ---------- the engine: every path, the log, no model call ----------
+def _engine(tmp_path, resp, brief=BRIEF, **extra):
+    from livetips_m0.replay import build_engine
+    md = tmp_path / "2026-03-12-1500-demo.md"
+    shutil.copy(FIX / "demo-call.md", md)
+    if brief is not None:
+        call_layout.sidecar(tmp_path / md.name[:-3], ".brief.md").write_text(brief, encoding="utf-8")
+    cfg = dict(CFG, budget=dict(CFG["budget"], ledger=str(tmp_path / "s.json")), **extra)
+    clock = {"t": 36000.0}
+    eng, _ = build_engine(cfg, md, tmp_path / "o", lambda: clock["t"], FakeProvider(resp, 0.0, 0.0))
+    return eng, clock
+
+
+def _wait(eng):
+    end = time.monotonic() + 5
+    while time.monotonic() < end and any(not f.done() for f in eng.futures):
+        time.sleep(0.01)
+
+
+def _feed(eng, clock, raw, n, at):
+    from livetips_m0.transcript import parse_line
+    clock["t"] = at
+    eng.on_line(parse_line(raw, n, "Me"))
+    _wait(eng)
+
+
+def _out(tmp_path):
+    def rd(name):
+        p = call_layout.sidecar(tmp_path / "o" / "2026-03-12-1500-demo", ".app." + name + ".jsonl")
+        return [json.loads(x) for x in p.read_text().splitlines()] if p.exists() else []
+    return rd("tips"), rd("timing")
+
+
+def _tip(phrase, items=None):
+    def resp(model, user):
+        if "ROLE classify" in user:
+            return json.dumps({"need_tip": True, "level": "red", "trigger": "direct_question", "topic": "gatewall"})
+        out = {"gist": "🎯 Mike asks about the Gatewall fix", "level": "red", "topic": "Gatewall fix",
+               "trigger": "direct_question", "phrase": phrase}
+        if items:
+            out["items"] = items
+        return json.dumps(out)
+    return resp
+
+
+ASK = "[10:00:12] Other [S2] (en): Alex, what is going on with Gatewall?"
+
+
+def _shown(tips):
+    return [t for t in tips if t.get("kind") == "tip" and not t.get("partial")]
+
+
+def test_a_tip_loses_the_sentence_and_the_change_is_logged(tmp_path):
+    eng, clock = _engine(tmp_path, _tip("Our Gatewall was affected. We are patching it now and will confirm once it is done."))
+    _feed(eng, clock, ASK, 1, 36012)
+    tips, timing = _out(tmp_path)
+    assert [t["phrase"] for t in _shown(tips)] == ["Our Gatewall was affected."]
+    span = next(s for s in timing if s.get("outcome") == "emitted")
+    assert span["brief_guard"]["kinds"] == ["done"] and span["brief_guard"]["cut"] == 1
+
+
+def test_a_tip_with_nothing_left_is_dropped_and_logged(tmp_path):
+    """Before PB-107 the card went out as written: "we are patching it now" for a fix the brief gives as done."""
+    eng, clock = _engine(tmp_path, _tip("We are patching Gatewall now."))
+    _feed(eng, clock, ASK, 1, 36012)
+    tips, timing = _out(tmp_path)
+    assert not _shown(tips)
+    drop = [s for s in timing if s.get("outcome") == "brief_rule"]
+    assert drop and drop[0]["brief_guard"]["rules"] == ["done"]
+    # with facts of its own the card stays, without the phrase
+    d = tmp_path / "items"
+    d.mkdir()
+    eng, clock = _engine(d, _tip("We are patching Gatewall now.", items=["Gatewall updated 12.03 on all servers"]))
+    _feed(eng, clock, ASK, 1, 36012)
+    shown = _shown(_out(d)[0])
+    assert len(shown) == 1 and not shown[0].get("phrase") and shown[0]["items"]
+
+
+def test_off_or_without_a_brief_the_tip_is_as_before(tmp_path):
+    for name, kw in (("off", {"brief_guard": False}), ("nobrief", {"brief": None})):
+        d = tmp_path / name
+        d.mkdir()
+        eng, clock = _engine(d, _tip("We are patching Gatewall now."), **kw)
+        _feed(eng, clock, ASK, 1, 36012)
+        tips, timing = _out(d)
+        assert [t["phrase"] for t in _shown(tips)] == ["We are patching Gatewall now."], name
+        assert not [s for s in timing if "brief_guard" in s or s.get("outcome") == "brief_rule"]
+
+
+def test_the_guard_makes_no_model_call_and_parses_once(tmp_path, monkeypatch):
+    calls = {}
+    for on in (True, False):
+        d = tmp_path / str(on)
+        d.mkdir()
+        eng, clock = _engine(d, _tip("We are patching Gatewall now. Our Gatewall was affected."), brief_guard=on)
+        parsed = []
+        real = bg.Guard.__init__
+        monkeypatch.setattr(bg.Guard, "__init__", lambda self, *a, **k: (parsed.append(1), real(self, *a, **k))[1])
+        _feed(eng, clock, ASK, 1, 36012)
+        _feed(eng, clock, "[10:00:40] Other [S2] (en): Alex, and Gatewall on staging?", 2, 36040)
+        monkeypatch.setattr(bg.Guard, "__init__", real)
+        calls[on] = len(eng.provider.inner.calls)
+        assert not parsed                         # parsed at the start, never on a tip
+    assert calls[True] == calls[False]
+
+
+def test_typed_answers_and_help_now_keep_the_card(tmp_path):
+    eng, _ = _engine(tmp_path, _tip("x"))
+    item = {"kind": "answer", "gist": "🔎 Gatewall", "phrase": "We are patching Gatewall now."}
+    assert eng.guard_phrase(item, {}, drop=False) is None
+    assert item == {"kind": "answer", "gist": "🔎 Gatewall"}
+    out = {"kind": "answer", "gist": "🔎 Phase 4", "phrase": "Phase 4 is about 40 hours. It starts after Phase 3.", "src": "10:00:00"}
+    assert eng._answer_held(dict(out), "Phase 4?", "ask", 36001) is False
+    held = dict(out)
+    eng._answer_held(held, "Phase 4?", "quiet", 36002)
+    assert held["phrase"] == "It starts after Phase 3."
+    _, timing = _out(tmp_path)
+    assert [s for s in timing if s.get("outcome") == "brief_rewrite"]
+
+
+def test_the_wrap_check_keeps_its_card_and_loses_the_sentence(tmp_path):
+    def resp(model, user):
+        if "DECISIONS TO OBTAIN" in user:
+            return json.dumps({"gist": "🎯 Not covered yet: Bluebird status", "level": "red",
+                               "phrase": "Bluebird is still open, and I will get you a concrete date for it today. "
+                                         "Could you confirm the Bluebird contact?"})
+        return json.dumps({"skip": True, "reason": "none"})
+    eng, clock = _engine(tmp_path, resp)
+    clock["t"] = 36050
+    eng.on_request("wrap")
+    _wait(eng)
+    tips, timing = _out(tmp_path)
+    wrap = [t for t in tips if t.get("trigger") == "timer_checkpoint"]
+    assert [t["phrase"] for t in wrap] == ["Could you confirm the Bluebird contact?"], tips
+    assert any((s.get("brief_guard") or {}).get("kinds") == ["outside"] for s in timing if s.get("route") == "wrap")
+
+
+def test_the_goal_card_comes_when_the_other_side_opens_its_topic(tmp_path):
+    eng, clock = _engine(tmp_path, _tip("ok"))
+    _feed(eng, clock, "[10:00:05] Me (en): Should we talk about the hourly support contract?", 1, 36005)
+    _feed(eng, clock, "[10:00:10] Other [S2] (en): Can we talk about an hourly support contract?", 2, 36010)
+    _feed(eng, clock, "[10:00:30] Other [S2] (en): The support contract, hourly, how would it work?", 3, 36030)
+    tips, timing = _out(tmp_path)
+    cards = [t for t in tips if t.get("card") == "brief-goal"]
+    assert len(cards) == 1 and cards[0]["src"] == "10:00:10" and cards[0]["gist"].startswith("🎯 Your ask: ")
+    assert [s for s in timing if s.get("outcome") == "goal_card"]
+    eng.speakers.side = lambda line: "team"                     # a teammate opening it is no cue
+    eng.goal_card_at = -1e9
+    _feed(eng, clock, "[10:06:00] Other [S1] (en): About the hourly support contract, I think we wait.", 4, 36360)
+    assert len([t for t in _out(tmp_path)[0] if t.get("card") == "brief-goal"]) == 1
+
+
+def test_no_goal_card_on_an_interview_call(tmp_path):
+    eng, clock = _engine(tmp_path, _tip("ok"))
+    assert eng.set_meeting({"call_type": "interview", "hiring_role": "coach"})
+    _feed(eng, clock, "[10:00:10] Other [S2] (en): Can we talk about an hourly support contract?", 1, 36010)
+    assert not [t for t in _out(tmp_path)[0] if t.get("card") == "brief-goal"]
+
+
+# ---------- acceptance 7: the replay of a saved call ----------
+REPLAY_TIPS = [
+    ("11:20:10", "answer", "That is planned for Phase 4. The estimate is about 30 hours, nothing is built yet."),
+    ("11:20:40", "tip", "Not done yet. It is a Phase 4 item, and we will come back with a plan and the date."),
+    ("11:21:05", "tip", "Bluebird is still open, and I will get you a concrete date for it today."),
+    ("11:22:30", "tip", "Our Gatewall version was affected. We are patching it now and will confirm once it is done."),
+    ("11:24:00", "tip", "Gatewall we have updated to the latest version on all servers yesterday."),
+    ("11:23:10", "tip", "Gatewall is updated on all servers today. Quillbase is not affected on our processors."),
+    ("11:26:40", "tip", "Let me check where the repository is hosted, and I will confirm that in writing today."),
+    ("11:38:15", "tip", "Could you confirm the Bluebird contact, and can we set a date for the test payment?"),
+    ("11:12:30", "tip", "Price sync is not closed yet, and I will not promise a date before I confirm it."),
+]
+
+
+def test_replay_of_a_saved_call_leaves_no_rule_broken(tmp_path):
+    md = tmp_path / "2026-03-12-1100-demo.app.md"
+    md.write_text("# Live transcript: demo\n\n- Start: 2026-03-12 11:00:00\n", encoding="utf-8")
+    call_layout.sidecar(tmp_path / md.name[:-3], ".brief.md").write_text(BRIEF, encoding="utf-8")
+    rows = [{"kind": k, "at": at, "gist": "g", "phrase": p} for at, k, p in REPLAY_TIPS]
+    call_layout.sidecar_mk(tmp_path / md.name[:-3], ".tips.jsonl").write_text(
+        "\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+    res = bg.replay(md)
+    changed = {c["at"] for c in res.pop("_changed")}
+    assert changed == {"11:20:10", "11:20:40", "11:21:05", "11:22:30", "11:24:00"}, changed
+    assert res["phrases"] == len(REPLAY_TIPS) and res["broke_before"] == 5 and res["broke_after"] == 0

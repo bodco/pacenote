@@ -3173,6 +3173,44 @@ python -m livetips_m0.topic_gate --md <project folder>/live/<date>-<title>/<call
 It runs the cards the call showed, in their order, through the same check; a card held back live could have let
 another card through, so the numbers are an estimate.
 
+**Tips keep the brief's rules (PB-107).** The ready phrase of a tip or an answer (the sentence you say to the other
+side) is checked against the brief before it is shown:
+
+- **"Do not say" and "do not promise" items.** Lines of the brief such as "Do not mention the internal audit", "Про Фазу 4
+  не називаємо цін, годин і дат" or "Do not promise anything for free beyond the first update" become rules. A sentence that names
+  what the brief forbids (a banned name, hours or a price or a date for the topic, free work beyond the exception)
+  is cut. A sentence that only repeats the rule ("we do not mention it"), a question and a negated promise ("I will
+  not promise a date") pass. A value the brief itself gives on another topic (the plan price) is no slip.
+- **Dates.** "Today" and "yesterday" in a sentence about a fact the brief dates (a fix done on March 12) stay only when
+  they match the call date; otherwise the explicit date replaces them ("updated yesterday" on a call of March 12 about
+  that fix becomes "updated on March 12"). "Do not raise" items are no ban: the answer the brief allows passes.
+- **Done is done.** A fact the brief gives as done (a server updated, a webhook removed) is never said as in progress
+  ("we are patching it now"). An open side of the same service the brief names (the price sync of a billing service
+  next to its fixed webhook) is not touched.
+- **No date for what waits on others.** For what the brief says is waiting on someone else (a vendor that does not
+  answer, "waiting for their approval", "outside our control") no phrase promises a date ("I will get you a date for
+  it today"); your own follow-up ("I will come back to you by Friday") stays.
+- **Your goal.** When the other side opens the topic of the brief's goal (the "Goal" line, or the line that says
+  "main goal"), a card "🎯 Your ask: ..." reminds you of it, at most once in 5 minutes. Not on your own line or a
+  teammate's.
+
+When the whole phrase breaks a rule and the card has nothing else, the card is not shown; otherwise it comes without
+the cut sentence. HELP NOW, a typed question and the wrap check only lose the sentence, never the card. Every cut and
+re-date is logged in the call's timing file (`brief_guard`, outcome `brief_rule` for a card not shown). Text matching
+only: no extra AI call, the brief is read once when it loads. Without a brief nothing changes. The words of one
+meaning in both languages (the brief is often Ukrainian, the phrase English) and the switch are in
+`rules/diet.yaml > brief_guard`. To check a saved call:
+
+```bash
+python -m livetips_m0.brief_guard --md <project folder>/live/<date>-<title>/<call>.app.md --list
+```
+
+It runs every phrase the call showed through the guard and prints how many broke a rule before and after; `--list`
+prints the sentences (call text: keep it out of the repo). On a client call of 24.11 it changed 9 of 66 phrases:
+8 sentences cut (hours and dates named for the next phase, a date promised for a vendor that does not answer, "we
+are patching it now" for a fix done that day) and 1 "yesterday" re-dated; after it no phrase broke a rule by the same
+check, and the 8 breaks found by hand in that call's log were all among the cuts.
+
 ### 14.1z2 Change a call's project, Prepare again, a fuller Quick, Help improve Pacenote (0.10.1, beta)
 
 - **Every way into a preparation opens the Meeting Sheet.** "Start a call now" on Home (⌘N), "Start a call" in the

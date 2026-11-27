@@ -1,0 +1,576 @@
+"""PB-107 (owner 25.11): the brief guard. The ready phrase of a tip (the sentence the PM says to the other side) keeps
+the brief's rules: its "do not say" and "do not promise" items, the dates of its facts, the facts it gives as done and
+the things it marks as outside our control. Pure text matching on the brief, parsed once when it is loaded: no model
+call, no file read on the tip path.
+
+A sentence of the phrase that breaks a rule is cut; a day word ("today", "yesterday") that does not match the date of
+its fact is replaced by that date. A tip whose whole phrase breaks a rule loses the phrase; the engine drops it when
+nothing else is left and logs the rule (timing outcome "brief_rule"). The brief's main goal (the ask) is a card when
+the other side opens its topic (Guard.goal_hit).
+
+`python -m livetips_m0.brief_guard --md <call>.app.md` replays a saved call: every shown phrase through the guard.
+"""
+import argparse
+import datetime as dt
+import json
+import math
+import re
+import sys
+from pathlib import Path
+from typing import Dict, Iterable, List, Optional, Set, Tuple
+
+DEFAULTS = {"enabled": True, "goal_cooldown_s": 300, "lexicon": {}}
+
+TOKEN = re.compile(r"\d+(?:[.,:]\d+)*|[^\W\d_]+", re.U)
+LATIN = re.compile(r"^[a-z]+$")
+CYR = re.compile(r"[\u0400-\u04ff]")
+SENT = re.compile(r"(?<=[.!?;])\s+")
+CITE = re.compile(r"\s*\[\d+(?:,\s*\d+)*\]|<!--.*?-->")
+LABEL = re.compile(r"^\*\*(.+?):\*\*\s*")
+CONFLICT = re.compile(r"\((?:джерела розходяться|sources disagree|перевірити|check|conflict|застаріло|old)\)", re.I)
+
+# the brief's own cues
+SAY = re.compile(r"\b(?:do not|don't|never|not to)\s+(?:say|mention|show|name|tell|discuss|talk about|call)\b|"
+                 r"\bне\s+(?:згадува\w*|згадуєм\w*|згадуйте|кажемо|казати|кажіть|говори\w*|називати|називаємо|називає|"
+                 r"називайте|показува\w*|показуєм\w*|розповіда\w*|обговорюємо|обговорювати)\b", re.I | re.U)
+PROMISE = re.compile(r"\b(?:do not|don't|never|not to)\s+promise\b|\bне\s+обіця(?:ти|ємо|йте|й)\b|\bбез\s+обіцян\w*",
+                     re.I | re.U)
+NEG_AFTER = re.compile(r"\s+(?:і|й|та|and|but|але)\s+(?:не|not|do not|don't)\s", re.I | re.U)
+EXCEPT = re.compile(r"\b(?:понад|крім|окрім|beyond|except|other than|apart from)\b", re.I | re.U)
+QUOTED = re.compile(r"[«\"“]([^»\"”]{3,80})[»\"”]")
+GOAL_LINE = re.compile(r"^\*\*(?:Мета|Ціль|Goal|Purpose):\*\*\s*(.+)$", re.I | re.U)
+MAIN_GOAL = re.compile(r"(?:головна мета(?: дзвінка)?|основна мета|main goal|the ask)\s*[:\-]\s*(.+)", re.I | re.U)
+DONE = re.compile(r"\b(?:оновлено|закрито|закриті|виправлено|прибрано|видалено|розгорнуто|скасовано|зроблено|завершено|"
+                  r"оновив|оновили|видалив|видалили|розгорнув|розгорнули|прибрав|прибрали|закрили|виправили|"
+                  r"перевірено|перевірили|done|fixed|closed|upgraded|updated|removed|deployed|resolved|completed|patched|"
+                  r"checked)\b", re.I | re.U)
+OPEN = re.compile(r"\b(?:не|ще не)\s+\w+(?:но|то|ний|на|ні)\b|\bнемає\b|\bнема\b|\bпрострочен\w*|\bчекаємо\b|"
+                  r"\bnot (?:yet )?(?:done|fixed|created|paid|confirmed|closed|resolved|built|started)\b|\bpending\b|"
+                  r"\bwaiting\b|\boverdue\b", re.I | re.U)
+OUTSIDE = re.compile(r"\bмовчить\b|\bне відповіда\w*|\bвідповід\w*(?:\s+\S+){0,5}?\s+(?:ще\s+)?(?:немає|нема)\b|"
+                     r"\bчекаємо(?:\s+\S+){0,2}\s+відповід\w*|\bдо відповіді\b|\bзалежить від (?!нас)|"
+                     r"\bпоза нашим контролем\b|\bне від нас\b|\bне залежить від нас\b|\boutside (?:of )?our control\b|"
+                     r"\bnot (?:in|under) our control\b|\bout of our hands\b|\bdepends on (?!us)|"
+                     r"\bwaiting (?:for|on) (?:their|an?|the) (?:answer|reply|response|approval)\b|"
+                     r"\bno (?:answer|reply|response) (?:yet|from)\b|\bhas(?:n't| not) (?:answered|replied|responded)\b",
+                     re.I | re.U)
+DATE_DM = re.compile(r"(?<![\d.])(\d{1,2})\.(\d{1,2})(?:\.(\d{4}))?(?!\.?\d)")
+CONDITION = re.compile(r"\b(?:коли|як тільки|після того,? як|щойно|when|once|after|as soon as|if|якщо)\s+(?:\S+\s+){0,5}?$",
+                       re.I | re.U)
+DATE_ISO = re.compile(r"\b(20\d\d)-(\d\d)-(\d\d)\b")
+
+# the phrase's cues
+COMMIT = re.compile(r"\b(?:i will|i'll|we will|we'll|we can(?!'t|not)|i can(?!'t|not)|let me|i'm going to|we're going to|i am going to|"
+                    r"we are going to|get you|give you|send you|promise|guarantee|"
+                    r"зробимо|зроблю|надішлю|надішлемо|дам|дамо|повернусь|повернуся|повернемося|назву|назвемо|можемо|"
+                    r"обіцяю|гарантую|буде готов\w*)\b", re.I | re.U)
+NEGATED = re.compile(r"\b(?:not|never|won't|can't|cannot|don't|without|no)\s+(?:\w+\s+){0,4}?(?:promis\w*|commit\w*|dates?|deadlines?)\b|"
+                     r"\bbefore (?:we|i) (?:commit|promise)\w*|\b(?:не|без|не можу|не можемо)\s+(?:\w+\s+){0,2}?(?:обіця\w*|дат\w*|термін\w*)",
+                     re.I | re.U)
+DATE_VALUE = re.compile(r"\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow|tonight|"
+                        r"january|february|march|april|june|july|august|september|october|november|december|"
+                        r"next (?:week|month)|end of (?:the )?(?:day|week|month)|within \d+ (?:days?|weeks?)|"
+                        r"in \d+ (?:days?|weeks?)|понеділ(?:ок|ка|ку)|вівтор(?:ок|ка|ку)|серед(?:а|у|и|ою)|четвер(?:а|у|ом)?|"
+                        r"п['’]ятниц(?:я|і|ю)|субот(?:а|и|у)|неділ(?:я|і|ю)|завтра|наступного тижня|"
+                        r"до кінця (?:дня|тижня|місяця)|(?:січ|берез|квіт|трав|черв|лип|серп|верес|жовт|груд)(?:ень|ня|ні)|"
+                        r"лют(?:ий|ого|ому)|листопад(?:а|і)?)\b|(?<![\d.])\d{1,2}[./]\d{1,2}(?!\d|\.\d)", re.I | re.U)
+COMPLETE = re.compile(r"\b(?:done|ready|live|fixed|finished|resolved|working|готов\w*|запрац\w*|зроблен\w*)\b", re.I | re.U)
+HOURS_VALUE = re.compile(r"\b\d+(?:[.,]\d+)?\s*(?:-\s*\d+\s*)?(?:hours?|hrs?|h|год\w*|годин\w*)\b", re.I | re.U)
+PRICE_VALUE = re.compile(r"\$\s?\d[\d,.]*|\b\d[\d,.\s]*\s?(?:usd|dollars?|долар\w*|грн|eur|євро)\b", re.I | re.U)
+INPROG = re.compile(r"\b(?:we are|we're|i am|i'm|the team is|they are|it is|it's|is being|are being)\s+(?:still\s+)?"
+                    r"(?:patching|fixing|working on|updating|upgrading|deploying|removing|resolving|closing|finishing|"
+                    r"rolling out|being (?:patched|fixed|updated|upgraded))\b|\bin progress\b|\bunderway\b|"
+                    r"\bnot (?:yet )?(?:done|fixed|finished|closed|deployed|upgraded|updated|patched)\b|"
+                    r"\bonce it is done\b|\bwhen (?:it is|it's) (?:done|fixed|ready)\b|"
+                    r"\b(?:will|going to) (?:patch|fix|update|upgrade|deploy|close)\b|"
+                    r"\b(?:патчимо|виправляємо|оновлюємо|розгортаємо|закриваємо|працюємо над)\b|\bв роботі\b|"
+                    r"\bу процесі\b|\bще не (?:оновлено|виправлено|закрито|зроблено)\b", re.I | re.U)
+DAYWORD = re.compile(r"\b(today|yesterday|сьогодні|вчора|учора)\b", re.I | re.U)
+FUTURE = re.compile(r"\b(?:will|i'll|we'll|going to|shall|let me|буду|будемо|надішлю|напишу|зроблю|підтверджу|"
+                    r"повернусь|повернуся)\b", re.I | re.U)
+ANCHOR_PREP = re.compile(r"\b(?:as of|since|until|by|from|before|after)\s+$", re.I)
+PEOPLE_LINE = re.compile(r"^(?:our side|their side|participants|учасники|хто вони|who they are|decision maker)",
+                         re.I | re.U)
+PEOPLE_MARK = re.compile(r"\((?:веде|відповідальний|owner|lead):\s*([^)]+)\)", re.I | re.U)
+PRONOUN_OBJ = re.compile(r"^\s*(?:it|this|that|them|це|цього|його|її|їх)\b", re.I | re.U)
+PRONOUN_END = re.compile(r"\b(?:it|this|that|це)\s*(?:\w+\s*)?$", re.I | re.U)
+UNTIL = re.compile(r"\s(?:до|until|before|поки)\s", re.I | re.U)
+WINDOW = re.compile(r"\b(?:within|in|after|протягом|через)\s+(?:the\s+)?(?:next\s+)?$", re.I | re.U)
+WILL_BE = re.compile(r"\b(?:will be|'ll be|is going to be|буде|запрацює|запустимо)\b", re.I | re.U)
+YEAR = re.compile(r"\b(20\d\d)\b")
+MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
+          "November", "December"]
+
+STOP = {"the", "and", "for", "with", "that", "this", "from", "have", "has", "will", "they", "them", "their", "what",
+        "when", "which", "there", "been", "were", "your", "our", "ours", "also", "only", "just", "more", "than", "then",
+        "into", "like", "some", "such", "very", "still", "about", "after", "before", "not", "never", "say", "mention",
+        "promise", "you", "its", "are", "was", "can", "all", "any", "one", "but", "who", "how", "why", "yes", "out",
+        "про", "щодо", "цього", "його", "їхні", "наших", "нашим", "також", "тільки", "лише", "якщо", "після", "перед",
+        "через", "можна", "треба", "потрібно", "нічого", "нічо", "кажемо", "казат", "згаду", "назив", "обіця",
+        "показ", "говор", "підні", "обгов", "розпо", "внутр", "окрем", "задач", "наступ", "ніколи", "почут", "думку",
+        "думка", "отрим", "спита", "hear", "get", "obtain", "ask", "agree", "узгод", "домов", "дізна", "представ",
+        "red", "flag", "next", "step", "status", "стату"}
+ASK_STOP = {"почут", "думку", "думка", "думає", "отрим", "спита", "узгод", "домов", "дізна", "hear", "get", "obtain",
+            "ask", "agree", "learn", "find"}
+
+
+class Rule:
+    __slots__ = ("id", "kind", "text", "values", "topic", "need", "exc", "groups", "quote", "about", "allowed")
+
+    def __init__(self, rid: str, kind: str, text: str, **kw):
+        self.id, self.kind, self.text = rid, kind, text
+        self.values: Set[str] = kw.get("values") or set()
+        self.topic: Set[str] = kw.get("topic") or set()
+        self.need = kw.get("need", 1)
+        self.exc: Set[str] = kw.get("exc") or set()
+        self.groups: List[Set[str]] = kw.get("groups") or []
+        self.quote: str = kw.get("quote", "")
+        self.about: Set[str] = kw.get("about") or set()      # the names of its label ("Stripe: status"): the phrase needs one
+        self.allowed: Set[str] = set()                        # numbers the brief gives as facts on other topics
+
+    def brief(self) -> dict:
+        return {"id": self.id, "kind": self.kind, "text": self.text[:100]}
+
+
+def need_of(n: int) -> int:
+    """Hits a topic of n terms needs: all of 1 or 2, else 60% (at least 2)."""
+    return n if n <= 2 else max(2, math.ceil(0.6 * n))
+
+
+def norm(s: str) -> str:
+    return " ".join(TOKEN.findall((s or "").lower()))
+
+
+def call_date_of(path, brief: str = "", default: Optional[dt.date] = None) -> dt.date:
+    """The call's date: the YYYY-MM-DD the call's files start with, else the brief's "When:" line, else today."""
+    m = re.match(r"^(\d{4})-(\d\d)-(\d\d)", Path(str(path or "")).name)
+    if not m:
+        m = re.search(r"\*\*When:\*\*\s*(\d{4})-(\d\d)-(\d\d)", brief or "")
+    if m:
+        try:
+            return dt.date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        except ValueError:
+            pass
+    return default or dt.date.today()
+
+
+class Guard:
+    """The rules of one brief. check() cuts what breaks them out of a phrase; nothing here blocks or reads a file."""
+
+    def __init__(self, brief: str, call_date: dt.date, cfg: Optional[dict] = None):
+        cfg = dict(DEFAULTS, **(cfg or {}))
+        self.enabled = bool(cfg.get("enabled", True))
+        self.call_date = call_date
+        self.lex = [(k, re.compile(r"(?<![\w$])(?:" + "|".join(v) + r")(?![\w])", re.I | re.U))
+                    for k, v in (cfg.get("lexicon") or {}).items() if v]
+        self.rules: List[Rule] = []
+        self.done: Set[str] = set()                   # subjects the brief gives as done (Latin names)
+        self.dated: Dict[str, Set[dt.date]] = {}      # subject -> the dates of its done facts
+        self.subjects: Set[str] = set()               # every subject a done or open fact speaks about
+        self.open_terms: Dict[str, Set[str]] = {}     # subject -> the words of its facts still open ("price" of Stripe)
+        self.done_terms: Dict[str, Set[str]] = {}     # subject -> the words of its done facts ("webhook" of Stripe)
+        self.people: Set[str] = set()
+        self.freq: Dict[str, int] = {}
+        self.goal, self.goal_kw = "", set()
+        if self.enabled and brief and brief.strip() != "(no brief)":
+            self._parse(brief)
+
+    # ---------- terms ----------
+    def terms(self, text: str) -> Set[str]:
+        low = (text or "").lower()
+        out, spans = set(), []
+        for key, rx in self.lex:
+            for m in rx.finditer(low):
+                out.add("#" + key)
+                spans.append(m.span())
+        for m in TOKEN.finditer(low):
+            if any(a <= m.start() < b for a, b in spans):
+                continue
+            w = m.group()
+            if w[0].isdigit():
+                if not re.search(r"[.:]", w):          # a date or a time is no topic
+                    out.add(w.replace(",", ""))
+            elif LATIN.match(w):
+                if len(w) >= 3 and w not in STOP:
+                    out.add(w)
+            elif len(w) >= 4 and w[:5] not in STOP and w not in STOP:
+                out.add(w[:5])
+        return out
+
+    def _latin(self, text: str) -> Set[str]:
+        """The Latin names of a text (products, services): the subjects of facts. People are no subject."""
+        return {w for w in (m.group().lower() for m in TOKEN.finditer(text or ""))
+                if LATIN.match(w) and len(w) >= 3 and w not in STOP and w not in ("qa", "dev", "prod", "usd")
+                and w not in self.people}
+
+    def _names(self, text: str) -> Set[str]:
+        """The proper names of a brief line (Nginx, PayPal, NGINX): the subjects its facts speak about."""
+        return {w.lower() for w in TOKEN.findall(text or "")
+                if LATIN.match(w.lower()) and (w[0].isupper() or any(c.isupper() for c in w[1:]))} & self._latin(text)
+
+    # ---------- parse ----------
+    @staticmethod
+    def _lines(brief: str) -> Iterable[Tuple[str, str, Optional[bool]]]:
+        """(label, text, conflict) of every bullet and paragraph line, up to the sources list. A checklist item (the
+        agenda, the speech to read) has conflict None: it holds rules, never facts."""
+        for raw in brief.splitlines():
+            s = raw.strip()
+            if re.match(r"^#+\s*(?:\d+\.\s*)?(?:Джерела|Sources|Conflicts and gaps|Конфлікти)", s, re.I):
+                break
+            if not s or s.startswith("#") or s.startswith(">"):
+                continue
+            check = bool(re.match(r"^[-*]\s+\[[ xX]\]", s))
+            s = re.sub(r"^[-*]\s+(?:\[[ xX]\]\s+)?", "", s)
+            conflict = bool(CONFLICT.search(s))
+            s = CITE.sub("", s)
+            m = LABEL.match(s)
+            label, text = (m.group(1), s[m.end():]) if m else ("", s)
+            yield label, CONFLICT.sub("", text).strip(), (None if check else conflict)
+
+    def _parse(self, brief: str) -> None:
+        lines = list(self._lines(brief))
+        for lab, txt, _ in lines:                 # people: the participants' lines and "(lead: Mike)" marks
+            if PEOPLE_LINE.match(lab):
+                self.people |= {w.lower() for w in re.findall(r"\b[A-Z][a-z]{2,}\b", txt)}
+            for who in PEOPLE_MARK.findall(txt):
+                self.people |= {w.lower() for w in re.findall(r"\b[A-Z][a-z]{2,}\b", who)}
+        rule_lines = {i for i, (lab, txt, _) in enumerate(lines) if SAY.search(txt) or PROMISE.search(txt)}
+        for i, (lab, txt, _) in enumerate(lines):
+            if i not in rule_lines:
+                for t in self.terms(lab + " " + txt):
+                    self.freq[t] = self.freq.get(t, 0) + 1
+        n = 0
+        for lab, txt, conflict in lines:
+            for sent in SENT.split(txt):
+                for cue, kind in ((PROMISE, "promise"), (SAY, "say")):
+                    m = cue.search(sent)
+                    if m:
+                        n += 1
+                        self._rule(f"r{n}", kind, lab, sent, m)
+                        break
+            self._facts(lab, txt, conflict)
+        for r in self.rules:                      # a value the brief states on another topic is a fact, not a slip
+            if r.kind == "name":
+                for i, (lab, txt, _) in enumerate(lines):
+                    if i not in rule_lines and len(r.topic & self.terms(lab + " " + txt)) < max(1, r.need):
+                        r.allowed |= set(re.findall(r"\d+", txt.replace(",", "")))
+                r.allowed -= r.topic                  # "Phase 3 takes 3 hours" names the hours all the same
+        self._goal(brief, lines)
+
+    def _clause(self, sent: str, m) -> Tuple[str, str]:
+        """(the words before the cue, the object after it) of the clause holding the cue: up to ":" and to the next
+        negated clause ("Mike does not name the figures and does not agree the scope"). With nothing after the cue but
+        a time limit ("... не обговорюємо до відповіді Evan") the object is the words before it."""
+        before = sent[:m.start()]
+        before = re.split(r"[,;:]\s*", before)[-1]
+        words = before.split()
+        if len(words) == 1 and words[0][:1].isupper() and LATIN.match(words[0].lower()):
+            words = []                            # "Mike не називає...": the one who must not say it is no topic
+        after = re.split(r"[:.]\s", sent[m.end():] + " ")[0]
+        after = NEG_AFTER.split(after)[0]
+        after = UNTIL.split(" " + after)[0]
+        if not self.terms(after) and words:
+            return "", " ".join(words)
+        return " ".join(words), after
+
+    def _rule(self, rid: str, kind: str, label: str, sent: str, m) -> None:
+        before, obj = self._clause(sent, m)
+        if not self.terms(before + " " + obj):
+            return
+        quotes = QUOTED.findall(obj)
+        if quotes and kind == "say":
+            for j, q in enumerate(quotes):
+                self.rules.append(Rule(f"{rid}q{j}", "quote", sent, quote=norm(q)))
+            return
+        exc: Set[str] = set()
+        e = EXCEPT.search(obj)
+        if e:
+            exc = self.terms(obj[e.end():])
+            obj = obj[:e.start()]
+        allt = self.terms(before + " " + obj)
+        values = {t for t in allt if t in ("#date", "#price", "#hours", "#budget", "#free")}
+        topic = {t for t in allt if t not in values}
+        if kind == "say" and values - {"#free"}:
+            if not topic and label:
+                topic = {t for t in self.terms(label) if t not in values}
+            self.rules.append(Rule(rid, "name", sent, values=values, topic=topic, need=need_of(len(topic))))
+        elif kind == "say":
+            obj = re.sub(r"\([^)]*\)", " ", obj)
+            groups = [self.terms(g) for g in re.split(r",|;|/|\s(?:і|й|та|and|or|або)\s", obj)]
+            groups = [g for g in groups if g]
+            if groups:
+                # "Stripe: we never call it a bug": a rule about "it" holds for the subject of its label only
+                pron = PRONOUN_OBJ.match(obj) or PRONOUN_END.search(before)
+                self.rules.append(Rule(rid, "mention", sent, groups=groups, about=self._names(label) if pron else set()))
+        else:
+            if not topic and label:
+                topic = {t for t in self.terms(label) if t not in values} - exc
+            self.rules.append(Rule(rid, "promise", sent, values=values, topic=topic, need=need_of(len(topic)), exc=exc))
+
+    def _facts(self, label: str, text: str, conflict: Optional[bool]) -> None:
+        if conflict is None:
+            return                                 # a checklist item: what to say, not a fact
+        full = (label + ": " + text) if label else text
+        subj = self._names(label) or self._names(text)
+        if OUTSIDE.search(text):
+            for sent in SENT.split(text):
+                if OUTSIDE.search(sent):
+                    who = self._names(sent) or self._names(label)
+                    if who:
+                        self.rules.append(Rule(f"o{len(self.rules) + 1}", "outside", sent, values={"#date"},
+                                               topic=who, need=1 if len(who) == 1 else 2))
+        if not subj:
+            return
+        self.subjects |= subj
+        if OPEN.search(full) or conflict:          # still open, or the sources disagree: its words are an open side
+            for s in subj:
+                self.open_terms.setdefault(s, set()).update(self.terms(full) - subj - self.people)
+            return
+        d = DONE.search(full)
+        if not d or CONDITION.search(full[:d.start()]):
+            return                                 # "when nginx is fixed, confirm in writing": not done yet
+        self.done |= subj
+        for s in subj:
+            self.done_terms.setdefault(s, set()).update(self.terms(full) - subj - self.people)
+        for d in self._dates(full):
+            for s in subj:
+                self.dated.setdefault(s, set()).add(d)
+
+    def done_subjects(self) -> Set[str]:
+        return set(self.done)
+
+    def _dates(self, text: str) -> List[dt.date]:
+        out, y = [], self.call_date.year
+        for m in DATE_DM.finditer(text):
+            try:
+                d = dt.date(int(m.group(3) or y), int(m.group(2)), int(m.group(1)))
+            except ValueError:
+                continue
+            if d > self.call_date + dt.timedelta(days=40) and not m.group(3):
+                d = d.replace(year=y - 1)
+            out.append(d)
+        for m in DATE_ISO.finditer(text):
+            try:
+                out.append(dt.date(int(m.group(1)), int(m.group(2)), int(m.group(3))))
+            except ValueError:
+                pass
+        return out
+
+    def _goal(self, brief: str, lines) -> None:
+        ask = ""
+        for lab, txt, _ in lines:
+            m = MAIN_GOAL.search(lab + ": " + txt) if lab else MAIN_GOAL.search(txt)
+            if m:
+                ask = m.group(1)
+                break
+        if not ask:
+            for raw in brief.splitlines():
+                m = GOAL_LINE.match(raw.strip())
+                if m:
+                    ask = re.split(r",\s+|;\s+|\.\s+", CITE.sub("", m.group(1)))[0]
+                    break
+        ask = CITE.sub("", ask).strip().rstrip(".")
+        kw = {t for t in self.terms(ask) if t not in ASK_STOP}
+        kw -= {w.lower() for w in re.findall(r"\b[A-Z][a-z]+\b", ask)}      # people named in the goal are no topic
+        if ask and kw:
+            self.goal, self.goal_kw = ask, kw
+
+    # ---------- the goal card ----------
+    def goal_hit(self, text: str) -> bool:
+        """The other side's line opens the goal's topic: 2 of its words (1 when the goal has one)."""
+        if not self.goal_kw:
+            return False
+        return len(self.goal_kw & self.terms(text)) >= min(2, len(self.goal_kw))
+
+    # ---------- checking a phrase ----------
+    @property
+    def active(self) -> bool:
+        return self.enabled and bool(self.rules or self.dated or self.done_subjects())
+
+    def _subjects_near(self, sents: List[str], i: int, pool: Set[str]) -> Set[str]:
+        """The subjects a sentence speaks about: its own, else those of the nearest earlier sentence of the phrase
+        ("We are patching it now" after "Our Nginx version..."). Never the gist's: the card's topic may name a
+        service the sentence is not about."""
+        for s in [sents[i]] + sents[:i][::-1]:
+            hit = self._latin(s) & pool
+            if hit:
+                return hit
+        return set()
+
+    def _breaks(self, sent: str, phrase_terms: Set[str], sents: List[str], i: int) -> List[Rule]:
+        st = self.terms(sent)
+        low = sent.lower()
+        question = sent.rstrip().endswith("?")
+        promised = bool(COMMIT.search(sent)) and not NEGATED.search(sent) and not question
+        restates = bool(SAY.search(sent) or PROMISE.search(sent))     # "we never call it a bug": the rule itself
+        out = []
+        for r in self.rules if not restates else []:
+            if r.kind == "quote":
+                if r.quote and r.quote in norm(sent):
+                    out.append(r)
+            elif r.kind == "mention":
+                if r.about and not r.about & phrase_terms:
+                    continue                      # "Stripe: never call it a bug" is about Stripe only
+                for g in r.groups:
+                    hit = g & st
+                    rare = {t for t in hit if self.freq.get(t, 0) == 0}
+                    # a name said only in the rule is enough when the rest of it is in the other language ("Snyk-скан"
+                    # against an English phrase); "the Keyhaven discount" needs both words
+                    anchor = (any(LATIN.match(t) and len(t) >= 4 for t in rare) and not CYR.search(sent)
+                              and all(CYR.search(t) for t in g - hit))
+                    if hit and (anchor or ((rare or hit == g) and len(hit) >= (1 if len(g) == 1 else need_of(len(g))))):
+                        out.append(r)
+                        break
+            elif r.kind == "name":
+                named = (("#hours" in r.values and self._new_value(HOURS_VALUE, sent, r))
+                         or (r.values & {"#price", "#budget"} and self._new_value(PRICE_VALUE, sent, r))
+                         or ("#date" in r.values and DATE_VALUE.search(sent) and not question and not self._past(sent)))
+                if named and len(r.topic & phrase_terms) >= r.need:
+                    out.append(r)
+                elif ("#date" in r.values and promised and "#date" in st and len(r.topic & st) >= r.need):
+                    out.append(r)
+            elif r.kind == "promise":
+                if not promised or r.exc & phrase_terms or len(r.topic & st) < r.need:
+                    continue
+                if "#date" in r.values and not ("#date" in st or DATE_VALUE.search(sent)):
+                    continue
+                if "#free" in r.values and "#free" not in st:
+                    continue
+                if not r.values and not r.topic:
+                    continue
+                out.append(r)
+            elif r.kind == "outside":
+                if question or NEGATED.search(sent) or len(r.topic & st) < r.need:
+                    continue
+                # "I will get you a date for it", "it will be live by Friday"; "I will come back to you by Friday" is ours
+                if (promised and ("#date" in st or (COMPLETE.search(sent) and DATE_VALUE.search(sent)))) or (
+                        WILL_BE.search(sent) and COMPLETE.search(sent) and DATE_VALUE.search(sent)):
+                    out.append(r)
+        done = self.done_subjects()
+        if done and INPROG.search(low) and not question:
+            subj = self._subjects_near(sents, i, done | set(self.open_terms))
+            # a done subject with an open side the sentence speaks about ("the Stripe price sync is not closed yet"
+            # while the Stripe webhook is done) is no slip. A subject the brief has open lines for too counts only
+            # when the sentence speaks of what its done fact says ("the Stripe webhook"): the brief's other words may
+            # be in the other language
+            mixed = {s for s in subj if s in self.open_terms}
+            if subj and subj <= done and not any(self.open_terms[s] & st for s in mixed) and all(
+                    self.done_terms.get(s, set()) & st for s in mixed):
+                out.append(Rule("done", "done", ", ".join(sorted(subj))))
+        return out
+
+    @staticmethod
+    def _new_value(rx, sent: str, r: Rule) -> bool:
+        """The sentence names a value (hours, a price) the brief does not give as a fact of another topic."""
+        for m in rx.finditer(sent):
+            if WINDOW.search(sent[:m.start()]):
+                continue                          # "a recap within 24 hours": a follow-up window, not the estimate
+            nums = set(re.findall(r"\d+", m.group().replace(",", "")))
+            if not nums or not nums <= r.allowed:
+                return True
+        return False
+
+    def _past(self, sent: str) -> bool:
+        """A date before the call ("in December 2025", "on 18.11"): a past fact, not a date named for the future."""
+        if any(int(y) < self.call_date.year for y in YEAR.findall(sent)):
+            return True
+        ds = self._dates(sent)
+        return bool(ds) and all(d < self.call_date for d in ds) and not re.search(
+            r"\b(?:monday|tuesday|wednesday|thursday|friday|tomorrow|next|завтра|наступн\w*)\b", sent, re.I)
+
+    def _anchor_days(self, sent: str, sents: List[str], i: int) -> Tuple[str, List[str]]:
+        """Day words of a sentence about a dated fact, matched to the call date; a wrong one becomes the fact's date."""
+        if not DAYWORD.search(sent) or FUTURE.search(sent) or not DONE.search(sent) or not self.dated:
+            return sent, []
+        subj = self._subjects_near(sents, i, set(self.dated))
+        dates = set().union(*(self.dated[s] for s in subj)) if subj else set()
+        if len(dates) != 1:
+            return sent, []
+        fact = next(iter(dates))
+        fixed: List[str] = []
+
+        def sub(m):
+            w = m.group(1).lower()
+            day = self.call_date - dt.timedelta(days=1 if w in ("yesterday", "вчора", "учора") else 0)
+            if day == fact:
+                return m.group(0)
+            fixed.append(w)
+            if w in ("сьогодні", "вчора", "учора"):
+                return fact.strftime("%d.%m")
+            en = f"{MONTHS[fact.month - 1]} {fact.day}"
+            return en if ANCHOR_PREP.search(sent[:m.start()]) else "on " + en
+        return DAYWORD.sub(sub, sent), fixed
+
+    def check(self, phrase: str) -> Tuple[str, List[dict]]:
+        """(the phrase that keeps the rules, what was changed). An empty phrase: every sentence broke a rule."""
+        if not self.active or not (phrase or "").strip():
+            return phrase, []
+        sents = [s for s in SENT.split(phrase.strip()) if s.strip()]
+        pterms = self.terms(phrase)
+        kept, log = [], []
+        for i, s in enumerate(sents):
+            hit = self._breaks(s, pterms, sents, i)
+            if hit:
+                log.append({"cut": s[:200], "rules": [r.brief() for r in hit]})
+                continue
+            s2, fixed = self._anchor_days(s, sents, i)
+            if fixed:
+                log.append({"date": s[:200], "to": s2[:200], "rules": [{"id": "date", "kind": "date", "text": ",".join(fixed)}]})
+            kept.append(s2)
+        return (" ".join(kept) if log else phrase), log
+
+
+def load_cfg(root: Optional[Path] = None) -> dict:
+    import yaml
+    root = root or Path(__file__).resolve().parents[3] / "rules"
+    p = root / "diet.yaml"
+    d = (yaml.safe_load(p.read_text(encoding="utf-8")) or {}) if p.exists() else {}
+    return dict(DEFAULTS, **(d.get("brief_guard") or {}))
+
+
+SAID = ("tip", "answer", "card")
+
+
+def replay(md: Path, cfg: Optional[dict] = None) -> dict:
+    """Every shown phrase of a saved call through the guard of its brief: how many broke a rule, and how many break
+    one after the guard (a second pass over the guarded phrase)."""
+    from . import call_layout
+    brief_p = call_layout.sidecar_of(md, ".brief.md")
+    tips_p = call_layout.sidecar_of(md, ".tips.jsonl")
+    brief = brief_p.read_text(encoding="utf-8") if brief_p.exists() else ""
+    g = Guard(brief, call_date_of(md, brief), cfg if cfg is not None else load_cfg())
+    rows = [json.loads(x) for x in tips_p.read_text(encoding="utf-8").splitlines() if x.strip()] if tips_p.exists() else []
+    before, after, changed = 0, 0, []
+    phrases = 0
+    for r in rows:
+        if r.get("kind") not in SAID or not r.get("phrase") or r.get("partial"):
+            continue
+        phrases += 1
+        out, log = g.check(r["phrase"])
+        if log:
+            before += 1
+            changed.append({"at": r.get("at"), "kind": r.get("kind"), "log": log, "kept": bool(out.strip())})
+            if g.check(out)[1]:
+                after += 1
+    return {"phrases": phrases, "rules": len(g.rules), "done_subjects": len(g.done_subjects()),
+            "dated_subjects": len(g.dated), "goal": bool(g.goal), "broke_before": before, "broke_after": after,
+            "_changed": changed}
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--md", required=True, help="the call's transcript (<stem>.app.md)")
+    ap.add_argument("--list", action="store_true", help="also list what was cut or re-dated: call text, keep it off the repo")
+    a = ap.parse_args(argv)
+    res = replay(Path(a.md))
+    changed = res.pop("_changed")
+    print(json.dumps(res, ensure_ascii=False, indent=2))
+    if a.list:
+        for c in changed:
+            for x in c["log"]:
+                print(c["at"], c["kind"], [r["kind"] for r in x["rules"]], "|", x.get("cut") or x.get("date"))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
