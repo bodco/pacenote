@@ -13,15 +13,19 @@ Pacenote. Earlier versions are described in the commit messages and in
   source: no model and no folder search, so it comes in well under the 2 second target instead of waiting for the
   search and the model (the card answer skips the model's own answer, the deeper search and the Company playbook).
   In Coach mode the card starts with "Seller:". Without a clear card, when you or a colleague spoke last, on a second
-  press on the same question, or with Sales mode off, HELP NOW works as before. A tip that would be shown late (more
-  than 20 seconds after its line: a red answer or a co-driver card) is no longer shown when the talk has already moved
+  press on the same question, or with Sales mode off, HELP NOW works as before. A card answer costs nothing, so it
+  comes even when the app's API limit is reached. A new rule, off by default (`enabled: true` in
+  `rules/diet.yaml > moved_on` turns it on), hides a tip that would be shown late (more
+  than 20 seconds after its line: a red answer or a co-driver card) when the talk has already moved
   on: the other side said 2 or more lines after it, one of them opens a new subject in so many words ("Let us talk
   about...", "Moving on...", "Перейдемо до..."), one of them is a new question (not a follow-up like "And does it
   handle..."), and no line after it, yours included, is on its topic (other forms of a Ukrainian word count as the
   same word: "ціна", "ціну"). Without such a phrase the tip is shown as before, since other words on the same subject ("What does a seat
   cost?" after a price tip) do not mean the talk moved on. Only the other side's lines count toward the 2 lines,
   the phrase and the new question. A tip within
-  20 seconds, a first line already on screen and warnings are never dropped this way. The latency audit now reports HELP NOW from the moment the engine reads the press to the answer written for
+  20 seconds, a first line already on screen and warnings are never dropped this way, and "We are not moving on yet"
+  is not a new subject. It is off because it compares words: the same subject in other words ("Let us talk about
+  money" after a pricing tip) still counts as a new one. The latency audit now reports HELP NOW from the moment the engine reads the press to the answer written for
   the window as p50 and p95, for card and model answers apart.
 - **Tips stop repeating the same answer (PB-105).** When the other side kept asking about one subject, a card with
   the same answer came every 10 to 30 seconds (on one client call 64 tips and answers, up to 18 on one subject). Now

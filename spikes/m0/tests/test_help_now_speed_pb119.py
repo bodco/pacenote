@@ -1,6 +1,6 @@
 """PB-119 (SX10): HELP NOW speed. The press to first text is measured (latency_audit help_now p50/p95), a HELP NOW
 answer from a prepared answer card comes at once (no model, no search), and a late automatic tip is dropped when the
-talk has already moved on from its topic (rules/diet.yaml > moved_on)."""
+talk has already moved on from its topic (rules/diet.yaml > moved_on, off by default since review r5)."""
 import json
 import time
 
@@ -316,6 +316,7 @@ def moved_on_engine(tmp_path):
     clock = {"t": 36000.0}
     eng, _ = build_engine(cfg, FIX / "demo-call.md", tmp_path / "o", lambda: clock["t"],
                           FakeProvider(sos_answer))
+    eng.moved_on = dict(eng.moved_on, enabled=True)    # review r5: off in rules/diet.yaml; these tests try it on
     q = parse_line("[10:00:00] Other (en): We need the export to work with the billing system.", 1, "Me")
     eng.history.append(q)
     return eng, clock, q
@@ -579,3 +580,75 @@ def test_review_r4_another_question_on_the_same_subject_keeps_the_tip(tmp_path):
             q = talk(eng, lang, first, [pre + later[0]] + later[1:])
             clock["t"] = 36030.0
             assert eng._tip_stale(run_of(q, trigger, dict(obj, level=level), span)) is None, (first, trigger)
+
+
+R5_PROBES = [("en", "The pricing looks steep to us.",
+              ["Let us talk about money. What does a seat cost per year?", "Is there a discount for annual plans?"],
+              {"gist": "Pilot pays back in 4 months", "topic": "pricing"}),
+             ("uk", "Ціна для нас зависока.",
+              ["Давайте поговоримо про гроші. Скільки коштує місце на рік?", "Чи є знижка за річну оплату?"],
+              {"gist": "Пілот окупається за 4 місяці", "topic": "ціна"}),
+             ("en", "We need the export to work with the billing system.",
+              ["We are not moving on yet. Who can answer?", "When does it ship?"],
+              {"gist": "Billing export ships in 2.4", "topic": "billing export"})]
+
+
+def test_review_r5_moved_on_is_off_in_the_shipped_rules(tmp_path):
+    """Review r4 blocker: a shift phrase that names the same subject in other words ("money" after "pricing") dropped
+    the late tip. Word overlap cannot see it, so the shipped rules turn the rule off: every probe is kept, as main."""
+    from livetips_m0.rules import Rules
+    assert Rules().diet["moved_on"]["enabled"] is False
+    for i, (lang, first, later, obj) in enumerate(R5_PROBES):
+        for trigger, span, level in ((CODRIVER, {}, "orange"), ("direct_question", {"to_pm": True}, "red")):
+            cfg = dict(CFG, budget=dict(CFG["budget"], ledger=str(tmp_path / "s{}{}.json".format(i, trigger))))
+            clock = {"t": 36000.0}
+            eng, _ = build_engine(cfg, FIX / "demo-call.md", tmp_path / "o{}{}".format(i, trigger),
+                                  lambda: clock["t"], FakeProvider(sos_answer))
+            assert eng.moved_on["enabled"] is False
+            q = talk(eng, lang, first, later)
+            clock["t"] = LATE
+            assert eng._tip_stale(run_of(q, trigger, dict(obj, level=level), span)) is None, (first, trigger)
+
+
+def test_review_r5_negated_shift_does_not_move_the_talk_on(tmp_path):
+    """With the rule on, "We are not moving on yet" is not a shift; "No, let's move on" still is."""
+    lang, first, later, obj = R5_PROBES[2]
+    eng, clock, _ = moved_on_engine(tmp_path)
+    q = talk(eng, lang, first, later)
+    clock["t"] = LATE
+    assert eng._tip_stale(run_of(q, CODRIVER, dict(obj, level="orange"))) is None
+    eng2, clock2, _ = moved_on_engine(tmp_path / "b")
+    q2 = talk(eng2, "en", first, ["No, let's move on. Who joins the team in January?", "When does the hiring start?"])
+    clock2["t"] = LATE
+    assert eng2._tip_stale(run_of(q2, CODRIVER, dict(obj, level="orange"))) == "stale_topic_moved_on"
+    eng3, clock3, _ = moved_on_engine(tmp_path / "c")
+    q3 = talk(eng3, "uk", "Нам треба вкластися в бюджет.",
+              ["Ми ще не перейдемо до договору. Хто його рахує?", "Коли ви плануєте старт команди?"])
+    clock3["t"] = LATE
+    assert eng3._tip_stale(run_of(q3, CODRIVER, {"gist": "Бюджет", "level": "orange", "topic": "бюджет"})) is None
+
+
+def test_review_r5_card_row_has_its_first_text_time(tmp_path):
+    """The timing row of a card answer, written by the real card path, carries route and first_text_at for the audit."""
+    eng, clock, prov, out = engine(tmp_path)
+    say(eng, "[10:00:00] Other (en): Honestly, is the price not too high for a team our size?", 1)
+    eng.on_request("sos")
+    span = next(s for s in rows(out, "timing") if s.get("request") == "sos")
+    assert span["route"] == "card" and span["first_text_at"] >= span["available_at"]
+    hn = summarize(rows(out, "timing"))["help_now"]
+    assert hn["card"]["n"] == 1 and hn["card_target_met"] is True
+    eng.drain(1)
+
+
+def test_review_r5_card_answers_when_the_budget_is_out(tmp_path):
+    """A card costs nothing: the API limit does not stop it. Without a card the limit still stops the model call."""
+    eng, clock, prov, out = engine(tmp_path, total=0.02)
+    eng.budget.state = lambda: "hard"
+    say(eng, "[10:00:00] Other (en): Honestly, is the price not too high for a team our size?", 1)
+    eng.on_request("sos")
+    assert [s.get("route") for s in rows(out, "timing") if s.get("request") == "sos"] == ["card"]
+    say(eng, "[10:00:05] Other (en): How is the weather in Kyiv this week?", 2)
+    eng.on_request("sos")
+    eng.drain(5)
+    assert prov.calls == [], "no card: the budget stop is kept before the model"
+    assert len([s for s in rows(out, "timing") if s.get("request") == "sos"]) == 1

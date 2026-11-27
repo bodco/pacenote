@@ -15,8 +15,11 @@ stale_after_s: 20              # automatic tips older than N s are suppressed be
 # (the PM's too) touches the tip's topic or its line (word forms of one Ukrainian word match: "ціна", "ціну"): the
 # talk moved on. Only the other side's lines are counted. A
 # gist already on screen stays; warnings, meeting-role tips and tips from the PM's own line are never dropped here.
+# Review r5: off by default. Word overlap cannot see the same subject in other words ("Let us talk about money" after
+# a pricing tip), so it dropped tips the PM still needed. Set enabled: true to try it; a shift right after a negation
+# such as "not", "never" or "не" ("We are not moving on yet") never counts.
 moved_on:
-  enabled: true
+  enabled: false
   late_after_s: 20
   lines_min: 2
   follow_up: [it, its, that, those, these, this, them, they, same, це, цього, цим, цієї, воно, його, її, їх, ці, цей,

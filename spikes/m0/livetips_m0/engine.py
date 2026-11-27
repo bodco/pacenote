@@ -467,6 +467,9 @@ MOVED_ON_SHIFT = ("let us talk about", "let's talk about", "let us move on", "le
                   "next topic", "another topic", "a different topic", "change the subject", "on another note",
                   "давайте поговоримо про", "давайте про інше", "давайте перейдемо", "перейдемо до", "інша тема",
                   "наступна тема", "змінимо тему")
+# PB-119 review r5: a shift phrase right after one of these words is negated ("We are not moving on yet"). "No" and
+# "ні" are left out: "No, let's move on" is a real shift.
+MOVED_ON_NEGATION = frozenset("""not never don't aren't isn't won't не""".split())
 
 
 def _on_topic(key: set, words: set) -> bool:
@@ -914,7 +917,7 @@ class Engine:
         self.pm_window = d["pm_speaking_window_s"]
         self.topic_sim = d["topic_similarity_min"]
         self.stale_s = d["stale_after_s"]
-        self.moved_on = dict({"enabled": True, "late_after_s": self.stale_s, "lines_min": 2, "follow_up": MOVED_ON_FOLLOW_UP,
+        self.moved_on = dict({"enabled": False,"late_after_s": self.stale_s, "lines_min": 2, "follow_up": MOVED_ON_FOLLOW_UP,
                               "follow_up_open": MOVED_ON_FOLLOW_UP_OPEN, "shift": MOVED_ON_SHIFT},
                              **(d.get("moved_on") or {}))
         self.history: List[Line] = []
@@ -1208,9 +1211,12 @@ class Engine:
         one of them is a new question (not a follow-up: "And does it handle...", "those"), and no real line after it,
         the PM's too, touches the tip's topic or its trigger line (_on_topic: word forms of one Ukrainian word match).
         Only the other side's lines are counted toward lines_min, the shift and the new question. A warning, a
-        meeting-role tip and a tip from the PM's own line (_topic_free) are never dropped here."""
+        meeting-role tip and a tip from the PM's own line (_topic_free) are never dropped here.
+        Review r5: off by default (rules/diet.yaml > moved_on > enabled). Word overlap cannot see the same subject in
+        other words ("Let us talk about money" after a pricing tip), so the rule stays opt-in; a negated shift phrase
+        ("We are not moving on yet") never counts."""
         mo = self.moved_on
-        if not mo.get("enabled", True) or self._topic_free(run, obj):
+        if not mo.get("enabled", False) or self._topic_free(run, obj):
             return None
         if self._age(run.line) <= max(float(mo.get("late_after_s", self.stale_s)), float(self.stale_s)):
             return None
@@ -1228,8 +1234,13 @@ class Engine:
         shifts = [str(p).lower().replace("’", "'").replace("ʼ", "'") for p in mo.get("shift") or ()]
 
         def opens_new_subject(text: str) -> bool:
-            t = " " + " ".join(re.findall(r"[\w']+", text.lower().replace("’", "'").replace("ʼ", "'"))) + " "
-            return any(" " + " ".join(re.findall(r"[\w']+", p)) + " " in t for p in shifts if p.strip())
+            words = re.findall(r"[\w']+", text.lower().replace("’", "'").replace("ʼ", "'"))
+            for p in shifts:
+                pw = re.findall(r"[\w']+", p)
+                for i in range(len(words) - len(pw) + 1) if pw else ():
+                    if words[i:i + len(pw)] == pw and not (i and words[i - 1] in MOVED_ON_NEGATION):
+                        return True
+            return False
         if not any(opens_new_subject(h.text) for h in after):
             return None                   # nobody said the subject changed: unknown keeps the tip (as main)
         if not any(new_question(h.text) for h in after):
@@ -2028,14 +2039,14 @@ class Engine:
             usage.log("help_now")
         elif kind != "wrap":
             usage.log("ask_typed")
-        if self._budget_stops():
-            return
         now = self.clock()
         with self.lock:
             last = self.history[-1] if self.history else None
         line = last or Line(-1, s_to_hms(now), "them", "", None, "en", "")
         span = {"line_id": line.line_id, "src": s_to_hms(now), "request": kind, "available_at": now}
         if kind == "sos" and self._card_answer(span):
+            return                       # review r5: a card costs nothing, so the API limit does not stop it
+        if self._budget_stops():
             return
         self.futures.append(self.pool.submit(self._run_request, kind, text, line, span))
 
