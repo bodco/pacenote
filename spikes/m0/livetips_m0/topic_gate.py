@@ -11,8 +11,9 @@ requirement, a promise of the PM, a wrong number) and a tip from the PM's own li
 
 1. Same topic within window_s of the last card on it: the card is shown only when the other side asks again with new
    wording or new facts, judged on the other side's trigger line (never on the card's text: the model rewords every
-   card). Otherwise topic_repeat. An answer the engine searched itself has no line of its own: it is shown when it
-   brings a number or a name the topic has not shown. A topic gets 1 + reask_max cards; past that only a direct
+   card); a request worded as a command ("Please walk us through...", "Поясніть...") asks too. Otherwise
+   topic_repeat. An answer the engine searched itself has no line of its own: it is shown when it brings a number or
+   a name the topic has not shown, or when the topic's cards only put the answer off. A topic gets 1 + reask_max cards; past that only a direct
    question to the PM with a number or a name not seen on it passes. A held card keeps the topic alive, so a topic
    asked about without a break gets one card per window_s since its last shown one, as a re-ask (review round 8).
 2. The PM (or a teammate: a voice on the PM's side) answered the topic aloud after its card, in words of the topic and
@@ -120,6 +121,66 @@ def is_question(text: str) -> bool:
         if not (w in FILLERS or (i == 0 and VOCATIVE.match(t))):
             return False
     return False
+
+
+# review round 9: a request worded as a command asks too ("Please walk us through...", "Поясніть..."): the other
+# side's follow-up often has this shape, with no "?" and no question word
+REQUEST = set("""tell walk talk explain show give describe share clarify remind send help outline elaborate
+розкажіть розкажи поясніть поясни покажіть покажи скажіть скажи опишіть опиши нагадайте нагадай надішліть надішли
+уточніть уточни дайте дай підкажіть підкажи можете можеш могли поясните розкажете покажете підкажете""".split())
+POLITE = {"please", "будь", "ласка"}
+# the words right after the verb that belong to the request ("walk us through", "можете нам пояснити")
+REQUEST_TAIL = set("""me us them through about on over more б би мені нам пояснити розповісти показати сказати
+описати підказати про""".split())
+
+
+def _request_end(text: str) -> Optional[int]:
+    """Where the request's opener ends (an index into _words), or None when the line is no request: its verb in the
+    place of a question word, the first word or the first after a leading name with a comma, filler words and
+    "please" / "будь ласка" ("Alex, please walk us through..."), then the verb's own small words."""
+    t = str(text or "")
+    ws = [x.lower() for x in _words(t)]
+    for i, w in enumerate(ws[:5]):
+        if w in REQUEST:
+            j = i + 1
+            while j < len(ws) and ws[j] in REQUEST_TAIL:
+                j += 1
+            return j
+        if not (w in FILLERS or w in POLITE or (i == 0 and VOCATIVE.match(t))):
+            return None
+    return None
+
+
+def is_request(text: str) -> bool:
+    """A request worded as a command (_request_end). Only the other side's line is read this way (new_ask): a PM's
+    answer that opens with "Give me a second, ..." still covers its topic."""
+    return _request_end(text) is not None
+
+
+def is_ask(text: str) -> bool:
+    return is_question(text) or is_request(text)
+
+
+def ask_body(text: str) -> str:
+    """The words of an ask that can be new: a request without its opener ("Please explain the X" -> "the X"), so
+    the request words are no new wording; a question as it is (its own words are content: "reminders", "sharing")."""
+    end = _request_end(text)
+    return " ".join(_words(text)[end:]) if end is not None else str(text or "")
+
+
+def unaddressed(text: str) -> str:
+    """The line with the name it is addressed to replaced by "you" ("So Mike, what..." -> "So you, what..."): who is
+    asked is no new fact on a capped topic (review round 9: "So Mike," let a repeat through as a new name). A name
+    after it stays one ("Mike, Bluebird at 40?")."""
+    t = str(text or "")
+    for m in list(re.finditer(r"[\w'ʼ’]+", t))[:4]:
+        w = m.group(0).lower()
+        if w in FILLERS or w in POLITE:
+            continue
+        if NUM.match(w):                        # "500, is that the seat count?": a number is no addressee
+            return t
+        return t[:m.start()] + "you" + t[m.end():] if t[m.end():].lstrip().startswith(",") else t
+    return t
 
 
 DEFER = re.compile(r"\b(?:let me (?:check|confirm|find out|look)|i(?:'ll| will) (?:check|confirm|find out|look into)|"
@@ -298,6 +359,8 @@ class Topic:
     theirs: bool = False            # asked by the other side (not the PM, not a teammate)
     label: bool = True              # its key is a topic label (not a question or a gist): same_topic
     shown_at: Optional[float] = None    # its last card on screen (last_at also moves on a held repeat)
+    deferred: bool = False          # a card on it put the answer off ("let me confirm and get back to you")
+    answered: bool = False          # a card on it stated something else (a card with no claim, a streamed gist, neither)
 
 
 @dataclass
@@ -331,9 +394,9 @@ class TopicGate:
         """The other side asks again with new wording (a question with enough stems the topic has not had) or new
         facts (a number not seen on it). A statement on the topic is talk, not a new ask. question: the router took
         the line for a question (its own reading, which sent it down a question route)."""
-        if not (question or is_question(line_text)):
+        if not (question or is_ask(line_text)):
             return False
-        st = stems(line_text)
+        st = stems(ask_body(line_text))
         seen = set().union(*(t.seen for t in topics)) if topics else set()
         anchors = set().union(*(t.anchors for t in topics)) if topics else set()
         if numbers(line_text) - anchors:
@@ -379,13 +442,15 @@ class TopicGate:
             # the topic had its re-asks (1 + reask_max cards in its window); a direct question to the PM with a number
             # or a name not seen on it is a new fact and still passes, as on a covered topic (review round 8; the line
             # itself a question: the model labels a remark to the PM a direct question too)
-            fresh = (direct and not talk and not searched and (question or is_question(line_text))
-                     and self._new_fact(line_text, hits))
+            fresh = (direct and not talk and not searched and (question or is_ask(line_text))
+                     and self._new_fact(unaddressed(line_text), hits))
             why = None if fresh else "topic_repeat"
         elif searched:
-            why = None if self._new_fact(claim_text(card), hits) else ("topic_covered" if covered else "topic_repeat")
+            # a topic whose cards only put the answer off has no answer yet: the search's answer is the first one
+            fresh = (best.deferred and not best.answered and not covered) or self._new_fact(claim_text(card), hits)
+            why = None if fresh else ("topic_covered" if covered else "topic_repeat")
         elif covered:
-            fresh = self._new_fact(line_text, hits) or (direct and not ours and self.new_ask(line_text, hits, question))
+            fresh = self._new_fact(unaddressed(line_text), hits) or (direct and not ours and self.new_ask(line_text, hits, question))
             why = None if fresh else "topic_covered"
         elif ours and any(t.theirs for t in hits):
             why = "topic_repeat"                # a teammate talking on the client's question does not ask it again
@@ -443,6 +508,9 @@ class TopicGate:
         seen = key | stems(text)
         anchors = numbers(text) | {a for _, x in clauses(text) for a in x}
         answer = stems(claim_text(card))
+        claim = claim_text(card).strip()
+        defers = bool(DEFER.search(claim.replace("’", "'")))
+        states = bool(claim) and not defers
         # its own topic (a streamed gist or a heard card recorded it under this uid), else the one topic judge decided
         # on: never a second topic, so a neighbour gets no re-ask, no uid and no fresh window from it
         hits = [t for t in self.topics if uid in t.uids]
@@ -451,9 +519,11 @@ class TopicGate:
             hits = [best] if best is not None else []
         if not hits:
             self.topics.append(Topic(set(key), seen, anchors, now, now, {uid}, answer=answer, theirs=theirs, label=label,
-                                     shown_at=now))
+                                     shown_at=now, deferred=defers, answered=states))
             return
         for t in hits:
+            t.deferred = t.deferred or defers
+            t.answered = t.answered or states
             if reask and uid not in t.uids:
                 t.reasks += 1
             t.seen |= seen
@@ -560,7 +630,7 @@ SEARCHING = re.compile(r"searching the project folder|шукаю (?:глибше
 def replay(recs: List[dict], lines: list, team: set, cfg: dict, trace: Optional[list] = None) -> Tuple[List[dict], List[dict]]:
     """(the rows a live gate would have written, the dropped cards with why). Lines and cards go in time order; a
     partial row is judged with its full row (the same uid) and both stay or go together. A saved row has no router
-    signals, so a question without "?" is read by is_question alone (the live gate also takes the router's)."""
+    signals, so a question without "?" is read by is_ask alone (the live gate also takes the router's)."""
     from .situation import hms_to_s
     gate = TopicGate(cfg)
     by_t: Dict[str, list] = {}

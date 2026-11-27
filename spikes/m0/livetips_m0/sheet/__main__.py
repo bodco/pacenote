@@ -13,10 +13,14 @@ Exit codes: 0 ok, 1 invalid sheet or failed action, 2 unknown or not yet impleme
   python -m livetips_m0.sheet refresh    --request <req.json>   the same against <base>.sheet.json, with diff
   python -m livetips_m0.sheet derive     --sheet <x.sheet.json> the live files (brief.md, cards, facts, slides, agenda)
 Exit codes of build / refresh: 4 the sources do not fit one pass (choose passes or compress), 5 the model failed.
+PB-116 (a Drive download, owner 26.11):
+  python -m livetips_m0.sheet extract --src <download> --out <live/google/google-file-<id16>.md>
+                                       {ok, path, kind, chars, cut?, why?}; the download is deleted in every case
 Not implemented yet: export (phase 5).
 """
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -27,7 +31,7 @@ from . import schema as S
 
 LATER = {"export": 5}
 PIPELINE = ("sources", "candidates", "size", "build", "refresh", "derive")
-COMMANDS = ("validate", "readiness", "presets", "new") + PIPELINE + tuple(LATER) + ("webplan", "webfetch")
+COMMANDS = ("validate", "readiness", "presets", "new") + PIPELINE + tuple(LATER) + ("webplan", "webfetch", "extract")
 
 
 def _out(obj, code=0):
@@ -176,6 +180,28 @@ def cmd_derive(a, req, rules):
     return _out({"written": D.derive(sheet, base) + [str(p_md)]})
 
 
+def cmd_extract(a):
+    """PB-116 (owner, 26.11): `extract --src <download> --out <live/google/google-file-<id16>.md>`. The download is
+    deleted in every case; a stop (SIGTERM from the app) runs the same cleanup."""
+    import signal
+    from . import readers as RD
+
+    def stop(*_):
+        raise SystemExit(143)
+    signal.signal(signal.SIGTERM, stop)
+    if not a.src or not a.out or not a.out.endswith(".md"):
+        if a.src:
+            try:
+                os.remove(a.src)
+            except OSError:
+                pass
+        return _out({"ok": False, "error": "extract needs --src and --out <file>.md"}, 2)
+    try:
+        return _out(RD.extract(os.path.expanduser(a.src), os.path.expanduser(a.out)))
+    except OSError as e:
+        return _out({"ok": False, "error": str(e)}, 3)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="python -m livetips_m0.sheet")
     ap.add_argument("command")
@@ -185,7 +211,11 @@ def main(argv=None):
     ap.add_argument("--app-root")
     ap.add_argument("--rules")
     ap.add_argument("--no-write", action="store_true")
+    ap.add_argument("--src")
+    ap.add_argument("--out")
     a, _rest = ap.parse_known_args(argv)
+    if a.command == "extract":                 # PB-116: a Drive download to its text copy, the original deleted
+        return cmd_extract(a)
     if a.command in ("webplan", "webfetch"):   # 0.10.0 (Meeting Sheet, phase 6): site plan and fetch, browser captures
         from . import web as W
         return W.cli(a.command, a.request)

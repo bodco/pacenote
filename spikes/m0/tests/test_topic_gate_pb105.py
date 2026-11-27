@@ -1022,3 +1022,99 @@ def test_engine_a_red_direct_question_with_new_numbers_on_a_capped_topic_is_show
                       "red_direct_question", head_only=False)
     early = [t for t in eng.tips if t.get("uid") == run.uid]
     assert run.shown is True and early and early[0]["level"] == "orange", (run.span, early)
+
+
+# ---------- review round 9: a request worded as a command asks too ----------
+def test_engine_a_new_request_worded_as_a_command_is_shown_orange(tmp_path):
+    """Before (review round 9): a new ask needed a "?" or a question word, so the client's "Please walk us through
+    the rollback plan..." on a topic with a card 90 s before was held as topic_repeat (main shows it)."""
+    for i, (line, shown) in enumerate([
+            ("Please walk us through the rollback plan for the Ledgerly migration.", 2),
+            ("The Ledgerly data migration works well for us.", 1)]):     # a remark on the topic is still held
+        d = tmp_path / str(i)
+        d.mkdir()
+        eng, clock = _meeting_engine(d, _resp(level="red", trigger="red_direct_question"), answer_any=True)
+        _feed(eng, clock, "[10:00:00] Other [S2] (en): Alex, how does the data migration from Ledgerly work?", 1, 36001)
+        _feed(eng, clock, "[10:01:30] Other [S2] (en): " + line, 2, 36091)
+        tips, timing = _out(d)
+        full = _shown(tips)
+        assert len(full) == shown, (line, full, [s.get("outcome") for s in timing])
+        assert full[0]["level"] == "red" and all(c["level"] == "orange" for c in full[1:]), (line, full)
+        if shown == 1:
+            assert "topic_repeat" in [s.get("outcome") for s in timing], timing
+
+
+def test_is_request_reads_a_command_after_a_name_filler_or_please():
+    for q in ("Please walk us through the rollback plan", "Alex, please explain the rollback plan",
+              "So tell me about the rollback plan", "Show us the rollback plan", "Поясніть, будь ласка, план відкату",
+              "Mike, будь ласка, покажіть план відкату", "Розкажи про план відкату"):
+        assert tg.is_request(q) and tg.is_ask(q), q
+    for s in ("It is planned for the next phase", "Alex, it was in Phase 2", "The rollback plan is ready",
+              "Це заплановано на наступну фазу", "We will show it next week"):
+        assert not tg.is_ask(s), s
+    # the request word itself is no new wording: the same subject asked as a command again is held
+    g = tg.TopicGate()
+    g.record({"topic": "Ledgerly data migration", "phrase": "Ledgerly data moves in two steps."},
+             "How does the Ledgerly data migration work?", 0.0, "a")
+    assert g.judge({"topic": "Ledgerly data migration"}, "Please explain the Ledgerly data migration", 60.0, "b")[0] \
+        == "topic_repeat"
+    assert g.judge({"topic": "Ledgerly data migration"}, "Please walk us through the rollback plan for the migration",
+                   60.0, "c") == (None, True)
+    # only the opener is dropped: a question's own words that share a stem with a request verb stay new words
+    assert g.judge({"topic": "Ledgerly data migration"}, "What about reminders and sharing for the migration?",
+                   60.0, "d") == (None, True)
+    assert tg.ask_body("Alex, please walk us through the rollback plan") == "the rollback plan"
+    # UK polite forms without "чи" are requests too
+    for q in ("Можете пояснити план відкату", "Поясните план відкату", "Розкажете про план відкату"):
+        assert tg.is_request(q), q
+
+
+def test_a_pm_answer_opening_with_a_request_word_still_covers():
+    g = tg.TopicGate()
+    g.record(COVERED_CARD, "Can we sync the Ledgerly prices with Bluebird?", 0.0, "a")
+    g.cover("Give me a second, the Ledgerly price sync with Bluebird ships on 14 March.", 10.0)
+    assert g.topics[0].covered_at == 10.0
+
+
+def test_a_name_after_a_filler_is_no_new_fact_on_a_capped_topic():
+    """Before (review round 9): on a capped topic "So Mike, did..." read Mike as a new name, so a repeat got through."""
+    g = _capped_gate()
+    assert g.judge({"topic": CAPPED}, "So Mike, did the Quokka test payment go?", 50.0, "x", direct=True)[0] \
+        == "topic_repeat"
+    # a name after the addressee is still a new fact
+    assert g.judge({"topic": CAPPED}, "So Mike, did the Quokka test payment go to Harbor?", 50.0, "y", direct=True) \
+        == (None, True)
+    assert tg.unaddressed("So Mike, what is it") == "So you, what is it"
+    assert tg.unaddressed("It is fine, Mike") == "It is fine, Mike"
+    assert tg.unaddressed("500, is that the seat count?") == "500, is that the seat count?"
+    # the same on a topic the PM answered aloud
+    g = tg.TopicGate()
+    g.record(COVERED_CARD, "Can we sync the Ledgerly prices with Bluebird?", 0.0, "a")
+    g.cover("The Ledgerly price sync with Bluebird ships on 14 March.", 10.0)
+    assert g.judge({"topic": "Ledgerly and Bluebird prices"}, "So Mike, can we sync the Ledgerly prices with Bluebird?",
+                   20.0, "b", direct=True)[0] == "topic_covered"
+
+
+def test_a_search_answer_after_a_card_that_only_put_it_off_is_shown():
+    """Before (review round 9): a topic whose shown card only said "let me confirm and get back to you" held the
+    search's plain answer as topic_repeat, so the question was never answered on screen."""
+    g = tg.TopicGate()
+    g.record({"topic": "Ledgerly SSO with Okta", "phrase": "Let me confirm and get back to you."},
+             "Does Ledgerly support SSO with Okta?", 0.0, "a")
+    ans = {"kind": "answer", "auto": True, "topic": "Ledgerly SSO with Okta",
+           "gist": "🔎 No, Ledgerly does not support SSO with Okta."}
+    assert g.judge(ans, "", 20.0, "s", searched=True) == (None, True)
+    g.record(ans, "", 20.0, "s")
+    # once answered, the same answer again is held
+    assert g.judge(dict(ans), "", 40.0, "s2", searched=True)[0] == "topic_repeat"
+    # live order: the streamed first line (no claim) is recorded first, then the full card under the same uid
+    g = tg.TopicGate()
+    g.record({"topic": "Ledgerly SSO with Okta", "gist": "🟠 Ledgerly SSO with Okta"}, "Does Ledgerly support SSO?", 0.0, "a")
+    g.record({"topic": "Ledgerly SSO with Okta", "phrase": "Let me confirm and get back to you."},
+             "Does Ledgerly support SSO?", 1.0, "a")
+    assert g.judge(dict(ans), "", 20.0, "s", searched=True) == (None, True)
+    # a topic with a real answer, or one the PM answered aloud, still holds it
+    g = tg.TopicGate()
+    g.record({"topic": "Ledgerly SSO with Okta", "phrase": "Ledgerly has no SSO with Okta yet."}, "Does Ledgerly support SSO?",
+             0.0, "a")
+    assert g.judge(dict(ans), "", 20.0, "s", searched=True)[0] == "topic_repeat"

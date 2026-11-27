@@ -171,7 +171,9 @@ def test_readers_office_and_pdf(tmp_path):
     x = tmp_path / "pipeline.xlsx"
     make_xlsx(x)
     r = RD.read(str(x))
+    # PB-116 round 3 (owner 26.11): the 0.10.0 rule stays, a hidden sheet is skipped; the count is kept
     assert "[sheet Pipeline]" in r["text"] and "Northwind Studio\t\t42" in r["text"] and "hidden" not in r["text"]
+    assert "Secret" not in r["text"] and r["hidden_skipped"] == 1
     d = tmp_path / "notes.docx"
     make_docx(d)
     r = RD.read(str(d))

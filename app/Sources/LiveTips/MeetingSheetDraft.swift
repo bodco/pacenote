@@ -81,6 +81,8 @@ struct DraftSource: Identifiable, Equatable {
     // a cut page is reported as truncated
     var empty = false
     var cutRead: Int?
+    // PB-116: what the check read of the source (full, cut with how much, not read with why)
+    var read: SourceRead?
     var cutLimit: Int?
     // PB-37: a suggested link's anchor text, shown in its suggestion row only; never in the request or the sheet
     var anchor: String?
@@ -452,7 +454,8 @@ final class SheetDraft: ObservableObject {
         if let m = blocks.first(where: { $0.type == "qualification" })?.method { r["method"] = m }
         // 0.10.0 (Meeting Sheet, Google Picker): Google's state and the Drive files already confirmed in Google Picker
         r["google"] = ["connected": GoogleService.shared.connected,
-                       "copies": GooglePicker.copies(for: sources.compactMap(\.uri), root: model.root).merging(googleCopies) { a, _ in a },
+                       // PB-116: a Docs link may have a Picker copy too now; what the API just read wins over it
+                       "copies": GooglePicker.copies(for: sources.compactMap(\.uri), root: model.root).merging(googleCopies) { _, api in api },
                        "status": googleStatus] as [String: Any]
         if let o = out { r["out"] = o }
         if let e = SheetFiles.earlier(for: model) { r["earlier_sheet"] = e }
@@ -477,6 +480,7 @@ final class SheetDraft: ObservableObject {
                 self.sources[i].access = o["access"] as? String ?? self.sources[i].access
                 self.sources[i].reason = o["access_reason"] as? String ?? o["reason"] as? String
                 self.sources[i].fix = o["fix_action"] as? String
+                self.sources[i].read = SourceRead(json: o["read"])
                 self.sources[i].tokens = o["size_tokens"] as? Int ?? self.sources[i].tokens
                 if let t = o["title"] as? String, !t.isEmpty { self.sources[i].title = t }
                 // 0.10.0 (Meeting Sheet, folders): the folder's counts; its size is the files taken, its line not a problem
@@ -501,7 +505,7 @@ final class SheetDraft: ObservableObject {
             guard let u = s.uri, let l = GoogleLink.parse(u), !googleProbing.contains(l.id), !googleTried.contains(l.id) else { continue }
             googleProbing.insert(l.id); googleTried.insert(l.id)
             Task { @MainActor in
-                let res = await withTaskGroup(of: (files: [(GoogleLink, String)], problems: [String])?.self) { g in
+                let res = await withTaskGroup(of: (files: [(GoogleLink, String)], problems: [String], notNative: Set<String>)?.self) { g in
                     g.addTask { await GoogleService.shared.readLinks(in: l.url, folder: folder) }
                     g.addTask { try? await Task.sleep(nanoseconds: 25_000_000_000); return nil }
                     let first = await g.next() ?? nil
@@ -510,7 +514,7 @@ final class SheetDraft: ObservableObject {
                 }
                 self.googleProbing.remove(l.id)
                 if let r = res, let f = r.files.first { self.googleCopies[l.id] = f.1; self.googleStatus[l.id] = "ok" }
-                else if let r = res, !r.problems.isEmpty { self.googleStatus[l.id] = "denied" }
+                else if let r = res, !r.problems.isEmpty { self.googleStatus[l.id] = r.notNative.contains(l.id) ? "not_native" : "denied" }
                 // a timeout stays pending: it is read when the sheet is built, Retry tries again
                 self.checkSources()
             }
