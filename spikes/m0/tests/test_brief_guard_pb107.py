@@ -1,7 +1,7 @@
 """PB-107 (owner 25.11): the brief guard. The ready phrase keeps the brief's "do not say" and "do not promise" items,
 the dates and the done state of its facts, makes no date promise for what waits on others, and the brief's goal gets
 a card when the other side opens its topic (livetips_m0.brief_guard, rules/diet.yaml > brief_guard). A saved client
-call showed each kind: hours and dates named for the next phase, a date promised for a vendor that does not answer,
+call showed each kind: hours and dates named for the next phase (and promises to come back with them), a date promised for a vendor that does not answer,
 a fix done that day said as "yesterday" and as "we are patching it now". The brief and the call here are made up."""
 import datetime as dt
 import json
@@ -593,6 +593,92 @@ def test_on_request_cards_lose_the_sentence_never_the_card(tmp_path, kind, text)
     assert cards[0]["phrase"] == "Let's set a separate call for it."
     assert any((s.get("brief_guard") or {}).get("kinds") == ["name"] for s in timing if s.get("request") == kind)
     assert not [s for s in timing if s.get("outcome") == "brief_rule"]
+
+
+# ---------- review round 3 ----------
+def test_a_value_with_its_own_subject_keeps_it(g):
+    """Blocker: a value sentence took the topic of any earlier sentence, so "Phase 3 took 120 hours" after a Phase 4
+    line was cut. Now the earlier topic counts only when the clause names no subject of its own."""
+    for phrase in ("Phase 4 we discuss on a separate call. Phase 3 took 120 hours.",
+                   "Phase 4 we discuss on a separate call. The Gatewall upgrade took 6 hours.",
+                   "Phase 4 we discuss separately, the Gatewall upgrade took 6 hours.",
+                   "Про Фазу 4 поговоримо окремо. Оновлення Gatewall зайняло 6 годин.",
+                   "Про Фазу 4 поговоримо окремо. Фаза 3 зайняла 120 годин."):
+        same(g, phrase)
+    for phrase in ("Phase 4 is a separate topic. The Gatewall update went live on Monday.",
+                   "Phase 4 is separate. The invoice is due on Friday.",
+                   "Phase 4 we discuss separately. Let's meet on Friday."):
+        same(g, phrase)
+    # no subject of its own, or one that points back at the topic: the value is still the topic's
+    assert kept(g, "That is planned for Phase 4. The estimate is about 30 hours.") == "That is planned for Phase 4."
+    assert kept(g, "Phase 4 is next. The phase will take 40 hours.") == "Phase 4 is next."
+    assert kept(g, "Phase 4 is next. The phase needs 2 developers for about 40 hours.") == "Phase 4 is next."
+    assert kept(g, "Phase 4 is next. For Ledgerly that is about 40 hours.") == "Phase 4 is next."
+    assert kept(g, "Phase 4 is next. The Gatewall part of it is 40 hours.") == "Phase 4 is next."
+    assert kept(g, "Phase 3 took 120 hours and Phase 4 about 40 hours.") == ""
+    # work words may be the topic's own work: still the topic's value
+    for phrase in ("Phase 4 is next. The migration will take about 40 hours.",
+                   "Phase 4 is next. The update is about 40 hours.",
+                   "Phase 4 is next. We will ship the first version by Friday."):
+        assert kept(g, phrase) == "Phase 4 is next.", phrase
+    for phrase in ("Про Фазу 4 поговоримо окремо. Фаза 3 це 120 годин.",
+                   "Про Фазу 4 поговоримо окремо. Оновлення Gatewall це 6 годин."):
+        same(g, phrase)
+
+
+@pytest.mark.parametrize("brief,good", [
+    ("- **Red lines:** Do not tell the client.", ["The client approved the plan.", "We sent the report to the client."]),
+    ("- **Red lines:** Do not tell Mike about it.", ["Mike approved the plan.", "I will send Mike the recap."]),
+    ("- Клієнту не казати.", ["Клієнт погодив план."]),
+    ("- Є рідкісний баг у звітах, Девіду про це не казати.", ["Девід погодив план."]),
+    ("- Дат не називати.", ["I will send the recap by Friday."]),
+    ("- Do not promise dates.", ["I will send the recap by Friday."]),
+])
+def test_a_rule_with_no_object_bans_nothing(cfg, brief, good):
+    """Blocker: with nothing after the cue the topic was who must not be told ("the client", "Mike") or nothing at all,
+    so every sentence with "client" or every date was cut. Who is told is no topic; a rule with no topic is no rule."""
+    gg = bg.Guard(brief, DAY, cfg)
+    assert not gg.rules, [r.brief() for r in gg.rules]
+    for phrase in good:
+        same(gg, phrase)
+
+
+def test_who_is_told_is_dropped_and_the_object_stays(cfg):
+    for brief, bad, good in (
+            ("- **Audit:** Do not tell the client about the internal audit.", "The internal audit found two gaps.",
+             "The client approved the plan."),
+            ("- Do not mention the discount to the client.", "The discount is 10%.", "The client approved the plan."),
+            ("- Клієнту не казати про внутрішній аудит.", "Внутрішній аудит знайшов дві прогалини.",
+             "Клієнт погодив план."),
+            # a name after "to" or "tell" is the object unless it is who is told
+            ("- Do not mention the move to Stripe.", "The move to Stripe is planned.", "Stripe approved the plan."),
+            ("- Не кажемо Scanly.", "Scanly found nothing.", "The plan is approved."),
+            ("- Never tell Paystream fees.", "Paystream fees are 2%.", "Paystream approved the plan.")):
+        gg = bg.Guard(brief, DAY, cfg)
+        assert kept(gg, bad) == "", brief
+        same(gg, good)
+
+
+def test_a_date_for_a_talk_about_the_topic_is_no_date_of_it(g):
+    """Blocker: "meet", "talk" and "sync" were no meeting words, so a talk about Phase 4 next week was cut."""
+    for phrase in ("Let's meet about Phase 4 next week.", "Let's talk about Phase 4 next week.",
+                   "Let's discuss Phase 4 next week.",
+                   "Let's sync on Phase 4 next week.", "Про Фазу 4 поговоримо наступного тижня.",
+                   "Про Фазу 4 зустрінемось наступного тижня.", "Про Фазу 4 обговоримо наступного тижня."):
+        same(g, phrase)
+    # "sync" as a thing, and a start of the topic itself, are still dates of the topic
+    for phrase in ("The Phase 4 price sync will be ready by Friday.", "Phase 4 starts next week, let's talk then."):
+        assert kept(g, phrase) == "", phrase
+
+
+def test_the_replay_skips_the_rows_the_engine_does_not_guard(tmp_path):
+    md = tmp_path / "2026-03-12-1100-demo.app.md"
+    md.write_text("# Live transcript: demo\n\n- Start: 2026-03-12 11:00:00\n", encoding="utf-8")
+    call_layout.sidecar(tmp_path / md.name[:-3], ".brief.md").write_text(BRIEF, encoding="utf-8")
+    row = {"kind": "card", "at": "11:20:10", "gist": "Phase 4 is about 30 hours.", "phrase": "Phase 4 is about 30 hours."}
+    call_layout.sidecar_mk(tmp_path / md.name[:-3], ".tips.jsonl").write_text(json.dumps(row) + "\n", encoding="utf-8")
+    res = bg.replay(md)
+    assert res["phrases"] == 0 and res["gists"] == 0 and res["broke_before"] == 0
 
 
 def test_parsing_a_long_brief_stays_fast(cfg):

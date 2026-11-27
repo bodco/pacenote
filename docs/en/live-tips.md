@@ -3180,9 +3180,16 @@ side) is checked against the brief before it is shown:
   не називаємо цін, годин і дат" or "Do not promise anything for free beyond the first update" become rules. A sentence that names
   what the brief forbids (a banned name, hours or a price or a date for the topic, free work beyond the exception)
   is cut. A sentence that only repeats the rule ("we do not mention it"), a question and a negated promise ("I will
-  not promise a date") pass. A value the brief itself gives on another topic (the plan price) is no slip. The topic
+  not promise a date") pass. Who must not be told is no topic: "Do not tell the client", "Клієнту не казати" or
+  "Do not tell Mike about it" bans nothing by itself, while "Do not tell the client about the internal audit" bans
+  the audit. A line with no topic of its own ("Do not name dates", "Do not promise dates") makes no rule, so it never
+  cuts every date. A value the brief itself gives on another topic (the plan price) is no slip. The topic
   is taken from the part of the sentence that names the hours, the price or the date: a date for other work next to
-  the topic is no slip ("On Phase 4 let's talk separately, I will send the recap by Friday").
+  the topic is no slip ("On Phase 4 let's talk separately, I will send the recap by Friday"). A sentence after the
+  topic takes it only when it names no subject of its own: "The estimate is about 30 hours" after a Phase 4 line is
+  cut, "Phase 3 took 120 hours" or "The Gatewall upgrade took 6 hours" is not. A date for a talk about the topic
+  ("let's meet / talk / sync on Phase 4 next week", "let's discuss Phase 4 next week", "Про Фазу 4 поговоримо
+  наступного тижня") is no date of the topic.
 - **Dates.** "Today" and "yesterday" in a sentence about a fact the brief dates (a fix done on March 12) stay only when
   they match the call date; otherwise the explicit date replaces them ("updated yesterday" on a call of March 12 about
   that fix becomes "updated on March 12"). A version number in the brief ("updated to version 8.3", "Node 20.11") is
@@ -3216,9 +3223,11 @@ python -m livetips_m0.brief_guard --md <project folder>/live/<date>-<title>/<cal
 
 It runs every phrase the call showed (and the headlines checked as above) through the guard and prints how many
 broke a rule before and after; `--list` prints the sentences (call text: keep it out of the repo). On a client call
-of 24.11 it changed 9 of 66 phrases: 8 sentences cut (hours and dates named for the next phase, a date promised for
-a vendor that does not answer, "we are patching it now" for a fix done that day) and 1 "yesterday" re-dated, plus 3
-of 11 checked headlines (answers that named the hours of the next phase). A second pass over the guarded phrases finds no break; that pass uses the same
+of 24.11 it changed 9 of 66 phrases: 8 sentences cut (hours and dates named for the next phase, promises to come back
+with a date or an estimate for it, a date promised for a vendor that does not answer, "we are patching it now" for a
+fix done that day) and 1 "yesterday" re-dated, plus 3 of 10 checked headlines (answers that named the hours of the
+next phase). No card was dropped. Only the rows the engine checks live are counted (tips and answers, not other
+cards). A second pass over the guarded phrases finds no break; that pass uses the same
 rules, so it shows the guard is consistent, not that it finds every break.
 
 ### 14.1z2 Change a call's project, Prepare again, a fuller Quick, Help improve Pacenote (0.10.1, beta)

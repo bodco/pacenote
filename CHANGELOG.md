@@ -6,21 +6,24 @@ Pacenote. Earlier versions are described in the commit messages and in
 ## Unreleased
 
 - **Tips keep the brief's rules (PB-107).** On the client call of 24.11 the ready phrases named hours and dates for
-  the next phase the brief said not to name, promised "a concrete date today" for a vendor that had not answered in
+  the next phase the brief said not to name (or promised to come back with a date or an estimate for it), promised "a concrete date today" for a vendor that had not answered in
   months, said "we are patching it now" and "updated yesterday" about a fix the brief gives as done that same day.
   Now the brief's "do not say" and "do not promise" items become rules every tip and answer phrase is checked
-  against before it is shown: a sentence that breaks one is cut, a card left with nothing is not shown (logged as
+  against before it is shown (who must not be told, as in "Do not tell the client" or "Mike: do not tell him about
+  it", is no topic, and a line with no topic of its own, such as "Do not name dates", makes no rule rather than a ban
+  on every date): a sentence that breaks one is cut, a card left with nothing is not shown (logged as
   `brief_rule` in the call's timing file); "today" and "yesterday" follow the date of the fact (otherwise the explicit
   date: "updated on March 12", and a version number such as "8.3" is never taken for a date); a fact done in the
   brief is never said as in progress, while a follow-up such as "I will update you on Monday" or "I will send the
   report once it is done" stays; a date for other work next to a forbidden topic ("On Phase 4 let's talk
-  separately, I will send the recap by Friday") is no slip; no date is
+  separately, I will send the recap by Friday"), and so is a value whose sentence names its own subject ("Phase 3
+  took 120 hours") or a date for a talk about the topic ("let's meet on Phase 4 next week"); no date is
   promised for what the brief marks as waiting on others. The headline of an answer (and of a tip whose phrase is
   gone) is checked too, since the window shows it as the line to say. HELP NOW, typed questions and the wrap check
   only lose the sentence, never the card. When the other side opens the topic of the brief's goal, a card "🎯 Your
   ask: ..." reminds you of it (not on an interview call). Text matching only, no extra AI call; without a brief
-  nothing changes. On that call 9 of 66 phrases change (8 sentences cut, 1 "yesterday" re-dated) and 3 of 11
-  checked headlines lose the hours they named.
+  nothing changes. On that call 9 of 66 phrases change (8 sentences cut, 1 "yesterday" re-dated) and 3 of 10
+  checked headlines lose the hours they named; no card is dropped.
   `python -m livetips_m0.brief_guard --md <call>.app.md` checks any saved call; the words of one meaning in both
   languages are in `rules/diet.yaml > brief_guard`.
 - **Tips stop repeating the same answer (PB-105).** When the other side kept asking about one subject, a card with

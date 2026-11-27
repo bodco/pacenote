@@ -36,6 +36,18 @@ SAY = re.compile(r"\b(?:do not|don't|never|not to)\s+(?:say|mention|show|name|te
                  r"називайте|показува\w*|показуєм\w*|розповіда\w*|обговорюємо|обговорювати)\b", re.I | re.U)
 PROMISE = re.compile(r"\b(?:do not|don't|never|not to)\s+promise\b|\bне\s+обіця(?:ти|ємо|йте|й)\b|\bбез\s+обіцян\w*",
                      re.I | re.U)
+# review round 3: who must not be told is no topic ("Do not tell the client", "Клієнту не казати", "tell Mike about it")
+TELL = re.compile(r"(?:tell|казати|кажемо|кажіть|говори\w*|розповіда\w*)$", re.I | re.U)
+AUDIENCE = {"the", "a", "our", "to", "client", "clients", "customer", "customers", "them", "him", "her", "us",
+            "anyone", "anybody", "клієнту", "клієнтам", "клієнтові", "замовнику", "замовникам", "їм", "йому", "їй"}
+TO_AUDIENCE = re.compile(r"\s+(?:to\s+(?:the\s+)?(?:client|clients|customer|customers|them|him|her)|"
+                         r"клієнту|клієнтам|клієнтові|замовнику|їм|йому|їй)\b", re.U)
+TO_NAME = re.compile(r"\s+to\s+([A-Z][a-z]+)\b")
+# words of rules/diet.yaml that are a subject of their own next to a banned topic ("The invoice is due on Friday");
+# work words (an update, a migration, a version) may be the topic's own work, so they never are
+SUBJECT_KEYS = {"#invoice", "#payment", "#webhook"}
+BACK = re.compile(r"\b(?:of it|for it|that is|that's|it is|it's|it will|it would|для неї|на неї)\b", re.I | re.U)
+PRON_REF = {"це", "цього", "it", "this", "that", "нічого"}
 NEG_AFTER = re.compile(r"\s+(?:і|й|та|and|but|але)\s+(?:не|not|do not|don't)\s", re.I | re.U)
 EXCEPT = re.compile(r"\b(?:понад|крім|окрім|beyond|except|other than|apart from)\b", re.I | re.U)
 QUOTED = re.compile(r"[«\"“]([^»\"”]{3,80})[»\"”]")
@@ -66,7 +78,9 @@ NAME_BEFORE = re.compile(r"\b([A-Za-z][A-Za-z]*[A-Z][A-Za-z]*|[A-Z][A-Za-z]+)[\s
 NOT_PRODUCT = {"on", "since", "by", "from", "until", "before", "after", "as", "of", "at", "in", "till", "the"} | {
     m.lower() for m in ("January February March April May June July August September October November December "
                         "Monday Tuesday Wednesday Thursday Friday Saturday Sunday").split()}
-MEETING = re.compile(r"\b(?:call|meeting|demo|catch-up|дзвін\w*|зустріч\w*)\b", re.I | re.U)
+# review round 3: "let's meet / talk / sync on Phase 4 next week" dates the talk, not Phase 4; "the price sync" is no talk
+MEETING = re.compile(r"\b(?:call|meeting|meet|talk|discuss\w*|demo|catch-up|let'?s sync|sync (?:up|on|about)|дзвін\w*|зустріч\w*|"
+                     r"зустрін\w*|поговор\w*|обговор\w*)\b", re.I | re.U)
 NOT_NAME = {"we", "our", "new", "all", "both", "each", "also", "today", "yesterday", "last", "now", "here", "this"}
 DATE_WORDS = {"deadline", "due", "eta", "date", "dated", "until", "till"}
 # the work itself: "the Gatewall fix", "the Gatewall patch" are the done fact, not other work
@@ -265,7 +279,7 @@ class Guard:
                 and w not in self.people}
 
     def _names(self, text: str) -> Set[str]:
-        """The proper names of a brief line (Nginx, PayPal, NGINX): the subjects its facts speak about."""
+        """The proper names of a brief line (Gatewall, Paystream, GATEWALL): the subjects its facts speak about."""
         return {w.lower() for w in TOKEN.findall(text or "")
                 if LATIN.match(w.lower()) and (w[0].isupper() or any(c.isupper() for c in w[1:]))} & self._latin(text)
 
@@ -329,10 +343,31 @@ class Guard:
         words = before.split()
         if len(words) == 1 and words[0][:1].isupper() and LATIN.match(words[0].lower()):
             words = []                            # "Mike не називає...": the one who must not say it is no topic
-        after = re.split(r"[:.]\s", sent[m.end():] + " ")[0]
+        words = [w for w in words if w.lower().strip(".,!?") not in AUDIENCE and w.lower() not in self.people]
+        after =re.split(r"[:.]\s", sent[m.end():] + " ")[0]
         after = NEG_AFTER.split(after)[0]
         after = UNTIL.split(" " + after)[0]
+        after = TO_AUDIENCE.sub(" ", after)
+        after = TO_NAME.sub(lambda x: " " if x.group(1).lower() in self.people else x.group(0), after)
+        if TELL.search(m.group()):                # "tell the client / Mike / them (about) ...": the object is after them
+            toks = after.split()
+            eng = m.group().lower().endswith("tell")
+
+            def told(j: int) -> bool:             # "tell Mike about it": a name the brief lists, or one before "about"
+                w = toks[j].strip(".,!?")
+                nxt = toks[j + 1].lower() if j + 1 < len(toks) else ""
+                return w.lower() in self.people or (eng and w[:1].isupper() and bool(LATIN.match(w.lower()))
+                                                    and nxt in ("", "about", "that"))
+            while toks and (toks[0].lower().strip(".,!?") in AUDIENCE or told(0)):
+                toks.pop(0)
+            if toks and toks[0].lower() in ("about", "про"):
+                toks.pop(0)
+            after = " ".join(toks)
         if not self.terms(after) and words:
+            if any(w.lower().strip(".,!?") in PRON_REF for w in words):
+                # "Девіду про це не казати": "це" is the clause before, the name is who is told; neither is a topic
+                words = [w for w in words if not w[:1].isupper()
+                         and w.lower().strip(".,!?") not in PRON_REF | {"про", "about"}]
             return "", " ".join(words)
         return " ".join(words), after
 
@@ -356,6 +391,8 @@ class Guard:
         if kind == "say" and values - {"#free"}:
             if not topic and label:
                 topic = {t for t in self.terms(label) if t not in values}
+            if not topic:
+                return                            # review round 3: "Дат не називати" alone would cut every date
             self.rules.append(Rule(rid, "name", sent, values=values, topic=topic, need=need_of(len(topic))))
         elif kind == "say":
             obj = re.sub(r"\([^)]*\)", " ", obj)
@@ -368,6 +405,8 @@ class Guard:
         else:
             if not topic and label:
                 topic = {t for t in self.terms(label) if t not in values} - exc
+            if not topic and values != {"#free"}:
+                return                            # "Do not promise dates" alone would cut our own follow-up date
             self.rules.append(Rule(rid, "promise", sent, values=values, topic=topic, need=need_of(len(topic)), exc=exc))
 
     def _facts(self, label: str, text: str, conflict: Optional[bool]) -> None:
@@ -463,7 +502,7 @@ class Guard:
 
     def _subjects_near(self, sents: List[str], i: int, pool: Set[str]) -> Set[str]:
         """The subjects a sentence speaks about: its own, else those of the nearest earlier sentence of the phrase
-        ("We are patching it now" after "Our Nginx version..."). Never the gist's: the card's topic may name a
+        ("We are patching it now" after "Our Gatewall version..."). Never the gist's: the card's topic may name a
         service the sentence is not about."""
         for s in [sents[i]] + sents[:i][::-1]:
             hit = self._latin(s) & pool
@@ -509,7 +548,7 @@ class Guard:
                     at, date = dv.start(), True
                 # review round 2: the topic said before the value, not anywhere in the phrase ("On Phase 4 let's talk
                 # separately, I will send the recap by Friday" names no date for Phase 4)
-                if at is not None and len(r.topic & self._value_context(sents, i, at, date)) >= r.need:
+                if at is not None and len(r.topic & self._value_context(sents, i, at, r, date)) >= r.need:
                     out.append(r)
                 elif ("#date" in r.values and promised and "#date" in st and len(r.topic & st) >= r.need):
                     out.append(r)
@@ -593,23 +632,51 @@ class Guard:
                 return m.start()
         return None
 
-    def _value_context(self, sents: List[str], i: int, at: int, date: bool = False) -> Set[str]:
+    def _value_context(self, sents: List[str], i: int, at: int, r: Rule, date: bool = False) -> Set[str]:
         """The terms a value at `at` of sentence i can be said about: the phrase up to the end of the value's clause,
         never what comes after it ("Phase 3 took 120 hours. Phase 4 we discuss on a separate call"). A date in our own
         follow-up ("..., I will send the recap by Friday") is about the follow-up, unless the topic is named between
-        the promise and the date ("we will send you Phase 4 by Friday")."""
+        the promise and the date ("we will send you Phase 4 by Friday"). Review round 3: the clause takes the topic
+        said before it only when it names no subject of its own ("Phase 4 we discuss separately. Phase 3 took 120
+        hours", "... The Gatewall upgrade took 6 hours"); "The estimate is about 30 hours" still takes it."""
         sent = sents[i]
-        end = next((m.end() for m in CLAUSE.finditer(sent) if m.start() <= at < m.end()), len(sent))
+        span = next((m.span() for m in CLAUSE.finditer(sent) if m.start() <= at < m.end()), (0, len(sent)))
         if date:
             cue = None
             for cue in FOLLOWUP_DATE.finditer(sent[:at]):
                 pass
             if cue is not None:
                 return self.terms(sent[cue.start():at])
-        ctx = self.terms(sent[:end])
+        own = self.terms(sent[span[0]:span[1]])
+        if len(r.topic & own) >= r.need or self._own_subject(sent[span[0]:span[1]], sent[span[0]:at], r):
+            return own
+        ctx = own | self.terms(sent[:span[0]])
         for s in sents[:i]:
             ctx |= self.terms(s)
         return ctx
+
+    def _own_subject(self, clause: str, before: str, r: Rule) -> bool:
+        """The clause names a subject other than the rule's topic: a name the brief's facts speak about (Gatewall), or
+        a subject word of rules/diet.yaml ("The invoice is due on Friday"; never a value word such as "estimate"), or
+        a sibling of the topic, its word right before another number ("Phase 3" against Phase 4)."""
+        if BACK.search(before):
+            return False                          # "For Ledgerly that is about 40 hours": "that" is the earlier topic
+        if (self._latin(clause) & self.subjects) - r.topic:
+            return True
+        bt = self.terms(before)
+        if (bt & SUBJECT_KEYS) - r.topic:
+            return True
+        nums = {t for t in r.topic if t.isdigit()}
+        keys = {t[1:] for t in r.topic if t.startswith("#")}
+        if not nums or not keys:
+            return False
+        for key, rx in self.lex:
+            if key in keys:
+                for m in rx.finditer(before.lower()):
+                    n = re.match(r"\s*(\d+)\b", before[m.end():])
+                    if n and n.group(1) not in nums:
+                        return True
+        return False
 
     def _past(self, sent: str) -> bool:
         """A date before the call ("in December 2025", "on 18.11"): a past fact, not a date named for the future."""
@@ -677,13 +744,13 @@ def as_cfg(v) -> dict:
     return dict(v) if isinstance(v, dict) else {}
 
 
-SAID = ("tip", "answer", "card")
+SAID = ("tip", "answer")        # review round 3: the engine guards no "card" row (the goal card is the brief's own words)
 
 
 def replay(md: Path, cfg: Optional[dict] = None) -> dict:
     """Every shown phrase of a saved call through the guard of its brief: how many broke a rule, and how many break
     one after the guard (a second pass over the guarded phrase, by the same rules). The gists the engine checks too
-    (an answer's, a card's, a tip's whose phrase is gone) are counted apart."""
+    (an answer's, a tip's whose phrase is gone) are counted apart. Only the rows the engine guards live."""
     from . import call_layout
     brief_p = call_layout.sidecar_of(md, ".brief.md")
     tips_p = call_layout.sidecar_of(md, ".tips.jsonl")
