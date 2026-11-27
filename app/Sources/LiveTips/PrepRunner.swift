@@ -596,7 +596,9 @@ final class PrepRunner: ObservableObject {
         let mcpJSON = pa?.features.tools == true
             ? PrepAgent.mcpConfig(python: c.engine.sidecarPython, engineDir: c.engine.sidecarDir, root: r.root, extra: extraDirs, lt: [c.engine.python, lt])
             : "{\"mcpServers\":{}}"
-        p.arguments = ["-p", pa.map { PrepAgent.adjust(prompt, $0) + PrepAgent.prompt($0) } ?? prompt, "--model", model, "--output-format", "stream-json", "--verbose", "--permission-mode", "default",
+        // PB-8 (rules/prompts.yaml): the PM's additions at the very end, after every rule; the packed ways add them in the engine
+        let promptStore = PromptsFile.load()
+        p.arguments = ["-p", PromptAdditions.append(pa.map { PrepAgent.adjust(prompt, $0) + PrepAgent.prompt($0) } ?? prompt, id: "brief", promptStore), "--model", model, "--output-format", "stream-json", "--verbose", "--permission-mode", "default",
                        "--allowedTools", allowed.joined(separator: ","),
                        "--disallowedTools", denied.joined(separator: ","),
                        "--strict-mcp-config", "--mcp-config", mcpJSON,
@@ -682,6 +684,7 @@ final class PrepRunner: ObservableObject {
         }
         for (k, v) in digestEnv { env[k] = v }
         env["LT_AI_STATE"] = AIRoute.statePath      // 0.10.0 (status fix): the engine's preparations note the account's limits too
+        env[PromptAdditions.env] = PromptsFile.path   // PB-8: the PM's additions for the packed ways
         p.environment = env
         let logs = (appRoot as NSString).appendingPathComponent("logs")
         try? FileManager.default.createDirectory(atPath: logs, withIntermediateDirectories: true)
@@ -836,6 +839,7 @@ final class PrepRunner: ObservableObject {
                     extra["model"] = runModel
                     if let c = self.costUSD { extra["cost_usd"] = (c * 10000).rounded() / 10000 }
                     Freshness.writeSnapshot(base: base, refreshOf: r.refreshOf, extra: extra)      // rules/freshness.json > snapshot
+                    PromptAdditions.writeStamps(transcript: base + ".md", ids: ["brief"], store: promptStore)   // PB-8: the prompt it ran with
                     if let res = TalkFiles.after(base: base, deck: r.deck, oldTexts: deckTexts) { self.lastTalk = res }
                     self.progress = 1; self.stage = L("prep.st.done")
                     // QA 26.10: the call may have started while the prep was written: pick up the rest now.
