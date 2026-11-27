@@ -5,6 +5,10 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Steadier web test for the unacknowledged Tips in pick (PB-138).** The test failed once in a merge gate because the
+  page drops the pick from a 4.1 s timer and the test looked at a fixed 4.5 s, a 0.4 s margin that a busy machine eats.
+  It now waits for the message (up to 9 s, a timeout only) and still checks that it never appears before 4 s. Test only, no change
+  for users.
 - **Volya layouts for group 1: Home, the menu bar and the screens opened from Home (PB-77, step 4 of 4).** With Volya on,
   the header of Home rebuilds itself in a narrow window (down to its 680 pt minimum): first the buttons become icons and
   the problems a count, then the header takes two rows, so New call, Settings and the other actions always stay on screen,
