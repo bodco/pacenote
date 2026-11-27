@@ -3027,8 +3027,13 @@ shows the same answer again every 10 to 30 seconds:
   comes orange and counts toward the 3, its "heard, searching" card too). A line that only puts the answer off ("let
   me check and get back to you", "I'm not sure") and a question of yours are not an answer.
 - A card on a topic already answered is never red: red stays for a new direct question.
+- A warning (a new requirement, a promise of yours, a wrong number) and a tip on your own line are never held, and
+  they do not use up their topic: a direct question on it right after is judged as a new question (the usual limits
+  on tips still apply).
 - A card that says the opposite of a card shown in the last minute on the same fact ("X was in Phase 2" and "X was
-  not in Phase 2", or a "yes" and a "no" to one question) is not shown; the first one stays. The answer to your own
+  not in Phase 2", or a "yes" and a "no" to one question) is not shown; the first one stays. Only a "yes" or a "no"
+  on its own counts ("No, ...", "Так, ..."): "No information on...", "No problem", "Так само" are not one, and an
+  answer that found nothing ("No direct answer in the project") contradicts no card. The answer to your own
   question (typed, HELP NOW, or the folder search for your typed question) is always shown: when it says the opposite
   of an automatic tip, a "heard, searching" card or the quick "searching" answer to your question from the last
   minute, that earlier card is taken away, so the two are never on screen together. So is the answer that replaced a

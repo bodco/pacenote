@@ -819,7 +819,8 @@ class Engine:
         self.tip_warm_lock = threading.Lock()
         self.red_repeat_s = d.get("red_repeat_window_s", 60)
         # PB-105: one answer per topic (rules/diet.yaml > topic_gate); its state is read and changed under self.lock
-        self.topic_gate = topic_gate.TopicGate(dict(d.get("topic_gate") or {}, **(cfg.get("topic_gate") or {})))
+        self.topic_gate = topic_gate.TopicGate(dict(topic_gate.as_cfg(d.get("topic_gate")),
+                                                    **topic_gate.as_cfg(cfg.get("topic_gate"))))
         self.diet_lock = threading.Lock()     # diet check + "shown" bookkeeping are one step
         # Names the PM gave to voices in the tips window (<stem>.speakers.json, written by the recorder).
         self.speakers = SpeakerNames(cfg.get("speakers_file"))
@@ -1394,7 +1395,9 @@ class Engine:
         if reask:
             topic_gate.demote(obj)
         theirs = run.line.speaker != "me" and run.side != "team"     # side read in _topic_judge; None: not gated
-        self.topic_gate.record(obj, run.line.text, now, run.uid, reask=reask, theirs=theirs and run.side is not None)
+        # a warning or a tip from the PM's own line answers no topic: kept for the contradiction check only (review r5)
+        self.topic_gate.record(obj, run.line.text, now, run.uid, reask=reask, theirs=theirs and run.side is not None,
+                               opens=not self._topic_free(run, obj))
 
     def _show_early(self, run: "TipRun", part: dict, now: float) -> None:
         line = run.line
@@ -2378,7 +2381,9 @@ class Engine:
                 span["heard"] = why
                 return
             self.cd_heard.append((q, now))
-            self.topic_gate.record({"kind": "answer", "q": q}, asked, now, uid, reask=rep)
+            # theirs: a teammate's answer aloud covers a topic the other side opened with a heard card (review r5)
+            self.topic_gate.record({"kind": "answer", "q": q}, asked, now, uid, reask=rep,
+                                   theirs=line is not None and not ours)
         uk = self._ui_uk()
         card = codriver.heard_card(obj, uid, str(span.get("src") or ""), s_to_hms(now), uk, self.agent_fast())
         with self.lock:

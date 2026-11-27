@@ -21,7 +21,7 @@ requirement, a promise of the PM, a wrong number) and a tip from the PM's own li
    no to one question, or a clause with and one without a negation naming one number and name) is not shown.
 
 Topic sameness has its own matcher, not topic_similarity_min: the model's topic strings for one subject differ by
-language and inflection ("Ціни магазину і застосунку", "Синхронізація цін магазину", "Store and app prices"), so it
+language and inflection ("Ціни Ledgerly і Bluebird", "Синхронізація цін Ledgerly", "Ledgerly and Bluebird prices"), so it
 compares 5-letter stems by overlap of the smaller set; two topics with different numbers are two topics.
 
 No model, no network, no files: plain sets, a few per card.
@@ -172,6 +172,11 @@ def claim_text(card: dict) -> str:
     return ". ".join(s for s in (head, str(card.get("phrase") or ""), items) if s.strip())
 
 
+# after a negation: what is missing is knowledge, not the fact ("No information on X", "немає даних")
+UNKNOWN = set("""information info data details detail answer answers record records mention direct ready clear word
+news update інформації інфо даних деталей відповіді згадки прямої новин""".split())
+
+
 def _neg(w: str) -> bool:
     lw = w.lower()
     return lw in NEG or lw.endswith("n't")
@@ -201,6 +206,9 @@ def clauses(text: str) -> List[Tuple[bool, set]]:
                     at.append(i)
             first = False
             negs = [i for i, w in enumerate(ws) if _neg(w)]
+            # "No information on X", "немає даних про X": nothing is known, the clause states nothing either way
+            if any(i + 1 < len(ws) and ws[i + 1].lower() in UNKNOWN for i in negs):
+                continue
             near = any(0 < a - n <= 3 for n in negs for a in at)
             if anchors and (near or not negs):
                 out.append((near, anchors))
@@ -209,24 +217,36 @@ def clauses(text: str) -> List[Tuple[bool, set]]:
 
 YES = {"yes", "yeah", "yep", "так", "да", "авжеж"}
 NO = {"no", "nope", "ні", "нет"}
+# the first word stands alone: a comma, a full stop, a colon, a semicolon, a "!", a spaced dash or the end after it
+FIRST = re.compile(r"^[^\w]*(\w+)(?:\s*[,.;:!]|\s+[-\N{EN DASH}]\s|\s*$)")
+# codriver.not_found_card: the heard question's search found no answer (says so, then the nearest known thing)
+NOT_FOUND = re.compile(r"^\W*(?:No direct answer in the project|У проєкті прямої відповіді нема)", re.I)
+
+
+def no_claim(card: dict) -> bool:
+    """A card that answers nothing: the not-found answer to a heard card. It states no fact (its "Nearest: ..." is
+    a lead, not the answer), so it contradicts no card and no card contradicts it (review round 5)."""
+    return card.get("kind") == "answer" and bool(NOT_FOUND.match(str(card.get("gist") or "")))
 
 
 def verdict(card: dict) -> int:
-    """+1 / -1 when the card's answer opens with a yes or a no ("Mike asks if X: no, ..." / "Yes, X was ..."), else 0."""
+    """+1 / -1 when the card's answer opens with a stand-alone yes or no ("Mike asks if X: no, ..." / "Yes, X was
+    ..."), else 0. A word that opens a phrase is no verdict: "No ready answer", "No information on...", "No problem",
+    "Так само", "Так що" (review round 5)."""
     text = claim_text(card)
     if card.get("kind") == "answer" and ":" in text.split(".")[0]:
         text = text.split(":", 1)[1]           # "<who> asks if ...: no, ..." the answer follows the colon
-    ws = [w.lower() for w in _words(text)[:2]]
-    if ws[:2] == ["no", "ready"]:              # "No ready answer, searching" (engine.no_ready_answer) is no answer
-        return 0
-    return 1 if ws and ws[0] in YES else (-1 if ws and ws[0] in NO else 0)
+    m = FIRST.match(text)
+    w = m.group(1).lower() if m else ""
+    return 1 if w in YES else (-1 if w in NO else 0)
 
 
 def contradicts(a: dict, b: dict, anchors_min: int = 2, sim: float = 0.5) -> bool:
     """b says the opposite of a on one fact. Both are on one topic, and either their answers open with opposite yes
     and no, or a clause of each names the same fact (anchors_min shared anchors, the anchor sets at least 60% the
-    same, so "not in Phase 2" and "planned for Phase 3" are two facts) and one of them negates it."""
-    if overlap(topic_key(a), topic_key(b)) < sim:
+    same, so "not in Phase 2" and "planned for Phase 3" are two facts) and one of them negates it. A not-found
+    answer states nothing (no_claim)."""
+    if no_claim(a) or no_claim(b) or overlap(topic_key(a), topic_key(b)) < sim:
         return False
     va, vb = verdict(a), verdict(b)
     if va * vb == -1:
@@ -357,15 +377,22 @@ class TopicGate:
 
     # ---- the bookkeeping
     def record(self, card: dict, line_text: str, now: float, uid: str = "", reask: bool = False,
-               theirs: bool = False) -> None:
+               theirs: bool = False, opens: bool = True) -> None:
         """A card is on screen (a streamed gist too, then its full card under the same uid): its topic is fresh
         again; reask: it was shown as a re-ask (judge said so), counted once per uid; theirs: its trigger line is the
-        other side's."""
+        other side's. opens False: a warning or a tip from the PM's own line (never held) is kept for the
+        contradiction check only; it answers no topic, so a direct question after it is judged as new (review round
+        5). Its streamed gist, recorded before the trigger was known, leaves the topic it opened."""
         if not self.enabled:
             return
         uid = uid or "_" + str(id(card))      # "_": no uid of its own, a retract can not take it away
         self.shown = [s for s in self.shown if s.uid != uid and now - s.at <= float(self.cfg["contradiction_window_s"])]
         self.shown.append(Shown(uid, now, card))
+        if not opens:
+            for t in self.topics:
+                t.uids.discard(uid)
+            self.topics = [t for t in self.topics if t.uids]
+            return
         # a topic past its window is never matched again (judge, cover): dropped, not rescanned on every card
         w = float(self.cfg["window_s"])
         self.topics = [t for t in self.topics if now - t.last_at <= w or uid in t.uids]
@@ -428,6 +455,14 @@ def demote(card: dict) -> dict:
         if g.startswith(("🎯", "🔴")):
             card["gist"] = "🟠" + g[1:]
     return card
+
+
+def as_cfg(v) -> dict:
+    """The gate's settings from a config value: a dict as is, a plain true or false as "enabled" (review round 5:
+    "topic_gate": false left the gate on, true stopped the engine at start), anything else as none."""
+    if isinstance(v, bool):
+        return {"enabled": v}
+    return dict(v) if isinstance(v, dict) else {}
 
 
 def load_rules(root: Optional[Path] = None) -> dict:
@@ -543,7 +578,7 @@ def replay(recs: List[dict], lines: list, team: set, cfg: dict, trace: Optional[
             continue
         if rep:
             card = demote(dict(card))
-        gate.record(card, trigger, at, uid, reask=rep, theirs=theirs)
+        gate.record(card, trigger, at, uid, reask=rep, theirs=theirs, opens=not own)
         if kind == "typed":                     # never held: the cards it says the opposite of are taken away
             for s in gate.contradicted(card, at, uid):
                 gate.forget(s.uid)

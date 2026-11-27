@@ -678,3 +678,161 @@ def test_a_new_direct_question_on_a_covered_topic_gets_its_heard_card(tmp_path):
     eng.cd_heard.clear()
     eng._heard({"skip": True, "heard": q2}, span2, parse_line("[10:00:31] Other [S2] (en): " + q2, 4, "Me"))
     assert span2["heard"] == "topic_covered", span2
+
+
+# ---------- review round 5: a not-found answer is not a "no", a warning does not use up its topic ----------
+YES_TIP = {"kind": "tip", "topic": "Ledgerly sync scope", "phrase": "Yes, Ledgerly sync was in Stage 4."}
+
+
+def test_only_a_stand_alone_yes_or_no_is_a_verdict():
+    """Before: the first word alone decided, so "No direct answer...", "No information...", "No problem" read as a
+    no and "Так само", "Так що" as a yes."""
+    def tip(p):
+        return {"kind": "tip", "topic": "Ledgerly sync", "phrase": p}
+    for p in ("No, it moved to Stage 5.", "No.", "Nope - it moved.", "Ні, його перенесли.", "Ні"):
+        assert tg.verdict(tip(p)) == -1, p
+    for p in ("Yes, it was in Stage 4.", "Yes!", "Так, це було в Stage 4.", "Так"):
+        assert tg.verdict(tip(p)) == 1, p
+    for p in ("No information on Ledgerly sync timing yet.", "No problem, we can sync it.", "No ready answer, searching",
+              "Так само, як у Stage 4.", "Так що синхронізація пізніше.", "Yesterday it was in Stage 4."):
+        assert tg.verdict(tip(p)) == 0, p
+    assert tg.verdict({"kind": "answer", "q": "x", "gist": "🎯 Mike asks if Ledgerly was in Stage 4: no, it moved."}) == -1
+
+
+def _not_found(uk, near):
+    from livetips_m0 import codriver
+    body = codriver.not_found_card({"gist": near} if near else {}, uk)
+    return dict(body, kind="answer", q=YES["q"], uid="h1", trigger="heard_answer")
+
+
+NEAR = ["", "Ledgerly sync was not in Stage 4 of the old plan"]
+
+
+def test_a_not_found_heard_answer_does_not_take_its_heard_card_away(tmp_path):
+    """Before (review round 5): with a "yes" tip on screen, the English not-found answer to a heard card read as a "no",
+    was held and took the heard card away with nothing in its place. Its "Nearest: ..." with a negation did too."""
+    for uk in (False, True):
+        for i, near in enumerate(NEAR):
+            d = tmp_path / "{}{}".format(int(uk), i)
+            d.mkdir()
+            eng, _ = _meeting_engine(d, _resp())
+            with eng.lock:
+                eng.topic_gate.record(dict(YES_TIP, uid="t1"), YES["q"], 36001.0, "t1")
+            assert eng._answer_held(_not_found(uk, near), YES["q"], "heard", 36010.0) is False, (uk, near)
+            assert _retracts(d) == [], (uk, near)
+
+
+def test_a_not_found_answer_on_screen_does_not_hold_a_yes(tmp_path):
+    """The reverse order: the not-found answer is shown first, then a valid "yes" tip within a minute is not held."""
+    for uk in (False, True):
+        for i, near in enumerate(NEAR):
+            d = tmp_path / "{}{}".format(int(uk), i)
+            d.mkdir()
+            eng, _ = _meeting_engine(d, _resp())
+            assert eng._answer_held(_not_found(uk, near), YES["q"], "heard", 36001.0) is False
+            with eng.lock:
+                assert eng.topic_gate.contradiction(YES_TIP, 36010.0, "t2") is None, (uk, near)
+
+
+def test_a_typed_no_information_answer_does_not_take_a_yes_away(tmp_path):
+    eng, _ = _meeting_engine(tmp_path, _resp())
+    with eng.lock:
+        eng.topic_gate.record(dict(YES_TIP, uid="t1"), YES["q"], 36001.0, "t1")
+    for gist in ("🔎 No information on Ledgerly sync timing in Stage 4 yet.",
+                 "🔎 Немає інформації про терміни синхронізації Ledgerly у Stage 4."):
+        typed = {"kind": "answer", "q": YES["q"], "gist": gist}
+        assert eng._answer_held(typed, YES["q"], "ask", 36010.0) is False
+        assert _retracts(tmp_path) == [], gist
+        # nor a "no" tip: knowing nothing says neither yes nor no
+        assert not tg.contradicts(NO, typed) and not tg.contradicts(typed, NO), gist
+    # a real "no" still takes it away
+    no = {"kind": "answer", "q": YES["q"], "gist": "🔎 No, Ledgerly sync was not in Stage 4."}
+    assert eng._answer_held(no, YES["q"], "ask", 36011.0) is False
+    assert _retracts(tmp_path) == ["t1"]
+
+
+WARN = "[10:00:00] Other [S2] (en): We also need the Ledgerly export to go to Boxwell."
+ASK = "[10:00:25] Other [S2] (en): Alex, when will the Ledgerly export to Boxwell ship?"
+
+
+def _warn_then_ask_resp():
+    n = {"i": 0}
+
+    def resp(model, user):
+        if "ROLE classify" in user:
+            return json.dumps({"need_tip": True, "level": "orange", "trigger": "question_any", "topic": "export"})
+        n["i"] += 1
+        first = n["i"] == 1
+        return json.dumps({"gist": ("🟠 New ask: Ledgerly export to Boxwell" if first else
+                                    "🎯 Mike asks when the Ledgerly export to Boxwell ships"),
+                           "level": "orange" if first else "red",
+                           "topic": "Ledgerly export to Boxwell" if first else "Boxwell export ship date",
+                           "trigger": "new_requirement" if first else "direct_question",
+                           "phrase": "Ledgerly export to Boxwell is not in the current scope." if first else
+                                     "The Ledgerly export to Boxwell ships with the next release."})
+    return resp
+
+
+def test_a_warning_does_not_use_up_its_topic(tmp_path):
+    """Before (review round 5): a warning is never held but was recorded as the topic's card, so a direct question
+    on it 25 s later was judged a re-ask with too few new words and got no card at all."""
+    eng, clock = _meeting_engine(tmp_path, _warn_then_ask_resp(), answer_any=True)
+    _feed(eng, clock, WARN, 1, 36001)
+    _feed(eng, clock, ASK, 2, 36026)
+    tips, timing = _out(tmp_path)
+    full = _shown(tips)
+    assert len(full) == 2, (full, [s.get("outcome") for s in timing])
+    assert full[1]["level"] == "red", full[1]
+
+
+def test_a_streamed_gist_of_a_warning_leaves_its_topic(tmp_path):
+    """Live the first line streams before the trigger, so it is recorded as opening its topic; once the full card
+    turns out a warning, that record goes, and the direct question after it is new."""
+    from livetips_m0.engine import TipRun
+    from livetips_m0.transcript import parse_line
+    eng, clock = _meeting_engine(tmp_path, _resp(), answer_any=True)
+    clock["t"] = 36001
+    run = TipRun(parse_line(WARN, 1, "Me"), "question_any", {"line_id": 1}, None, "a1-1")
+    eng._early_gist(run, '{"gist": "🟠 Ledgerly export to Boxwell", "level": "orange", '
+                         '"topic": "Ledgerly export to Boxwell", "phrase": "We')
+    assert run.shown is True and eng.topic_gate.topics, run.span
+    with eng.diet_lock, eng.lock:
+        eng._topic_record(run, {"kind": "tip", "level": "orange", "topic": "Ledgerly export to Boxwell",
+                                "trigger": "new_requirement", "phrase": "Ledgerly export to Boxwell is new."}, 36003.0)
+    assert not eng.topic_gate.topics, eng.topic_gate.topics
+    assert eng.topic_gate.judge({"topic": "Ledgerly export to Boxwell"}, ASK, 36026.0, "a2-1",
+                                direct=True) == (None, False)
+
+
+def test_replay_a_warning_does_not_open_its_topic(tmp_path):
+    cards = [{"kind": "tip", "engine": "app", "uid": "a1", "src": "10:00:00", "at": "10:00:02", "level": "red",
+              "topic": "Ledgerly export to Boxwell", "trigger": "new_requirement", "gist": "🔴 New ask: Ledgerly export"},
+             {"kind": "tip", "engine": "app", "uid": "a2", "src": "10:00:25", "at": "10:00:27", "level": "red",
+              "topic": "Ledgerly export to Boxwell", "trigger": "direct_question",
+              "gist": "🎯 Mike asks when the Ledgerly export to Boxwell ships"}]
+    md = _saved_call(tmp_path, cards, [("10:00:00", "Other [S2] (en)", WARN.split(": ", 1)[1]),
+                                       ("10:00:25", "Other [S2] (en)", ASK.split(": ", 1)[1])])
+    _, _, after, dropped = tg.load_saved(md)
+    assert not dropped, dropped
+    assert [c["level"] for c in after if c.get("kind") == "tip"] == ["red", "red"]
+
+
+def test_a_plain_true_or_false_config_switches_the_gate(tmp_path):
+    """Before: "topic_gate": false left the gate on and "topic_gate": true stopped the engine at start."""
+    assert tg.as_cfg(False) == {"enabled": False} and tg.as_cfg(True) == {"enabled": True}
+    assert tg.as_cfg(None) == {} and tg.as_cfg({"window_s": 60}) == {"window_s": 60}
+    for v in (False, True):
+        d = tmp_path / str(v)
+        d.mkdir()
+        eng, _ = _meeting_engine(d, _resp(), topic_gate=v)
+        assert eng.topic_gate.enabled is v
+
+
+def test_a_teammate_answer_covers_a_topic_opened_by_a_heard_card(tmp_path):
+    from livetips_m0.transcript import parse_line
+    eng, _ = _meeting_engine(tmp_path, _resp())
+    eng._start_deep = lambda q, kind, auto=False: None
+    q = "When will the Ledgerly export to Boxwell ship"
+    eng._heard({"skip": True, "heard": q}, {"line_id": 3, "src": "10:00:30"},
+               parse_line("[10:00:30] Other [S2] (en): " + q, 3, "Me"))
+    assert eng.topic_gate.topics and eng.topic_gate.topics[0].theirs

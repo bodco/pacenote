@@ -13,15 +13,18 @@ Pacenote. Earlier versions are described in the commit messages and in
   follow-ups stop, except a new direct question to you in new words (shown orange, its "heard, searching" card
   too). "Let me check and get back to you" is no answer: follow-ups keep coming. A card on a topic already
   answered is never red, its short first line neither (a red first line waits the moment it takes for its topic):
-  red stays for a new direct question. A card that says the opposite of one shown in the last minute on the same fact ("X was in Phase 2" and
-  "X was not in Phase 2") is not shown; when the later one is the answer to your own question (always shown), the
+  red stays for a new direct question. A warning (a new requirement, your promise, a wrong number) and a tip on
+  your own line are never held and do not use up their topic, so a direct question on it right after is judged as
+  a new question (the usual limits still apply). A card that says the opposite of one shown in the last minute on the same fact ("X was in Phase 2" and
+  "X was not in Phase 2", or a stand-alone "yes" and "no"; "No information on...", "Так само" or a search that found
+  nothing are no "no" or "yes") is not shown; when the later one is the answer to your own question (always shown), the
   earlier automatic tip, "heard, searching" card or quick "searching" answer is taken away instead (on that call the
   quick answer to a typed question said "no" and its folder search said "yes" 6 seconds later, both stayed on
   screen). This covers the automatic tips, the "heard, searching" card and the answers of
   the searches Pacenote starts by itself; HELP NOW, your typed questions and anything on an interview call (with
   your role set) are never held. Two subjects of one product ("Ledgerly pricing" and "Ledgerly roadmap") are two
   topics, not one. No extra AI call, tips come as fast as before. On that saved call the same cards through the new
-  check give 32 instead of 64 (by the quality numbers: 30 tips instead of 57, repeats 6 instead of 27, at most 2 per
+  check give 33 instead of 64 (by the quality numbers: 31 tips instead of 57, repeats 6 instead of 27, at most 2 per
   topic instead of 9, the lag the same).
   `python -m livetips_m0.topic_gate --md <call>.app.md` shows it for any saved call; limits in `rules/diet.yaml >
   topic_gate`.
