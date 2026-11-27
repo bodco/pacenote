@@ -180,29 +180,102 @@ final class ShotMode: NSObject, NSApplicationDelegate {
         next()
     }
 
-    /// PB-137: which view gets the mouse-down on the floating strip, written to shots.log (nothing is clicked).
-    /// The grip must hit CardGrip (it starts the drag); the mark shows whether a window-background drag could start there.
+    /// PB-137: a pass/fail check of the floating strip's drag, run at the end of --shots on the real panel setup
+    /// (FloatingCallController.makePanel), offscreen and with a probe-only autosave name (the user's saved place is never touched).
+    /// 1) every point of the grip hits the grip view and no other point does, so a drag never lands on a button;
+    /// 2) the points outside the grip that could start a window-background drag are counted: main has no grip, so 0 there is
+    ///    the reproduction of the bug (no place on the strip could start a drag);
+    /// 3) a synthetic mouse-down on the grip reaches the drag, one on the mark does not (the live drag loop is replaced by a
+    ///    counter, because a synthetic event cannot drive it; no button is clicked);
+    /// 4) a moved strip is saved, and the next call's panel opens at the same place and keeps it.
+    /// Any failure is written to shots.log and stderr and ends --shots with exit code 2.
     func stripDragProbe() {
+        let name = "PB137ProbeStrip", key = "NSWindow Frame PB137ProbeStrip"
+        UserDefaults.standard.removeObject(forKey: key)
         let host = NSHostingView(rootView: FloatingCallControls(model: FloatingCallModel()))
-        let w = NSPanel(contentRect: NSRect(x: -40000, y: -40000, width: FloatingCallControls.width, height: 300),
-                        styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        w.isReleasedWhenClosed = false
-        w.isMovableByWindowBackground = true
-        w.contentView = host
-        w.setContentSize(host.fittingSize)
+        let w = FloatingCallController.makePanel(host, autosave: name)
+        w.setFrameOrigin(NSPoint(x: -40000, y: -40000))
         w.orderFrontRegardless()
+        var fails: [String] = []
+        func finish() {
+            UserDefaults.standard.removeObject(forKey: key)
+            if fails.isEmpty { log("pb137 strip probe: OK"); next(); return }
+            let m = "FAILED pb137 strip probe: " + fails.joined(separator: "; ")
+            log(m); FileHandle.standardError.write((m + "\n").data(using: .utf8)!)
+            exit(2)
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in
             host.layoutSubtreeIfNeeded()
-            func probe(_ fromTop: CGFloat) -> String {
-                let y = host.isFlipped ? fromTop : host.bounds.height - fromTop
-                let v = host.hitTest(host.convert(NSPoint(x: host.bounds.midX, y: y), to: host.superview))
-                return "\(v.map { String(describing: type(of: $0)) } ?? "nil") canMove=\(v?.mouseDownCanMoveWindow ?? false)"
+            func views(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(views) }
+            guard let grip = views(host).first(where: { $0 is StripGripView }) else {
+                fails.append("no grip view in the strip"); w.orderOut(nil); w.close(); finish(); return
             }
-            // padding 8, then the grip (CardGrip.height), spacing 4, the mark (34 pt)
-            let line = "pb137 strip probe: grip=" + probe(8 + CardGrip.height / 2) + "; mark=" + probe(8 + CardGrip.height + 4 + 17)
-            log(line); print(line); fflush(stdout)
-            w.orderOut(nil); w.contentView = nil; w.close()
-            next()
+            let g = grip.convert(grip.bounds, to: host)
+            let gripTop = host.isFlipped ? g.minY : host.bounds.height - g.maxY
+            if g.height < CardGrip.height - 0.5 || g.width < FloatingCallControls.width - 1 || gripTop > 9 {
+                fails.append("grip frame \(g) in a strip of \(host.bounds.size), expected full width at the top")
+            }
+            // 1) and 2): a grid over the whole strip.
+            var inGrip = 0, gripMiss = 0, outside = 0, outsideOnGrip = 0, outsideMovable = 0
+            for y in stride(from: CGFloat(1), to: host.bounds.height, by: 2) {
+                for x in stride(from: CGFloat(4), to: host.bounds.width - 3, by: 4) {
+                    let p = NSPoint(x: x, y: y)
+                    let v = host.hitTest(host.convert(p, to: host.superview))
+                    let onGrip = v.map { $0 === grip || $0.isDescendant(of: grip) } ?? false
+                    if g.insetBy(dx: 0.5, dy: 0.5).contains(p) { inGrip += 1; if !onGrip { gripMiss += 1 } }
+                    else if !g.insetBy(dx: -0.5, dy: -0.5).contains(p) {
+                        outside += 1
+                        if onGrip { outsideOnGrip += 1 }
+                        if v?.mouseDownCanMoveWindow == true { outsideMovable += 1 }
+                    }
+                }
+            }
+            log("pb137 strip probe: grip \(g), \(inGrip - gripMiss) of \(inGrip) grip points hit the grip; "
+                + "\(outsideOnGrip) of \(outside) other points hit the grip; \(outsideMovable) other points can start a window-background drag")
+            if inGrip == 0 || gripMiss > 0 { fails.append("\(gripMiss) of \(inGrip) grip points miss the grip") }
+            if outsideOnGrip > 0 { fails.append("\(outsideOnGrip) points outside the grip hit it (a button could start a drag)") }
+            // 3) synthetic clicks. Background moving is off for them so AppKit never starts its own live drag loop.
+            w.isMovableByWindowBackground = false
+            var drags = 0
+            StripGripView.dragOverride = { _ in drags += 1 }
+            func click(fromTop: CGFloat) {
+                let p = NSPoint(x: host.bounds.midX, y: host.isFlipped ? fromTop : host.bounds.height - fromTop)
+                for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    if let e = NSEvent.mouseEvent(with: type, location: host.convert(p, to: nil), modifierFlags: [],
+                                                  timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber,
+                                                  context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0) {
+                        w.sendEvent(e)
+                    }
+                }
+            }
+            click(fromTop: gripTop + g.height / 2)
+            let gripDrags = drags
+            click(fromTop: gripTop + g.height + 4 + 17)      // the mark: spacing 4, then the middle of its 34 pt
+            StripGripView.dragOverride = nil
+            w.isMovableByWindowBackground = true
+            log("pb137 strip probe: mouse-down on the grip started \(gripDrags) drag(s), on the mark \(drags - gripDrags)")
+            if gripDrags != 1 { fails.append("a mouse-down on the grip started \(gripDrags) drags, expected 1") }
+            if drags != gripDrags { fails.append("a mouse-down on the mark started a grip drag") }
+            // 4) position restore. Hidden first, so the probe never shows on a display.
+            w.orderOut(nil)
+            guard let vis = NSScreen.main?.visibleFrame else {
+                fails.append("no main display for the restore check"); w.close(); finish(); return
+            }
+            let target = NSPoint(x: vis.minX + 40, y: vis.minY + 40)
+            w.setFrameOrigin(target)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [self] in
+                if UserDefaults.standard.string(forKey: key) == nil { fails.append("the moved strip was not saved") }
+                let w2 = FloatingCallController.makePanel(NSHostingView(rootView: FloatingCallControls(model: FloatingCallModel())), autosave: name)
+                let kept = FloatingStripPlacement.origin(frame: w2.frame, screens: NSScreen.screens.map(\.visibleFrame),
+                                                         main: NSScreen.main?.visibleFrame, dragging: false)
+                log("pb137 strip probe: moved to \(target), next panel opens at \(w2.frame.origin), placement keeps \(kept)")
+                if abs(w2.frame.minX - target.x) > 0.5 || abs(w2.frame.minY - target.y) > 0.5 {
+                    fails.append("the next panel opened at \(w2.frame.origin), expected \(target)")
+                }
+                if kept != w2.frame.origin { fails.append("placement moved a restored strip to \(kept)") }
+                w2.close(); w.close()
+                finish()
+            }
         }
     }
 

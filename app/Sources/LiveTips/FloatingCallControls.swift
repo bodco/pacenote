@@ -11,9 +11,14 @@ final class FloatingCallController {
     init(app: AppDelegate) {
         model.app = app
         // 2026-11-05 (owner): a narrow vertical strip with the mark on top instead of a wide card with empty space.
-        let host = NSHostingView(rootView: FloatingCallControls(model: model))
-        window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: FloatingCallControls.width, height: 300),
-                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        // a new name: the old card's saved frame (348 pt wide) must not size the strip
+        window = Self.makePanel(NSHostingView(rootView: FloatingCallControls(model: model)), autosave: "PacenoteFloatingStrip")
+    }
+
+    /// The strip's panel, shared with shot mode's PB-137 probe so the probe checks the real setup and position restore.
+    static func makePanel(_ host: NSView, autosave: String) -> NSPanel {
+        let window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: FloatingCallControls.width, height: 300),
+                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         window.contentView = host
         window.level = .floating
         window.hidesOnDeactivate = false
@@ -27,9 +32,9 @@ final class FloatingCallController {
         if let screen = NSScreen.main?.visibleFrame {
             window.setFrameOrigin(NSPoint(x: screen.maxX - FloatingCallControls.width - 16, y: screen.midY - window.frame.height / 2))
         }
-        // a new name: the old card's saved frame (348 pt wide) must not size the strip
-        _ = window.setFrameUsingName("PacenoteFloatingStrip")
-        _ = window.setFrameAutosaveName("PacenoteFloatingStrip")
+        _ = window.setFrameUsingName(autosave)
+        _ = window.setFrameAutosaveName(autosave)
+        return window
     }
 
     func refresh(_ status: EngineStatus, config: AppConfig) {
@@ -286,8 +291,19 @@ final class MenuAction: NSObject {
     @objc func run(_ sender: Any?) { f() }
 }
 
-/// The AppKit side of the strip's grip: the same transparent drag view as the tip card's.
+/// The AppKit side of the strip's grip: the same transparent drag view as the tip card's (Prompter.swift CardGrip).
 struct StripGrip: NSViewRepresentable {
-    func makeNSView(context: Context) -> CardGrip { CardGrip() }
-    func updateNSView(_ view: CardGrip, context: Context) {}
+    func makeNSView(context: Context) -> StripGripView { StripGripView() }
+    func updateNSView(_ view: StripGripView, context: Context) {}
+}
+
+final class StripGripView: NSView {
+    /// Shot mode's probe only: receives the mouse-down instead of the live window drag, which a synthetic event cannot drive.
+    static var dragOverride: ((NSEvent) -> Void)?
+    override var mouseDownCanMoveWindow: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) {
+        if let f = Self.dragOverride { f(event) } else { window?.performDrag(with: event) }
+    }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
 }
