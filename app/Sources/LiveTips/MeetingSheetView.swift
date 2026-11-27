@@ -19,12 +19,49 @@ final class SheetDoc: ObservableObject {
 
     func reload() { sheet = SheetCache.shared.load(path) }
 
+    /// PB-100: the last deleted fact while its Undo is offered (until the next change, or 10 seconds).
+    @Published var undo: SheetEdit.DeletedFact?
+    private var undoToken = 0
+    private var undoFile: Data?           // the file before the delete: Undo lays back the keys the app does not model
+
     /// Apply a change, save it, then let the sidecar compute readiness again (auto questions, old facts).
     func change(_ f: (inout MeetingSheet) -> Bool) {
-        guard var s = sheet, f(&s) else { return }
+        undo = nil
+        apply(f)
+    }
+
+    /// PB-100: delete a fact with Undo instead of a confirm dialog; the delete is kept on Refresh like an edit.
+    func delete(factID: String) {
+        var gone: SheetEdit.DeletedFact?
+        undo = nil
+        let before = try? Data(contentsOf: URL(fileURLWithPath: (path as NSString).expandingTildeInPath))
+        let saved = apply { s in gone = SheetEdit.deleteFact(&s, factID: factID); return gone != nil }
+        guard saved, let gone else { return }             // a failed save shows its note, not an Undo
+        undo = gone
+        undoFile = before
+        undoToken += 1
+        let t = undoToken
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
+            MainActor.assumeIsolated { if let self, self.undoToken == t { self.undo = nil } }
+        }
+    }
+
+    func undoDelete() {
+        guard let d = undo else { return }
+        undo = nil
+        apply(layBack: undoFile) { SheetEdit.restoreFact(&$0, d) }
+    }
+
+    @discardableResult
+    private func apply(layBack raw: Data? = nil, _ f: (inout MeetingSheet) -> Bool) -> Bool {
+        guard var s = sheet, f(&s) else { return false }
         sheet = s
-        guard SheetCache.shared.save(s, to: path) else { note = L("sheet.ui.err.save"); return }
+        guard SheetCache.shared.save(s, to: path) else { note = L("sheet.ui.err.save"); return false }
+        if let raw {                                                    // PB-100: e.g. a question's keywords
+            do { try MeetingSheetIO.layBack(raw, to: path) } catch { note = L("sheet.ui.err.save") }
+        }
         recheck()
+        return true
     }
 
     func recheck() {
@@ -46,7 +83,9 @@ struct MeetingSheetTab: View {
     var onRefresh: () -> Void
     var onEditBlocks: () -> Void
     var onCompare: (Int) -> Void = { _ in }
-    @State private var width: CGFloat = 0        // 0.10.0 (Meeting Sheet, polish): the right column only on a wide page
+    var onMethod: ((String) -> Void)? = nil      // PB-111: set where the call is known
+    var call: StartCallModel? = nil              // PB-111: the call of this sheet (its method, live or not)
+    @State private var width: CGFloat = 0       // 0.10.0 (Meeting Sheet, polish): the right column only on a wide page
 
     var body: some View {
         if let s = doc.sheet {
@@ -59,9 +98,13 @@ struct MeetingSheetTab: View {
                         let d = SheetDiffCounts.of(s)
                         if !d.isEmpty { diffBanner(s, d) }
                         if !doc.note.isEmpty { Text(doc.note).font(PN.Font.caption).foregroundStyle(PN.C.pending) }
+                        // PB-100: the last fact of a block deleted and the block is no longer shown: Undo stays here
+                        if let u = doc.undo, !(u.blockID == s.block(.myFocus)?.id ? myFocusShown(s) : s.shownBlocks.contains(where: { $0.id == u.blockID })) {
+                            PageCard(spacing: 4) { SheetUndoRow(doc: doc, undo: u) }
+                        }
                         myFocus(s).id("sheet-block-" + (s.block(.myFocus)?.id ?? "my_focus"))
                         ForEach(s.shownBlocks.filter { $0.type != .myFocus }) { b in
-                            SheetBlockCard(doc: doc, block: b, onRefresh: onRefresh).id("sheet-block-" + b.id)
+                            SheetBlockCard(doc: doc, block: b, onRefresh: onRefresh, onMethod: onMethod, call: call).id("sheet-block-" + b.id)
                         }
                         hiddenLine(s)
                     }
@@ -140,6 +183,7 @@ struct MeetingSheetTab: View {
                     }
                 }
                 ForEach(extra) { f in SheetFactRow(doc: doc, fact: f) }
+                if let u = doc.undo, u.blockID == b.id { SheetUndoRow(doc: doc, undo: u) }   // PB-100
             }
         }
     }
@@ -249,6 +293,8 @@ struct SheetBlockCard: View {
     @ObservedObject var doc: SheetDoc
     let block: SheetBlock
     var onRefresh: () -> Void
+    var onMethod: ((String) -> Void)? = nil      // PB-111: the call's method follows a pick in the header
+    var call: StartCallModel? = nil              // PB-111: to show (and refresh) a block built with another method
     @ObservedObject var lib = SheetLibrary.shared
     @State private var confirmDelete = false
     @State private var adding = false
@@ -259,19 +305,42 @@ struct SheetBlockCard: View {
             PageLabel(text: block.title) {
                 HStack(spacing: 8) {
                     if block.type == .qualification {
-                        Menu(L("sheet.ui.method", ["m": SalesMethods.shared.label(block.method ?? "bant")])) {   // S1: names, not keys
-                            ForEach(lib.methods, id: \.self) { m in
-                                Button(SalesMethods.shared.label(m)) { doc.change { SheetEdit.setMethod(&$0, blockID: block.id, method: m) } }
+                        // PB-111 (SX4): with the call known, a pick changes the sheet and the call's method (Sales
+                        // on), so prep, tips and summary agree; without it (an old version) the method is only shown
+                        if let onMethod, pickable {
+                            Menu(L("sheet.ui.method", ["m": SalesMethods.shared.label(block.method ?? SalesMethod.defaultKey)])) {   // S1: names, not keys
+                                ForEach(lib.methods, id: \.self) { m in
+                                    Button(SalesMethods.shared.label(m)) { doc.change { SheetEdit.setMethod(&$0, blockID: block.id, method: m) }; onMethod(m) }
+                                }
                             }
+                            .onAppear { SalesMethods.shared.load() }
+                            .menuStyle(.borderlessButton).fixedSize().font(PN.Font.caption)
+                            .help(L("sheet.ui.method.help"))
+                        } else {
+                            Text(L("sheet.ui.method", ["m": SalesMethods.shared.label(block.method ?? SalesMethod.defaultKey)]))
+                                .onAppear { SalesMethods.shared.load() }
+                                .fixedSize().font(PN.Font.caption).foregroundStyle(PN.C.text2)
+                                .help(onMethod != nil ? L("sheet.ui.method.live") : "")
                         }
-                        .onAppear { SalesMethods.shared.load() }
-                        .menuStyle(.borderlessButton).fixedSize().font(PN.Font.caption)
                     }
                     if block.editedByUser { Label(L("sheet.ui.status.edited"), systemImage: "pencil").font(PN.Font.caption).foregroundStyle(PN.C.docs) }
                     menu
                 }
             }
             .padding(.bottom, 4)
+            if block.type == .qualification, let c = SalesMethod.staleBlock(call: callMethod, block: block.method) {
+                // PB-111: the sheet was prepared with another method than the call's (changed in Get ready later)
+                HStack(spacing: 8) {
+                    Label(L("sheet.ui.method.stale", ["a": SalesMethods.shared.label(block.method ?? SalesMethod.defaultKey),
+                                                      "b": SalesMethods.shared.label(c)]), systemImage: "exclamationmark.triangle")
+                        .font(PN.Font.caption).foregroundStyle(PN.C.pending).fixedSize(horizontal: false, vertical: true)
+                    if call?.isLiveCall == false {     // during the call: Prepare again in the call window
+                        Button(L("sheet.ui.refresh")) { SheetActions.refresh(doc: doc, blocks: [block.id], call: call); onRefresh() }
+                            .buttonStyle(.pnSecondary)
+                    }
+                }
+                .padding(.bottom, 4)
+            }
             if block.type == .verbatim {
                 SheetVerbatimBody(block: block)       // PB-102: the copy as it is, or why it failed
             } else if block.facts.isEmpty {
@@ -279,6 +348,7 @@ struct SheetBlockCard: View {
             }
             // 0.10.0 (Meeting Sheet, round 2): a value replaced by a newer one shows as "was X" under the newer fact
             ForEach(shownFacts) { f in SheetFactRow(doc: doc, fact: f) }
+            if let u = doc.undo, u.blockID == block.id { SheetUndoRow(doc: doc, undo: u) }   // PB-100
             if adding {
                 HStack(spacing: 8) {
                     TextField(L("sheet.ui.fact.addPh"), text: $newText).textFieldStyle(.roundedBorder).onSubmit(add)
@@ -293,6 +363,11 @@ struct SheetBlockCard: View {
             Button(L("common.cancel"), role: .cancel) {}
         }
     }
+
+    /// PB-111: the call's method (nil with Sales off or no call known).
+    private var callMethod: String? { call.flatMap { SalesMethod.forCall(enabled: $0.salesActive, chosen: $0.salesMethod) } }
+    /// PB-111: no pick in the header while the call runs with Sales on (the live tips keep their method).
+    private var pickable: Bool { call.map { SalesMethod.headerPickable(salesOn: $0.salesActive, live: $0.isLiveCall) } ?? true }
 
     /// 0.10.0 (Meeting Sheet, smoke): one row per conflict (the mockup S6: both values and Use A / Use B in one box);
     /// the other side of the pair is not shown a second time with the same box. Replaced facts show as "was X".
@@ -392,7 +467,24 @@ enum SheetVerbatimText {
     }
 }
 
-/// One fact: label, text, source numbers, status chip, diff mark, inline edit, the conflict choice.
+/// PB-100: the line left where a fact was deleted: its text and Undo (gone after 10 seconds or the next change).
+struct SheetUndoRow: View {
+    @ObservedObject var doc: SheetDoc
+    let undo: SheetEdit.DeletedFact
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "trash").foregroundStyle(PN.C.text3)
+            Text(L("sheet.ui.fact.deleted", ["v": undo.fact.label.map { $0 + ": " + undo.fact.text } ?? undo.fact.text]))
+                .font(PN.Font.caption).foregroundStyle(PN.C.text3).lineLimit(1).truncationMode(.tail)
+            Spacer(minLength: 4)
+            Button(L("sheet.ui.fact.undo")) { doc.undoDelete() }.buttonStyle(.pnTertiary)
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+/// One fact: label, text, source numbers, status chip, diff mark, inline edit, delete with Undo, the conflict choice.
 struct SheetFactRow: View {
     @ObservedObject var doc: SheetDoc
     let fact: SheetFact
@@ -443,6 +535,9 @@ struct SheetFactRow: View {
             Spacer(minLength: 4)
             Button { start() } label: { Image(systemName: "pencil").foregroundStyle(PN.C.text3) }
                 .buttonStyle(.plain).help(L("sheet.ui.fact.edit")).accessibilityLabel(L("sheet.ui.fact.edit"))
+            // PB-100: delete next to edit, with Undo instead of a confirm dialog
+            Button { doc.delete(factID: fact.id) } label: { Image(systemName: "trash").foregroundStyle(PN.C.text3) }
+                .buttonStyle(.plain).help(L("sheet.ui.fact.delete")).accessibilityLabel(L("sheet.ui.fact.delete"))
         }
     }
 
@@ -549,6 +644,7 @@ struct SheetReadinessTab: View {
                     Text(summary(b)).font(PN.Font.body).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
                     Text(L("sheet.ui.ready.rules", ["preset": lib.preset(s.preset)?.name ?? s.preset])).font(PN.Font.caption).foregroundStyle(PN.C.text3)
                 }
+                if let u = doc.undo { PageCard(spacing: 4) { SheetUndoRow(doc: doc, undo: u) } }   // PB-100: a conflict fact deleted here
                 if !gaps.isEmpty {
                     PageCard(spacing: 4) {
                         PageLabel(text: L("sheet.ui.ready.gaps"))
@@ -876,7 +972,8 @@ private struct SheetWindowBody: View {
     var body: some View {
         Group {
         ScrollView {
-            MeetingSheetTab(doc: doc, onRefresh: {}, onEditBlocks: { SheetPrepWindow.show(model, mode: .expert, step: 2) })
+            MeetingSheetTab(doc: doc, onRefresh: {}, onEditBlocks: { SheetPrepWindow.show(model, mode: .expert, step: 2) },
+                            onMethod: { model.adoptSheetMethod($0) }, call: model)     // PB-111: read only while live with Sales on
                 .padding(20)
         }
         .background(PN.C.bg)

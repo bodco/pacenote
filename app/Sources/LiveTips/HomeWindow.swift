@@ -128,6 +128,7 @@ struct HomeView: View {
     @ObservedObject var register = Register.shared
     @ObservedObject var ntasks = NotionTasks.shared
     @ObservedObject var auto = AutoStart.shared            // Pacenote 0.8: "Start tips for ...?" when a call begins
+    @ObservedObject private var callStart = CallStartState.shared     // PB-99: Starting... on the Start button at once
     @State private var now = Date()
     @State private var status = EngineStatus()
     @State private var note = ""
@@ -385,6 +386,7 @@ struct HomeView: View {
         VStack(alignment: .leading, spacing: 10) {
             if demo && Self.shotState == "banners" { demoBanners }
             if let e = auto.suggestion, !live { autoBanner(e) }
+            KeyRejectedHomeLine()  // PB-97: an API key the provider rejected, with Fix
             UpdateHomeLine()      // 0.23.0 (Bohdan 18.11): the update banner at the top
             InvitesHomeLine()     // 0.17.0 (B6b): "Mike invited you to Acme · Join…"
             OrgSetupHomeLine()    // 0.17.0 (5.3): "Acme is ready. Set it up…" for its owner
@@ -396,10 +398,12 @@ struct HomeView: View {
     /// Pacenote 0.8 (idea 08): "Start tips for Orbit weekly?" when a meeting app is on at a calendar call.
     private func autoBanner(_ e: CalendarService.CalEvent) -> some View {
         let m = auto.model(for: e)
+        let starting = callStart.starting != nil       // PB-99: Starting... with a spinner, no second click
         return HomeBanner(icon: "◉", title: L("auto.title", ["title": e.title]),
                           sub: m.target.isEmpty ? L("auto.chooseProject") : L("auto.body", ["project": m.targetName]),
                           edge: PN.C.rec, iconFill: PN.C.rec, iconInk: .white,
-                          later: (L("auto.notNow"), { auto.dismiss() }), go: L("home.startTips")) { auto.accept() }
+                          later: (L("auto.notNow"), { auto.dismiss() }), go: starting ? L("call.starting") : L("home.startTips"),
+                          goDisabled: starting, busy: starting) { auto.accept() }
     }
 
     /// Shot mode only: the four banners of the board, on demo data.
@@ -664,9 +668,25 @@ struct HomeView: View {
         var second: String
         var secondPlay = false
         var secondRun: () -> Void
+        var secondBusy = false             // PB-99: the second button is a Start being started: Starting..., disabled
     }
 
+    /// PB-99: while a call is being started, its Start button says Starting... and takes no click (a primary Start shows
+    /// like a running preparation, a second one is disabled with a spinner).
     private func heroActions(_ r: Ahead, _ st: CallState) -> HeroActions {
+        var a = heroActions0(r, st)
+        guard callStart.starting != nil else { return a }
+        switch st {
+        case .live where !live, .noBrief:
+            a.primary = L("call.starting"); a.busy = 0; a.run = {}
+        case .live: break                  // a live call: Switch asks first, nothing starts from the click
+        default:
+            a.secondBusy = true; a.secondRun = {}
+        }
+        return a
+    }
+
+    private func heroActions0(_ r: Ahead, _ st: CallState) -> HeroActions {
         switch st {
         case .ready:
             return HeroActions(primary: L("home.viewBrief"), run: { openCall(r) }, second: L("home.startCall"), secondPlay: true, secondRun: { start(r) })
@@ -715,12 +735,15 @@ struct HomeView: View {
 
     private func heroSecond(_ a: HeroActions, height: CGFloat) -> some View {
         Button(action: a.secondRun) {
-            HStack(spacing: 8) {
-                if a.secondPlay { Image(systemName: "play").font(.system(size: height >= 44 ? 12 : 10, weight: .bold)) }
-                Text(a.second)
+            if a.secondBusy { CallStartLabel(title: a.second, busy: true) }     // PB-99
+            else {
+                HStack(spacing: 8) {
+                    if a.secondPlay { Image(systemName: "play").font(.system(size: height >= 44 ? 12 : 10, weight: .bold)) }
+                    Text(a.second)
+                }
             }
         }
-        .buttonStyle(PNOutlineButtonStyle(height: height)).fixedSize()
+        .buttonStyle(PNOutlineButtonStyle(height: height)).fixedSize().disabled(a.secondBusy)
     }
 
     @ViewBuilder private func heroButtons(_ r: Ahead, _ st: CallState, link: Bool) -> some View {
@@ -1305,8 +1328,8 @@ struct HomeView: View {
         if live {
             upnext.save(m)
             app.confirmSwitch(to: m, on: HomeWindow.window)
-        } else if let e = app.launch(m) {
-            note = e
+        } else {
+            app.launchAsync(m) { e in if let e { note = e } }     // PB-99: Starting... at once, the slow part off the main thread
         }
     }
 

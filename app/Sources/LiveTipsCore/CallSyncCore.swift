@@ -302,7 +302,21 @@ public enum CallSync {
 
     /// 0.12.2 (L3): a server older than 0.4.0 has no risks part (404 or 405): skip it quietly, never treat it as
     /// "the call is gone".
-    public static func partMissing(_ name: String, status: Int) -> Bool { name == "risks" && (status == 404 || status == 405) }
+    /// PB-113: the same for the sales part, which a server before the scorecard does not have.
+    public static func partMissing(_ name: String, status: Int) -> Bool {
+        ["risks", "sales"].contains(name) && (status == 404 || status == 405)
+    }
+
+    /// PB-113 (SX6): <stem>.sales.json, written after a call with Sales on.
+    public static func salesPath(transcript t: String) -> String { CallLayout.sidecar(stem(t), ".sales.json") }
+
+    /// PB-113 (SX6): the sales part (SalesScore.teamBody: scores, short quotes, plan vs fact; no names, no "what is
+    /// known"), so a team lead sees the scorecard in the Team tab. nil with Sales off (no file), for a private call or
+    /// a file without criteria.
+    public static func salesBody(_ data: Data?, isPrivate: Bool) -> [String: Any]? {
+        guard !isPrivate, let data, let d = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
+        return SalesScore.teamBody(d)
+    }
 
     /// 0.12.2 (L4): the call's tasks from the commitments register (the store: text, owner, status, due), else by the
     /// one rule (CallLists: notes, live picture, older notes). `me`: the PM's name for "me" items ("" leaves it out).
@@ -356,15 +370,26 @@ public enum CallSync {
     static func syncedSheet(_ raw: [String: Any]) -> [String: Any] {
         func only(_ o: [String: Any], _ keys: Set<String>) -> [String: Any] { o.filter { keys.contains($0.key) } }
         let topKeys = Set(MeetingSheet.CodingKeys.allCases.map(\.rawValue))
-        let blockKeys = Set(SheetBlock.CodingKeys.allCases.map(\.rawValue)).subtracting(["verbatim"])
+        // PB-101: a custom block's settings (its instruction, file paths, links and pasted text) stay on this Mac too;
+        // its facts go like any block's
+        let blockKeys = Set(SheetBlock.CodingKeys.allCases.map(\.rawValue)).subtracting(["verbatim", "custom"])
         let factKeys = Set(SheetFact.CodingKeys.allCases.map(\.rawValue)).subtracting(["from_web"])
         let sourceKeys = Set(SheetSource.CodingKeys.allCases.map(\.rawValue))
         let webSourceKeys: Set<String> = ["id", "n", "type", "parent", "access", "used"]
         var o = only(raw, topKeys)
         let sources = (o["sources"] as? [[String: Any]]) ?? []
         let web = Set(sources.filter { ($0["type"] as? String) == "web_page" }.compactMap { $0["id"] as? String })
+        // PB-101: a custom block's own source (the build marks it with `block`; a folder's files follow the folder) keeps
+        // only its id, type and state: its path, link and title stay on this Mac
+        var ownCustom = Set(sources.filter { !(($0["block"] as? String) ?? "").isEmpty }.compactMap { $0["id"] as? String })
+        ownCustom.formUnion(sources.filter { ownCustom.contains(($0["parent"] as? String) ?? "") }.compactMap { $0["id"] as? String })
         if o["sources"] != nil {
             o["sources"] = sources.map { s -> [String: Any] in
+                if ownCustom.contains((s["id"] as? String) ?? "") {
+                    var c = only(s, webSourceKeys)
+                    c["title"] = ""
+                    return c
+                }
                 guard (s["type"] as? String) == "web_page" else {
                     // a link (also one found on a researched page and taken) goes without its query, fragment or login,
                     // where a token may sit; a title that repeats the link is cut the same way

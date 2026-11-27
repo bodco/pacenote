@@ -32,6 +32,7 @@ struct CallPageView: View {
     @State private var makeNote = ""
     @State private var copied = false
     @State private var reassigning = false       // 0.10.1 (A3): the project picker in the header
+    @State private var seriesPicking = false     // PB-109: the series picker in the header
     @State private var confirmServerDelete = false  // 0.12.1 (B8): "Delete from server"
     @State private var serverDeleteError = ""
     @ObservedObject private var nav = HomeNav.shared       // 0.25 (R2): Follow-up is a tab of the page
@@ -73,10 +74,10 @@ struct CallPageView: View {
         CommitmentRegister.legacy(o.tasks, items: callItems, call: file, them: L("callEdit.them"))
     }
 
-    /// Earlier and later calls of the same meeting (same project, same title key).
+    /// Earlier and later calls of the same meeting (same project, same title key), or of the series the PM put
+    /// together (PB-109, CallSeriesStore).
     static func series(of r: CallHistory.Record) -> [CallHistory.Record] {
-        let key = EditLog.seriesKey(r.title)
-        return CallHistory.shared.visible.filter { EditLog.seriesKey($0.title) == key && $0.project == r.project }
+        CallSeriesStore.shared.records(of: r)
     }
 
     @State private var width: CGFloat = 1000      // 2026-11-05 (redesign): two columns on a wide window
@@ -142,6 +143,7 @@ struct CallPageView: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: CallReassignService.changed)) { _ in tick += 1 }   // 0.10.1 (A3)
+        .onChange(of: seriesPicking) { if !seriesPicking { tick += 1 } }      // PB-109: the series' count after the picker
         .onReceive(NotificationCenter.default.publisher(for: NotesRewrite.finished)) { n in if (n.object as? String) == file { tick += 1 } }
         .onAppear {
             DriveRecordings.shared.syncTranscript(file, create: false)   // 0.11.0 (B7b): a changed transcript in Drive
@@ -272,6 +274,13 @@ struct CallPageView: View {
                 HomeTagView(kind: kind, text: tag)
                 if !peopleText.isEmpty { Text(peopleText).font(t.homeText(14)).foregroundStyle(PN.C.text2).lineLimit(1) }
                 if series > 1, let r = record { HomeLink(L("page.seriesLink", ["n": "\(series)"])) { SeriesWindow.show(record: r) } }
+                // PB-109: pick earlier calls of this project into the series, rename it, take a call out
+                if let r = record {
+                    HomeLink(L("page.seriesPick")) { if ModuleGate.allow("series") { seriesPicking = true } }.help(L("page.seriesPick.help"))
+                        .popover(isPresented: $seriesPicking, arrowEdge: .bottom) {
+                            SeriesPickerView(anchor: SeriesAnchor(file: r.file, title: r.title, project: r.project), done: { seriesPicking = false })
+                        }
+                }
             }
             if !meetNote.isEmpty { Text(meetNote).font(t.homeText(13)).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true) }
             if !note.isEmpty { Text(note).font(t.homeText(13)).foregroundStyle(PN.C.notreadyText).fixedSize(horizontal: false, vertical: true) }
@@ -319,9 +328,15 @@ struct CallPageView: View {
             let next = (d["next_step"] as? [String: Any]) ?? ["what": (d["next_step"] as? String) ?? ""]
             let sc = (d["scorecard"] as? [String: Any]) ?? [:]
             let method = sm.methods.first { $0.key == (d["method"] as? String) }
-            let save: ([String: Any]) -> Void = { nd in SalesFile.save(file, nd); changed("sales") }
+            let f = file
+            let save: ([String: Any]) -> Void = { nd in
+                SalesFile.save(f, nd); changed("sales")
+                // PB-113 (SX6): the edited scorecard goes to the server too (only the changed part; none when not synced)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { MainActor.assumeIsolated { CallSyncService.shared.sync(f) } }
+            }
             // 0.25 (R2, board SL): Qualification on the left, Next step and Objections on the right
             let known = crit.filter { ($0["state"] as? String) == "known" }.count
+            let card = SalesScore.card(d)      // PB-113 (SX6): the score by the method, computed from the file as it is now
             PageColumns(side: 380) {
                 VStack(alignment: .leading, spacing: 2) {
                     PageSectionHead(title: L("sales.qualification")) {
@@ -333,17 +348,28 @@ struct CallPageView: View {
                     let key = (c["criterion"] as? String) ?? (c["key"] as? String) ?? ""
                     let name = method?.criteria.first { $0.key == key }?.name ?? (c["name"] as? String) ?? (key.prefix(1).uppercased() + key.dropFirst())
                     let what = (c["what"] as? String) ?? ""
-                    let quote = (c["quote"] as? String) ?? ""
-                    EditableRow(text: what.isEmpty ? L("sales.criterionPh") : what, sub: quote.isEmpty ? "" : "\u{201C}" + quote + "\u{201D}",
+                    let quote = SalesScore.shortQuote((c["quote"] as? String) ?? "")
+                    // PB-113 (SX6): the score 0/1/2 (N/A when skipped), the short quote and its time in the transcript
+                    let skip = (c["skip"] as? Bool) == true
+                    let score = i < card.rows.count ? card.rows[i].score : nil
+                    let scoreText = skip ? L("sales.score.na") : L("sales.score", ["score": "\(score ?? 0)"])
+                    EditableRow(text: what.isEmpty ? L("sales.criterionPh") : what,
+                                sub: [scoreText, quote.isEmpty ? "" : "\u{201C}" + quote + "\u{201D}"].filter { !$0.isEmpty }.joined(separator: " · "),
                                 copy: name + ": " + what,
+                                menu: [PageRowAction(title: L(skip ? "sales.unskip" : "sales.skip"), run: { _ in
+                                    var nd = d; var l = crit; if i < l.count { l[i]["skip"] = !skip }; nd["criteria"] = l; save(nd) })],
                                 onSave: { v in var nd = d; var l = crit; if i < l.count { l[i]["what"] = v; if (l[i]["state"] as? String ?? "unknown") == "unknown" { l[i]["state"] = "partial" } }; nd["criteria"] = l; save(nd) },
                                 leading: { Text(name).font(t.homeDisplay(20, t.titleWeight)).tracking(t.dTrack * 20).foregroundStyle(PN.C.text).frame(width: 110, alignment: .leading) },
                                 trailing: {
-                                    SalesStateChip(state: (c["state"] as? String) ?? "unknown") {
-                                        var nd = d; var l = crit; if i < l.count { l[i]["state"] = SalesFile.nextState((l[i]["state"] as? String) ?? "unknown") }; nd["criteria"] = l; save(nd)
+                                    HStack(spacing: 8) {
+                                        timeLink((c["t"] as? String) ?? "")
+                                        SalesStateChip(state: (c["state"] as? String) ?? "unknown") {
+                                            var nd = d; var l = crit; if i < l.count { l[i]["state"] = SalesFile.nextState((l[i]["state"] as? String) ?? "unknown") }; nd["criteria"] = l; save(nd)
+                                        }
                                     }
                                 })
                 }
+                    salesScore(d, card: card, method: method)
                 Text(L("sales.scorecard", ["known": "\(crit.filter { ($0["state"] as? String) == "known" }.count)", "total": "\(crit.count)",
                                            "open": "\((sc["open_questions"] as? Int) ?? 0)",
                                            "share": (sc["pm_talk_share"] as? Double).map { "\(Int(($0 * 100).rounded()))%" } ?? "-"]))
@@ -354,11 +380,16 @@ struct CallPageView: View {
                 VStack(alignment: .leading, spacing: 26) {
                     VStack(alignment: .leading, spacing: 6) {
                         PageSectionHead(title: L("sales.next"))
-                let nw = (next["what"] as? String) ?? "", due = (next["due"] as? String) ?? ""
-                EditableRow(text: nw.isEmpty ? L("sales.nextPh") : nw, sub: due.isEmpty ? L("sales.noNext") : L("sales.due", ["due": due]),
-                            subColor: due.isEmpty ? PN.C.onMe : PN.C.text3, copy: nw,
+                let nw = (next["what"] as? String) ?? "", due = (next["due"] as? String) ?? "", owner = (next["owner"] as? String) ?? ""
+                // PB-113 (SX6): the next step with its date and owner, or "No next step"
+                EditableRow(text: nw.isEmpty ? L("sales.nextPh") : nw,
+                            sub: nw.isEmpty ? L("sales.noNextStep") : [due.isEmpty ? L("sales.noNext") : L("sales.due", ["due": due]),
+                                                                       owner.isEmpty ? L("sales.noOwner") : L("sales.nextOwner", ["owner": owner])].joined(separator: " · "),
+                            subColor: card.nextStep == "set" ? PN.C.text3 : PN.C.onMe, copy: nw,
                             menu: [PageRowAction(title: L("callEdit.setDue"), prompt: .date(value: due), run: { v in
-                                var nd = d; var n = next; n["due"] = v; nd["next_step"] = n; save(nd) })],
+                                var nd = d; var n = next; n["due"] = v; nd["next_step"] = n; save(nd) }),
+                                   PageRowAction(title: L("sales.setOwner"), prompt: .text(title: L("sales.setOwner"), value: owner, placeholder: L("sales.ownerPh")), run: { v in
+                                var nd = d; var n = next; n["owner"] = v; nd["next_step"] = n; save(nd) })],
                             onSave: { v in var nd = d; var n = next; n["what"] = v; nd["next_step"] = n; save(nd) },
                             leading: { EmptyView() })
                     }
@@ -383,6 +414,29 @@ struct CallPageView: View {
                 }
             }
             .onAppear { sm.load() }
+        }
+    }
+
+    /// PB-113 (SX6, rules/sales.yaml > after_call > method_score): plan vs fact, the deal risks and the next-call list,
+    /// computed from <stem>.sales.json as it is now (LiveTipsCore SalesScore), so an edit above moves them at once.
+    @ViewBuilder private func salesScore(_ d: [String: Any], card: SalesScore.Card, method: SalesMethods.Method?) -> some View {
+        let p = card.plan
+        Text(p.has ? L("sales.planFact", ["share": SalesScore.percent(p.share), "planned": "\(p.planned)", "covered": "\(p.covered)",
+                                         "partly": "\(p.partly)", "bonus": "\(p.bonus)"]) : L("sales.noPlan"))
+            .font(t.homeMono(12)).foregroundStyle(PN.C.text2).pageRow(12)
+        let risks = SalesScore.risks(d)
+        if !risks.isEmpty { subheading(L("sales.risks")) }
+        ForEach(Array(risks.enumerated()), id: \.offset) { _, r in
+            Text(L("sales.risk." + r.kind, ["what": r.what])).font(t.homeText(15)).foregroundStyle(PN.C.text)
+                .fixedSize(horizontal: false, vertical: true).pageRow()
+        }
+        let next = SalesScore.nextCall(d)
+        if !next.isEmpty { subheading(L("sales.nextCall")) }
+        ForEach(Array(next.enumerated()), id: \.offset) { _, n in
+            let name = method?.criteria.first { $0.key == n.key }?.name ?? n.key
+            Text(n.kind == "criterion" ? (n.what.isEmpty ? L("sales.askAbout", ["name": name]) : name + ": " + n.what)
+                 : n.kind == "objection" ? L("sales.answerObjection", ["what": n.what]) : L("sales.agreeNext"))
+                .font(t.homeText(15)).foregroundStyle(PN.C.text).fixedSize(horizontal: false, vertical: true).pageRow()
         }
     }
 
@@ -560,6 +614,10 @@ struct CallPageView: View {
         if !m.unclear.isEmpty {
             Text(L("page.mn.unclear") + ": " + m.unclear.map { CallNotes.plain($0.text) }.joined(separator: "; "))
                 .font(t.homeText(13)).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
+        }
+        // PB-132: which AI made the notes (another one than chosen after a switch, e.g. on no credit)
+        if !m.madeVia.isEmpty {     // read with the notes (MeetingNotes.parse), not from the file again on each redraw
+            Text(L("page.mn.madeBy", ["route": AIRoute.name(m.madeVia)])).font(t.homeText(13)).foregroundStyle(PN.C.text3)
         }
     }
 
@@ -785,6 +843,15 @@ struct CallPageView: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { copied = false }
     }
 
+    /// PB-117 (SX8): the link to this page as text; opening it brings Pacenote forward here.
+    private func copyCallLink() {
+        let link = CallLink.url(file: file)
+        guard !link.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(link, forType: .string)
+        NoticeCenter.shared.post(L("callLink.copied", ["link": link]), level: .info)
+    }
+
     // MARK: What was discussed (the Summary before 0.9.5.2; 2026-11-05 redesign: the story on the left, what is next on the right)
 
     @ViewBuilder private func summaryTab(_ o: CallOutcome, _ agenda: [(text: String, state: String)]) -> some View {
@@ -937,6 +1004,8 @@ struct CallPageView: View {
                 if let u = record?.notionURL.flatMap({ URL(string: $0) }) { Button(L("home.recent.notion")) { NSWorkspace.shared.open(u) } }
                 // 0.26.0: why there is no Notion page: too short to write one (info, not a failure)
                 else if let r = record, r.source == nil, r.end != nil, NotionGate.tooShort(lines: r.lines) { Text(L("notion.tooShort")) }
+                // PB-117 (SX8): pacenote://call/<id>, to paste in Notion, Slack or a task and come back to this page
+                Button(L("callLink.copy")) { copyCallLink() }
                 Button(L("home.recent.finder")) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: file)]) }
                 Button(L("reassign.menu")) { reassigning = true }       // 0.10.1 (A3)
                 // 0.12.0 (B8b): one call kept off the server in a project that syncs

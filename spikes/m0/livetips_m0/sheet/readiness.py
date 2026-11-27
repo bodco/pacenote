@@ -115,7 +115,7 @@ def _level(block: dict, key: str) -> Tuple[str, Optional[dict]]:
 
 
 def _method(rules: dict, block: dict) -> str:
-    return block.get("method") or (rules.get("qualification") or {}).get("default_method", "bant")
+    return block.get("method") or (rules.get("qualification") or {}).get("default_method", "general")
 
 
 def _asked(sheet: dict, key: str) -> bool:
@@ -257,6 +257,7 @@ def auto_questions(sheet: dict, rules: dict, today: DateLike = None, settings: O
     day = _date(today) or _dt.date.today()
     added, removed = [], []
     all_ids = {f["id"] for _, f in _facts(sheet)}
+    all_ids |= {x for x in sheet.get("deleted_facts") or [] if isinstance(x, str)}   # PB-100: deleted by the user
     for aq in sett.get("auto_questions") or []:
         qual = _block(sheet, "qualification")
         if qual is None or qual.get("visible", True) is False:     # 0.10.0 (hardening): hidden = not asked about
@@ -295,6 +296,8 @@ def auto_questions(sheet: dict, rules: dict, today: DateLike = None, settings: O
 def apply(sheet: dict, rules: dict, today: DateLike = None, settings: Optional[dict] = None, app_root=None) -> dict:
     sett = settings_of(rules, settings)
     auto_questions(sheet, rules, today, sett)
+    from . import method_gaps as MG
+    MG.apply(sheet, rules, today)        # PB-112 (SX5): Sales on: questions and Gaps rows by the method; off: nothing
     mark_stale(sheet, today, int(sett.get("stale_months", 6)))
     r = evaluate(sheet, rules, today, sett, app_root)
     sheet["readiness"] = r
