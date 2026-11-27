@@ -618,6 +618,150 @@ def test_ledger_with_the_store_unavailable_at_write_time_blanks_rows_not_selecte
     assert any(r["title"] for i, r in rows.items() if i != x["id"])         # selected now: in full
 
 
+# ---------------------------------------------------------------- the snapshot write fails (section 13)
+
+def _parent(sh) -> dict:
+    return next(s for s in sh["sources"] if s["id"] == REL.PARENT_ID)
+
+
+def test_a_failed_snapshot_write_keeps_the_build_rows_and_says_not_saved(env, monkeypatch, capsys):
+    """Disk full or a read-only folder at the write: the check ran, so the rows are judged as on success (the
+    selected rows in full, a row kept by a fact as its ledger entry says); the parent row says "Saved for the call:
+    no"; the earlier snapshot is gone, so G4 finds none; stderr has counts only."""
+    root, path = T.world(env)
+    _cap, sheet, _ = T.run(root, "codex", path)
+    x = next(s for s in sheet["sources"] if s.get("type") == "evidence_item")
+    req = _fact_build(root, path, x)
+    assert (REL.snap_dir(path) / (STEM + ".evidence.json")).exists()
+    led0 = ledger(path)
+    capsys.readouterr()
+
+    def full(*a, **k):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(REL, "_write_private", full)
+    sh, _res = _refresh(req, path, exclude_items=[x["item_id"]])
+    rows = {s["id"]: s for s in sh["sources"] if s["id"].startswith(REL.CHILD_PREFIX)}
+    assert rows[x["id"]]["title"] and rows[x["id"]]["reason"] != REL.LINES["gone"]     # kept by its fact, vouched
+    sel = [r for i, r in rows.items() if i != x["id"]]
+    assert sel and all(r["title"] and r["reason"] != REL.LINES["gone"] for r in sel)   # this build's own rows
+    assert REL.LINES["not_saved"] in _parent(sh)["reason"]
+    assert not (REL.snap_dir(path) / (STEM + ".evidence.json")).exists()
+    assert REL.load_snapshot("", STEM, config={"features": {"evidence_store": True}}, store_path=path) is None
+    assert ledger(path) == led0                     # nothing half written
+    err = capsys.readouterr().err
+    assert "snapshot not saved (OSError)" in err and STEM not in err and str(root) not in err
+
+
+def test_a_saved_snapshot_does_not_say_not_saved(env):
+    root, path = T.world(env)
+    _cap, sheet, _ = T.run(root, "codex", path)
+    x = next(s for s in sheet["sources"] if s.get("type") == "evidence_item")
+    req = _fact_build(root, path, x)
+    sh, _res = _refresh(req, path)
+    assert REL.LINES["not_saved"] not in _parent(sh)["reason"]
+
+
+def test_a_held_snapshot_lock_still_rechecks_the_rows(on, monkeypatch, capsys):
+    """The lock held past its wait: nothing is written, but the write-time check still runs, so a call hidden after
+    the selection is blanked and every other selected row stays."""
+    root, path = T.world(on)
+    real = REL.select
+
+    def select_then_hide(*a, **k):
+        block = real(*a, **k)
+        w = S.Store.open(path=path)
+        IG.apply_request(w, {"request_id": "r-hide", "kind": "hidden_calls", "payload": {"hidden_calls": [K]}})
+        w.close()
+        return block
+    monkeypatch.setattr(REL, "select", select_then_hide)
+    monkeypatch.setattr(REL, "snap_lock", lambda *a, **k: None)
+    out, sheet, gone = select_and_write(root, path)
+    k_rows = {c["id"] for c in out["children"] if K in c["title"] or K in c["text"]}
+    others = {c["id"] for c in out["children"]} - k_rows
+    assert k_rows and k_rows <= gone
+    assert others and not (others & gone)
+    assert out["saved"] is False and not (REL.snap_dir(path) / (STEM + ".evidence.json")).exists()
+    assert "snapshot not saved (TimeoutError)" in capsys.readouterr().err
+
+
+def test_a_held_snapshot_lock_blanks_a_row_this_build_did_not_select(env, monkeypatch):
+    """Without the lock the ledger read may race a reconcile: a row kept by a fact is not vouched for."""
+    root, path = T.world(env)
+    _cap, sheet, _ = T.run(root, "codex", path)
+    x = next(s for s in sheet["sources"] if s.get("type") == "evidence_item")
+    req = _fact_build(root, path, x)
+    monkeypatch.setattr(REL, "snap_lock", lambda *a, **k: None)
+    sh, _res = _refresh(req, path, exclude_items=[x["item_id"]])
+    rows = {s["id"]: s for s in sh["sources"] if s["id"].startswith(REL.CHILD_PREFIX)}
+    assert rows[x["id"]]["title"] == ""
+    sel = [r for i, r in rows.items() if i != x["id"]]
+    assert sel and all(r["title"] for r in sel)
+    assert REL.LINES["not_saved"] in _parent(sh)["reason"]
+
+
+def test_a_failure_after_the_rules_ran_still_blanks_what_they_removed(on, monkeypatch):
+    """The rules removed a hidden call's items, then the ledger merge failed: those rows are still blanked."""
+    root, path = T.world(on)
+    real = REL.select
+
+    def select_then_hide(*a, **k):
+        block = real(*a, **k)
+        w = S.Store.open(path=path)
+        IG.apply_request(w, {"request_id": "r-hide", "kind": "hidden_calls", "payload": {"hidden_calls": [K]}})
+        w.close()
+        return block
+
+    def broken(*a, **k):
+        raise ValueError("broken ledger")
+    monkeypatch.setattr(REL, "select", select_then_hide)
+    monkeypatch.setattr(REL, "ledger_rules", broken)
+    out, _sheet, gone = select_and_write(root, path)
+    k_rows = {c["id"] for c in out["children"] if K in c["title"] or K in c["text"]}
+    others = {c["id"] for c in out["children"]} - k_rows
+    assert k_rows and k_rows <= gone and others and not (others & gone) and out["saved"] is False
+
+
+def test_only_the_snapshot_file_failing_leaves_the_ledger_written_and_no_snapshot(env, monkeypatch):
+    """The ledger is written first: when only the snapshot file fails, the ledger vouches for the rows and G4 finds
+    no snapshot."""
+    root, path = T.world(env)
+    _cap, sheet, _ = T.run(root, "codex", path)
+    x = next(s for s in sheet["sources"] if s.get("type") == "evidence_item")
+    req = _fact_build(root, path, x)
+    real = REL._write_private
+
+    def snap_fails(p, obj):
+        if str(p).endswith(".evidence.json"):
+            raise PermissionError(13, "Permission denied")
+        return real(p, obj)
+    monkeypatch.setattr(REL, "_write_private", snap_fails)
+    sh, _res = _refresh(req, path)
+    ids = {s["id"][len(REL.CHILD_PREFIX):] for s in sh["sources"] if s["id"].startswith(REL.CHILD_PREFIX)}
+    led = ledger(path)["items"]
+    assert ids and all(i in led and "removed" not in led[i] for i in ids)
+    assert all(s["title"] for s in sh["sources"] if s["id"].startswith(REL.CHILD_PREFIX))
+    assert not (REL.snap_dir(path) / (STEM + ".evidence.json")).exists()
+    assert REL.LINES["not_saved"] in _parent(sh)["reason"]
+
+
+def test_a_check_that_cannot_run_blanks_only_rows_not_selected(env, monkeypatch, capsys):
+    root, path = T.world(env)
+    _cap, sheet, _ = T.run(root, "codex", path)
+    x = next(s for s in sheet["sources"] if s.get("type") == "evidence_item")
+    req = _fact_build(root, path, x)
+
+    def broken(*a, **k):
+        raise ValueError("broken log")
+    monkeypatch.setattr(REL, "log_judge", broken)
+    sh, _res = _refresh(req, path, exclude_items=[x["item_id"]])
+    rows = {s["id"]: s for s in sh["sources"] if s["id"].startswith(REL.CHILD_PREFIX)}
+    assert rows[x["id"]]["title"] == "" and rows[x["id"]]["reason"] == REL.LINES["gone"]
+    sel = [r for i, r in rows.items() if i != x["id"]]
+    assert sel and all(r["title"] for r in sel)
+    assert REL.LINES["not_saved"] in _parent(sh)["reason"]
+    assert "not re-checked" in capsys.readouterr().err
+
+
 def test_ledger_survives_snapshot_vacuum_and_flag_off_and_goes_with_delete(env):
     root, path = T.world(env)
     _cap, sheet, _ = T.run(root, "codex", path)            # a real build: the sheet files sit in the call's sidecar folder

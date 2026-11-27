@@ -52,6 +52,7 @@ LINES = {
     "off": "Project memory was switched off for this sheet.",
     "truncated": "Project memory stopped at its time limit; the items found so far are used.",
     "gone": "its source is no longer available",
+    "not_saved": "Saved for the call: no.",
 }
 SECTIONS = ("linked", "passages", "topics")
 MON = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
@@ -881,12 +882,15 @@ def for_build(req: dict, raw: List[dict], tracker: Optional[dict], notes: List[s
     return {"block": block, "children": kids, "parent": None, "snapshot": snap, "store_path": store_file(req)}
 
 
-def parent_row(kids: List[dict], rd: dict, left_out: bool, block: Optional[dict], scope=None) -> dict:
+def parent_row(kids: List[dict], rd: dict, left_out: bool, block: Optional[dict], scope=None,
+               saved: bool = True) -> dict:
     lines = readiness_lines(rd, len(kids), scope, bool((block or {}).get("scope_stale")))
     if left_out:
         lines.append(LINES["left_out"])
     if (block or {}).get("truncated"):
         lines.append(LINES["truncated"])
+    if not saved:                       # the snapshot write failed (section 13): G4 runs as today
+        lines.append(LINES["not_saved"])
     return {"id": PARENT_ID, "type": "evidence", "title": PARENT_TITLE, "auto": True, "access": "ok",
             "used": "full" if kids and not left_out else "not_used", "reason": " ".join(lines),
             "why": ["related evidence"], "readiness": rd.get("class")}
@@ -1524,9 +1528,13 @@ def _has_sheet(base: str) -> Optional[bool]:
 def write_snapshot(ev: dict, sheet: dict, base: str, root: str, now: Optional[str] = None) -> set:
     """The build's write, under the snapshot folder's lock, before the sheet files are written (7.2, 7.5): the
     write-time re-check of the new snapshot (current states with the store opened read-only, plus every log line),
-    the ledger merge, rules and prune, then both files. Returns the ids of the sheet's s-ev rows to blank: a
-    tombstone, a row with no ledger entry, or, with the store unreadable, a row this build did not select. Never
-    raises: on a failure the previous snapshot stays and every row this build did not vouch for is blanked."""
+    the ledger merge, rules and prune, then both files (the ledger first). Returns the ids of the sheet's s-ev rows to
+    blank: a tombstone, a row with no ledger entry, or, with the store unreadable, a row this build did not select.
+    Never raises. The check and the write fail apart (section 13): when only the write fails (disk full, permissions,
+    the lock held), the rows are judged by the check as on success, `ev["saved"]` is False (the parent row says "Saved
+    for the call: no") and the old snapshot is removed when the lock is held, so G4 finds none. When the check itself
+    cannot run, every row this build did not select is blanked (as with the store unreadable, 7.5). A stderr line
+    with counts only (no path, no text)."""
     now = now or S.now_utc()
     rows_ev = [s for s in sheet.get("sources") or [] if str(s.get("id") or "").startswith(CHILD_PREFIX)]
     all_ev = {s["id"] for s in rows_ev}
@@ -1534,11 +1542,14 @@ def write_snapshot(ev: dict, sheet: dict, base: str, root: str, now: Optional[st
     sp = ev.get("store_path") or ""
     if not sp or doc is None:
         return all_ev
+    selected = {it.get("sheet_source_id") for it in doc.get("items") or []}
+    gone: Optional[set] = None          # set once the check has run: the rows are judged even if the write fails
     lk = st = None
     try:
-        lk = snap_lock(sp)
-        if lk is None:
-            return all_ev
+        try:
+            lk = snap_lock(sp)
+        except OSError:                 # the snapshot folder cannot be made: the check still runs, nothing is written
+            lk = None
         from ..sheet import build as B
         doc["sheet_id"] = str(sheet.get("id") or doc.get("sheet_id") or "")
         doc["sheet_version"] = B.next_version(base)          # the version this build is about to write
@@ -1589,17 +1600,36 @@ def write_snapshot(ev: dict, sheet: dict, base: str, root: str, now: Optional[st
         ledger_rules(led, judge, {_ohash(t, k) for t, k in rej}, rows, now)
         keep = (_sheet_ids(base) or set()) | {s["id"][len(CHILD_PREFIX):] for s in rows_ev}
         led["items"] = {k: v for k, v in sorted(led["items"].items()) if k in keep}
-        _write_private(snap_dir(sp) / (doc["stem"] + ".evidence.json"), doc)
-        _write_private(lp, led)
-        selected = {it["sheet_source_id"] for it in doc.get("items") or []}
+        kept = {it["sheet_source_id"] for it in doc.get("items") or []}
         gone = set()
         for s in rows_ev:
             e = led["items"].get(s["id"][len(CHILD_PREFIX):])
-            if e is None or "removed" in e or (st is None and s["id"] not in selected):
+            # with the store unreadable or the lock not held (the ledger read may race a reconcile), only this
+            # build's own selection is vouched for
+            if e is None or "removed" in e or ((st is None or lk is None) and s["id"] not in kept):
                 gone.add(s["id"])
+        if lk is None:
+            raise TimeoutError("the snapshot folder is locked")
+        # the ledger first: a snapshot is never on disk without the ledger that vouches for its rows
+        _write_private(lp, led)
+        _write_private(snap_dir(sp) / (doc["stem"] + ".evidence.json"), doc)
+        ev["saved"] = True
         return gone
-    except Exception:  # noqa: BLE001
-        return all_ev
+    except Exception as e:  # noqa: BLE001
+        ev["saved"] = False
+        checked = gone is not None
+        if not checked:                 # the check could not run: only this build's own selection is vouched for,
+            #                             less any item the rules already removed before the failure
+            gone = {i for i in all_ev if i not in selected}
+            gone |= {CHILD_PREFIX + str(r.get("item_id")) for r in doc.get("removed") or []} & all_ev
+        if lk is not None and doc.get("stem"):     # G4 finds no snapshot rather than one of an earlier version
+            try:
+                (snap_dir(sp) / (str(doc.get("stem") or "") + ".evidence.json")).unlink()
+            except OSError:
+                pass
+        sys.stderr.write("evidence: snapshot not saved ({}{}); {} row(s) kept, {} blanked\n".format(
+            type(e).__name__, "" if checked else ", not re-checked", len(all_ev - gone), len(gone)))
+        return gone
     finally:
         if st is not None:
             st.close()

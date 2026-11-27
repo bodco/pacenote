@@ -24,6 +24,8 @@ Pacenote. Earlier versions are described in the commit messages and in
   sheet of that call keeps no title or reason of an item whose source is gone, even when a kept fact still cites it.
   A sheet built with the flag on and refreshed with it off drops the block's rows, except an item a kept fact still
   cites: that row stays, with its title and reason, until the next build with the flag on.
+  When the copy cannot be saved (a full disk, a folder that cannot be written), the sheet keeps its items and the
+  row says "Saved for the call: no", and the live tips do not get this build's items.
   The copy is removed 30 days after the call; both go with "Delete this project's memory". The app does not send the flag,
   the project memory or the PM's choices to the build yet (a later step), so nothing changes in the app today.
 - **Prompts in Settings: read every prompt and add your own instructions (PB-8).** Settings > General > Advanced >

@@ -1027,7 +1027,7 @@ def _ev_rows(sheet: dict, ev: dict, ev_kids: set, notes: List[str], scope, gone:
     packed = [s for s in sheet.get("sources") or [] if s.get("id") in ev_kids and s.get("used") != "skipped"]
     rd = (ev.get("block") or {}).get("readiness") or {"class": "unavailable"}
     parent = REL.parent_row(packed if not left else [s for s in sheet["sources"] if s.get("id") in ev_kids],
-                            rd, left, ev.get("block"), scope)
+                            rd, left, ev.get("block"), scope, saved=ev.get("saved") is not False)
     rest = [s for s in sheet["sources"] if s.get("id") != REL.PARENT_ID]
     kept = [s for s in rest if str(s.get("id") or "").startswith(REL.CHILD_PREFIX) and s["id"] not in ev_kids]
     top = max([int(s.get("n") or 0) for s in rest if s not in kept] + [0])
