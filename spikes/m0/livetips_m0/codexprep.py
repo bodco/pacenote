@@ -8,6 +8,7 @@ from pathlib import Path
 from . import call_layout
 
 from . import localprep as prep
+from . import prompt_additions as PA
 from .codex_provider import CodexProvider, MODEL, find_codex_cli
 
 
@@ -56,8 +57,8 @@ class Preparation:
         pack = call + "\n\n" + pack
         self._pack = pack
         head = '# Live Brief: %s (prep, %s, %s)' % (request["title"], request.get("when", ""), self.head_route)
-        brief = prep.clean_md(self.ask("brief", prep.BRIEF_SYS.format(
-            BRIEF_LANG=brief_language, CALL_LANG=language, HEAD=head), pack, 7000))
+        brief = prep.clean_md(self.ask("brief", PA.append(prep.BRIEF_SYS.format(
+            BRIEF_LANG=brief_language, CALL_LANG=language, HEAD=head), "brief"), pack, 7000))   # PB-8
         speech = self.ask("speech", prep.SPEECH_SYS.format(BRIEF_LANG=brief_language, CALL_LANG=language), brief, 3000)
         brief = prep.insert_speech(brief, speech)
         card_rules = prep.skill_rules(request["skill"])

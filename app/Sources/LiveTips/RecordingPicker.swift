@@ -79,9 +79,9 @@ private struct FlashFrame: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(label).font(PN.sys(12, .semibold)).foregroundStyle(PN.C.onAccent).lineLimit(1)
                 .padding(.horizontal, 9).padding(.vertical, 4)
-                .background(PN.C.accentFill, in: RoundedRectangle(cornerRadius: PN.r(6)))
-            RoundedRectangle(cornerRadius: PN.r(10)).stroke(PN.C.accentFill, lineWidth: 4)
-                .background(RoundedRectangle(cornerRadius: PN.r(10)).fill(PN.C.accentFill.opacity(0.08)))
+                .background(PN.C.accentFill, in: RoundedRectangle(cornerRadius: PN.r(6, volya: 12)))
+            RoundedRectangle(cornerRadius: PN.r(10, volya: 16)).stroke(PN.C.accentFill, lineWidth: 4)
+                .background(RoundedRectangle(cornerRadius: PN.r(10, volya: 16)).fill(PN.C.accentFill.opacity(0.08)))
                 .shadow(color: (PN.C.accentFill.opacity(0.35)).opacity(PN.depth), radius: 6)
         }
     }
@@ -123,7 +123,7 @@ struct RecordingPickerView: View {
                         }
                         .padding(6)
                     }
-                    .background(RoundedRectangle(cornerRadius: PN.r(12)).fill(PN.C.surface))
+                    .background(RoundedRectangle(cornerRadius: PN.r(12, volya: 16)).fill(PN.C.surface))
                 }
                 .frame(width: 300)
                 previewPane
@@ -159,12 +159,12 @@ struct RecordingPickerView: View {
                 Spacer(minLength: 4)
                 if call {
                     Text(L("rec.pick.call")).font(PN.sys(11, .semibold)).foregroundStyle(PN.C.turn)
-                        .padding(.horizontal, 6).padding(.vertical, 2).background(PN.C.turn.opacity(0.12), in: RoundedRectangle(cornerRadius: PN.r(5)))
+                        .padding(.horizontal, 6).padding(.vertical, 2).background(PN.C.turn.opacity(0.12), in: RoundedRectangle(cornerRadius: PN.r(5, volya: 12)))
                 }
             }
             .padding(.horizontal, 8).padding(.vertical, 7)
-            .background(RoundedRectangle(cornerRadius: PN.r(8)).fill(on ? PN.C.accent.opacity(0.10) : Color.clear))
-            .overlay(RoundedRectangle(cornerRadius: PN.r(8)).stroke(on ? PN.C.accent : Color.clear, lineWidth: 1.5))
+            .background(RoundedRectangle(cornerRadius: PN.r(8, volya: 12)).fill(on ? PN.C.accent.opacity(0.10) : Color.clear))
+            .overlay(RoundedRectangle(cornerRadius: PN.r(8, volya: 12)).stroke(on ? (PN.isVolya ? PN.C.accentFill : PN.C.accent) : Color.clear, lineWidth: PN.isVolya ? 2 : 1.5))   // PB-76: Volya = 2 pt accent border on the chosen row
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -173,7 +173,7 @@ struct RecordingPickerView: View {
     private var previewPane: some View {
         VStack(alignment: .leading, spacing: 10) {
             ZStack {
-                RoundedRectangle(cornerRadius: PN.r(8)).fill(PN.C.surface2)
+                RoundedRectangle(cornerRadius: PN.r(8, volya: 8)).fill(PN.C.surface2)
                 if let p = preview {
                     Image(decorative: p, scale: 1).resizable().aspectRatio(contentMode: .fit)
                         .clipShape(RoundedRectangle(cornerRadius: PN.r(6)))
@@ -196,7 +196,7 @@ struct RecordingPickerView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(RoundedRectangle(cornerRadius: PN.r(12)).fill(PN.C.surface))
+        .background(RoundedRectangle(cornerRadius: PN.r(12, volya: 16)).fill(PN.C.surface))
     }
 
     private var detail: String {

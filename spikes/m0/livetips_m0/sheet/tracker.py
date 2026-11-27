@@ -92,6 +92,12 @@ def folders(req: dict) -> List[str]:
     return out
 
 
+def _merge_ids(kept: Optional[dict], fids: list) -> None:
+    """PB-53 G3: the ids of a copy deduped into a listed item count as listed (taken.tasks)."""
+    if kept is not None:
+        kept["ids"] += [x for x in fids if x not in kept["ids"]]
+
+
 def collect(req: dict, today: Optional[_dt.date] = None) -> dict:
     """{on_me: [...], waiting: [...], folders: n}; each item {text, owner, project, due, due_date, state, created,
     series}; state overdue | today | dated | none. Sorted as Home: overdue, today, by date, the rest newest first."""
@@ -99,6 +105,7 @@ def collect(req: dict, today: Optional[_dt.date] = None) -> dict:
     fs = folders(req)
     scope = req.get("_client_scope")      # PB-70: another client's items stay out of this call's Tracker
     seen, items, other = set(), [], 0
+    by_twin: dict = {}
     for f in fs:
         try:
             got = CM.load(f)
@@ -109,18 +116,26 @@ def collect(req: dict, today: Optional[_dt.date] = None) -> dict:
             if i.get("status") != "open" or not str(i.get("text") or "").strip():
                 continue
             twin = (CM.norm_text(i.get("text", "")), (i.get("owner") or "me").lower())
-            if i.get("id") in seen or twin in seen:
+            fids = [str(x) for x in (i.get("ids") or [i.get("id")]) if x]
+            if i.get("id") in seen:
+                _merge_ids(by_twin.get(i.get("id")), fids)
                 continue                   # the same item in two registers (a folder added twice) once
-            seen.update({i.get("id"), twin})
+            seen.add(i.get("id"))
             if scope and CS.item_side(scope, i) == "other":
-                other += 1
+                other += 1                 # PB-73: before the twin check, so it never hides this client's own twin
+                continue                   # PB-53 G3: and never adds its ids to this client's item
+            if twin in seen:
+                _merge_ids(by_twin.get(twin), fids)
                 continue
+            seen.add(twin)
             created = _day(i.get("created")) or today
             d = due_date(str(i.get("due") or ""), created)
             state = "none" if not d else ("overdue" if d < today else "today" if d == today else "dated")
             items.append({"text": str(i["text"]).strip(), "owner": (i.get("owner") or "me").strip() or "me",
                           "project": proj, "due": str(i.get("due") or ""), "due_date": d.isoformat() if d else "",
-                          "state": state, "created": str(i.get("created") or "")[:10], "series": i.get("series", "")})
+                          "state": state, "created": str(i.get("created") or "")[:10], "series": i.get("series", ""),
+                          "ids": fids})     # PB-53 G3: the register task ids (taken.tasks); no renderer reads it
+            by_twin[twin] = by_twin[i.get("id")] = items[-1]
     order = {"overdue": 0, "today": 1, "dated": 2, "none": 3}
 
     def key(x):

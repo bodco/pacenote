@@ -210,20 +210,31 @@ def test_control_file_skip_and_retry(tmp_path):
     req = _req(root, a, b, control=str(ctl), control_wait_s=8,
                sources=[{"id": "s1", "path": str(a)}, {"id": "s2", "path": str(b)}, {"id": "s3", "path": str(missing)}])
     lines = []
+    waiting = threading.Event()
+    waited_at = []
+
+    def emit(**k):
+        lines.append(k)
+        if "waiting" in k and not waiting.is_set():
+            waited_at.append(time.time())
+            waiting.set()
 
     def later():
-        time.sleep(0.8)
+        # PB-111: wait until the build reports s3 as waiting (a fixed 0.8 s sleep raced the rules parse)
+        waiting.wait(5)
+        end = time.time() + 5
+        while time.time() < end and not any(x.get("waiting") == ["s3"] for x in list(lines)):
+            time.sleep(0.05)
         missing.write_text("Budget: the CFO set aside $70k.\n", encoding="utf-8")
         acts = json.loads(ctl.read_text(encoding="utf-8"))["actions"] + [{"action": "retry", "source_id": "s3"}]
         ctl.write_text(json.dumps({"actions": acts}), encoding="utf-8")
-    th = threading.Thread(target=later)
+    th = threading.Thread(target=later, daemon=True)
     th.start()
     seen = {}
-    t0 = time.time()
-    res = B.build(req, emit=lambda **k: lines.append(k), responder=_resp(ANSWER, seen))
-    th.join()
+    res = B.build(req, emit=emit, responder=_resp(ANSWER, seen))
+    th.join(5)
     assert res.get("done"), res
-    assert time.time() - t0 < 7                                            # it went on as soon as the retry worked
+    assert waited_at and time.time() - waited_at[0] < 7                     # it went on as soon as the retry worked
     assert any(x.get("waiting") == ["s3"] for x in lines) and any(x.get("skipped") and x.get("source_id") == "s2" for x in lines)
     sheet = json.loads(Path(res["sheet"]).read_text(encoding="utf-8"))
     src = {s["id"]: s for s in sheet["sources"]}

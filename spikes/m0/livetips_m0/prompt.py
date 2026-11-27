@@ -10,6 +10,8 @@ import json
 from pathlib import Path
 from typing import List, Optional
 
+from . import prompt_additions as PA
+
 RULES_TEMPLATE = """You are Live Tips, a silent co-pilot for a project manager (PM) during a video call.
 You see the live transcript and return ONE JSON object, nothing else.
 
@@ -72,6 +74,9 @@ Tip format (JSON, keys in this order, gist first):
 Emoji: red = 🔴 (direct question: 🎯), orange = 🟠, info = 🟢.
 Tips language: {tips_lang}. Answer language (phrase and items): the language the PM is expected to speak right now; on a call in one language only ({langs}) always that language, never English templates.
 Return JSON only, gist first."""
+
+
+HELP_NOW_MARK = "HELP NOW pressed:"     # engine.SOS_EVENT starts with it (PB-8: Help now's additions)
 
 
 # Triggers the skill switches off by meeting concept (hiring.md, SKILL.md "No corrections of the PM on team calls").
@@ -340,6 +345,8 @@ class PromptBuilder:
             task += ("\nSTATE.pm_ratings are the PM's ratings of earlier tips in this call (partly = fine but off the point, "
                      "not_useful = no). Act by the reason: off_topic = fewer tips of that kind, too_long = shorter, "
                      "wrong_fact = do not repeat that fact, late or not_now = no change. His comment wins over the reasons.")
+        if role != "classify":     # PB-8: the PM's additions last, after every rule; Help now's after the tips' ones
+            task += PA.block("tips") + (PA.block("help_now") if HELP_NOW_MARK in event else "")
         now = "STATE: {}\n\nLIVE TRANSCRIPT (the last minutes, newest last):\n{}\n\n{}".format(st, "\n".join(tail_lines), task)
         if not earlier_lines:
             return now

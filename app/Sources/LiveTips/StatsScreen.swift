@@ -120,6 +120,8 @@ struct StatsScreen: View {
         case (.roadbook, false): hex = [0x0D0D0B, 0xFFD60A, 0xA8A59C, 0xCFCDC5]
         case (.broadsheet, false): hex = [0x2B2BF0, 0x0B0B0C, 0xB8B8BE, 0xE3E3E6]
         case (.broadsheet, true): hex = [0x4F4BFF, 0xF4F4F5, 0x5A5A60, 0x2A2A2E]
+        case (.volya, false): hex = [0x2B6C86, 0x39D1E8, 0xCACACA, 0xE6E6E9]       // PB-74: design/volya p1-p4
+        case (.volya, true): hex = [0x39D1E8, 0xFFFFFF, 0x2B6C86, 0x26424E]
         case (_, true): hex = [0x4D9DFF, 0x30D158, 0xFF9F0A, 0x636366]
         default: hex = [0x0A6CFF, 0x34C759, 0xFF9F0A, 0xC7C7CC]
         }
@@ -475,7 +477,8 @@ struct StatsScreen: View {
             if m.this.isEmpty { Text(L("stats.empty")).font(t.homeText(15)).foregroundStyle(PN.C.text3).pageRow(10) } else {
                 ForEach(items, id: \.1) { n, label, sub in
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
-                        Text(n).font(t.homeDisplay(40, numWeight)).tracking(numTrack * 40).foregroundStyle(PN.C.text)
+                        let size = t.numSize(40)   // PB-74: no big highlighted numbers in Volya
+                        Text(n).font(t.homeDisplay(size, numWeight)).tracking(numTrack * size).foregroundStyle(PN.C.text)
                             .lineLimit(1).minimumScaleFactor(0.6).frame(width: 96, alignment: .leading)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(label).font(t.homeText(16, .semibold)).foregroundStyle(PN.C.text)
@@ -514,7 +517,7 @@ struct StatsScreen: View {
         if let l = longest, (l.minutes ?? 0) > 0 { facts.append((L("stats.longest"), l.title + ", " + HomeView.hm(l.minutes ?? 0))) }
         if !sales.isEmpty {
             let s = salesKnown(sales)
-            facts.append((L("stats.salesOnly"), "\(sales.count)" + (s.map { " · " + L("stats.salesKnown", ["method": $0.method.isEmpty ? "BANT" : $0.method, "k": "\($0.known)", "n": "\($0.total)"]) } ?? "")))
+            facts.append((L("stats.salesOnly"), "\(sales.count)" + (s.map { " · " + L("stats.salesKnown", ["method": $0.method.isEmpty ? SalesMethods.shared.label(SalesMethod.defaultKey) : $0.method, "k": "\($0.known)", "n": "\($0.total)"]) } ?? "")))
         }
         let k = day != nil || period == "today" ? "day" : period == "week" || period == "lastweek" ? "week" : period == "month" ? "month" : "period"
         return VStack(alignment: .leading, spacing: 0) {

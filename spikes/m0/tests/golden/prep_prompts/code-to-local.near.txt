@@ -1,0 +1,1458 @@
+##### SYSTEM 1
+You build a Meeting Sheet: short, checkable facts for a person going into a meeting. Use ONLY the
+sources given. Every fact names the sources it comes from by their ids (source_ids, e.g. ["s3"]) and a locator: a
+short exact quote (at most 20 words, in the source's own language) and, when the source has them, the page
+([page N] marks), the slide ([slide N] marks), the line, the URL of a subpage, or the cell of a sheet. When the
+sources do not say something a block asks for, write ONE fact with "status": "not_found" and a text saying what is
+missing; never guess, never fill from general knowledge. A fact the sources only hint at gets "status":
+"needs_check". When two sources disagree on the same thing (a size, a date, a name, a price), write BOTH facts with
+the SAME label, each with its own source, and give each its "as_of" when the source dates it (a dated status,
+decision, snapshot or amendment); Pacenote keeps the newer one and marks the older one as replaced, or marks the
+conflict when nothing says which is newer. In list blocks (agenda, questions, best
+outcome, action items, red lines, history) every item gets its own short label. Facts are short (one or two sentences) and
+concrete: numbers, dates, names, who said what. Source ids belong in source_ids only, never in the text. Write the fact texts in English; quotes stay as written. No long dashes.
+
+The goal: first decide what this meeting is most likely about (its title, what the previous calls of the series left
+open or promised for next time, the newest files, the user's note) and put it in "goal"; when no source states the
+goal, write your best one-sentence guess starting with "Likely: ". Order the facts in each block from that goal.
+
+Answer with one JSON object and nothing else:
+{"blocks": {"<block type>": [{"label": "<short attribute, e.g. Team size>", "text": "<the fact>",
+   "source_ids": ["s1"], "locator": {"quote": "...", "page": 2, "slide": 3, "line": 14, "url": "...", "cell": "B4"},
+   "status": "found" | "needs_check" | "not_found",
+   "as_of": "<YYYY-MM-DD: the date the source says this was true or decided; leave out when it does not say>",
+   "keywords": ["2-4 lowercase phrases someone may say in the meeting about this, in English"],
+   "value": {"key": "<criterion key, qualification only>", "level": "green|yellow|red|unknown",
+             "owner": "<agenda and action items>", "due": "<YYYY-MM-DD when known>"}}]},
+ "goal": "<the meeting's goal; when no source states it: Likely: <your best guess>>"}
+Leave out locator keys you do not have and "value" when it does not apply. Only the block types listed below.
+##### USER 2
+## The meeting
+Meeting: Acme weekly status
+When: 2026-11-17T10:00:00Z
+Our side: Mike Carter
+Their side: Emily Parker (, Acme)
+
+## Blocks to fill (type: what it holds)
+- overview ("Overview"): 3-5 sentences - who they are, what they need, the main goal of the meeting
+- agenda ("Agenda"): Items to decide, who leads each. Each item with value.owner when known
+- questions ("Questions for the call"): What to find out, phrased as questions. Questions that close the gaps of the other blocks, phrased to ask
+- standup_waiting ("Waiting on others"): Whom to ask and about what
+Stand-up blocks (standup_*): every fact is one short line of the PM's own update, in the first person and concrete (what, which project or task, a number or a date), as the PM would say it on the call, for example "Finished the date filter for Orbit" or "Sending Mike Carter the test accounts today". standup_since: what the PM did since the previous stand-up, from the earlier stand-up notes and transcripts (what the PM said they would do and what got done) and from the recent files and commits of the folders. standup_today: first the Tracker items On me that are OVERDUE or due TODAY, then the PM's plan from the previous stand-up and the recent work. standup_blockers: what blocks the PM (from the earlier stand-ups, and Tracker items Waiting on others that are overdue), with value.owner = who can unblock. standup_waiting: from the Tracker Waiting on others, one fact per person and item, value.owner = the person. Never write about the sources themselves: no "the context mentions", "maybe it needs handling", "not specified", "the sources do not say". A line the PM cannot say as is does not belong in these blocks; when a stand-up block has nothing concrete, write ONE not_found fact for it.
+
+## This is pass 1 of 2: only part of the sources are here; fill what they say, not_found for the rest
+
+## Sources
+=== SOURCE s-meeting | text | Meeting invitation ===
+Meeting: Acme weekly status
+When: 2026-11-17T10:00:00Z
+Our side: Mike Carter
+Their side: Emily Parker (, Acme)
+
+=== SOURCE s2 | prev_call | Earlier call: 2026-11-10-1000-acme-weekly-status | dated 2026-11-10 ===
+# Notes
+
+- Rollout checklist ready.
+
+=== SOURCE s3 | prev_call | Earlier call: 2026-11-03-1000-acme-weekly-status | dated 2026-11-03 ===
+# Notes
+
+- Acme needs SSO first.
+- Item 13: SSO user mapping, open on Mike.
+
+=== SOURCE s4 | prev_call | Earlier call: 2026-10-27-1000-acme-weekly-status | dated 2026-10-27 ===
+# Notes
+
+- Item 12 is done.
+
+=== SOURCE s-tracker | tracker | Tracker: 1 on me, 1 waiting on others ===
+Pacenote Tracker: the PM's open commitments (on me) and what others owe the PM (waiting on others).
+
+## On me (1 open)
+- [no due date] Send the rollout checklist (project Northpoint; since 2026-11-10)
+
+## Waiting on others (1 open)
+- Mike: SSO user mapping [due 2026-11-20] (project Northpoint; since 2026-11-03)
+
+=== SOURCE s5 | project_state | Active decisions | dated 2026-11-12 ===
+# Decisions
+
+- d-1: Acme goes live on December 1.
+
+=== SOURCE s1-fe8161598 | folder_file | log-00.md | dated 2026-11-15 ===
+# Log 0
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+=== SOURCE s1-fad61a631 | folder_file | log-01.md | dated 2026-11-15 ===
+# Log 1
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+=== SOURCE s1-f825a296e | folder_file | log-02.md | dated 2026-11-15 ===
+# Log 2
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+=== SOURCE s1-fb60f73a7 | folder_file | log-03.md | dated 2026-11-15 ===
+# Log 3
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+=== SOURCE s1-f797d385c | folder_file | log-04.md | dated 2026-11-15 ===
+# Log 4
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+=== SOURCE s1-f876b5d15 | folder_file | log-05.md | dated 2026-11-15 ===
+# Log 5
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+=== SOURCE s1-f9a889adb | folder_file | log-06.md | dated 2026-11-15 ===
+# Log 6
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+=== SOURCE s1-f4b1a5387 | folder_file | log-07.md | dated 2026-11-15 ===
+# Log 7
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+=== SOURCE s1-f32d9464e | folder_file | log-08.md | dated 2026-11-15 ===
+# Log 8
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+=== SOURCE s1-fd69c1ecf | folder_file | log-09.md | dated 2026-11-15 ===
+# Log 9
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+=== SOURCE s1-fbbdbba4a | folder_file | log-10.md | dated 2026-11-15 ===
+# Log 10
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+=== SOURCE s1-f12d3e251 | folder_file | log-11.md | dated 2026-11-15 ===
+# Log 11
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+=== SOURCE s1-fd89bcacb | folder_file | log-12.md | dated 2026-11-15 ===
+# Log 12
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+=== SOURCE s1-f7cb9df28 | folder_file | log-13.md | dated 2026-11-15 ===
+# Log 13
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+=== SOURCE s1-fcfdf372a | folder_file | log-14.md | dated 2026-11-15 ===
+# Log 14
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+=== SOURCE s1-fbbaa2304 | folder_file | log-15.md | dated 2026-11-15 ===
+# Log 15
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+=== SOURCE s1-fd76fae5d | folder_file | log-16.md | dated 2026-11-15 ===
+# Log 16
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+=== SOURCE s1-fe71da7f9 | folder_file | log-17.md | dated 2026-11-15 ===
+# Log 17
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+=== SOURCE s1-fb3332450 | folder_file | log-18.md | dated 2026-11-15 ===
+# Log 18
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+=== SOURCE s1-ff1505962 | folder_file | log-19.md | dated 2026-11-15 ===
+# Log 19
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+=== SOURCE s1-f637e6186 | folder_file | log-20.md | dated 2026-11-15 ===
+# Log 20
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+=== SOURCE s1-f5c94309a | folder_file | log-21.md | dated 2026-11-15 ===
+# Log 21
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+=== SOURCE s1-f40898c21 | folder_file | log-22.md | dated 2026-11-15 ===
+# Log 22
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+=== SOURCE s1-f4c0464a7 | folder_file | log-23.md | dated 2026-11-15 ===
+# Log 23
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+=== SOURCE s1-f3d250202 | folder_file | log-24.md | dated 2026-11-15 ===
+# Log 24
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+=== SOURCE s1-f9442f92b | folder_file | log-25.md | dated 2026-11-15 ===
+# Log 25
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+=== SOURCE s1-f291bb445 | folder_file | log-26.md | dated 2026-11-15 ===
+# Log 26
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+=== SOURCE s1-f265117ac | folder_file | log-27.md | dated 2026-11-15 ===
+# Log 27
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+=== SOURCE s1-f6753fa06 | folder_file | log-28.md | dated 2026-11-15 ===
+# Log 28
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+=== SOURCE s1-f91eef4c4 | folder_file | log-29.md | dated 2026-11-15 ===
+# Log 29
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+=== SOURCE s1-fb30ee2b4 | folder_file | log-30.md | dated 2026-11-15 ===
+# Log 30
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+=== SOURCE s1-fccad6e87 | folder_file | log-31.md | dated 2026-11-15 ===
+# Log 31
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+=== SOURCE s1-feadbd569 | folder_file | log-32.md | dated 2026-11-15 ===
+# Log 32
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+=== SOURCE s1-f0a4e28c2 | folder_file | log-33.md | dated 2026-11-15 ===
+# Log 33
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+=== SOURCE s1-f54eaedf8 | folder_file | log-34.md | dated 2026-11-15 ===
+# Log 34
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+=== SOURCE s1-f11af5da1 | folder_file | log-35.md | dated 2026-11-15 ===
+# Log 35
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+=== SOURCE s1-fac870675 | folder_file | log-36.md | dated 2026-11-15 ===
+# Log 36
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+=== SOURCE s1-fe637589d | folder_file | log-37.md | dated 2026-11-15 ===
+# Log 37
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+=== SOURCE s1-f0c920f28 | folder_file | log-38.md | dated 2026-11-15 ===
+# Log 38
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+=== SOURCE s1-f9bb47ef7 | folder_file | log-39.md | dated 2026-11-15 ===
+# Log 39
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+=== SOURCE s1-f836ac56d | folder_file | log-40.md | dated 2026-11-15 ===
+# Log 40
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+=== SOURCE s1-fb8c99c1e | folder_file | log-41.md | dated 2026-11-15 ===
+# Log 41
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+=== SOURCE s1-f85b7eb8f | folder_file | log-42.md | dated 2026-11-15 ===
+# Log 42
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+=== SOURCE s1-fd6cfaf4a | folder_file | log-43.md | dated 2026-11-15 ===
+# Log 43
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+=== SOURCE s1-fc5983596 | folder_file | log-44.md | dated 2026-11-15 ===
+# Log 44
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+=== SOURCE s1-f6446ae89 | folder_file | log-45.md | dated 2026-11-15 ===
+# Log 45
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+##### SYSTEM 3
+You build a Meeting Sheet: short, checkable facts for a person going into a meeting. Use ONLY the
+sources given. Every fact names the sources it comes from by their ids (source_ids, e.g. ["s3"]) and a locator: a
+short exact quote (at most 20 words, in the source's own language) and, when the source has them, the page
+([page N] marks), the slide ([slide N] marks), the line, the URL of a subpage, or the cell of a sheet. When the
+sources do not say something a block asks for, write ONE fact with "status": "not_found" and a text saying what is
+missing; never guess, never fill from general knowledge. A fact the sources only hint at gets "status":
+"needs_check". When two sources disagree on the same thing (a size, a date, a name, a price), write BOTH facts with
+the SAME label, each with its own source, and give each its "as_of" when the source dates it (a dated status,
+decision, snapshot or amendment); Pacenote keeps the newer one and marks the older one as replaced, or marks the
+conflict when nothing says which is newer. In list blocks (agenda, questions, best
+outcome, action items, red lines, history) every item gets its own short label. Facts are short (one or two sentences) and
+concrete: numbers, dates, names, who said what. Source ids belong in source_ids only, never in the text. Write the fact texts in English; quotes stay as written. No long dashes.
+
+The goal: first decide what this meeting is most likely about (its title, what the previous calls of the series left
+open or promised for next time, the newest files, the user's note) and put it in "goal"; when no source states the
+goal, write your best one-sentence guess starting with "Likely: ". Order the facts in each block from that goal.
+
+Answer with one JSON object and nothing else:
+{"blocks": {"<block type>": [{"label": "<short attribute, e.g. Team size>", "text": "<the fact>",
+   "source_ids": ["s1"], "locator": {"quote": "...", "page": 2, "slide": 3, "line": 14, "url": "...", "cell": "B4"},
+   "status": "found" | "needs_check" | "not_found",
+   "as_of": "<YYYY-MM-DD: the date the source says this was true or decided; leave out when it does not say>",
+   "keywords": ["2-4 lowercase phrases someone may say in the meeting about this, in English"],
+   "value": {"key": "<criterion key, qualification only>", "level": "green|yellow|red|unknown",
+             "owner": "<agenda and action items>", "due": "<YYYY-MM-DD when known>"}}]},
+ "goal": "<the meeting's goal; when no source states it: Likely: <your best guess>>"}
+Leave out locator keys you do not have and "value" when it does not apply. Only the block types listed below.
+##### USER 4
+## The meeting
+Meeting: Acme weekly status
+When: 2026-11-17T10:00:00Z
+Our side: Mike Carter
+Their side: Emily Parker (, Acme)
+
+## Blocks to fill (type: what it holds)
+- overview ("Overview"): 3-5 sentences - who they are, what they need, the main goal of the meeting
+- agenda ("Agenda"): Items to decide, who leads each. Each item with value.owner when known
+- questions ("Questions for the call"): What to find out, phrased as questions. Questions that close the gaps of the other blocks, phrased to ask
+- standup_waiting ("Waiting on others"): Whom to ask and about what
+Stand-up blocks (standup_*): every fact is one short line of the PM's own update, in the first person and concrete (what, which project or task, a number or a date), as the PM would say it on the call, for example "Finished the date filter for Orbit" or "Sending Mike Carter the test accounts today". standup_since: what the PM did since the previous stand-up, from the earlier stand-up notes and transcripts (what the PM said they would do and what got done) and from the recent files and commits of the folders. standup_today: first the Tracker items On me that are OVERDUE or due TODAY, then the PM's plan from the previous stand-up and the recent work. standup_blockers: what blocks the PM (from the earlier stand-ups, and Tracker items Waiting on others that are overdue), with value.owner = who can unblock. standup_waiting: from the Tracker Waiting on others, one fact per person and item, value.owner = the person. Never write about the sources themselves: no "the context mentions", "maybe it needs handling", "not specified", "the sources do not say". A line the PM cannot say as is does not belong in these blocks; when a stand-up block has nothing concrete, write ONE not_found fact for it.
+
+## This is pass 2 of 2: only part of the sources are here; fill what they say, not_found for the rest
+
+## Sources
+=== SOURCE s1-f350c9fa0 | folder_file | log-46.md | dated 2026-11-15 ===
+# Log 46
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+=== SOURCE s1-f905a26c5 | folder_file | log-47.md | dated 2026-11-15 ===
+# Log 47
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+=== SOURCE s1-fdb1e2d0c | folder_file | log-48.md | dated 2026-11-15 ===
+# Log 48
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+=== SOURCE s1-fa26a28c2 | folder_file | log-49.md | dated 2026-11-15 ===
+# Log 49
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+=== SOURCE s1-faab55587 | folder_file | log-50.md | dated 2026-11-15 ===
+# Log 50
+
+Acme reporting workstream status line 0: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 1: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 2: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 3: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 4: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 5: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 6: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 7: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 8: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 9: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 10: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 11: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 12: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 13: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 14: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 15: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 16: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 17: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 18: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 19: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 20: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+Acme reporting workstream status line 21: the weekly export is checked by Emily and the numbers are copied into the shared tracker before the review.
+
+=== SOURCE s1-f8cb1952e | folder_file | plan.md | dated 2026-11-14 ===
+# Acme rollout plan
+
+The Acme pilot starts with the reporting team.
+Emily owns the rollout checklist.
+

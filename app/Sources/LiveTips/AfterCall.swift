@@ -56,7 +56,9 @@ final class FollowUpModel: ObservableObject {
         Learning.prompt(Learning.standing(EditLog.all(), kinds: ["followup_instruction", "followup_edit"]))
     }
 
-    func write(replacingDraft: Bool = false) {
+    /// `launcher`: Regenerate's (PB-64), so a call start stops this request or keeps it from starting; `stoppedByCall`:
+    /// true when a call start ended it, so its failure shows no error (Regenerate reports the stop).
+    func write(replacingDraft: Bool = false, launcher: PyTool.Launcher? = nil, stoppedByCall: @escaping () -> Bool = { false }) {
         guard CallLanguage.followUpMayWrite(busy: busy, hasDraft: hasDraft, replacingDraft: replacingDraft) else { return }
         logHandEdits()
         let target = preferredLanguage ?? FollowUpWindow.language(of: file)
@@ -68,15 +70,17 @@ final class FollowUpModel: ObservableObject {
         let tmp = (NSTemporaryDirectory() as NSString).appendingPathComponent("pacenote-lessons-\(UUID().uuidString).txt")
         let l = Self.lessons()
         if !l.isEmpty, (try? l.write(toFile: tmp, atomically: true, encoding: .utf8)) != nil { args += ["--lessons", tmp] }
-        PyTool.run("followup", args) { [weak self] r in
+        PyTool.run("followup", args, launcher: launcher) { [weak self] r in
             try? FileManager.default.removeItem(atPath: tmp)
             guard let self = self else { return }
             self.busy = false
-            if (r["ok"] as? Bool) == true {
+            if (r["stopped"] as? Bool) == true {                // PB-64: a call started first; Regenerate says so, the draft is unchanged
+            } else if (r["ok"] as? Bool) == true {
                 self.draftLanguage = r["lang"] as? String ?? target
                 CallLanguage.writeSidecar(transcript: self.file, artifact: "followup", writtenIn: self.draftLanguage,
                                           followUpUsesClientLanguage: usesClientLanguage)
                 self.subject = r["subject"] as? String ?? ""; self.body = r["body"] as? String ?? ""; self.lastWritten = self.draftText
+            } else if stoppedByCall() {                          // PB-64: ended by a call start, not a failure of the draft
             } else { self.error = L("followup.failed", ["err": r["error"] as? String ?? ""]) }
             self.onChange?()
         }
@@ -166,7 +170,8 @@ enum AfterCall {
                 let next = UpNext.shared.items.first { m in
                     CommitmentRegister.seriesKey(project: m.project?.slug ?? "", title: m.effectiveTitle) == key || EditLog.seriesKey(m.effectiveTitle) == EditLog.seriesKey(r.title)
                 }
-                d["series"] = ["name": r.title, "n": s.count, "next": next.map { CallPageView.fmt("EEEHHmm").string(from: $0.callDate) } ?? ""]
+                let named = CallSeriesStore.shared.name(file: r.file, title: r.title, project: r.project)     // PB-109
+                d["series"] = ["name": named.isEmpty ? r.title : named, "n": s.count, "next": next.map { CallPageView.fmt("EEEHHmm").string(from: $0.callDate) } ?? ""]
             }
         }
         return d

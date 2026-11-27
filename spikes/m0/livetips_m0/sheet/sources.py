@@ -5,8 +5,9 @@
 - Access per source: access ok | denied | unsupported | pending, access_reason, fix_action (and fix_actions for
   LinkedIn). Google is read by the app through OAuth: the request carries the copies the app already fetched
   (google.copies) or a status hint (google.status: ok | denied | not_found); a Drive file nobody can open is
-  "denied" with confirm_google (drive.file + Google Picker) until the PM confirms it there; the app then keeps a copy
-  in <project>/live/google/google-file-<id16>.<ext> and the source is "ok" with that copy (picked_copy).
+  "denied" with confirm_google (drive.file + Google Picker) until the PM confirms it there; the app then keeps its
+  text in <project>/live/google/google-file-<id16>.md (PB-116: the downloaded original is parsed in a temporary
+  folder and deleted, readers.extract) and the source is "ok" with that copy (picked_copy).
   Notion without a connection: connect_notion. LinkedIn: pending
   with save_as_pdf, open_in_browser, paste_text, fill_by_hand. A web page: ok, read when the sheet is built (the
   robots.txt check lives in the web module of phase 6: web_allowed() is the hook).
@@ -37,7 +38,7 @@ LINKEDIN_PROFILE = re.compile(r"linkedin\.com/(in|pub)/", re.I)
 LABEL = {"gdoc": "Google Doc", "gsheet": "Google Sheet", "gslides": "Google Slides", "drive_file": "Google Drive file",
          "notion": "Notion page", "linkedin": "LinkedIn profile", "web": "web page"}
 LINKEDIN_FIXES = ["save_as_pdf", "open_in_browser", "paste_text", "fill_by_hand"]
-TEXT_TYPES = ("text", "linkedin_manual", "transcript", "crm", "web_search")
+TEXT_TYPES = ("text", "linkedin_manual", "transcript", "crm", "web_search", "evidence_item")   # PB-53 G3
 FRESH_DAYS = 14
 # 0.10.0 (Meeting Sheet, folders): a folder is a source of its own. The preparation reads its files changed in the last
 # folder_days days (rules/meeting-sheet.yaml, Settings > Meeting Sheet, or the folder's own days), newest first, within
@@ -142,9 +143,10 @@ def _lookup(d: dict, s: dict) -> Optional[str]:
 def picked_copy(req: dict, s: dict) -> Optional[str]:
     """0.10.0 (Meeting Sheet, Google Picker): the local copy of a Drive file the PM confirmed in Google Picker,
     <project>/live/google/google-file-<id16>.<ext> (GoogleDriveCopy in LiveTipsCore/GoogleCore.swift), newest first.
-    None until the file was confirmed: the source stays denied with confirm_google."""
+    None until the file was confirmed: the source stays denied with confirm_google. PB-116: any Google link, not only
+    a Drive file link (a Word, Excel or PowerPoint file opened in Drive has a Docs, Sheets or Slides link)."""
     g = google_link(s.get("uri") or s.get("url") or "")
-    if not g or g[0] != "file":
+    if not g:
         return None
     project = req.get("project") or {}
     root = os.path.expanduser(project.get("root") or req.get("root") or "")
@@ -153,8 +155,68 @@ def picked_copy(req: dict, s: dict) -> Optional[str]:
     if not folder or not os.path.isdir(folder):
         return None
     prefix = f"google-file-{g[1][:16]}."
-    hits = [os.path.join(folder, f) for f in os.listdir(folder) if f.startswith(prefix) and not f.endswith(".part")]
+
+    def ls():
+        return [os.path.join(folder, f) for f in os.listdir(folder) if f.startswith(prefix) and not f.endswith(".part")]
+    hits = ls()
+    originals = sorted((h for h in hits if readers.ORIGINAL_NAME.match(os.path.basename(h))), key=os.path.getmtime,
+                       reverse=True)
+    if originals:
+        # PB-116 (owner, 26.11): the newest original an earlier version kept becomes the text copy (unless that is
+        # newer already); every original is deleted
+        readers.text_copy(originals[0])
+        for h in originals[1:]:
+            try:
+                os.remove(h)
+            except OSError:
+                pass
+        hits = ls()
     return max(hits, key=os.path.getmtime) if hits else None
+
+
+GSHEET_CUT = re.compile(r"^\((\d+) of (\d+) rows included\)$", re.M)    # GoogleText.sheet in LiveTipsCore
+GSHEET_TABS_CUT = re.compile(r"^\((\d+) of (\d+) sheets included\)$", re.M)
+GSHEET_HIDDEN = re.compile(r"^\((\d+) hidden sheets? skipped\)$", re.M)
+SHEET_KINDS = ("xlsx", "xls")
+
+
+def read_state(r: dict, text: str, google: bool = False) -> dict:
+    """PB-116: what was read of one source, for the prep screen in the PM's language: {state: full} | {state: cut,
+    unit, read, total} | {state: none, why}. The why codes are the readers' (encrypted, old_format, image, no_text,
+    damaged, unsupported) and not_native / no_access for a Google link. The "(N of M rows included)" lines of a
+    Google Sheet copy count only for a Google source (review 1: a local note may say the same words).
+    Round 3 (owner 26.11): hidden Excel and Google sheets are skipped; a spreadsheet that had some carries
+    hidden = N on any state, so the screen says "N hidden sheets skipped"."""
+    hidden = int(r.get("hidden_skipped") or 0) if r.get("kind") in SHEET_KINDS else 0
+    if google and not hidden:
+        m = GSHEET_HIDDEN.search(text)
+        hidden = int(m.group(1)) if m else 0
+    out = _read_state(r, text, google)
+    if hidden:
+        out["hidden"] = hidden
+    return out
+
+
+def _read_state(r: dict, text: str, google: bool) -> dict:
+    if r.get("error") or not text.strip():
+        return {"state": "none", "why": r.get("why") or ("no_text" if not r.get("error") else "unsupported")}
+    if r.get("cut"):
+        return dict({"state": "cut"}, **r["cut"])
+    if not google:
+        return {"state": "full"}
+    rows = [(int(a), int(b)) for a, b in GSHEET_CUT.findall(text)]
+    tabs = GSHEET_TABS_CUT.search(text)
+    if tabs:
+        return {"state": "cut", "unit": "sheets", "read": int(tabs.group(1)), "total": int(tabs.group(2))}
+    if rows:
+        return {"state": "cut", "unit": "rows", "read": sum(a for a, _ in rows), "total": sum(b for _, b in rows)}
+    return {"state": "full"}
+
+
+def cut_line(rd: dict) -> str:
+    """The English line of a cut (the report's reason; the app shows its own words from `read`)."""
+    return "only %d of %d %s were read (size limit)" % (int(rd.get("read") or 0), int(rd.get("total") or 0),
+                                                        rd.get("unit") or "parts")
 
 
 def _mtime(path: str) -> Optional[str]:
@@ -179,7 +241,7 @@ def check(s: dict, req: dict, texts: Dict[str, str], route: str, windows: dict) 
     its text in texts[id] for the build. Never raises: a source that cannot be read says why."""
     t = s.get("type") or "file"
     s.setdefault("used", "not_used")
-    for k in ("access_reason", "fix_action", "fix_actions"):
+    for k in ("access_reason", "fix_action", "fix_actions", "read"):
         s.pop(k, None)
     text = ""
     g = req.get("google") or {}
@@ -220,6 +282,8 @@ def check(s: dict, req: dict, texts: Dict[str, str], route: str, windows: dict) 
                 s["fix_action"] = "retry" if r["error"] == "file not found" else "paste_text"
             else:
                 s["access"] = "ok"
+            if r.get("why") or not r.get("error"):
+                s["read"] = read_state(r, text)        # PB-116: read in full, cut or not read, on the prep screen
         elif t == "tracker" and not s.get("path") and not (s.get("text") or "").strip():
             # 0.10.0: the Tracker source has no file; it is the open items of the project registers, collected here
             try:
@@ -242,26 +306,40 @@ def check(s: dict, req: dict, texts: Dict[str, str], route: str, windows: dict) 
                 s["fix_action"] = "paste_text" if t != "linkedin_manual" else "fill_by_hand"
         elif t in ("gdoc", "gsheet", "gslides", "drive_file"):
             copy = _lookup(g.get("copies") or {}, s)
-            if not (copy and os.path.exists(os.path.expanduser(copy))) and t == "drive_file":
-                copy = picked_copy(req, s) or copy      # 0.10.0 (Google Picker): confirmed earlier, on this Mac
+            if not (copy and os.path.exists(os.path.expanduser(copy))):
+                # 0.10.0 (Google Picker): confirmed earlier, on this Mac. PB-116: for every Google link, so a Word or
+                # Excel file opened in Drive (a Docs or Sheets link the Google APIs refuse) is read from its download
+                copy = picked_copy(req, s) or copy
             status = _lookup(g.get("status") or {}, s)
             if copy and os.path.exists(os.path.expanduser(copy)):
+                copy = readers.text_copy(copy)          # PB-116 (owner, 26.11): never keep an original download
                 r = readers.read(copy)
                 text = r.get("text", "")
                 s["copy"] = copy
                 s["access"] = "ok" if text.strip() else "unsupported"
                 if not text.strip():
                     s["access_reason"] = r.get("error") or "the file has no text"
+                if r.get("why") or not r.get("error"):
+                    s["read"] = read_state(r, text, google=True)
                 s["modified_at"] = s.get("modified_at") or _mtime(os.path.expanduser(copy))
             elif not g.get("connected"):
                 s["access"] = "pending"
                 s["access_reason"] = "Google is not connected"
                 s["fix_action"] = "connect_google"
+            elif status == "not_native":
+                # PB-116: the Docs, Sheets or Slides API refused the link: it is an uploaded file (Word, Excel,
+                # PowerPoint, PDF) stored in Drive. Confirm in Google lets the app download it and read it here.
+                s["access"] = "denied"
+                s["access_reason"] = ("an uploaded file (Word, Excel, PowerPoint or PDF) stored in Drive: confirm it "
+                                      "in Google, and Pacenote downloads it and reads it on this Mac")
+                s["fix_action"] = "confirm_google"
+                s["read"] = {"state": "none", "why": "not_native"}
             elif status in ("denied", "not_found", "forbidden") or (t == "drive_file" and status != "ok"):
                 s["access"] = "denied"
                 s["access_reason"] = ("No access through the connected Google accounts" if status != "not_found"
                                       else "Not found through the connected Google accounts")
                 s["fix_action"] = "confirm_google"
+                s["read"] = {"state": "none", "why": "no_access"}
             else:
                 s["access"] = "pending"
                 s["access_reason"] = "read through Google when the sheet is built"
@@ -828,6 +906,48 @@ def folder_line(info: dict) -> str:
     return line
 
 
+def folder_window(s: dict, sett: dict, scope: Optional[dict], today: _dt.date, keys: set, have: set,
+                  n_fallback: int) -> tuple:
+    """The files expand_folders would pick for one folder source before any token budget (PB-53 G3 `taken` reads the
+    same list): (days, total, other_client, window, fallback, pick), pick sorted newest first, ties by the match."""
+    days = folder_days(s, sett)
+    files, _ex = folder_files(s["path"], today)
+    total = len(files)
+    files = [c for c in files if os.path.realpath(c["path"]) not in have]
+    # PB-70: a file of another client is not read for this call, unless the PM added that client's folder (or
+    # the file) as a source by hand
+    n_files = len(files)
+    if scope and CS.side(scope, s["path"]) != "other":
+        files = [c for c in files if CS.side(scope, c["path"]) != "other"]
+    other = n_files - len(files)
+    window = [c for c in files if c["age_days"] < days]
+    fallback = not window
+    pick = window if window else files[:n_fallback]
+    pick.sort(key=lambda c: (-_dt.date.fromisoformat(c["date"]).toordinal(), -_match(c["path"], keys), c["path"]))
+    return days, total, other, window, fallback, pick
+
+
+def folder_taken(srcs: List[dict], req: dict) -> List[str]:
+    """PB-53 G3 (spec 5.1): the paths every folder source would give before any budget (route-free): the window or
+    the fallback files, at most FOLDER_MAX_READS per folder."""
+    folders = [dict(s, type="folder") for s in srcs if s.get("path") and os.path.isdir(os.path.expanduser(s["path"]))
+               and s.get("type") in ("folder", "folder_file", "file", None)]       # as normalize() types it
+    if not folders:
+        return []
+    sett = _settings(req)
+    req = CS.with_scope(req)
+    today = _dt.date.fromisoformat(req["today"]) if req.get("today") else _dt.date.today()
+    keys = _meeting_keys(req)
+    have = {os.path.realpath(os.path.expanduser(s["path"])) for s in srcs
+            if s.get("path") and not os.path.isdir(os.path.expanduser(s["path"]))}
+    n_fallback = int(sett.get("folder_fallback") or FOLDER_FALLBACK)
+    out = []
+    for s in folders:
+        pick = folder_window(s, sett, req["_client_scope"], today, keys, have, n_fallback)[5]
+        out += [c["path"] for c in pick[:FOLDER_MAX_READS]]
+    return out
+
+
 def expand_folders(srcs: List[dict], texts: Dict[str, str], req: dict, route: str, windows: dict) -> List[dict]:
     """0.10.0 (Meeting Sheet, folders): each folder source (access ok) gets its files changed in the last N days as
     folder_file sources (parent = the folder's id) right after it, newest first, ties by the match to the meeting,
@@ -850,9 +970,10 @@ def expand_folders(srcs: List[dict], texts: Dict[str, str], req: dict, route: st
     have = {os.path.realpath(os.path.expanduser(s["path"])) for s in srcs if s.get("path") and s.get("type") != "folder"}
     info_r = Z.route_info(route, windows, req.get("model") or None)
     near = float(windows.get("near_share") or 0.8)
+    # PB-53 G3: the related evidence block is not in this sum, so the folder files are those of the flag-off build
     room = int(Z.per_pass(info_r, windows) * near) - sum(
         int(s.get("size_tokens") or 0) for s in srcs
-        if s.get("type") != "folder" and s.get("access") == "ok" and s.get("used") != "skipped")
+        if s.get("type") not in ("folder", "evidence_item") and s.get("access") == "ok" and s.get("used") != "skipped")
     cap = int(sett.get("folder_tokens") or FOLDER_TOKENS)
     n_fallback = int(sett.get("folder_fallback") or FOLDER_FALLBACK)
     live = [f for f in folders if f.get("access") == "ok" and f.get("used") != "skipped"]
@@ -861,20 +982,7 @@ def expand_folders(srcs: List[dict], texts: Dict[str, str], req: dict, route: st
         out.append(s)
         if s not in live:
             continue
-        days = folder_days(s, sett)
-        files, _ex = folder_files(s["path"], today)
-        total = len(files)
-        files = [c for c in files if os.path.realpath(c["path"]) not in have]
-        # PB-70: a file of another client is not read for this call, unless the PM added that client's folder (or
-        # the file) as a source by hand
-        n_files = len(files)
-        if scope and CS.side(scope, s["path"]) != "other":
-            files = [c for c in files if CS.side(scope, c["path"]) != "other"]
-        other = n_files - len(files)
-        window = [c for c in files if c["age_days"] < days]
-        fallback = not window
-        pick = window if window else files[:n_fallback]
-        pick.sort(key=lambda c: (-_dt.date.fromisoformat(c["date"]).toordinal(), -_match(c["path"], keys), c["path"]))
+        days, total, other, window, fallback, pick = folder_window(s, sett, scope, today, keys, have, n_fallback)
         k_left = max(1, len(live) - live.index(s))
         budget = max(0, min(cap, room // k_left))
         root = os.path.expanduser(s["path"])

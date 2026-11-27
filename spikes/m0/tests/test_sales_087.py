@@ -107,7 +107,9 @@ def test_notion_wrapup_has_a_sales_section(tmp_path):
               "next_step": {"what": "Demo", "due": "2026-11-05"}})
     t.write(tmp_path / "2026-10-31-1000-orbit.app.sales.json")
     lines = sales_lines(md, TXT["en"])
-    assert "budget: known · 40k" in lines and any(l.startswith("Objection: price") for l in lines) and "Next step: Demo (2026-11-05)" in lines
+    # PB-113 (SX6): a file the tracker writes now is scored by its method (test_sales_score_pb113.py has the rest)
+    assert "budget: 2/2 known · 40k" in lines and any(l.startswith("Objection: price") for l in lines) \
+        and "Next step: Demo · due 2026-11-05 · no owner" in lines
     assert sales_lines(tmp_path / "other.md", TXT["en"]) == []
 
 

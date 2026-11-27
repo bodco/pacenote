@@ -8,6 +8,8 @@ import LiveTipsCore
 enum Diagnostics {
     nonisolated static let textExt: Set<String> = ["log", "json", "jsonl", "txt", "md", "yaml", "yml", "csv"]
     nonisolated static let maxFile = 20_000_000
+    /// PB-8: the PM's prompt additions and their change log stay on this Mac (docs: never sent), so not in the zip.
+    nonisolated static let skip: Set<String> = [PromptAdditions.storeName, PromptAdditions.logName]
 
     static func export() {
         let panel = NSOpenPanel()
@@ -61,7 +63,7 @@ enum Diagnostics {
                 let ext = u.pathExtension.lowercased(), base = u.lastPathComponent
                 // rotated logs (app.log.1) are text too
                 let isText = textExt.contains(ext) || base.range(of: #"\.log\.\d+$"#, options: .regularExpression) != nil
-                guard isText, let t = try? String(contentsOf: u, encoding: .utf8) else { continue }
+                guard isText, !skip.contains(base), let t = try? String(contentsOf: u, encoding: .utf8) else { continue }
                 let rel = u.path.replacingOccurrences(of: src.path + "/", with: "")
                 let dst = tmp.appendingPathComponent(sub).appendingPathComponent(rel)
                 try? fm.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)

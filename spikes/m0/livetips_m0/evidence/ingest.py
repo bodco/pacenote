@@ -404,6 +404,7 @@ def ingest(store: S.Store, root: str, *, hidden_calls=None, revoked=None, web_di
         store.set_meta("root_hint", root)
         store.set_meta("last_pass", observed)
     apply_pending(store)
+    _reconcile(store)           # PB-53 G3: deleted files, moves and Tracker items gone reach the snapshots
     ctx.report["sources"] = store.one("SELECT count(*) FROM source")[0]
     if rep_relabel:
         ctx.report["relabel"] = rep_relabel
@@ -820,8 +821,9 @@ def ingest_register(ctx: Ctx) -> None:
                                " extract_state) VALUES (?,?,?,?,?,?,?, 'not_needed')",
                                (sid, h, st.st_mtime, st.st_size, len(raw), vf, ctx.observed)).lastrowid
         items = CM.fold([{k: v for k, v in e.items() if k != "_line"} for e in events])
-        # the side of an event is the item_side of the add events with its own id, as filter_register decides it:
-        # pos k = the k-th such add (an id with any add on another client's side is other), names stored uncut
+        # the side of an event is the item_side of the add events with its own id, as filter_register decides it
+        # (its written client first, PB-73): pos k = the k-th such add (an id with any add on another client's side
+        # is other), names stored uncut
         adds: Dict[str, List[list]] = {}
         for e in events:
             if e.get("op") == "add":
@@ -830,6 +832,7 @@ def ingest_register(ctx: Ctx) -> None:
                 marks = [("rtext", x) for x in CS._names(str(e.get("text") or ""))]
                 marks += [("rseries", series)] if series else []
                 marks += [("rcall", m.group(1))] if m else []
+                marks += [("rclient", c) for c in CS.item_clients(e)]      # PB-73: the client it was written with
                 adds.setdefault(str(e["id"]), []).append(marks)
         for n, e in enumerate(events):
             txt = _event_text(e)
@@ -846,9 +849,12 @@ def ingest_register(ctx: Ctx) -> None:
         for it in items:
             series = CS.slug(str(it.get("series") or "").split("|")[-1])
             m = CS.CALL_NAME.match(os.path.basename(str(it.get("call") or "")).lower())
+            clients = CS.item_clients(it)                                  # PB-73: kept only when there is one
             marks = {"series": {series} if series else set(), "call": {m.group(1)} if m else set(),
-                     "text": CS._names(it.get("text") or ""),
+                     "text": CS._names(it.get("text") or ""), "client": clients if len(clients) == 1 else set(),
                      "callstem": {ID.call_stem(str(h.get("call") or "")) for h in CM.history_of(it) if h.get("call")}}
+            # PB-73: the client mark is redone, never kept: a later join with another client's mention drops it
+            ctx.conn.execute("DELETE FROM entity_mark WHERE entity_id=? AND kind='client'", (it["id"],))
             _entity(ctx, it["id"], "task", it.get("text") or it["id"], "g1", sid, marks, status=it.get("status"))
             for x in it.get("ids") or []:
                 if x != it["id"]:
@@ -1034,7 +1040,15 @@ def apply_state(store: S.Store, hidden_calls=None, revoked=None) -> dict:
                 elif not rv and r["state"] == "revoked":
                     store.conn.execute("UPDATE source SET state='active', state_reason=NULL, state_at=? WHERE id=?", (now, r["id"]))
                     rep["restored"] += 1
+    _reconcile(store)
     return rep
+
+
+def _reconcile(store: S.Store) -> bool:
+    """PB-53 G3 (7.2): after a writer commits, every snapshot and ledger of the store follows its state (outside the
+    writer's transaction; a failure is retried by the next writer)."""
+    from .related import reconcile_quietly
+    return reconcile_quietly(store)
 
 
 def apply_request(store: S.Store, req: dict) -> bool:
@@ -1071,6 +1085,7 @@ def write_override(store: S.Store, p: dict) -> None:
         store.conn.execute("INSERT INTO pm_override(target, target_key, field, value, at, via) VALUES (?,?,?,?,?,?)",
                            (p.get("target") or "entity", str(p["key"]), str(p["field"]), p.get("value"),
                             S.utc(p["at"]) if p.get("at") else S.now_utc(), p.get("via") or "app"))
+    _reconcile(store)
 
 
 # ---------------------------------------------------------------- relabel on an added label (spec section 5.2)

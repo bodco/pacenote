@@ -5,6 +5,405 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Tips stop repeating the same answer (PB-105).** When the other side kept asking about one subject, a card with
+  the same answer came every 10 to 30 seconds (on one client call 64 tips and answers, up to 18 on one subject). Now
+  a topic that got a card in the last 3 minutes gets another only when the other side asks again with new wording or a
+  new number or name ("And does it support Azure?" after a card on Okta, shown orange; a question counts as one without its "?" too, as speech to text often drops it: "Mike, what...", "So
+  how...", and so does a request worded as a command: "Please walk us through...", "Поясніть..."; in a short question, "How much does it cost?" or "And the timeline?", one new word is enough, while
+  "Are you sure?" or "So SSO works with Okta, right?" after a card on it stays a repeat), and at most 3 while it stays alive; past that only a direct question to you with a new number or name
+  comes through (orange; the name it is addressed to, "So Mike, ...", is no new name), and a topic asked about without a break gets one orange card 3 minutes after its last shown
+  one instead of being held for good; once you or a teammate (a voice on Our side) answered it aloud,
+  follow-ups stop, except a new direct question to you in new words (shown orange, its "heard, searching" card
+  too). "Let me check and get back to you" is no answer: follow-ups keep coming, and
+  the answer of the search Pacenote started by itself is shown after such a card. A card on a topic already
+  answered is never red, its short first line neither (a red first line waits the moment it takes for its topic):
+  red stays for a new direct question. A warning (a new requirement, your promise, a wrong number) and a tip on
+  your own line are never held and do not use up their topic, so a direct question on it right after is judged as
+  a new question (the usual limits still apply). A card that says the opposite of one shown in the last minute on the same fact ("X was in Phase 2" and
+  "X was not in Phase 2", or a stand-alone "yes" and "no" to one question; "No information on...", "Так само" or a search that found
+  nothing are no "no" or "yes") is not shown. A "yes" and a "no" to two questions on one subject ("Can the prices
+  sync?" and "Is there an annual discount?") both show, and so do two questions that name another thing ("SSO with
+  Okta?" and "SSO with Azure?") and two facts that only share a stage ("Ledgerly sync
+  was in Stage 4" and "Export to Bluebird is not in Stage 4"; a question said in two sentences, "Was the Ledgerly
+  sync in Stage 4? Thank you.", is still one question); when the later one is the answer to your own question (always shown), the
+  earlier automatic tip, "heard, searching" card or quick answer is taken away instead (on that call the
+  quick answer to a typed question said "no" and its folder search said "yes" 6 seconds later, both stayed on
+  screen; this holds also when the quick answer did not say "searching" and the folder search ran next to it). This covers the automatic tips, the "heard, searching" card and the answers of
+  the searches Pacenote starts by itself; HELP NOW, your typed questions and anything on an interview call (with
+  your role set) are never held. Two subjects of one product ("Ledgerly pricing" and "Ledgerly roadmap") are two
+  topics, not one, also in Ukrainian with an English name in one of them ("Календар дзвінків і Notion" and "Тестові
+  дзвінки"; only an English topic and its Ukrainian translation, "QUOKKA risk" and "Ризики Quokka", stay one; two
+  shared words still make one topic: "Google Drive integration" and "Google Drive permissions");
+  a search's long question is on a topic only with most of its words, and each card is judged on the one topic it
+  matches best, so a new subject is not held because it shares "payment" and "status" with a 4-word topic that had
+  its 3 cards (a topic of 3 words or fewer still matches a question with 2 of them). No extra AI call, tips come as fast as before. On that saved call the same cards through the new
+  check give 37 instead of 64 (by the quality numbers: 33 tips instead of 57, repeats 8 instead of 27, at most 2 per
+  topic instead of 9, the lag the same).
+  `python -m livetips_m0.topic_gate --md <call>.app.md` shows it for any saved call; limits in `rules/diet.yaml >
+  topic_gate`.
+- **Project memory in call preparation, step 1: related evidence in the Meeting Sheet build (GraphRAG G3 S1,
+  PB-53).** Still behind the flag `evidence_store` (off by default); with the flag off nothing changes: no store is
+  opened and the prompt is byte for byte the one of the previous version on every AI route (checked against prompts
+  captured before this change). With the flag on, the build adds up to 20 quotes from the project memory that the
+  usual sources do not already carry (other series, older calls and files, the task register), each with its quote,
+  where it is, its date and a reason line built from the links, never by an AI; an AI topic summary sentence is
+  marked as such for the AI, with the facts it cites. A fact first said in a file the preparation already reads is
+  shown with its quote from another source. The same block goes to every AI
+  route; it never pushes the usual sources out, and where it would change their plan (a full local model) it is left
+  out and the sheet's sources say so. The sheet's source list gets one "Related evidence (project memory)" row saying
+  how ready the memory is, and one row per item (title and reason, never the quote). The block goes only to the AI
+  already chosen for preparation and holds only text of the project's own sources. Each build also keeps, in
+  Application Support and never in the project folder, a copy of its items with their quotes for the live tips of a
+  later step, and a list of which project files each item rests on. When you later hide a call, revoke a document,
+  delete a file or reject a fact, both are cleaned when the project memory records the change (a change still
+  waiting in the queue is already left out when the copy is read), and the next
+  sheet of that call keeps no title or reason of an item whose source is gone, even when a kept fact still cites it.
+  A sheet built with the flag on and refreshed with it off drops the block's rows, except an item a kept fact still
+  cites: that row stays, with its title and reason, until the next build with the flag on.
+  When the copy cannot be saved (a full disk, a folder that cannot be written), the sheet keeps its items and the
+  row says "Saved for the call: no", and the live tips do not get this build's items.
+  The copy is removed 30 days after the call; both go with "Delete this project's memory". The app does not send the flag,
+  the project memory or the PM's choices to the build yet (a later step), so nothing changes in the app today.
+- **Volya components in the code, no screen changes yet (PB-75, step 2 of 4).** The 16 shared pieces of the Volya style
+  now exist, in Light and Dark: title with up to two accent words, panel (glass on Dark and inside a panel), card, chip
+  and status chip (Ready, Needs you, Recording, Off, Information, Error, always with the word), button (primary,
+  secondary, link, quiet, panel pair), segmented group, switch, checkbox, field (search, code, on a panel), tile, row,
+  step bar, progress bar, banner (error, warning, information, Ask bar), Settings sidebar and section head, with hover,
+  pressed, disabled, keyboard focus, selected, error and running states (a field shows its focus ring and its error
+  border together; field edges are at least 3:1 on Light, Dark and a panel), VoiceOver labels and Reduce Motion. Nothing on
+  screen changes: no screen uses them until steps 3 and 4. Colours, corners and fonts come from the style tokens, the
+  spec's sizes from one table. Title accent words come from the new `Resources/i18n/accent.json` (a title without an
+  entry has no accent; for now it holds only the gallery example and each screen step fills it). A gallery of all pieces in both modes is in
+  the code for the Xcode canvas (the app does not show it). Volya's font files are still the follow-up of PB-74.
+- **Company playbook: HELP NOW and tips answer from your company's own knowledge (PB-118, app side of PB-133).** Each
+  team organization has one Company playbook on the Pacenote server (case studies, services, rates, standard answers,
+  links to your site), managed by owners and admins in the console; Settings > AI > Company playbook shows, per
+  organization, how many files are on this Mac and when they were updated, with Sync now and, for owners and admins,
+  Manage in the console. Pacenote keeps a text copy per organization on this Mac, updated in the background when it
+  reads your account and never during a call: only changed items are downloaded (ETag and version), files deleted in
+  the console are deleted here, each download is turned into text on this Mac and deleted, a link is kept as its name
+  and address (never opened), leaving the organization or signing out removes the copy. Added once, every call of that
+  organization uses it: HELP NOW, typed questions and the auto tips on a question look there before they say there is
+  no data, on this Mac only, never the internet. With nothing in it for the question, the tip says plainly that there
+  is no evidence ("No evidence in the brief or the company playbook") instead of inventing a case or a rate. It is
+  org-wide and kept apart from client evidence: the project's client scope stays as it is, and the playbook is never
+  searched as a project folder or put in Project memory. The server sends nothing to an AI. Without a playbook, or with an
+  empty one, nothing changes. **Needs the server part:** `GET /v1/orgs/{org}/playbook` and `/playbook/{item}` (PB-133); with a server
+  that does not have them the playbook stays empty.
+- **The floating call strip can be moved again (PB-137).** The strip with pause, mic, Record, stop and Tips now has a
+  small grey grip bar at the top: drag it to put the strip anywhere on any display. Buttons never start a drag. The
+  place stays while the call updates and is remembered for the next call. A strip that is not fully visible (a display was
+  unplugged, or it was left over an edge) is pulled back onto the display it covers most, instead of the first one in
+  the list; a strip fully visible across two adjacent displays stays where it is. For developers: the grip
+  moves the strip itself from the mouse events it gets, and `--shots` now ends with a pass/fail check of the strip on the
+  real controller: mouse events on the grip move it, a click on the mic presses it, a grip drag or a press dragged off the mic
+  presses nothing, status updates keep the place and the next call's strip opens there. It exits with code 2 when it fails.
+  `LT_SHOTS_ONLY=pb137 LiveTips --shots <dir>` runs only this check (no screenshots). The check first reproduces the bug
+  on main's strip (the same content without the grip, in the same panel): no point of it may start a window drag, and
+  the check fails if one can, because then the root cause is a different one.
+- **Prompts in Settings: read every prompt and add your own instructions (PB-8).** Settings > General > Advanced >
+  During calls > Prompts has three collapsed groups: Before the call (Brief, Meeting Sheet),
+  During the call (Tips, Help now) and After the call (Notes, Summary, Recap, Follow-up email). Each row says Default
+  or Your additions (with the date) and has Open: the full default text, read only and copyable, and a Your additions
+  field with Save and Reset. Your additions go at the very end of that prompt on every AI (Claude, ChatGPT, Gemini,
+  the model on this Mac), after its safety and language rules, with a line that those rules win, so additions cannot
+  switch them off. Every brief, Meeting Sheet, notes, Summary, Recap and follow-up remembers which prompt wrote it
+  (default, or your additions of a date, as they were when it started; a revised follow-up gets its own) and the call
+  page shows that as a small line under the title. Each change is logged on this Mac with its date and the old and
+  new text (the additions and this log stay out of Export diagnostics); product analytics get only
+  `prompt_additions` (which prompt, and whether it now has additions), never the text. Without additions every prompt is exactly as before.
+  Catalog `rules/analytics.yaml`: new list `prompt_id` and event `prompt_additions`. **Deploy order:** copy the
+  catalog byte for byte to the server's `analytics_events.yaml` and deploy the server before this app version; an
+  older server drops the new event.
+- **Volya in the tips window, the compact card, after the call and the floating strip (PB-76, step 3 of 4).** In the
+  Volya style the tips window (live, ready, paused, presenting, a colleague presenting, Light) is rounded: the newest
+  tip is a rounded card on the light turquoise or blue surface, buttons are rounded (the main one turquoise, the rest
+  white with a 2 pt frame), tabs and filters are chips with the chosen one in turquoise, and the call time, the slide
+  timer and the time left are small chips instead of big numbers. **End call is no longer red** in Volya (a white
+  button like Help now, and its confirmation under the header is a button in the text colour, as is every other confirmation
+  that used to be red; red stays only for the recording dot and the record button). A colleague's slide shows in
+  grey and mine in the accent: the badge, the current slide number and the slide track. In the split view the slide
+  pane is a rounded framed card, also with the panes swapped. The compact card and the After the call view are rounded cards (glass in Dark, without
+  any blur, so the window stays cheap during a call). The floating strip is 60 pt wide with 42 pt buttons of radius 12
+  and an End button whose stop icon is no longer red, and the What to record picker has rounded lists, previews and a 2 pt turquoise frame on the
+  chosen row. Roadbook, Broadsheet and Classic are unchanged; no new texts.
+- **Volya, a new style in Settings > General > Appearance (PB-74, step 1 of 4).** Next to Roadbook and Broadsheet
+  there is a third card, Volya ("Deep blue panels, a turquoise accent, rounded shapes."), for everyone, in Light and
+  Dark. It brings the look of the Volya Technologies site: deep blue and white grounds, a turquoise main button,
+  rounded main buttons, Home card and status pills (other cards and fields round off in steps 2 to 4), round status
+  dots, and no big highlighted numbers (Home's time to the next call, the Meeting Sheet size count, the
+  This week numbers and the Statistics numbers are title-sized). Volya's typefaces, Hanken Grotesk for headings and Inter for text, are wired in but their font files
+  arrive in a follow-up step; until then Volya shows the system font. The tips window follows the switch at once. The Pacenote mark keeps its
+  shape in Volya colours; the menu bar icon does not change. Roadbook stays the default. Screens keep today's layouts
+  for now; Volya's own layouts and components come in steps 2 to 4. The style's colours come from the design source
+  `design/volya/themes.volya.js` through `scripts/gen-theme.py`, which now also writes the panel, glass, tile, shadow
+  and corner tokens for every style (Roadbook and Broadsheet unchanged).
+- **Notion and HubSpot problems show on Home, staff see the Platform health on the Console tab (PB-13, app side).**
+  When Notion or HubSpot stops working for you, an orange triangle appears on Home's top bar (red for an expired
+  connection); hover it for one row per service and one action: an expired or revoked connection (401) has
+  Reconnect, a rate limit (429; for HubSpot after Pacenote's retries) has Check again, an outage (5xx) has Open
+  status page. A normal answer from the service takes the row away; a rate limit fades after 10 min and an outage
+  after 30 min without a new failure. A Notion renewal that failed only because Pacenote's server was busy or
+  unreachable does not show as expired, and a 401 on the meeting page after a call is checked with Notion once more
+  before it does; the notes filled in on that page later (PB-127) count the same way. The service's row in
+  Settings > Integrations says the same; a disconnected service loses its row. Scope, sharing and layout errors, this Mac's own network and a failed AI summary after the call are not shown
+  there, and the Notion local copy and
+  risk register do not feed it yet. Nothing of a token, key or reply is kept. For staff, the Console tab gets an orange (Warning) or red (Alarm) dot from the server's
+  health check of external services (`GET /v1/console/health/summary`, at most every 15 min); without that answer
+  there is no dot. **Not in this branch:** the server side of PB-13 (the 15-min check of Postmark, Notion, HubSpot,
+  the API and the backup; Platform > Health; the banner; the Slack alert; its pytest) lives in the server repository
+  and ships there; until it does, the staff dot never shows.
+- **Word, Excel, PowerPoint and PDF files from Google Drive are read in full, and each source says what was read
+  (PB-116).** A company overview in Drive that was a Word file came back almost empty: its link looked like a Google
+  Doc, which Google's Docs access refuses, and the Word reader skipped text kept in content controls (a template's
+  fields), so only a name came through. Now such a source says "an uploaded file stored in Drive" with Confirm in
+  Google, also for a Docs, Sheets or Slides link (Pacenote takes Google's refusal of such a link as "an uploaded
+  file"; any other refusal gets the same Confirm in Google); once confirmed, Pacenote downloads the file as it is
+  (nothing is copied or converted in your Drive) and reads it on this Mac: Word with headings, lists, tables
+  (also rows and cells inside content controls), content controls and text boxes (each read once, on its own
+  lines); Excel (.xlsx) and CSV with every visible sheet by name, formulas as values and dates as dates; PowerPoint slide text with speaker notes; PDF text. The one
+  exception is an old Excel .xls: Google turns it into a temporary Google Sheet in your My Drive (never next to the
+  original, which is not changed, moved or shared), Pacenote reads that and deletes it at once for good, also after
+  an error or a cancel; a copy left by a quit or a crash is deleted when Pacenote starts or prepares next, after 15
+  minutes. This needs no new Google permission. If Google cannot open the .xls, the source says to save it as
+  .xlsx. Hidden Excel and Google sheets are skipped, never read (the 0.10.0 rule), and the source says how many,
+  for example "Hidden sheets skipped: 2"; an .xls on this Mac is read here the same way. A native Google Doc, Sheet
+  or Slides confirmed this way is read through Google's API with every tab and every visible sheet (before: a plain
+  text or CSV export, which for a Sheet is the first sheet only). Every source on the prep screen and in the
+  sheet's sources report says Read in full, Cut with how much ("2000 of 5310 rows read"), or Not read with why
+  (password, image, scan without text, .ppt or an Excel 95 or older .xls), in English and Ukrainian. The downloaded
+  file is temporary: it waits in a folder only your Mac user can open, is read right away and deleted, also after an
+  error, a cancel or a quit (leftovers are deleted when Pacenote starts); only its text stays in the project's
+  `live/google` folder. A file confirmed with an earlier version is turned into that text the next time it is read,
+  and its original is deleted. The privacy policy (PRIVACY.md, PRIVACY.uk.md) now says this: which Drive file types
+  are read, that the download is deleted after reading, and that the temporary .xls copy is the one thing written to
+  your Drive for reading.
+- **Start call answers at once, and a double click starts nothing twice (PB-99).** Before, Start call froze the window
+  for up to several seconds (the checks before a call ran on the screen's own thread), so it looked like nothing
+  happened and people clicked again. Now Start call on Home (its main card and the "Start tips for this call" banner
+  when a meeting begins), on a call's page and in Get ready shows Starting… the moment it is clicked (with a small
+  spinner on all but the main card's button), stays disabled until the call starts or says why it cannot, and a second
+  click does nothing; the checks run in the background. If the preparation check at the start of a call ever hangs, the
+  call goes on without it after 20 s (a line in `logs/app.log`). A second click on Get ready brings the already open
+  window to the front (with what was typed in it) instead of opening another one and adding the call to Up next twice.
+  Opening Get ready no longer waits for the config and key reads of its background checks. A moment when the app cannot
+  answer a click for more than about 350 ms (often from 250 ms) is now a line in `logs/app.log`
+  (`stall: main thread busy 412 ms (screen home)`), so slow screens can be found on a real Mac.
+- **Sales preparation follows the method and says what is missing (PB-112).** With the Sales call switch on, the
+  Meeting Sheet asks one question per criterion of the call's method that is not known yet, and the Gaps block starts
+  with one row per such criterion: "Budget: unknown, ask on the call" (or "partly known"), what is known with its
+  source, what is missing, where else to look (the CRM, earlier calls of this client, their website, LinkedIn by hand)
+  and the question to ask. An unknown criterion in the Qualification block reads "Unknown, ask on the call" instead of
+  "Not found", so a sheet with little in the sources is a list of questions, not a wall of "Not found". Rows and
+  questions go away when the criterion becomes known and follow a change of the method; your edits and deletions stay.
+  A criterion you typed in counts as known (its row shows your text), a red one reads "known, a risk", and an approach
+  method such as Challenger gets no rows (its criteria are your own moves). The live brief keeps the Sales-off wording
+  and leaves these rows out; the method's questions stay only on the checklist and never count as answers, so a client
+  question is not taken as answered and the background lookup still runs. Sales off: the preparation is the same as before. English and Ukrainian.
+- **Sales calls scored by their method, plan vs fact (PB-113).** After a call with Sales on, the call page's Sales
+  section scores each criterion of the chosen method 0 not covered, 1 partly, 2 covered, with a short quote (at most 20
+  words) and its time, which opens the transcript line. Skip in the criterion's menu makes it N/A instead of a miss.
+  Plan vs fact compares the criteria the prep had not known yet (the Meeting Sheet's Qualification block at the start
+  of the call; a block prepared for another method gives no plan) with what the call reached, as a share; the next step shows its date and owner or "No next step"; Deal
+  risks (by rule) and a short For the next call list follow. The Notion Sales section gets the same lines. It uses
+  what the live tracker already found, no second model call. In the Team tab a team lead sees the scorecard of a
+  colleague's sales call (short quotes and the kinds of deal risks; no stakeholder names, next step text, date or owner, or what is known) and plan vs fact per rep by
+  week; **needs the server part:** `PUT /v1/calls/{id}/sales`, and `sales` in the call detail and `sales_plan_share` in the call list (rules/sales.yaml >
+  after_call > team); with a server that does not have them the rest of the call syncs as before and the Team tab
+  shows no Sales section. Sales off: nothing changes.
+- **Invitation link opens the app, the app part of service emails (PB-14).** A `pacenote://invite/<id>` link (the
+  Accept button the invitation email will carry) brings Pacenote forward on Settings > Account with the open invites
+  fresh from the server, after sign-in if the app was closed (within 3 minutes of the click); joining stays a click on
+  Join... in the app, the link never joins by itself. An invite that is no longer open (expired after 14 days,
+  answered, withdrawn or sent to another email) opens Home with a notice asking the person who invited you for a new
+  one, in English or Ukrainian; a damaged invite link gets the same notice, never the one about calls. The emails
+  themselves (invitation, security notices, inactive account warnings, plan requests, new device sign-in, 2FA
+  recovery) are server work and are not in this release.
+- **Save and Cancel on a scheduled call respond (PB-134).** On the Setup tab of a call opened from the calendar, Up
+  next or Home, Save now stores the call and closes the page, and Cancel puts the saved values back and closes it.
+  Before, Save stored the call silently and Cancel reverted the fields but both left the page as it was, so clicks
+  looked dead. If the call cannot be written on this Mac, Save keeps the page open with the changes on it and says so.
+- **A link to a call page (PB-117).** The "..." menu of a past call page has Copy link, next to Open in Notion: it
+  copies `pacenote://call/<id>` (the id is the transcript's name, so the link survives moving the call to another
+  project). Paste it in Notion, Slack or a task; opening it on a Mac with Pacenote brings Pacenote forward on that call
+  page, after sign-in if the app was closed (within 3 minutes of the click). A call this Mac does not have (removed, or held on another Mac) opens Home
+  with the notice "This call is not on this Mac", never a system alert. New Notion pages of calls (and a page written
+  again) get the same link as the last line of their Pacenote section, as text to copy. A web link for people without
+  the app comes later.
+- **Two-factor sign-in, the app part (PB-12).** Settings > Account > Two-factor sign-in: Turn on shows a QR code and
+  the key as text for any authenticator app (Google Authenticator, Microsoft Authenticator, Authy, Apple Passwords,
+  1Password; TOTP, SHA-1, 6 digits, 30 s) and is on only after the first good code. Then 10 recovery codes are shown
+  once with Download and Copy; New recovery codes, Replace phone or app (the old phone works until the new one is
+  confirmed) and Turn off each ask for a current code or a recovery code. Signing in with email and password asks for
+  the code after the password (or a recovery code); wrong codes lock like wrong passwords; Google sign-in is not asked.
+  The code prompt and the settings say what to do without the phone (a recovery code, or desk@bodco.pm for a support
+  reset). After a support reset Pacenote opens Settings > Account with the setup once. When an organization requires
+  it, the sign-in window shows the setup (with Sign out) and nothing else opens until it is on; a live call is never
+  cut, the setup comes after it; it cannot be turned off. Optional: Touch ID or the Mac password when Pacenote starts
+  with a saved sign-in (switch in the Keychain, never sent; a screen lock, the saved sign-in itself is not
+  re-encrypted). **Needs the server part:** the routes in DEVELOPMENT.md "Two-factor sign-in";
+  with a server that does not have them nothing changes except the new Touch ID switch. The staff Reset 2FA, the
+  organization policy, the email notice and the console sign-in are server and console work.
+
+- **An AI with no credit or quota left is caught before the call, and the notes go to another AI (PB-132).** A key
+  can be valid while its account has no money left (a negative balance in Google AI Studio, an empty Claude or
+  OpenAI balance), so the key check passed and the notes failed after the call. Now "no credit or quota" is its own
+  state, apart from "key rejected" and "not answering"; a used-up Gemini quota shows as "quota reached".
+  - **Check:** the smallest request (a one-word answer, a fraction of a cent) to each AI the preparation, the tips and
+    the notes use, 60 s after launch, when Get ready opens, when a preparation starts and when a call starts; at most
+    once per 30 minutes per AI. An AI found out is checked again at the next of these moments, so a top-up clears the
+    warning without Check now.
+  - **Before the call:** Get ready and the menu bar panel say which AI has no credit and name the one that takes
+    over, or say "Notes will not be made".
+  - **During and after the call:** an AI that runs out switches to the next one as a rejected key does, and the call
+    page says which AI made the notes ("Notes made by Claude account").
+  - **Settings > AI and the AI status icon** show the state with Open billing page.
+  - What counts follows the providers' own error descriptions (Anthropic, OpenAI, Google), listed with sources in the
+    docs; a short rate limit never counts. Logs and analytics name only the AI and the state, never a key, a balance
+    or request text. Out of scope: the balance amount, buying credit.
+- **A rejected API key is no longer offered as an AI, and you see it at once (PB-97).** Before, a Claude API, OpenAI
+  API or Gemini API key that the provider rejected (HTTP 401 or 403) stayed in every AI picker, the automatic choice
+  could still put a job on it, and the only sign was inside the key's details. Now a key that fails its check in
+  Settings, or whose real run gets 401 or 403, is disabled in every AI picker ("OpenAI API · key rejected (401)"),
+  and the jobs on it move to the next connected AI. A red banner on Home and on top of Settings > AI, a red line in
+  the menu bar panel and a red dot on the menu bar icon say so, each with Fix, which opens the key. The mark clears as
+  soon as the key passes its check (or a job on it answers again); a timeout or a lost connection neither sets nor
+  clears it. The engine writes the status into `state/ai-routes.json` (`rejected`), the app reads it from there.
+
+- **Tip quality is scored on a few prepared calls, on your own AI (PB-92, CQ3).** New switch Settings > General >
+  Privacy > Rate tips on some calls, on by default and usable only with Help improve Pacenote on. It replaces the
+  developer switch Settings > AI > Rate tips after each call, which is gone. After a prepared call of 10 minutes or
+  more (enough tips and transcript, the other side speaking, not mostly muted), at most once a day and 3 times a week,
+  the After the call AI saved in Settings > AI scores up to 20 tips against the transcript (useful 1 to 5, on time,
+  correct, with "wrong fact" when the transcript contradicts a tip, concrete, repeated) and lists missed moments
+  where a tip was needed. It never moves to another AI or the model on this Mac; an AI that is out or has a rejected
+  key, economy mode or a provider near its limit skips the call. Budget guard on key routes: about $0.15 a call
+  (fewer tips when the estimate is higher) and $1.00 a month, the spend shows in Settings > Usage with the other after-call work. It never
+  runs during a call (a call that starts pauses it once) and stops at once when either switch is turned off. A call
+  needs at least 3 shown tips of the scored kinds (tip, fact, answer), else it is skipped as "few tips". When the AI
+  fails (a rejected key, no credit, or two errors in a row) the run ends at once with the scores so far, without
+  further requests. Missed moments are checked against every card shown in the call, not only the scored tips; the
+  call picture updates and other rows of the tips file that are not cards never count as shown tips. The
+  result and the reason a call was skipped are written to the call's `.quality.json` on this Mac, and the scores
+  are not shown in the app. For now the scores stay on this Mac: they go to Pacenote (as numbers and fixed codes,
+  with both switches on, PB-93) only after a check of the new rubric on recorded calls turns
+  `rules/quality.yaml > judge.send_scores` on. Until then the call's quality event carries only the local numbers.
+  A malformed AI answer counts as one error and the run goes on; an unexpected failure ends the run as failed
+  instead of leaving it running and holding a weekly slot; its log line in `logs/judge.log` names the error and the
+  code lines, never the message. The privacy policy (EN, UK) now says that a scored call's transcript, up to about
+  24,000 characters, goes once to that AI to find missed moments, and the switch's text says the scores stay on this
+  Mac for now. Every call with a quality file now gets a final state in it, so its quality event is never left waiting: a project
+  with the AI off is recorded as skipped (no AI request), a failure before the first request ends as failed, and
+  calls a quit app left in the queue are picked up again 2 minutes after launch (older than 24 hours: skipped as
+  expired; a run the quit cut off: ended, never sent).
+
+- **Settings > AI: Sign in and Sign out for the Claude and ChatGPT accounts, and a Check that tells the truth
+  (PB-98).** Each account row now says Signed in with a Sign out button, or Signed out in red with Sign in. Sign out
+  asks first and runs the tool's own sign-out, so Claude Code or Codex in Terminal on this Mac signs out too. A
+  session that was revoked (the sign-in file on this Mac still looks fine, but the last real request was refused) now
+  shows Signed out, never signed in, and the provider card no longer says Account. A sign-in made in Terminal shows
+  when the app gets focus or within 2 minutes, without a restart, and clears the "signed out" mark. Check no longer
+  reads only the local sign-in file: it sends one tiny live request ("Reply with OK" on the smallest model) and shows
+  the result with the time, or says it could not, because the tips engine is not set up.
+- **Meeting Sheet: delete a fact, an agenda point or a question (PB-100).** Every item you can edit on the sheet page
+  now has a trash button next to the pencil (also in the cards, My focus and a conflict on the Readiness tab). There
+  is no confirm dialog: a line with Undo stays in its block for 10 seconds. A delete is kept like an edit:
+  Refresh never brings the item back, and an automatic question you deleted (such as the budget question) is not
+  added again. A value that replaced an older one goes together with its "was" value, and Undo brings both back.
+  A delete marks its block as edited, like an edit: Refresh keeps that block as you left it, with no new or
+  reworded items from the sources. If saving a delete fails, the save error shows and no Undo is offered.
+- **Call language: the output language now follows the speech that was measured (PB-72).** The recorder counts the
+  seconds of speech per language over the whole call, only for lines written to the transcript (on speakers the
+  mic's echo of the client is not counted twice), and saves them, with the dominant language, in the call's
+  `<stem>.recording.json` when the call ends and again after lines deleted in the transcript pane (deleted lines no
+  longer count). The notes, Summary, Recap and follow-up default to that language instead of a guess from the language
+  tags of the lines, so a call whose lines were tagged wrong still gets the right language. A switch of languages in
+  the tips window keeps the seconds counted before it. A call that ends within a minute of its first speech saves no dominant language; the
+  language with the most seconds is used then. Older calls keep the line tags.
+- **Meeting Sheet: your own custom blocks (PB-101).** In Get ready, + Add a block now starts with New custom block and
+  your library of custom blocks. A custom block has a title, an instruction (what it does on this call), its own
+  sources (a file or folder, a source of the call, the transcript of a past call, a link or free text; a Markdown file
+  can give only some sections, such as 1-4 by heading), an output format (Summary, Bullets, Table, Q&A, Checklist or
+  Verbatim) and a length (up to 3, 6 or 12 points). The AI writes it from its own sources only; Verbatim is the
+  Verbatim block itself, copied word for word and checked against the source. Save to library keeps a block for any
+  call; added to a call it is that call's copy, so changes stay in the call until Update in library, and the library
+  has Duplicate and Delete; if the library cannot be saved on this Mac, Get ready says so instead of Saved. Custom
+  blocks move and hide like any block, several fit one call, and Refresh keeps them in place with their settings (a
+  hidden one keeps its points and sources). During the call each one sits folded on top of the Brief tab in the tips
+  window, next to the Verbatim blocks; Show text opens it in the scrollable reading box. Call sync never sends a custom block's settings
+  (instruction, file paths, links, pasted text) or the path, link and title of its own sources, and the other blocks
+  of the sheet never cite those sources.
+- **Series: pick earlier calls into a series (PB-109).** The call page and call setup have **Series**: name the
+  series, add earlier calls of the same project (newest first, with title, date, length and a search box) and take a
+  call out. Calls with the same project and title still join by themselves, and Take out undoes that for one call. A
+  call is in one series at most, calls of another project are never offered, and moving a call to another project
+  takes it out of its series. Pacenote suggests calls with a similar title or the same people but never adds one
+  without your click. A series you put together carries its own context like a regular one: its open commitments
+  (added calls bring theirs at once, a call taken out takes its items along), the agenda points not raised, the
+  standing goal and last settings, and the people of its calls; the preparation reads its calls and lists its open
+  commitments first, on every preparation route (Claude, Codex, OpenAI, Gemini, local, API). A call you took out is
+  no longer read by the preparation as a previous call of the meeting and its people are no longer offered. Old series
+  and the series of existing commitments keep working unchanged.
+- **Notion after a call: the call's own notes, no AI request (PB-127).** Sending a call to Notion no longer asks the
+  AI for a separate summary, so it costs nothing and the Notion step adds 0 to the call's cost. The meeting page
+  carries the call's Meeting notes: Summary, What happened, decisions, action items, risks and topics, and its
+  decisions, action items and risks are the call page's own lists, word for word (your edits there included). The
+  title is the meeting's name plus the topic from the notes ("Weekly sync: Release plan"). The page no longer waits up
+  to 10 minutes for the notes: it is written at once with the transcript and "The meeting notes are being written",
+  and the notes take that line's place when they are ready (if the app quits or updates first, or Notion refuses that
+  write, it tries again after the next launch). Regenerate and a new page after a move to another project write the
+  same action items as the call page too. When the notes fail, the page says so; Make meeting notes
+  on the call page writes them and updates the page. The page needs only the Notion token now, no AI set for After
+  the call. Decisions sent to the Notion Decisions database get Area, Door and
+  Context from the same request that writes the notes, which also checks them against the project's active decisions
+  for "Replaces ...?"; the write itself is plain Notion API (the automatic add after a call now waits for the notes,
+  so it has them, also after Rewrite notes). Area is picked from the database's own options, kept beside the decisions
+  snapshot; these register fields live in a file of their own, so editing the Meeting notes keeps them. Decisions
+  from older notes get empty Area, Door and
+  Context, and Trade-off, Alternatives rejected and Review trigger are no longer filled in. Model requests per call:
+  one fewer for the meeting page (two when its reply needed a JSON repair) and one or two fewer for each decision added
+  to the register (the spend ledger shows no
+  `after_notion` or `after_decision_notion` rows any more). To see the count for one call: each after-call AI
+  request in the spend ledger now carries the call's tag (a short hash, never its name), and once the notes are on the
+  page, `logs/app.log` says how many AI requests the call made after it ended, by step (for example
+  `ai_calls=3 (after_notes 3)` for a short call: its notes in one part, their merge and the Meeting notes). This count
+  stays on the Mac; it is not sent with the usage statistics.
+- **Regenerate leaves no second copy on the Notion page when a Notion error and a failed save meet (PB-63).** When
+  Pacenote could not save which Notion blocks it wrote and Notion also refused to take them off again, those blocks
+  stayed on the page looking like your own text, and the next Regenerate wrote the section once more beside them.
+  Before each write Pacenote now keeps a small recovery note naming the blocks it is about to add; the next Regenerate
+  removes the blocks left behind first and, until they are all gone, fails with a message and writes nothing new.
+  It finds them by the ids Notion returned or, when even those could not be saved, by their exact text at the very
+  place it wrote them, so a copy you made of that text elsewhere on the page and the old blocks of a page written by an
+  older version stay.
+- **Password flows described step by step (PB-110).** Nothing changes in how you sign in. Forgot password (app and
+  console /login/forgot), Change password, Set a password on a Google account (no current password, Google is confirmed
+  instead) and Connect Google on a password account were reviewed in the app and server code; the guide (14.1z3, EN
+  and UK) now describes all four step by step, with what happens to your other devices and which email you get. New
+  app checks pin the app side of each flow and that the texts they name exist in EN and UK (CoreChecks
+  `passwordFlowsPB110`). Known gap: the console's own account page (/me) does not list your sign-in methods yet (only
+  Organization > Members does); the guide says so, and the server fix is a follow-up task.
+- **Sales: one method for the whole call and a clear Sales switch (PB-111).** A call set to General sales was prepared
+  with BANT, while the live tips and the after-call summary followed General sales, so the plan and the result never
+  matched. Now the method you pick is the one value of the call: the preparation (the Meeting Sheet Qualification
+  block), the live tips and the after-call summary all use it unchanged. Get ready shows a Sales call switch instead of
+  a small checkbox, on the page and in the compact setup, with the method picker right below it. The main list has
+  four methods: Essentials (the new name of General sales, still the default), SPICED (marked Recommended, for
+  discovery calls), BANT and MEDDPICC; MEDDIC, GPCTBA/C&I, SPIN, Sandler and Challenger are under More methods. Each
+  method has a one-line "when to use" in the menu and under the picker. Picking a method in the Qualification block
+  header (while you get ready or on the prepared sheet) changes the call's method too, before the call starts; during
+  the call it is read only (the live tips keep their method). If the method changes after the sheet is prepared, the
+  Qualification block says "Prepared with BANT; the call uses SPICED" with Refresh. One default
+  for the call and the sheet (Essentials, was BANT for the sheet). With the switch off nothing changes for the call.
+  Settings > Projects uses the same picker.
+- **Console tab: Open in browser no longer says Google only (PB-11).** The hint on Open in browser and the guide
+  (14.1z8) said the browser asks for Google. Since server 0.16.0 the console in the browser also signs in with email
+  and password and has Forgot password?; the hint and the guide now say so. A password session opens the
+  organization and your own pages; Platform still asks for Google. The guide also no longer says Platform never
+  opens in the app (it does in the Console tab since 0.19.0). No change to how the Console tab signs in. The website
+  privacy and terms pages (EN and UK, updated 25 November 2026, not published yet) now say that
+  the account is required since 0.22.0, password sign-in keeps only an Argon2id hash, service emails go through
+  Postmark, and the team view of 0.20.0 is described.
 - **Meeting Sheet: a Verbatim block for text that must stay word for word (PB-102).** + Add a block now offers
   Verbatim, as often as you need it in one call. In its Settings you give it a title, a source (a file of the call,
   any file, or pasted text) and, if you want only part of a Markdown file, sections such as 1-4 by heading. The
@@ -17,6 +416,29 @@ Pacenote. Earlier versions are described in the commit messages and in
   while tips arrive. Headings, lists and emphasis are kept on the sheet page, in the tips window and in the exports.
   The block stays on this Mac: call sync does not send it, and when the next call of the series (or project memory)
   reads this sheet again (also the search during that call), it reads it without the Verbatim text.
+- **Product analytics: call and tip quality events (CQ4, PB-93).** Two new events in the catalog
+  `rules/analytics.yaml`: `call_quality`, one per live call once its quality file `<stem>.quality.json` is final
+  (tips shown, late tips, delay p50 and p90, retracted, the PM's own ratings, open questions, type, length,
+  preparation and the reason it was or was not scored; on a scored call also the average usefulness, timely, correct
+  and concrete shares and the scoring AI's provider and model), and `tip_scored`, one per scored tip (20 at most:
+  kind, usefulness 1 to 5, on time, correct, concrete, repeated, a reason code, delay, the PM's own rating). Only
+  numbers and fixed codes; the judge's written reason, the tip text and its id stay on the Mac. The scores go only
+  with Help improve Pacenote and Rate tips on some calls both on (new setting, on by default; its Settings row comes
+  with the judge, CQ3); an organization's analytics policy sends the call's numbers, never the scores, and turning off Help improve
+  Pacenote drops scores still waiting in the queue even for such an organization. A scoring that one of the two
+  switches stopped while it waited or ran (the judge marks it `send: false`, or `why` off or analytics_off) sends no
+  `tip_scored` and a `call_quality` without scores, even when the switch is back on by the next look. Each call is
+  sent once (`sent` is written into the file before its events are queued). The app looks for final quality files of
+  the last 14 days at launch and every hour, so a call goes within the hour after its file turns final (CQ2 writes it
+  after the call ends, the judge later), also after a quit; a call whose file turned final while nothing could be sent
+  is closed and never sent later. New lists `quality_skip`, `quality_correct`, `quality_reason`, `quality_rated`,
+  `quality_tip_kind`, and the console sub-screen `console_analytics.quality` for CQ5. PRIVACY and TERMS (EN and UK)
+  and the Help improve Pacenote text name the scores. Nothing writes `quality.json` yet: the events start once the
+  local metrics (CQ2) and the judge (CQ3) are merged, so merge this after them. The server's rollup (`app.analytics_rollup`,
+  migration 0013) counts both events and their values like any other: per event, and per parameter its 10 most
+  frequent values with the rest as `other`, so no server code change; the Quality page (CQ5) reads the raw events. **Deploy order:** copy the catalog byte for
+  byte to the server's `analytics_events.yaml` (and the research copy) and deploy the server before this app
+  version; an older server drops both events as unknown.
 - **Product analytics: a real preparation signal on calls (PB-89).** `call_started.has_brief` was always false in
   every version up to 0.27.2 (it read a field no call ever had), so analytics before this release say nothing about
   preparations. Now `has_brief` is true when a preparation was chosen at the start (Pacenote's own pick by title and
@@ -30,6 +452,40 @@ Pacenote. Earlier versions are described in the commit messages and in
   before this app version; an older server drops `call_ended.brief` as an unknown parameter. Copy it in the same
   step as the merge: CoreChecks and the server's pytest compare the two files.
 
+- **Team calendar: a team lead sees the team's calls on Home (PB-115, SX1).** A team lead (and C-level on Enterprise)
+  gets **My calls / Team / All** next to Recent calls on Home. Team and All add **Team calendar** (the team's shared
+  events under way or in the next 36 hours, with the person's name, the number of people and Join) and put the team's calls of the
+  last 14 days into Recent calls, each with the person's name; a click opens the same read-only call page as the Team
+  tab, with what the role allows (the lead's own calls and shared events stay under My calls only; if loading fails,
+  the lists already on screen stay, and an empty Team calendar says it could not load instead of "shared nothing"; signing out or another account signing in on the same Mac clears them at once, so the next person never
+  sees the previous lead's team). Settings > Integrations > Calendars gets **Share my calendar with my team lead** (on
+  by default) and a list of every macOS calendar and every Google calendar connected in Pacenote, each with its own
+  **Show to my team lead** box. A ticked calendar shares all its events, an unticked one nothing, and every calendar
+  starts unticked, so nothing is shared until the person ticks one. One meeting in two calendars (a macOS copy of a
+  Google event) is shared when either calendar is ticked. The switch and the ticks belong to the Pacenote account: another
+  account signing in on the same Mac starts with nothing ticked and sees the Home line again, and turning the switch on there never undoes your off. Only the title, start and end, the number of other
+  people and the call link of a shared event leave the Mac. Events hidden with Not my call stay. There is no privacy filter: an event marked private or confidential in a ticked calendar is shared with its title like any other; only the tick decides. Onboarding mentions it,
+  and people in a team get a Home line once whose **Choose calendars** opens the list; neither the line nor its
+  buttons send anything. Sharing works with exactly one team organization where someone sees the person's calls; with
+  two or more it shares nothing. A change applies at the next sync (within about 5 minutes), and off or unticking
+  everything sends one empty set, which removes the person's events from the lead's view; signing out on this Mac sends it too (best effort, also right after launch, and no older set can land after it).
+  A call link is shared only when it is a Meet, Zoom or Teams https link, and only up to its path: a Zoom passcode, a
+  Google account email or Teams ids after the `?` stay on the Mac (Join may then ask the lead for the passcode). PRIVACY
+  and TERMS say so (EN and UK). Just after the organizations change or another account signs in, Team calendar says
+  it is loading and loads again at once, instead of saying the team shared nothing. A second Mac that never shared
+  anything sends nothing, so it never empties what the first Mac shared (the docs say how two Macs that both share
+  behave). **Server:** needs `PUT /v1/calendar/shared` (with `org_id`) and `GET /v1/team/calendar` in the server
+  repository (contract in `docs/team/README.md`); until it has them the app shares nothing, shows an empty Team
+  calendar and reports no error, and asks again only every 6 hours. A set the server refuses is not sent again for an
+  hour, while a changed set still goes at the next sync. Team calendar says "1 person", not "1 people".
+- **Starting a call stops a running Regenerate for good (PB-64).** Before, a call started during Regenerate ended only
+  its notes step: a Notion page write or a follow-up request to the AI that was already running kept running during the
+  call, and a Notion page write that was still waiting for the Notion sign-in check could start after the call began.
+  Now a call start ends whatever step of Regenerate is running (notes, Notion page or follow-up), together with the
+  Claude Code or Codex command a step runs, and waits until it has stopped before recording begins (a few seconds at
+  most), and a Notion page write that had not started yet does not start. A Notion page stopped in the middle keeps
+  its text: at worst the old and the new text stand together, and the page stays out of date.
+  What was not written again stays out of date, as before; press Regenerate after the call.
 - **A warning when your mic stays muted in Pacenote (PB-104).** On 24.11 the mic was muted in Pacenote 7 s into a
   call and stayed muted for 39 min with no sign of it, so the tips never heard you. Now, once the other side has
   talked for 60 s in all since you muted, the tips window and the menu bar panel show "Your mic is muted in
@@ -42,6 +498,27 @@ Pacenote. Earlier versions are described in the commit messages and in
   follow-up draft (which calls it not heard) and the project assistant's call facts; editing the open questions on the
   call page keeps it as it was. The notes model and the Meeting Sheet check are told which spans were muted, so a
   question from them is not called open or "Not answered" only because your words are missing.
+- **Claude account usable again after signing in (PB-96).** Get ready no longer blocks the build with "Claude account
+  is out right now" after you sign in again: the sign-in check (when Get ready opens, at its Check step, when you come
+  back to Pacenote with Get ready open, and after Connect in the app) ends a signed-out mark on its own, no state file
+  to edit. A limit or credit mark stays until its time. Get ready, its Check step and the Start call hint now show an
+  AI as out only until its next check (its reset time, or 15 minutes), the same rule the preparation already used; the
+  line goes away on its own within about 10 seconds of that time, with the window left open. At
+  launch the jobs on the Claude or ChatGPT account stay where they are until the sign-in check answers, so Settings >
+  AI no longer moves them to another AI and back (and a choice you made is kept).
+
+- **Tasks from the after-call notes keep to the call's client (GraphRAG, PB-73).** When one project holds several
+  clients, the tasks that the Meeting notes' Action items add to the register now carry the call's client, taken from
+  the client scope of the call's Meeting Sheet (PB-70), just like the tasks written during the call. A later call
+  for another client never joins them with its own tasks or suggests them as the same task, even when both
+  series share a title such as "Weekly sync". The Tracker of the other client's call leaves them out too: a Tracker
+  item now belongs to the client it was written with (during the call or from the notes), and only an item without
+  one is placed by its series, call name or text as before; the folder search and project memory follow the same
+  rule. When both clients have a task with the same text, the other client's one no longer hides the call's own one
+  from its Tracker, and the preparation's "Kept to" note counts every Tracker item it left out. A call without a Meeting Sheet, or one where the
+  preparation could not tell the client, works as before. The GraphRAG benchmark now reads a call's Tracker the way
+  the preparation does, within that scope: the other client's "item 13" in a call's Tracker drops from 4 to 0, and
+  no other number changes.
 - **Project memory, step 4: topic summaries and questions over all time (GraphRAG G2 S4, PB-87).** Still behind the
   flag `evidence_store` (off by default); with the flag off nothing changes and nothing new is sent. With it on and
   AI reading on, a pass ends by grouping what it read into topics (one client per topic, the same topics every time
@@ -83,6 +560,20 @@ Pacenote. Earlier versions are described in the commit messages and in
   not been run on a real AI yet, so the estimates still use the assumed 500 output tokens and 2,000-token catalog.
   It replaces the recorded answers only when the whole run finished on the chosen AI, so a run stopped at a ceiling
   or by an error leaves the fixture as it was.
+- **Tip quality numbers on every call, on this Mac (PB-91, CQ2).** After each call Pacenote writes the call's quality
+  file (`<call>.app.quality.json` in the call folder's `.work/`): how late the tips came (lag from the line that
+  triggered them to the moment the card first appeared, its short first line included, p50 and p90, how many over
+  20 s, for every card and for the engine's own tips and fact cards alone, HELP NOW answers and the wrap-up not
+  counted), how often a topic came back (repeats per topic), what you did with the tips (ratings, pinned, hidden, the
+  questions you typed, Shorter presses, HELP NOW; the app's own context refresh is not a question) and the questions
+  to you (open at the end, not heard while muted). It is counted from the call's own files with no AI, no cost and no
+  network, in the background after the tips engine ends, so the notes do not wait for it. The file stays on this Mac
+  (call sync does not send it) and moves with the call. Its numbers go with product analytics as `call_quality`
+  (PB-93) only once the file is final, which needs the call's scoring decision from the judge step (CQ3); until then
+  nothing from it is sent. The tips window now keeps a per-call list of the cards you hide or pin (`.actions.jsonl`,
+  a short hash of each card's id and the time, never the text). These are the "before" numbers for the live tips
+  work; `python -m livetips_m0.quality --md <call>` measures a saved or replayed call the same way. Nothing changes on
+  screen.
 - **Project memory in the app, behind the same flag (GraphRAG G2 S5, PB-88).** Still off by default; with
   `"features": {"evidence_store": true}` in `config.json`, Settings > AI gets a Project memory row: one line saying
   that project text goes to the AI provider chosen for indexing and what the first index is estimated to cost (not
@@ -189,6 +680,12 @@ Pacenote. Earlier versions are described in the commit messages and in
   commitments register, offline and without a model, and prints one table: preparation coverage and scope leaks,
   live answer rate and lookup latency, duplicates, cross-client items and "we will try" items kept as agreed. The
   baseline of the current code and how to rerun it: [docs/en/bench/g0-baseline.md](docs/en/bench/g0-baseline.md).
+- **Team/quality: two engine tests no longer fail on a busy Mac (PB-43).** No change for users. The streamed gist
+  test and the orange rate test replayed the demo call at 40 times wall time, so a loaded machine (a parallel
+  `swift build`) aged the lines past the 20 s freshness limit or spread two tips past the rate window. They now
+  run on a call clock the test moves line by line, as the golden replay does (PB-5); the rate test is back on the
+  normal 45 s window, and a new test checks that a slow machine gives the same tips and timings. The command-line
+  replay keeps its own small test (files written, an old output folder starts clean).
 - **Research this website (2026-11-22, G6):** a link to a company's site now has a Research this website button in
   Sources, in Expert and in Quick. It shows a plan first (pages ordered by the call goal and type, 15 pages
   by default and up to 30, a cost line for your AI route, and the reason for every page left out), then reads the

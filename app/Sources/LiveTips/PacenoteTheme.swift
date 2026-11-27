@@ -85,6 +85,9 @@ enum PN {
     }
     /// A corner radius written as a number in a view: as written in Classic, square in Roadbook and Broadsheet.
     static func r(_ v: CGFloat) -> CGFloat { classicLook ? v : 0 }
+    /// PB-76: Volya draws rounded shapes (its own radius), Classic as written, Roadbook and Broadsheet square.
+    static var isVolya: Bool { PNThemeModel.shared.style == .volya }
+    static func r(_ v: CGFloat, volya: CGFloat) -> CGFloat { isVolya ? volya : r(v) }
     /// Shadows are Classic's depth; the other two styles have lines only (multiply a shadow's opacity by this).
     static var depth: Double { classicLook ? 1 : 0 }
     enum Space  { static let x1: CGFloat = 4; static let x2: CGFloat = 8; static let x3: CGFloat = 12
@@ -121,8 +124,9 @@ extension PNTheme {
     var buttonFont: Font { style == .classic ? .system(size: 13, weight: .semibold) : font(.display, bSize, .heavy) }
     var buttonTracking: CGFloat { style == .classic ? 0 : bTrack * bSize }
     var heroFont: Font { style == .classic ? .system(size: 16, weight: .semibold) : font(.display, bigBtn, .heavy) }
-    var heroRadius: CGFloat { style == .classic ? 12 : 0 }
-    var badgeRadius: CGFloat { style == .classic ? 6 : 0 }
+    /// PB-74: from the style's tokens (Roadbook and Broadsheet 0, Volya 16).
+    var heroRadius: CGFloat { style == .classic ? 12 : radiusButton }
+    var badgeRadius: CGFloat { style == .classic ? 6 : radiusChip }
     /// Text on a solid status colour: white in Classic, the dark of the style otherwise.
     var onSolid: Color { style == .classic ? .white : Color(pnHex: dark ? edge : ink) }
 }

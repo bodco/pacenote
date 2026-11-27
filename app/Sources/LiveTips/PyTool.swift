@@ -6,15 +6,23 @@ import LiveTipsCore
 /// module prints one JSON object.
 @MainActor
 enum PyTool {
-    static func run(_ module: String, _ args: [String], notion: Bool = false, needsAI: Bool = true, done: @escaping ([String: Any]) -> Void) {
-        guard notion else { launch(module, args, notionToken: nil, needsAI: needsAI, done: done); return }
+    /// PB-64: `launcher` starts the process instead of `run()` (main thread, at the real launch, after the Notion token
+    /// check); false: not started, `done` gets ok false and stopped true.
+    /// With no `launcher` given, the one of `RegenerateLaunch.$scoped` (Regenerate's Notion page write), taken here, before the token check.
+    typealias Launcher = RegenerateLaunch.Launcher
+
+    static func run(_ module: String, _ args: [String], notion: Bool = false, needsAI: Bool = true, launcher: Launcher? = nil,
+                    done: @escaping ([String: Any]) -> Void) {
+        let launcher = RegenerateLaunch.resolve(launcher)
+        guard notion else { launch(module, args, notionToken: nil, needsAI: needsAI, launcher: launcher, done: done); return }
         // INT S3: the OAuth token is checked (and refreshed on a 401) before the child gets it
         NotionAuth.ensureFresh { tok in
-            MainActor.assumeIsolated { launch(module, args, notionToken: tok ?? "", needsAI: needsAI, done: done) }
+            MainActor.assumeIsolated { launch(module, args, notionToken: tok ?? "", needsAI: needsAI, launcher: launcher, done: done) }
         }
     }
 
-    private static func launch(_ module: String, _ args: [String], notionToken: String?, needsAI: Bool, done: @escaping ([String: Any]) -> Void) {
+    private static func launch(_ module: String, _ args: [String], notionToken: String?, needsAI: Bool, launcher: Launcher? = nil,
+                               done: @escaping ([String: Any]) -> Void) {
         let notion = notionToken != nil
         let c = AppConfig.load(from: AppPaths.config)
         guard !c.engine.sidecarPython.isEmpty, !c.engine.sidecarDir.isEmpty else {
@@ -25,12 +33,19 @@ enum PyTool {
         if needsAI && !notion && !AIRoute.canRun(job: "after", config: c) { done(["ok": false, "error": L("prep.err.noKey")]); return }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: c.engine.sidecarPython)
-        p.arguments = ["-m", "livetips_m0." + module] + args
+        // PB-127 (review 3): every Notion page run (fill, Regenerate, a move) has the call page's own task lines
+        let full = NotionPageRun.withActions(module: module, args: args) {
+            guard let i = args.firstIndex(of: "--md"), i + 1 < args.count else { return [] }
+            return CallEngine.actionsArg(args[i + 1])
+        }
+        p.arguments = ["-m", "livetips_m0." + module] + full
         p.currentDirectoryURL = URL(fileURLWithPath: c.engine.sidecarDir)
         var env = AIRoute.env(job: "after", config: c)
+        if notion && !needsAI { env = NotionPageRun.withoutAI(env) }   // PB-127: no model request there, so no AI keys
         if let t = notionToken { env["NOTION_TOKEN"] = t }
         env["LT_LEDGER"] = SpendLedger.defaultPath
         env["LT_AI_STAGE"] = "after_" + module
+        if let t = CallTag.of(args: args) { env["LT_CALL"] = t }     // PB-127: the call's tag in the spend ledger
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         p.environment = env
         let out = Pipe()
@@ -45,7 +60,11 @@ enum PyTool {
                 ?? ["ok": false, "error": L("py.failed")]
             DispatchQueue.main.async { MainActor.assumeIsolated { done(obj) } }
         }
-        do { try p.run() } catch { done(["ok": false, "error": error.localizedDescription]) }
+        do {
+            if let launcher {
+                guard try launcher(p) else { done(["ok": false, "error": "", "stopped": true]); return }
+            } else { try p.run() }
+        } catch { done(["ok": false, "error": error.localizedDescription]) }
     }
 
     /// The core settings the recorder uses (me_label: how the PM's lines are labelled in the transcripts).

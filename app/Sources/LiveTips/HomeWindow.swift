@@ -114,7 +114,7 @@ struct StatePill: View {
             .tracking(classic ? 0 : t.lblTrack * 11)
             .foregroundStyle(fg)
             .padding(.horizontal, nr && t.nrBg == nil && !classic ? 0 : 7).padding(.vertical, 2)
-            .background(bg, in: RoundedRectangle(cornerRadius: classic ? 99 : 0))
+            .background(bg, in: RoundedRectangle(cornerRadius: classic ? 99 : t.radiusChip))   // PB-74: round in Volya, 0 in Roadbook and Broadsheet
             .lineLimit(1).fixedSize()
     }
 }
@@ -128,6 +128,7 @@ struct HomeView: View {
     @ObservedObject var register = Register.shared
     @ObservedObject var ntasks = NotionTasks.shared
     @ObservedObject var auto = AutoStart.shared            // Pacenote 0.8: "Start tips for ...?" when a call begins
+    @ObservedObject private var callStart = CallStartState.shared     // PB-99: Starting... on the Start button at once
     @State private var now = Date()
     @State private var status = EngineStatus()
     @State private var note = ""
@@ -140,6 +141,11 @@ struct HomeView: View {
     @AppStorage("callFilterOrg") private var filterOrg = ""
     @AppStorage("callFilterProject") private var filterProject = ""
     @ObservedObject private var acct = PacenoteAccount.shared
+    /// PB-115 (SX1): My calls / Team / All for a team lead; the team's part stays in memory (HomeTeamStore).
+    @AppStorage("homeCallFilter") private var callFilterRaw = TeamCalendar.Filter.mine.rawValue
+    @ObservedObject private var homeTeam = HomeTeamStore.shared
+    @AppStorage(TeamCalendar.noticeKey) private var teamCalNoticeSeenBy = ""     // the Home line goes once this account saw it
+    private var callFilter: TeamCalendar.Filter { TeamCalendar.filter(callFilterRaw, lead: TeamStore.visible) }
 
     private var live: Bool { CallEngine.shared.isRunning || ["recording", "standby", "loading_model"].contains(status.state) }
     private var demo: Bool { ProcessInfo.processInfo.environment["LT_SUPPORT_DIR"] != nil }
@@ -189,7 +195,7 @@ struct HomeView: View {
         if demo && Self.shotState == "banners" { return true }
         if !note.isEmpty || updates.newVersion != nil || (auto.suggestion != nil && !live) { return true }
         guard acct.signedIn else { return false }
-        if !acct.invites.isEmpty { return true }
+        if !acct.invites.isEmpty || (!TeamCalendar.noticeSeen(teamCalNoticeSeenBy, me: TeamCalendarSync.me) && TeamCalendarHomeLine.shows(acct)) { return true }
         let done = OrgSetupMemory.done
         return acct.me?.orgs.contains { OrgSetup.offered($0, done: done) } ?? false
     }
@@ -213,20 +219,26 @@ struct HomeView: View {
         .onAppear { tick(); cal.refresh(); history.scan(); upnext.pruneHeld(); upnext.adoptPreparedEvents(); register.importOnce(); ntasks.keepFresh()
                     runner.refreshAuth(); if acct.signedIn { Task { await acct.loadInvites() } }
                     if demo && Self.shotState == "coming" { showAllCalls = true }
-                    UpdateService.shared.maybePrompt() }      // 0.23.0: the update window, once Home is up
+                    UpdateService.shared.maybePrompt()       // 0.23.0: the update window, once Home is up
+                    PlatformHealthModel.shared.poll(); IntegrationHealthModel.shared.refresh() }     // PB-13
         .onDrop(of: [.fileURL], isTargeted: nil) { items in          // 0.8.6 (B): drop a recording on Home
             _ = items.first?.loadObject(ofClass: URL.self) { u, _ in
                 if let u = u, TranscribeWindow.accepts(u) { DispatchQueue.main.async { MainActor.assumeIsolated { TranscribeWindow.show(file: u) } } }
             }
             return true
         }
-        .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { _ in upnext.adoptPreparedEvents() }
+        .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { _ in
+            upnext.adoptPreparedEvents()
+            PlatformHealthModel.shared.poll(); IntegrationHealthModel.shared.refresh()     // PB-13: staff badge (15 min), fading rows
+        }
+        .task(id: callFilter) { if callFilter.showsTeam { await homeTeam.load(force: true) } }      // PB-115
         .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in tick() }
     }
 
     private func tick() {
         now = Date()
         status = EngineStatus.load(path: CallEngine.shared.statusPath)
+        if callFilter.showsTeam { homeTeam.refreshIfDue(now) }       // PB-115 r7: every 5 minutes, at once after a clear
     }
 
     // MARK: header (HM): the mark, Home / Tracker / Team / Console, the organization filter, AI ok or the problems
@@ -241,12 +253,19 @@ struct HomeView: View {
                 // 0.17.0: the console, for someone who runs something in an organization, or for staff
                 // 0.20.0 (B9, D47.2): the team's calls, for a team lead or C-level whose plan opens manager_view
                 if TeamStore.visible { navTab(L("team.tab"), selected: false) { nav.open(.team) } }
-                if acct.me?.showsConsole == true { navTab(L("console.tab"), selected: false) { nav.open(.console) } }
+                if acct.me?.showsConsole == true {
+                    // PB-13: staff see the Platform health check's Warning or Alarm as a dot after the title
+                    HStack(spacing: 5) {
+                        navTab(L("console.tab"), selected: false) { nav.open(.console) }
+                        if acct.me?.staff == true { PlatformHealthBadge() }
+                    }
+                }
             }
             .padding(.leading, 10)
             .frame(maxHeight: .infinity)
             orgFilter.padding(.leading, 10)
             Spacer(minLength: 8)
+            IntegrationHealthIcon()      // PB-13: Notion and HubSpot problems for this user, hidden while all is well
             statusPill
             ViewThatFits(in: .horizontal) { headerButtons(icons: false); headerButtons(icons: true) }
         }
@@ -374,9 +393,11 @@ struct HomeView: View {
         VStack(alignment: .leading, spacing: 10) {
             if demo && Self.shotState == "banners" { demoBanners }
             if let e = auto.suggestion, !live { autoBanner(e) }
+            KeyRejectedHomeLine()  // PB-97: an API key the provider rejected, with Fix
             UpdateHomeLine()      // 0.23.0 (Bohdan 18.11): the update banner at the top
             InvitesHomeLine()     // 0.17.0 (B6b): "Mike invited you to Acme · Join…"
             OrgSetupHomeLine()    // 0.17.0 (5.3): "Acme is ready. Set it up…" for its owner
+            TeamCalendarHomeLine()   // PB-115: once, "Your team lead sees your calendar"
             if !note.isEmpty { Text(note).font(t.homeText(14)).foregroundStyle(PN.C.notreadyText) }
         }
         .padding(.horizontal, 32).padding(.top, 20)
@@ -385,10 +406,12 @@ struct HomeView: View {
     /// Pacenote 0.8 (idea 08): "Start tips for Orbit weekly?" when a meeting app is on at a calendar call.
     private func autoBanner(_ e: CalendarService.CalEvent) -> some View {
         let m = auto.model(for: e)
+        let starting = callStart.starting != nil       // PB-99: Starting... with a spinner, no second click
         return HomeBanner(icon: "◉", title: L("auto.title", ["title": e.title]),
                           sub: m.target.isEmpty ? L("auto.chooseProject") : L("auto.body", ["project": m.targetName]),
                           edge: PN.C.rec, iconFill: PN.C.rec, iconInk: .white,
-                          later: (L("auto.notNow"), { auto.dismiss() }), go: L("home.startTips")) { auto.accept() }
+                          later: (L("auto.notNow"), { auto.dismiss() }), go: starting ? L("call.starting") : L("home.startTips"),
+                          goDisabled: starting, busy: starting) { auto.accept() }
     }
 
     /// Shot mode only: the four banners of the board, on demo data.
@@ -653,9 +676,25 @@ struct HomeView: View {
         var second: String
         var secondPlay = false
         var secondRun: () -> Void
+        var secondBusy = false             // PB-99: the second button is a Start being started: Starting..., disabled
     }
 
+    /// PB-99: while a call is being started, its Start button says Starting... and takes no click (a primary Start shows
+    /// like a running preparation, a second one is disabled with a spinner).
     private func heroActions(_ r: Ahead, _ st: CallState) -> HeroActions {
+        var a = heroActions0(r, st)
+        guard callStart.starting != nil else { return a }
+        switch st {
+        case .live where !live, .noBrief:
+            a.primary = L("call.starting"); a.busy = 0; a.run = {}
+        case .live: break                  // a live call: Switch asks first, nothing starts from the click
+        default:
+            a.secondBusy = true; a.secondRun = {}
+        }
+        return a
+    }
+
+    private func heroActions0(_ r: Ahead, _ st: CallState) -> HeroActions {
         switch st {
         case .ready:
             return HeroActions(primary: L("home.viewBrief"), run: { openCall(r) }, second: L("home.startCall"), secondPlay: true, secondRun: { start(r) })
@@ -704,12 +743,15 @@ struct HomeView: View {
 
     private func heroSecond(_ a: HeroActions, height: CGFloat) -> some View {
         Button(action: a.secondRun) {
-            HStack(spacing: 8) {
-                if a.secondPlay { Image(systemName: "play").font(.system(size: height >= 44 ? 12 : 10, weight: .bold)) }
-                Text(a.second)
+            if a.secondBusy { CallStartLabel(title: a.second, busy: true) }     // PB-99
+            else {
+                HStack(spacing: 8) {
+                    if a.secondPlay { Image(systemName: "play").font(.system(size: height >= 44 ? 12 : 10, weight: .bold)) }
+                    Text(a.second)
+                }
             }
         }
-        .buttonStyle(PNOutlineButtonStyle(height: height)).fixedSize()
+        .buttonStyle(PNOutlineButtonStyle(height: height)).fixedSize().disabled(a.secondBusy)
     }
 
     @ViewBuilder private func heroButtons(_ r: Ahead, _ st: CallState, link: Bool) -> some View {
@@ -733,19 +775,21 @@ struct HomeView: View {
         let (k, txt) = tag(r, st)
         let c = countdown(r)
         let w = t.heroWeight
+        // PB-74 (Volya spec 4.2): no big numbers in Volya, the line takes the countdown's title size
+        let preSize: CGFloat = t.style == .volya ? t.countdown.pre : 44, numSize: CGFloat = t.style == .volya ? t.countdown.num : 56
         return VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 12) { HomeMeta(text: metaLine(r)); HomeTagView(kind: k, text: txt) }
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .firstTextBaseline, spacing: 14) {
-                        Text(t.cased(c.pre)).font(t.homeDisplay(44, w)).tracking(t.dTrack * 44).fixedSize()
-                        HomePlate(text: t.cased(c.num + (c.unit.isEmpty ? "" : " " + c.unit)), font: t.homeDisplay(56, w), tracking: t.numTrack * 56).fixedSize()
+                        Text(t.cased(c.pre)).font(t.homeDisplay(preSize, w)).tracking(t.dTrack * preSize).fixedSize()
+                        HomePlate(text: t.cased(c.num + (c.unit.isEmpty ? "" : " " + c.unit)), font: t.homeDisplay(numSize, w), tracking: t.numTrack * numSize).fixedSize()
                         heroTitleLine(r)
                     }
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(alignment: .firstTextBaseline, spacing: 14) {
-                            Text(t.cased(c.pre)).font(t.homeDisplay(44, w)).fixedSize()
-                            HomePlate(text: t.cased(c.num + (c.unit.isEmpty ? "" : " " + c.unit)), font: t.homeDisplay(56, w), tracking: t.numTrack * 56).fixedSize()
+                            Text(t.cased(c.pre)).font(t.homeDisplay(preSize, w)).fixedSize()
+                            HomePlate(text: t.cased(c.num + (c.unit.isEmpty ? "" : " " + c.unit)), font: t.homeDisplay(numSize, w), tracking: t.numTrack * numSize).fixedSize()
                         }
                         heroTitleLine(r)
                     }
@@ -1191,12 +1235,22 @@ struct HomeView: View {
         // must not filter either: the list would be empty under "All projects".
         let project = projects.contains { $0.root == filterProject } ? filterProject : ""
         let org = acct.me?.org(filterOrg) != nil ? filterOrg : ""
-        let rs = Array(CallFilter.apply(history.visible, org: org, project: project).prefix(5))
+        let f = callFilter
+        let rs = TeamCalendar.recent(mine: Array(CallFilter.apply(history.visible, org: org, project: project).prefix(5)),
+                                     team: homeTeam.calls, filter: f, limit: 5, mineDate: { $0.start }, teamDate: { $0.item.start })
         return VStack(alignment: .leading, spacing: 0) {
+            if f.showsTeam { HomeTeamCalendar(rows: homeTeam.shared, failed: homeTeam.loadFailed, loaded: homeTeam.loaded).padding(.bottom, 24) }      // PB-115
             HStack(spacing: 14) {
                 Text(L("home.recentCalls")).pnSection().foregroundStyle(PN.C.text).accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)
-                if projects.count > 1 {
+                if TeamStore.visible {      // PB-115 (SX1): only a team lead or C-level has a team to show
+                    PNSegmented(selection: Binding(get: { f }, set: { callFilterRaw = $0.rawValue }), options: [
+                        (TeamCalendar.Filter.mine, L("teamcal.filter.mine")),
+                        (TeamCalendar.Filter.team, L("teamcal.filter.team")),
+                        (TeamCalendar.Filter.all, L("teamcal.filter.all"))
+                    ]).labelsHidden().fixedSize().accessibilityLabel(L("teamcal.filter"))
+                }
+                if projects.count > 1 && f.showsMine {
                     Menu {
                         Button(L("proj.filter.all")) { filterProject = "" }
                         Divider()
@@ -1214,7 +1268,12 @@ struct HomeView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .overlay(alignment: .top) { Rectangle().fill(PN.C.rule).frame(height: 1) }
             }
-            ForEach(rs) { r in HomeRecentRow(r: r) { history.hide(r) } }
+            ForEach(Array(rs.enumerated()), id: \.offset) { _, row in
+                switch row {
+                case .left(let r): HomeRecentRow(r: r) { history.hide(r) }
+                case .right(let c): HomeTeamCallRow(c: c)
+                }
+            }
         }
     }
 
@@ -1240,7 +1299,7 @@ struct HomeView: View {
             HStack(alignment: .top, spacing: 0) {
                 ForEach(stats, id: \.1) { s in
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(s.0).font(t.homeDisplay(t.style == .classic ? 44 : 60, t.heroWeight)).tracking(t.numTrack * 60)
+                        Text(s.0).font(t.homeDisplay(t.numSize(t.style == .classic ? 44 : 60), t.heroWeight)).tracking(t.numTrack * 60)
                             .foregroundStyle(PN.C.text).lineLimit(1).minimumScaleFactor(0.5)
                         Text(t.caps ? s.1.uppercased() : s.1).font(t.homeMono(12, t.labelWeight)).foregroundStyle(PN.C.text3)
                     }
@@ -1294,8 +1353,8 @@ struct HomeView: View {
         if live {
             upnext.save(m)
             app.confirmSwitch(to: m, on: HomeWindow.window)
-        } else if let e = app.launch(m) {
-            note = e
+        } else {
+            app.launchAsync(m) { e in if let e { note = e } }     // PB-99: Starting... at once, the slow part off the main thread
         }
     }
 

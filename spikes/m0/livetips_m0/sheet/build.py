@@ -45,6 +45,7 @@ from . import size as Z
 from . import sources as SRC
 from . import standup as SU
 from . import verbatim as V
+from . import custom as C
 
 PACKED = ("local", "codex", "openai", "gemini", "fake")
 CLAUDE = ("code", "api")
@@ -137,7 +138,7 @@ class Asker:
         st = self._state()
         if st is not None:
             from ..routing import reset_time
-            st.mark_down(self.route, reason, reset_time(error))
+            st.mark_down(self.route, reason, reset_time(error), error=error)
         st_ok = None
         for r in self.chain:
             if r in self.tried:
@@ -317,7 +318,7 @@ def facts_from(answer: dict, blocks: List[dict], source_ids: set, checked_at: st
     """The model's facts per block type, cleaned: unknown blocks and source ids dropped, a "found" fact without a
     known source becomes needs_check (never shown as sourced when it is not). PB-37: from_web marks every fact of a
     model call that was given a researched page, whatever it cites, so call sync keeps it local."""
-    want = {b["type"] for b in blocks if b["type"] not in PR.SKIP_BLOCKS}
+    want = {C.key(b) for b in blocks if b["type"] not in PR.SKIP_BLOCKS}     # PB-101: a custom block by its id
     out: Dict[str, List[dict]] = {}
     for t, facts in ((answer or {}).get("blocks") or {}).items():
         if t not in want or not isinstance(facts, list):
@@ -637,6 +638,8 @@ def tidy(blocks: List[dict], only: Optional[List[dict]] = None) -> int:
     for b in sorted(blocks, key=lambda b: b.get("order", 0)):
         if b.get("type") in ("header", "gaps") or not b.get("visible", True):
             continue
+        if C.is_custom(b):
+            continue        # PB-101: the PM asked for these points here; they neither lose nor take others' facts
         change = (only is None or b in only) and b.get("type") not in NO_DEDUP and not b.get("edited_by_user")
         keep = []
         for f in b.get("facts") or []:
@@ -654,13 +657,15 @@ def tidy(blocks: List[dict], only: Optional[List[dict]] = None) -> int:
     return dropped
 
 
-def gap_facts(facts: Dict[str, List[dict]], blocks: List[dict], checked_at: str) -> List[dict]:
-    title = {b["type"]: b.get("title", b["type"]) for b in blocks}
+def gap_facts(facts: Dict[str, List[dict]], blocks: List[dict], checked_at: str, skip: tuple = ()) -> List[dict]:
+    title = {C.key(b): b.get("title", b["type"]) for b in blocks}
     out = []
     for t, lst in facts.items():
         for f in lst:
             if f.get("superseded_by"):
                 continue                  # 0.10.0 (round 2): replaced by a newer value, not a gap
+            if t in skip and f.get("status") == "not_found":
+                continue                  # PB-112: with Sales on the method's rows say what is missing (method_gaps)
             what = {"conflict": "Sources disagree", "not_found": "Not found", "stale": "Old"}.get(f["status"])
             if not what or t == "questions":
                 continue
@@ -689,7 +694,9 @@ def claude_files(sources: List[dict], texts: Dict[str, str], cache_dir: str) -> 
         p = os.path.expanduser(p)
         # PB-102 (review round 1): a sheet file with Verbatim copies goes as the cleaned text, never the original
         from .verbatim import sheet_file_text
-        if p.lower().endswith((".md", ".txt", ".csv", ".pdf", ".json", ".yaml", ".yml")) and sheet_file_text(p) is None:
+        # PB-101: a custom block's file with a section pick goes as the picked text, never the whole file
+        if p.lower().endswith((".md", ".txt", ".csv", ".pdf", ".json", ".yaml", ".yml")) and sheet_file_text(p) is None \
+                and not s.get("sections"):
             files[s["id"]] = p
         else:
             os.makedirs(cache_dir, exist_ok=True)
@@ -957,13 +964,204 @@ def _wanted(b: dict, only: set) -> bool:
 
 
 def keep_cited_sources(blocks: List[dict], srcs: List[dict], old: dict) -> None:
-    """A fact kept from the previous sheet may cite a source this request no longer lists: keep that source."""
+    """A fact kept from the previous sheet may cite a source this request no longer lists: keep that source. PB-101
+    (review round 2): it keeps its old number only when no source of this build has it, else it gets the next one
+    (a hidden custom block's sources are not read, so the others are numbered without them)."""
     have = {s["id"] for s in srcs}
+    taken = {s["n"] for s in srcs if isinstance(s.get("n"), int)}
     cited = {i for b in blocks for f in b.get("facts") or [] for i in f.get("source_ids") or []}
     for os_ in old.get("sources") or []:
         if os_.get("id") in cited - have:
-            srcs.append(dict(os_, used=os_.get("used") or "full"))
+            s = dict(os_, used=os_.get("used") or "full")
+            if isinstance(s.get("n"), int) and s["n"] in taken:
+                s["n"] = max(taken) + 1
+            if isinstance(s.get("n"), int):
+                taken.add(s["n"])
+            srcs.append(s)
             have.add(os_["id"])
+
+
+def _plan_sig(sr: dict, ev_ids: set) -> tuple:
+    """PB-53 G3: A's size plan without the evidence items: the state, the plan and the offered plans, with each of
+    A's sources in its pass (a pass left with only evidence items stays as an empty pass, so it counts)."""
+    def strip(p: dict) -> tuple:
+        if p.get("mode") == "passes":
+            return ("passes", tuple(tuple(i for i in x["source_ids"] if i not in ev_ids) for x in p.get("passes") or []))
+        if p.get("mode") == "compress":
+            return ("compress", tuple(sorted(i for i in p.get("summarize") or [] if i not in ev_ids)))
+        return (p.get("mode"),)
+    return (sr["state"], strip(sr.get("plan") or {}), tuple(strip(p) for p in sr.get("plans") or []))
+
+
+EV_PARENT_ID = "s-evidence"     # = evidence.related.PARENT_ID and CHILD_PREFIX (a test holds them equal); kept here
+EV_CHILD_PREFIX = "s-ev-"       # so a build with the flag off never imports the evidence package's store code
+
+
+def _is_ev_row(s: dict) -> bool:
+    """A row of the related evidence block (the parent or an item), as evidence.related.is_ev_row."""
+    sid = str(s.get("id") or "")
+    return sid == EV_PARENT_ID or sid.startswith(EV_CHILD_PREFIX) or s.get("type") in ("evidence", "evidence_item")
+
+
+def _ev_rows(sheet: dict, ev: dict, ev_kids: set, notes: List[str], scope, gone: set) -> None:
+    """PB-53 G3: the rows of the related evidence block in the sheet's sources, after the answer: a left-out item is
+    skipped with its reason; an s-ev row the ledger does not vouch for (`gone`: tombstoned, no entry, or kept while
+    the store cannot be read, spec 7.5) keeps only its id and item_id; then the parent row."""
+    from ..evidence import related as REL
+    left = False
+    ev_kids = ev_kids - gone
+    for s in sheet.get("sources") or []:
+        sid = str(s.get("id") or "")
+        if not sid.startswith(REL.CHILD_PREFIX):
+            continue
+        if sid in gone:
+            for k in ("title", "reason", "modified_at", "said_at", "path", "uri", "text", "left_out"):
+                s.pop(k, None)
+            s.update(title="", reason=REL.LINES["gone"], used="skipped", why=[], type="evidence_item",
+                     parent=REL.PARENT_ID)
+        elif sid not in ev_kids:
+            continue                    # a row of an earlier build the ledger still vouches for: kept as it was
+        elif s.pop("left_out", None):
+            left = True
+            s["used"], s["reason"] = "skipped", REL.LINES["left_out"]
+    packed = [s for s in sheet.get("sources") or [] if s.get("id") in ev_kids and s.get("used") != "skipped"]
+    rd = (ev.get("block") or {}).get("readiness") or {"class": "unavailable"}
+    parent = REL.parent_row(packed if not left else [s for s in sheet["sources"] if s.get("id") in ev_kids],
+                            rd, left, ev.get("block"), scope, saved=ev.get("saved") is not False)
+    rest = [s for s in sheet["sources"] if s.get("id") != REL.PARENT_ID]
+    kept = [s for s in rest if str(s.get("id") or "").startswith(REL.CHILD_PREFIX) and s["id"] not in ev_kids]
+    top = max([int(s.get("n") or 0) for s in rest if s not in kept] + [0])
+    for s in kept:                      # a row brought back from the old sheet keeps its old n: numbered after
+        top += 1
+        s["n"] = top
+    parent["n"] = top + 1
+    sheet["sources"] = rest + [parent]
+    notes.append(parent["reason"])
+
+
+def request_blocks(req: dict, lib: dict, keep: Optional[dict] = None) -> List[dict]:
+    """The sheet blocks of the request's own block list (the wizard's), in its order. keep: the preset's blocks by
+    type (their ids and defaults). One function, so `evidence related --preview` gives a custom block the id the build
+    gives it (its sources' ids s-<block id>-<n> depend on it)."""
+    keep = keep or {}
+    bl: List[dict] = []
+    seen_ids: set = set()
+    for i, t in enumerate(req["blocks"]):
+        d = t if isinstance(t, dict) else {"type": t}
+        t = d.get("type")
+        if t not in lib:
+            continue
+        if t == C.TYPE:
+            # PB-101: a custom block, several per call, each with its own id and settings (format verbatim = a
+            # Verbatim block with the custom settings along)
+            bl.append(C.block(d, C.uid(d.get("id"), seen_ids, i, "b-custom"),
+                              str(d.get("title") or lib[t].get("title", t)), i))
+            continue
+        if t == V.TYPE:
+            # PB-102: several Verbatim blocks per call, each with its own id and settings (never one per type)
+            vid = C.uid(d.get("id"), seen_ids, i, "b-verbatim")
+            bl.append({"id": vid, "type": t, "title": str(d.get("title") or lib[t].get("title", t)), "order": i,
+                       "visible": bool(d.get("visible", True)), "only_if_data": False, "facts": [],
+                       "edited_by_user": False, "verbatim": V.settings_of(d)})
+            continue
+        b = keep.get(t) or {"id": f"b-{t}", "type": t, "title": lib[t].get("title", t), "visible": True,
+                            "only_if_data": bool(lib[t].get("only_if_data")), "facts": [], "edited_by_user": False}
+        b["order"] = i
+        # 0.10.0 (Meeting Sheet, round 2): the wizard's eye (visible), "Only if there is data", title and method
+        if "visible" in d:
+            b["visible"] = bool(d["visible"])
+        if "only_if_data" in d:
+            b["only_if_data"] = bool(d["only_if_data"])
+        if d.get("title"):
+            b["title"] = str(d["title"])
+        if t == "qualification" and d.get("method"):
+            b["method"] = str(d["method"])
+        bl.append(b)
+    return bl
+
+
+def gather_sources(req: dict, notes: List[str], digest=None,
+                   blocks: Optional[List[dict]] = None) -> Tuple[List[dict], Optional[dict]]:
+    """The build's source list before the block (PB-53 G3: one function, so `evidence related --preview` takes the
+    same files as the build): the invitation header, what the user ticked, the call context, the auto sources and the
+    auto_pick folder files. Returns (raw rows, today's Tracker or None); notes gets the build's lines. digest: the
+    digest reader (default digest_text; the preview passes one that reads nothing, a digest row has no path). blocks:
+    the sheet's blocks, whose custom blocks add their own sources (PB-101; add_sources writes their source_ids)."""
+    digest = digest or digest_text
+    # the sources: the invitation header first, then what the user ticked
+    raw = [{"id": "s-meeting", "type": "text", "title": "Meeting invitation", "text": PR.header_text(req), "role": "invite"}]
+    raw += list(req.get("sources") or [])
+    ctx = (req.get("context") or "").strip()
+    if ctx and not any(s.get("role") == "context" for s in raw):
+        raw.append({"id": "s-context", "type": "text", "title": "Call context", "text": ctx, "role": "context"})
+    # PB-101: the custom blocks' own sources (a file or folder, a call source, a past call, a link, free text)
+    if blocks:
+        raw = C.add_sources(blocks, raw)
+    for s in raw:
+        if s.get("type") == "digest" and not s.get("text") and not s.get("path"):
+            s["text"] = digest(req)
+    # 0.10.0 (Meeting Sheet, fix 2026-11-12, owner): every build (Quick, Expert, Up next, also when the series memory
+    # or the wizard lists sources) reads the series, the Tracker, the project state and the digest; a Tracker the
+    # request already carries is replaced by today's. auto_sources: false in the request turns this off (tests).
+    tracker, auto_n = None, {}
+    if req.get("auto_sources", True):
+        # PB-101: a custom block's file read by sections only does not stand in for the whole file
+        have = {os.path.realpath(os.path.expanduser(s.get("path") or "")) for s in raw if s.get("path") and not s.get("sections")}
+        try:
+            autos = SRC.auto_sources(req)
+        except Exception as e:  # noqa: BLE001
+            autos = []
+            notes.append(f"Auto sources failed: {type(e).__name__}")
+        for c in autos:
+            if c.get("path") and os.path.realpath(os.path.expanduser(c["path"])) in have:
+                # PB-101: the same whole file as a custom block's source serves the whole sheet, like a call source
+                rp = os.path.realpath(os.path.expanduser(c["path"]))
+                for s in raw:
+                    if s.get("block") and s.get("path") and not s.get("sections") \
+                            and os.path.realpath(os.path.expanduser(s["path"])) == rp:
+                        s.pop("block")
+                continue
+            if c["type"] == "tracker":
+                tracker = c.pop("_tracker", None)
+                raw = [s for s in raw if s.get("type") != "tracker"]
+                c["id"] = "s-tracker"
+            if c["type"] == "digest" and c.get("cmd"):
+                if any(s.get("type") == "digest" and str(s.get("title") or "").startswith("Digest of") for s in raw):
+                    continue                     # the wizard ticked the digest: filled above, once
+                c["text"] = digest(req)
+                if not c["text"].strip():
+                    continue
+            if c.get("path"):
+                have.add(os.path.realpath(os.path.expanduser(c["path"])))
+            auto_n[c["type"]] = auto_n.get(c["type"], 0) + 1
+            raw.append({k: v for k, v in c.items() if k not in ("suggested", "score", "kind", "cmd")})
+        if auto_n:
+            notes.append("Sources added by Pacenote: " + ", ".join(f"{k} {v}" for k, v in sorted(auto_n.items())) + ".")
+    # 0.10.0 (bridge until the wizard): Prepare without the wizard also picks the best matching folder files
+    if req.get("auto_pick"):
+        have = {os.path.expanduser(s.get("path") or "") for s in raw if s.get("path")}
+        try:
+            cands = [c for c in SRC.candidates(req, int(req.get("auto_pick") or 12) + 20)["candidates"]
+                     if c["type"] == "folder_file" or not req.get("auto_sources", True)]
+        except Exception:  # noqa: BLE001
+            cands = []
+        n_folder = 0
+        for c in cands:
+            c.pop("_tracker", None)
+            if c.get("path") and os.path.expanduser(c["path"]) in have:
+                continue
+            if c["type"] == "folder_file":
+                if not c.get("suggested") and (c.get("why") == ["rest of the folder"] or n_folder >= int(req["auto_pick"])):
+                    continue
+                n_folder += 1
+            if c["type"] == "digest" and c.get("cmd"):
+                c["text"] = digest(req)
+                if not c["text"].strip():
+                    continue
+            raw.append({k: v for k, v in c.items() if k not in ("suggested", "score", "kind", "cmd")})
+        notes.append("Sources picked by the app (Prepare without the wizard): the series, the project state and "
+                     f"the {n_folder} best matching folder files.")
+    return raw, tracker
 
 
 def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callable[[str, str], str]] = None) -> dict:
@@ -1005,39 +1203,7 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
         return {"error": str(e).strip("'\""), "code": 3}
     goal_by_model = False
     if req.get("blocks"):
-        lib = rules.get("blocks") or {}
-        keep = {b["type"]: b for b in sheet["blocks"]}
-        bl = []
-        seen_ids = set()
-        for i, t in enumerate(req["blocks"]):
-            d = t if isinstance(t, dict) else {"type": t}
-            t = d.get("type")
-            if t not in lib:
-                continue
-            if t == V.TYPE:
-                # PB-102: several Verbatim blocks per call, each with its own id and settings (never one per type)
-                vid = re.sub(r"[^a-zA-Z0-9_-]", "-", str(d.get("id") or ""))[:60] or "b-verbatim"
-                while vid in seen_ids:
-                    vid += "-%d" % i
-                seen_ids.add(vid)
-                bl.append({"id": vid, "type": t, "title": str(d.get("title") or lib[t].get("title", t)), "order": i,
-                           "visible": bool(d.get("visible", True)), "only_if_data": False, "facts": [],
-                           "edited_by_user": False, "verbatim": V.settings_of(d)})
-                continue
-            b = keep.get(t) or {"id": f"b-{t}", "type": t, "title": lib[t].get("title", t), "visible": True,
-                                "only_if_data": bool(lib[t].get("only_if_data")), "facts": [], "edited_by_user": False}
-            b["order"] = i
-            # 0.10.0 (Meeting Sheet, round 2): the wizard's eye (visible), "Only if there is data", title and method
-            if "visible" in d:
-                b["visible"] = bool(d["visible"])
-            if "only_if_data" in d:
-                b["only_if_data"] = bool(d["only_if_data"])
-            if d.get("title"):
-                b["title"] = str(d["title"])
-            if t == "qualification" and d.get("method"):
-                b["method"] = str(d["method"])
-            bl.append(b)
-        sheet["blocks"] = bl
+        sheet["blocks"] = request_blocks(req, rules.get("blocks") or {}, {b["type"]: b for b in sheet["blocks"]})
     elif old:
         # PB-102: a Refresh without the wizard's block list keeps the Verbatim blocks of the sheet at their place
         sheet["blocks"] = V.carry_over(old, sheet["blocks"])
@@ -1079,72 +1245,21 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
     ask_blocks = [b for b in sheet["blocks"] if b.get("visible", True) and _wanted(b, only)]
     control = Control(req.get("control"))
     wait_s = float(req.get("control_wait_s") or 0)
-    # the sources: the invitation header first, then what the user ticked
-    raw = [{"id": "s-meeting", "type": "text", "title": "Meeting invitation", "text": PR.header_text(req), "role": "invite"}]
-    raw += list(req.get("sources") or [])
-    ctx = (req.get("context") or "").strip()
-    if ctx and not any(s.get("role") == "context" for s in raw):
-        raw.append({"id": "s-context", "type": "text", "title": "Call context", "text": ctx, "role": "context"})
-    for s in raw:
-        if s.get("type") == "digest" and not s.get("text") and not s.get("path"):
-            s["text"] = digest_text(req)
-    # 0.10.0 (Meeting Sheet, fix 2026-11-12, owner): every build (Quick, Expert, Up next, also when the series memory
-    # or the wizard lists sources) reads the series, the Tracker, the project state and the digest; a Tracker the
-    # request already carries is replaced by today's. auto_sources: false in the request turns this off (tests).
-    tracker, auto_n = None, {}
-    if req.get("auto_sources", True):
-        have = {os.path.realpath(os.path.expanduser(s.get("path") or "")) for s in raw if s.get("path")}
-        try:
-            autos = SRC.auto_sources(req)
-        except Exception as e:  # noqa: BLE001
-            autos = []
-            notes.append(f"Auto sources failed: {type(e).__name__}")
-        for c in autos:
-            if c.get("path") and os.path.realpath(os.path.expanduser(c["path"])) in have:
-                continue
-            if c["type"] == "tracker":
-                tracker = c.pop("_tracker", None)
-                raw = [s for s in raw if s.get("type") != "tracker"]
-                c["id"] = "s-tracker"
-            if c["type"] == "digest" and c.get("cmd"):
-                if any(s.get("type") == "digest" and str(s.get("title") or "").startswith("Digest of") for s in raw):
-                    continue                     # the wizard ticked the digest: filled above, once
-                c["text"] = digest_text(req)
-                if not c["text"].strip():
-                    continue
-            if c.get("path"):
-                have.add(os.path.realpath(os.path.expanduser(c["path"])))
-            auto_n[c["type"]] = auto_n.get(c["type"], 0) + 1
-            raw.append({k: v for k, v in c.items() if k not in ("suggested", "score", "kind", "cmd")})
-        if auto_n:
-            notes.append("Sources added by Pacenote: " + ", ".join(f"{k} {v}" for k, v in sorted(auto_n.items())) + ".")
-    # 0.10.0 (bridge until the wizard): Prepare without the wizard also picks the best matching folder files
-    if req.get("auto_pick"):
-        have = {os.path.expanduser(s.get("path") or "") for s in raw if s.get("path")}
-        try:
-            cands = [c for c in SRC.candidates(req, int(req.get("auto_pick") or 12) + 20)["candidates"]
-                     if c["type"] == "folder_file" or not req.get("auto_sources", True)]
-        except Exception:  # noqa: BLE001
-            cands = []
-        n_folder = 0
-        for c in cands:
-            c.pop("_tracker", None)
-            if c.get("path") and os.path.expanduser(c["path"]) in have:
-                continue
-            if c["type"] == "folder_file":
-                if not c.get("suggested") and (c.get("why") == ["rest of the folder"] or n_folder >= int(req["auto_pick"])):
-                    continue
-                n_folder += 1
-            if c["type"] == "digest" and c.get("cmd"):
-                c["text"] = digest_text(req)
-                if not c["text"].strip():
-                    continue
-            raw.append({k: v for k, v in c.items() if k not in ("suggested", "score", "kind", "cmd")})
-        notes.append("Sources picked by the app (Prepare without the wizard): the series, the project state and "
-                     f"the {n_folder} best matching folder files.")
+    raw, tracker = gather_sources(req, notes, blocks=sheet["blocks"])
     if req.get("route_switch"):
         sw = req["route_switch"]
         notes.append(f"Route switched from {sw.get('from')} to {sw.get('to')}: {sw.get('reason', '')} (nobody was there to ask).")
+    # PB-53 G3 (spec 4.2): related evidence from the project memory, only with the flag evidence_store on. Built once
+    # here, before the route branch and from the store alone, so its bytes are the same on every route; the parent
+    # row is added after the answer. Rows of an older selection that a request carries are dropped first, with the
+    # flag on or off (a sheet built with the flag on and refreshed with it off keeps no block row).
+    ev = None
+    from .. import evidence as EVF            # the flag only (json, os); evidence.related loads with the flag on
+    raw = [s for s in raw if not _is_ev_row(s)]
+    if EVF.enabled({"features": req["features"]} if isinstance(req.get("features"), dict) else None):
+        from ..evidence import related as REL
+        ev = REL.for_build(req, raw, tracker, notes)
+        raw += ev["children"]
     srcs = SRC.normalize(raw)
     texts: Dict[str, str] = {}
     windows = Z.load_windows()
@@ -1219,6 +1334,8 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
     # size budget; the folder itself has no text and is never "skipped" for it
     srcs = SRC.expand_folders(srcs, texts, req, route, windows)
     by_sid.update({s["id"]: s for s in srcs})
+    C.with_folder_files(sheet["blocks"], srcs)
+    notes += C.pick_sections(srcs, texts, lambda t: Z.estimate(t, route, windows))   # PB-101: a file's sections only
     sc = req.get("_client_scope")
     if sc:
         n_files = sum(int((s.get("folder") or {}).get("other_client") or 0) for s in srcs)
@@ -1237,8 +1354,35 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
         if s not in usable and not (s.get("type") == "folder" and s.get("access") == "ok" and s["id"] not in skipped_by_user):
             s["used"] = "skipped"
             s["reason"] = "skipped by you" if s["id"] in skipped_by_user else (s.get("access_reason") or "no text")
+    # PB-53 G3: an item with a line held back by the client filter is dropped whole (a store leak or a mangled item)
+    ev_kids = {s["id"] for s in srcs if s.get("type") == "evidence_item"}
+    ev_held = set()
+    for s in srcs:
+        if s["id"] in ev_kids and int(s.get("other_client_lines") or 0):
+            ev_held.add(s["id"])
+            s["used"], s["reason"] = "skipped", "a line was held back by the client filter"
+            notes.append("Project memory: an item lost {} line(s) to the client filter and was left out.".format(
+                s["other_client_lines"]))
+    usable0 = [s for s in usable if s["id"] not in ev_held]
+
+    def ev_decide(r: str, model) -> None:
+        """PB-53 G3 (4.2): the block stays only when it changes nothing of A's size plan on the route that builds
+        (state, passes and the pass of each of A's sources, the summarized set); else it is left out whole."""
+        live = [s for s in srcs if s["id"] in ev_kids and s.get("used") != "skipped"]
+        for s in live:
+            s.pop("left_out", None)
+        if not live:
+            return
+        a_only = [s for s in srcs if s["id"] not in ev_kids]
+        if _plan_sig(Z.report(a_only, r, model, windows, plan_mode), ev_kids) != \
+                _plan_sig(Z.report(srcs, r, model, windows, plan_mode), ev_kids):
+            for s in live:
+                s["left_out"] = True
     # the size and the plan the user chose
     plan_mode = req.get("plan") or "one"
+    if ev_kids:
+        ev_decide(route, req.get("model") or None)
+        usable = [s for s in usable0 if not s.get("left_out")]
     sr = Z.report(srcs, route, req.get("model") or None, windows, plan_mode)
     emit(progress=0.11, stage="size", state=sr["state"], total_tokens=sr["total_tokens"], per_pass=sr["per_pass"])
     if sr["state"] == "too_much" and plan_mode == "one":
@@ -1252,7 +1396,9 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
     lib = rules.get("blocks") or {}
     crit = {m: (rules.get("sales_methods") or {}).get(m, {}).get("criteria") or [] for m in (rules.get("sales_methods") or {})}
     blocks_text = PR.block_lines(ask_blocks, lib, crit, req.get("focus"), lang) + find_note
-    system = PR.system(lang, call_langs)
+    from .. import prompt_additions as PA
+    pa_store = PA.load()      # PB-8: the additions this build starts with go into its prompt and its stamp
+    system = PR.system(lang, call_langs, pa_store)
     asker = Asker(route, req, responder)
 
     def switched(rec: dict) -> None:
@@ -1262,7 +1408,7 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
     asker.on_switch = switched
     meta: dict = {}
     parts: List[Dict[str, List[dict]]] = []
-    src_ids = {s["id"] for s in srcs}
+    src_ids = {s["id"] for s in srcs if not s.get("left_out")}
     failures = []
     use_claude = route in CLAUDE and responder is None
     if use_claude and route == "api" and not find_claude(req.get("claude")):
@@ -1275,7 +1421,8 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
         files = claude_files(usable, texts, os.path.join(str(CL.live_folder(Path(base))), ".sheet-cache", os.path.basename(base)))
         # 0.17.0 (SEC-01): only the pages the PM added himself, never one found automatically (LinkedIn Featured)
         hosts = sorted({urlparse(s["uri"]).hostname for s in usable if s.get("fetch") and s.get("uri") and not s.get("auto")} - {None})
-        prompt = PR.agent_prompt(req, blocks_text, usable, files, texts, lang, call_langs)
+        prompt = PR.agent_prompt(req, blocks_text, usable, files, texts, lang, call_langs, pa_store,
+                                 evidence=any(s["id"] in ev_kids for s in usable))
         try:
             text, meta = run_claude(req, prompt, files, hosts, emit, usable)
         except Exception as e:  # noqa: BLE001
@@ -1313,6 +1460,12 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
         if asker.route != route:
             # 0.10.0 (AI chain): switched before any pass: the size and the plan of the AI that builds now. Web pages
             # that only Claude would have fetched have no text here and are named as skipped.
+            if ev_kids:
+                # PB-53 G3 (4.2, chain switch): "in or out" again for the route that builds now, against today's
+                # switched size path; the block can be put back or left out
+                ev_decide(asker.route, None)
+                usable = [s for s in usable0 if not s.get("left_out")]
+                src_ids = {s["id"] for s in srcs if not s.get("left_out")}
             for s in usable:
                 if s["id"] not in texts and s.get("fetch"):
                     s["used"] = "skipped"
@@ -1323,6 +1476,8 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
                 plan_mode = "passes"
                 sr = Z.report(srcs, asker.route, None, windows, plan_mode)
                 notes.append("The sources did not fit one pass of " + asker.route + " after the switch: built in passes and merged.")
+        # PB-53 G3 (6.2): the prompt sentence only when evidence items are packed on this route
+        system = PR.system(lang, call_langs, pa_store, evidence=any(s["id"] in ev_kids for s in usable))
         # summaries first (compress): the biggest sources are summarized one by one, each named in the report
         if plan_mode == "compress":
             ids = (sr.get("plan") or {}).get("summarize") or []
@@ -1439,13 +1594,23 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
             b["facts"] = []
         elif t == V.TYPE:
             V.fill(b, checked)            # PB-102: copied from its source unchanged, never through the model
+            if b.get("custom", {}).get("sources") and b["verbatim"].get("error") == "no source chosen":
+                b["verbatim"]["error"] = C.VERBATIM_NO_SOURCE      # PB-101: a custom block's link or folder
             if (b.get("verbatim") or {}).get("status") == "failed":
                 notes.append(f"Verbatim block \"{b.get('title')}\" failed: {b['verbatim'].get('error')}.")
         elif b in ask_blocks:
-            b["facts"] = facts.get(t, [])
+            b["facts"] = facts.get(C.key(b), [])
+            if C.is_custom(b):
+                # PB-101: only the block's own sources count, and the chosen length
+                b["facts"] = C.cap(C.own_sources(b, b["facts"]), (b.get("custom") or {}).get("length"))
+                if not (b.get("custom") or {}).get("source_ids"):
+                    b["facts"] = C.not_custom_sources(b["facts"], srcs)   # no own sources: the call's, not another's
+            else:
+                b["facts"] = C.not_custom_sources(b["facts"], srcs)   # PB-101: a custom block's sources are its own
         else:
-            # 0.10.0 (round 2): a block not rebuilt (options.blocks) or hidden keeps what it had
-            ob = old_blocks.get(b.get("id")) or old_blocks.get(t)
+            # 0.10.0 (round 2): a block not rebuilt (options.blocks) or hidden keeps what it had; PB-101: a custom
+            # block only by its id (several share the type, and a new one has nothing to keep)
+            ob = old_blocks.get(b.get("id")) or (None if C.is_custom(b) else old_blocks.get(t))
             b["facts"] = copy.deepcopy((ob or {}).get("facts") or [])
         if b.get("only_if_data") and b in ask_blocks and t not in ("header", "gaps"):
             if not any(f.get("status") != "not_found" for f in b["facts"]):
@@ -1453,10 +1618,16 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
     n_rep = tidy(sheet["blocks"], ask_blocks)
     if n_rep:
         notes.append(f"Clean-up: {n_rep} fact(s) that repeated another block were dropped.")
-    allf = {b["type"]: b["facts"] for b in sheet["blocks"] if b["type"] not in ("header", "gaps")}
+    allf = {C.key(b): b["facts"] for b in sheet["blocks"] if b["type"] not in ("header", "gaps")}
     gb = next((b for b in sheet["blocks"] if b["type"] == "gaps"), None)
+    # PB-112 (SX5): Sales on (the request says so; a request without the flag keeps the earlier sheet's): the sheet
+    # is prepared by the call's method and the Gaps block lists its criteria (method_gaps), not "Not found" rows
+    sales_on = bool(req["sales"]) if "sales" in req else bool((old or {}).get("sales"))
     if gb is not None:
-        gb["facts"] = gap_facts(allf, sheet["blocks"], checked)
+        # review round 1: only when the method's rows replace them (visible Qualification, a method about the client)
+        from . import method_gaps as MG
+        prep = sales_on and MG.prepares({"blocks": sheet["blocks"], "sales": {}}, rules)
+        gb["facts"] = gap_facts(allf, sheet["blocks"], checked, ("qualification",) if prep else ())
     if old:
         keep_cited_sources(sheet["blocks"], srcs, old)
     for s in srcs:                       # 0.10.0 (Meeting Sheet, hardening): a cut page is never reported as whole
@@ -1465,6 +1636,11 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
             s["used"] = "truncated"
             s["reason"] = "the page is longer than %d KB: only the first %d KB were read" % (
                 int(cut.get("limit_bytes") or 0) // 1000, int(cut.get("read_bytes") or 0) // 1000)
+        rd = s.get("read") or {}
+        if rd.get("state") == "cut" and s.get("used") in ("full", "truncated", None):
+            # PB-116: a file cut by its reader (rows of a spreadsheet, sheets of a Google Sheet) is never "read in full"
+            s["used"] = "truncated"
+            s["reason"] = SRC.cut_line(rd)
     sheet["sources"] = srcs
     sheet["client_scope"] = CS.for_sheet(req)       # the search during the call keeps to it, "hide nothing" included
     if tracker and SU.has_blocks(sheet["blocks"]):
@@ -1488,9 +1664,22 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
         sheet["diff"] = d
         sheet["readiness"] = dict(old.get("readiness") or {})
         sheet["readiness"]["dropped"] = (old.get("readiness") or {}).get("dropped") or []
+    if ev is not None:
+        # PB-53 G3 (7.2, 7.5): the snapshot and the ledger under the snapshot lock, re-checked against the store's
+        # states and every log line, before any sheet file is written; rows the ledger does not vouch for are blanked
+        from ..evidence import related as REL
+        # an item the client filter held back never reaches the snapshot or the ledger (its quote stays out of G4)
+        REL.drop_items(ev.get("snapshot"), {i[len(REL.CHILD_PREFIX):] for i in ev_held})
+        gone = REL.write_snapshot(ev, sheet, base, (req.get("project") or {}).get("root") or req.get("root") or "")
+        _ev_rows(sheet, ev, ev_kids, notes, req.get("_client_scope"), gone)
     n = next_version(base)
     sheet.setdefault("versions", []).append({"n": n, "built_at": checked, "route": asker.route, "model": asker.model or "",
                                              "note": "refresh" if old else ("first build" if n == 1 else "rebuild")})
+    qb = next((b for b in sheet["blocks"] if b["type"] == "qualification"), None)
+    if sales_on:
+        sheet["sales"] = {"method": (qb or {}).get("method") or req.get("method") or ""}
+    else:
+        sheet.pop("sales", None)
     R.apply(sheet, rules, req.get("today"), req.get("settings") or {}, req.get("app_root"))
     for b in sheet["blocks"]:
         for f in b.get("facts") or []:
@@ -1513,6 +1702,7 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
             _write_json(str(CL.sidecar(base, f".sheet.v{n}.json")), sheet)
             _write_json(str(CL.sidecar(base, ".sheet.json")), sheet)
     _write_json(str(CL.sidecar(base, ".sheet.sources.json")), rep)
+    PA.write_stamps(base + ".md", ("sheet",), pa_store)      # PB-8: which prompt wrote the sheet (copied to the call with it)
     _write_json(str(CL.sidecar(base, ".sheet.request.json")), {k: v for k, v in req.items() if k not in ("fake_answers", "_previous_labels")})
     from . import derive as D
     p_md = CL.sidecar(base, ".sheet.md")
@@ -1540,7 +1730,7 @@ def report(sheet: dict, failures: List[dict], notes: List[str], asker: Asker, me
     for s in sheet.get("sources") or []:
         rows.append({k: s.get(k) for k in ("id", "n", "type", "title", "path", "uri", "access", "access_reason",
                                            "fix_action", "used", "reason", "pass", "size_tokens", "chars",
-                                           "parent", "folder") if s.get(k) is not None}
+                                           "parent", "folder", "read") if s.get(k) is not None}
                     | {"facts": cites.get(s["id"], 0)})
     st = {}
     for s in sheet.get("sources") or []:

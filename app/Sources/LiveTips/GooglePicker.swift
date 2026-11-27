@@ -7,8 +7,10 @@ import LiveTipsCore
 // the read-only Docs, Sheets and Slides scopes cannot open). No restricted scope (drive.readonly needs CASA): a small
 // window hosts Google Picker (Resources/google/picker.html, which loads https://apis.google.com/js/api.js) with the
 // account's drive.file token, opened on that one file (DocsView.setFileIds). When the PM confirms it, drive.file gives
-// Pacenote access to that file only; the app downloads it (files/<id>?alt=media, or the export of a Google-native
-// file) to <project>/live/google/google-file-<id16>.<ext> and the source is checked again (access ok).
+// Pacenote access to that file only; the app reads it (an uploaded file: files/<id>?alt=media into a temporary 0700
+// folder, parsed and deleted, PB-116; a Google-native file: its API; an old .xls: a temporary Google Sheets copy in
+// My Drive, read and deleted at once, PB-116 round 3, GoogleDriveTemp) into <project>/live/google/google-file-<id16>.md
+// and the source is checked again (access ok).
 // Without the Picker values in the build (PACENOTE_GOOGLE_PICKER_API_KEY, PACENOTE_GOOGLE_APP_ID) the file opens in
 // the browser with one line saying so and the source stays "No access". rules/google.yaml > picker.
 

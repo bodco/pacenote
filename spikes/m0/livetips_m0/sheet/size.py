@@ -90,7 +90,9 @@ def report(sources: List[dict], route: str, model: Optional[str] = None, windows
     sources do not fit one pass, the plans to choose from (passes / compress). `chosen` is the user's plan."""
     windows = windows if windows is not None else load_windows()
     info = route_info(route, windows, model)
-    taken = [s for s in sources if s.get("access") == "ok" and s.get("used") != "skipped" and s.get("size_tokens")]
+    # PB-53 G3: an evidence item left out for room on this route is never sized
+    taken = [s for s in sources if s.get("access") == "ok" and s.get("used") != "skipped" and s.get("size_tokens")
+             and not s.get("left_out")]
     total = sum(int(s.get("size_tokens") or 0) for s in taken)
     one = per_pass(info, windows)
     near = float(windows.get("near_share") or 0.8)
@@ -126,7 +128,8 @@ def report(sources: List[dict], route: str, model: Optional[str] = None, windows
 def _prio(s: dict) -> tuple:
     """Pinned first (added by the user, the deck, text), then project state and earlier calls, then the folder."""
     t = s.get("type", "")
-    rank = 0 if not s.get("auto") else 1 if t in ("project_state", "prev_call", "tracker", "digest", "crm") else 2
+    rank = 0 if not s.get("auto") else 1 if t in ("project_state", "prev_call", "tracker", "digest", "crm",
+                                                  "evidence_item") else 2      # PB-53 G3: evidence_item rank 1
     return (rank, int(s.get("n") or 0))
 
 
@@ -155,6 +158,8 @@ def compress_plan(sources: List[dict], per: int) -> List[str]:
     for s in sorted(sources, key=lambda s: (-(_prio(s)[0]), -int(s.get("size_tokens") or 0))):
         if total <= per * 0.9:
             break
+        if s.get("type") == "evidence_item":
+            continue            # PB-53 G3: a quote of the project memory is never summarized (fidelity, route parity)
         t = int(s.get("size_tokens") or 0)
         out.append(s["id"])
         total -= t - min(t, 1500)

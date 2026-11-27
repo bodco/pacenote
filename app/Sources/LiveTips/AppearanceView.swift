@@ -1,5 +1,6 @@
 // Settings > General > Appearance (redesign, block 1, 2026-11-18; board SG-General r11, Settings-Appearance r3).
-// Two style cards (Roadbook, Broadsheet; Classic left the picker in the theme pass, 19.11) drawn in the current mode, and the mode: Same as the Mac, Light, Dark.
+// Style cards (Roadbook, Broadsheet, and Volya since PB-74; Classic left the picker in the theme pass, 19.11) drawn in the
+// current mode, and the mode: Same as the Mac, Light, Dark.
 // Both apply at once in every window (PNThemeModel for the style, NSApp.appearance for the mode).
 
 import SwiftUI

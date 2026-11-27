@@ -38,11 +38,16 @@ for the same sheet fact get `"sheet_fact": "<fact id>"`, so the recorder shows t
 - **Preset and blocks.** Pick the preset by the call: Sales intro (`sales_intro`), Upsell, Repeat call, Client sync,
   Internal or presentation, Stand-up, Interview, Blank (ids and block lists in `rules/meeting-sheet.yaml >
   presets`). Use the block types of `rules/meeting-sheet.yaml > blocks` only (header, my_focus, company, signals,
-  tech_stack, fit, contact, qualification with `method` bant by default, history, project_context, agenda,
+  tech_stack, fit, contact, qualification with `method` = the call's sales method (`general`, Essentials, by default; PB-111), history, project_context, agenda,
   action_items, questions, best_outcome, red_lines, structure_roles, overview, gaps, the standup_* and interview_*
   blocks). A block with `only_if_data: true` and nothing found is left out. A `verbatim` block (PB-102) is the app's
   word for word copy of a file or pasted text: never write, shorten or rewrite its `verbatim.text`; keep such a block
-  as it is, the app copies and checks it on every build.
+  as it is, the app copies and checks it on every build. A `custom` block (PB-101) is the PM's own block: fill it only
+  from its `custom.source_ids` (or the call's sources when it has none), as `custom.instruction` asks, in
+  `custom.format` (summary, bullets, table, qa, checklist), with no more points than `custom.length` allows (short 3,
+  medium 6, long 12); never change its `custom` settings. A source with `block` belongs to custom blocks: never cite
+  it in any other block. A Verbatim block with `custom` settings is a custom block in
+  format verbatim: treat it as any Verbatim block.
 - **Agenda and questions are separate blocks.** `agenda` is the checklist of topics; `questions` are the questions
   for the call (each fact one question). Both reach the live window.
 - **Every fact** has `source_ids` (the source ids, never inside the text), a `locator` (a short exact `quote`, and
@@ -70,7 +75,8 @@ for the same sheet fact get `"sheet_fact": "<fact id>"`, so the recorder shows t
   `python -m livetips_m0.sheet readiness --sheet <file>` in the app's engine folder fills it). The app computes it
   on open.
 - **Refresh and prepare during the call.** Read the existing sheet first. Keep every fact with `status: edited` or
-  `origin: user` and every block with `edited_by_user: true` exactly as they are. Write the previous file as
+  `origin: user` and every block with `edited_by_user: true` exactly as they are. Keep `deleted_facts` and never
+  write a fact whose id is in it (the person deleted it), nor an older value whose `superseded_by` is in it. Write the previous file as
   `<name>.sheet.v<N>.json`, add a `versions` entry and `refreshed_at`; during a call add the transcript so far as a
   source of type `transcript`. Write the new sheet to `<name>.sheet.new.json` and rename it over the current one in
   the same step as the brief (`sweep.md`, "Prepare during the call"); a failed run leaves the current sheet as it was.

@@ -262,7 +262,7 @@ public struct AppConfig: Codable, Equatable {
     public var stealthDefault = true
     public var showInDock = true
     public var appearance = "system"       // 0.9.6 (owner): system | light | dark, Settings > General (the mode)
-    /// Redesign block 1 (2026-11-18): roadbook | broadsheet, Settings > General > Appearance. The Pacenote build
+    /// Redesign block 1 (2026-11-18): roadbook | broadsheet | volya (PB-74), Settings > General > Appearance. The Pacenote build
     /// starts on Roadbook; an unknown value reads as the default (PNStyle in the app); "classic" reads as Roadbook (theme pass, 19.11).
     public var appearanceStyle = "roadbook"
     public var floatingCallControls = true
@@ -314,14 +314,15 @@ public struct AppConfig: Codable, Equatable {
     public var shareUsageDefaulted = true
     /// 0.10.1 (A6): an update switched sharing on; the app says so once at launch.
     public var shareUsageNote = false
+    /// PB-93 (CQ4, spec PB-90 8.3 and 9): Rate tips on some calls. With Help improve Pacenote it lets the judge's scores
+    /// go (tip_scored, the judge part of call_quality). On by default; the Settings row comes with the judge (CQ3).
+    public var shareQuality = true
     /// 0.8.6 (D, rules/notion-tasks.yaml): the PM's Notion tasks in On you.
     public var notionTasks = NotionTasksSettings()
     /// Speaker identification on the other side's audio (local voice prints, as in the skill).
     public var speakersEnabled = true
     /// M2: a second request when Claude is slow to start answering (the first good answer wins).
     public var hedgeEnabled = true
-    /// After each call: the blind judge rates the tips in the background (Sonnet, at most 25 tips, about $0.10).
-    public var judgeAfterCall = false     // 2026-10-26: off for new installs (a developer check, about $0.10 a call)
     /// 2026-10-23: tips for a question to anyone on the call (not only to you) when the brief or the
     /// project state holds an answer you could give or add.
     public var answerAny = true
@@ -408,11 +409,11 @@ public struct AppConfig: Codable, Equatable {
             if usageLog && !shareUsage { shareUsage = true; shareUsageNote = true }
         }
         shareUsageDefaulted = true
+        shareQuality = (try? c.decode(Bool.self, forKey: .shareQuality)) ?? d.shareQuality
         migrateMeetingsDBs()
         notionTasks = (try? c.decode(NotionTasksSettings.self, forKey: .notionTasks)) ?? d.notionTasks
         speakersEnabled = (try? c.decode(Bool.self, forKey: .speakersEnabled)) ?? d.speakersEnabled
         hedgeEnabled = (try? c.decode(Bool.self, forKey: .hedgeEnabled)) ?? d.hedgeEnabled
-        judgeAfterCall = (try? c.decode(Bool.self, forKey: .judgeAfterCall)) ?? d.judgeAfterCall
         answerAny = (try? c.decode(Bool.self, forKey: .answerAny)) ?? d.answerAny
         consentSay = (try? c.decode(Bool.self, forKey: .consentSay)) ?? d.consentSay
         consentChat = (try? c.decode(Bool.self, forKey: .consentChat)) ?? d.consentChat

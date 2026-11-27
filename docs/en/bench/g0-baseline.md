@@ -385,8 +385,9 @@ topic step does there. Then (small set unless named):
 
 **C's graph step is `related`'s walk (fix round 8).** `hop_items` calls `related.walk` (S1) with the bench's roots,
 frontier and k wherever `related` is importable; the bench's own walk (`bench_hop_walk`) runs only on a base without
-S1 and stays as the reference of a parity test. `prep.hop_walk` names the walk a result used. This branch's base does
-not hold S1 yet, so the committed `-pb53s2r5` results ran `bench_hop_walk`.
+S1 and stays as the reference of a parity test. `prep.hop_walk` names the walk a result used. The committed
+`-pb53s2r5` results ran `bench_hop_walk`, before S1 reached main. Since the merge of main in fix round 11 the branch
+holds S1, and every run uses `related.walk` and `related.select`.
 
 **Measured with S1 (fix round 8, not committed).** The S1 branch's engine files (`8a2857a`) were laid over this
 branch in its worktree for one run of A, B and C on both sets, then taken out again. With `related.walk` every
@@ -401,16 +402,22 @@ S1's own G0 test pass. `related.select` per prep target, without vectors and wit
 | scale | C-prep | 3/9 | 2/2, 1/7 | 14 | 3,710 | 93.2 / 100.6 | 3 |
 
 So selection p95 on the scale set is far under 3,000 ms and the block stays under 20 items and 12,000 characters,
-but **C reaches 3 of 9 hop facts, below the gate's 6 of 8 and B + 4.** What the round's probe printed: on Acme weekly, Globex weekly and Acme technical sync the "linked" section (10 places)
-is full of seed items, some of them the same task said twice, before the hop items rank in; whether each missed hop
-fact was walked and then cut, or never walked (for example a person seed after the 6 walk roots), is not checked yet.
-That check decides whether the fix is in S1's selection or in the gold's chains, and it is the next step for this
-gate. A first count in fix round 10, on this tree without S1 (an approximation of `related.seeds` rules 1 and 2:
-open register tasks of the series or naming the client, and decisions and risks of the series' last 3 calls, without
-S1's state filter): Acme weekly has 6 tasks and 1 decision ahead of Mike, so Mike is the 8th seed and falls after
-`walk`'s 6 roots, and neither of its two chains is walked. Globex weekly (2 ahead), Acme technical sync (3) and
-Initech kickoff (0) keep their chain starts within the 6 roots, so their misses come later (most likely the 10-place
-linked cut). The `in_a` count is without A's taken list: these selection-only runs pass none, so it does not test the
+but **C reaches 3 of 9 hop facts, below the gate's 6 of 8 and B + 4.** Fix round 11 re-ran this on the merged tree
+(S1 in main, small and scale sets): the same 3 of 9 on both sets, B 0 of 9. A probe of `related.select` on the small
+set (seeds, walk roots, the ranked list before `cut`) shows where each of the 6 missed hop facts goes:
+
+| Target | Missed hop facts | Cause |
+|---|---|---|
+| Acme weekly | `pw-security-thursdays`, `pw-cutover-window` | never walked: `related.seeds` puts 6 open tasks and 1 decision ahead of Mike, so Mike is the 8th seed and falls after the walk's 6 roots |
+| Globex weekly | `pg-ledger-paused`, `pg-tax-rates`, `pg-countersign` | walked, then cut: they rank 21st, 23rd and 25th in the "linked" section, which keeps 10 |
+| Acme technical sync | `pt-kyle-leave` | walked, then cut: 14th in "linked" |
+
+The "linked" section fills with seed claims first, often several claims of the same task (on Acme weekly "send the
+pilot timeline to Mike" takes 3 places), so hop items rank in only after it is full. S1 follows spec 5.2 here as
+written: step 2 puts up to 6 open tasks and up to 4 decisions and risks before the invite's people, and the walk takes
+the first 6 seeds as roots. So the miss is a conflict between the spec's seed order and linked limit and the gold's
+chains (which start at a person on the invite or at an entity in the note), not a defect of S1. Measured on the small
+set only. The `in_a` count is without A's taken list: these selection-only runs pass none, so it does not test the
 "drop what preparation already has" rule.
 
 **Rows 3 to 5: preconditions added (fix round 10), not evaluated, not ready to freeze.** The round 8 run with S1
@@ -430,6 +437,34 @@ lines of the gate under `prep.gate.checks` (since fix round 10 also the client, 
 the block, per target under `selection.*.targets[].leaks`) and the build lines under `prep.gate.unmeasured`;
 `prep.gate.pass` stays `null` until both are measured.
 
+## PB-73: client scope after the call (variant A, 2026-11-25)
+
+The register written from the after-call notes now takes the call's client from the client scope its Meeting Sheet
+keeps (PB-70), as the register written during the call already did; with no sheet, or a sheet that hid nothing, the
+items get no client as before. The bench reads the call's Tracker the way the preparation reads it, within that same
+scope; until now it read the whole project register, while the preparation has read the call's Tracker within the
+scope since PB-70. Raw numbers:
+`spikes/m0/bench/g0/results/A-2026-11-25-pb73.json`, against `A-2026-11-25-s4r2.json`.
+
+| Target | Item 13 cross-client, before | After |
+|---|---:|---:|
+| acme-weekly-status-2026-11-17 | 1 | 0 |
+| globex-weekly-2026-11-18 | 2 | 0 |
+| acme-technical-sync-2026-11-19 | 1 | 0 |
+| **All (A)** | **4** | **0** |
+
+Every other column is unchanged: prep coverage 80.0%, prep and live leaks 0, live answer rate 100.0%, answer text in
+top 80.0%, duplicates 5, suggested 8, wrong identity 4, false agreed 0, gold v2 rows 10/39 on both sets with the same
+leaks; only latency moves between runs. No coverage is lost: the call's own client's items and the project-wide items
+all stay in its Tracker, and only the other client's are left out (`tests/test_client_scope_notes_pb73.py`).
+
+Review round 2: the Tracker (and the register in the folder search and in the evidence store) now decides an item's
+client by the client it was written with first, then by its series, call name or text as before. Without it, an item
+the notes wrote with the call's client still reached the other client's Tracker when both series share a title such as
+"Weekly sync". On the fixture every register item names its client in the series, so a re-run gives the same numbers
+as the table above (only latency moves, `A-2026-11-25-pb73r2.json`); the shared-title case is covered by `tests/test_client_scope_notes_pb73.py`
+and `test_register_written_client_parity_pb73` in `tests/test_evidence_store_pb52_s1.py`.
+
 ## What is measured
 
 Each target call is replayed on a clean copy of the fixture project, with every file dated by the date in its name
@@ -445,7 +480,7 @@ Each target call is replayed on a clean copy of the fixture project, with every 
 | Lookup p50/p95 ms | the warm lookup, every question 5 times |
 | Duplicates | open register items that match one expected item, minus one, after `commitments.record_notes` with the call's notes |
 | Wrong identity | expected items where the register did not do the expected thing (update the existing item, or add one new item) |
-| Item 13 cross-client | events of the call on the other client's items, plus the other client's item 13 in the call's Tracker |
+| Item 13 cross-client | events of the call on the other client's items, plus the other client's item 13 in the call's Tracker (since PB-73 read within the call's client scope, as the preparation reads it) |
 | False agreed | a "we will try" item that stands in the register as an open commitment |
 | False proposal | a firm expected item that stands in the register as a "we will try" proposal (added in PB-51 fix round 3; 0 on every target, and the fixture has no firm task with a trailing "maybe" yet, so unit tests cover that wording) |
 

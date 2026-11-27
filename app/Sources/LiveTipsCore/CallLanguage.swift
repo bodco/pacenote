@@ -242,3 +242,66 @@ public struct RegenerateGate: Equatable {
     public func mayContinue(_ file: String, recording: Bool) -> Bool { !recording && !stopped.contains(file) }
     public mutating func leave(_ file: String) { running.remove(file); stopped.remove(file) }
 }
+
+/// PB-64: the model requests of a Regenerate that run as child processes (the notes run, wrapup_notion, the follow-up),
+/// by call file. A call start ends them and waits until they exited before recording starts; a request whose launch
+/// was deferred (the Notion token check first) starts only when the gate, checked at that moment, lets its Regenerate
+/// continue. The Python tool leads its own process group (`ownGroup`, livetips_m0/__init__.py), so the AI command it runs
+/// (Claude Code, Codex) is ended with it. Main thread only.
+public final class RegenerateRequests {
+    private var procs: [String: [Process]] = [:]
+    public init() {}
+
+    /// The environment of a Regenerate request: the tool makes itself a process group leader.
+    public static func ownGroup(_ env: [String: String]?) -> [String: String] {
+        var e = env ?? ProcessInfo.processInfo.environment; e["LT_OWN_PGROUP"] = "1"; return e
+    }
+
+    /// Starts `p` for this call's Regenerate when `allowed` (the gate checked now, at the launch). False: not started.
+    public func launch(_ p: Process, file: String, allowed: Bool) throws -> Bool {
+        guard allowed else { return false }
+        p.environment = Self.ownGroup(p.environment)
+        try p.run()
+        procs[file] = (procs[file] ?? []).filter(\.isRunning) + [p]
+        return true
+    }
+
+    /// The requests of these calls still running.
+    public func running(_ files: Set<String>) -> [Process] { files.flatMap { procs[$0] ?? [] }.filter(\.isRunning) }
+
+    /// A call starts: end the requests of these calls (and `also`, started elsewhere) with everything they started, and
+    /// wait until all of it exited: SIGTERM, then SIGKILL after `timeout`. True when nothing of them runs any more.
+    @discardableResult
+    public func stopAndWait(_ files: Set<String>, also: [Process] = [], timeout: TimeInterval = 3) -> Bool {
+        let ps = running(files) + also.filter(\.isRunning)
+        for f in files { procs[f] = nil }
+        // a group is signalled only when the request leads it, read while the request still runs (its pid is not reused yet)
+        let groups = ps.map(\.processIdentifier).filter { getpgid($0) == $0 }
+        func signal(_ s: Int32) {
+            for p in ps where p.isRunning { kill(p.processIdentifier, s) }
+            for g in groups { killpg(g, s) }
+        }
+        func gone() -> Bool { !ps.contains(where: \.isRunning) && groups.allSatisfy { killpg($0, 0) != 0 } }
+        func exited(within t: TimeInterval) -> Bool {
+            let end = Date().addingTimeInterval(t)
+            while !gone(), Date() < end { usleep(20_000) }
+            return gone()
+        }
+        signal(SIGTERM)
+        if exited(within: timeout) { return true }
+        signal(SIGKILL)
+        return exited(within: 2)
+    }
+}
+
+/// PB-64: how a Regenerate step hands its launcher (the gate checked at the real launch, the process kept where a call
+/// start finds it) to the tool run it starts, when the call site takes no launcher (the Notion page write).
+public enum RegenerateLaunch {
+    /// Starts the process instead of `run()`; false: not started (a call started).
+    public typealias Launcher = @Sendable (Process) throws -> Bool
+    /// The launcher of the runs started inside `$scoped.withValue` in this task.
+    @TaskLocal public static var scoped: Launcher?
+    /// The launcher of a run: the one given, else this task's. Read when the run is asked for, before any deferred
+    /// launch (the Notion token check), since the deferred part no longer runs in this task.
+    public static func resolve(_ given: Launcher?) -> Launcher? { given ?? scoped }
+}

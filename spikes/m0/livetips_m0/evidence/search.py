@@ -101,16 +101,19 @@ def prepare(store: S.Store, scope: Optional[dict], as_of: Optional[str], exclude
                          .format(tbl))
     item_other = ("EXISTS (SELECT 1 FROM snippet_mark m JOIN _eside e ON e.id=m.name WHERE m.snippet_id=sn.id"
                   " AND m.kind='item' AND e.side='other')")
-    # a register event: item_side of an add with its own id (series by prefix, then call, then text), as filter_register
+    # a register event: item_side of an add with its own id (its written client, PB-73, then series by prefix, then
+    # call, then text), as filter_register; an add event carries at most one client
     has = lambda kind, cond: ("EXISTS (SELECT 1 FROM snippet_mark r WHERE r.snippet_id=sn.id AND r.pos=a.pos"
                               " AND r.kind='{}' AND {})".format(kind, cond))
     pre_own, pre_oth = "substr(r.name, 1, length(:client))=:client", ("EXISTS (SELECT 1 FROM _others o"
                                                                     " WHERE substr(r.name, 1, length(o.name))=o.name)")
     own, oth = "r.name=:client", "r.name IN (SELECT name FROM _others)"
-    reg_other = ("EXISTS (SELECT 1 FROM snippet_mark a WHERE a.snippet_id=sn.id AND a.kind IN ('rseries','rcall','rtext')"
-                 " AND NOT {so} AND ({sx} OR (NOT {co} AND ({cx} OR (NOT {to} AND {tx})))))").format(
-        so=has("rseries", pre_own), sx=has("rseries", pre_oth), co=has("rcall", own), cx=has("rcall", oth),
-        to=has("rtext", own), tx=has("rtext", oth))
+    reg_other = ("EXISTS (SELECT 1 FROM snippet_mark a WHERE a.snippet_id=sn.id"
+                 " AND a.kind IN ('rclient','rseries','rcall','rtext')"
+                 " AND NOT {lo} AND ({lx} OR (NOT {so} AND ({sx} OR (NOT {co} AND ({cx} OR (NOT {to} AND {tx})))))))"
+                 ).format(lo=has("rclient", own), lx=has("rclient", oth),
+                          so=has("rseries", pre_own), sx=has("rseries", pre_oth), co=has("rcall", own),
+                          cx=has("rcall", oth), to=has("rtext", own), tx=has("rtext", oth))
     if not sp:
         side = "'shared'"
     elif stale:
@@ -127,9 +130,14 @@ def prepare(store: S.Store, scope: Optional[dict], as_of: Optional[str], exclude
                 " WHERE m2.snippet_id=sn.id AND m2.kind=m.kind AND m2.pos=m.pos AND m2.name=:client)) THEN 'other'"
                 " WHEN {item} OR {reg} THEN 'other' ELSE 'shared' END").format(own=under("_ownf"), oth=under("_othf"),
                                                                                 item=item_other, reg=reg_other)
-    # the side of a deterministic entity: series_side, then side_of_name, then text_side on its entity_mark rows
+    # the side of a deterministic entity: its one written client (client_side, PB-73), then series_side, then
+    # side_of_name, then text_side on its entity_mark rows
     if sp:
-        eside = ("CASE WHEN EXISTS (SELECT 1 FROM entity_mark m WHERE m.entity_id=en.id AND m.kind='series'"
+        eside = ("CASE WHEN EXISTS (SELECT 1 FROM entity_mark m WHERE m.entity_id=en.id AND m.kind='client'"
+                 " AND m.name=:client) THEN 'own'"
+                 " WHEN EXISTS (SELECT 1 FROM entity_mark m WHERE m.entity_id=en.id AND m.kind='client'"
+                 " AND m.name IN (SELECT name FROM _others)) THEN 'other'"
+                 " WHEN EXISTS (SELECT 1 FROM entity_mark m WHERE m.entity_id=en.id AND m.kind='series'"
                  " AND substr(m.name, 1, length(:client))=:client) THEN 'own'"
                  " WHEN EXISTS (SELECT 1 FROM entity_mark m JOIN _others o WHERE m.entity_id=en.id AND m.kind='series'"
                  " AND substr(m.name, 1, length(o.name))=o.name) THEN 'other'"
@@ -293,7 +301,7 @@ def _rows(store: S.Store, target: str, tid: int) -> List[dict]:
         " WHERE ev.target=? AND ev.target_id=? ORDER BY sn.said_at, sn.id", (target, tid))]
 
 
-def _fact(store: S.Store, kind: str, row, ents: Dict[str, dict]) -> dict:
+def _fact(store: S.Store, kind: str, row, ents: Dict[str, dict], ids: bool = False) -> dict:
     rows = _rows(store, kind, row["id"])
     first = rows[0] if rows else {}
     out = {"kind": kind, "id": row["id"], "modality": row["modality"], "status": row["status"], "origin": row["origin"],
@@ -308,7 +316,31 @@ def _fact(store: S.Store, kind: str, row, ents: Dict[str, dict]) -> dict:
                    predicate=row["predicate"], value=row["value"], nkey=row["nkey"])
     else:
         out.update(src=row["src_id"], rel=row["rel"], dst=row["dst_id"])
+    if ids:                 # PB-53 G3: the source ids of the passing quotes, for the "taken" test (keep)
+        out["source_ids"] = sorted({r["source_id"] for r in rows})
+        for q, r in zip(out["quotes"], rows):
+            q["source_id"] = r["source_id"]
+            q["origin"] = r["origin"]
     return out
+
+
+# ---------------------------------------------------------------- the prepared context (PB-53 G3, spec 5.2 step 0)
+
+class Prepared(dict):
+    """One request's access and time tables, register fold and supersedes, computed once: search, entity_card and
+    ask_global accept it (ctx=) instead of running their own relabel and prepare(). No relabel: a stale scope is
+    answered like the live reader (coverage loss, never a leak)."""
+
+
+def prepared(store: S.Store, scope: Optional[dict], as_of=None, exclude=(), window=None, topics: bool = False) -> Prepared:
+    as_of = S.utc(as_of) if as_of else None
+    stale = bool(stale_labels(store, scope))
+    prepare(store, scope, as_of, exclude, stale=stale, window=window)
+    if topics:
+        prepare_topics(store, as_of, scope, stale)
+    return Prepared(scope=scope, as_of=as_of, exclude=tuple(exclude or ()), window=window, stale=stale,
+                    topics=topics, fold=IG.register_fold_at(store, as_of, passing=True),
+                    supersedes=supersedes(store, as_of))
 
 
 # ---------------------------------------------------------------- search
@@ -338,17 +370,25 @@ def _relabel_if_stale(store: S.Store, scope: Optional[dict], mode: str) -> tuple
 
 
 def search(store: S.Store, query: str, *, scope: Optional[dict] = None, as_of=None, window=None, exclude=(),
-           kinds=None, mode: str = "prep", budget=None, include_suggestions: bool = False, query_vec=None) -> dict:
+           kinds=None, mode: str = "prep", budget=None, include_suggestions: bool = False, query_vec=None,
+           keep=None, ctx: Optional[Prepared] = None) -> dict:
+    """keep (PB-53 G3): a predicate on each ranked item, applied before the k, chars and ms cut; items then carry the
+    source ids of their passing quotes. ctx: a prepared() context of the same request (no relabel, no prepare())."""
     t0 = time.monotonic()
     budget = budget or Budget(ms=150 if mode == "live" else 1000)
     if mode == "live" and query_vec is not None:
         raise ValueError("mode=live refuses query_vec (a query embedding is a model call)")
-    as_of = S.utc(as_of) if as_of else None
-    stale, relabel_rep = _relabel_if_stale(store, scope, mode)
-    prepare(store, scope, as_of, exclude, stale=stale, window=window)
+    if ctx is not None:
+        as_of, stale, relabel_rep, fold = ctx["as_of"], ctx["stale"], {}, ctx["fold"]
+        sup = {s["old"] for s in ctx["supersedes"]}
+    else:
+        as_of = S.utc(as_of) if as_of else None
+        stale, relabel_rep = _relabel_if_stale(store, scope, mode)
+        prepare(store, scope, as_of, exclude, stale=stale, window=window)
+        fold = IG.register_fold_at(store, as_of, passing=True)
+        sup = {s["old"] for s in supersedes(store, as_of)}
     kinds = set(kinds or ("snippet", "claim", "edge"))
-    fold = IG.register_fold_at(store, as_of, passing=True)
-    sup = {s["old"] for s in supersedes(store, as_of)}
+    ids = keep is not None
     q = fts_query(query)
     items: List[dict] = []
     candidates: List[int] = []
@@ -356,7 +396,8 @@ def search(store: S.Store, query: str, *, scope: Optional[dict] = None, as_of=No
     if q and store.fts:
         hits = [(r[0], r[1]) for r in store.q(
             "SELECT f.rowid, bm25(snippet_fts) FROM snippet_fts f JOIN _snip x ON x.sid=f.rowid"
-            " WHERE snippet_fts MATCH ? AND x.cls='pass' AND x.tok=1 ORDER BY bm25(snippet_fts) LIMIT 200", (q,))]
+            " WHERE snippet_fts MATCH ? AND x.cls='pass' AND x.tok=1 ORDER BY bm25(snippet_fts) LIMIT ?",
+            (q, 1000 if ids else 200))]
     elif q:
         words = [w.strip('"*') for w in q.split(" OR ")]
         for r in store.q("SELECT sn.id, sn.text FROM snippet sn JOIN _snip x ON x.sid=sn.id WHERE x.cls='pass' AND x.tok=1"):
@@ -400,14 +441,14 @@ def search(store: S.Store, query: str, *, scope: Optional[dict] = None, as_of=No
                 continue
             if r["status"] == "suggestion" and not include_suggestions:
                 continue
-            items.append(dict(_fact(store, "claim", r, ents), score=_score(hits, r, store, "claim")))
+            items.append(dict(_fact(store, "claim", r, ents, ids), score=_score(hits, r, store, "claim")))
     if "edge" in kinds:
         for r in edge_rows:
             if r["src_id"] not in visible or r["dst_id"] not in visible:
                 continue
             if r["status"] == "suggestion" and not include_suggestions:
                 continue
-            f = _fact(store, "edge", r, ents)
+            f = _fact(store, "edge", r, ents, ids)
             f["why"] = "{} -> {} -> {}".format(_name(store, r["src_id"], ents, as_of, fold), r["rel"],
                                                _name(store, r["dst_id"], ents, as_of, fold))
             items.append(dict(f, score=_score(hits, r, store, "edge")))
@@ -419,20 +460,33 @@ def search(store: S.Store, query: str, *, scope: Optional[dict] = None, as_of=No
             if per_src.get(r["source_id"], 0) >= 2:
                 continue
             per_src[r["source_id"]] = per_src.get(r["source_id"], 0) + 1
-            items.append({"kind": "snippet", "id": sid, "text": r["text"], "locator": json.loads(r["locator"]),
-                          "source": r["uri"], "title": r["title"], "said_at": r["said_at"], "origin": r["origin"],
-                          "score": -float(score)})
+            it = {"kind": "snippet", "id": sid, "text": r["text"], "locator": json.loads(r["locator"]),
+                  "source": r["uri"], "title": r["title"], "said_at": r["said_at"], "origin": r["origin"],
+                  "score": -float(score)}
+            if ids:
+                it.update(source_ids=[r["source_id"]], skind=r["skind"], revision_id=r["revision_id"])
+            items.append(it)
     items.sort(key=lambda i: -(i.get("score") or 0))
+    dropped_kept = 0
+    if keep is not None:
+        n0 = len(items)
+        items = [it for it in items if keep(it)]
+        dropped_kept = n0 - len(items)
     out, chars, truncated = [], 0, False
     for it in items:
         size = len(it.get("text") or "")
-        if len(out) >= budget["k"] or chars + size > budget["chars"] or (time.monotonic() - t0) * 1000 > budget["ms"]:
+        # PB-53 G3: chars <= 0 and ms <= 0 mean no limit (before, ms 0 cut at once)
+        if len(out) >= budget["k"] or (budget["chars"] > 0 and chars + size > budget["chars"]) or (
+                budget["ms"] > 0 and (time.monotonic() - t0) * 1000 > budget["ms"]):
             truncated = True
             break
         out.append(it)
         chars += size
-    return {"items": out, "entities": list(ents.values()), "truncated": truncated, "scope_stale": stale,
-            "candidates": candidates, "relabel": relabel_rep, "ms": round((time.monotonic() - t0) * 1000, 2)}
+    res = {"items": out, "entities": list(ents.values()), "truncated": truncated, "scope_stale": stale,
+           "candidates": candidates, "relabel": relabel_rep, "ms": round((time.monotonic() - t0) * 1000, 2)}
+    if keep is not None:
+        res["taken_dropped"] = dropped_kept
+    return res
 
 
 VEC_TOP = 50
@@ -505,13 +559,19 @@ def visible_aliases(store: S.Store, eid: str, fold: Optional[Dict[str, dict]] = 
 # ---------------------------------------------------------------- entity card
 
 def entity_card(store: S.Store, entity_id: str, *, scope: Optional[dict] = None, as_of=None, window=None,
-                exclude=()) -> Optional[dict]:
+                exclude=(), ctx: Optional[Prepared] = None) -> Optional[dict]:
     """Claims and edges of one entity, dated; a claim whose evidence sits only on a replaced revision is in the
-    timeline marked "changed later". None when the entity is not visible to the request."""
-    as_of = S.utc(as_of) if as_of else None
-    stale, _rep = _relabel_if_stale(store, scope, "prep")
-    prepare(store, scope, as_of, exclude, stale=stale, window=window)
-    fold = IG.register_fold_at(store, as_of, passing=True)
+    timeline marked "changed later". None when the entity is not visible to the request. ctx: a prepared() context
+    (PB-53 G3: no relabel, no prepare(); facts then carry their quotes' source ids)."""
+    if ctx is not None:
+        as_of, window, fold, sups = ctx["as_of"], ctx["window"], ctx["fold"], ctx["supersedes"]
+    else:
+        as_of = S.utc(as_of) if as_of else None
+        stale, _rep = _relabel_if_stale(store, scope, "prep")
+        prepare(store, scope, as_of, exclude, stale=stale, window=window)
+        fold = IG.register_fold_at(store, as_of, passing=True)
+        sups = None
+    ids = ctx is not None
     if not store.one("SELECT 1 FROM _ent WHERE id=?", (entity_id,)):
         # a register task asked for by a joined mention's id: the request sees the mention when its events pass
         hit = next((r["entity_id"] for r in store.q("SELECT a.entity_id FROM alias a JOIN _ent v ON v.id=a.entity_id"
@@ -527,7 +587,7 @@ def entity_card(store: S.Store, entity_id: str, *, scope: Optional[dict] = None,
     if not st:
         return None
     ents = {entity_id: st}
-    claims = [_fact(store, "claim", r, ents) for r in store.q(
+    claims = [_fact(store, "claim", r, ents, ids) for r in store.q(
         "SELECT cl.* FROM claim cl JOIN _claim x ON x.id=cl.id WHERE cl.subject_id=?", (entity_id,))]
     current = {c["id"] for c in claims}
     history = []
@@ -549,8 +609,8 @@ def entity_card(store: S.Store, entity_id: str, *, scope: Optional[dict] = None,
     edges = []
     for r in store.q("SELECT e.* FROM edge e JOIN _edge x ON x.id=e.id WHERE e.src_id=? OR e.dst_id=?", (entity_id, entity_id)):
         if store.one("SELECT 1 FROM _ent WHERE id=?", (r["dst_id"] if r["src_id"] == entity_id else r["src_id"],)):
-            edges.append(_fact(store, "edge", r, ents))
-    for s in supersedes(store, as_of):
+            edges.append(_fact(store, "edge", r, ents, ids))
+    for s in (sups if sups is not None else supersedes(store, as_of)):
         if entity_id in (s["old"], s["new"]) and s["new"]:
             other = s["new"] if s["old"] == entity_id else s["old"]
             if store.one("SELECT 1 FROM _ent WHERE id=?", (other,)):
@@ -648,7 +708,7 @@ def _history(store: S.Store, eid: str, as_of: Optional[str], window) -> List[dic
 
 def ask_global(store: S.Store, query: str, *, scope: Optional[dict] = None, as_of=None, window=None, exclude=(),
                budget=None, mode: str = "prep", include_suggestions: bool = False, max_topics: int = 3,
-               timeline_max: int = 40) -> dict:
+               timeline_max: int = 40, ctx: Optional[Prepared] = None) -> dict:
     """A global question ("what about SSO over all time", section 8.7): the topics found by topic_fts over the
     sentences this request may see and by alias match of the query to visible member entities, their passing summary
     sentences, and the dated claims and edges of their members as one timeline (oldest first; claims only on a
@@ -660,11 +720,17 @@ def ask_global(store: S.Store, query: str, *, scope: Optional[dict] = None, as_o
     if mode == "live":
         raise ValueError("ask_global is not for the live path (section 11.4)")
     budget = budget or Budget()
-    as_of = S.utc(as_of) if as_of else None
-    stale, relabel_rep = _relabel_if_stale(store, scope, mode)
-    prepare(store, scope, as_of, exclude, stale=stale, window=window)
-    prepare_topics(store, as_of, scope, stale)
-    fold = IG.register_fold_at(store, as_of, passing=True)
+    if ctx is not None:
+        as_of, window, stale, relabel_rep, fold = ctx["as_of"], ctx["window"], ctx["stale"], {}, ctx["fold"]
+        if not ctx.get("topics"):
+            prepare_topics(store, as_of, ctx["scope"], stale)     # the request's scope, never the caller's
+            ctx["topics"] = True
+    else:
+        as_of = S.utc(as_of) if as_of else None
+        stale, relabel_rep = _relabel_if_stale(store, scope, mode)
+        prepare(store, scope, as_of, exclude, stale=stale, window=window)
+        prepare_topics(store, as_of, scope, stale)
+        fold = IG.register_fold_at(store, as_of, passing=True)
     score: Dict[int, float] = {}
     q = fts_query(query)
     if q and store.fts:
@@ -693,7 +759,7 @@ def ask_global(store: S.Store, query: str, *, scope: Optional[dict] = None, as_o
             score[r["topic_id"]] = score.get(r["topic_id"], 0.0) + 2.0
     picked = sorted(score, key=lambda t: (-round(score[t], 9), t))[:max_topics]
     visible = {r[0] for r in store.q("SELECT id FROM _ent")}
-    sup = {s["old"] for s in supersedes(store, as_of)}
+    sup = {s["old"] for s in (ctx["supersedes"] if ctx is not None else supersedes(store, as_of))}
     topics, members, pending = [], [], 0
     for tid in picked:
         t = store.one("SELECT * FROM topic WHERE id=?", (tid,))

@@ -37,7 +37,10 @@ public struct BlockType: SheetValue {
         objections = Self(rawValue: "objections"), competitors = Self(rawValue: "competitors"),
         stakeholders = Self(rawValue: "stakeholders"), mutualPlan = Self(rawValue: "mutual_plan"),
         // PB-102: a text copied unchanged from one source (sheet/verbatim.py); several per sheet, each with its own id
-        verbatim = Self(rawValue: "verbatim")
+        verbatim = Self(rawValue: "verbatim"),
+        // PB-101: the PM's own block from the personal library (sheet/custom.py); offered by + Add a block as
+        // "New custom block" and the library, never in the list of built-in blocks (not in `known`)
+        custom = Self(rawValue: "custom")
     public static let known: [Self] = [header, myFocus, company, signals, techStack, fit, contact, qualification, history,
         projectContext, agenda, actionItems, questions, bestOutcome, redLines, structureRoles, overview, gaps, standupSince,
         standupToday, standupBlockers, standupWaiting, interviewCandidate, interviewRole, objections, competitors,
@@ -177,12 +180,13 @@ public struct MeetingSheet: Codable, Equatable {
     public var builtAt: String?
     public var refreshedAt: String?
     public var diff: SheetDiff?
+    public var deletedFacts: [String]?    // PB-100: ids of facts the person deleted; Refresh never brings them back
 
     enum CodingKeys: String, CodingKey, CaseIterable {
         case schema, id, title, mode, preset, language, route, project, audience, participants, goal, blocks, sources,
              readiness, versions, diff
         case meetingRef = "meeting_ref", callType = "call_type", sizeReport = "size_report", builtAt = "built_at",
-             refreshedAt = "refreshed_at"
+             refreshedAt = "refreshed_at", deletedFacts = "deleted_facts"
     }
 }
 
@@ -224,8 +228,10 @@ public struct SheetBlock: Codable, Equatable, Identifiable {
     public var editedByUser: Bool
     /// PB-102: a Verbatim block's settings and its copy (verbatim blocks only)
     public var verbatim: SheetVerbatim? = nil
+    /// PB-101: a custom block's settings (custom blocks, and Verbatim blocks made from a custom block)
+    public var custom: SheetCustom? = nil
     enum CodingKeys: String, CodingKey, CaseIterable {
-        case id, type, title, visible, order, method, facts, verbatim
+        case id, type, title, visible, order, method, facts, verbatim, custom
         case onlyIfData = "only_if_data", editedByUser = "edited_by_user"
     }
 }
@@ -316,6 +322,9 @@ public struct FactValue: Codable, Equatable {
     public var key: String?
     public var owner: String?
     public var due: String?
+    /// PB-112 (SX5): a criterion of the call's method nobody knows yet (Sales on): the question to ask instead of
+    /// "Not found" (sheet/method_gaps.py).
+    public var ask: String? = nil
 }
 
 public struct SheetSource: Codable, Equatable, Identifiable {
@@ -341,9 +350,61 @@ public struct SheetSource: Codable, Equatable, Identifiable {
     public var parent: String?
     public var days: Int?
     public var folder: SheetFolderInfo?
+    // PB-101: the custom block whose own source this is (only it cites the source; call sync keeps its path, link and
+    // title on this Mac)
+    public var block: String?
+    // PB-116: what was read of the source (full, cut with how much, not read with why), shown in the PM's language
+    public var read: SourceRead?
     enum CodingKeys: String, CodingKey, CaseIterable {
-        case id, n, type, uri, path, title, chars, access, used, reason, pass, auto, why, deck, parent, days, folder
+        case id, n, type, uri, path, title, chars, access, used, reason, pass, auto, why, deck, parent, days, folder, block, read
         case sizeTokens = "size_tokens", accessReason = "access_reason", fixAction = "fix_action", modifiedAt = "modified_at"
+    }
+}
+
+/// PB-116: what was read of one source (sheet/sources.py read_state): state full | cut | none; a cut has unit (rows,
+/// sheets), read and total; a source not read has a why code (encrypted, old_format, image, no_text, damaged,
+/// unsupported, not_native, no_access). `line` gives the i18n key and its values; the app says it in the PM's language.
+public struct SourceRead: Codable, Equatable {
+    public var state: String
+    public var unit: String?
+    public var read: Int?
+    public var total: Int?
+    public var why: String?
+    /// Round 3 (owner 26.11): hidden Excel or Google sheets skipped (never read); shown on any state.
+    public var hidden: Int?
+    public init(state: String, unit: String? = nil, read: Int? = nil, total: Int? = nil, why: String? = nil, hidden: Int? = nil) {
+        self.state = state; self.unit = unit; self.read = read; self.total = total; self.why = why; self.hidden = hidden
+    }
+    public init?(json o: Any?) {
+        guard let o = o as? [String: Any], let s = o["state"] as? String else { return nil }
+        self.init(state: s, unit: o["unit"] as? String, read: o["read"] as? Int, total: o["total"] as? Int, why: o["why"] as? String,
+                  hidden: o["hidden"] as? Int)
+    }
+
+    /// Something to say on the prep screen: a cut, a file not read, or hidden sheets skipped ("Read in full" alone is not shown).
+    public var worthSaying: Bool { state != "full" || (hidden ?? 0) > 0 }
+
+    /// Round 3: "sheet.ui.read.hidden" with n, when hidden sheets were skipped; nil otherwise.
+    public var hiddenLine: (key: String, args: [String: String])? {
+        guard let h = hidden, h > 0 else { return nil }
+        return ("sheet.ui.read.hidden", ["n": "\(h)"])
+    }
+
+    public static let whyCodes = ["encrypted", "old_format", "image", "no_text", "damaged", "unsupported", "not_native", "no_access"]
+    public static let units = ["rows", "sheets"]
+
+    /// The line's i18n key and values: "sheet.ui.read.full", "sheet.ui.read.cut.<unit>" with read and total,
+    /// "sheet.ui.read.none.<why>". Unknown units and codes fall back to the generic key.
+    public var line: (key: String, args: [String: String]) {
+        switch state {
+        case "cut":
+            let u = Self.units.contains(unit ?? "") ? unit! : "parts"
+            return ("sheet.ui.read.cut." + u, ["read": "\(read ?? 0)", "total": "\(total ?? 0)"])
+        case "none":
+            return ("sheet.ui.read.none." + (Self.whyCodes.contains(why ?? "") ? why! : "unsupported"), [:])
+        default:
+            return ("sheet.ui.read.full", [:])
+        }
     }
 }
 
@@ -512,6 +573,13 @@ public enum MeetingSheetIO {
         try data.write(to: url, options: .atomic)
     }
 
+    /// PB-100: after Undo of a delete, the keys the app does not model (a question's keywords, a fact's pass) come
+    /// back from the copy of the file made before the delete, matched by id; what the file has now wins.
+    public static func layBack(_ original: Data, to path: String) throws {
+        let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
+        try patched(original: original, new: try Data(contentsOf: url)).write(to: url, options: .atomic)
+    }
+
     /// The keys each level of the sheet knows; anything else in the file is kept on save.
     struct KeyTree {
         let known: Set<String>
@@ -521,7 +589,7 @@ public enum MeetingSheetIO {
     static let keyTree = KeyTree(known: Set(MeetingSheet.CodingKeys.allCases.map(\.rawValue)), children: [
         "blocks": KeyTree(known: Set(SheetBlock.CodingKeys.allCases.map(\.rawValue)), children: [
             "facts": KeyTree(known: Set(SheetFact.CodingKeys.allCases.map(\.rawValue)), children: [
-                "value": KeyTree(known: ["level", "key", "owner", "due"], children: [:]),
+                "value": KeyTree(known: ["level", "key", "owner", "due", "ask"], children: [:]),
                 "locator": KeyTree(known: ["quote", "line", "page", "url", "slide", "cell"], children: [:]),
             ]),
         ]),

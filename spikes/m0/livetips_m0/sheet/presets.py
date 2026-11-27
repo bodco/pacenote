@@ -25,6 +25,7 @@ def load_rules(rules_root: Path = DEFAULT_RULES) -> dict:
     sales_p = root / "sales.yaml"
     sales = yaml.safe_load(sales_p.read_text(encoding="utf-8")) if sales_p.exists() else {}
     ms["sales_methods"] = (sales or {}).get("methods") or {}
+    ms["sales_gaps"] = ((sales or {}).get("prep") or {}).get("gaps") or {}     # PB-112: the method's Gaps rows
     return ms
 
 
@@ -206,7 +207,7 @@ def new_sheet(rules: dict, preset_id: str, meeting: dict, participants: Optional
     participants.setdefault("ours", [])
     participants.setdefault("theirs", [])
     theirs = participants["theirs"]
-    method = preset.get("method") or (rules.get("qualification") or {}).get("default_method", "bant")
+    method = preset.get("method") or (rules.get("qualification") or {}).get("default_method", "general")
     blocks = []
     for i, t in enumerate(preset.get("blocks") or []):
         b = {"id": f"b-{t}", "type": t, "title": (lib.get(t) or {}).get("title", t), "visible": True,
