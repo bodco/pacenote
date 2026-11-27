@@ -238,6 +238,7 @@ final class CallEngine {
         var req = request
         req["prompter"] = false            // Live Tips shows its own window
         req["stem_suffix"] = ".app"        // own files (<stem>.app.*): the skill can record the same call
+        if TipFrequency.clean(c.tipFrequency) == "off" { req["tip_frequency"] = "off" }   // PB-121: the call starts with the Tips switch off
         req["ui_lang"] = config.uiLanguage == "uk" ? "uk" : "en"   // service lines in the transcript follow the window language
         guard let d = try? JSONSerialization.data(withJSONObject: req, options: [.prettyPrinted, .sortedKeys]) else { return L("eng.badRequest") }
         try? d.write(to: URL(fileURLWithPath: (control as NSString).appendingPathComponent("start.json")), options: .atomic)
@@ -490,6 +491,7 @@ final class CallEngine {
                        "economy_file": Economy.path(stateDir: (AIRoute.statePath as NSString).deletingLastPathComponent)] as [String: Any]
         sc["hedge"] = ["enabled": c.hedgeEnabled]
         sc["answer_any"] = c.answerAny
+        sc["tip_frequency"] = TipFrequency.clean(c.tipFrequency)     // PB-121 (SX12)
         // 2026-10-26: the running call picture needs who the PM is on this call.
         for k in ["participants", "pm_projects"] { if let v = callRequest[k] as? [String], !v.isEmpty { sc[k] = v } }
         sc["situation"] = true

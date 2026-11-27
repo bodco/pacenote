@@ -879,3 +879,42 @@ def test_deep_env_economy_has_no_key():
     env = deep_env({"api_key_env": "CLAUDE_API"}, {"CLAUDE_API": "sk-x", "ANTHROPIC_API_KEY": "sk-y", "PATH": "/bin"}, economy=True)
     assert "ANTHROPIC_API_KEY" not in env
     assert deep_env({"api_key_env": "CLAUDE_API"}, {"CLAUDE_API": "sk-x", "PATH": "/bin"})["ANTHROPIC_API_KEY"] == "sk-x"
+
+
+# ---------- PB-121 (SX12): Settings > Tips > Tip frequency ----------
+def _rate(tmp_path, **extra):
+    eng, _ = _meeting_engine(tmp_path, lambda m, u: '{"skip": true, "reason": "x"}', **extra)
+    return eng
+
+
+def test_tip_frequency_levels_scale_the_orange_gap(tmp_path):
+    assert _rate(tmp_path / "a").rate_s == 45                                     # absent: today's value
+    assert _rate(tmp_path / "b", tip_frequency="normal").rate_s == 45
+    assert _rate(tmp_path / "c", tip_frequency="fewer").rate_s == 90
+    assert _rate(tmp_path / "d", tip_frequency="more").rate_s == 22.5
+    assert _rate(tmp_path / "e", tip_frequency="nonsense").rate_s == 45          # unknown reads as normal
+    assert _rate(tmp_path / "f", tip_frequency="FEWER").rate_s == 90
+
+
+def test_tip_frequency_off_shows_no_automatic_tips_and_normal_does(tmp_path):
+    _, _, tips, _ = run(tmp_path / "n", dict(CFG, tip_frequency="normal"))
+    assert tips
+    _, _, tips, _ = run(tmp_path / "o", dict(CFG, tip_frequency="off"))
+    assert tips == []
+
+
+def test_tip_frequency_off_still_answers_help_now_and_the_call_switch_wins(tmp_path):
+    def resp(model, user):
+        return '{"gist": "Retries ship in 2.4", "phrase": "Retries ship in 2.4.", "level": "info", "topic": "ask"}'
+    eng, clock = _meeting_engine(tmp_path, resp, situation=False, tip_frequency="off")
+    assert eng.tips_off()
+    eng.on_request("ask", "when do retries ship?")
+    eng.on_request("sos")                                                   # Help Now
+    end = time.monotonic() + 5
+    while time.monotonic() < end and any(not f.done() for f in eng.futures):
+        time.sleep(0.01)
+    tips, _ = _out(tmp_path)
+    assert [t for t in tips if t.get("kind") == "answer"]
+    assert len(tips) >= 2, tips                                             # the typed ask and Help Now both answered
+    eng.tips_set = True                                                    # the Tips switch of the call turns them on
+    assert not eng.tips_off()

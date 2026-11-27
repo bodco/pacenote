@@ -5,6 +5,11 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Tip frequency in Settings (PB-121).** Settings > AI > Tips has a new "Tip frequency" choice for automatic tips:
+  Fewer (at least 90 seconds between tips that do not answer the live topic), Normal (45, as before), More (22) and Off
+  (no automatic tips on a call; the Tips switch in the call's settings can turn them on for that call). Help Now and typed
+  questions always work, and red warnings keep their own rules. Normal changes nothing for anyone who does not touch it.
+  Read at the start of a call.
 - **Tips stop repeating the same answer (PB-105).** When the other side kept asking about one subject, a card with
   the same answer came every 10 to 30 seconds (on one client call 64 tips and answers, up to 18 on one subject). Now
   a topic that got a card in the last 3 minutes gets another only when the other side asks again with new wording or a

@@ -9,6 +9,13 @@ one_tip_per_topic: true
 topic_similarity_min: 0.5      # token Jaccard at or above this = same topic
 stale_after_s: 20              # automatic tips older than N s are suppressed before streaming and final output; historical lines remain context
 proactive_default: off
+# PB-121 (SX12): Settings > AI > Tips > Tip frequency. A factor on the gap above (active_rate_seconds); normal is today's value, a
+# missing or unknown level means normal. off = no automatic tips by default (the Tips switch of a call can turn them on);
+# HELP NOW and typed asks always work.
+tip_frequency:
+  fewer: 2.0                    # 90 s between non-red tips that do not answer the live topic
+  normal: 1.0                   # 45 s
+  more: 0.5                     # 22.5 s
 # 2026-11-05 (owner): tips read like telegrams and needed re-reading. The gist is now a plain sentence about what is
 # happening, a new "why" line gives the context to build an answer, the phrase may be 2-3 natural sentences.
 # Theme pass stage 3 (2026-11-19): a tip reads as key / detail / source. The gist is the key line, "why" is now

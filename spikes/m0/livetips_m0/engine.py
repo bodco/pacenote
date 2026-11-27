@@ -797,7 +797,8 @@ class Engine:
         self.classify_enabled = bool(self.models.get("classify"))
         self.periodic_s = cfg.get("periodic_classify_s", 20)
         d = rules.diet
-        self.rate_s = cfg.get("active_rate_seconds", d["active_rate_seconds"])
+        self.tip_frequency = str(cfg.get("tip_frequency") or "normal").lower()      # PB-121 (SX12): Settings > AI > Tips
+        self.rate_s = cfg.get("active_rate_seconds", d["active_rate_seconds"]) * (d.get("tip_frequency") or {}).get(self.tip_frequency, 1.0)
         self.pm_window = d["pm_speaking_window_s"]
         self.topic_sim = d["topic_similarity_min"]
         self.stale_s = d["stale_after_s"]
@@ -1826,6 +1827,8 @@ class Engine:
         """rules/meeting.yaml > tips: off by the switch, or a Transcript call; asks typed by the PM still answer."""
         if self.tips_set is not None:
             return not self.tips_set
+        if self.tip_frequency == "off":                 # PB-121 (SX12): Settings > AI > Tips > Off is the default; HELP NOW still answers
+            return True
         return (self.meta().get("tips") == "off") or (self.meta().get("call_type") == "transcript")
 
     def speech_card(self, brief_text: str) -> Optional[dict]:
