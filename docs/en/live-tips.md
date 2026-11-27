@@ -3566,6 +3566,39 @@ The model is WeSpeaker ResNet34-LM trained on VoxCeleb, CC BY 4.0.
   key). Nothing there is required: **Skip** moves on while nothing is connected, and every row lives in Settings >
   Integrations later.
 
+### 14.1z15 Integration problems on Home, the Platform health badge (PB-13, beta)
+
+- **The integrations status icon.** When Notion or HubSpot stops working for you, an orange triangle appears on Home's
+  top bar, next to the status pill (red when a connection expired). It stays hidden while everything works. Hover or
+  click it for the list: one row per service with what happened and one action.
+  - **Expired or revoked** (the service answered 401, or Notion refused a renewal): **Reconnect** opens Settings >
+    Integrations on that service. The row stays until the service answers normally again. When a Notion renewal failed
+    only because Pacenote's server was busy or unreachable, there is no row: Reconnect would not help. When the meeting
+    page after a call gets a 401, Pacenote first asks Notion once more (renewing the connection if needed) and shows
+    the row only if that fails too. Testing the pasted Notion key in Settings changes the icon only when OAuth is not
+    connected.
+  - **Rate limit** (429; HubSpot after Pacenote's own retries, Notion at the first one): **Check again** asks the service once more. The row goes by
+    itself after 10 minutes without a new limit.
+  - **Outage** (the service answered 5xx): **Open status page** opens Notion's or HubSpot's public status page. The
+    row goes by itself after 30 minutes without a new failure.
+  Any normal answer from the service takes its row away. A missing scope, a page that is not shared or a database
+  layout problem is not shown here: the feature that met it already says what to fix. This Mac's own network being
+  down is not shown as an outage, and neither is a failed AI summary before the meeting page (whatever code the AI
+  provider gave). The icon keeps only the service, the kind of problem and when it was seen, never a
+  token, a key or the service's reply. The same problem shows on the service's row in Settings > Integrations
+  ("Connection expired", "Rate limit", "Service outage"). A service you disconnect loses its row. What feeds
+  the icon: Pacenote's own Notion requests (Settings, setup, the Notion pickers), the meeting page after a call
+  (and the notes filled in on it later) and every HubSpot request; the other Notion tools (local copy, risk
+  register) do not feed it yet.
+- **Platform health badge (staff).** For Pacenote staff the Console tab title gets a dot when the server's health check
+  of external services is in Warning (orange) or Alarm (red); the details will be on Platform > Health once the server side ships. The app
+  asks `GET /v1/console/health/summary` at most every 15 minutes, only for staff. Without an answer (a server that does
+  not have the check yet, an error) there is no dot, so the badge never depends on the service that failed. The
+  answer the app expects (the contract for the server side): `200` with
+  `{"level": "ok" | "warning" | "alarm", "alarms": <n>, "warnings": <n>}` for staff; anything else shows no dot. The
+  server side (the check every 15 minutes, the Health page, the banner and the optional Slack alert) is not part of
+  this app change; until the server answers this request, the dot never shows.
+
 ### 14.2 After the call: the meeting page in Notion
 
 After every call the app writes full call notes next to the transcript (`<call>.notes.md` in the

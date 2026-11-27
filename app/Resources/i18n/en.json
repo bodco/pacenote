@@ -4856,5 +4856,19 @@
  "mem.deleted": "Deleted.",
  "mem.orphans": "{count} memory files of projects that are no longer in Pacenote.",
  "mem.orphans.confirm": "Delete the memory of {count} projects that are no longer in Pacenote? A project added again is indexed from the start.",
- "mem.orphans.delete": "Delete them"
+ "mem.orphans.delete": "Delete them",
+ "inthealth.title": "Integrations needing attention: {n}",
+ "inthealth.head": "Integration problems",
+ "inthealth.none": "Notion and HubSpot answer normally.",
+ "inthealth.token": "The {service} connection expired, was revoked or its key is not accepted. Connect it again.",
+ "inthealth.rateLimit": "{service} asks Pacenote to slow down (rate limit). Check again in a few minutes.",
+ "inthealth.outage": "{service} is failing on its side right now. Try again later; its status page says when it is fixed.",
+ "inthealth.short.token": "Connection expired",
+ "inthealth.short.rateLimit": "Rate limit",
+ "inthealth.short.outage": "Service outage",
+ "inthealth.fix.reconnect": "Reconnect",
+ "inthealth.fix.check": "Check again",
+ "inthealth.fix.status": "Open status page",
+ "console.health.warning": "Platform health: Warning. Open Console > Platform > Health.",
+ "console.health.alarm": "Platform health: Alarm. Open Console > Platform > Health."
 }

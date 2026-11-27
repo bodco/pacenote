@@ -6423,6 +6423,163 @@ func noticesB1() {
     expect(F.token.fix == .settings && F.network.fix == .retry && F.tooShort.fix == .none, "b1: one fix per cause")
 }
 
+/// PB-13: Notion and HubSpot problems for this user (the integrations status icon) and the staff Platform badge.
+func integrationHealthPB13() async {
+    typealias P = IntegrationProblem
+    // the answer's status: 401 expired, 429 rate limit, 5xx outage; a scope, sharing or layout error is not health
+    expect(P.of(status: 401) == .token && P.of(status: 429) == .rateLimit && P.of(status: 500) == .outage
+           && P.of(status: 503) == .outage && P.of(status: 599) == .outage, "pb13: status to problem")
+    expect([200, 204, 400, 403, 404, 409, 0].allSatisfy { P.of(status: $0) == nil }, "pb13: other statuses are not health problems")
+    // the Notion writer's causes; a network error is this Mac's connection, not a Notion outage
+    expect(P.of(notion: .token) == .token && P.of(notion: .busy) == .rateLimit && P.of(notion: .server) == .outage, "pb13: Notion causes")
+    expect([NotionFailure.network, .access, .layout, .noDatabase, .tooShort, .ai, .other].allSatisfy { P.of(notion: $0) == nil },
+           "pb13: no icon for the Mac's network, access or layout")
+    expect(P.of(notion: NotionFailure.classify("RuntimeError: POST https://api.notion.com/v1/pages -> 401: API token is invalid.")) == .token,
+           "pb13: a raw writer error to expired")
+    // the after-call writer: a 401 is never shown as expired by itself (its token may be stale), the app asks Notion
+    // once more; a rate limit or an outage shows as it is
+    expect(P.afterWriter(.token) == .recheck && P.afterWriter(.busy) == .report(.rateLimit) && P.afterWriter(.server) == .report(.outage)
+           && [NotionFailure.network, .access, .layout, .noDatabase, .tooShort, .ai, .other].allSatisfy { P.afterWriter($0) == .none },
+           "pb13: writer 401 is rechecked, not reported")
+    expect(P.afterWriter(NotionFailure.classify("RuntimeError: POST https://api.notion.com/v1/pages -> 401: API token is invalid.")) == .recheck,
+           "pb13: a raw writer 401 to a recheck")
+    // the writer's raw Notion errors (wrapup_notion.py: "<METHOD> <url> -> <code>: ...") show as they are
+    expect(P.afterWriter(raw: "RuntimeError: PATCH https://api.notion.com/v1/blocks/x/children -> 429: rate_limited") == .report(.rateLimit)
+           && P.afterWriter(raw: "RuntimeError: POST https://api.notion.com/v1/pages -> 503: service_unavailable") == .report(.outage)
+           && P.afterWriter(raw: "RuntimeError: POST https://api.notion.com/v1/pages -> 401: API token is invalid.") == .recheck,
+           "pb13: a raw Notion 429, 503 and 401 from the writer")
+    // an AI failure of the summary never shows as a Notion problem, even when the provider's own text carries a code
+    // the Notion classifier knows (passed through by openai_provider.py and providers.py)
+    expect(NotionFailure.classify("RuntimeError: summary request failed: OpenAI: service_unavailable") == .server
+           && P.afterWriter(raw: "RuntimeError: summary request failed: OpenAI: service_unavailable") == .none
+           && P.afterWriter(raw: "RuntimeError: summary request failed: APIStatusError: -> 503 rate_limited") == .none
+           && P.afterWriter(raw: "RuntimeError: summary JSON was invalid and the repair failed: OpenAI: rate_limited") == .none,
+           "pb13: an AI error that looks like a Notion code is not a Notion problem")
+    // the texts the provider helpers build (OpenAI, Gemini, Codex fixed strings; the Anthropic ones modeled on its SDK)
+    let aiErrors = [
+        "RuntimeError: summary request failed: RateLimitError: Error code: 429 - {'type': 'error', 'error': {'type': 'rate_limit_error', 'message': 'Number of request tokens has exceeded your rate limit'}}",
+        "RuntimeError: summary request failed: InternalServerError: Error code: 500 - {'type': 'error', 'error': {'type': 'api_error', 'message': 'Internal server error'}}",
+        "RuntimeError: summary request failed: OverloadedError: Error code: 529 - {'type': 'error', 'error': {'type': 'overloaded_error', 'message': 'Overloaded'}}",
+        "RuntimeError: summary request failed: AuthenticationError: Error code: 401 - {'type': 'error', 'error': {'type': 'authentication_error', 'message': 'invalid x-api-key'}}",
+        "RuntimeError: summary request failed: OpenAI: HTTP 429",
+        "RuntimeError: summary request failed: OpenAI: HTTP 503",
+        "RuntimeError: summary request failed: OpenAI: rate_limit_exceeded",
+        "RuntimeError: summary request failed: Gemini: HTTP 429 (RESOURCE_EXHAUSTED)",
+        "RuntimeError: summary request failed: Gemini: HTTP 500 (INTERNAL)",
+        "RuntimeError: summary request failed: Gemini: HTTP 503 (UNAVAILABLE)",
+        "RuntimeError: summary request failed: Codex: usage limit reached (resets in 2 hours)",
+        "RuntimeError: summary request failed: Codex: request failed",
+        "RuntimeError: summary JSON was invalid and the repair failed: OpenAI: HTTP 500",
+    ]
+    for raw in aiErrors {
+        expect(P.afterWriter(raw: raw) == .none, "pb13: an AI error is not a Notion problem: \(raw.prefix(70))")
+    }
+    // the PB-127 notes fill (wrapup_notion --fill) feeds the icon the same way: its Notion codes count, a fill that never
+    // reached Notion (no engine, no error text) does not
+    expect(P.afterWriter(raw: "RuntimeError: PATCH https://api.notion.com/v1/blocks/x/children -> 401: API token is invalid.") == .recheck
+           && P.afterWriter(raw: "RuntimeError: GET https://api.notion.com/v1/pages/x -> 503: service_unavailable") == .report(.outage)
+           && P.afterWriter(raw: "") == .none
+           && P.afterWriter(raw: "The tips engine is not installed: Settings > About > Install or repair") == .none,
+           "pb13: a notes fill's Notion error counts, a fill that never reached Notion does not")
+    // one fix per problem
+    expect(P.token.fix == .reconnect && P.rateLimit.fix == .checkAgain && P.outage.fix == .statusPage, "pb13: one fix per problem")
+    expect(IntegrationService.notion.statusPage.host == "www.notion-status.com" && IntegrationService.hubspot.statusPage.host == "status.hubspot.com",
+           "pb13: provider status pages")
+
+    // the board: a failed answer sets, a good one clears, the change callback fires once per change
+    let b = IntegrationIssues()
+    final class Count: @unchecked Sendable { var n = 0 }
+    let c = Count()
+    b.onChange = { c.n += 1 }
+    let t0 = Date(timeIntervalSince1970: 1_790_000_000)
+    b.record(.hubspot, status: 401, now: t0)
+    b.record(.hubspot, status: 401, now: t0.addingTimeInterval(5))
+    expect(b.active(now: t0).map(\.problem) == [.token] && c.n == 1, "pb13: expired HubSpot key shows once")
+    b.record(.notion, status: 429, now: t0)
+    expect(b.active(now: t0).map(\.service) == [.notion, .hubspot] && c.n == 2, "pb13: Notion first, both listed")
+    b.record(.notion, status: 404, now: t0)
+    expect(b.active(now: t0).count == 2 && c.n == 2, "pb13: a 404 neither sets nor clears")
+    b.record(.hubspot, status: 200, now: t0)
+    expect(b.active(now: t0).map(\.service) == [.notion] && c.n == 3, "pb13: a good answer clears the problem")
+    // a rate limit fades after 10 min, an outage after 30, an expired token only on a good answer
+    expect(b.active(now: t0.addingTimeInterval(9 * 60)).count == 1 && b.active(now: t0.addingTimeInterval(10 * 60)).isEmpty, "pb13: rate limit fades")
+    b.report(.notion, .outage, now: t0)
+    expect(b.active(now: t0.addingTimeInterval(29 * 60)).map(\.problem) == [.outage] && b.active(now: t0.addingTimeInterval(30 * 60)).isEmpty,
+           "pb13: outage fades")
+    // the same problem coming back after it faded tells the icon at once
+    let n0 = c.n
+    b.report(.notion, .outage, now: t0.addingTimeInterval(10 * 60))
+    expect(c.n == n0, "pb13: the same live outage seen again is no change")
+    b.report(.notion, .outage, now: t0.addingTimeInterval(50 * 60))
+    expect(c.n == n0 + 1 && b.active(now: t0.addingTimeInterval(50 * 60)).map(\.problem) == [.outage], "pb13: a faded outage that comes back shows at once")
+    b.report(.notion, .token, now: t0)
+    expect(b.active(now: t0.addingTimeInterval(30 * 24 * 3600)).map(\.problem) == [.token], "pb13: expired stays until fixed")
+    b.clear(.notion)
+    expect(b.active(now: t0).isEmpty, "pb13: cleared")
+    // a disconnected service loses its row (Home's refresh), a connected one keeps it
+    b.report(.notion, .token, now: t0); b.report(.hubspot, .token, now: t0)
+    b.dropDisconnected(notion: true, hubspot: true)
+    expect(b.active(now: t0).count == 2, "pb13: connected services keep their rows")
+    b.dropDisconnected(notion: false, hubspot: true)
+    expect(b.active(now: t0).map(\.service) == [.hubspot], "pb13: disconnected Notion loses its row")
+    b.dropDisconnected(notion: false, hubspot: false)
+    expect(b.active(now: t0).isEmpty, "pb13: disconnected HubSpot loses its row")
+    // the callback runs outside the lock: it may read the board and its own callback without a deadlock;
+    // setting it while answers arrive on other threads is safe
+    let r = IntegrationIssues()
+    let rc = Count()
+    let readBack: @Sendable () -> Void = {
+        let own = r.onChange
+        if own != nil { rc.n += r.active(now: t0).count }
+    }
+    r.onChange = readBack
+    r.report(.notion, .token, now: t0)
+    expect(rc.n == 1, "pb13: the change callback may read the board")
+    let quiet: @Sendable () -> Void = { }
+    let hammer: @Sendable (Int) -> Void = { (i: Int) in
+        if i % 4 == 0 { r.onChange = nil }
+        else if i % 2 == 0 { r.onChange = quiet }
+        else { r.report(IntegrationService.hubspot, i % 4 == 1 ? IntegrationProblem.token : IntegrationProblem.outage, now: t0) }
+    }
+    r.onChange = nil
+    DispatchQueue.concurrentPerform(iterations: 200, execute: hammer)
+    r.onChange = nil
+    expect(r.onChange == nil && r.active(now: t0).count == 2, "pb13: setting the callback while answers arrive is safe")
+
+    // HubSpot: every answer through the connector reaches the shared board (a 429 only after the retries)
+    let sh = IntegrationIssues.shared
+    sh.clear(.hubspot)
+    _ = try? await HubSpotConnector(transport: FakeHubSpot([(401, [:], [:])]), sleep: { _ in }).call("GET", "/crm/v3/owners")
+    expect(sh.active().first { $0.service == .hubspot }?.problem == .token, "pb13: HubSpot 401 reaches the icon")
+    sh.clear(.hubspot)
+    let shc = Count()
+    sh.onChange = { shc.n += 1 }
+    _ = try? await HubSpotConnector(transport: FakeHubSpot([(429, [:], [:]), (200, [:], [:])]), sleep: { _ in }).call("GET", "/crm/v3/owners")
+    expect(!sh.active().contains { $0.service == .hubspot } && shc.n == 0, "pb13: a 429 retried to success never sets, not even for a moment")
+    sh.onChange = nil
+    // a Notion 401 the renewal did not fix: expired for a pasted key or when the server asked for Reconnect, not when
+    // the renewal only failed because Pacenote's server was busy or unreachable
+    expect(P.notionExpiredAfterRenewal(viaOAuth: false, needsReconnect: false)
+           && P.notionExpiredAfterRenewal(viaOAuth: true, needsReconnect: true)
+           && !P.notionExpiredAfterRenewal(viaOAuth: true, needsReconnect: false), "pb13: a failed renewal is expired only when it really is")
+    _ = try? await HubSpotConnector(transport: FakeHubSpot([(429, [:], [:]), (429, [:], [:]), (429, [:], [:]), (429, [:], [:])]), sleep: { _ in })
+        .call("GET", "/crm/v3/owners")
+    expect(sh.active().first { $0.service == .hubspot }?.problem == .rateLimit, "pb13: a 429 after every retry is a rate limit")
+    _ = try? await HubSpotConnector(transport: FakeHubSpot([(503, ["message": "down"], [:])]), sleep: { _ in }).call("GET", "/crm/v3/owners")
+    expect(sh.active().first { $0.service == .hubspot }?.problem == .outage, "pb13: HubSpot 5xx is an outage")
+    sh.clear(.hubspot)
+
+    // staff Platform badge: only a 200 with a known level; OK shows nothing
+    typealias H = PlatformHealth
+    let j = { (s: String) in Data(s.utf8) }
+    expect(H.parse(j(#"{"level":"alarm","alarms":2,"warnings":1}"#), status: 200) == H.Summary(level: .alarm, alarms: 2, warnings: 1), "pb13: summary")
+    expect(H.parse(j(#"{"level":"alarm"}"#), status: 200)?.badge == .alarm && H.parse(j(#"{"level":"warning"}"#), status: 200)?.badge == .warning
+           && H.parse(j(#"{"level":"ok"}"#), status: 200) != nil && H.parse(j(#"{"level":"ok"}"#), status: 200)?.badge == nil, "pb13: badge levels")
+    expect(H.parse(j(#"{"level":"alarm"}"#), status: 404) == nil && H.parse(j(#"{"level":"alarm"}"#), status: 403) == nil
+           && H.parse(j(#"{"level":"red"}"#), status: 200) == nil && H.parse(j("not json"), status: 200) == nil, "pb13: no badge without a clear answer")
+    expect(H.pollSeconds == 900 && H.summaryPath == "/v1/console/health/summary", "pb13: every 15 min, one path")
+}
+
 func asksB2() {
     expect(AskRules.place(origin: .tips, tipsVisible: true, windowVisible: true) == .tips, "b2: asked in the tips, shown there")
     expect(AskRules.place(origin: .tips, tipsVisible: false, windowVisible: true) == .panel, "b2: tips gone: the panel")
@@ -6502,6 +6659,7 @@ hotfixF2F6()
 decisionOwnersTP2()
 tipCardPlacementTP4()
 noticesB1()
+await integrationHealthPB13()
 asksB2()
 func notionINT3() {
     let t0 = Date(timeIntervalSince1970: 1_800_000_000)
