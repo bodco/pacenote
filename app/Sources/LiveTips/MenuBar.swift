@@ -48,6 +48,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 25) { MainActor.assumeIsolated { CallEngine.shared.retryNotionFills() } }
         // 0.26.2 (call folders, B6): flat calls move into their call folders, a few seconds after launch (move only)
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { CallMigration.runAtLaunch() }
+        // PB-92: calls a quit app left waiting for the judge go back to its queue (after the call folders moved)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 120) { CallEngine.shared.queueJudgeLeftovers() }
         SetupModel.repairEnginePaths()      // 0.8.3: the engine follows the app after a rename or a move
         // PB-115 (SX1): the team calendar sync, after the accounts load
         DispatchQueue.main.asyncAfter(deadline: .now() + 20) { MainActor.assumeIsolated { TeamCalendarSync.shared.start() } }
@@ -454,9 +456,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         m.later = Array(calls.dropFirst().prefix(2))
         m.monthSpend = month
         m.monthCap = cfg.budget.monthlyHardUSD
-        // 2026-10-26 (owner): the last call's cost; the tip rating only when that developer check is on.
-        let judge = cfg.judgeAfterCall ? (ce.judgeRunning != nil ? "rating the tips…" : ce.judgeResult) : ""
-        m.lastCallLine = [ce.lastCallLine, judge].filter { !$0.isEmpty }.joined(separator: " · ")
+        // 2026-10-26 (owner): the last call's cost. PB-92: the tip scores are not shown to the PM (spec Q8).
+        m.lastCallLine = ce.lastCallLine
         m.lastCallDetail = ce.lastCallDetail
         m.thisCallSpend = st.callSpentUSD
         // 0.9.6 Б1: the economy switch shows when there is something to save: any API key (or the agent, or economy on)

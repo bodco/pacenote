@@ -64,6 +64,7 @@ public enum SettingsSearch {
         .init("gen.shortcuts", "general", adv("general"), title: "set.shortcuts", words: "shortcuts hotkeys keys keyboard клавіші гарячі"),
         .init("gen.usage", "general", adv("general"), title: "usage.toggle", words: "usage log statistics статистика лог"),
         .init("gen.telemetry", "general", adv("general"), title: "telemetry.toggle", words: "telemetry share privacy телеметрія приватність"),
+        .init("gen.quality", "general", adv("general"), title: "quality.toggle", words: "rate tips quality judge score privacy оцінювати підказки якість приватність"),
         .init("gen.addons", "general", adv("general"), title: "comp.addons", words: "add-on link downloader video yt-dlp відео"),
         .init("gen.appfolder", "general", adv("general"), title: "set.appFolder", words: "app folder data storage дані тека застосунку"),
         // Call recording
