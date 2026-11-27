@@ -2786,6 +2786,28 @@ func verbatimPB102() {
     } else { expect(false, "verbatim: a sheet with an empty Verbatim source decodes") }
 }
 
+// PB-53 G3 S1 (spec 4.2, 7.5): a sheet with the related evidence rows the sidecar writes (the parent "evidence", its
+// "evidence_item" children, one blanked by the ledger) opens without a decode error and keeps the rows as they were.
+func evidenceRowsPB53() {
+    let json = """
+    {"schema":"pacenote.sheet/1","id":"s-ev","title":"Acme weekly status","meeting_ref":{"start":"2026-11-17T10:00:00Z"},"mode":"quick","preset":"blank","language":"en",
+     "sources":[
+      {"id":"s-ev-f7447b57d60a121d","type":"evidence_item","title":"Project memory: contract-terms.md, Nov 1 2025","auto":true,"parent":"s-evidence","reason":"Matches the call: terms","why":["related evidence","Matches the call: terms"],"item_id":"f7447b57d60a121d","item_kind":"claim","modified_at":"2025-11-01","said_at":"2025-11-01T00:00:00Z","n":1,"used":"full","access":"ok","chars":138,"size_tokens":42},
+      {"id":"s-ev-81f5e3dc433046d0","type":"evidence_item","title":"","auto":true,"parent":"s-evidence","reason":"its source is no longer available","why":[],"item_id":"81f5e3dc433046d0","n":2,"used":"skipped","access":"ok"},
+      {"id":"s-evidence","type":"evidence","title":"Related evidence (project memory)","auto":true,"access":"ok","used":"full","reason":"Project memory: 1 related items.","why":["related evidence"],"readiness":"ready","n":3}],
+     "blocks":[{"id":"b-my_focus","type":"my_focus","title":"My focus","visible":true,"only_if_data":false,"order":0,"edited_by_user":false,
+       "facts":[{"id":"f-1","text":"Payment terms are net 45.","source_ids":["s-ev-f7447b57d60a121d"],"status":"found","origin":"model"}]}]}
+    """
+    if let s = try? MeetingSheetIO.decode(Data(json.utf8)), s.sources.count == 3 {
+        expect(s.sources[0].type.rawValue == "evidence_item" && s.sources[0].parent == "s-evidence" && s.sources[0].used == .full
+               && s.sources[1].title == "" && s.sources[1].used.rawValue == "skipped" && s.sources[2].type.rawValue == "evidence",
+               "evidence: the parent and child rows decode as written")
+        if let d = try? MeetingSheetIO.encode(s), let back = try? MeetingSheetIO.decode(d) {
+            expect(back.sources.map { $0.type.rawValue } == ["evidence_item", "evidence_item", "evidence"], "evidence: rows survive a save")
+        } else { expect(false, "evidence: a sheet with evidence rows encodes and decodes again") }
+    } else { expect(false, "evidence: a sheet with evidence and evidence_item rows decodes") }
+}
+
 // PB-101 (Meeting Sheet, owner 24.11): custom blocks in the app's models: a sheet with custom blocks (and a Verbatim
 // block made from one) reads and writes back, an odd format or source never breaks the sheet, the request form the build
 // reads, call sync keeps the settings on this Mac, and the personal library adds, updates, duplicates and deletes.
@@ -4561,6 +4583,7 @@ func prepSecuritySEC01() {
 deckCapacity097()
 meetingSheet0100()
 verbatimPB102()
+evidenceRowsPB53()
 customBlocksPB101()
 meetingSheetUI0100()
 browserCapture0100()

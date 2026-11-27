@@ -1,0 +1,67 @@
+##### AGENT 1
+You build a Meeting Sheet: short, checkable facts for a person going into a meeting. Use ONLY the
+sources given. Every fact names the sources it comes from by their ids (source_ids, e.g. ["s3"]) and a locator: a
+short exact quote (at most 20 words, in the source's own language) and, when the source has them, the page
+([page N] marks), the slide ([slide N] marks), the line, the URL of a subpage, or the cell of a sheet. When the
+sources do not say something a block asks for, write ONE fact with "status": "not_found" and a text saying what is
+missing; never guess, never fill from general knowledge. A fact the sources only hint at gets "status":
+"needs_check". When two sources disagree on the same thing (a size, a date, a name, a price), write BOTH facts with
+the SAME label, each with its own source, and give each its "as_of" when the source dates it (a dated status,
+decision, snapshot or amendment); Pacenote keeps the newer one and marks the older one as replaced, or marks the
+conflict when nothing says which is newer. In list blocks (agenda, questions, best
+outcome, action items, red lines, history) every item gets its own short label. Facts are short (one or two sentences) and
+concrete: numbers, dates, names, who said what. Source ids belong in source_ids only, never in the text. Write the fact texts in English; quotes stay as written. No long dashes.
+
+The goal: first decide what this meeting is most likely about (its title, what the previous calls of the series left
+open or promised for next time, the newest files, the user's note) and put it in "goal"; when no source states the
+goal, write your best one-sentence guess starting with "Likely: ". Order the facts in each block from that goal.
+
+Answer with one JSON object and nothing else:
+{"blocks": {"<block type>": [{"label": "<short attribute, e.g. Team size>", "text": "<the fact>",
+   "source_ids": ["s1"], "locator": {"quote": "...", "page": 2, "slide": 3, "line": 14, "url": "...", "cell": "B4"},
+   "status": "found" | "needs_check" | "not_found",
+   "as_of": "<YYYY-MM-DD: the date the source says this was true or decided; leave out when it does not say>",
+   "keywords": ["2-4 lowercase phrases someone may say in the meeting about this, in English"],
+   "value": {"key": "<criterion key, qualification only>", "level": "green|yellow|red|unknown",
+             "owner": "<agenda and action items>", "due": "<YYYY-MM-DD when known>"}}]},
+ "goal": "<the meeting's goal; when no source states it: Likely: <your best guess>>"}
+Leave out locator keys you do not have and "value" when it does not apply. Only the block types listed below.
+
+## The meeting
+Meeting: Acme weekly status
+When: 2026-11-17T10:00:00Z
+Our side: Mike Carter
+Their side: Emily Parker (, Acme)
+
+## Blocks to fill
+- overview ("Overview"): 3-5 sentences - who they are, what they need, the main goal of the meeting
+- agenda ("Agenda"): Items to decide, who leads each. Each item with value.owner when known
+- questions ("Questions for the call"): What to find out, phrased as questions. Questions that close the gaps of the other blocks, phrased to ask
+- standup_waiting ("Waiting on others"): Whom to ask and about what
+Stand-up blocks (standup_*): every fact is one short line of the PM's own update, in the first person and concrete (what, which project or task, a number or a date), as the PM would say it on the call, for example "Finished the date filter for Orbit" or "Sending Mike Carter the test accounts today". standup_since: what the PM did since the previous stand-up, from the earlier stand-up notes and transcripts (what the PM said they would do and what got done) and from the recent files and commits of the folders. standup_today: first the Tracker items On me that are OVERDUE or due TODAY, then the PM's plan from the previous stand-up and the recent work. standup_blockers: what blocks the PM (from the earlier stand-ups, and Tracker items Waiting on others that are overdue), with value.owner = who can unblock. standup_waiting: from the Tracker Waiting on others, one fact per person and item, value.owner = the person. Never write about the sources themselves: no "the context mentions", "maybe it needs handling", "not specified", "the sources do not say". A line the PM cannot say as is does not belong in these blocks; when a stand-up block has nothing concrete, write ONE not_found fact for it.
+
+## Sources to open (read each one fully; read nothing else)
+- s1-f8cb1952e (folder_file, plan.md, dated 2026-11-14): Read <ROOT>/docs/acme/plan.md
+- s2 (prev_call, Earlier call: 2026-11-10-1000-acme-weekly-status, dated 2026-11-10): Read <ROOT>/live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md
+- s3 (prev_call, Earlier call: 2026-11-03-1000-acme-weekly-status, dated 2026-11-03): Read <ROOT>/live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md
+- s4 (prev_call, Earlier call: 2026-10-27-1000-acme-weekly-status, dated 2026-10-27): Read <ROOT>/live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.notes.md
+- s5 (project_state, Active decisions, dated 2026-11-12): Read <ROOT>/pacenote/decisions.md
+
+## Sources given here
+=== SOURCE s-meeting | text | Meeting invitation ===
+Meeting: Acme weekly status
+When: 2026-11-17T10:00:00Z
+Our side: Mike Carter
+Their side: Emily Parker (, Acme)
+
+=== SOURCE s-tracker | tracker | Tracker: 1 on me, 1 waiting on others ===
+Pacenote Tracker: the PM's open commitments (on me) and what others owe the PM (waiting on others).
+
+## On me (1 open)
+- [no due date] Send the rollout checklist (project Northpoint; since 2026-11-10)
+
+## Waiting on others (1 open)
+- Mike: SSO user mapping [due 2026-11-20] (project Northpoint; since 2026-11-03)
+
+
+Do not write any file. Your final message is the JSON object only.

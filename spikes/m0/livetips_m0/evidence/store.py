@@ -294,6 +294,11 @@ class Store:
                 conn.execute("PRAGMA user_version={}".format(SCHEMA_VERSION))
                 st._meta_defaults(uid or path.stem, root, slug)
         else:
+            # PB-53 G3 (spec 8): a read-only open sees a newer schema too, with the error the write path raises
+            ver = conn.execute("PRAGMA user_version").fetchone()[0]
+            if ver > SCHEMA_VERSION:
+                conn.close()
+                raise Refused("the store is newer than this code (schema {})".format(ver))
             st.fts = bool(conn.execute("SELECT 1 FROM sqlite_master WHERE name='snippet_fts'").fetchone())
         return st
 
