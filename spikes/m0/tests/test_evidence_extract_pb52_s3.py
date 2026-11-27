@@ -417,7 +417,8 @@ def test_call_starting_during_a_slow_request_cancels_it(env):
     st = open_store(root)
     ingest(st, root)
     tr = FakeTransport(delay=5.0)
-    fired = call_file_when(lambda: len(tr.requests) >= 1)    # the call starts once the slow request is really out
+    # the call starts once the request is in flight: a fixed 0.3 s timer lost to the pass setup on a loaded machine
+    fired = call_file_when(lambda: len(tr.requests) >= 1)
     res = run_pass(st, root, tr)
     assert fired, ("the request never started", res)
     assert time.monotonic() - fired[0] < 2.5 and tr.cancelled == 1, (res, tr.cancelled)

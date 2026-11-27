@@ -220,8 +220,11 @@ def test_control_file_skip_and_retry(tmp_path):
             waiting.set()
 
     def later():
-        # Write the late file only once the build is waiting for it: a fixed sleep lost the race under load.
+        # PB-111: wait until the build reports s3 as waiting (a fixed 0.8 s sleep raced the rules parse)
         waiting.wait(5)
+        end = time.time() + 5
+        while time.time() < end and not any(x.get("waiting") == ["s3"] for x in list(lines)):
+            time.sleep(0.05)
         missing.write_text("Budget: the CFO set aside $70k.\n", encoding="utf-8")
         acts = json.loads(ctl.read_text(encoding="utf-8"))["actions"] + [{"action": "retry", "source_id": "s3"}]
         ctl.write_text(json.dumps({"actions": acts}), encoding="utf-8")

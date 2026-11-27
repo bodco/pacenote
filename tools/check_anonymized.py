@@ -28,9 +28,14 @@ FAKE_ID = re.compile(r"^(?:([0-9a-f])\1*|(?:0123456789abcdef)+)$")
 TEXT_EXT = {".py", ".md", ".json", ".yaml", ".yml", ".txt", ".sh", ".swift", ".html", ".toml", ".cfg", ""}
 
 
+def skipped(parts) -> bool:
+    """A skipped folder, or a SwiftPM scratch path (`swift build --scratch-path .build-<name>`)."""
+    return bool(set(parts) & SKIP_DIRS) or any(x.startswith(".build-") for x in parts[:-1])
+
+
 def files(root: Path):
     for p in root.rglob("*"):
-        if p.is_file() and not (set(p.parts) & SKIP_DIRS) and p.suffix in TEXT_EXT and p.name not in SKIP_FILES:
+        if p.is_file() and not skipped(p.parts) and p.suffix in TEXT_EXT and p.name not in SKIP_FILES:
             yield p
 
 

@@ -3,7 +3,11 @@
 # method is added here as data, without code.
 schema_version: 1
 default_method: general
-# S1: picker groups (kind of a method); a method without kind is a qualification method.
+# S1: kind of a method; a method without kind is a qualification method.
+# PB-111 (SX4): the picker lists the methods with tier core (Essentials, SPICED, BANT, MEDDPICC) and puts the rest
+# under More; when = the one line "when to use" under the picker; recommended = the "Recommended" badge (SPICED, for
+# discovery calls). The key general stays (saved series and projects use it), its name is Essentials. default_method
+# is also rules/meeting-sheet.yaml > qualification.default_method: one default for the call, the sheet and the tips.
 kinds:
   general: {en: General, uk: Загальне}
   qualification: {en: Qualification, uk: Кваліфікація}
@@ -11,7 +15,11 @@ kinds:
   approach: {en: Approach, uk: Підхід}
 methods:
   general:
-    name: {en: General sales, uk: Загальний продаж}
+    name: {en: Essentials, uk: Основне}
+    tier: core
+    when:
+      en: "Any call: pain, value, objections and a next step with a date. Good for upsells, partners and repeat calls."
+      uk: "Будь-який дзвінок: біль, цінність, заперечення і наступний крок з датою. Для апселу, партнерів і повторних дзвінків."
     kind: general
     desc:
       en: No formal qualification. Pacenote follows the client's pain, the value for them, objections, and whether there is a next step with a date.
@@ -34,32 +42,13 @@ methods:
         name: {en: Next step, uk: Наступний крок}
         explain: {en: An agreed next step with a date and an owner., uk: Узгоджений наступний крок з датою і відповідальним.}
         ask: {en: ["Shall we put the next call in the calendar now?"], uk: ["Поставимо наступну зустріч у календар зараз?"]}
-  bant:
-    name: {en: BANT, uk: BANT}
-    kind: qualification
-    desc:
-      en: "Budget, Authority, Need, Timeline: is there money, the person who decides, a real need and a time frame."
-      uk: "Budget, Authority, Need, Timeline: чи є гроші, людина, що вирішує, реальна потреба і терміни."
-    chip: true
-    criteria:
-      - key: budget
-        name: {en: Budget, uk: Бюджет}
-        explain: {en: Money is set aside or can be found, and roughly how much., uk: Гроші виділені або їх можна знайти, і приблизно скільки.}
-        ask: {en: ["Is there a budget for this already?"], uk: ["Чи є вже бюджет на це?"]}
-      - key: authority
-        name: {en: Authority, uk: Повноваження}
-        explain: {en: Who decides and who else takes part in the decision., uk: Хто вирішує і хто ще бере участь у рішенні.}
-        ask: {en: ["Who else will be part of this decision?"], uk: ["Хто ще братиме участь у рішенні?"]}
-      - key: need
-        name: {en: Need, uk: Потреба}
-        explain: {en: The problem is real and important for them., uk: Проблема реальна і важлива для них.}
-        ask: {en: ["Why is this a priority now?"], uk: ["Чому це пріоритет саме зараз?"]}
-      - key: timeline
-        name: {en: Timeline, uk: Терміни}
-        explain: {en: When they want to decide and to start., uk: Коли вони хочуть вирішити і почати.}
-        ask: {en: ["When would you like this to be live?"], uk: ["Коли ви хочете це запустити?"]}
   spiced:
     name: {en: SPICED, uk: SPICED}
+    tier: core
+    recommended: true
+    when:
+      en: "First calls about a service: the context, the pain, its cost, the deadline and how they decide."
+      uk: "Перші дзвінки про послугу: контекст, біль, його ціна, дедлайн і як вони вирішують."
     kind: qualification
     desc:
       en: "Situation, Pain, Impact, Critical event, Decision: the client's context, what hurts, what it costs, the deadline that forces a decision and how they decide."
@@ -86,8 +75,40 @@ methods:
         name: {en: Decision, uk: Рішення}
         explain: {en: Who decides, how, and on what criteria., uk: Хто вирішує, як і за якими критеріями.}
         ask: {en: ["How do you usually make decisions like this?"], uk: ["Як ви зазвичай ухвалюєте такі рішення?"]}
+  bant:
+    name: {en: BANT, uk: BANT}
+    tier: core
+    when:
+      en: "A quick lead filter (15-20 min): money, the person who decides, need and timing."
+      uk: "Швидкий фільтр ліда (15-20 хв): гроші, хто вирішує, потреба і терміни."
+    kind: qualification
+    desc:
+      en: "Budget, Authority, Need, Timeline: is there money, the person who decides, a real need and a time frame."
+      uk: "Budget, Authority, Need, Timeline: чи є гроші, людина, що вирішує, реальна потреба і терміни."
+    chip: true
+    criteria:
+      - key: budget
+        name: {en: Budget, uk: Бюджет}
+        explain: {en: Money is set aside or can be found, and roughly how much., uk: Гроші виділені або їх можна знайти, і приблизно скільки.}
+        ask: {en: ["Is there a budget for this already?"], uk: ["Чи є вже бюджет на це?"]}
+      - key: authority
+        name: {en: Authority, uk: Повноваження}
+        explain: {en: Who decides and who else takes part in the decision., uk: Хто вирішує і хто ще бере участь у рішенні.}
+        ask: {en: ["Who else will be part of this decision?"], uk: ["Хто ще братиме участь у рішенні?"]}
+      - key: need
+        name: {en: Need, uk: Потреба}
+        explain: {en: The problem is real and important for them., uk: Проблема реальна і важлива для них.}
+        ask: {en: ["Why is this a priority now?"], uk: ["Чому це пріоритет саме зараз?"]}
+      - key: timeline
+        name: {en: Timeline, uk: Терміни}
+        explain: {en: When they want to decide and to start., uk: Коли вони хочуть вирішити і почати.}
+        ask: {en: ["When would you like this to be live?"], uk: ["Коли ви хочете це запустити?"]}
   meddic:
     name: {en: MEDDIC, uk: MEDDIC}
+    tier: more
+    when:
+      en: "Larger deals with several people in the decision; MEDDPICC adds the paperwork and rivals."
+      uk: "Більші угоди, де вирішує кілька людей; MEDDPICC додає оформлення і конкурентів."
     kind: qualification
     desc:
       en: "Metrics, Economic buyer, Decision criteria, Decision process, Identify pain, Champion: for larger deals with several people involved."
@@ -124,6 +145,10 @@ methods:
   # reacted). Method names belong to their authors; the descriptions here are our own.
   meddpicc:
     name: {en: MEDDPICC, uk: MEDDPICC}
+    tier: core
+    when:
+      en: "Big or enterprise deals with procurement, legal review and rival vendors."
+      uk: "Великі або корпоративні угоди із закупівлями, юристами і конкурентами."
     kind: qualification
     desc:
       en: "MEDDIC plus Paper process and Competition: for complex deals with procurement, legal review and rival vendors."
@@ -164,6 +189,10 @@ methods:
         ask: {en: ["What other options are you looking at?"], uk: ["Які ще варіанти ви розглядаєте?"]}
   gpctba:
     name: {en: GPCTBA/C&I, uk: GPCTBA/C&I}
+    tier: more
+    when:
+      en: "When you want to start from the client's goals and plans rather than from money."
+      uk: "Коли хочете почати з цілей і планів клієнта, а не з грошей."
     kind: qualification
     desc:
       en: "Goals, Plans, Challenges, Timeline, Budget, Authority, Negative consequences, Positive implications: starts from the client's goals rather than from money."
@@ -204,6 +233,10 @@ methods:
         ask: {en: ["What would reaching it mean for you?"], uk: ["Що означатиме для вас досягти цього?"]}
   spin:
     name: {en: SPIN, uk: SPIN}
+    tier: more
+    when:
+      en: "A style of questions that lets the client say the value in their own words."
+      uk: "Стиль питань, після яких клієнт сам формулює цінність своїми словами."
     kind: questioning
     desc:
       en: "Situation, Problem, Implication, Need-payoff: a sequence of questions that lets the client say the value in their own words."
@@ -228,6 +261,10 @@ methods:
         ask: {en: ["If that were solved, what would it change for you?"], uk: ["Якби це було вирішено, що б це змінило для вас?"]}
   sandler:
     name: {en: Sandler pain funnel, uk: Воронка болю Sandler}
+    tier: more
+    when:
+      en: "When the pain is vague: dig from the surface problem down to its cost."
+      uk: "Коли біль розмитий: від поверхневої проблеми до її ціни."
     kind: questioning
     desc:
       en: "Goes from the surface problem down to its cost and what it means to the person, then checks they want to fix it now."
@@ -260,6 +297,10 @@ methods:
         ask: {en: ["Is this something you want to fix now, or can it wait?"], uk: ["Ви хочете вирішити це зараз чи це може почекати?"]}
   challenger:
     name: {en: Challenger, uk: Challenger}
+    tier: more
+    when:
+      en: "When you bring an insight and lead the talk; it follows what you do, not the client."
+      uk: "Коли ви приносите інсайт і ведете розмову; стежить за вами, а не за клієнтом."
     kind: approach
     judge: seller
     desc:
@@ -365,14 +406,87 @@ prep:
     objections: "Likely objections: 3-5 with short answers, from the answer cards and past calls."
     questions: "Questions to ask: the questions that close the gaps."
     goal: "Goal of this call: one desired next step."
+  # PB-112 (SX5): with Sales on, the Meeting Sheet is prepared by the call's method (spikes/m0/livetips_m0/sheet/
+  # method_gaps.py). Every criterion not known yet gets a question for the call (its first ask) and a row in the Gaps
+  # block: what is known (with its source), what is missing (explain), where else to look and the question. An
+  # unknown criterion reads "unknown, ask on the call", never "Not found". look: the places per criterion key, in
+  # order (default for the rest); always all of them, the PM knows best which ones were checked already. A red
+  # criterion reads "known, a risk"; a fact the PM typed in counts as known. An approach method (judge: seller, such
+  # as Challenger) gets no rows: its criteria are the seller's moves. The live brief keeps the Sales-off wording and
+  # leaves the rows out; the method's questions stay only on its checklist and brief_covers() skips them, so a client
+  # question is not taken as answered because the brief holds only the question.
+  gaps:
+    words:
+      unknown: {en: "unknown, ask on the call", uk: "невідомо, спитайте на дзвінку"}
+      partial: {en: partly known, uk: відомо частково}
+      risk: {en: "known, a risk", uk: "відомо, ризик"}
+      known: {en: Known, uk: Відомо}
+      missing: {en: Missing, uk: Бракує}
+      look: {en: Where else to look, uk: Де ще пошукати}
+      ask: {en: Ask, uk: Спитайте}
+    places:
+      crm: {en: the CRM (deal and contacts), uk: CRM (угода і контакти)}
+      previous_calls: {en: earlier calls of this client, uk: попередні дзвінки з цим клієнтом}
+      site: {en: their website, uk: їхній сайт}
+      linkedin: {en: LinkedIn (by hand), uk: LinkedIn (вручну)}
+    look:
+      default: [previous_calls, crm]
+      situation: [site, linkedin, previous_calls]
+      goals: [site, previous_calls, crm]
+      plans: [site, previous_calls]
+      challenges: [previous_calls, site]
+      authority: [crm, linkedin, previous_calls]
+      decision: [crm, linkedin, previous_calls]
+      economic_buyer: [crm, linkedin, previous_calls]
+      champion: [previous_calls, linkedin, crm]
+      decision_process: [crm, previous_calls, linkedin]
+      budget: [crm, previous_calls]
+      timeline: [crm, previous_calls, site]
+      critical_event: [site, previous_calls, crm]
+      competition: [crm, previous_calls, site]
+      personal_impact: [linkedin, previous_calls]
 after_call:
   section: >-
     The call page and the Notion meeting page get a Sales section: the criteria (state, what is known, quote), the
     objections and how they were answered, the next step with its date, and a suggested deal stage (a suggestion only).
   scorecard: >-
-    For the PM only: criteria known, the PM's share of talk, open questions, whether there is a next step with a date.
+    For the PM: criteria known, the PM's share of talk, open questions, whether there is a next step with a date.
     Facts of the call only, never a rating of people. Kept with the call (<stem>.sales.json); Statistics can filter
-    sales calls.
+    sales calls. A team lead sees only the score by the method (after_call > team).
+  # PB-113 (SX6): the call scored by its method, from the live tracker's own criteria (no second model call).
+  # spikes/m0/livetips_m0/sales.py (method_score, deal_risks, next_call) and app LiveTipsCore/SalesScore.swift compute
+  # the same; both run Fixtures/sales_score_cases.json. Shown on the call page and in the Notion Sales section.
+  method_score:
+    score: per criterion 0 not covered (unknown), 1 partly, 2 covered (known); skipped by the PM = N/A, left out
+    quote: the criterion's quote cut to 20 words (D49) with its time; on the call page the time opens the transcript line
+    plan: >-
+      The prep's plan: the method's criteria the Meeting Sheet's Qualification block did not know yet (level other than
+      green, the same rule as the prep's Gaps rows), taken once when the call starts. No visible Qualification block,
+      or one built with another method than the call's (the block's own method; a block without one is the default
+      method's; methods share criteria, so the keys alone do not tell): no plan, no share.
+    plan_vs_fact: >-
+      share = points of the planned criteria / (2 x planned), half up to whole percent; a skipped criterion leaves the
+      plan; criteria outside the plan that moved are counted as "outside the plan", never a minus. Example: plan 3,
+      one covered and one partly = 50%.
+    next_step: "set (what, date and owner), no_owner, no_date or none (shown as: No next step)"
+    risks: >-
+      By rule, never a model's guess: no next step with a date, not known who decides (no decider among the
+      stakeholders and no known authority, economic_buyer or decision), a stakeholder against, an objection without
+      an answer, a competitor named, a price over the limit. At most 8.
+    next_call: >-
+      At most 5: the planned criteria not covered yet (all criteria without a plan) with the criterion's first ask,
+      objections without an answer, then "agree on a next step" when it has no date (never cut off).
+    skip: >-
+      The PM marks a criterion Skip on the call page (criterion menu) or the window sends deal_edit "<key>|skip"
+      ("unskip" counts it again); the tracker keeps the PM's choice.
+  team: >-
+    PB-113: for a team lead's Team tab the app sends the sales part (PUT /v1/calls/{id}/sales): the method, each
+    criterion's score with its short quote and time, plan vs fact, the next step's state, the kinds of the
+    risks. Never what is known, the objections, the next step's text, date or owner or the stakeholders' names (a
+    short quote is what was said on the call, so it may still hold a name). Not for a private call.
+    A server without the part answers 404 or 405 and the app skips it. The Team tab shows the scorecard per call
+    and plan vs fact per rep by week (from the loaded list, list items carry sales_plan_share). A score of the
+    call against the method, not a rating of the person.
   followup: a recap of the pain, the value, what was agreed, the next step and the mutual action plan (owners, dates)
   blocks: >-
     S1: the call page, the Notion Sales section and <stem>.sales.json also hold the stakeholders (role, stance), the

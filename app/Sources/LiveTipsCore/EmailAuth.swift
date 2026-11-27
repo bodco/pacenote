@@ -26,17 +26,29 @@ extension PacenoteServer {
         public var google: Bool
         public var password: Bool
         public var passwordChangedAt: Date?
-        public init(google: Bool, password: Bool, passwordChangedAt: Date? = nil) {
-            self.google = google; self.password = password; self.passwordChangedAt = passwordChangedAt
+        /// PB-12: two-factor sign-in; nil from a server without it.
+        public var twoFactor: TwoFactor.State?
+        public init(google: Bool, password: Bool, passwordChangedAt: Date? = nil, twoFactor: TwoFactor.State? = nil) {
+            self.google = google; self.password = password; self.passwordChangedAt = passwordChangedAt; self.twoFactor = twoFactor
         }
         /// Removing one way needs the other one (the server answers `last_method` otherwise).
         public var canRemovePassword: Bool { password && google }
         public var canDisconnectGoogle: Bool { google && password }
     }
+
+    /// PB-110: one sheet of Settings > Account > Sign-in methods and which fields it asks for. A Google account sets
+    /// its first password without a current one (Google is confirmed in the browser instead).
+    public enum MethodAction: String, Identifiable, CaseIterable {
+        case change, set, connectGoogle, disconnectGoogle
+        public var id: String { rawValue }
+        /// Setting a first password on a Google account asks only for the new one.
+        public var needsCurrent: Bool { self != .set }
+        public var needsNew: Bool { self == .change || self == .set }
+    }
     public static func authInfo(_ o: Any?) -> AuthInfo? {
         guard let a = o as? [String: Any] else { return nil }
         return AuthInfo(google: (a["google"] as? Bool) == true, password: (a["password"] as? Bool) == true,
-                        passwordChangedAt: isoDate(a["password_changed_at"]))
+                        passwordChangedAt: isoDate(a["password_changed_at"]), twoFactor: TwoFactor.state(a["two_factor"]))
     }
 
     // MARK: request bodies (the server rejects unknown fields)
@@ -256,10 +268,15 @@ extension PacenoteServer {
         case afterCall
         case onboarding
         case home
+        /// PB-12: signed in, but an organization requires two-factor sign-in and it is off: the setup on the sign-in
+        /// screen, before onboarding and Home (never during a call).
+        case twoFactorSetup
     }
-    public static func gate(sessionKnown: Bool, signedIn: Bool, onboarded: Bool, callLive: Bool) -> Gate {
+    public static func gate(sessionKnown: Bool, signedIn: Bool, onboarded: Bool, callLive: Bool,
+                            twoFactorSetup: Bool = false) -> Gate {
         guard sessionKnown else { return .loading }
         guard signedIn else { return callLive ? .afterCall : .signIn }
+        if twoFactorSetup && !callLive { return .twoFactorSetup }
         return onboarded ? .home : .onboarding
     }
 }

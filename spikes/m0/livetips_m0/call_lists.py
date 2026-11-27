@@ -181,13 +181,13 @@ def task_line(t: dict) -> str:
     return (t["owner"] + ": " if t["owner"] else "") + t["text"] + (" (due: " + t["due"] + ")" if t["due"] else "")
 
 
-def resolve(situations: List[dict], notes: Optional[str]) -> Dict:
-    """CallLists.resolve: `situations` every situation line of the call in file order, `notes` the notes text."""
+def resolve(situations: List[dict], notes: Optional[str], mn: Optional[dict] = None) -> Dict:
+    """CallLists.resolve: `situations` every situation line of the call in file order, `notes` the notes text.
+    PB-127: `mn` the Meeting notes already parsed (the Notion page), used when `notes` is not given."""
     out = {"decisions": [], "decision_items": [], "tasks": [], "risks": [], "risk_items": [],
            "decisions_from": "none", "tasks_from": "none", "risks_from": "none"}
     edits = [s for s in situations if s.get("source") == "call_page"]
     live = next((s for s in reversed(situations) if s.get("source") != "call_page"), None)
-    mn = None
     if notes is not None:
         from .callnotes import parse_meeting
         mn = parse_meeting(notes)
@@ -202,8 +202,8 @@ def resolve(situations: List[dict], notes: Optional[str]) -> Dict:
     e = pm_edit("decisions")
     if e is not None:
         out["decision_items"], out["decisions_from"] = decision_items(e.get("decisions"), e.get("decision_owners")), "pm"
-    elif mn and decision_items(mn["decisions"]):
-        out["decision_items"], out["decisions_from"] = decision_items(mn["decisions"]), "notes"
+    elif mn and decision_items(mn.get("decisions") or []):
+        out["decision_items"], out["decisions_from"] = decision_items(mn.get("decisions") or []), "notes"
     elif live is not None and decision_items(live.get("decisions")):
         out["decision_items"], out["decisions_from"] = decision_items(live.get("decisions")), "live"
     elif notes is not None and clean(legacy(notes, ["decisions", "рішення"])):
@@ -219,7 +219,7 @@ def resolve(situations: List[dict], notes: Optional[str]) -> Dict:
         out["risk_items"], out["risks_from"] = [{"t": "", "text": x} for x in clean(_whats(live.get("risks")))], "live"
     out["risks"] = [i["text"] for i in out["risk_items"]]
 
-    nt = dedup([x for x in (task(i["text"], i.get("t", "")) for i in (mn["actions"] if mn else [])) if x])
+    nt = dedup([x for x in (task(i["text"], i.get("t", "")) for i in ((mn.get("actions") or []) if mn else [])) if x])
     lt = live_tasks(live) if live is not None else []
     gt = dedup([x for x in (task(l) for l in legacy(notes, ["action items", "задачі", "завдання"])) if x]) if notes is not None else []
     for name, ts in (("notes", nt), ("live", lt), ("legacy", gt)):

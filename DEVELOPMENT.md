@@ -228,7 +228,7 @@ PM's edits survive a refresh, Google uses no restricted scope.
 
 | Part | Where | What |
 |---|---|---|
-| Sidecar package | `spikes/m0/livetips_m0/sheet/` | `schema.py` (validator), `presets.py` (rules + the PM's presets), `readiness.py` (rules, auto questions, stale), `merge.py` (`protect_edits`), `sources.py` (link kinds, access, fix actions, Move to Sources, candidates with "why"), `readers.py` (pdf, pptx in `presentation.xml` order, xlsx, docx, csv, md, txt, html; stdlib only), `size.py` (tokens per script, windows, plans), `prompt.py` (one contract for all routes), `build.py` (passes, merge, conflicts, refresh diff, the report), `derive.py` (files for the live layer), `web.py` + `linkedin.py` (crawl plan, robots.txt, captured pages, the profile parser), `lookup.py` (the folder search during a call: `FolderIndex` reads the folders once in the background at call start, refreshed lazily after 300 s; a search has `lookup_max_s`, default 1 s), `aftercheck.py` (questions and best outcome after the call) |
+| Sidecar package | `spikes/m0/livetips_m0/sheet/` | `schema.py` (validator), `presets.py` (rules + the PM's presets), `readiness.py` (rules, auto questions, stale), `method_gaps.py` (PB-112, Sales on only: a question and a Gaps row per open criterion of the call's method, `value.ask` for "Unknown, ask on the call"; words and places in `rules/sales.yaml > prep.gaps`), `merge.py` (`protect_edits`), `sources.py` (link kinds, access, fix actions, Move to Sources, candidates with "why"), `readers.py` (pdf, pptx in `presentation.xml` order, xlsx, docx, csv, md, txt, html; stdlib only), `size.py` (tokens per script, windows, plans), `prompt.py` (one contract for all routes), `build.py` (passes, merge, conflicts, refresh diff, the report), `derive.py` (files for the live layer), `web.py` + `linkedin.py` (crawl plan, robots.txt, captured pages, the profile parser), `lookup.py` (the folder search during a call: `FolderIndex` reads the folders once in the background at call start, refreshed lazily after 300 s; a search has `lookup_max_s`, default 1 s), `aftercheck.py` (questions and best outcome after the call) |
 | Rules | `rules/meeting-sheet.yaml` | The block library (title, fields, `only_if_data`, which live file a block feeds), the presets (blocks, quick or expert, readiness rules), the readiness rules, settings (`stale_months: 6`, `remind_minutes: 30`, `default_mode` rules, auto questions), the qualification methods (names from `rules/sales.yaml`) |
 | Windows | `rules/ai.yaml > windows` | Context window, output and reserve per route and model, from the providers' documentation; `pass_cap` 250,000 tokens per pass, `near_share` 0.8; unverified numbers are marked `unverified: true` |
 | Swift models | `LiveTipsCore/MeetingSheet.swift`, `SheetPipeline.swift`, `MeetingSheetOps.swift`, `BrowserCapture.swift` | Codable models with tolerant enums (an unknown value round-trips), the pure logic of Quick/Expert, diff counts, edits, export, the browser's plan and contact scrubber |
@@ -265,7 +265,8 @@ pages from the Pacenote browser to `live/sources/`. After a call: `<stem>.sheet-
 
 **Schema v1** (`"schema": "pacenote.sheet/1"`): `sheet` {id, title, meeting_ref, mode quick|expert, preset, language,
 route, project, call_type, audience, participants, goal, blocks[], sources[], size_report, readiness, versions[],
-built_at, refreshed_at, diff}; `block` {id, type, title, visible, only_if_data, order, method, facts[],
+built_at, refreshed_at, diff, deleted_facts[] (PB-100: ids the person deleted; Refresh and auto questions keep them
+out, and the older values whose superseded_by is one of them)}; `block` {id, type, title, visible, only_if_data, order, method, facts[],
 edited_by_user}; `fact` {id, label, text, source_ids[], locator {quote, line, page, url, slide, cell}, checked_at,
 status found|not_found|needs_check|conflict|stale|edited, conflict_with[], origin model|user|readiness, value {level,
 key, owner, due}, diff}; `source` {id, n, type, uri|path, title, size_tokens, chars, access ok|denied|unsupported|
@@ -347,6 +348,57 @@ The sign-in is separate from the Google accounts in Integrations on purpose: a p
 keep calendars and Drive on another. The server checks the ID token's `aud` against `PN_GOOGLE_CLIENT_IDS`, which the
 deploy takes from `PACENOTE_GOOGLE_CLIENT_ID`, the same value `bundle.sh` writes into `google_oauth.json`. Nothing
 about calls is sent yet (B8).
+
+### Two-factor sign-in (PB-12, owner 25.11)
+
+TOTP (RFC 6238: SHA-1, 6 digits, 30 s), 10 one-time recovery codes, replace, turn off, the organization policy and the
+staff reset. The server keeps the secret and the hashed recovery codes and checks every code; the app shows, asks and
+sends. **The server and console part is in the server repository and was not in this branch.** The contract below is
+what the app expects (`LiveTipsCore/TwoFactor.swift`); the server PR must match it or this file changes with it.
+
+| What | Contract the app uses |
+|---|---|
+| State | `/v1/me` `auth.two_factor`: `enabled` (bool, required), `required` (an organization or the staff rule), `offer` (offer enrolment once, set by a support reset), `recovery_codes_left`, `enabled_at`. No `two_factor`: the section shows only the Touch ID switch, nothing else changes |
+| Sign-in | A right password on `POST /v1/auth/email/login`, `/v1/auth/password/reset` or `/v1/auth/google/link` answers 401 `type: two_factor_required` with `challenge_id` and `expires_in` (default 300). Then `POST /v1/auth/two-factor/verify` `{challenge_id, code}` or `{challenge_id, recovery_code}` gives the TokenPair. Errors: `invalid_code` (`attempts_left`), `code_expired` or `challenge_expired` (back to the password), 429 `locked` with `Retry-After` (same counter as passwords). Google sign-in never gets a challenge |
+| Turn on | `POST /v1/me/two-factor/setup` `{}` gives `{setup_id, secret (Base32), otpauth_uri}`; the app keeps `otpauth_uri` only when it is TOTP / SHA1 / 6 / 30 with the same secret, else builds it. `POST /v1/me/two-factor/confirm` `{setup_id, code}` turns it on and returns `recovery_codes` (10) |
+| Replace | `setup` with `{code}` or `{recovery_code}` while on; the old secret stays valid until `confirm`, which swaps them (no new recovery codes) |
+| Recovery codes | `POST /v1/me/two-factor/recovery-codes` with `{code}` or `{recovery_code}`: a new set of 10, the old set stops working. Recovery codes hold a letter; the app sends them lowercased, letters and digits only |
+| Turn off | `DELETE /v1/me/two-factor` with `{code}` or `{recovery_code}`; 403 `two_factor_required_by_org` while required |
+| Wrong code in Settings | confirm, setup with proof, recovery-codes and turn off answer a wrong code with 403 `invalid_code` (`attempts_left` optional), never 401: the app reads a 401 as an expired token, refreshes it and sends the same request again, which would spend a second attempt |
+| Required, not set up | The server may refuse any other route of that account with 403 `two_factor_enrollment_required`; `/v1/me`, the two-factor routes, token refresh and sign-out must stay open. The app treats it like `required` in `/v1/me`. The server sets `required` only for accounts with a password (two-factor sign-in guards email and password; a Google-only account is never held on the gate) |
+
+The app: `SignInWindow.swift` (step `twoFactor`, analytics sub `code` so the catalog stays as it is; `enrollStep`, the
+setup gate), `PacenoteAccount.swift` (`pendingTwoFactor`, `verifyTwoFactor`, the settings calls; a reset or a Google link
+that ends with the code records its events after the code; `askTwoFactorIfNeeded`: an offer opens Settings > Account
+once per launch, never during a call (`UpdateService.callIsLive`); a requirement turns on `twoFactorGate`). The gate
+(`PacenoteServer.gate` case `twoFactorSetup`, `gatedToSignIn`): while an organization requires two-factor sign-in and it
+is off, the sign-in window shows the setup with Sign out in place of Cancel, and Home, onboarding, Settings and a new
+call wait; a live call is never cut (the gate comes after it). It stays until the person closes the setup, so the
+recovery codes are shown first; closing it while still off starts the setup again. `TwoFactorSettings.swift` (the
+section and the sheet; the QR is drawn with CoreImage on the Mac; Copy marks the clipboard
+`org.nspasteboard.ConcealedType`). Touch ID or the Mac password (`SecretStore.Key.signInLock`, LocalAuthentication
+`.deviceOwnerAuthentication`): with it on, the saved session read at start waits in `lockedSession` and the sign-in
+screen offers Unlock (asked by itself once per start); nothing reaches the server before that. An item that is there
+but cannot be read counts as on. It is a screen lock: the session item in the Keychain has no Touch ID access control
+(the combined secrets item would then ask for every key); a follow-up if that is wanted. CoreChecks `twoFactorPB12`.
+
+### Service emails (PB-14, owner 25.11)
+
+The emails (invitation, 2FA recovery code, security notices, inactive account warnings, plan request, new device
+sign-in) are sent by the server (`pacenote_server/mail.py`: capture mode, suppression list, `mail_log`, the Platform >
+Style look, EN and UK templates) and are built in the server repository. **They are not in this branch.** The app part
+is the invitation's Accept link; the contract the server email must follow:
+
+| What | Contract the app uses |
+|---|---|
+| Link | `pacenote://invite/<invite id>`, the id the lower-case UUID of `GET /v1/invites` `id` (`LiveTipsCore/CallLink.swift`, `InviteLink.url`). One trailing `/` is accepted; the server builds the link without it. Anything else after `invite/` (not a UUID, a nested path, no id) is a damaged invite link: it waits the same way and gets the "no longer open" notice on Home, never the call link one (`InviteLink.pick`, `isInvite`). An invite link among the opened URLs wins over a call link |
+| In the email | Accept points to a console page that tries the link and, without the app, offers the console sign-up; the app link is never the only way |
+| What the app does | Waits for sign-in, a required 2FA setup, onboarding and Home like a call link (`pendingInviteLink`, `CallLink.stillWanted`, 3 minutes; `InviteLink.step`), then `GET /v1/invites` (`PacenoteAccount.inviteLinkProblem`) and Settings > Account, where the open invite is on top with Join... It never accepts: any web page can open a `pacenote://` link, so joining stays a click in the app |
+| After the server answers | The app checks again (`InviteLink.after`): a newer link (invite or call) came during the request: this answer is dropped, the newest link wins; the app left Home (sign-out, a required 2FA setup; a live call alone does not, like a call link): the link waits again, still dropped 3 minutes after it first came; else the screen opens |
+| Not open | The id is not among the open invites after a good load: Home with the notice `org.invite.link.notOpen` (expired after 14 days, answered, withdrawn or sent to another email; ask for a new one). No answer from the server, or a 200 answer that is not a JSON list (`PacenoteServer.inviteList`): Settings > Account, nothing is claimed |
+
+For the language of the emails the app sends `locale` (`en` or `uk`, the app language) only at register and forgot
+password; a later change of the app language does not reach the server. CoreChecks `inviteLinkPB14`.
 
 ## Plans and entitlements (0.19.0, B3; server 0.9.0, D41, D42)
 
@@ -515,6 +567,31 @@ by hand and never lists `live/` directly.
 - **Skill and tools.** `skill/SKILL.md` (section Call folders), `recorder/bin/lt` and the sidecars write into the call
   folder (`mkdir -p .work` first) and take paths only from `lt start` or `status.json`.
 - **Checks.** CoreChecks `callFolders`, `callFoldersB4`; pytest `spikes/m0/tests/test_call_folders.py`.
+
+## Responsiveness (PB-99, owner 25.11)
+
+The target: a click shows something within 100 ms, and the main thread is not busy for more than 250 ms on Home and
+Get ready. How to check it on a real Mac: use those screens, then `grep "stall:" logs/app.log`.
+
+- **Measuring.** `MainThreadWatch` (`LiveTips/Responsiveness.swift`, started at launch, off in the shot harness) posts a
+  probe to the main thread every 0.1 s from a background queue, one at a time; a probe that waits more than 250 ms
+  (`StallMeter.budget`) writes `stall: main thread busy <ms> ms (screen <last screen_view name>)` to `logs/app.log`.
+  A stall from about 350 ms on is always caught, a shorter one sometimes; the number is a lower bound.
+- **Start call.** `AppDelegate.launchAsync` (Home hero, the Home auto-start banner, the upcoming call page, Get ready)
+  answers the refusals at once (module, sign-in, base set), then runs `CallEngine.preflight()` (core file check, audio
+  helper probe up to 4 s, Local AI wake up to 6 s) off the main thread and the rest of `launch` on it with
+  `start(preflighted: true)`. `CallStartState` (a `PendingGate`) shows Starting… on every Start button (a spinner on all
+  but the Home hero's primary button) and drops a second click until the start ends. The other callers (menu bar panel,
+  Start call form, the tips window's switch) keep the sync `launch`, which answers Starting… while an async start runs.
+  `adoptPrep` no longer waits for `lt prep-check` on the main thread: the tips window, the tips engine and the consent
+  come after it, in the old order; a check still running after 20 s is given up (`PrepDoneOnce`, one app.log line), so
+  the call goes on.
+- **Get ready.** A second Get ready on the same call (model id or calendar event) brings the open window forward
+  (`SheetPrepWindow.openWindow`): no second window, no second Up next entry. `SheetCLI.run` writes the request and
+  builds the process (config, Keychain environment) off the main thread unless the caller passes `started`.
+  `SheetFiles.earlier` is kept 3 s per call like `path`.
+- **Checks.** CoreChecks `responsivenessPB99` (the gate, the 250 ms budget, the log line, the prep completion running
+  once, no sync `launch` in Home, the auto-start banner, the call page and Get ready).
 
 ## Build cache
 
