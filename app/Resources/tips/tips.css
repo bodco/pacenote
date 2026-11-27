@@ -961,6 +961,8 @@ body.card .tcard{display:block;position:relative;margin:0;padding:14px 16px 12px
 [data-style="volya"] .btn2:hover,[data-style="volya"] .help:hover,[data-style="volya"] .endcall:hover,[data-style="volya"] .tc-b:hover,[data-style="volya"] .dk-b:not(.pri):not([aria-pressed="true"]):hover{background:var(--pn-surface);border-color:var(--pn-link);color:var(--pn-ink)}
 /* End call is never red: a white button like Help now; red stays for the recording dot and the record button */
 [data-style="volya"] .tc-end:hover,[data-style="volya"] .tc-link.tc-danger{color:var(--pn-ink)}
+/* the confirmation under the header (End call and every other ask with the danger role): a button in the text colour, not red */
+[data-style="volya"] .sys.ask .sbtn.danger,[data-style="volya"] .sys.ask .sbtn.danger:hover{background:var(--pn-ink);color:var(--pn-surface);border-color:var(--pn-ink)}
 [data-style="volya"] .tc-b.on,[data-style="volya"] .dk-b[aria-pressed="true"],[data-style="volya"] .dk-b.pri{background:var(--pn-accent);border-color:var(--pn-accent);color:var(--pn-on-accent)}
 /* header tools: states are a chip with a frame, never a filled plate */
 [data-style="volya"] .icon-btn{border-radius:var(--pn-radius-button)}
@@ -993,9 +995,12 @@ body.card .tcard{display:block;position:relative;margin:0;padding:14px 16px 12px
 [data-style="volya"] .present .over,[data-style="volya"] .pm-clock .clock.over,[data-style="volya"] .dk-rem.warn,[data-style="volya"] .dk-rem.neg{color:var(--pn-ink);border-color:var(--pn-notready)}
 [data-style="volya"] .dk-num{border-radius:var(--pn-radius-tile)}
 [data-style="volya"] .dk-card.cur .dk-head .dk-num{background:var(--pn-accent);color:var(--pn-on-accent)}
+[data-style="volya"] .dk-card.other.cur .dk-head .dk-num{background:var(--pn-ink3);color:var(--pn-surface)}
 [data-style="volya"] .dk-seg{border-radius:99px}
 [data-style="volya"] .dk-seg.done,[data-style="volya"] .dk-seg.cur{background:var(--pn-accent)}
-[data-style="volya"] .dk-seg.o.done,[data-style="volya"] .dk-seg.o.cur{background:var(--pn-notready)}
+[data-style="volya"] .dk-seg.o.done,[data-style="volya"] .dk-seg.o.cur{background:var(--pn-ink3)}
+/* the split view: the slide pane stays a rounded framed card, also with the panes swapped */
+[data-style="volya"] .app.pm-split .present.pm.dk,[data-style="volya"] .app.pm-split.pm-swap .present.pm.dk{border:var(--v-frame);border-radius:var(--pn-radius-card)}
 [data-style="volya"] .dk-who{border-radius:var(--pn-radius-chip)}
 [data-style="volya"] .dk-who.me{color:var(--pn-link);border-color:var(--pn-link)}
 [data-style="volya"] .dk-who.other{color:var(--pn-ink3);border-color:var(--pn-ink3)}

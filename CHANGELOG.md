@@ -39,8 +39,10 @@ Pacenote. Earlier versions are described in the commit messages and in
   tip is a rounded card on the light turquoise or blue surface, buttons are rounded (the main one turquoise, the rest
   white with a 2 pt frame), tabs and filters are chips with the chosen one in turquoise, and the call time, the slide
   timer and the time left are small chips instead of big numbers. **End call is no longer red** in Volya (a white
-  button like Help now; red stays only for the recording dot and the record button). A colleague's slide shows in
-  grey and mine in the accent. The compact card and the After the call view are rounded cards (glass in Dark, without
+  button like Help now, and its confirmation under the header is a button in the text colour, as is every other confirmation
+  that used to be red; red stays only for the recording dot and the record button). A colleague's slide shows in
+  grey and mine in the accent: the badge, the current slide number and the slide track. In the split view the slide
+  pane is a rounded framed card, also with the panes swapped. The compact card and the After the call view are rounded cards (glass in Dark, without
   any blur, so the window stays cheap during a call). The floating strip is 60 pt wide with 42 pt buttons of radius 12
   and an End button whose stop icon is no longer red, and the What to record picker has rounded lists, previews and a 2 pt turquoise frame on the
   chosen row. Roadbook, Broadsheet and Classic are unchanged; no new texts.

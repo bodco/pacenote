@@ -182,3 +182,156 @@ def test_no_inherited_heavy_weight_survives_in_volya():
     assert re.search(r'\.tab\[aria-selected="true"\]\{[^}]*font-weight:600', css)
     assert re.search(r'\.tc-tip\.xlong \.tc-key\{font-weight:600', css)
     assert ':not([aria-pressed="true"]):hover' in css
+
+
+# --- review round 1: the cascade, resolved over the whole tips.css (no browser in the gate) ---
+# A small resolver: an element path (root first) of nodes {tag, cls, attrs, states}; a selector part matches
+# right to left with descendant combinators; the winner is !important, then specificity, then source order.
+
+_TOK = re.compile(r'\*|[a-zA-Z][\w-]*|\.[\w-]+|#[\w-]+|\[[\w-]+(?:="[^"]*")?\]|:not\([^()]*\)|::?[\w-]+(?:\([^()]*\))?')
+
+
+def _node(tag, cls="", states=(), **attrs):
+    return {"tag": tag, "cls": set(cls.split()), "attrs": {k.replace("_", "-"): v for k, v in attrs.items()}, "states": set(states)}
+
+
+def _add(*specs):
+    return tuple(map(sum, zip((0, 0, 0), *specs)))
+
+
+def _simple(tok, n):
+    """(matches, specificity) of one simple selector against a node."""
+    if tok == "*":
+        return True, (0, 0, 0)
+    if tok.startswith("."):
+        return tok[1:] in n["cls"], (0, 1, 0)
+    if tok.startswith("#"):
+        return n["attrs"].get("id") == tok[1:], (1, 0, 0)
+    if tok.startswith("["):
+        m = re.match(r'\[([\w-]+)(?:="([^"]*)")?\]', tok)
+        k, v = m.group(1), m.group(2)
+        return (k in n["attrs"] and (v is None or n["attrs"][k] == v)), (0, 1, 0)
+    if tok.startswith(":not("):
+        inner = [_simple(t, n) for t in _TOK.findall(tok[5:-1])]
+        return not all(ok for ok, _ in inner), _add(*[s for _, s in inner])
+    if tok.startswith("::"):
+        return False, (0, 0, 1)
+    if tok.startswith(":"):
+        name = tok[1:]
+        return (n["tag"] == "html" if name == "root" else name in n["states"]), (0, 1, 0)
+    return n["tag"] == tok, (0, 0, 1)
+
+
+def _compound(c, n):
+    res = [_simple(t, n) for t in _TOK.findall(c)]
+    return all(ok for ok, _ in res), _add(*[s for _, s in res])
+
+
+def _match(part, path):
+    comps = part.replace(">", " ").split()
+    ok, spec = _compound(comps[-1], path[-1])
+    if not ok:
+        return None
+    total, i = spec, len(path) - 2
+    for c in reversed(comps[:-1]):
+        while i >= 0 and not _compound(c, path[i])[0]:
+            i -= 1
+        if i < 0:
+            return None
+        total = _add(total, _compound(c, path[i])[1])
+        i -= 1
+    return total
+
+
+def _flat_rules(css):
+    css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    css = re.sub(r"@[^{;]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}", "", css)   # @media, @keyframes, @font-face: outside the base cascade
+    return [(m.group(1).strip(), m.group(2)) for m in re.finditer(r"([^{}]+)\{([^{}]*)\}", css)]
+
+
+def win(path, names, css=None):
+    """The winning (property, value) among the given property names for the last node of the path."""
+    best = None
+    for order, (sel, body) in enumerate(_flat_rules(TIPS_CSS if css is None else css)):
+        specs = [s for s in (_match(p.strip(), path) for p in sel.split(",")) if s is not None]
+        if not specs:
+            continue
+        for decl in body.split(";"):
+            if ":" not in decl:
+                continue
+            k, v = decl.split(":", 1)
+            k = k.strip()
+            if k in names:
+                key = ("!important" in v, max(specs), order)
+                if best is None or key >= best[0]:
+                    best = (key, k, v.replace("!important", "").strip())
+    return best and (best[1], best[2])
+
+
+BG = ("background", "background-color")
+
+
+def _root(theme):
+    return [_node("html", data_style="volya", data_theme=theme), _node("body")]
+
+
+def test_resolver_sees_the_shared_red_confirm_and_square_split():
+    # the resolver itself: without the Volya style the shared rules win (red confirm, square split pane)
+    base = [_node("html", data_theme="light"), _node("body")]
+    assert win(base + [_node("section", "sys ask"), _node("div", "strip"), _node("button", "sbtn danger")], BG) == ("background", "var(--pn-rec,var(--danger-text))")
+    assert win(base + [_node("div", "app pm-split", id="app"), _node("section", "present pm dk", id="present")], ("border-radius",)) == ("border-radius", "0")
+
+
+def test_end_call_confirm_is_not_red_in_volya_light_and_dark_and_on_hover():
+    for theme in ("light", "dark"):
+        for states in ((), ("hover",)):
+            p = _root(theme) + [_node("section", "sys ask", id="askStrip"), _node("div", "strip"), _node("button", "sbtn danger", states)]
+            assert win(p, BG) == ("background", "var(--pn-ink)"), (theme, states, win(p, BG))
+            assert win(p, ("color",)) == ("color", "var(--pn-surface)")
+            border = win(p, ("border", "border-color"))[1]
+            assert "rec" not in border and "danger" not in border, border
+    # Cancel stays a quiet transparent button, so the two are told apart
+    cancel = _root("light") + [_node("section", "sys ask"), _node("div", "strip"), _node("button", "sbtn ghostish")]
+    assert win(cancel, BG)[1] == "transparent"
+    # the role and the action are kept: tips.js still marks the danger button and sends its id
+    assert "b.role === 'danger' ? ' danger'" in TIPS_JS and 'data-act="ask-b" data-b="${esc(b.id)}"' in TIPS_JS
+
+
+def test_split_slide_pane_is_a_rounded_framed_card_also_swapped():
+    for theme in ("light", "dark"):
+        for app_cls in ("app pm-split", "app pm-split pm-swap"):
+            p = _root(theme) + [_node("div", app_cls, id="app"), _node("section", "present pm dk sv", id="present")]   # tips.js: 'present pm dk sv' in the split view
+            assert win(p, ("overflow-y", "overflow"))[1] in ("auto", "hidden")   # the content is clipped to the rounded corners
+            assert win(p, ("border-radius",)) == ("border-radius", "var(--pn-radius-card)"), (theme, app_cls)
+            for side in ("top", "right", "bottom", "left"):
+                fam = ("border", "border-" + side, "border-" + side + "-width", "border-" + side + "-style", "border-" + side + "-color",
+                       "border-width", "border-style", "border-color")
+                assert win(p, fam) == ("border", "var(--v-frame)"), (theme, app_cls, side, win(p, fam))
+
+
+def test_slide_indicators_colleague_ink3_mine_accent():
+    for theme in ("light", "dark"):
+        for app_cls in ("app", "app pm-split", "app pm-split pm-swap"):
+            pre = _root(theme) + [_node("div", app_cls, id="app"), _node("section", "present pm dk", id="present")]
+            track = pre + [_node("div", "dk-top"), _node("div", "dk-track", id="dkTrack")]
+            for state in ("cur", "done"):
+                assert win(track + [_node("button", "dk-seg " + state)], BG) == ("background", "var(--pn-accent)"), (theme, app_cls, state)
+                assert win(track + [_node("button", "dk-seg o " + state)], BG) == ("background", "var(--pn-ink3)"), (theme, app_cls, state)
+            cards = pre + [_node("div", "dk-cards", id="dkCards")]
+            mine = cards + [_node("section", "dk-card cur"), _node("div", "dk-head"), _node("span", "dk-num")]
+            other = cards + [_node("section", "dk-card cur other"), _node("div", "dk-head"), _node("span", "dk-num")]
+            assert win(mine, BG) == ("background", "var(--pn-accent)")
+            assert win(other, BG) == ("background", "var(--pn-ink3)")
+            assert win(other, ("color",)) == ("color", "var(--pn-surface)")
+            badge = cards + [_node("section", "dk-card cur other"), _node("div", "dk-head"), _node("span", "dk-who other")]
+            assert win(badge, ("color",)) == ("color", "var(--pn-ink3)")
+
+
+def test_colleague_number_text_is_readable_on_ink3():
+    # Volya Light ink3 #6B6B6B on the surface #FFFFFF; Dark ink3 #CACACA with the surface #0A3142
+    tokens = (APP / "Resources" / "tips" / "tokens.css").read_text()
+    for blk, ink3, surf in (('[data-style="volya"][data-theme="light"]', "6B6B6B", "FFFFFF"), ('[data-style="volya"][data-theme="dark"]', "CACACA", "0A3142")):
+        body = tokens[tokens.index(blk + "{"):]
+        body = body[:body.index("}")]
+        assert "--pn-ink3:#" + ink3 in body and "--pn-surface:#" + surf in body
+        assert _ratio(ink3, surf) >= 4.5, (blk, _ratio(ink3, surf))
