@@ -73,6 +73,25 @@ func evidencePrepS3PB53() {
     expect(EvidencePrep.excludePaths(sources: refs, remembered: ["/w/Acme/agenda.md", "/w/Acme/old.md"]) ==
            ["/w/Acme/notes.md", "/w/Acme/old.md", "https://docs.google.com/document/d/abc/edit"],
            "g3 s3: a file unticked in an earlier sheet of the series stays excluded unless it is ticked now")
+    // round 2: a pathless Tracker goes as "tracker", an empty path falls back to the link, LinkedIn never goes
+    let tr = [EvidencePrep.DraftRef(type: "tracker", path: nil, uri: nil, checked: false),
+              EvidencePrep.DraftRef(type: "web", path: "", uri: "https://acme.example.com/pricing", checked: false),
+              EvidencePrep.DraftRef(type: "web", path: "  ", uri: "https://acme.example.com/about", checked: true)]
+    expect(EvidencePrep.excludePaths(sources: tr) == ["https://acme.example.com/pricing", "tracker"],
+           "g3 s3: an unticked pathless Tracker reaches exclude_paths as \"tracker\", an empty path goes by its link")
+    expect(EvidencePrep.excludePaths(sources: [EvidencePrep.DraftRef(type: "tracker", path: nil, uri: nil, checked: true)],
+                                     remembered: ["tracker"]).isEmpty,
+           "g3 s3: a Tracker ticked again takes the remembered \"tracker\" out")
+    expect(EvidencePrep.excludePaths(sources: [EvidencePrep.DraftRef(type: "tracker", path: "/w/Acme/tracker.md", uri: nil, checked: false)])
+           == ["/w/Acme/tracker.md"], "g3 s3: a Tracker with a path goes by its path")
+    let li = [EvidencePrep.DraftRef(type: "linkedin", path: nil, uri: "https://www.linkedin.com/in/emily-carter", checked: false),
+              EvidencePrep.DraftRef(type: "linkedin_manual", path: nil, uri: nil, checked: false),
+              EvidencePrep.DraftRef(type: "web", path: nil, uri: "https://linkedin.com/in/david-miller", checked: false)]
+    expect(EvidencePrep.excludePaths(sources: li, remembered: ["https://www.linkedin.com/in/sarah-jones"]).isEmpty,
+           "g3 s3: a skipped LinkedIn profile never reaches exclude_paths (new or remembered), so stored web pages stay")
+    let ukCount = EvidenceSourcesText.count(9, 3700, locale: "uk")
+    expect(EvidenceSourcesText.count(9, 3700).vars["t"] == "3,700" && ukCount.vars["t"].map { !$0.contains(",") && $0.hasPrefix("3") && $0.hasSuffix("700") } == true,
+           "g3 s3: the token count uses the PM's group separator (3,700 in English, no comma in Ukrainian)")
     var u: [String] = []
     u = EvidencePrep.toggled(u, itemID: "5f0c2a91d3e84b07", ticked: false)
     u = EvidencePrep.toggled(u, itemID: "s-ev-5f0c2a91d3e84b07", ticked: false)

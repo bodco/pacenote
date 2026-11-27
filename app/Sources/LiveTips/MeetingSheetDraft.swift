@@ -481,7 +481,7 @@ final class SheetDraft: ObservableObject {
 
     /// The PM's choices for this sheet: the block switch, the unticked items and every source unticked here.
     var evidenceChoices: EvidencePrep.Choices {
-        let refs = sources.map { EvidencePrep.DraftRef(path: $0.path, uri: $0.uri, checked: $0.checked) }
+        let refs = sources.map { EvidencePrep.DraftRef(type: $0.type, path: $0.path, uri: $0.uri, checked: $0.checked) }
         return EvidencePrep.Choices(off: evidenceOff ? true : nil, unticked: evidenceUnticked,
                                     excludePaths: EvidencePrep.excludePaths(sources: refs, remembered: evidencePaths))
     }

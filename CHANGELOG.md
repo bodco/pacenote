@@ -46,7 +46,8 @@ Pacenote. Earlier versions are described in the commit messages and in
   and the preparation request is the same as before. With it on, Expert step 3 has a row "Related evidence (project
   memory)" that says how ready the memory is and how many items the build would add; Show items lists each item
   with why it is there, all ticked: untick an item, or the whole row to prepare this sheet without project memory.
-  A source you untick in step 3 is also kept out of the block, so it never brings back a file you took out, and the
+  A source you untick in step 3 is also kept out of the block, so it never brings back a file you took out (the
+  Tracker too: unticked, the block adds no Tracker or register items), and the
   series remembers your unticked items, files and the switch for its next sheet. The sheet's Sources tab shows the
   same row with its readiness, "9 items, about 3,700 tokens", and when it applies that the block did not fit the
   chosen AI, that items changed in their files after the preparation, or that items were removed (a call hidden, a

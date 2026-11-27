@@ -83,25 +83,39 @@ public enum EvidencePrep {
 
     /// A source of the wizard, as far as the block needs it.
     public struct DraftRef: Equatable {
+        public var type: String?
         public var path: String?
         public var uri: String?
         public var checked: Bool
-        public init(path: String?, uri: String?, checked: Bool) { self.path = path; self.uri = uri; self.checked = checked }
+        public init(type: String? = nil, path: String?, uri: String?, checked: Bool) {
+            self.type = type; self.path = path; self.uri = uri; self.checked = checked
+        }
+        /// The form the build's converter reads (spec 5.1 step 6): the path; an empty path counts as none, so a
+        /// researched page goes by its link; a pathless Tracker is the literal "tracker". A LinkedIn profile has no
+        /// key: the store never holds it, and its link (no ext_id) would take out every stored web page.
         var key: String? {
-            let k = (path ?? uri ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            return k.isEmpty ? nil : k
+            let p = (path ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !p.isEmpty { return p }
+            if type == "tracker" { return "tracker" }
+            if type == "linkedin" || type == "linkedin_manual" { return nil }
+            let u = (uri ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if u.isEmpty || EvidencePrep.isLinkedIn(u) { return nil }
+            return u
         }
     }
 
-    /// `evidence.exclude_paths`: every source the PM unticked in the wizard (a path, or the link of a pathless source),
-    /// plus the remembered ones of the series that are not ticked now. Never a source that was only never ticked (a
-    /// candidate the PM did not take), so the block is not cut down to nothing.
+    static func isLinkedIn(_ s: String) -> Bool { s.lowercased().contains("linkedin.com/") }
+
+    /// `evidence.exclude_paths`: every source the PM unticked in the wizard (a path, or the link of a pathless source,
+    /// or "tracker"), plus the remembered ones of the series that are not ticked now. Never a source that was only never
+    /// ticked (a candidate the PM did not take), so the block is not cut down to nothing, and never a LinkedIn link
+    /// (also not one remembered by an earlier build).
     public static func excludePaths(sources: [DraftRef], remembered: [String] = []) -> [String] {
         let ticked = Set(sources.filter(\.checked).compactMap(\.key))
         var out = Set(sources.filter { !$0.checked }.compactMap(\.key))
         for r in remembered {
             let k = r.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !k.isEmpty && !ticked.contains(k) { out.insert(k) }
+            if !k.isEmpty && !ticked.contains(k) && !isLinkedIn(k) { out.insert(k) }
         }
         return out.sorted()
     }
@@ -321,14 +335,14 @@ public enum EvidenceSourcesText {
             if parent.readiness == "off" { return [Line("ev.src.off")] }
             let used = children.filter { $0.used != .skipped }
             var out: [Line] = []
-            if !used.isEmpty { out.append(count(used.count, used.compactMap(\.sizeTokens).reduce(0, +))) }
+            if !used.isEmpty { out.append(count(used.count, used.compactMap(\.sizeTokens).reduce(0, +), locale: locale)) }
             out.append(Line("ev.src.notSaved"))
             return out
         }
         var out = readiness(snap.readiness, client: snap.client, locale: locale, tz: tz)
         if ["off", "unavailable", "empty"].contains(snap.readiness.cls) { return out }
         let live = children.filter { c in snap.items.contains { $0.itemID == (c.itemID ?? "") } }
-        if !live.isEmpty { out.append(count(live.count, live.compactMap(\.sizeTokens).reduce(0, +))) }
+        if !live.isEmpty { out.append(count(live.count, live.compactMap(\.sizeTokens).reduce(0, +), locale: locale)) }
         else if snap.items.isEmpty && snap.removed.isEmpty { out.append(Line("ev.src.none")) }
         if parent.used == .notUsed && !live.isEmpty { out.append(Line("ev.src.leftOut")) }
         if snap.truncated { out.append(Line("ev.src.truncated")) }
@@ -352,9 +366,10 @@ public enum EvidenceSourcesText {
         return (plain, p, sources.filter { $0.type.rawValue == "evidence_item" }.sorted { $0.n < $1.n })
     }
 
-    /// "9 items, about 3,700 tokens".
-    public static func count(_ n: Int, _ tokens: Int) -> Line {
-        let f = NumberFormatter(); f.numberStyle = .decimal; f.locale = Locale(identifier: "en_US")
+    /// "9 items, about 3,700 tokens" (in Ukrainian with the Ukrainian group separator).
+    public static func count(_ n: Int, _ tokens: Int, locale: String = "en") -> Line {
+        let f = NumberFormatter(); f.numberStyle = .decimal
+        f.locale = Locale(identifier: locale.hasPrefix("uk") ? "uk_UA" : "en_US")
         let t = f.string(from: NSNumber(value: tokens)) ?? "\(tokens)"
         return Line(n == 1 ? "ev.src.count.one" : "ev.src.count", ["n": "\(n)", "t": t])
     }

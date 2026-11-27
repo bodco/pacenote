@@ -2743,7 +2743,8 @@ suggestions come last. What can go in:
   only.") and how many items the build would add, found locally with no AI and no network. Show items lists each
   item with the line that says why it is there; every item is ticked, untick the ones you do not want, or untick the
   row to leave project memory out of this sheet. Every source you untick in Expert step 3 is also kept out of the
-  block, so it never brings back a file you took out. The series remembers the unticked items, the unticked files and
+  block, so it never brings back a file you took out; an unticked Tracker keeps Tracker and task register items out
+  too. A skipped LinkedIn profile takes nothing out of the block. The series remembers the unticked items, the unticked files and
   the switch for its next sheet (never the items themselves). After the build the sheet's **Sources** tab shows the
   same row with its readiness line, "9 items, about 3,700 tokens", "Project memory left out: no room on this model."
   when the block did not fit the chosen AI, "2 items changed in their files since this preparation." and "1 item was
