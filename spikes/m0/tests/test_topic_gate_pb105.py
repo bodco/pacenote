@@ -132,6 +132,29 @@ def test_topic_matcher_reads_inflection_and_two_languages():
     assert k({"kind": "answer", "q": "find: release date"}) == tg.stems("release date")
 
 
+def test_english_name_in_a_ukrainian_topic_is_no_translation():
+    """Review round 9: two Ukrainian topics that share one word were one topic as soon as one had an English product
+    name in it (its rest "looked" English). A topic's language is the whole label's: any Cyrillic word makes it
+    Ukrainian, so only an English and a Ukrainian topic can be a translation of each other."""
+    k = tg.topic_key
+    for a, b in (("Календар дзвінків і Notion", "Тестові дзвінки"),
+                 ("Підготовка до дзвінка", "Режим Sales у підготовці"),
+                 ("Тестові дзвінки Zoom", "Календар дзвінків Notion")):
+        assert tg.overlap(k({"topic": a}), k({"topic": b})) == 0.0, (a, b)
+        assert tg.overlap(k({"topic": b}), k({"topic": a})) == 0.0, (b, a)
+    # translations still match, also with an extra name on the Ukrainian side
+    assert tg.overlap(k({"topic": "QUOKKA risk"}), k({"topic": "Ризики Quokka"})) >= 0.5
+    assert tg.overlap(k({"topic": "QUOKKA risk"}), k({"topic": "Ризики Quokka і Kestrel"})) >= 0.5
+    assert tg.overlap(k({"topic": "Ціни Ledgerly і Bluebird"}), k({"topic": "Ledgerly and Bluebird prices"})) >= 0.5
+    assert tg.overlap(k({"topic": "Ledgerly pricing"}), k({"topic": "Ledgerly roadmap"})) == 0.0
+    # on the live path: a capped Ukrainian topic with an English name holds no card on another subject
+    g = tg.TopicGate({"enabled": True})
+    for i, t in enumerate((0.0, 20.0, 40.0)):
+        g.record({"topic": "Календар дзвінків і Notion"}, "Що з календарем дзвінків у Notion?", t, "c%d" % i)
+    assert g.judge({"topic": "Календар дзвінків і Notion"}, "А календар дзвінків у Notion?", 60.0, "r")[0] == "topic_repeat"
+    assert g.judge({"topic": "Тестові дзвінки"}, "Коли будуть тестові дзвінки?", 60.0, "n") == (None, False)
+
+
 # ---------- acceptance 2: the PM's or a teammate's speech covers the answer ----------
 def test_pm_answer_aloud_suppresses_follow_ups(tmp_path):
     eng, clock = _meeting_engine(tmp_path, _resp(), answer_any=True)

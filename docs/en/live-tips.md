@@ -3055,7 +3055,9 @@ shows the same answer again every 10 to 30 seconds:
   topic is talk, not a new question. A question counts as one even when the transcript drops its "?" and it opens
   with your name or a filler ("Mike, what...", "So how...", "А що..."), and so does a request worded as a command
   ("Please walk us through...", "Explain...", "Поясніть..."); the request words themselves are no new wording. Two subjects of one product ("Ledgerly pricing" and "Ledgerly roadmap")
-  are two topics: one shared word is not enough. Two shared words are one topic, so two subjects of a two-word
+  are two topics: one shared word is not enough, also when one topic has an English name in Ukrainian ("Календар
+  дзвінків і Notion" and "Тестові дзвінки"); only an English topic and its Ukrainian translation share one word and
+  stay one ("QUOKKA risk" and "Ризики Quokka"). Two shared words are one topic, so two subjects of a two-word
   product ("Google Drive integration" and "Google Drive permissions") still count as one. A search's question or a
   first line (not a short topic) is on a topic only when it has most of the topic's words, so a long question that
   shares a couple of common words ("payment", "status") with a topic of 4 or more words is another subject (a topic of

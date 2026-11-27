@@ -192,17 +192,22 @@ def numbers(text: str) -> set:
     return {w.rstrip(".,") for w in _words(text) if NUM.match(w)}
 
 
-def _scripts(st: set) -> set:
-    return {"cyr" if re.search(r"[а-яіїєґ]", x) else "lat" for x in st if not NUM.match(x)}
+def _ukrainian(st: set) -> bool:
+    """A key in Ukrainian: any Cyrillic word. Not the script of most words: the English words of a Ukrainian label
+    are names ("Календар дзвінків і Notion", "Ризики Quokka і Kestrel")."""
+    return any(re.search(r"[а-яіїєґ]", x) for x in st)
 
 
 def overlap(a: set, b: set) -> float:
     """Shared stems over the smaller set: a short topic string matches the longer one that contains it. Two keys
     with numbers and no number in common are two topics ("Phase 2" and "Phase 3"). One shared word between two keys
     of two or more words is two subjects of one product ("Ledgerly pricing" and "Ledgerly roadmap", "Phase 2 scope"
-    and "Phase 2 budget"), unless the rest of each key is in a script the other's rest has not (a translation:
-    "QUOKKA risk" and "Ризики Quokka"). Known limits: two shared words still match ("Ledgerly Pro pricing" and
-    "Ledgerly Pro roadmap"), and a one-word key matches every longer key that has its word."""
+    and "Phase 2 budget"), unless one key is English and the other Ukrainian (a translation: "QUOKKA risk" and
+    "Ризики Quokka"). Two Ukrainian keys are never a translation, also with an English name in one of them (review
+    round 9: "Календар дзвінків і Notion" and "Тестові дзвінки" were one topic). Known limits: two shared words still
+    match ("Ledgerly Pro pricing" and "Ledgerly Pro roadmap"), an English and a Ukrainian key on two subjects of one
+    product still match ("Ledgerly roadmap" and "Ціни Ledgerly"), and a one-word key matches every longer key that has
+    its word."""
     if not (a and b):
         return 0.0
     na, nb = {x for x in a if NUM.match(x)}, {x for x in b if NUM.match(x)}
@@ -210,10 +215,8 @@ def overlap(a: set, b: set) -> float:
         return 0.0
     both = a & b
     wa, wb = a - na, b - nb                     # the words: a shared number alone does not make one subject
-    if len(wa & wb) <= 1 and min(len(wa), len(wb)) >= 2:
-        ra, rb = _scripts(wa - wb), _scripts(wb - wa)
-        if not (ra - rb or rb - ra):
-            return 0.0
+    if len(wa & wb) <= 1 and min(len(wa), len(wb)) >= 2 and _ukrainian(wa) == _ukrainian(wb):
+        return 0.0
     return len(both) / min(len(a), len(b))
 
 

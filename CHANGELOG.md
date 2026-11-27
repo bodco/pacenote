@@ -26,7 +26,9 @@ Pacenote. Earlier versions are described in the commit messages and in
   screen). This covers the automatic tips, the "heard, searching" card and the answers of
   the searches Pacenote starts by itself; HELP NOW, your typed questions and anything on an interview call (with
   your role set) are never held. Two subjects of one product ("Ledgerly pricing" and "Ledgerly roadmap") are two
-  topics, not one (two shared words still make one topic: "Google Drive integration" and "Google Drive permissions");
+  topics, not one, also in Ukrainian with an English name in one of them ("Календар дзвінків і Notion" and "Тестові
+  дзвінки"; only an English topic and its Ukrainian translation, "QUOKKA risk" and "Ризики Quokka", stay one; two
+  shared words still make one topic: "Google Drive integration" and "Google Drive permissions");
   a search's long question is on a topic only with most of its words, and each card is judged on the one topic it
   matches best, so a new subject is not held because it shares "payment" and "status" with a 4-word topic that had
   its 3 cards (a topic of 3 words or fewer still matches a question with 2 of them). No extra AI call, tips come as fast as before. On that saved call the same cards through the new
