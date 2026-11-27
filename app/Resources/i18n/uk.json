@@ -197,6 +197,8 @@
  "set.appearance.roadbookDesc": "Сигнально-жовтий, тверді лінії, вузькі капітелі.",
  "set.appearance.broadsheet": "Broadsheet",
  "set.appearance.broadsheetDesc": "Чорне на білому, один електричний синій, великий шрифт.",
+ "set.appearance.volya": "Volya",
+ "set.appearance.volyaDesc": "Глибокі сині панелі, бірюзовий акцент, округлі форми.",
  "launch.setting": "Відкривати мітинг, коли я починаю дзвінок",
  "launch.settingHelp": "Start call також відкриває посилання Meet, Teams чи Zoom з події: у профілі Chrome, аппці Meet або аппці мітингу, де ця серія відкривалась раніше. Нова серія питає один раз.",
  "launch.remembered": "Запам'ятованих запусків мітингів: {n}",

@@ -19,6 +19,17 @@ Pacenote. Earlier versions are described in the commit messages and in
   Catalog `rules/analytics.yaml`: new list `prompt_id` and event `prompt_additions`. **Deploy order:** copy the
   catalog byte for byte to the server's `analytics_events.yaml` and deploy the server before this app version; an
   older server drops the new event.
+- **Volya, a new style in Settings > General > Appearance (PB-74, step 1 of 4).** Next to Roadbook and Broadsheet
+  there is a third card, Volya ("Deep blue panels, a turquoise accent, rounded shapes."), for everyone, in Light and
+  Dark. It brings the look of the Volya Technologies site: deep blue and white grounds, a turquoise main button,
+  rounded main buttons, Home card and status pills (other cards and fields round off in steps 2 to 4), round status
+  dots, and no big highlighted numbers (Home's time to the next call, the Meeting Sheet size count, the
+  This week numbers and the Statistics numbers are title-sized). Volya's typefaces, Hanken Grotesk for headings and Inter for text, are wired in but their font files
+  arrive in a follow-up step; until then Volya shows the system font. The tips window follows the switch at once. The Pacenote mark keeps its
+  shape in Volya colours; the menu bar icon does not change. Roadbook stays the default. Screens keep today's layouts
+  for now; Volya's own layouts and components come in steps 2 to 4. The style's colours come from the design source
+  `design/volya/themes.volya.js` through `scripts/gen-theme.py`, which now also writes the panel, glass, tile, shadow
+  and corner tokens for every style (Roadbook and Broadsheet unchanged).
 - **Notion and HubSpot problems show on Home, staff see the Platform health on the Console tab (PB-13, app side).**
   When Notion or HubSpot stops working for you, an orange triangle appears on Home's top bar (red for an expired
   connection); hover it for one row per service and one action: an expired or revoked connection (401) has

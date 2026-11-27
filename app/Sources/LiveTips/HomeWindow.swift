@@ -114,7 +114,7 @@ struct StatePill: View {
             .tracking(classic ? 0 : t.lblTrack * 11)
             .foregroundStyle(fg)
             .padding(.horizontal, nr && t.nrBg == nil && !classic ? 0 : 7).padding(.vertical, 2)
-            .background(bg, in: RoundedRectangle(cornerRadius: classic ? 99 : 0))
+            .background(bg, in: RoundedRectangle(cornerRadius: classic ? 99 : t.radiusChip))   // PB-74: round in Volya, 0 in Roadbook and Broadsheet
             .lineLimit(1).fixedSize()
     }
 }
@@ -767,19 +767,21 @@ struct HomeView: View {
         let (k, txt) = tag(r, st)
         let c = countdown(r)
         let w = t.heroWeight
+        // PB-74 (Volya spec 4.2): no big numbers in Volya, the line takes the countdown's title size
+        let preSize: CGFloat = t.style == .volya ? t.countdown.pre : 44, numSize: CGFloat = t.style == .volya ? t.countdown.num : 56
         return VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 12) { HomeMeta(text: metaLine(r)); HomeTagView(kind: k, text: txt) }
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .firstTextBaseline, spacing: 14) {
-                        Text(t.cased(c.pre)).font(t.homeDisplay(44, w)).tracking(t.dTrack * 44).fixedSize()
-                        HomePlate(text: t.cased(c.num + (c.unit.isEmpty ? "" : " " + c.unit)), font: t.homeDisplay(56, w), tracking: t.numTrack * 56).fixedSize()
+                        Text(t.cased(c.pre)).font(t.homeDisplay(preSize, w)).tracking(t.dTrack * preSize).fixedSize()
+                        HomePlate(text: t.cased(c.num + (c.unit.isEmpty ? "" : " " + c.unit)), font: t.homeDisplay(numSize, w), tracking: t.numTrack * numSize).fixedSize()
                         heroTitleLine(r)
                     }
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(alignment: .firstTextBaseline, spacing: 14) {
-                            Text(t.cased(c.pre)).font(t.homeDisplay(44, w)).fixedSize()
-                            HomePlate(text: t.cased(c.num + (c.unit.isEmpty ? "" : " " + c.unit)), font: t.homeDisplay(56, w), tracking: t.numTrack * 56).fixedSize()
+                            Text(t.cased(c.pre)).font(t.homeDisplay(preSize, w)).fixedSize()
+                            HomePlate(text: t.cased(c.num + (c.unit.isEmpty ? "" : " " + c.unit)), font: t.homeDisplay(numSize, w), tracking: t.numTrack * numSize).fixedSize()
                         }
                         heroTitleLine(r)
                     }
@@ -1274,7 +1276,7 @@ struct HomeView: View {
             HStack(alignment: .top, spacing: 0) {
                 ForEach(stats, id: \.1) { s in
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(s.0).font(t.homeDisplay(t.style == .classic ? 44 : 60, t.heroWeight)).tracking(t.numTrack * 60)
+                        Text(s.0).font(t.homeDisplay(t.numSize(t.style == .classic ? 44 : 60), t.heroWeight)).tracking(t.numTrack * 60)
                             .foregroundStyle(PN.C.text).lineLimit(1).minimumScaleFactor(0.5)
                         Text(t.caps ? s.1.uppercased() : s.1).font(t.homeMono(12, t.labelWeight)).foregroundStyle(PN.C.text3)
                     }

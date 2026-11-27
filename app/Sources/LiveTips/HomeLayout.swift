@@ -19,13 +19,17 @@ extension PNTheme {
         style == .classic ? .system(size: size, weight: weight == .black ? .heavy : weight) : font(.display, size, weight)
     }
     /// Weight of the big numbers (board heroW: Roadbook 800, Broadsheet 900).
-    var heroWeight: Font.Weight { style == .broadsheet ? .black : style == .roadbook ? .heavy : .bold }
+    /// PB-74: Volya sets headings in Hanken Grotesk 600 and labels in 600 (Volya spec 3.5).
+    var heroWeight: Font.Weight { style == .broadsheet ? .black : style == .roadbook ? .heavy : style == .volya ? .semibold : .bold }
     /// Weight of the call title (board tW: Roadbook 700, Broadsheet 800).
-    var titleWeight: Font.Weight { style == .broadsheet ? .heavy : .bold }
+    var titleWeight: Font.Weight { style == .broadsheet ? .heavy : style == .volya ? .semibold : .bold }
     /// Weight of mono labels (board lblW: Roadbook 600, Broadsheet 400).
-    var labelWeight: Font.Weight { style == .roadbook ? .semibold : .regular }
+    var labelWeight: Font.Weight { style == .roadbook || style == .volya ? .semibold : .regular }
     /// Tracking of the big numbers in em (board numLS).
     var numTrack: CGFloat { style == .broadsheet ? -0.075 : style == .classic ? -0.02 : 0 }
+    /// Size of a number set in the display face. PB-74 (Volya spec 4.2): no big highlighted numbers, so Volya caps
+    /// every number at its bigNum (title size); the other styles keep the size the call site asks for.
+    func numSize(_ size: CGFloat) -> CGFloat { style == .volya ? min(size, bigNum) : size }
     /// Side padding of text on the highlight plate (board hlPad).
     var plateInset: CGFloat { hlBg != nil ? 10 : 0 }
 
@@ -37,6 +41,8 @@ extension PNTheme {
         case .roadbook: return Countdown(pre: 88, num: 88, unit: 88, preOwnLine: false)
         case .broadsheet: return Countdown(pre: 20, num: 220, unit: 44, preOwnLine: true)
         case .classic: return Countdown(pre: 20, num: 96, unit: 32, preOwnLine: true)
+        // PB-74 (Volya spec 4.2): no big highlighted numbers; the time is a title-sized line (display M)
+        case .volya: return Countdown(pre: 20, num: 30, unit: 30, preOwnLine: true)
         }
     }
 }
@@ -163,7 +169,7 @@ struct HomeTagView: View {
                 .tracking(big && t.style != .classic ? t.bTrack * 20 : 0)
                 .foregroundStyle(kind.text(t))
                 .padding(.horizontal, plate == nil ? 0 : 5)
-                .background(plate ?? .clear)
+                .background(plate ?? .clear, in: RoundedRectangle(cornerRadius: t.style == .volya ? t.radiusChip : 0))   // PB-74: round in Volya only
                 .lineLimit(1).fixedSize()
             if big && !sub.isEmpty {
                 Text(sub).font(t.homeText(15)).foregroundStyle(PN.C.text2).lineLimit(2)
@@ -303,8 +309,9 @@ struct HomeProblemPill: View {
         .font(t.homeMono(12, .semibold))
         .foregroundStyle(PN.C.notreadyText)
         .padding(.horizontal, 10).frame(height: 28)
-        .background(PN.C.notreadyPlate, in: RoundedRectangle(cornerRadius: t.style == .classic ? 14 : 0))
-        .overlay(RoundedRectangle(cornerRadius: t.style == .classic ? 14 : 0).strokeBorder(PN.C.notready, lineWidth: 1.5))
+        // PB-74: a status pill, round in Volya (radiusChip), square in Roadbook and Broadsheet (their radiusChip is 0)
+        .background(PN.C.notreadyPlate, in: RoundedRectangle(cornerRadius: t.style == .classic ? 14 : t.radiusChip))
+        .overlay(RoundedRectangle(cornerRadius: t.style == .classic ? 14 : t.radiusChip).strokeBorder(PN.C.notready, lineWidth: 1.5))
         .contentShape(Rectangle())
     }
 }
