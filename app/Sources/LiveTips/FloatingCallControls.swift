@@ -8,14 +8,14 @@ final class FloatingCallController {
     let model = FloatingCallModel()
     let window: NSPanel
 
-    init(app: AppDelegate) {
+    /// `autosave` is the saved-frame name; shot mode's PB-137 probe passes its own so the user's place is never touched.
+    init(app: AppDelegate?, autosave: String = "PacenoteFloatingStrip") {
         model.app = app
         // 2026-11-05 (owner): a narrow vertical strip with the mark on top instead of a wide card with empty space.
         // a new name: the old card's saved frame (348 pt wide) must not size the strip
-        window = Self.makePanel(NSHostingView(rootView: FloatingCallControls(model: model)), autosave: "PacenoteFloatingStrip")
+        window = Self.makePanel(NSHostingView(rootView: FloatingCallControls(model: model)), autosave: autosave)
     }
 
-    /// The strip's panel, shared with shot mode's PB-137 probe so the probe checks the real setup and position restore.
     static func makePanel(_ host: NSView, autosave: String) -> NSPanel {
         let window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: FloatingCallControls.width, height: 300),
                              styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -146,8 +146,8 @@ struct FloatingCallControls: View {
         .trackScreen("floating_controls", o: AnalyticsTracker.shared.callOrg)
     }
 
-    /// PB-137: an explicit drag handle, the same AppKit view as the tip card's grip (Prompter.swift CardGrip), so the drag
-    /// does not depend on SwiftUI letting a window-background drag through. It sits above the mark and overlaps no button.
+    /// PB-137: an explicit drag handle (an AppKit view, StripGripView), so the drag does not depend on SwiftUI letting a
+    /// window-background drag through. It sits above the mark and overlaps no button.
     private var grip: some View {
         Capsule().fill(Color.primary.opacity(0.25)).frame(width: 22, height: 3)
             .frame(width: Self.width, height: CardGrip.height)
@@ -291,19 +291,30 @@ final class MenuAction: NSObject {
     @objc func run(_ sender: Any?) { f() }
 }
 
-/// The AppKit side of the strip's grip: the same transparent drag view as the tip card's (Prompter.swift CardGrip).
+/// The AppKit side of the strip's grip: a transparent view that moves the strip.
 struct StripGrip: NSViewRepresentable {
     func makeNSView(context: Context) -> StripGripView { StripGripView() }
     func updateNSView(_ view: StripGripView, context: Context) {}
 }
 
 final class StripGripView: NSView {
-    /// Shot mode's probe only: receives the mouse-down instead of the live window drag, which a synthetic event cannot drive.
-    static var dragOverride: ((NSEvent) -> Void)?
-    override var mouseDownCanMoveWindow: Bool { true }
+    /// The grip moves the window itself from the mouse events it gets (no AppKit drag loop), so every drag is the same code
+    /// path that shot mode's probe drives with real mouse events, and the buttons never see the drag.
+    private var start: (mouse: NSPoint, origin: NSPoint)?
+    override var mouseDownCanMoveWindow: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {
-        if let f = Self.dragOverride { f(event) } else { window?.performDrag(with: event) }
+        guard let w = window else { return }
+        start = (w.convertPoint(toScreen: event.locationInWindow), w.frame.origin)
+    }
+    override func mouseDragged(with event: NSEvent) {
+        guard let w = window, let s = start else { return }
+        let p = w.convertPoint(toScreen: event.locationInWindow)
+        w.setFrameOrigin(NSPoint(x: s.origin.x + p.x - s.mouse.x, y: s.origin.y + p.y - s.mouse.y))
+    }
+    override func mouseUp(with event: NSEvent) {
+        start = nil
+        if let w = window, !w.frameAutosaveName.isEmpty { w.saveFrame(usingName: w.frameAutosaveName) }   // remembered for the next call
     }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
 }

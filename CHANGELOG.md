@@ -9,9 +9,10 @@ Pacenote. Earlier versions are described in the commit messages and in
   small grey grip bar at the top: drag it to put the strip anywhere on any display. Buttons never start a drag. The
   place stays while the call updates and is remembered for the next call. A strip that is not fully visible (a display was
   unplugged, or it was left over an edge) is pulled back onto the display it covers most, instead of the first one in
-  the list; a strip fully visible across two adjacent displays stays where it is. For developers: `--shots` now ends with
-  a pass/fail check of the strip (the grip takes the drag, no button does, a moved strip reopens at the same place) and
-  exits with code 2 when it fails.
+  the list; a strip fully visible across two adjacent displays stays where it is. For developers: the grip
+  moves the strip itself from the mouse events it gets, and `--shots` now ends with a pass/fail check of the strip on the
+  real controller: mouse events on the grip move it, a click on the mic presses it, a grip drag or a press dragged off the mic
+  presses nothing, status updates keep the place and the next call's strip opens there. It exits with code 2 when it fails.
 - **Prompts in Settings: read every prompt and add your own instructions (PB-8).** Settings > General > Advanced >
   During calls > Prompts has three collapsed groups: Before the call (Brief, Meeting Sheet),
   During the call (Tips, Help now) and After the call (Notes, Summary, Recap, Follow-up email). Each row says Default
