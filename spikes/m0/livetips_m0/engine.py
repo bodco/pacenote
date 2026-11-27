@@ -829,10 +829,11 @@ class Engine:
         self.topic_gate = topic_gate.TopicGate(dict(topic_gate.as_cfg(d.get("topic_gate")),
                                                     **topic_gate.as_cfg(cfg.get("topic_gate"))))
         # PB-107: the brief's rules for every ready phrase (rules/diet.yaml > brief_guard), parsed once per brief text
-        self.brief_cfg = {**brief_guard.DEFAULTS, **(d.get("brief_guard") or {}),
-                          **topic_gate.as_cfg(cfg.get("brief_guard"))}
+        self.brief_cfg = {**brief_guard.DEFAULTS, **brief_guard.as_cfg(d.get("brief_guard")),
+                          **brief_guard.as_cfg(cfg.get("brief_guard"))}
         self._bg: Optional[brief_guard.Guard] = None
         self._bg_text: Optional[str] = None
+        self._bg_lock = threading.Lock()      # its own: callers may hold self.lock or diet_lock
         self.goal_card_at = -1e9
         self.brief_guard()                    # parsed at the start (tens of ms on a long brief), never on a tip
         self.diet_lock = threading.Lock()     # diet check + "shown" bookkeeping are one step
@@ -1538,16 +1539,22 @@ class Engine:
         """The rules of the brief now loaded: parsed when the brief text changes (start, a preparation that landed),
         never per tip. None when the guard is off or there is no brief."""
         text = getattr(self.prompt, "_brief", "") or ""
-        if text is not self._bg_text:
-            g = None
-            if self.brief_cfg.get("enabled", True) and text.strip() and text.strip() != "(no brief)":
-                try:
-                    g = brief_guard.Guard(text, brief_guard.call_date_of(getattr(self.prompt, "_brief_path", None), text),
-                                          self.brief_cfg)
-                except Exception:  # noqa: BLE001  (a brief the parser cannot read: tips go on as before)
-                    g = None
-            self._bg, self._bg_text = g, text
-        return self._bg
+        if text is self._bg_text:
+            return self._bg
+        with self._bg_lock:                   # one parse per brief text, also when a tip sees it before refresh
+            if text is not self._bg_text:
+                g = None
+                if self.brief_cfg.get("enabled", True) and text.strip() and text.strip() != "(no brief)":
+                    try:
+                        g = brief_guard.Guard(text, brief_guard.call_date_of(getattr(self.prompt, "_brief_path", None),
+                                                                             text), self.brief_cfg)
+                    except Exception as e:  # noqa: BLE001  (a brief the parser cannot read: tips go on as before)
+                        g = None
+                        # logged once per brief text: the error's class only, never the brief
+                        self.out_timing.write({"outcome": "brief_guard_error", "error": type(e).__name__,
+                                               "emit_at": self.clock()})
+                self._bg, self._bg_text = g, text
+            return self._bg
 
     def guard_phrase(self, obj: dict, span: Optional[dict] = None, drop: bool = False) -> Optional[str]:
         """Cuts the sentences of obj["phrase"] that break a rule of the brief and re-dates a wrong "today" or
@@ -1556,19 +1563,33 @@ class Engine:
         the timing file)."""
         g = self.brief_guard()
         phrase = obj.get("phrase") or ""
-        if g is None or not g.active or not phrase.strip():
+        gist = obj.get("gist") or ""
+        if g is None or not g.active or not (phrase.strip() or gist.strip()):
             return None
         new, log = g.check(phrase)
-        if not log:
+        # review round 1: the gist too where it is what you say: an answer's gist is the answer, and the tips window
+        # shows the gist when the phrase is gone. A tip's gist with its phrase says what the other side said
+        # ("Mike wants Phase 4 by Friday"): no rule of ours, and a tip with no phrase is never dropped on its gist
+        lead = re.match(r"^[^\w\d]*", gist).group()
+        said = obj.get("kind") in ("answer", "card") or bool(phrase.strip()) and not new.strip()
+        new_gist, glog = g.check(gist[len(lead):]) if said else (gist, [])
+        if not log and not glog:
             return None
+        log = log + glog
         rec = {"cut": sum(1 for x in log if "cut" in x), "redated": sum(1 for x in log if "date" in x),
                "rules": sorted({r["id"] for x in log for r in x["rules"]}),
                "kinds": sorted({r["kind"] for x in log for r in x["rules"]})}
-        gone = not new.strip()
-        if gone:
-            obj.pop("phrase", None)
-        else:
-            obj["phrase"] = new
+        if glog:
+            rec["gist"] = True
+            obj["gist"] = lead + (new_gist.strip() or ("Звір з брифом перед відповіддю" if self._ui_uk()
+                                                       else "Check the brief before you answer"))
+        # nothing left to say: the phrase was cut whole, or there was none and the gist was cut whole
+        gone = not new.strip() if phrase.strip() else bool(glog) and not new_gist.strip()
+        if phrase.strip():
+            if new.strip():
+                obj["phrase"] = new
+            else:
+                obj.pop("phrase", None)
         if span is not None:
             span["brief_guard"] = rec
         else:
@@ -1592,7 +1613,9 @@ class Engine:
         uk = self._ui_uk()
         t = s_to_hms(now)
         gist = ("🎯 Твоя мета: " if uk else "🎯 Your ask: ") + g.goal
+        # a uid per line: the tips window keys a card by its uid, so a later goal card is a new card (review round 1)
         self.out_tips.write({"schema_version": 1, "engine": "app", "kind": "card", "card": "brief-goal",
+                             "uid": "goal" + str(line.t).replace(":", ""),
                              "level": "orange", "gist": gist[:160], "src": line.t, "t": t, "at": t,
                              "note": "мета з брифу" if uk else "goal from the brief"})
         self.out_timing.write({"line_id": line.line_id, "src": line.t, "outcome": "goal_card", "emit_at": now})

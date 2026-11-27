@@ -58,7 +58,8 @@ topic_gate:
 # PB-107 (owner 25.11): the brief guard (livetips_m0/brief_guard.py). The ready phrase of every tip and answer keeps the
 # brief's "do not say" and "do not promise" items, the dates and the "done" state of its facts and makes no date
 # promise for what the brief marks as waiting on others. A sentence that breaks a rule is cut; a card left with nothing
-# is not shown (timing outcome brief_rule). HELP NOW, a typed question and the wrap check only lose the sentence.
+# is not shown (timing outcome brief_rule). The gist of an answer (and of a tip whose phrase is gone) is checked too.
+# HELP NOW, a typed question and the wrap check only lose the sentence. "brief_guard: false" turns it off.
 # The brief's main goal is a card when the other side opens its topic. Text matching only, no model call.
 brief_guard:
   enabled: true
@@ -82,6 +83,7 @@ brief_guard:
     image: ['images?', 'образ\w*']
     migration: ['migrat\w*', 'перехід', 'переход\w*']
     update: ['updates?', 'upgrades?', 'оновлен\w*']
+    version: ['versions?', 'верс(?:ія|ії|ію|ій)']
     patch: ['patch(?:es)?', 'патч\w*']
     webhook: ['webhooks?', 'вебхук\w*']
     scope: ['scope', 'скоуп\w*', 'обсяг\w*']

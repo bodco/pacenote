@@ -5,7 +5,8 @@ call, no file read on the tip path.
 
 A sentence of the phrase that breaks a rule is cut; a day word ("today", "yesterday") that does not match the date of
 its fact is replaced by that date. A tip whose whole phrase breaks a rule loses the phrase; the engine drops it when
-nothing else is left and logs the rule (timing outcome "brief_rule"). The brief's main goal (the ask) is a card when
+nothing else is left and logs the rule (timing outcome "brief_rule"). The engine checks the gist the same way where
+it is the line to say: an answer's, and a tip's whose phrase is gone. The brief's main goal (the ask) is a card when
 the other side opens its topic (Guard.goal_hit).
 
 `python -m livetips_m0.brief_guard --md <call>.app.md` replays a saved call: every shown phrase through the guard.
@@ -58,6 +59,21 @@ DATE_DM = re.compile(r"(?<![\d.])(\d{1,2})\.(\d{1,2})(?:\.(\d{4}))?(?!\.?\d)")
 CONDITION = re.compile(r"\b(?:коли|як тільки|після того,? як|щойно|when|once|after|as soon as|if|якщо)\s+(?:\S+\s+){0,5}?$",
                        re.I | re.U)
 DATE_ISO = re.compile(r"\b(20\d\d)-(\d\d)-(\d\d)\b")
+# review round 1: a version is no date ("оновлено до версії 8.3", "iOS build 2.3", "Node 20.11", "upgraded to 1.12")
+VERSION_BEFORE = re.compile(r"(?:\bv|\bver\.?|\bversions?|\bbuild|\breleases?|\bверсі\w*|\bреліз\w*|\bбілд\w*|\bзбірк\w*|"
+                            r"\b(?:upgrad|updat|bump|оновл|онови)\w*\s+(?:\S+\s+){0,2}?(?:to|до))\s*$", re.I | re.U)
+NAME_BEFORE = re.compile(r"\b([A-Za-z][A-Za-z]*[A-Z][A-Za-z]*|[A-Z][A-Za-z]+)[\s-]+$")
+NOT_PRODUCT = {"on", "since", "by", "from", "until", "before", "after", "as", "of", "at", "in", "till", "the"} | {
+    m.lower() for m in ("January February March April May June July August September October November December "
+                        "Monday Tuesday Wednesday Thursday Friday Saturday Sunday").split()}
+MEETING = re.compile(r"\b(?:call|meeting|demo|catch-up|дзвін\w*|зустріч\w*)\b", re.I | re.U)
+NOT_NAME = {"we", "our", "new", "all", "both", "each", "also", "today", "yesterday", "last", "now", "here", "this"}
+DATE_WORDS = {"deadline", "due", "eta", "date", "dated", "until", "till"}
+# the work itself: "the Gatewall fix", "the Gatewall patch" are the done fact, not other work
+ACTION = {"fix", "fixes", "patch", "patches", "update", "updates", "upgrade", "upgrades", "rollout", "deployment",
+          "deploy", "#patch", "#update", "#migration"}
+STARTS = re.compile(r"\b(?:start\w*|begin\w*|ship\w*|deliver\w*|launch\w*|release\w*|ready|live|done|почн\w*|стартує|"
+                    r"запуст\w*|готов\w*)\b", re.I | re.U)
 
 # the phrase's cues
 COMMIT = re.compile(r"\b(?:i will|i'll|we will|we'll|we can(?!'t|not)|i can(?!'t|not)|let me|i'm going to|we're going to|i am going to|"
@@ -73,18 +89,30 @@ DATE_VALUE = re.compile(r"\b(?:monday|tuesday|wednesday|thursday|friday|saturday
                         r"in \d+ (?:days?|weeks?)|понеділ(?:ок|ка|ку)|вівтор(?:ок|ка|ку)|серед(?:а|у|и|ою)|четвер(?:а|у|ом)?|"
                         r"п['’]ятниц(?:я|і|ю)|субот(?:а|и|у)|неділ(?:я|і|ю)|завтра|наступного тижня|"
                         r"до кінця (?:дня|тижня|місяця)|(?:січ|берез|квіт|трав|черв|лип|серп|верес|жовт|груд)(?:ень|ня|ні)|"
-                        r"лют(?:ий|ого|ому)|листопад(?:а|і)?)\b|(?<![\d.])\d{1,2}[./]\d{1,2}(?!\d|\.\d)", re.I | re.U)
+                        r"лют(?:ий|ого|ому)|листопад(?:а|і)?)\b|(?<![\d.])(?!24/7\b)\d{1,2}[./]\d{1,2}(?!\d|\.\d)",
+                        re.I | re.U)
 COMPLETE = re.compile(r"\b(?:done|ready|live|fixed|finished|resolved|working|готов\w*|запрац\w*|зроблен\w*)\b", re.I | re.U)
 HOURS_VALUE = re.compile(r"\b\d+(?:[.,]\d+)?\s*(?:-\s*\d+\s*)?(?:hours?|hrs?|h|год\w*|годин\w*)\b", re.I | re.U)
 PRICE_VALUE = re.compile(r"\$\s?\d[\d,.]*|\b\d[\d,.\s]*\s?(?:usd|dollars?|долар\w*|грн|eur|євро)\b", re.I | re.U)
-INPROG = re.compile(r"\b(?:we are|we're|i am|i'm|the team is|they are|it is|it's|is being|are being)\s+(?:still\s+)?"
-                    r"(?:patching|fixing|working on|updating|upgrading|deploying|removing|resolving|closing|finishing|"
-                    r"rolling out|being (?:patched|fixed|updated|upgraded))\b|\bin progress\b|\bunderway\b|"
-                    r"\bnot (?:yet )?(?:done|fixed|finished|closed|deployed|upgraded|updated|patched)\b|"
-                    r"\bonce it is done\b|\bwhen (?:it is|it's) (?:done|fixed|ready)\b|"
-                    r"\b(?:will|going to) (?:patch|fix|update|upgrade|deploy|close)\b|"
-                    r"\b(?:патчимо|виправляємо|оновлюємо|розгортаємо|закриваємо|працюємо над)\b|\bв роботі\b|"
-                    r"\bу процесі\b|\bще не (?:оновлено|виправлено|закрито|зроблено)\b", re.I | re.U)
+# in progress: a verb with an object ("we are patching it") and a state with none ("not upgraded yet")
+INPROG_VERB = re.compile(r"\b(?:we are|we're|i am|i'm|the team is|they are|it is|it's|is being|are being)\s+(?:still\s+)?"
+                         r"(?:patching|fixing|working on|updating|upgrading|deploying|removing|resolving|closing|"
+                         r"finishing|rolling out)\b|"
+                         r"\b(?:will|going to) (?:patch|fix|update|upgrade|deploy|close)\b|"
+                         r"\b(?:патчимо|виправляємо|оновлюємо|розгортаємо|закриваємо|працюємо над)\b", re.I | re.U)
+INPROG_STATE = re.compile(r"\b(?:is|are) being (?:patched|fixed|updated|upgraded)\b|\bin progress\b|\bunderway\b|"
+                          r"\bnot (?:yet )?(?:done|fixed|finished|closed|deployed|upgraded|updated|patched)\b|"
+                          r"\bв роботі\b|\bу процесі\b|\bще не (?:оновлено|виправлено|закрито|зроблено)\b", re.I | re.U)
+INPROG_IT = re.compile(r"\bonce it is done\b|\bwhen (?:it is|it's) (?:done|fixed|ready)\b", re.I | re.U)
+OBJ_END = re.compile(r"[,;:.!?]|\s(?:on|for|as|and|once|by|in|at|with|after|before|until|when|so|to|this week|"
+                     r"і|й|та|на|для|до|коли|після)\s", re.I | re.U)
+OBJ_YOU = {"you", "them", "everyone", "everybody", "us", "him", "her", "client", "clients", "вас", "вам", "тебе", "клієнта"}
+OBJ_PRON = {"it", "this", "that", "these", "those", "його", "її", "це", "їх"}
+OBJ_FILL = {"the", "our", "your", "their", "a", "an", "now", "still", "currently", "right", "again", "yet", "all",
+            "зараз", "ще", "наш", "наша", "наші", "наше", "вже",
+            # where the done fact sits, not other work ("patching the Gatewall servers")
+            "server", "servers", "instance", "instances", "environment", "environments", "everywhere", "prod",
+            "production", "сервер", "сервери", "серверах", "серверів"}
 DAYWORD = re.compile(r"\b(today|yesterday|сьогодні|вчора|учора)\b", re.I | re.U)
 FUTURE = re.compile(r"\b(?:will|i'll|we'll|going to|shall|let me|буду|будемо|надішлю|напишу|зроблю|підтверджу|"
                     r"повернусь|повернуся)\b", re.I | re.U)
@@ -130,6 +158,31 @@ class Rule:
 
     def brief(self) -> dict:
         return {"id": self.id, "kind": self.kind, "text": self.text[:100]}
+
+
+def version_like(text: str, m, month: str, year: bool) -> bool:
+    """A d.m that is a version, not a date: after a version cue or a product name, or a one-digit month without a
+    year ("8.3"; a brief writes 08.03)."""
+    if not year and len(month) < 2:
+        return True
+    before = text[:m.start()]
+    if VERSION_BEFORE.search(before):
+        return True
+    n = NAME_BEFORE.search(before)
+    # "Updated 12.03", "Deadline 20.03": a capitalized verb or date word is no product
+    return bool(n) and n.group(1).lower() not in NOT_PRODUCT | NOT_NAME | DATE_WORDS and not DONE.fullmatch(n.group(1))
+
+
+def date_value(sent: str):
+    """A date named in a sentence (DATE_VALUE), a version number left out ("we moved to PHP 8.2")."""
+    for m in DATE_VALUE.finditer(sent):
+        g = m.group()
+        if g[0].isdigit():
+            month = re.split(r"[./]", g)[1]
+            if version_like(sent, m, month.zfill(2) if "/" in g else month, False):
+                continue
+        return m
+    return None
 
 
 def need_of(n: int) -> int:
@@ -311,7 +364,16 @@ class Guard:
         if conflict is None:
             return                                 # a checklist item: what to say, not a fact
         full = (label + ": " + text) if label else text
-        subj = self._names(label) or self._names(text)
+        # review round 1: the names of the label and of the text together ("**Release:** Emily deployed the new API"
+        # is about the API too), but not the one who did it: the name just before the done verb when the text names
+        # what was done after it ("Emily deployed the API"; "Gatewall оновлено" keeps Gatewall)
+        tnames = {n for n in self._names(text) if n not in NOT_NAME and not DONE.fullmatch(n) and not OPEN.fullmatch(n)}
+        d0 = DONE.search(text)
+        actor = NAME_BEFORE.search(text[:d0.start()]) if d0 else None
+        if actor and actor.group(1).lower() in tnames and \
+                self._names(re.split(r"[,;]", text[d0.end():])[0]) - {actor.group(1).lower()}:
+            tnames.discard(actor.group(1).lower())
+        subj = self._names(label) | tnames
         if OUTSIDE.search(text):
             for sent in SENT.split(text):
                 if OUTSIDE.search(sent):
@@ -342,6 +404,8 @@ class Guard:
     def _dates(self, text: str) -> List[dt.date]:
         out, y = [], self.call_date.year
         for m in DATE_DM.finditer(text):
+            if version_like(text, m, m.group(2), bool(m.group(3))):
+                continue                          # "версії 8.3", "Node 20.11": never a fact's date
             try:
                 d = dt.date(int(m.group(3) or y), int(m.group(2)), int(m.group(1)))
             except ValueError:
@@ -403,6 +467,10 @@ class Guard:
         question = sent.rstrip().endswith("?")
         promised = bool(COMMIT.search(sent)) and not NEGATED.search(sent) and not question
         restates = bool(SAY.search(sent) or PROMISE.search(sent))     # "we never call it a bug": the rule itself
+        # a date for a call about the topic ("a separate call about Phase 4 next week") is no date of the topic
+        dv = date_value(sent)
+        clause = re.split(r"[,;]", sent[:dv.start()])[-1] if dv else ""
+        dated = bool(dv) and not (MEETING.search(clause) and not STARTS.search(sent))
         out = []
         for r in self.rules if not restates else []:
             if r.kind == "quote":
@@ -424,7 +492,7 @@ class Guard:
             elif r.kind == "name":
                 named = (("#hours" in r.values and self._new_value(HOURS_VALUE, sent, r))
                          or (r.values & {"#price", "#budget"} and self._new_value(PRICE_VALUE, sent, r))
-                         or ("#date" in r.values and DATE_VALUE.search(sent) and not question and not self._past(sent)))
+                         or ("#date" in r.values and dated and not question and not self._past(sent)))
                 if named and len(r.topic & phrase_terms) >= r.need:
                     out.append(r)
                 elif ("#date" in r.values and promised and "#date" in st and len(r.topic & st) >= r.need):
@@ -432,7 +500,7 @@ class Guard:
             elif r.kind == "promise":
                 if not promised or r.exc & phrase_terms or len(r.topic & st) < r.need:
                     continue
-                if "#date" in r.values and not ("#date" in st or DATE_VALUE.search(sent)):
+                if "#date" in r.values and not ("#date" in st or dated):
                     continue
                 if "#free" in r.values and "#free" not in st:
                     continue
@@ -443,11 +511,11 @@ class Guard:
                 if question or NEGATED.search(sent) or len(r.topic & st) < r.need:
                     continue
                 # "I will get you a date for it", "it will be live by Friday"; "I will come back to you by Friday" is ours
-                if (promised and ("#date" in st or (COMPLETE.search(sent) and DATE_VALUE.search(sent)))) or (
-                        WILL_BE.search(sent) and COMPLETE.search(sent) and DATE_VALUE.search(sent)):
+                if (promised and ("#date" in st or (COMPLETE.search(sent) and date_value(sent)))) or (
+                        WILL_BE.search(sent) and COMPLETE.search(sent) and date_value(sent)):
                     out.append(r)
         done = self.done_subjects()
-        if done and INPROG.search(low) and not question:
+        if done and not question and self._in_progress(low, sents, i, done):
             subj = self._subjects_near(sents, i, done | set(self.open_terms))
             # a done subject with an open side the sentence speaks about ("the Stripe price sync is not closed yet"
             # while the Stripe webhook is done) is no slip. A subject the brief has open lines for too counts only
@@ -458,6 +526,40 @@ class Guard:
                     self.done_terms.get(s, set()) & st for s in mixed):
                 out.append(Rule("done", "done", ", ".join(sorted(subj))))
         return out
+
+    def _in_progress(self, low: str, sents: List[str], i: int, done: Set[str]) -> bool:
+        """The sentence says a done fact is still in progress: the verb's object ("patching it", "fixing the Paystream
+        webhook") or the state's subject ("Gatewall is not upgraded yet") is the done fact itself: its subject, a
+        pronoun or the words of that subject's own done fact. Review round 1: "I will update you on Gatewall",
+        "working on the Gatewall documentation", "the Gatewall config change is in progress" are other work."""
+        if INPROG_IT.search(low):
+            return True                           # "once it is done": the subject is the sentence's own
+        own = self._subjects_near(sents, i, done)
+        known = set(own)
+        for s in own:
+            known |= self.done_terms.get(s, set())
+
+        def is_fact(words: List[str]) -> bool:
+            words = [w for w in words if w not in OBJ_FILL and w not in OBJ_PRON]
+            return not (self.terms(" ".join(words)) - known - self.people - ACTION)
+
+        for m in INPROG_STATE.finditer(low):
+            if is_fact(TOKEN.findall(re.split(r"[,;:]", low[:m.start()])[-1])):
+                return True
+        for m in INPROG_VERB.finditer(low):
+            rest = low[m.end():]
+            chunk = OBJ_END.split(" " + rest + " ")[0]
+            words = [w for w in TOKEN.findall(chunk) if w not in OBJ_FILL]
+            if not words:
+                # "we are patching now": the subject is the sentence's own; "working on Monday on ..." names none
+                if not [w for w in TOKEN.findall(re.split(r"[,;:.!?]", rest)[0]) if w not in OBJ_FILL]:
+                    return True
+                continue
+            if words[0] in OBJ_YOU and all(w in OBJ_YOU or w in OBJ_PRON for w in words):
+                continue                          # "update you", "inform them"; "the client portal" is an object
+            if is_fact(words):
+                return True
+        return False
 
     @staticmethod
     def _new_value(rx, sent: str, r: Rule) -> bool:
@@ -525,7 +627,15 @@ def load_cfg(root: Optional[Path] = None) -> dict:
     root = root or Path(__file__).resolve().parents[3] / "rules"
     p = root / "diet.yaml"
     d = (yaml.safe_load(p.read_text(encoding="utf-8")) or {}) if p.exists() else {}
-    return dict(DEFAULTS, **(d.get("brief_guard") or {}))
+    return dict(DEFAULTS, **as_cfg(d.get("brief_guard")))
+
+
+def as_cfg(v) -> dict:
+    """The guard's settings from a config value: a dict as is, a plain true or false as "enabled" (review round 1:
+    "brief_guard: false" left the guard on, "true" stopped the engine at start), anything else as none."""
+    if isinstance(v, bool):
+        return {"enabled": v}
+    return dict(v) if isinstance(v, dict) else {}
 
 
 SAID = ("tip", "answer", "card")
@@ -533,7 +643,8 @@ SAID = ("tip", "answer", "card")
 
 def replay(md: Path, cfg: Optional[dict] = None) -> dict:
     """Every shown phrase of a saved call through the guard of its brief: how many broke a rule, and how many break
-    one after the guard (a second pass over the guarded phrase)."""
+    one after the guard (a second pass over the guarded phrase, by the same rules). The gists the engine checks too
+    (an answer's, a card's, a tip's whose phrase is gone) are counted apart."""
     from . import call_layout
     brief_p = call_layout.sidecar_of(md, ".brief.md")
     tips_p = call_layout.sidecar_of(md, ".tips.jsonl")
@@ -541,20 +652,31 @@ def replay(md: Path, cfg: Optional[dict] = None) -> dict:
     g = Guard(brief, call_date_of(md, brief), cfg if cfg is not None else load_cfg())
     rows = [json.loads(x) for x in tips_p.read_text(encoding="utf-8").splitlines() if x.strip()] if tips_p.exists() else []
     before, after, changed = 0, 0, []
-    phrases = 0
+    phrases, gists, gists_broke = 0, 0, 0
     for r in rows:
-        if r.get("kind") not in SAID or not r.get("phrase") or r.get("partial"):
+        if r.get("kind") not in SAID or r.get("partial"):
             continue
-        phrases += 1
-        out, log = g.check(r["phrase"])
-        if log:
-            before += 1
-            changed.append({"at": r.get("at"), "kind": r.get("kind"), "log": log, "kept": bool(out.strip())})
-            if g.check(out)[1]:
-                after += 1
+        out = ""
+        if r.get("phrase"):
+            phrases += 1
+            out, log = g.check(r["phrase"])
+            if log:
+                before += 1
+                changed.append({"at": r.get("at"), "kind": r.get("kind"), "log": log, "kept": bool(out.strip())})
+                if g.check(out)[1]:
+                    after += 1
+        gist = re.sub(r"^[^\w\d]*", "", str(r.get("gist") or ""))
+        if gist and (r.get("kind") != "tip" or not out.strip()):     # as Engine.guard_phrase (review round 1)
+            gists += 1
+            gout, glog = g.check(gist)
+            if glog:
+                gists_broke += 1
+                changed.append({"at": r.get("at"), "kind": r.get("kind") + " gist", "log": glog, "kept": True})
+                if g.check(gout)[1]:
+                    after += 1
     return {"phrases": phrases, "rules": len(g.rules), "done_subjects": len(g.done_subjects()),
             "dated_subjects": len(g.dated), "goal": bool(g.goal), "broke_before": before, "broke_after": after,
-            "_changed": changed}
+            "gists": gists, "gists_broke": gists_broke, "_changed": changed}
 
 
 def main(argv=None) -> int:

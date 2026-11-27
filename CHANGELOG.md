@@ -11,11 +11,14 @@ Pacenote. Earlier versions are described in the commit messages and in
   Now the brief's "do not say" and "do not promise" items become rules every tip and answer phrase is checked
   against before it is shown: a sentence that breaks one is cut, a card left with nothing is not shown (logged as
   `brief_rule` in the call's timing file); "today" and "yesterday" follow the date of the fact (otherwise the explicit
-  date: "updated on March 12"); a fact done in the brief is never said as in progress; no date is promised for
-  what the brief marks as waiting on others. HELP NOW, typed questions and the wrap check only lose the sentence,
-  never the card. When the other side opens the topic of the brief's goal, a card "🎯 Your ask: ..." reminds you of
-  it (not on an interview call). Text matching only, no extra AI call; without a brief nothing changes. On that call
-  9 of 66 phrases change (8 sentences cut, 1 "yesterday" re-dated) and none is left breaking a rule.
+  date: "updated on March 12", and a version number such as "8.3" is never taken for a date); a fact done in the
+  brief is never said as in progress, while a follow-up such as "I will update you on Monday" stays; no date is
+  promised for what the brief marks as waiting on others. The headline of an answer (and of a tip whose phrase is
+  gone) is checked too, since the window shows it as the line to say. HELP NOW, typed questions and the wrap check
+  only lose the sentence, never the card. When the other side opens the topic of the brief's goal, a card "🎯 Your
+  ask: ..." reminds you of it (not on an interview call). Text matching only, no extra AI call; without a brief
+  nothing changes. On that call 9 of 66 phrases change (8 sentences cut, 1 "yesterday" re-dated) and 3 of 11
+  checked headlines lose the hours they named.
   `python -m livetips_m0.brief_guard --md <call>.app.md` checks any saved call; the words of one meaning in both
   languages are in `rules/diet.yaml > brief_guard`.
 - **Tips stop repeating the same answer (PB-105).** When the other side kept asking about one subject, a card with

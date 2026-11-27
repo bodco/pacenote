@@ -367,9 +367,164 @@ def test_replay_of_a_saved_call_leaves_no_rule_broken(tmp_path):
     md.write_text("# Live transcript: demo\n\n- Start: 2026-03-12 11:00:00\n", encoding="utf-8")
     call_layout.sidecar(tmp_path / md.name[:-3], ".brief.md").write_text(BRIEF, encoding="utf-8")
     rows = [{"kind": k, "at": at, "gist": "g", "phrase": p} for at, k, p in REPLAY_TIPS]
+    rows[0]["gist"] = "🔎 Phase 4 is about 30 hours."          # the window shows the gist when the phrase goes
     call_layout.sidecar_mk(tmp_path / md.name[:-3], ".tips.jsonl").write_text(
         "\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
     res = bg.replay(md)
     changed = {c["at"] for c in res.pop("_changed")}
     assert changed == {"11:20:10", "11:20:40", "11:21:05", "11:22:30", "11:24:00"}, changed
     assert res["phrases"] == len(REPLAY_TIPS) and res["broke_before"] == 5 and res["broke_after"] == 0
+    # gists as the engine checks them: the answer's, and the tip's whose phrase was cut whole (11:21:05)
+    assert res["gists"] == 2 and res["gists_broke"] == 1
+
+
+# ---------- review round 1 ----------
+def test_a_follow_up_on_a_done_subject_is_no_slip(g):
+    """Blocker 1: "will update" matched "I will update you", and any "working on" a done service was cut."""
+    for phrase in ("I will update you on Gatewall on Monday.", "We are working on the Gatewall documentation for you.",
+                   "We will update the Gatewall config next sprint as you asked.",
+                   "The Gatewall documentation is not done yet.", "The Gatewall config change is in progress.",
+                   "We are working on the next Gatewall release.",
+                   "We are working on the Gatewall webhook."):     # the webhook is the done fact of Paystream
+        same(g, phrase)
+    for phrase in ("The Gatewall upgrade is still in progress.", "We are upgrading the Gatewall version now.",
+                   "The Gatewall version is not updated yet.", "We are still patching the Gatewall servers.",
+                   "The Gatewall fix is not done yet.", "We are finishing the Gatewall patch."):
+        assert kept(g, phrase) == "", phrase
+    same(g, "We are still deploying the client portal.")
+    mobile = bg.Guard("**Mobile:** The iOS login crash was fixed on 10.03.\n", DAY, bg.load_cfg())
+    same(mobile, "I will update you on the iOS release on Monday.")
+    # the done fact itself is still a slip
+    assert kept(mobile, "The iOS login crash hit some users. We are fixing it now.") == "The iOS login crash hit some users."
+
+
+def test_a_version_is_no_date_of_a_fact(cfg):
+    """Blocker 2: "версії 8.3" became the fact's date (March 8) and "today" was re-dated to it."""
+    for brief, phrase in (("**Gatewall:** Gatewall оновлено до версії 8.3 на prod.", "We updated Gatewall today."),
+                          ("**Mobile:** iOS build 2.3 fixed the login crash.", "The iOS login crash was fixed today."),
+                          ("**Infra:** Node 20.11 deployed on prod.", "We deployed Node today."),
+                          ("**Infra:** Ubuntu 24.04 upgraded on prod.", "We upgraded Ubuntu today."),
+                          ("**Gatewall:** Gatewall upgraded to 1.12 on prod.", "We upgraded Gatewall today.")):
+        guard = bg.Guard(brief + "\n", DAY, cfg)
+        assert not guard.dated, brief
+        same(guard, phrase)
+    # a capitalized done verb before a date is no product name
+    guard = bg.Guard("**Gatewall:** Updated 11.03 on all servers.\n", DAY, cfg)
+    assert kept(guard, "We updated Gatewall today.") == "We updated Gatewall on March 11."
+    # a real date next to a version still anchors the day word
+    guard = bg.Guard("**Gatewall:** Gatewall оновлено до версії 8.3 на prod 11.03.\n", DAY, cfg)
+    assert guard.dated == {"gatewall": {dt.date(2026, 3, 11)}}
+    assert kept(guard, "We updated Gatewall today.") == "We updated Gatewall on March 11."
+
+
+def test_a_generic_label_keeps_the_subject_of_its_text(cfg):
+    """Item 1: with "**Release:**" the done subject was "release", not the API."""
+    guard = bg.Guard("**Release:** Emily deployed the new API to prod on 20.03.\n", DAY, cfg)
+    assert "api" in guard.done_subjects() and "emily" not in guard.done_subjects()
+    assert kept(guard, "We are still deploying the API.") == ""
+    assert kept(guard, "The API was deployed yesterday.") == "The API was deployed on March 20."
+    # a done verb that starts the text is no subject; a name before a comma is no actor
+    guard = bg.Guard("**Gatewall:** Updated to the latest version on 12.03.\n"
+                     "**Paystream:** Updated the webhook on 11.03.\n", DAY, cfg)
+    assert set(guard.dated) == {"gatewall", "paystream"}
+    assert kept(guard, "We updated Gatewall on all servers yesterday.") == "We updated Gatewall on all servers on March 12."
+    assert {"gatewall", "paystream"} <= bg.Guard("**Infra:** Gatewall updated, Paystream patched on 11.03.\n", DAY,
+                                                 cfg).done_subjects()
+
+
+def test_the_answer_the_brief_allows_passes(g):
+    """Item 2: the brief's own answer ("лише окремий дзвінок") and "24/7" were cut as dates for Phase 4."""
+    for phrase in ("Let's schedule a separate call about Phase 4 next week.", "Phase 4 would include 24/7 support.",
+                   "We moved to PHP 8.2 before Phase 4."):
+        same(g, phrase)
+    for phrase in ("Phase 4 starts next week, let's have a call.", "We can do Phase 4 by Friday, let's have a call.",
+                   "The Phase 4 price sync lands next week."):
+        assert kept(g, phrase) == "", phrase
+
+
+def test_the_gist_keeps_the_rules_too(tmp_path):
+    """Item 3: the phrase was cut but the gist ("Phase 4 is about 40 hours") stayed, and the window shows it."""
+    eng, _ = _engine(tmp_path, _tip("x"))
+    out = {"kind": "answer", "gist": "🔎 Phase 4 is about 40 hours. It starts after Phase 3.",
+           "phrase": "Phase 4 is about 40 hours.", "src": "10:00:00"}
+    assert eng._answer_held(out, "Phase 4?", "ask", 36001) is False
+    assert out["gist"] == "🔎 It starts after Phase 3." and "phrase" not in out
+    whole = {"kind": "answer", "gist": "🔎 Phase 4 is about 40 hours."}
+    assert eng.guard_phrase(whole, {}) is None and whole["gist"] == "🔎 Check the brief before you answer"
+    # a tip whose phrase is cut whole shows its gist as the line to say: checked too
+    tip = {"kind": "tip", "gist": "🔎 Phase 4 is about 40 hours.", "phrase": "Phase 4 would cost about $20,000."}
+    assert eng.guard_phrase(tip, {}, drop=True) == "brief_rule"
+    # a tip's gist next to its phrase, or with no phrase, says what the other side said: not ours to cut
+    for tip in ({"kind": "tip", "gist": "🎯 Mike wants Phase 4 by Friday", "phrase": "Phase 4 is a separate call."},
+                {"kind": "tip", "gist": "🎯 Mike wants Phase 4 by Friday"}):
+        before = dict(tip)
+        assert eng.guard_phrase(tip, {}, drop=True) is None and tip == before
+
+
+def test_each_goal_card_is_a_new_card(tmp_path):
+    """Item 4: the window keys a card by its uid (else by "card"), so a second goal card replaced the first."""
+    eng, clock = _engine(tmp_path, _tip("ok"))
+    _feed(eng, clock, "[10:00:10] Other [S2] (en): Can we talk about an hourly support contract?", 1, 36010)
+    _feed(eng, clock, "[10:06:10] Other [S2] (en): Back to the hourly support contract.", 2, 36370)
+    cards = [t for t in _out(tmp_path)[0] if t.get("card") == "brief-goal"]
+    assert len(cards) == 2 and len({c["uid"] for c in cards}) == 2
+
+
+def test_the_switch_takes_a_plain_true_or_false(tmp_path):
+    """Item 5: "brief_guard: false" left the guard on and "true" stopped the engine at start."""
+    for value, on in (("false", False), ("true", True)):
+        (tmp_path / "diet.yaml").write_text("brief_guard: " + value + "\n", encoding="utf-8")
+        cfg = bg.load_cfg(tmp_path)
+        assert cfg["enabled"] is on and bg.Guard(BRIEF, DAY, cfg).active is on
+    for value in (True, False):
+        d = tmp_path / str(value)
+        d.mkdir()
+        eng, _ = _engine(d, _tip("x"), brief_guard=value)
+        assert (eng.brief_guard() is not None) is value
+        # the same in rules/diet.yaml, read when the engine starts
+        rules = d / "rules"
+        shutil.copytree(bg.Path(bg.__file__).resolve().parents[3] / "rules", rules)
+        diet = rules / "diet.yaml"
+        text = diet.read_text(encoding="utf-8")
+        start = text.index("\nbrief_guard:\n")
+        end = text.index("\nlong_kinds:", start)
+        diet.write_text(text[:start] + "\nbrief_guard: " + str(value).lower() + text[end:], encoding="utf-8")
+        e = d / "diet"
+        e.mkdir()
+        eng, _ = _engine(e, _tip("x"), rules_dir=str(rules))
+        assert (eng.brief_guard() is not None) is value
+
+
+def test_a_brief_the_parser_cannot_read_is_logged_once(tmp_path, monkeypatch):
+    """Item 6: the guard went off for the whole call with no line in the timing file."""
+    def boom(self, *a, **k):
+        raise ValueError("bad brief")
+    monkeypatch.setattr(bg.Guard, "__init__", boom)
+    eng, clock = _engine(tmp_path, _tip("We are patching Gatewall now."))
+    _feed(eng, clock, ASK, 1, 36012)
+    tips, timing = _out(tmp_path)
+    assert [s["error"] for s in timing if s.get("outcome") == "brief_guard_error"] == ["ValueError"]
+    assert [t["phrase"] for t in _shown(tips)] == ["We are patching Gatewall now."]
+
+
+def test_a_brief_that_lands_mid_call_is_parsed_on_refresh(tmp_path, monkeypatch):
+    """Item 8: the refresh path. The rules apply from the next tip, and that tip parses nothing."""
+    eng, clock = _engine(tmp_path, _tip("We are patching Gatewall now."), brief=None)
+    assert eng.brief_guard() is None
+    call_layout.sidecar(tmp_path / "2026-03-12-1500-demo", ".brief.md").write_text(BRIEF, encoding="utf-8")
+    assert eng.reload_prep() and eng.brief_guard() is not None
+    parsed = []
+    real = bg.Guard.__init__
+    monkeypatch.setattr(bg.Guard, "__init__", lambda self, *a, **k: (parsed.append(1), real(self, *a, **k))[1])
+    _feed(eng, clock, ASK, 1, 36012)
+    tips, timing = _out(tmp_path)
+    assert not _shown(tips) and [s for s in timing if s.get("outcome") == "brief_rule"] and not parsed
+
+
+def test_a_tip_that_promises_an_update_is_shown(tmp_path):
+    """Blocker 1 in the engine: "I will update you on Gatewall on Monday." was dropped as brief_rule."""
+    eng, clock = _engine(tmp_path, _tip("I will update you on Gatewall on Monday."))
+    _feed(eng, clock, ASK, 1, 36012)
+    tips, timing = _out(tmp_path)
+    assert [t["phrase"] for t in _shown(tips)] == ["I will update you on Gatewall on Monday."]
+    assert not [s for s in timing if s.get("outcome") == "brief_rule"]
