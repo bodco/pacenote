@@ -10,7 +10,8 @@ streamed gist, the heard card and the answers of the searches the engine starts 
 requirement, a promise of the PM, a wrong number) and a tip from the PM's own line are never held.
 
 1. Same topic within window_s of the last card on it: the card is shown only when the other side asks again with new
-   wording or new facts, judged on the other side's trigger line (never on the card's text: the model rewords every
+   wording or new facts (a number or a name not seen on the topic, read the same way on every branch: _new_fact,
+   review round 13), judged on the other side's trigger line (never on the card's text: the model rewords every
    card); a request worded as a command ("Please walk us through...", "Поясніть...") asks too. Otherwise
    topic_repeat. An answer the engine searched itself has no line of its own: it is shown when it brings a number or
    a name the topic has not shown, or when the topic's cards only put the answer off. A topic gets 1 + reask_max cards; past that only a direct
@@ -179,7 +180,8 @@ def ask_body(text: str) -> str:
 def unaddressed(text: str) -> str:
     """The line with the name it is addressed to replaced by "you" ("So Mike, what..." -> "So you, what..."): who is
     asked is no new fact on a capped topic (review round 9: "So Mike," let a repeat through as a new name). A name
-    after it stays one ("Mike, Bluebird at 40?")."""
+    after it stays one ("Mike, Bluebird at 40?"), and so does a name at the end ("...with Okta, Mike?" can not be
+    told from "...with Okta, Azure?")."""
     t = str(text or "")
     for m in list(re.finditer(r"[\w'ʼ’]+", t))[:4]:
         w = m.group(0).lower()
@@ -347,13 +349,21 @@ def _names(text: str) -> set:
     out = set()
     for sent in re.split(r"[.!?\n]+(?=\s|$)", str(text or "")):     # "v2.1" opens no sentence
         for i, w in enumerate(_words(sent)):
-            lw = w.lower()
+            lw = w.lower().replace("ʼ", "'").replace("’", "'")     # "I’d" is a small word, as in clauses
             if NUM.match(lw):
                 out.add(lw.rstrip(".,"))
             elif w[0].isupper() and len(lw) >= 3 and lw not in STOP and not (i == 0 and (
                     lw in QWORDS or lw in FILLERS or lw in REQUEST or lw in POLITE or lw in NEG or lw in OPENERS)):
                 out.add(lw[:5])
     return out
+
+
+def line_anchors(text: str) -> set:
+    """The numbers and names a line says (what a new fact is): its clauses' anchors. A word that opens a sentence is
+    no name here ("Customers keep asking", "Quick one", "Support for..."), so a new name that opens the line
+    ("Azure for Ledgerly SSO?") is a known limit; a topic remembers those words as its own (record)."""
+    t = str(text or "")
+    return numbers(t) | {a for _, x in clauses(t) for a in x}
 
 
 def other_names(qa: str, qb: str) -> bool:
@@ -463,18 +473,16 @@ class TopicGate:
         the line for a question (its own reading, which sent it down a question route)."""
         if not (question or is_ask(line_text)):
             return False
-        st = stems(ask_body(line_text))
+        st = stems(ask_body(unaddressed(line_text)))    # who is asked is no new wording either ("..., Emily?")
         seen = set().union(*(t.seen for t in topics)) if topics else set()
-        anchors = set().union(*(t.anchors for t in topics)) if topics else set()
-        if numbers(line_text) - anchors:
+        if self._new_fact(unaddressed(line_text), topics):     # a number or a name not seen on it (review round 13)
             return True
         new = st - seen
         return len(new) >= int(self.cfg["new_ask_words_min"]) and len(new) / max(1, len(st)) >= float(self.cfg["new_ask_share_min"])
 
     def _new_fact(self, line_text: str, topics: List[Topic]) -> bool:
         anchors = set().union(*(t.anchors for t in topics)) if topics else set()
-        mine = numbers(line_text) | {a for _, x in clauses(line_text) for a in x}
-        return bool(mine - anchors)
+        return bool(line_anchors(line_text) - anchors)
 
     def gated(self, trigger: str) -> bool:
         """The cards that answer a question or a topic; warnings (a new requirement, a promise, a wrong number) never."""
@@ -576,7 +584,9 @@ class TopicGate:
             return
         text = card_text(card) + " " + str(line_text or "")
         seen = key | stems(text)
-        anchors = numbers(text) | {a for _, x in clauses(text) for a in x}
+        # wider than _new_fact reads a later line (more anchors only hold more): a name that opens the asked line or
+        # the topic label is the topic's too, so "Okta" said first and then mid-sentence is no new name
+        anchors = line_anchors(text) | _names(str(line_text or "")) | _names(str(card.get("topic") or ""))
         answer = stems(claim_text(card))
         claim = claim_text(card).strip()
         defers = bool(DEFER.search(claim.replace("’", "'")))

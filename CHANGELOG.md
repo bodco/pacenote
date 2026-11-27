@@ -8,7 +8,7 @@ Pacenote. Earlier versions are described in the commit messages and in
 - **Tips stop repeating the same answer (PB-105).** When the other side kept asking about one subject, a card with
   the same answer came every 10 to 30 seconds (on one client call 64 tips and answers, up to 18 on one subject). Now
   a topic that got a card in the last 3 minutes gets another only when the other side asks again with new wording or a
-  new number (a question counts as one without its "?" too, as speech to text often drops it: "Mike, what...", "So
+  new number or name ("And does it support Azure?" after a card on Okta, shown orange; a question counts as one without its "?" too, as speech to text often drops it: "Mike, what...", "So
   how...", and so does a request worded as a command: "Please walk us through...", "Поясніть..."), and at most 3 while it stays alive; past that only a direct question to you with a new number or name
   comes through (orange; the name it is addressed to, "So Mike, ...", is no new name), and a topic asked about without a break gets one orange card 3 minutes after its last shown
   one instead of being held for good; once you or a teammate (a voice on Our side) answered it aloud,

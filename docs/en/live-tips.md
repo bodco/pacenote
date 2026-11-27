@@ -3051,7 +3051,10 @@ behaviour before co-driver, set `codriver: false` in the sidecar config.
 shows the same answer again every 10 to 30 seconds:
 
 - A topic that got a card in the last 3 minutes gets another one only when the other side asks again with new wording
-  (a question with words the topic has not had) or new facts (a number not said on it yet). A plain remark on the
+  (a question with words the topic has not had) or new facts (a number or a name not said on it yet: "And does it
+  support Azure?" after a card on Okta, shown orange; the name the question opens with, "So Mike, ...", is not one,
+  while a name that opens the line, "Azure for...?", or one at its end, "..., Mike?", is read like any first word or
+  name). A plain remark on the
   topic is talk, not a new question. A question counts as one even when the transcript drops its "?" and it opens
   with your name or a filler ("Mike, what...", "So how...", "А що..."), and so does a request worded as a command
   ("Please walk us through...", "Explain...", "Поясніть..."); the request words themselves are no new wording. Two subjects of one product ("Ledgerly pricing" and "Ledgerly roadmap")

@@ -1286,3 +1286,80 @@ def test_a_line_of_two_sentences_still_asks_one_question():
     assert not tg.contradicts({"kind": "tip", "topic": "SSO support", "phrase": "Yes, it is supported."},
                               {"kind": "tip", "topic": "SSO support", "phrase": "No, not yet."}, qa=qo, qb=qz)
 
+
+# ---------- review round 13 (fixed in round 14): a new name on a fresh topic is a new fact, as on a capped or covered one ----------
+SSO = {"topic": "Ledgerly SSO", "phrase": "Ledgerly supports SSO with Okta."}
+
+
+def _sso_gate(line="Does Ledgerly support SSO with Okta?"):
+    g = tg.TopicGate()
+    g.record(SSO, line, 0.0, "a")
+    return g
+
+
+def test_a_new_system_name_on_a_fresh_topic_passes_as_a_re_ask():
+    """Before (review round 13, blocker 2): on a topic with re-asks left and nobody's answer aloud, only a new number
+    was a new fact (new_ask), so "And does Ledgerly SSO support Azure?" was held as a repeat, while the same line
+    passed on a capped or a covered topic (_new_fact reads names too)."""
+    for q in ("And does Ledgerly SSO support Azure?", "Ledgerly SSO with Azure as well?", "And does it support Azure?",
+              "So Mike, Ledgerly SSO with Azure?", "Does Ledgerly SSO support Okta, Azure?"):
+        g = _sso_gate()
+        assert g.judge({"topic": "Ledgerly SSO"}, q, 20.0, "b", direct=True) == (None, True), q   # a re-ask: orange
+        g.record({"topic": "Ledgerly SSO", "phrase": "Azure works too."}, q, 20.0, "b", reask=True)
+        assert g.topics[0].reasks == 1
+        # the same name asked again is a repeat
+        assert g.judge({"topic": "Ledgerly SSO"}, "Does Ledgerly SSO support Azure?", 40.0, "c")[0] == "topic_repeat", q
+    g = _sso_gate()
+    # a statement with the new name is talk, a teammate on the other side's question asks nothing again
+    assert g.judge({"topic": "Ledgerly SSO"}, "Ledgerly SSO with Azure is what we use.", 20.0, "b")[0] == "topic_repeat"
+    g.topics[0].theirs = True
+    assert g.judge({"topic": "Ledgerly SSO"}, "Does Ledgerly SSO support Azure?", 20.0, "b", ours=True)[0] == "topic_repeat"
+    # the names the topic had are no new fact, wherever the line says them, and who is asked is none either
+    for first, again in (("Ledgerly SSO with Okta?", "Does Ledgerly support SSO with Okta?"),
+                         ("Does Ledgerly support SSO with Okta?", "Okta SSO for Ledgerly, is that there?"),
+                         ("Does Ledgerly support SSO with Okta?", "So Mike, does Ledgerly support SSO with Okta?"),
+                         ("Does Ledgerly support SSO with Okta?", "I’d like to know, does Ledgerly SSO support Okta?"),
+                         ("Does Ledgerly support SSO with Okta?", "Mike, please explain the Ledgerly SSO with Okta."),
+                         ("Does Ledgerly support SSO with Okta?", "Support for Ledgerly SSO with Okta?"),
+                         # known limit: a new name that opens the line is read as an ordinary first word
+                         ("Does Ledgerly support SSO with Okta?", "Azure for Ledgerly SSO?")):
+        assert _sso_gate(first).judge({"topic": "Ledgerly SSO"}, again, 20.0, "b", direct=True)[0] == "topic_repeat", again
+    # a word that opens a sentence is no new name on a capped topic, a covered one or a search's answer either
+    for q in ("Mike, did the Quokka test payment go? Customers keep asking.", "Quick one, did the Quokka test payment go?"):
+        assert _capped_gate().judge({"topic": CAPPED}, q, 50.0, "x", direct=True)[0] == "topic_repeat", q
+    g = _sso_gate()
+    g.cover("Yes, Ledgerly supports SSO with Okta on every plan we sell.", 10.0)
+    assert g.judge({"topic": "Ledgerly SSO"}, "Support for Ledgerly SSO with Okta?", 20.0, "b", direct=True)[0] == "topic_covered"
+    assert g.judge({"topic": "Ledgerly SSO"}, "And does it support Azure?", 20.0, "b", direct=True) == (None, True)
+    ans = {"kind": "answer", "auto": True, "topic": "Ledgerly SSO", "gist": "🔎 Is supported with Okta. Works on every plan."}
+    assert _sso_gate().judge(ans, "", 20.0, "s", searched=True)[0] == "topic_repeat"
+    # the cap still holds: 1 + reask_max cards, then a name the topic had is held
+    g = _sso_gate()
+    for i, name in enumerate(("Azure", "Duo")):
+        q = "Does Ledgerly SSO support {}?".format(name)
+        assert g.judge({"topic": "Ledgerly SSO"}, q, 20.0 + i, "r" + str(i)) == (None, True), q
+        g.record({"topic": "Ledgerly SSO", "phrase": name + " works."}, q, 20.0 + i, "r" + str(i), reask=True)
+    assert g.judge({"topic": "Ledgerly SSO"}, "Does Ledgerly SSO support Azure?", 30.0, "x", direct=True)[0] == "topic_repeat"
+
+
+def _sso_resp(model, user):
+    """A forced-red direct question on Ledgerly SSO (it skips the orange rate diet, as in the capped engine test);
+    its two topic labels share two words, one topic for the gate."""
+    name = "Azure" if user.rfind("Azure") > user.rfind("with Okta") else "Okta"
+    if "ROLE classify" in user:
+        return json.dumps({"need_tip": True, "level": "orange", "trigger": "question_any",
+                           "topic": "Ledgerly SSO with " + name})
+    return json.dumps({"gist": "🎯 Ledgerly SSO with " + name, "level": "red",
+                       "topic": "Ledgerly SSO with " + name, "trigger": "red_direct_question",
+                       "phrase": "Ledgerly supports SSO with " + name + "."})
+
+
+def test_engine_a_new_system_name_on_a_fresh_topic_is_shown_orange(tmp_path):
+    eng, clock = _meeting_engine(tmp_path, _sso_resp, answer_any=True)
+    _feed(eng, clock, "[10:00:00] Other [S2] (en): Alex, does Ledgerly support SSO with Okta?", 1, 36001)
+    _feed(eng, clock, "[10:00:20] Other [S2] (en): And does Ledgerly SSO support Azure?", 2, 36021)
+    tips, timing = _out(tmp_path)
+    shown = _shown(tips)
+    assert len(shown) == 2 and "topic_repeat" not in [s.get("outcome") for s in timing], (shown, timing)
+    assert [s["level"] for s in shown] == ["red", "orange"], [s["level"] for s in shown]
+
