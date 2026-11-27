@@ -71,7 +71,7 @@ store search works (when a store exists). The engine side is complete and tested
 | Rule | Where | What G4 does |
 |---|---|---|
 | A hide or revoke during the call reaches the in-memory copy before the next tip (G2 11.4) | `passages`, `cached`, `search` | before every use, `os.stat` of the snapshot, the state-request log, the store file and its WAL (inode, size, mtime); a change reloads through `load_snapshot` (the reconcile rewrote the snapshot, a log line is pending, or the state-only pass wrote the store) and clears the cache of background results. A background search that overlaps a reload (a hide lands while it runs; it checks again when it ends) keeps and returns nothing, since it read the store before the hide. The store file counts because the writer is the app's own `evidence exclude` process, whose last connection checkpoints and removes the WAL. Residual, as in G3: if the reconcile after a direct hide fails, the snapshot keeps the item until the next writer (no writer runs during a call); cached store results are still cleared |
-| `mode="live"` only: read-only, no `query_vec`, no `ask_global`, budget 150 ms (G2 11.4) | `search` | `Store.open(readonly=True)` per search (one connection per thread), `SE.search(..., mode="live")`, no vector, no topics |
+| `mode="live"` only: read-only, no `query_vec`, no `ask_global`, budget 150 ms (G2 11.4) | `search` | `Store.open(readonly=True)` per search (one connection per thread), `SE.search(..., mode="live")`, no vector, no topics, `k` and `chars` limits; deviation from the 150 ms budget, stated: no ms cut, which is safe because the search runs off the request path, and `search` checks the time only after all its queries, so on a busy Mac the 150 ms cut turned a finished result into nothing (fix round 2). A reload that finds the same files (the call start's load racing a request's) keeps the cached results; only a change drops them |
 | Scope applied at query time; stale label universe gives own-folder rows only (G2 5.3) | `search` | the engine's call scope (`_client_scope`, the sheet's, as the folder lookup uses); `search` itself applies the stale-universe rule |
 | The call's own files never come back as a source | `search` | items whose source uri holds the call's file prefix, or this preparation's own `prep-<stem>.` files (derived), are dropped |
 | Late client (G3 7.4): the call's scope differs from `snapshot.scope` | `load` | only items whose every quote uri and every path element's sources lie under today's own client folders stay; card names and aliases follow the same rule; everything else is dropped for this call. A call scope of None (the sheet says hide nothing) uses the snapshot as built: nothing is "other" for that call, the folder lookup hides nothing either, and the snapshot holds only what the build's narrower scope allowed |
@@ -106,7 +106,8 @@ question off the snapshot starts no store search on the request thread, and the 
 store's item; the search is `mode="live"`, read-only, without a query vector, in another thread. A cached result
 never outlives a hide of a call the snapshot does not hold, with the writer in this process and as its own process;
 a hide that lands while a background search runs (with and without a request reloading in between) leaves the
-hidden call in neither the search's result nor the cache.
+hidden call in neither the search's result nor the cache. A reload of the same files during a search keeps its
+result, and a search slower than 150 ms still returns its items (fix round 2).
 The stem: from a `prep-` brief equals `call_stem`, found by the sheet id of a real build, and never another call's of
 the same day. Damaged snapshot, missing store. The G0 bench's g4 block. CoreChecks: the sidecar block with the flag on
 and off (`evidenceLivePB54`).
@@ -118,7 +119,7 @@ G4 підвантажує знімок доказів із підготовки 
 змін файлів через `os.stat`). Тема, якої немає у знімку, отримує пошук у сховищі `search(mode="live")` у фоновому
 потоці і в глибокому пошуку, який рушій уже запускає; окремого виклику моделі немає (лише коли папки нічого не дали,
 глибокий пошук тепер надсилає своїй моделі елементи памʼяті замість відповіді "нічого не знайдено", у фоновому
-потоці). Фоновий пошук, під час якого дзвінок приховали, не лишає і не повертає нічого. Знімок шукається за `id` аркуша
+потоці). Фоновий пошук, під час якого дзвінок приховали, не лишає і не повертає нічого; повторне завантаження тих самих файлів його результат не скидає, а повільний пошук на завантаженому Маку не обрізається за часом. Знімок шукається за `id` аркуша
 (дзвінок отримує копії файлів підготовки під своєю назвою) і назвою зустрічі. Приховання дзвінка чи втрата доступу під
 час дзвінка доходять до копії в памʼяті і до кешу фонових результатів перед наступним запитом (перевірка знімка,
 журналу запитів, файлу сховища і його WAL). Пізній клієнт: лишаються тільки елементи з папок свого клієнта. Усе за

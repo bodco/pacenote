@@ -2078,7 +2078,7 @@ class Engine:
 
     def _deep_snippets(self, question: str) -> List[dict]:
         """The deep lookup's passages (a background thread): the folders' as before, with project memory first when
-        it is on (the snapshot, else the store's search(mode="live"), which may take its 150 ms here)."""
+        it is on (the snapshot, else the store's search(mode="live"), which takes as long as its queries here)."""
         snips = self._project_snippets(question, budget_chars=36000, k=10, max_s=3.0)
         mem = self._memory()
         if mem is None:

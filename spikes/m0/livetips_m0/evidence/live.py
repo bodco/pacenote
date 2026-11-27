@@ -27,7 +27,9 @@ from . import search as SE
 from . import store as S
 from ..sheet import lookup as LK
 
-LIMITS = {"items": 4, "chars": 4000, "quote_chars": 300, "search_k": 4, "search_chars": 6000, "search_ms": 150}
+LIMITS = {"items": 4, "chars": 4000, "quote_chars": 300, "search_k": 4, "search_chars": 6000}
+# No ms cut on the store search: it runs off the request path, and search() checks the time only after all its
+# queries, so on a busy Mac a cut turned a finished result into nothing (fix round 2).
 
 
 def stem_of_brief(brief_path) -> str:
@@ -180,8 +182,13 @@ class LiveMemory:
             doc = late_client(doc, self.scope)
         index = self._index(doc) if doc else []
         with self._lock:
-            self.doc, self._sig, self._cache, self._items = doc, sig, {}, index
-            self._gen += 1
+            # the same files as the last load (the call start's load and a request's reload racing): the cached
+            # background results stay; any change of the snapshot, the log or the store drops them (G2 11.4)
+            changed = self._gen == 0 or (sig, self.stem) != (self._sig, getattr(self, "_loaded_stem", None))
+            self.doc, self._sig, self._items, self._loaded_stem = doc, sig, index, self.stem
+            if changed:
+                self._cache = {}
+                self._gen += 1
         return doc
 
     @staticmethod
@@ -274,7 +281,7 @@ class LiveMemory:
         try:
             res = SE.search(st, text, scope=self.scope, kinds=("snippet", "claim", "edge"), mode="live",
                             budget=SE.Budget(k=LIMITS["search_k"] + 2, chars=LIMITS["search_chars"],
-                                             ms=LIMITS["search_ms"], hops=1))
+                                             ms=0, hops=1))
         except Exception:  # noqa: BLE001
             return []
         finally:

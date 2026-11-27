@@ -84,9 +84,11 @@ def _wait(eng, mem_too=True):
 
 
 def _wait_threads(prefix="pacenote-memory"):
-    end = time.monotonic() + 5
+    end = time.monotonic() + 30          # a busy shared machine; returns as soon as the threads end
     while time.monotonic() < end and any(t.name.startswith(prefix) for t in threading.enumerate()):
         time.sleep(0.01)
+    left = [t.name for t in threading.enumerate() if t.name.startswith(prefix)]
+    assert not left, "background memory threads still running after 30 s: {}".format(left)
 
 
 # ---------------------------------------------------------------- flag off and no snapshot: nothing changes
@@ -178,6 +180,40 @@ def test_an_unexpected_topic_is_searched_in_the_background_and_reaches_the_deep_
     assert eng.MEMORY_HEAD in eng._ask_event(FREEZE)       # the same question again: on the request path at once
     eng._project_snippets = lambda *a, **k: []
     assert any("December 15" in p["text"] for p in eng._deep_snippets(FREEZE))
+
+
+def test_a_reload_with_nothing_changed_during_the_search_keeps_its_result(world, tmp_path, monkeypatch):
+    """Fix round 2: the call start's background load landing while the first search runs (a busy Mac) dropped the
+    finished result as if a hide had happened. Only a real change of the snapshot or the log drops it."""
+    eng = _engine(tmp_path, [], **_on(world))
+    mem = eng._memory()
+    _wait_threads()
+    real = SE.search
+
+    def spy(st, q, **kw):
+        res = real(st, q, **kw)
+        mem.load()                      # the same snapshot loaded again while the search runs
+        return res
+    monkeypatch.setattr(SE, "search", spy)
+    assert any("December 15" in p["text"] for p in mem.search(FREEZE))
+    assert any("December 15" in p["text"] for p in mem.cached(FREEZE))
+
+
+def test_a_slow_background_search_still_returns_its_items(world, monkeypatch):
+    """Fix round 2: the search ran its queries to the end and then cut every item once it was past 150 ms (a busy
+    Mac), so the background search of an unexpected topic came back empty. It runs off the request path: no ms cut."""
+    import types
+    clock = [0.0]
+    monkeypatch.setattr(SE, "time", types.SimpleNamespace(monotonic=lambda: clock[0]))   # the search's clock only
+    real_q = S.Store.q
+
+    def tick(self, *a, **k):
+        clock[0] += 0.2
+        return real_q(self, *a, **k)
+    monkeypatch.setattr(S.Store, "q", tick)
+    mem = LV.LiveMemory(world["path"], STEM, scope=world["scope"], config=FLAG)
+    mem.load()
+    assert any("December 15" in p["text"] for p in mem.search(FREEZE))
 
 
 def test_the_store_search_keeps_the_scope_and_never_returns_the_calls_own_files(world):

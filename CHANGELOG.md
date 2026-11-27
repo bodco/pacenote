@@ -51,7 +51,7 @@ Pacenote. Earlier versions are described in the commit messages and in
   question gets it at once. One case gains an AI request in the background: when the folders give that deeper
   search nothing, it used to answer "nothing found" on its own and now asks the AI with the memory items. Hiding a
   call or losing access to a document during the call takes its items out before the next question, also when it
-  happens while a background lookup is running; when the call's client scope changed since the preparation, only
+  happens while a background lookup is running; a slow background lookup on a busy Mac still delivers what it found; when the call's client scope changed since the preparation, only
   items from the call client's own folders are used. Measured on the G0 benchmark (variants A, B and C): the match adds about 0.1 ms to a question
   (0.07 to 0.12 ms at p95), 1.5% to 1.6% of the lookup's p95 on this run, inside the 5% limit. Note: the app's preparation does not save that copy yet (a
   later G3 step), so until then only the background lookup works in the app.
