@@ -344,6 +344,32 @@ Pacenote. Earlier versions are described in the commit messages and in
   before this app version; an older server drops `call_ended.brief` as an unknown parameter. Copy it in the same
   step as the merge: CoreChecks and the server's pytest compare the two files.
 
+- **Team calendar: a team lead sees the team's calls on Home (PB-115, SX1).** A team lead (and C-level on Enterprise)
+  gets **My calls / Team / All** next to Recent calls on Home. Team and All add **Team calendar** (the team's shared
+  events under way or in the next 36 hours, with the person's name, the number of people and Join) and put the team's calls of the
+  last 14 days into Recent calls, each with the person's name; a click opens the same read-only call page as the Team
+  tab, with what the role allows (the lead's own calls and shared events stay under My calls only; if loading fails,
+  the lists already on screen stay, and an empty Team calendar says it could not load instead of "shared nothing"; signing out or another account signing in on the same Mac clears them at once, so the next person never
+  sees the previous lead's team). Settings > Integrations > Calendars gets **Share my calendar with my team lead** (on
+  by default) and a list of every macOS calendar and every Google calendar connected in Pacenote, each with its own
+  **Show to my team lead** box. A ticked calendar shares all its events, an unticked one nothing, and every calendar
+  starts unticked, so nothing is shared until the person ticks one. One meeting in two calendars (a macOS copy of a
+  Google event) is shared when either calendar is ticked. The switch and the ticks belong to the Pacenote account: another
+  account signing in on the same Mac starts with nothing ticked and sees the Home line again, and turning the switch on there never undoes your off. Only the title, start and end, the number of other
+  people and the call link of a shared event leave the Mac. Events hidden with Not my call stay. There is no privacy filter: an event marked private or confidential in a ticked calendar is shared with its title like any other; only the tick decides. Onboarding mentions it,
+  and people in a team get a Home line once whose **Choose calendars** opens the list; neither the line nor its
+  buttons send anything. Sharing works with exactly one team organization where someone sees the person's calls; with
+  two or more it shares nothing. A change applies at the next sync (within about 5 minutes), and off or unticking
+  everything sends one empty set, which removes the person's events from the lead's view; signing out on this Mac sends it too (best effort, also right after launch, and no older set can land after it).
+  A call link is shared only when it is a Meet, Zoom or Teams https link, and only up to its path: a Zoom passcode, a
+  Google account email or Teams ids after the `?` stay on the Mac (Join may then ask the lead for the passcode). PRIVACY
+  and TERMS say so (EN and UK). Just after the organizations change or another account signs in, Team calendar says
+  it is loading and loads again at once, instead of saying the team shared nothing. A second Mac that never shared
+  anything sends nothing, so it never empties what the first Mac shared (the docs say how two Macs that both share
+  behave). **Server:** needs `PUT /v1/calendar/shared` (with `org_id`) and `GET /v1/team/calendar` in the server
+  repository (contract in `docs/team/README.md`); until it has them the app shares nothing, shows an empty Team
+  calendar and reports no error, and asks again only every 6 hours. A set the server refuses is not sent again for an
+  hour, while a changed set still goes at the next sync. Team calendar says "1 person", not "1 people".
 - **Starting a call stops a running Regenerate for good (PB-64).** Before, a call started during Regenerate ended only
   its notes step: a Notion page write or a follow-up request to the AI that was already running kept running during the
   call, and a Notion page write that was still waiting for the Notion sign-in check could start after the call began.

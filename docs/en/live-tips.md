@@ -3251,6 +3251,35 @@ teams, organization projects and invites are managed in the Pacenote console, no
   calls** lists who opened which of your calls in the last 90 days. Opening a colleague's call, the team overview
   (once a day) and each search are recorded on the server; a search is recorded with the number of results, never
   the words.
+- **Team calendar on Home.** Everyone in a team can show calendars to whoever sees their calls (Settings >
+  Integrations > Calendars > Team). **Share my calendar with my team lead** is on by default; below it, every macOS
+  calendar and every Google calendar connected in Pacenote has its own **Show to my team lead** box. A ticked calendar
+  shares all its events, an unticked one nothing, and every calendar starts unticked (one that appears later too), so
+  nothing is shared until you tick one. One meeting that is in two calendars (a macOS copy of a Google event) is shared
+  when either of them is ticked. The switch and the ticks belong to your Pacenote account: someone else signing in on the
+  same Mac starts with nothing ticked, and their switch never changes yours. Only calendars Pacenote reads have events to share (ticked in **3. Calendars with your
+  calls**, switched on in Settings > Integrations > Google). Each shared event carries only its title, start and end, the
+  number of other people and the call link; never names, emails, the description or the calendar. Events hidden with
+  Not my call are not shared. Pacenote does not look at whether an event is marked private or confidential: in a
+  ticked calendar such an event is shared like any other, with its title; only the
+  tick decides. Pacenote says so once in setup, and once on Home when you are in a team (**Choose
+  calendars** opens the list; the line itself sends nothing). Sharing works when exactly one team organization has
+  someone who sees your calls; with two or more nothing is shared. A change applies at the next sync (within about 5
+  minutes); off or unticking removes your events from the lead's view, and signing out on this Mac asks the server to
+  remove them (if that does not get through, they stay until they end). A call link goes only when it is a Meet, Zoom or Teams https link,
+  and only up to its path: the part after `?` (a Zoom passcode, a Google account email, Teams ids) stays on the Mac, so
+  Join may ask the lead for the passcode (a Teams link without its ids is not checked yet). With two Macs, each sync
+  sends the whole set of the Mac it runs on, so tick the same calendars on both. A Mac that never shared anything sends
+  nothing and leaves the other Mac's set as it is; unticking everything, switching off or signing out on a Mac that did
+  share removes the other Mac's events too, until that Mac syncs again (when its calendar changes, at the latest after
+  6 hours).
+  A team lead gets **My calls / Team / All** next to Recent calls on Home: Team and All add **Team calendar** (the
+  shared events under way or in the next 36 hours, with the person's name, the number of people and **Join**) and the team's calls
+  of the last 14 days in Recent calls, each with the person's name; a click opens the same read-only call page as the
+  Team tab, with what your role allows. Your own calls and shared events stay under My calls only. If the team list
+  cannot be loaded, the lists already on screen stay, and an empty Team calendar says it could not load (while it loads, for example just after your organizations changed, it says so and loads at once); signing out or another account signing in clears them at once. A shared event has no call page of its own until it becomes a call. Needs the
+  server part (`PUT /v1/calendar/shared`, `GET /v1/team/calendar`); with a server that does not have it yet, nothing is
+  shared and Team calendar stays empty.
 - **Private calls.** On the call page of an organization's call, **Private** keeps it to "it happened, this long" for
   your team lead and leadership. Settings > Projects > a project > Organization > **New calls are private** marks the
   project's new calls private when they end. If the organization turned private calls off, the switch is locked; a
