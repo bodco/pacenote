@@ -7518,6 +7518,7 @@ func keyRejectedPB97() {
     expect(K.usable(saved, rejected: [:]) == saved, "PB-97: a key that passed is usable again")
 }
 keyRejectedPB97()
+qualityJudgePB92()
 accountAuthPB98()
 callSeriesPB109()
 /// PB-111 (SX4): the method chosen in Get ready reaches the preparation, the Qualification block and the live
