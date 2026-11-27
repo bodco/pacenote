@@ -28,6 +28,11 @@ Pacenote. Earlier versions are described in the commit messages and in
   5 minutes before the end one final card lists what is still open together with the next step: "Not covered:
   Impact, Decision. And a next step with a date". Before, the first reminder waited until 40% of the call or 10
   minutes before the end (minute 12 of a 30-minute call).
+- **A card stays while it is being read (PB-120).** In the compact tips card a new tip no longer replaces the tip
+  under the pointer or one shown less than 6 seconds ago. It waits (the card marks it "new", "Latest tip" opens it
+  at once) and takes the card once 6 seconds have passed and the pointer is off the card. Docs: live-tips.md, the
+  compact card.
+
 - **Tips stop repeating the same answer (PB-105).** When the other side kept asking about one subject, a card with
   the same answer came every 10 to 30 seconds (on one client call 64 tips and answers, up to 18 on one subject). Now
   a topic that got a card in the last 3 minutes gets another only when the other side asks again with new wording or a

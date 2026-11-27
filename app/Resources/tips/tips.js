@@ -696,7 +696,13 @@
     const recLbl = isReady ? t.readyStatus : ended ? t.ended : paused ? t.paused : micOff ? t.muted : c2.rec;
     const key = (k) => (S.keys && S.keys[k] ? ' (' + S.keys[k] + ')' : '');
     const pager = window.PacenoteCardPage;
-    const pg = pager ? pager(visibleCards(), { pin: S.ui.cardPin, seen: S.ui.cardSeen }) : { card: null, total: 0 };
+    // PB-120: the card under the pointer, or shown less than 6 s ago, stays; a newer tip waits (feed.js cardPage)
+    const sh = S.ui.cardShown || {}, nowMs = Date.now();
+    const pg = pager ? pager(visibleCards(), { pin: S.ui.cardPin, seen: S.ui.cardSeen, shown: sh.id, shownAt: sh.at, hover: el.matches(':hover') }, nowMs) : { card: null, total: 0 };
+    S.ui.cardHeld = !!pg.held;
+    if (pg.card && pg.card.id !== sh.id) S.ui.cardShown = { id: pg.card.id, at: nowMs };
+    clearTimeout(S.ui.cardHoldTimer);
+    if (pg.wakeIn != null) S.ui.cardHoldTimer = setTimeout(render, pg.wakeIn + 20);   // once, at the 6 s mark; after it only mouseleave
     if (S.ui.cardPin && (!pg.card || pg.card.id !== S.ui.cardPin)) { S.ui.cardPin = null; S.ui.cardSeen = null; }   // that tip was hidden
     S.ui.cardPage = pg;
     // 0.26.0 (E): End call is on the card in Ready too (a standby call can be ended before it starts)
@@ -1879,8 +1885,11 @@
       case 'card-pause': togglePause(); return;
       case 'card-help': post('help'); return;
       case 'card-expand': post('expand'); return;
-      case 'card-prev': { const p = S.ui.cardPage; if (p && p.prevId) { if (!S.ui.cardPin) S.ui.cardSeen = p.latestId; S.ui.cardPin = p.prevId; } render(); return; }
-      case 'card-latest': S.ui.cardPin = null; S.ui.cardSeen = null; render(); return;
+      case 'card-prev': case 'card-latest': {   // PB-120: feed.js cardNav; "Latest tip" goes past a hold
+        const nav = window.PacenoteCardNav;
+        if (nav) { const u = nav(act === 'card-prev' ? 'prev' : 'latest', S.ui.cardPage, { pin: S.ui.cardPin, seen: S.ui.cardSeen, shown: S.ui.cardShown }); S.ui.cardPin = u.pin; S.ui.cardSeen = u.seen; S.ui.cardShown = u.shown; }
+        render(); return;
+      }
       case 'project-change': post('menu', { item: 'project' }); return;   // 0.10.1 (A3)
       case 'hero-min': S.ui.heroMin[id] = !S.ui.heroMin[id]; break;   // 2026-11-02: the speech card folds to its first line
       case 'agenda': {
@@ -2140,6 +2149,8 @@
   function setView(v) { S.view = v === 'card' ? 'card' : 'window'; if (S.view === 'window' && S.ui.pendingTr) { S.ui.pendingTr = false; openTab('transcript'); return; } render(); }
   // The card's height follows its content: the app keeps the top edge under the camera and sets the panel's height.
   let cardH = 0;
+  // PB-120: when the pointer leaves a card that held a newer tip back, the newer tip comes at once
+  if ($('tcard')) $('tcard').addEventListener('mouseleave', () => { if (S.ui.cardHeld) render(); });
   if (window.ResizeObserver && $('tcard')) new ResizeObserver(() => {
     if (S.view !== 'card') return;
     const h = Math.ceil($('tcard').getBoundingClientRect().height);
