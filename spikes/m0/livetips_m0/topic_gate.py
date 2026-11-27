@@ -22,7 +22,9 @@ requirement, a promise of the PM, a wrong number) and a tip from the PM's own li
 
 Topic sameness has its own matcher, not topic_similarity_min: the model's topic strings for one subject differ by
 language and inflection ("Ціни Ledgerly і Bluebird", "Синхронізація цін Ledgerly", "Ledgerly and Bluebird prices"), so it
-compares 5-letter stems by overlap of the smaller set; two topics with different numbers are two topics.
+compares 5-letter stems by overlap of the smaller set; two topics with different numbers are two topics. A key that is
+a sentence (a search's question, a gist) needs more than half of the topic's stems (same_topic), and a card is judged
+and recorded on its one best matching topic (TopicGate._best).
 
 No model, no network, no files: plain sets, a few per card.
 
@@ -51,6 +53,7 @@ DEFAULTS = {"enabled": True, "window_s": 180, "topic_overlap_min": 0.5, "reask_m
             "new_ask_words_min": 2, "new_ask_share_min": 0.5, "cover_words_min": 6, "cover_overlap_min": 2, "contradiction_window_s": 60,
             "contradiction_anchors_min": 2}
 DIRECT = ("direct_question", "red_direct_question")     # a direct question to the PM
+QUESTION_TRIGGERS = DIRECT + ("question_to_others", "question_any")
 
 # Function words of English and Ukrainian (and the words every card has), never a topic or a new wording.
 STOP = set("""
@@ -150,13 +153,27 @@ def overlap(a: set, b: set) -> float:
     return len(both) / min(len(a), len(b))
 
 
-def topic_key(card: dict) -> set:
-    """What a card is about: its topic string; an answer has none, so its question (q) or, last, its gist."""
+def key_of(card: dict) -> Tuple[set, bool]:
+    """(what a card is about, whether that is a topic label). The label is the model's short topic string; an answer
+    has none, so its question (q) or, last, its gist: a sentence, not a label."""
     for k in ("topic", "q", "gist"):
         s = stems(re.sub(r"^\s*find:\s*", "", str(card.get(k) or ""), flags=re.I))
         if s:
-            return s
-    return set()
+            return s, k == "topic"
+    return set(), False
+
+
+def topic_key(card: dict) -> set:
+    return key_of(card)[0]
+
+
+def same_topic(a: set, b: set, labels: bool, m: float = 0.5) -> float:
+    """overlap(a, b) when the two keys are one topic, else 0. Two labels match at m. When one key is a sentence (a
+    search's question, a gist) it must hold most of the other key's words, more than half: a long question shares a
+    couple of common words ("payment", "status") with many topics (review round 6: it held a new subject as a
+    repeat of a 4-word topic it shared 2 words with)."""
+    r = overlap(a, b)
+    return r if r >= m and (labels or r > 0.5) else 0.0
 
 
 def card_text(card: dict) -> str:
@@ -246,7 +263,8 @@ def contradicts(a: dict, b: dict, anchors_min: int = 2, sim: float = 0.5) -> boo
     and no, or a clause of each names the same fact (anchors_min shared anchors, the anchor sets at least 60% the
     same, so "not in Phase 2" and "planned for Phase 3" are two facts) and one of them negates it. A not-found
     answer states nothing (no_claim)."""
-    if no_claim(a) or no_claim(b) or overlap(topic_key(a), topic_key(b)) < sim:
+    (ka, la), (kb, lb) = key_of(a), key_of(b)
+    if no_claim(a) or no_claim(b) or not same_topic(ka, kb, la and lb, sim):
         return False
     va, vb = verdict(a), verdict(b)
     if va * vb == -1:
@@ -275,6 +293,7 @@ class Topic:
     reasks: int = 0                 # cards shown on it as a re-ask while it stays alive
     answer: set = field(default_factory=set)    # stems of what its cards answered (phrase, items, an answer's gist)
     theirs: bool = False            # asked by the other side (not the PM, not a teammate)
+    label: bool = True              # its key is a topic label (not a question or a gist): same_topic
 
 
 @dataclass
@@ -295,10 +314,14 @@ class TopicGate:
         self.shown: List[Shown] = []
 
     # ---- the questions
-    def _matches(self, key: set, now: float, uid: str = "") -> List[Topic]:
+    def _best(self, key: set, label: bool, now: float, uid: str = "") -> Optional[Topic]:
+        """The one alive topic a key is on: the best match, then the most recent (review round 6: judging on every
+        match let a capped neighbour that shared two common words hold a card whose own topic had re-asks left)."""
         w, m = float(self.cfg["window_s"]), float(self.cfg["topic_overlap_min"])
-        return [t for t in self.topics if now - t.last_at <= w and not (uid and uid in t.uids)
-                and overlap(key, t.key) >= m]
+        scored = [(same_topic(key, t.key, label and t.label, m), t.last_at, i) for i, t in enumerate(self.topics)
+                  if now - t.last_at <= w and not (uid and uid in t.uids)]
+        scored = [x for x in scored if x[0] > 0]
+        return self.topics[max(scored)[2]] if scored else None
 
     def new_ask(self, line_text: str, topics: List[Topic], question: bool = False) -> bool:
         """The other side asks again with new wording (a question with enough stems the topic has not had) or new
@@ -332,14 +355,15 @@ class TopicGate:
         question: the router (or the heard check) took the trigger line for a question, "?" or not."""
         if not self.enabled:
             return None, False
-        key = topic_key(card)
+        key, label = key_of(card)
         if not key:
             return None, False
-        hits = self._matches(key, now, uid)
-        if not hits:
+        best = self._best(key, label, now, uid)
+        if best is None:
             return None, False
-        covered = any(t.covered_at is not None for t in hits)
-        if max(t.reasks for t in hits) >= int(self.cfg["reask_max"]):
+        hits = [best]                           # the cap, the cover and the window of that one topic
+        covered = best.covered_at is not None
+        if best.reasks >= int(self.cfg["reask_max"]):
             why = "topic_repeat"                # the topic had its re-asks: 1 + reask_max cards while it stays alive
         elif searched:
             why = None if self._new_fact(claim_text(card), hits) else ("topic_covered" if covered else "topic_repeat")
@@ -350,9 +374,8 @@ class TopicGate:
             why = "topic_repeat"                # a teammate talking on the client's question does not ask it again
         else:
             why = None if self.new_ask(line_text, hits, question) else "topic_repeat"
-        if why and self.cfg["alive_on_repeat"]:
-            for t in hits:                      # still asked about: the window runs from now, the card is in Earlier
-                t.last_at = max(t.last_at, now)
+        if why and self.cfg["alive_on_repeat"]:  # still asked about: the window runs from now, the card is in Earlier
+            best.last_at = max(best.last_at, now)
         return why, True
 
     def contradiction(self, card: dict, now: float, uid: str = "") -> Optional[str]:
@@ -396,16 +419,21 @@ class TopicGate:
         # a topic past its window is never matched again (judge, cover): dropped, not rescanned on every card
         w = float(self.cfg["window_s"])
         self.topics = [t for t in self.topics if now - t.last_at <= w or uid in t.uids]
-        key = topic_key(card)
+        key, label = key_of(card)
         if not key:
             return
         text = card_text(card) + " " + str(line_text or "")
         seen = key | stems(text)
         anchors = numbers(text) | {a for _, x in clauses(text) for a in x}
         answer = stems(claim_text(card))
-        hits = self._matches(key, now) or [t for t in self.topics if uid in t.uids]
+        # its own topic (a streamed gist or a heard card recorded it under this uid), else the one topic judge decided
+        # on: never a second topic, so a neighbour gets no re-ask, no uid and no fresh window from it
+        hits = [t for t in self.topics if uid in t.uids]
         if not hits:
-            self.topics.append(Topic(set(key), seen, anchors, now, now, {uid}, answer=answer, theirs=theirs))
+            best = self._best(key, label, now, uid)
+            hits = [best] if best is not None else []
+        if not hits:
+            self.topics.append(Topic(set(key), seen, anchors, now, now, {uid}, answer=answer, theirs=theirs, label=label))
             return
         for t in hits:
             if reask and uid not in t.uids:
@@ -517,9 +545,17 @@ def replay(recs: List[dict], lines: list, team: set, cfg: dict, trace: Optional[
     signals, so a question without "?" is read by is_question alone (the live gate also takes the router's)."""
     from .situation import hms_to_s
     gate = TopicGate(cfg)
-    by_t: Dict[str, object] = {}
+    by_t: Dict[str, list] = {}
     for ln in lines:
-        by_t.setdefault(ln.t, ln)
+        by_t.setdefault(ln.t, []).append(ln)
+
+    def line_at(t: str, trigger: str):
+        """The card's line: lines carry the second only, so when the PM and the other side spoke in one second, a
+        question card's line is the other side's (review round 6: the PM's was taken and the repeat never held)."""
+        at = by_t.get(t) or [None]
+        if trigger in QUESTION_TRIGGERS:
+            return next((ln for ln in at if ln.speaker != "me"), at[0])
+        return at[0]
     full = {r["uid"]: r for r in recs if r.get("kind") == "tip" and r.get("uid") and not r.get("partial")}
     pending = sorted(((hms_to_s(ln.t) or 0, ln) for ln in lines if ln.speaker == "me" or ln.stag in team),
                      key=lambda x: x[0])
@@ -555,7 +591,7 @@ def replay(recs: List[dict], lines: list, team: set, cfg: dict, trace: Optional[
             t, ln = pending.pop(0)
             gate.cover(ln.text, t, teammate=ln.speaker != "me")
         card = full.get(uid, r) if r.get("partial") else r
-        src = by_t.get(str(r.get("src") or ""))
+        src = line_at(str(r.get("src") or ""), str(card.get("trigger") or ""))
         trigger = src.text if src is not None and kind in ("tip", "heard") else str(r.get("q") or "")
         own = kind == "tip" and (src is not None and src.speaker == "me" or not gate.gated(card.get("trigger") or "none"))
         line_of = kind in ("tip", "heard") and src is not None and src.speaker != "me"
@@ -608,15 +644,15 @@ def _counts(rows: List[dict], cfg: dict) -> dict:
         cards.append(r)
     groups: List[List[set]] = []
     for c in cards:
-        key = topic_key(c)
+        key, label = key_of(c)
         if not key:
             continue
         for g in groups:
-            if any(overlap(key, k) >= float(cfg["topic_overlap_min"]) for k in g):
-                g.append(key)
+            if any(same_topic(key, k, label and kl, float(cfg["topic_overlap_min"])) for k, kl in g):
+                g.append((key, label))
                 break
         else:
-            groups.append([key])
+            groups.append([(key, label)])
     sizes = sorted((len(g) for g in groups), reverse=True)
     return {"tips_and_answers": len(cards), "tips": sum(1 for c in cards if c.get("kind") == "tip"),
             "answers": sum(1 for c in cards if c.get("kind") == "answer"),

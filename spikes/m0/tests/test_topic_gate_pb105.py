@@ -836,3 +836,91 @@ def test_a_teammate_answer_covers_a_topic_opened_by_a_heard_card(tmp_path):
     eng._heard({"skip": True, "heard": q}, {"line_id": 3, "src": "10:00:30"},
                parse_line("[10:00:30] Other [S2] (en): " + q, 3, "Me"))
     assert eng.topic_gate.topics and eng.topic_gate.topics[0].theirs
+
+
+# ---------- review round 6: one topic per card, a question is matched by most of the topic's words ----------
+CAPPED = "Quokka payment status test"           # a topic that had its 2 re-asks
+
+
+def _capped_gate():
+    g = tg.TopicGate()
+    for i, t in enumerate((0.0, 20.0, 40.0)):
+        g.record({"topic": CAPPED, "phrase": "The Quokka test payment went through."}, "Did the Quokka test payment go?",
+                 t, "a" + str(i), reask=i > 0)
+    assert len(g.topics) == 1 and g.topics[0].reasks == 2
+    return g
+
+
+def test_a_long_search_question_on_two_words_of_a_topic_is_another_topic():
+    """Before (review round 6, 24.11 call): an answer of the engine's own search is keyed by its whole question, and
+    2 generic words of it ("payment", "status") were half of a 4-word topic, so a new subject with a new number was
+    held as a repeat of the capped topic."""
+    g = _capped_gate()
+    card = {"kind": "answer", "auto": True,
+            "q": "Should the manual payment status of Kestrel tickets split into automatic and manual parts?",
+            "gist": "🔎 Kestrel manual split is a Phase 3 row, about 40 hours."}
+    assert g.judge(card, card["q"], 60.0, "s1", searched=True) == (None, False)
+    # a question with most of the topic's words is still on it
+    same = {"kind": "answer", "auto": True, "q": "What is the Quokka test payment status today for the vendor?",
+            "gist": "🔎 The Quokka test payment is done."}
+    assert g.judge(same, same["q"], 60.0, "s2", searched=True)[0] == "topic_repeat"
+    # known limit, pinned: a topic of 3 words or fewer matches a question with 2 of them
+    k = tg.stems
+    assert tg.same_topic(k("Quokka payment status"), k(card["q"]), False) > 0.5
+    assert tg.same_topic(k(CAPPED), k(card["q"]), False) == 0.0
+    assert tg.same_topic(k(CAPPED), k("Kestrel split payment status"), True) == 0.5     # two labels: half is enough
+
+
+def test_a_card_is_judged_on_its_best_matching_topic_not_a_capped_neighbour():
+    """Before: the cap was the highest re-ask count of every topic the card matched, so a capped neighbour held a
+    card whose own topic (matched fully) had 1 re-ask left."""
+    g = _capped_gate()
+    g.record({"topic": "Kestrel manual split", "phrase": "Kestrel split is planned."}, "Can Kestrel split it?", 50.0, "b0")
+    g.record({"topic": "Kestrel manual split"}, "When does Kestrel split it?", 60.0, "b1", reask=True)
+    own = [t for t in g.topics if "kestr" in t.key][0]
+    assert own.reasks == 1
+    card = {"kind": "answer", "auto": True, "topic": "Kestrel manual split payment status",
+            "gist": "🔎 Kestrel manual split is a Phase 3 row, about 40 hours."}
+    assert g.judge(card, "", 70.0, "s1", searched=True) == (None, True)
+    g.record(card, "", 70.0, "s1", reask=True)
+    capped = [t for t in g.topics if "quokk" in t.key][0]
+    assert own.reasks == 2 and capped.reasks == 2 and "s1" not in capped.uids   # counted on its own topic only
+
+
+def test_a_held_card_keeps_alive_only_its_own_topic():
+    """Before: every hold moved last_at of every matched topic, so a wrongly matched neighbour stayed alive for
+    minutes and kept holding cards."""
+    g = _capped_gate()
+    g.record({"topic": "Kestrel manual split", "phrase": "Kestrel split is planned."}, "Can Kestrel split it?", 50.0, "b0")
+    capped = [t for t in g.topics if "quokk" in t.key][0]
+    own = [t for t in g.topics if "kestr" in t.key][0]
+    why, _ = g.judge({"topic": "Kestrel manual split payment status"}, "The Kestrel split stays as it is.", 120.0, "b1")
+    assert why == "topic_repeat"
+    assert own.last_at == 120.0 and capped.last_at == 40.0
+
+
+def test_the_full_card_after_its_gist_joins_only_the_gists_topic():
+    """The streamed gist and its full card share a uid: the full card must not also join a neighbour it matches
+    (the best match outside its own topic), or the neighbour gets a re-ask and a fresh window from it."""
+    g = _capped_gate()
+    capped = g.topics[0]
+    g.record({"topic": "Kestrel manual split"}, "Can Kestrel split it?", 50.0, "b0")
+    own = [t for t in g.topics if "kestr" in t.key][0]
+    g.record({"topic": "Kestrel manual split payment status", "phrase": "Kestrel split is a Phase 3 row."},
+             "Can Kestrel split it?", 51.0, "b0", reask=True)
+    assert "b0" not in capped.uids and capped.last_at == 40.0 and capped.reasks == 2
+    assert own.last_at == 51.0 and own.reasks == 0                    # its own uid: no re-ask of its own topic
+
+
+def test_replay_a_card_takes_the_other_sides_line_when_the_pm_spoke_in_the_same_second(tmp_path):
+    """Before: the replay matched a card's line by the second only and took the first line of that second, the PM's,
+    so a repeat on the other side's question was read as a tip on the PM's own line and never held."""
+    q = "So can the Ledgerly prices match Bluebird?"
+    lines = [("10:00:00", "Other [S2] (en)", "Can we sync the Ledgerly prices with Bluebird?"),
+             ("10:00:20", "Me (en)", "Okay, one moment."), ("10:00:20", "Other [S2] (en)", q)]
+    cards = [{"kind": "tip", "engine": "app", "uid": "u" + str(i), "src": src, "at": at, "level": "orange",
+              "topic": TOPICS[i], "trigger": "question_any", "gist": GISTS[i], "phrase": "Price sync is planned."}
+             for i, (src, at) in enumerate((("10:00:00", "10:00:04"), ("10:00:20", "10:00:24")))]
+    md = _saved_call(tmp_path, cards, lines)
+    _, _, after, dropped = tg.load_saved(md)
+    assert [c["uid"] for c in dropped] == ["u1"], dropped

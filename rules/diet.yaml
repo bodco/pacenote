@@ -37,7 +37,9 @@ topic_gate:
   triggers: [direct_question, red_direct_question, question_to_others, question_any, topic_primer, reflect, add_fact, none]
   window_s: 180                 # same topic within 3 minutes of its last card (or of the last time it was asked)
   topic_overlap_min: 0.5        # same topic: shared 5-letter stems (English endings folded) over the smaller topic (own
-                                # matcher, not topic_similarity_min); one shared word of two 2+ word topics is two topics
+                                # matcher, not topic_similarity_min); one shared word of two 2+ word topics is two topics;
+                                # a search's question or a gist must hold more than half of the topic's stems; a card is
+                                # judged on its one best matching topic
   reask_max: 2                  # a re-ask may add at most 2 cards: 1 + 2 per topic while it stays alive
   alive_on_repeat: true         # a held-back repeat keeps the topic alive (the window runs from it)
   new_ask_words_min: 2          # a re-ask: a question of the other side with 2+ stems the topic has not had

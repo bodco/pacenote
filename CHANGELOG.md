@@ -6,7 +6,7 @@ Pacenote. Earlier versions are described in the commit messages and in
 ## Unreleased
 
 - **Tips stop repeating the same answer (PB-105).** When the other side kept asking about one subject, a card with
-  the same answer came every 10 to 30 seconds (on one client call 64 tips and answers, up to 19 on one subject). Now
+  the same answer came every 10 to 30 seconds (on one client call 64 tips and answers, up to 18 on one subject). Now
   a topic that got a card in the last 3 minutes gets another only when the other side asks again with new wording or a
   new number, and at most 3 while it stays alive (a question counts as one without its "?" too, as speech to text
   often drops it: "Mike, what...", "So how..."); once you or a teammate (a voice on Our side) answered it aloud,
@@ -23,8 +23,11 @@ Pacenote. Earlier versions are described in the commit messages and in
   screen). This covers the automatic tips, the "heard, searching" card and the answers of
   the searches Pacenote starts by itself; HELP NOW, your typed questions and anything on an interview call (with
   your role set) are never held. Two subjects of one product ("Ledgerly pricing" and "Ledgerly roadmap") are two
-  topics, not one. No extra AI call, tips come as fast as before. On that saved call the same cards through the new
-  check give 33 instead of 64 (by the quality numbers: 31 tips instead of 57, repeats 6 instead of 27, at most 2 per
+  topics, not one (two shared words still make one topic: "Google Drive integration" and "Google Drive permissions");
+  a search's long question is on a topic only with most of its words, and each card is judged on the one topic it
+  matches best, so a new subject is not held because it shares "payment" and "status" with a 4-word topic that had
+  its 3 cards (a topic of 3 words or fewer still matches a question with 2 of them). No extra AI call, tips come as fast as before. On that saved call the same cards through the new
+  check give 36 instead of 64 (by the quality numbers: 32 tips instead of 57, repeats 7 instead of 27, at most 2 per
   topic instead of 9, the lag the same).
   `python -m livetips_m0.topic_gate --md <call>.app.md` shows it for any saved call; limits in `rules/diet.yaml >
   topic_gate`.

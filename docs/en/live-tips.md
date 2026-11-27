@@ -3018,7 +3018,12 @@ shows the same answer again every 10 to 30 seconds:
   (a question with words the topic has not had) or new facts (a number not said on it yet). A plain remark on the
   topic is talk, not a new question. A question counts as one even when the transcript drops its "?" and it opens
   with your name or a filler ("Mike, what...", "So how...", "А що..."). Two subjects of one product ("Ledgerly pricing" and "Ledgerly roadmap")
-  are two topics: one shared word is not enough. A topic gets at most 3 cards while it stays alive (the answer of a
+  are two topics: one shared word is not enough. Two shared words are one topic, so two subjects of a two-word
+  product ("Google Drive integration" and "Google Drive permissions") still count as one. A search's question or a
+  first line (not a short topic) is on a topic only when it has most of the topic's words, so a long question that
+  shares a couple of common words ("payment", "status") with a topic of 4 or more words is another subject (a topic of
+  3 words or fewer still matches a question with 2 of its words). Each card is judged on the
+  one topic it matches best. A topic gets at most 3 cards while it stays alive (the answer of a
   search Pacenote started by itself is one of them), and while it is still being
   asked about, the 3 minutes count from the last time it was asked.
 - Once you (or a teammate: a voice on Our side, by its own mark or by its name in the call's people) answered the
