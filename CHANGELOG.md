@@ -5,6 +5,14 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Sales: reminders about open criteria during the call, not only near the end (PB-114).** A row of chips under
+  the header shows each criterion of your method as open, partly or covered (skipped ones struck through); a click
+  opens the Deal tab. A reminder with one question now comes when the client touches the topic of an open criterion,
+  at a pause when you have the floor, or at 25%, 50% and 75% of the planned length for the criteria of your prep's
+  plan (all criteria without a prep). None in the first 3 minutes, at most one per 5 minutes, each criterion once.
+  5 minutes before the end one final card lists what is still open together with the next step: "Not covered:
+  Impact, Decision. And a next step with a date". Before, the first reminder waited until 40% of the call or 10
+  minutes before the end (minute 12 of a 30-minute call).
 - **Tips stop repeating the same answer (PB-105).** When the other side kept asking about one subject, a card with
   the same answer came every 10 to 30 seconds (on one client call 64 tips and answers, up to 18 on one subject). Now
   a topic that got a card in the last 3 minutes gets another only when the other side asks again with new wording or a

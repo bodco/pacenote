@@ -514,6 +514,36 @@ test('S1 Sales: the Deal tab gets stakeholders, the mutual plan, competitors, pr
   assert.ok(/t\.deal\.stakeholders/.test(fn) && /t\.deal\.plan/.test(fn) && /t\.deal\.prices/.test(fn), 'the tab renders the blocks');
 });
 
+test('PB-114 Sales: the criteria map shows a chip per criterion (open, partly, covered, skipped) during the call', () => {
+  const { f, get } = make();
+  f.addItems([{ kind: 'deal', method: 'general', name: 'Essentials', chip: false, criteria: [
+    { key: 'budget', name: 'Budget', state: 'known' }, { key: 'need', name: 'Need', state: 'partial' },
+    { key: 'timeline', name: 'Timeline', state: 'unknown' }, { key: 'authority', name: 'Authority', state: 'unknown', skip: true }] }]);
+  const d = get().deal;
+  assert.deepStrictEqual(d.criteria.map((c) => c.skip), [false, false, false, true], 'skip reaches the window');
+  const src = require('fs').readFileSync(path.join(__dirname, '../Resources/tips/tips.js'), 'utf8');
+  const at = src.indexOf('function renderCritMap');
+  const body = src.slice(at, src.indexOf('\n  }\n', at) + 4);
+  const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  const bar = { hidden: true, dataset: {}, innerHTML: '' };
+  const S = { deal: d, call: { state: 'live' } };
+  const run = new Function('$', 'S', 'esc', 't', body + '\nrenderCritMap(t);');
+  const en = { deal: { map: 'Criteria', mapState: { unknown: 'open', partial: 'partly', known: 'covered', skip: 'skipped' }, mapOpen: 'Open the Deal tab' } };
+  run(() => bar, S, esc, en);
+  assert.strictEqual(bar.hidden, false, 'shown for a method without the header chip too');
+  assert.deepStrictEqual([...bar.innerHTML.matchAll(/cm-chip (\w+)/g)].map((m) => m[1]), ['known', 'partial', 'unknown', 'skip']);
+  assert.ok(/●<\/span>Budget/.test(bar.innerHTML) && /◐<\/span>Need/.test(bar.innerHTML) && /○<\/span>Timeline/.test(bar.innerHTML));
+  assert.ok(/aria-label="Criteria: Budget covered, Need partly, Timeline open, Authority skipped"/.test(bar.innerHTML));
+  assert.ok(/data-act="crit-map"/.test(bar.innerHTML) && /case 'crit-map': openTab\('deal'\)/.test(src), 'a click opens the Deal tab');
+  run(() => bar, { deal: d, call: { state: 'ended' } }, esc, en);
+  assert.strictEqual(bar.hidden, true, 'only while the call runs');
+  run(() => bar, { deal: null, call: { state: 'live' } }, esc, en);
+  assert.strictEqual(bar.hidden, true, 'no map without Sales mode');
+  assert.ok(/mapState: \{ unknown: 'відкрито', partial: 'частково', known: 'покрито', skip: 'пропущено' \}/.test(src), 'the uk texts');
+  const html = require('fs').readFileSync(path.join(__dirname, '../Resources/tips/index.html'), 'utf8');
+  assert.ok(/id="critMap"/.test(html), 'the row sits in the window');
+});
+
 test('0.8.7 first-call banner: once, not in the demo, remembered through a pref', () => {
   const src = require('fs').readFileSync(path.join(__dirname, '../Resources/tips/tips.js'), 'utf8');
   const fn = src.slice(src.indexOf('function firstCallHint'), src.indexOf('function showToast'));

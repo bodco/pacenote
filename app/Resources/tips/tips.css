@@ -583,6 +583,17 @@ h5.who{margin:10px 0 2px;font-size:12px;font-weight:600;color:var(--text-2, var(
 .projbar[hidden] { display: none; }
 .projbar .pb-t b { color: var(--text); font-weight: 600; }
 .projbar .lnk { border: 0; background: none; padding: 0; color: var(--accent); font-size: 12px; font-weight: 500; cursor: default; }
+/* PB-114 (SX7): the criteria map, one quiet row of chips under the header (Sales mode) */
+.critmap { padding: 4px 12px; border-bottom: 1px solid var(--separator); }
+.critmap[hidden] { display: none; }
+.critmap .cm-row { display: flex; flex-wrap: wrap; gap: 4px 6px; border: 0; background: none; padding: 0; margin: 0; width: 100%; text-align: left; cursor: default; font: inherit; color: inherit; }
+.cm-chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border: 1px solid var(--border, var(--separator)); border-radius: 999px; font-size: 11.5px; color: var(--text-2); white-space: nowrap; }
+.cm-chip .cm-m { font-size: 10px; line-height: 1; }
+.cm-chip.known { color: var(--k-turn); border-color: currentColor; }
+.cm-chip.partial { color: var(--k-onme); border-color: currentColor; }
+.cm-chip.skip { color: var(--text-3); text-decoration: line-through; }
+[data-style] .cm-chip { border-radius: 0; }
+[data-style="volya"] .cm-chip { border-radius: var(--pn-radius-chip); }
 
 /* 0.9.5: the call recording in the top bar */
 .recc{display:flex;align-items:center;gap:2px;position:relative}

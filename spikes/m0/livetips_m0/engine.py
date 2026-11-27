@@ -2913,7 +2913,12 @@ class Engine:
         hms = s_to_hms(now)
         self.out_tips.write(dict(self.sales.item(), schema_version=1, engine="app", t=hms, at=hms))
         recent = " ".join(str(a.get("what", "")) for a in (sit.get("objections") or []))
-        for tip in self.sales.tips(sit, max(0.0, now - self.t_started), recent):
+        # PB-114 (SX7): a pause = the client finished and the floor just passed to the PM (the last line heard is the
+        # PM's and the one before it the client's); a PM monologue is no pause
+        with self.lock:
+            tail = list(self.history[-2:])
+        pause = len(tail) == 2 and tail[0].speaker == "them" and tail[1].speaker == "me"
+        for tip in self.sales.tips(sit, max(0.0, now - self.t_started), recent, pause=pause):
             if self.paused or self.tips_off():
                 break
             self.out_tips.write(dict(tip, schema_version=1, engine="app", t=hms, at=hms))

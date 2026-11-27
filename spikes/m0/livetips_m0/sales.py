@@ -275,6 +275,8 @@ class SalesTracker:
         self.fired: set = set()
         self.observed = False        # 0.8.7 (H2): tips address the seller the PM watches (rules/sales.yaml > coach)
         self.plan: Optional[List[str]] = None   # PB-113 (SX6): the prep's plan (plan_from_sheet), None = no prep plan
+        self.q_last: Optional[float] = None     # PB-114 (SX7): when the last qualify reminder came (s into the call)
+        self.q_window = 0                       # PB-114: how many of the time windows (25/50/75%) are used up
 
     # ---- the call picture
     def criteria_text(self) -> str:
@@ -416,7 +418,67 @@ class SalesTracker:
             tip.update(gist=pre + gist, to="seller")
         return tip
 
-    def tips(self, sit: dict, elapsed_s: float, recent_text: str = "") -> List[dict]:
+    def _open(self, planned_only: bool) -> List[dict]:
+        """PB-114 (SX7): the criteria still open (unknown, not skipped, not next_step), the stage's focus first, then
+        the method's order. planned_only: only the prep's plan (without a prep plan every criterion is planned)."""
+        focus = self.focus()          # S1: the stage's criteria are asked first, then the method's order
+        crit = sorted(self.spec.get("criteria", []), key=lambda c: focus.index(c["key"]) if c["key"] in focus else len(focus))
+        plan = set(self.plan) if planned_only and self.plan is not None else None
+        return [c for c in crit if c["key"] != "next_step" and (plan is None or c["key"] in plan)
+                and self.deal.get(c["key"], {}).get("state") == "unknown" and not self.deal.get(c["key"], {}).get("skip")]
+
+    def _qualify(self, sit: dict, elapsed_s: float, pause: bool) -> Optional[dict]:
+        """PB-114 (SX7, rules/sales.yaml > tips > qualify): one reminder about an open criterion when the client
+        touches its topic (any open criterion), at a pause or when a time window is reached (planned criteria only);
+        never in the first minutes and at most one per gap. Each criterion is reminded once."""
+        q = (self.rules.get("tips") or {}).get("qualify") or {}
+        q = q if isinstance(q, dict) else {}
+        if elapsed_s < float(q.get("quiet_s", 180)):
+            return None
+        if self.q_last is not None and elapsed_s - self.q_last < float(q.get("gap_s", 300)):
+            return None
+        fresh = lambda c: "sales-qualify-" + c["key"] not in self.fired  # noqa: E731
+        near = {str(k) for k in sit.get("adjacent") or [] if isinstance(k, str)}
+        pick = next((c for c in self._open(False) if c["key"] in near and fresh(c)), None)
+        reached = sum(1 for w in q.get("windows") or (0.25, 0.5, 0.75) if elapsed_s >= float(w) * self.planned_s)
+        window = reached > self.q_window
+        if pick is None and (pause or window):
+            pick = next((c for c in self._open(True) if fresh(c)), None)
+        if pick is None:
+            return None
+        uk = self.lang == "uk"
+        ask = (pick.get("ask") or {}).get(self.lang) or (pick.get("ask") or {}).get("en") or [""]
+        name = pick["name"].get(self.lang) or pick["name"]["en"]
+        if self.judge == "seller":      # S1: Challenger, a step of the seller not done yet
+            head = "Ще не зроблено: " if uk else "Not done yet: "
+        else:
+            head = "Ще не зʼясовано: " if uk else "Not clear yet: "
+        self.q_last = elapsed_s
+        self.q_window = max(self.q_window, reached)     # a late reminder uses up the earlier windows too
+        return self._tip("qualify", pick["key"], head + name, ask[0], "")
+
+    def _final(self) -> Optional[dict]:
+        """PB-114 (SX7): the one card 5 minutes before the end: the planned criteria still open and the next step
+        with a date when there is none yet."""
+        uk = self.lang == "uk"
+        opened = self._open(True)
+        no_step = not (self.next_step.get("what") and self.next_step.get("due"))
+        if not opened and not no_step:
+            return None
+        if not opened:
+            gist = "Немає наступного кроку з датою" if uk else "No next step with a date yet"
+        else:
+            gist = ("Не покрито: " if uk else "Not covered: ") + ", ".join(
+                c["name"].get(self.lang) or c["name"]["en"] for c in opened[:5]) + \
+                ((". І наступний крок з датою" if uk else ". And a next step with a date") if no_step else "")
+        if no_step:
+            phrase = "Запропонуйте конкретний крок і дату зараз." if uk else "Propose a concrete step and a date now."
+        else:
+            ask = opened[0].get("ask") or {}
+            phrase = (ask.get(self.lang) or ask.get("en") or [""])[0]
+        return self._tip("next_step", "end", gist, phrase, "")
+
+    def tips(self, sit: dict, elapsed_s: float, recent_text: str = "", pause: bool = False) -> List[dict]:
         uk = self.lang == "uk"
         out: List[Optional[dict]] = []
         for o in self.objections:
@@ -424,27 +486,17 @@ class SalesTracker:
             ans = (c or {}).get("answer") or o.get("answer") or ""
             out.append(self._tip("objection", o["what"][:40], o["what"], ans, o.get("t", "")))
         left = self.planned_s - elapsed_s
-        if elapsed_s >= 0.4 * self.planned_s or left <= 600:
-            focus = self.focus()          # S1: the stage's criteria are asked first, then the method's order
-            crit = sorted(self.spec.get("criteria", []), key=lambda c: focus.index(c["key"]) if c["key"] in focus else len(focus))
-            for c in crit:
-                if self.deal.get(c["key"], {}).get("state") == "unknown" and c["key"] != "next_step":
-                    q = (c.get("ask") or {}).get(self.lang) or (c.get("ask") or {}).get("en") or [""]
-                    name = c["name"].get(self.lang) or c["name"]["en"]
-                    if self.judge == "seller":      # S1: Challenger, a step of the seller not done yet
-                        head = "Ще не зроблено: " if uk else "Not done yet: "
-                    else:
-                        head = "Ще не зʼясовано: " if uk else "Not clear yet: "
-                    out.append(self._tip("qualify", c["key"], head + name, q[0], ""))
-                    break        # one qualify tip at a time
+        # PB-114 (SX7): replaces "after 40% of the call or 10 minutes before the end"; the last 5 minutes get the
+        # final card instead
+        if left > 300:
+            out.append(self._qualify(sit, elapsed_s, pause))
         # S1: the pain criterion of each method (SPIN problem, Sandler surface problem)
         pain = next((self.deal[k] for k in ("pain", "identify_pain", "problem", "surface_problem") if k in self.deal), None)
         if pain and pain["state"] == "partial":
             out.append(self._tip("pain", "pain", ("Біль без масштабу: " if uk else "Pain without its size: ") + pain["what"],
                                  "Що буде, якщо нічого не змінювати?" if uk else "What happens if nothing changes?", pain["t"]))
-        if left <= 300 and not (self.next_step.get("what") and self.next_step.get("due")):
-            out.append(self._tip("next_step", "end", "Немає наступного кроку з датою" if uk else "No next step with a date yet",
-                                 "Запропонуйте конкретний крок і дату зараз." if uk else "Propose a concrete step and a date now.", ""))
+        if left <= 300:
+            out.append(self._final())
         for s in self.signals:
             out.append(self._tip("signal", s["what"][:40], s["what"], "Закріпіть: запропонуйте наступний крок зараз." if uk
                                  else "Lock it in: propose the next step now.", s.get("t", "")))
