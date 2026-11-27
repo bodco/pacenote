@@ -924,3 +924,101 @@ def test_replay_a_card_takes_the_other_sides_line_when_the_pm_spoke_in_the_same_
     md = _saved_call(tmp_path, cards, lines)
     _, _, after, dropped = tg.load_saved(md)
     assert [c["uid"] for c in dropped] == ["u1"], dropped
+
+
+# ---------- review round 8: the cap never holds a new direct question with new facts, held cards do not keep it ----------
+def test_a_capped_topic_lets_through_a_direct_question_with_new_numbers():
+    """Before (review round 8): a topic that had its 3 cards held every later card, a direct question to the PM with
+    new numbers too, and each held card restarted its window, so the topic was held for as long as it was asked."""
+    g = _capped_gate()
+    t = 60.0
+    for i in range(15):
+        q = "Mike, is the Quokka test payment {} dollars for {} seats?".format(40 + i, 100 + i)
+        assert g.judge({"topic": CAPPED}, q, t, "d" + str(i), direct=True) == (None, True), (i, q)
+        g.record({"topic": CAPPED, "phrase": "Not confirmed yet."}, q, t, "d" + str(i), reask=True)
+        # the same numbers asked again: held
+        assert g.judge({"topic": CAPPED}, q, t + 20, "e" + str(i), direct=True)[0] == "topic_repeat"
+        t += 60
+    # not to the PM, a teammate's line, or the same wording without a new fact: still held at the cap
+    assert g.judge({"topic": CAPPED}, "Is the Quokka test payment 99 dollars?", t, "x1")[0] == "topic_repeat"
+    g.topics[0].theirs = True                   # a teammate on the other side's topic asks nothing again
+    assert g.judge({"topic": CAPPED}, "Is the Quokka test payment 98 dollars?", t, "x2", direct=True, ours=True)[0] == "topic_repeat"
+    g.topics[0].theirs = False                  # an internal call (a teammate's own topic): the new number passes
+    assert g.judge({"topic": CAPPED}, "Is the Quokka test payment 98 dollars?", t, "x2", direct=True, ours=True) == (None, True)
+    assert g.judge({"topic": CAPPED}, "Mike, did the Quokka test payment go through?", t, "x3", direct=True)[0] == "topic_repeat"
+    # a remark the model labelled a direct question is no question: an "I'll" or a capitalised word is no new name
+    for line in ("The Quokka test payment is fine, and later I’ll send the receipt.",
+                 "The Quokka test payment went to Harbor yesterday."):
+        assert g.judge({"topic": CAPPED}, line, t, "x4", direct=True)[0] == "topic_repeat", line
+    assert g.judge({"topic": CAPPED}, "The Quokka test payment went to Harbor yesterday.", t, "x5",
+                   direct=True, question=True) == (None, True)      # the router's question signal counts
+    assert "i'll" not in {a for _, x in tg.clauses("Fine, and later I’ll send it.") for a in x}
+    # the answer of a search it starts is still held at the cap: the shown card answers that question
+    ans = {"kind": "answer", "auto": True, "topic": CAPPED, "gist": "🔎 The Quokka test payment is 77 dollars."}
+    assert g.judge(ans, "", t, "s1", searched=True)[0] == "topic_repeat"
+
+
+def test_a_capped_topic_asked_without_a_break_gets_one_card_per_window_as_a_re_ask():
+    """Before: every held repeat restarted the capped topic's window, so a topic asked about once a minute was held
+    for good. Now it gets one card 3 minutes after its last shown one, as a re-ask (orange, never red), and the topic
+    stays capped: it does not come back as a new topic with a red card and 3 fresh cards."""
+    g = _capped_gate()
+    for t in (60.0, 120.0, 180.0, 210.0):
+        assert g.judge({"topic": CAPPED}, "Did the Quokka test payment go?", t, "h" + str(t))[0] == "topic_repeat"
+    assert g.topics[0].last_at == 210.0 and g.topics[0].shown_at == 40.0      # held cards keep it alive
+    assert g.judge({"topic": CAPPED}, "Did the Quokka test payment go?", 221.0, "late") == (None, True)
+    card = tg.demote({"topic": CAPPED, "level": "red", "gist": "🎯 Quokka test payment"})
+    g.record(card, "Did the Quokka test payment go?", 221.0, "late", reask=True)
+    assert card["level"] == "orange" and len(g.topics) == 1 and g.topics[0].shown_at == 221.0
+    assert g.judge({"topic": CAPPED}, "Did the Quokka test payment go?", 281.0, "h2")[0] == "topic_repeat"
+    # the answer of a search the engine starts is not one of those cards
+    ans = {"kind": "answer", "auto": True, "topic": CAPPED, "gist": "🔎 The Quokka test payment is done."}
+    assert g.judge(ans, "", 410.0, "s1", searched=True)[0] == "topic_repeat"
+    # nor a teammate's line, nor a topic the PM answered aloud
+    g.topics[0].theirs = True
+    assert g.judge({"topic": CAPPED}, "Did the Quokka test payment go?", 410.0, "t1", ours=True)[0] == "topic_repeat"
+    g.topics[0].theirs = False                  # a teammate's own topic (an internal call): the once-per-window card
+    assert g.judge({"topic": CAPPED}, "Did the Quokka test payment go?", 410.0, "t2", ours=True) == (None, True)
+    g.topics[0].covered_at = 300.0
+    assert g.judge({"topic": CAPPED}, "Did the Quokka test payment go?", 410.0, "c1")[0] == "topic_repeat"
+    # a topic under its cap asked in the same words without a break: one card per window too
+    g2 = tg.TopicGate()
+    g2.record({"topic": CAPPED, "phrase": "The Quokka test payment went through."}, "Did the Quokka test payment go?", 0.0, "a")
+    for t in (60.0, 120.0, 170.0):
+        assert g2.judge({"topic": CAPPED}, "Did the Quokka test payment go?", t, "b")[0] == "topic_repeat"
+    assert g2.judge({"topic": CAPPED}, "Did the Quokka test payment go?", 180.0, "b") == (None, True)
+
+
+def test_engine_the_same_red_question_on_a_capped_topic_comes_back_orange_after_the_window(tmp_path):
+    eng, clock = _meeting_engine(tmp_path, _resp(level="red", trigger="red_direct_question"), answer_any=True)
+    lines = ["Alex, can the Ledgerly prices match Bluebird at 40?", "Alex, can the Ledgerly prices match Bluebird at 41?",
+             "Alex, can the Ledgerly prices match Bluebird at 42?"] + ["Alex, can the Ledgerly prices match Bluebird at 42?"] * 6
+    for i, q in enumerate(lines):
+        _feed(eng, clock, "[10:{:02d}:00] Other [S2] (en): {}".format(i, q), i + 1, 36001 + 60 * i)
+    tips, timing = _out(tmp_path)
+    shown = _shown(tips)
+    assert eng.topic_gate.topics and len(eng.topic_gate.topics) == 1, eng.topic_gate.topics
+    assert shown[0]["level"] == "red" and all(s["level"] == "orange" for s in shown[1:]), [s["level"] for s in shown]
+    # asked in the same words every minute: one card per 3 minutes, never held for good, never red again
+    late = [s["at"] for s in shown if s["at"] >= "10:03:00"]
+    assert late == ["10:05:01", "10:08:01"], ([s.get("outcome") for s in timing], [s["at"] for s in shown])
+
+
+def test_engine_a_red_direct_question_with_new_numbers_on_a_capped_topic_is_shown_orange(tmp_path):
+    eng, clock = _meeting_engine(tmp_path, _resp(level="red", trigger="red_direct_question"), answer_any=True)
+    for i in range(6):
+        raw = "[10:{:02d}:00] Other [S2] (en): Alex, can the Ledgerly prices match Bluebird at {} for {} seats?".format(
+            i, 40 + i, 100 + i)
+        _feed(eng, clock, raw, i + 1, 36001 + 60 * i)
+    tips, timing = _out(tmp_path)
+    shown = _shown(tips)
+    outcomes = [s.get("outcome") for s in timing if s.get("outcome")]
+    # the red diet of its own (diet_red_repeat) may hold one; the topic gate holds none of the new numbers
+    assert "topic_repeat" not in outcomes and len(shown) >= 5, (outcomes, shown)
+    assert shown[0]["level"] == "red" and all(s["level"] == "orange" for s in shown[1:]), [s["level"] for s in shown]
+    # the streamed first line of a re-ask past the cap is orange too
+    eng.topic_gate.topics[0].reasks = 5
+    run = _stream_red(eng, "[10:07:00] Other [S2] (en): Alex, can the Ledgerly prices match Bluebird at 77?", 9,
+                      "red_direct_question", head_only=False)
+    early = [t for t in eng.tips if t.get("uid") == run.uid]
+    assert run.shown is True and early and early[0]["level"] == "orange", (run.span, early)

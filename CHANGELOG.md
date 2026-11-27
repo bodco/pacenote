@@ -8,8 +8,10 @@ Pacenote. Earlier versions are described in the commit messages and in
 - **Tips stop repeating the same answer (PB-105).** When the other side kept asking about one subject, a card with
   the same answer came every 10 to 30 seconds (on one client call 64 tips and answers, up to 18 on one subject). Now
   a topic that got a card in the last 3 minutes gets another only when the other side asks again with new wording or a
-  new number, and at most 3 while it stays alive (a question counts as one without its "?" too, as speech to text
-  often drops it: "Mike, what...", "So how..."); once you or a teammate (a voice on Our side) answered it aloud,
+  new number (a question counts as one without its "?" too, as speech to text often drops it: "Mike, what...", "So
+  how..."), and at most 3 while it stays alive; past that only a direct question to you with a new number or name
+  comes through (orange), and a topic asked about without a break gets one orange card 3 minutes after its last shown
+  one instead of being held for good; once you or a teammate (a voice on Our side) answered it aloud,
   follow-ups stop, except a new direct question to you in new words (shown orange, its "heard, searching" card
   too). "Let me check and get back to you" is no answer: follow-ups keep coming. A card on a topic already
   answered is never red, its short first line neither (a red first line waits the moment it takes for its topic):

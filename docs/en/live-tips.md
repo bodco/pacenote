@@ -3025,7 +3025,10 @@ shows the same answer again every 10 to 30 seconds:
   3 words or fewer still matches a question with 2 of its words). Each card is judged on the
   one topic it matches best. A topic gets at most 3 cards while it stays alive (the answer of a
   search Pacenote started by itself is one of them), and while it is still being
-  asked about, the 3 minutes count from the last time it was asked.
+  asked about, the 3 minutes count from the last time it was asked. After its 3 cards only a direct question to you
+  with a number or a name not said on the topic yet comes through (orange). A topic the other side keeps asking about
+  without a break is not held for good: it gets one card 3 minutes after its last shown one, orange (not once you or a
+  teammate answered it aloud).
 - Once you (or a teammate: a voice on Our side, by its own mark or by its name in the call's people) answered the
   topic aloud (in words of the topic itself, not only a shared date or name), follow-up cards on it are not shown,
   unless a new number or name comes up or the other side asks you directly a new question in new words (that one

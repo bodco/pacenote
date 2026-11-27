@@ -12,7 +12,9 @@ requirement, a promise of the PM, a wrong number) and a tip from the PM's own li
 1. Same topic within window_s of the last card on it: the card is shown only when the other side asks again with new
    wording or new facts, judged on the other side's trigger line (never on the card's text: the model rewords every
    card). Otherwise topic_repeat. An answer the engine searched itself has no line of its own: it is shown when it
-   brings a number or a name the topic has not shown.
+   brings a number or a name the topic has not shown. A topic gets 1 + reask_max cards; past that only a direct
+   question to the PM with a number or a name not seen on it passes. A held card keeps the topic alive, so a topic
+   asked about without a break gets one card per window_s since its last shown one, as a re-ask (review round 8).
 2. The PM (or a teammate: a voice on the PM's side) answered the topic aloud after its card, in words of the topic and
    of the card's answer: follow-ups are topic_covered, unless the trigger line brings a number or a name not seen on
    the topic yet, or it is a new direct question to the PM in new words (shown as a re-ask, orange).
@@ -63,6 +65,7 @@ very really some any all each every much many more most such same other another 
 may might must have has had having been being does did doing done get got make made let lets like well yeah yes
 okay ok right so now one two not no don't didn't isn't wasn't aren't weren't can't won't doesn't haven't hasn't
 asks ask asked asking question say says said tell told know think want need see look going thing things way
+i'll i'm i've i'd
 також тому тоді коли якщо щоб чи що як де хто який яка яке які цей ця це ці той та те ті там тут вже ще лише
 тільки дуже більш більше менш все всі весь вся було був була були буде будуть бути є має мають може можна треба
 так ні не або але проте однак для від до при про під над між через після перед без його її їх наш наша наше наші
@@ -213,7 +216,7 @@ def clauses(text: str) -> List[Tuple[bool, set]]:
             cyr = sum(1 for w in ws if re.search(r"[а-яіїєґ]", w.lower())) > len(ws) / 2
             anchors, at = set(), []
             for i, w in enumerate(ws):
-                lw = w.lower()
+                lw = w.lower().replace("ʼ", "'").replace("’", "'")
                 if NUM.match(lw):
                     anchors.add(lw.rstrip(".,"))
                     at.append(i)
@@ -294,6 +297,7 @@ class Topic:
     answer: set = field(default_factory=set)    # stems of what its cards answered (phrase, items, an answer's gist)
     theirs: bool = False            # asked by the other side (not the PM, not a teammate)
     label: bool = True              # its key is a topic label (not a question or a gist): same_topic
+    shown_at: Optional[float] = None    # its last card on screen (last_at also moves on a held repeat)
 
 
 @dataclass
@@ -363,8 +367,21 @@ class TopicGate:
             return None, False
         hits = [best]                           # the cap, the cover and the window of that one topic
         covered = best.covered_at is not None
-        if best.reasks >= int(self.cfg["reask_max"]):
-            why = "topic_repeat"                # the topic had its re-asks: 1 + reask_max cards while it stays alive
+        # review round 8: held repeats keep a topic alive (alive_on_repeat), so a topic the other side asks about
+        # without a break gets one card per window_s since its last shown one, as a re-ask (orange, never red), and is
+        # never held for good; not once the PM answered it (covered), not on a teammate's line, not a search's answer
+        shown = best.shown_at if best.shown_at is not None else best.last_at
+        talk = ours and best.theirs             # a teammate talking on the other side's question asks nothing again
+        due = not (searched or covered or talk) and now - shown >= float(self.cfg["window_s"])
+        if due:
+            why = None
+        elif best.reasks >= int(self.cfg["reask_max"]):
+            # the topic had its re-asks (1 + reask_max cards in its window); a direct question to the PM with a number
+            # or a name not seen on it is a new fact and still passes, as on a covered topic (review round 8; the line
+            # itself a question: the model labels a remark to the PM a direct question too)
+            fresh = (direct and not talk and not searched and (question or is_question(line_text))
+                     and self._new_fact(line_text, hits))
+            why = None if fresh else "topic_repeat"
         elif searched:
             why = None if self._new_fact(claim_text(card), hits) else ("topic_covered" if covered else "topic_repeat")
         elif covered:
@@ -433,7 +450,8 @@ class TopicGate:
             best = self._best(key, label, now, uid)
             hits = [best] if best is not None else []
         if not hits:
-            self.topics.append(Topic(set(key), seen, anchors, now, now, {uid}, answer=answer, theirs=theirs, label=label))
+            self.topics.append(Topic(set(key), seen, anchors, now, now, {uid}, answer=answer, theirs=theirs, label=label,
+                                     shown_at=now))
             return
         for t in hits:
             if reask and uid not in t.uids:
@@ -442,7 +460,7 @@ class TopicGate:
             t.anchors |= anchors
             t.answer |= answer
             t.theirs = t.theirs or theirs
-            t.last_at = now
+            t.last_at = t.shown_at = now
             t.uids.add(uid)
 
     def forget(self, uid: str) -> None:

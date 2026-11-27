@@ -40,8 +40,10 @@ topic_gate:
                                 # matcher, not topic_similarity_min); one shared word of two 2+ word topics is two topics;
                                 # a search's question or a gist must hold more than half of the topic's stems; a card is
                                 # judged on its one best matching topic
-  reask_max: 2                  # a re-ask may add at most 2 cards: 1 + 2 per topic while it stays alive
-  alive_on_repeat: true         # a held-back repeat keeps the topic alive (the window runs from it)
+  reask_max: 2                  # a re-ask may add at most 2 cards: 1 + 2 per topic while it stays alive; past that only a
+                                # direct question to the PM with a number or a name not seen on the topic (orange)
+  alive_on_repeat: true         # a held-back repeat keeps the topic alive (the window runs from it); a topic asked about
+                                # without a break still gets one card (orange) 3 minutes after its last shown one
   new_ask_words_min: 2          # a re-ask: a question of the other side with 2+ stems the topic has not had
   new_ask_share_min: 0.5        # and at least half of the question's stems new (or a number not seen on the topic)
   cover_words_min: 6            # the PM's or a teammate's line of 6+ words
