@@ -7086,6 +7086,53 @@ func outputLanguageS1() {
     gate.enter("a.md")
     expect(gate.mayContinue("a.md", recording: false), "outlang gate: a new Regenerate is not stopped by an old call start")
 
+    // PB-64: a call start ends Regenerate's in-flight model request and waits until it exited; a deferred launch rechecks the gate
+    func child(_ script: String) -> Process {
+        let p = Process(); p.executableURL = URL(fileURLWithPath: "/bin/sh"); p.arguments = ["-c", script]
+        p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice; return p
+    }
+    let reqs = RegenerateRequests()
+    var g64 = RegenerateGate(); g64.enter("b.md")
+    let inflight = child("exec /bin/sleep 30")
+    expect((try? reqs.launch(inflight, file: "b.md", allowed: g64.mayContinue("b.md", recording: false))) == true && inflight.isRunning
+           && inflight.environment?["LT_OWN_PGROUP"] == "1", "outlang requests: a Regenerate request starts while no call started, as its own group")
+    // readiness markers instead of a fixed wait: each child touches its file once its trap or group is set
+    let ready64 = FileManager.default.temporaryDirectory.appendingPathComponent("pb64-\(getpid())-\(UUID().uuidString)")
+    try? FileManager.default.createDirectory(at: ready64, withIntermediateDirectories: true)
+    let trapMark = ready64.appendingPathComponent("trap").path, groupMark = ready64.appendingPathComponent("group").path
+    let stubborn = child("trap '' TERM; : > '\(trapMark)'; exec /bin/sleep 30")      // ignores SIGTERM: killed after the timeout
+    expect((try? reqs.launch(stubborn, file: "b.md", allowed: true)) == true, "outlang requests: a second request of the same Regenerate")
+    // a tool that leads its own group (livetips_m0 with LT_OWN_PGROUP) and runs the AI command as a child (Claude Code, Codex)
+    let withAI = Process(); withAI.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
+    withAI.arguments = ["-e", "setpgrp(0,0); if (fork() == 0) { open(my $f, '>', '\(groupMark)'); close($f); exec '/bin/sleep', '30' } sleep 30"]
+    withAI.standardOutput = FileHandle.nullDevice; withAI.standardError = FileHandle.nullDevice
+    _ = try? reqs.launch(withAI, file: "b.md", allowed: true)
+    let other = child("exec /bin/sleep 30")             // another call's request that no call start names
+    _ = try? reqs.launch(other, file: "c.md", allowed: true)
+    let notesRun = child("exec /bin/sleep 30"); try? notesRun.run()     // the notes run, started by CallEngine
+    let aiGroup = withAI.processIdentifier
+    let readyBy = Date().addingTimeInterval(10)         // the trap and the group (with its AI child) are set before the call start
+    while Date() < readyBy && !(FileManager.default.fileExists(atPath: trapMark) && FileManager.default.fileExists(atPath: groupMark)
+                                && getpgid(aiGroup) == aiGroup) { usleep(10_000) }
+    expect(FileManager.default.fileExists(atPath: trapMark) && FileManager.default.fileExists(atPath: groupMark),
+           "outlang requests: the SIGTERM-ignoring stand-in set its trap and the AI stand-in started in its group")
+    try? FileManager.default.removeItem(at: ready64)
+    expect(getpgid(aiGroup) == aiGroup && killpg(aiGroup, 0) == 0, "outlang requests: the tool leads a group with its AI command in it")
+    let t64 = Date()
+    let stoppedAll = reqs.stopAndWait(g64.callStarts(), also: [notesRun], timeout: 1)
+    let waited = Date().timeIntervalSince(t64)
+    expect(stoppedAll && !inflight.isRunning && !stubborn.isRunning && !notesRun.isRunning && !withAI.isRunning,
+           "outlang requests: a call start returns only after every in-flight request of the Regenerate exited")
+    expect(killpg(aiGroup, 0) != 0, "outlang requests: the AI command a request started has exited too")
+    expect(waited < 5 && stubborn.terminationReason == .uncaughtSignal, "outlang requests: a request that ignores SIGTERM is killed after the timeout")
+    expect(other.isRunning && reqs.running(["c.md"]) == [other] && reqs.running(["b.md"]).isEmpty, "outlang requests: another call's request is not touched")
+    other.terminate(); other.waitUntilExit()
+    // the Notion launch waits for the token check; a call started meanwhile: the gate, checked at the launch, keeps it from starting
+    let deferred = child("sleep 30")
+    expect((try? reqs.launch(deferred, file: "b.md", allowed: g64.mayContinue("b.md", recording: false))) == false && !deferred.isRunning
+           && reqs.running(["b.md"]).isEmpty, "outlang requests: a deferred launch after a call start does not start")
+    expect(reqs.stopAndWait([]), "outlang requests: a call start with no Regenerate running returns at once")
+
     // the follow-up Write rules the tips window uses: an emptied draft with a remembered language is written again, text is kept
     expect(CallLanguage.followUpHasDraft(language: "uk", subject: "", body: "") && !CallLanguage.followUpHasDraft(language: nil, subject: "", body: ""),
            "outlang follow-up: a remembered language is a draft")
@@ -7098,6 +7145,40 @@ func outputLanguageS1() {
     expect(!CallLanguage.followUpMayWrite(busy: true, hasDraft: false, replacingDraft: true), "outlang follow-up: never while one runs")
 }
 outputLanguageS1()
+
+/// PB-64 (round 7): the Notion page write takes Regenerate's launcher from the task (RegenerateLaunch.$scoped), as
+/// PyTool.run does: resolved when the run is asked for, then carried into the deferred launch after the token check.
+func regenerateLaunchPB64() async {
+    let scoped: RegenerateLaunch.Launcher = { _ in false }       // stands for "the gate refused": the run must not start
+    let given: RegenerateLaunch.Launcher = { _ in true }
+    let probe = Process()
+    // PyTool.run's shape: resolve now, launch later on another queue (NotionAuth.ensureFresh answers there)
+    func run(_ launcher: RegenerateLaunch.Launcher?) async -> (now: Bool?, late: Bool?) {
+        await withCheckedContinuation { k in
+            let l = RegenerateLaunch.resolve(launcher)
+            DispatchQueue.global().async { k.resume(returning: (try? l?(probe), try? RegenerateLaunch.resolve(nil)?(probe))) }
+        }
+    }
+    let outside = await run(nil)
+    expect(outside.now == nil, "outlang launch: a run outside Regenerate has no launcher")
+    let inside = await RegenerateLaunch.$scoped.withValue(scoped) { await run(nil) }
+    expect(inside.now == false, "outlang launch: the Notion page write inside Regenerate goes through its launcher")
+    expect(inside.late == nil, "outlang launch: the deferred launch no longer sees the task's launcher, so it is resolved first")
+    let explicit = await RegenerateLaunch.$scoped.withValue(scoped) { await run(given) }
+    expect(explicit.now == true, "outlang launch: a launcher given to the run wins")
+    expect(RegenerateLaunch.scoped == nil, "outlang launch: the launcher ends with the Regenerate step")
+    // the wiring in the app target (not built into CoreChecks): PyTool resolves before the token check, Regenerate scopes the page write
+    let src = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("Sources/LiveTips")
+    let py = (try? String(contentsOf: src.appendingPathComponent("PyTool.swift"), encoding: .utf8)) ?? ""
+    let ol = (try? String(contentsOf: src.appendingPathComponent("OutputLanguageView.swift"), encoding: .utf8)) ?? ""
+    let resolved = py.range(of: "let launcher = RegenerateLaunch.resolve(launcher)"), token = py.range(of: "NotionAuth.ensureFresh")
+    expect(resolved != nil && token != nil && resolved!.lowerBound < token!.lowerBound,
+           "outlang launch: PyTool.run takes the task's launcher before the Notion token check")
+    expect(ol.contains("RegenerateLaunch.$scoped.withValue(self.launcher, operation: { await self.rewriteNotionPage(page: page) })"),
+           "outlang launch: Regenerate's Notion page write runs with its launcher")
+}
+await regenerateLaunchPB64()
 /// PB-37 (G6, subtask C): Research this website: the plan from a fixture of the sidecar contract (spec section 7),
 /// ticks and the budget, the cost line, the report and the child sources.
 func siteResearchPB37C() {
@@ -7657,6 +7738,7 @@ func keyRejectedPB97() {
     expect(K.usable(saved, rejected: [:]) == saved, "PB-97: a key that passed is usable again")
 }
 keyRejectedPB97()
+qualityJudgePB92()
 accountAuthPB98()
 callSeriesPB109()
 /// PB-111 (SX4): the method chosen in Get ready reaches the preparation, the Qualification block and the live

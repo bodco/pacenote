@@ -62,10 +62,25 @@ final class OutputLanguageModel: ObservableObject {
     /// The gate a call start and Regenerate share (held from Regenerate's start to its finish).
     private static var gate = RegenerateGate()
 
-    /// A call is starting (CallEngine.start): every Regenerate stops here. Its notes run is ended now; it starts no further
-    /// step (Notion page, follow-up), so no model request of Regenerate starts during the call.
+    /// Regenerate's steps running now (PB-64): the notes run, the Notion page write (wrapup_notion), the follow-up.
+    private static let requests = RegenerateRequests()
+
+    /// A call is starting (CallEngine.start): every Regenerate stops here. Its running request (notes run, Notion page or
+    /// follow-up) is ended and has exited before this returns, so before recording starts (PB-64); it starts no further
+    /// step, and a launch still waiting for the Notion token check does not start, so no model request of Regenerate runs during the call.
     static func stopForCall() {
-        for f in gate.callStarts() { CallEngine.shared.cancelNotesRewrite(file: f) }
+        let files = gate.callStarts()
+        guard !files.isEmpty else { return }
+        let notes = files.compactMap { CallEngine.shared.notesRewriteProcess(file: $0) }
+        let n = requests.running(files).count + notes.count
+        let ok = requests.stopAndWait(files, also: notes)
+        AppLog.app("outlang: call start stopped Regenerate (\(n) request(s)\(ok ? "" : ", one did not exit"))")
+    }
+
+    /// Starts a request of this Regenerate only while the gate lets it continue (checked at the real launch) and keeps it
+    /// where a call start finds it.
+    private var launcher: PyTool.Launcher {
+        { [file] p in try MainActor.assumeIsolated { try Self.requests.launch(p, file: file, allowed: Self.gate.mayContinue(file, recording: Self.recordingLive)) } }
     }
 
     /// True when the next step must not start: a call started (or is recording) since this Regenerate began.
@@ -95,17 +110,23 @@ final class OutputLanguageModel: ObservableObject {
             if let page = CallPageSync.of(self.file).notionURL {
                 if meetingFailed { problems.append(L("call.outlang.notionSkipped")) }     // the page would lose its meeting notes
                 else if self.stopped { self.finish(problems); return }
-                else if let err = await self.rewriteNotionPage(page: page) { problems.append(err) }
+                // PB-64: the page write goes through the launcher, so the gate is checked again after the token check
+                else if let err = await RegenerateLaunch.$scoped.withValue(self.launcher, operation: { await self.rewriteNotionPage(page: page) }) {
+                    if self.stopped { self.finish(problems); return }     // PB-64: ended or not started by a call start
+                    problems.append(err)
+                }
             }
             let fu = FollowUpModel.of(self.file)
             if fu.hasDraft, !CallLanguage.readSidecar(transcript: self.file).followUpUsesClientLanguage {
                 while fu.busy { try? await Task.sleep(nanoseconds: 500_000_000) }     // a revision in flight first: write(replacingDraft:) would be refused while it runs
                 if self.stopped { self.finish(problems); return }     // no follow-up model request once a call started
-                fu.write(replacingDraft: true)
+                fu.write(replacingDraft: true, launcher: self.launcher, stoppedByCall: { [weak self] in self?.stopped ?? false })
                 if !fu.busy {                                                          // refused anyway: never report success for a draft that stayed in the old language
+                    if self.stopped { self.finish(problems); return }
                     problems.append(L("call.outlang.followUpFailed", ["why": fu.error]))
                 } else {
                     while fu.busy { try? await Task.sleep(nanoseconds: 500_000_000) }     // the follow-up records its language when it is done
+                    if self.stopped { fu.error = ""; self.finish(problems); return }   // PB-64: ended by a call start, not a failure of the draft
                     if !fu.error.isEmpty { problems.append(L("call.outlang.followUpFailed", ["why": fu.error])) }
                 }
             }
