@@ -1411,6 +1411,18 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   never gets another client's topic, nor a summary written from a line about another client of that call (a new
   client folder clears the summaries that read those files until they are written again), and a sentence that states a fact of a decision you marked as replaced is not
   shown. Summaries are never counted as a source or a confirmation.
+- **Project memory during the call (GraphRAG G4, PB-54; same flag).** When a call starts, the tips engine loads the
+  copy of project memory its preparation saved in Application Support (quotes with their source and date). HELP NOW
+  and a typed question get the items that match the question as a "PROJECT MEMORY" block next to the folder
+  passages; the match runs in memory on this Mac, with no AI request, no network and no wait. A question the copy has
+  nothing on is looked up in the project memory in the background (read only, the call's client scope applied, the
+  call's own files left out); what it finds joins the deeper search Pacenote already runs for an unanswered question,
+  and the same question asked again gets it at once. A call hidden or a document that lost access during the call
+  is gone from it before the next question. When the call's client scope differs from the one of the preparation,
+  only items from the call client's own folders are used. An item whose file changed after the preparation is shown
+  as prepared, with its date; the folder passages next to it carry the current text. With the flag off, or with no
+  saved copy, HELP NOW and questions work exactly as before. The app's preparation saves the copy from a later G3
+  step on; until then only the background lookup is used.
 - **Brief freshness.** Home, Later and the call form compare when the brief was made with the files of the project
   folder (and the folders added in the form): "Brief is 2 days old · 3 changes since". Refresh updates only the
   sections the changed files touch and keeps your edits and the checklist. Nothing is refreshed by itself.

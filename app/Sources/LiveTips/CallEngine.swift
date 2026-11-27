@@ -500,6 +500,11 @@ final class CallEngine {
         if let p = callRequest["project_dir"] as? String { sc["project_dir"] = p }
         sc["proactive"] = ((UserDefaults.standard.dictionary(forKey: "prompterPrefs") ?? [:])["proactive"] as? String) == "1"   // remembered in the tips window
         sc["project_root"] = projectRoot
+        // PB-54 G4: project memory for HELP NOW and typed questions, only with the flag evidence_store on
+        if let ev = EvidenceLive.sidecarBlock(flagOn: EvidenceFlag.on(c), registry: ProjectRegistry.load(from: AppPaths.projects),
+                                              root: projectRoot) {
+            for (k, v) in ev { sc[k] = v }
+        }
         sc["edits_log"] = EditLog.url.path     // 0.9.4 (rules/learning.yaml > tip_rating): recurring tip ratings for the tips
         // lt search: by meaning with Local AI on, plain text search otherwise (2026-10-26: "Search the project" works either way).
         sc["lt_cmd"] = [c.engine.python, (appRoot as NSString).appendingPathComponent("bin/lt")]
