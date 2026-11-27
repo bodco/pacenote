@@ -37,7 +37,10 @@ public struct BlockType: SheetValue {
         objections = Self(rawValue: "objections"), competitors = Self(rawValue: "competitors"),
         stakeholders = Self(rawValue: "stakeholders"), mutualPlan = Self(rawValue: "mutual_plan"),
         // PB-102: a text copied unchanged from one source (sheet/verbatim.py); several per sheet, each with its own id
-        verbatim = Self(rawValue: "verbatim")
+        verbatim = Self(rawValue: "verbatim"),
+        // PB-101: the PM's own block from the personal library (sheet/custom.py); offered by + Add a block as
+        // "New custom block" and the library, never in the list of built-in blocks (not in `known`)
+        custom = Self(rawValue: "custom")
     public static let known: [Self] = [header, myFocus, company, signals, techStack, fit, contact, qualification, history,
         projectContext, agenda, actionItems, questions, bestOutcome, redLines, structureRoles, overview, gaps, standupSince,
         standupToday, standupBlockers, standupWaiting, interviewCandidate, interviewRole, objections, competitors,
@@ -177,12 +180,13 @@ public struct MeetingSheet: Codable, Equatable {
     public var builtAt: String?
     public var refreshedAt: String?
     public var diff: SheetDiff?
+    public var deletedFacts: [String]?    // PB-100: ids of facts the person deleted; Refresh never brings them back
 
     enum CodingKeys: String, CodingKey, CaseIterable {
         case schema, id, title, mode, preset, language, route, project, audience, participants, goal, blocks, sources,
              readiness, versions, diff
         case meetingRef = "meeting_ref", callType = "call_type", sizeReport = "size_report", builtAt = "built_at",
-             refreshedAt = "refreshed_at"
+             refreshedAt = "refreshed_at", deletedFacts = "deleted_facts"
     }
 }
 
@@ -224,8 +228,10 @@ public struct SheetBlock: Codable, Equatable, Identifiable {
     public var editedByUser: Bool
     /// PB-102: a Verbatim block's settings and its copy (verbatim blocks only)
     public var verbatim: SheetVerbatim? = nil
+    /// PB-101: a custom block's settings (custom blocks, and Verbatim blocks made from a custom block)
+    public var custom: SheetCustom? = nil
     enum CodingKeys: String, CodingKey, CaseIterable {
-        case id, type, title, visible, order, method, facts, verbatim
+        case id, type, title, visible, order, method, facts, verbatim, custom
         case onlyIfData = "only_if_data", editedByUser = "edited_by_user"
     }
 }
@@ -316,6 +322,9 @@ public struct FactValue: Codable, Equatable {
     public var key: String?
     public var owner: String?
     public var due: String?
+    /// PB-112 (SX5): a criterion of the call's method nobody knows yet (Sales on): the question to ask instead of
+    /// "Not found" (sheet/method_gaps.py).
+    public var ask: String? = nil
 }
 
 public struct SheetSource: Codable, Equatable, Identifiable {
@@ -341,8 +350,11 @@ public struct SheetSource: Codable, Equatable, Identifiable {
     public var parent: String?
     public var days: Int?
     public var folder: SheetFolderInfo?
+    // PB-101: the custom block whose own source this is (only it cites the source; call sync keeps its path, link and
+    // title on this Mac)
+    public var block: String?
     enum CodingKeys: String, CodingKey, CaseIterable {
-        case id, n, type, uri, path, title, chars, access, used, reason, pass, auto, why, deck, parent, days, folder
+        case id, n, type, uri, path, title, chars, access, used, reason, pass, auto, why, deck, parent, days, folder, block
         case sizeTokens = "size_tokens", accessReason = "access_reason", fixAction = "fix_action", modifiedAt = "modified_at"
     }
 }
@@ -512,6 +524,13 @@ public enum MeetingSheetIO {
         try data.write(to: url, options: .atomic)
     }
 
+    /// PB-100: after Undo of a delete, the keys the app does not model (a question's keywords, a fact's pass) come
+    /// back from the copy of the file made before the delete, matched by id; what the file has now wins.
+    public static func layBack(_ original: Data, to path: String) throws {
+        let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
+        try patched(original: original, new: try Data(contentsOf: url)).write(to: url, options: .atomic)
+    }
+
     /// The keys each level of the sheet knows; anything else in the file is kept on save.
     struct KeyTree {
         let known: Set<String>
@@ -521,7 +540,7 @@ public enum MeetingSheetIO {
     static let keyTree = KeyTree(known: Set(MeetingSheet.CodingKeys.allCases.map(\.rawValue)), children: [
         "blocks": KeyTree(known: Set(SheetBlock.CodingKeys.allCases.map(\.rawValue)), children: [
             "facts": KeyTree(known: Set(SheetFact.CodingKeys.allCases.map(\.rawValue)), children: [
-                "value": KeyTree(known: ["level", "key", "owner", "due"], children: [:]),
+                "value": KeyTree(known: ["level", "key", "owner", "due", "ask"], children: [:]),
                 "locator": KeyTree(known: ["quote", "line", "page", "url", "slide", "cell"], children: [:]),
             ]),
         ]),

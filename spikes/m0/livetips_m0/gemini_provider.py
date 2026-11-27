@@ -5,6 +5,7 @@ free-tier content to improve its products and not paid-tier content (ai.google.d
 checked 2026-11-04). Caching is implicit: a stable prefix of 4,096 tokens or more is read back at the cache rate
 with no write charge, so the engine's "cache" marks are not sent."""
 import json
+import re
 import time
 import urllib.error
 import urllib.request
@@ -36,17 +37,66 @@ def job_model(job=None, chosen=None):
 
 def api_error(err):
     """A short, safe reason from a Gemini error body: only the status and a string code, never the message (it may
-    echo the prompt). For example "RESOURCE_EXHAUSTED" or "quota_exceeded"."""
+    echo the prompt). For example "RESOURCE_EXHAUSTED" or "RESOURCE_EXHAUSTED daily-quota"."""
     try:
         e = json.loads(err.read().decode("utf-8", "replace")).get("error", {}) or {}
     except Exception:  # noqa: BLE001
         return ""
-    return " ".join(str(e[k]) for k in ("status", "code") if isinstance(e.get(k), str) and 0 < len(e[k]) <= 40)
+    return error_codes(e)
+
+
+# PB-132 fix round 8: the only prepaid credit wording Google is known to send (forum reports of the real body:
+# discuss.ai.google.dev/t/169511, /169541, /185524): "Your prepayment credits are depleted. Please go to AI Studio at
+# https://ai.studio/projects to manage your project and billing." on a 429 RESOURCE_EXHAUSTED, on some accounts with
+# code 402. Only a fixed code goes on ("credit-depleted"), never the message. No other words are guessed.
+CREDIT_WORDS = ("prepayment credits are depleted",)
+
+# fix round 8: a 429 RESOURCE_EXHAUSTED that says "exceeded your current quota" (Google's quota wording) without a
+# per-minute violation: the quota is used up, shown as "quota reached", apart from no credit.
+QUOTA_WORDS = ("exceeded your current quota",)
+
+# fix round 7: Gemini CLI 0.58.0's own test for a model with no quota at all, /limit:\s*0(?!\d|\.\d)/ on the lowercase
+# message of a 429 (googleQuotaErrors.ts)
+ZERO_LIMIT = re.compile(r"limit:\s*0(?!\d|\.\d)")
+
+
+def error_codes(e):
+    """PB-132: the safe codes of a Gemini error object: its status ("RESOURCE_EXHAUSTED"), a string code, and on a
+    quota error (429, RESOURCE_EXHAUSTED, or 402) one own marker, never the message itself:
+    "credit-depleted" the prepaid credit is gone (no credit); "zero-quota" the message says "limit: 0", read first
+    (Gemini CLI 0.58.0's rule); "daily-quota" a QuotaFailure names a daily quota; "per-minute" a per-minute violation
+    alone, a passing rate limit (the message is not read then); "quota-reached" Google's "exceeded your current quota"
+    without a per-minute violation. The last three but "per-minute" mean "quota reached" (routing.OUT_REASONS).
+    The own markers carry a hyphen, so no Google status, code or reason (letters and underscores only) can contain
+    them; Google's ErrorInfo reasons are not passed on (fix round 1: "RESOURCE_QUOTA_EXCEEDED" on a per-minute 429)."""
+    if not isinstance(e, dict):
+        return ""
+    out = [str(e[k]) for k in ("status", "code")
+           if isinstance(e.get(k), str) and 0 < len(e[k]) <= 40 and e[k].replace("_", "").isalnum()]
+    # fix round 2: markers only on a quota error; a 400 or a 503 that mentions billing in its message is not
+    if e.get("status") != "RESOURCE_EXHAUSTED" and e.get("code") not in (429, 402):
+        return " ".join(out)
+    msg = str(e.get("message") or "").lower()
+    if any(w in msg for w in CREDIT_WORDS):
+        out.append("credit-depleted")
+        return " ".join(out)
+    if ZERO_LIMIT.search(msg):
+        out.append("zero-quota")
+        return " ".join(out)
+    quota_ids = [str(v.get("quotaId") or "").lower() for d in e.get("details") or [] if isinstance(d, dict)
+                 for v in d.get("violations") or [] if isinstance(v, dict)]
+    # fix round 3: a daily violation next to a per-minute one is still a day without quota
+    if any("perday" in q or "daily" in q for q in quota_ids):
+        out.append("daily-quota")
+    elif any("perminute" in q for q in quota_ids):
+        out.append("per-minute")
+    elif any(w in msg for w in QUOTA_WORDS):
+        out.append("quota-reached")
+    return " ".join(out)
 
 
 def chunk_error(chunk):
-    e = chunk.get("error") or {}
-    why = " ".join(str(e[k]) for k in ("status", "code") if isinstance(e.get(k), str) and 0 < len(e[k]) <= 40)
+    why = error_codes(chunk.get("error") or {})
     return "Gemini: " + (why or "stream error")
 
 
