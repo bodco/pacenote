@@ -373,7 +373,27 @@ def run_prep(v, t: dict, gold: dict, root: Path, site: str) -> dict:
             "_sheet": got["sheet"]}
 
 
-def run_live(v, t: dict, gold: dict, root: Path, sheet: Optional[dict]) -> dict:
+def g4_memory(t: dict, gold: dict, root: Path, sheet: Optional[dict], prefix: str):
+    """PB-54 G4: the call's project memory as the live engine holds it: a store of this copy, the snapshot the G3
+    build writes for the target call (for_build and write_snapshot, no model), loaded by evidence.live."""
+    from livetips_m0.evidence import live as LV
+    from livetips_m0.evidence import related as REL
+    st = ES.Store.open(uid="g0-g4-" + t["id"], root=str(root))
+    IG.ingest(st, str(root), embedder=None, voices={}, quiet_s=0)
+    path = str(st.path)
+    st.close()
+    req = build_req(t, gold, root, "")
+    req.update(features={"evidence_store": True}, evidence={"store": path}, sources=req["sources"][:1])
+    req = CS.with_scope(req)
+    out = REL.for_build(req, [], None, [])
+    REL.write_snapshot(out, {"id": "g4-" + t["id"], "sources": [dict(c) for c in out["children"]]}, B.base_of(req), str(root))
+    mem = LV.LiveMemory(path, REL.call_stem(req), scope=CS.from_sheet(sheet) or req.get("_client_scope"),
+                        call_prefix=prefix, config={"features": {"evidence_store": True}})
+    mem.load()
+    return mem
+
+
+def run_live(v, t: dict, gold: dict, root: Path, sheet: Optional[dict], g4: bool = False) -> dict:
     prefix = t["call"][: -len(".md")] + "."
     t0 = time.perf_counter()
     index = v.lookup_index(root, prefix, sheet)
@@ -381,12 +401,31 @@ def run_live(v, t: dict, gold: dict, root: Path, sheet: Optional[dict]) -> dict:
     top = int(gold.get("top", 3))
     tags = other_tags(t["client"], gold)
     rows, samples = [], []
+    mem = g4_memory(t, gold, root, sheet, prefix) if g4 else None
+    g4s: List[float] = []       # the same lookup plus the snapshot match, timed in the same loop (paired)
+    g4m: List[float] = []       # the snapshot match alone
+    g4bg: List[float] = []      # the background search(mode="live"), never on the request path
+    g4rows = []
     for q in t["live_questions"]:
         hits = []
         for _ in range(LOOKUP_REPS):
             s = time.perf_counter()
             hits = v.lookup(q["q"], root, prefix, sheet, index)
-            samples.append((time.perf_counter() - s) * 1000)
+            d = (time.perf_counter() - s) * 1000
+            samples.append(d)
+            if mem is not None:
+                s = time.perf_counter()
+                got = mem.passages(q["q"])
+                m = (time.perf_counter() - s) * 1000
+                g4m.append(m)
+                g4s.append(d + m)
+        if mem is not None:
+            s = time.perf_counter()
+            found = mem.search(q["q"])
+            g4bg.append((time.perf_counter() - s) * 1000)
+            texts = [x.get("uri", "") + " " + x.get("text", "") for x in got + found]
+            g4rows.append({"q": q["q"], "memory_items": len(got), "search_items": len(found),
+                           "leaks": [x for x in texts if any(tag in x.lower() for tag in tags)]})
         paths = [rel(h.get("path") or "", root) if h.get("path") else h.get("src", "") for h in hits[:top]]
         ok = any(any(e in p for e in q["expect"]) for p in paths)
         answer = any(has_phrase(h.get("text", ""), [q["answer"]]) for h in hits[:top])
@@ -401,7 +440,7 @@ def run_live(v, t: dict, gold: dict, root: Path, sheet: Optional[dict]) -> dict:
             "answer_text_rate": pct(text_ok, len(rows)), "answer_text": text_ok,
             "leaks": sum(len(r["leaks"]) for r in rows), "p50_ms": quantile(samples, 0.5),
             "p95_ms": quantile(samples, 0.95), "index_build_ms": round(build_ms, 1), "cold_ms": round(cold_ms, 1),
-            "_samples": samples}
+            "_samples": samples, **({"_g4": {"with": g4s, "memory": g4m, "background": g4bg, "rows": g4rows}} if g4 else {})}
 
 
 def matching(items: List[dict], match: List[str], status: str) -> List[dict]:
@@ -1526,7 +1565,7 @@ def store_env(tmp: Path):
                 os.environ[k] = val
 
 
-def run(variant_name: str = "A", gold_path: Path = GOLD, sets=SETS, gold2_path: Path = GOLD2) -> dict:
+def run(variant_name: str = "A", gold_path: Path = GOLD, sets=SETS, gold2_path: Path = GOLD2, g4: bool = False) -> dict:
     gold = load_gold(gold_path)
     bad = check_invariants(gold)
     if bad:
@@ -1542,13 +1581,23 @@ def run(variant_name: str = "A", gold_path: Path = GOLD, sets=SETS, gold2_path: 
            "commit": git_head(), "fixture_sha": tree_sha(FIX, skip=V2_DIRS), "gold_sha": tree_sha(gold_path),
            "route": gold.get("route", "codex"), "top": gold.get("top", 3), "lookup_reps": LOOKUP_REPS, "targets": []}
     samples: List[float] = []
+    g4 = {"without": [], "with": [], "memory": [], "background": [], "memory_questions": 0, "questions": 0, "leaks": 0} if g4 else None
     with offline() as blocked, site_server(FIX / "site") as site, tempfile.TemporaryDirectory(prefix="g0-") as tmp, \
             store_env(Path(tmp)):
         for t in sorted(gold["targets"], key=lambda x: x["start"]):
             root = fresh_copy(Path(tmp), gold)           # each target call on its own clean copy
             prep = run_prep(v, t, gold, root, site)
             sheet = prep.pop("_sheet")
-            live = run_live(v, t, gold, root, sheet)
+            live = run_live(v, t, gold, root, sheet, g4=g4 is not None)
+            if g4 is not None:
+                g = live.pop("_g4")
+                g4["without"] += live["_samples"]
+                g4["with"] += g["with"]
+                g4["background"] += g["background"]
+                g4["memory"] += g["memory"]
+                g4["questions"] += len(g["rows"])
+                g4["memory_questions"] += sum(1 for r in g["rows"] if r["memory_items"])
+                g4["leaks"] += sum(len(r["leaks"]) for r in g["rows"])
             samples += live.pop("_samples")
             after = run_after(v, t, gold, root, sheet)
             out["targets"].append({"id": t["id"], "client": t["client"], "prep": prep, "live": live, "after": after})
@@ -1556,6 +1605,8 @@ def run(variant_name: str = "A", gold_path: Path = GOLD, sets=SETS, gold2_path: 
             out["v2"] = run_v2(v, gold, gold2, gold2_path, Path(tmp), sets, mdir)
         out["blocked_connections"] = len(blocked)
     out["totals"] = totals(out["targets"], samples)
+    if g4 is not None:
+        out["g4"] = g4_report(g4)
     if "v2" in out:
         out["v2"]["gate"] = s2_gate(out)
         s3 = s3_gate(out)
@@ -1568,6 +1619,18 @@ def run(variant_name: str = "A", gold_path: Path = GOLD, sets=SETS, gold2_path: 
             out["v2"]["gate"]["open"] = s3_open(out)
     out["seconds"] = round(time.time() - t_all, 2)
     return out
+
+
+def g4_report(g: dict) -> dict:
+    """PB-54 G4 gate: the request path's p95 with the snapshot match at most 5% above the same lookup's p95 (paired
+    samples of one run), and no other client's text in the memory or the background search."""
+    p_without, p_with = quantile(g["without"], 0.95), quantile(g["with"], 0.95)
+    ratio = round(p_with / p_without, 4) if p_without else None
+    return {"lookup_p95_ms": p_without, "with_memory_p95_ms": p_with, "ratio": ratio,
+            "memory_p50_ms": quantile(g["memory"], 0.5), "memory_p95_ms": quantile(g["memory"], 0.95),
+            "background_p50_ms": quantile(g["background"], 0.5), "background_p95_ms": quantile(g["background"], 0.95),
+            "questions": g["questions"], "memory_questions": g["memory_questions"], "leaks": g["leaks"],
+            "gate": bool(ratio is not None and ratio <= 1.05 and g["leaks"] == 0)}
 
 
 def totals(targets: List[dict], samples: List[float]) -> dict:
@@ -1961,6 +2024,8 @@ def main(argv=None) -> int:
                     help="record C's extraction fixture on a real route (sends the invented fixture text to it)")
     ap.add_argument("--record-topics", action="store_true",
                     help="write C's topic summary fixture from authored answers (no model, no network)")
+    ap.add_argument("--g4", action="store_true",
+                    help="PB-54: also time the live request path with the call's project memory (paired) and the background search")
     a = ap.parse_args(argv)
     if a.record_topics:
         print(json.dumps(record_topics(), indent=1))
@@ -1975,10 +2040,12 @@ def main(argv=None) -> int:
     if a.compare:
         print(compare(newest(a.compare[0]), newest(a.compare[1])))
         return 0
-    res = run(a.variant, sets={"both": SETS, "none": ()}.get(a.set, (a.set,)))
+    res = run(a.variant, sets={"both": SETS, "none": ()}.get(a.set, (a.set,)), g4=a.g4)
     if a.tag:
         res["label"] = re.sub(r"[^\w.-]", "", a.tag)
     print(table(res))
+    if res.get("g4"):
+        print("\nG4 (PB-54): " + json.dumps(res["g4"]))
     m = misses(res)
     if m:
         print("\n" + m)

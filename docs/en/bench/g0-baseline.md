@@ -318,6 +318,29 @@ the notes wrote with the call's client still reached the other client's Tracker 
 as the table above (only latency moves, `A-2026-11-25-pb73r2.json`); the shared-title case is covered by `tests/test_client_scope_notes_pb73.py`
 and `test_register_written_client_parity_pb73` in `tests/test_evidence_store_pb52_s1.py`.
 
+## G4: project memory during the call (PB-54, 2026-11-27)
+
+`run.py --g4` also times the live request path as G4 runs it (docs/specs/PB-54-g4-live.md): for every target call a
+store of its clean copy and the snapshot the G3 build writes for that call, loaded by `evidence.live`; then, in the
+same loop as the variant's lookup and question by question, the lookup alone and the lookup plus the snapshot match
+(paired samples, so the shared machine's noise falls on both sides). The background `search(mode="live")` is timed
+apart: it never runs on the request path. Gate: the p95 with memory at most 5% above the p95 without, and no other
+client's text in the memory items or the background results. Raw numbers: `results/A-2026-11-27-g4.json`,
+`B-2026-11-27-g4.json`, `C-2026-11-27-g4.json` (both gold sets; the g4 columns on the v1 targets, 10 questions, 5
+times each).
+
+| Variant | Lookup p95 ms | With memory p95 ms | Ratio | Memory match p50/p95 ms | Background search p95 ms | Questions with memory items | Leaks |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| A | 4.74 | 4.81 | 1.015 | 0.05/0.08 | 8.03 | 6/10 | 0 |
+| B | 3.70 | 3.76 | 1.016 | 0.05/0.07 | 5.50 | 6/10 | 0 |
+| C | 7.38 | 7.49 | 1.015 | 0.07/0.12 | 9.98 | 6/10 | 0 |
+
+`--compare` against `A-2026-11-25-pb73r2.json`, `B-2026-11-27-s1r2f.json` and `C-2026-11-27-s1r2f.json`: every
+column but the latency ones is equal on the v1 targets and both gold v2 sets. The lookup time itself moves with the
+machine's load (A's lookup p95 was 2.45 ms in `A-2026-11-25-pb73r2.json`, 4.74 ms here, with no change to that code);
+the memory match is a fixed cost of about 0.1 ms, which also stays under 5% of the quieter 2.45 ms. Without `--g4`
+the result has no `g4` block and nothing else changes.
+
 ## What is measured
 
 Each target call is replayed on a clean copy of the fixture project, with every file dated by the date in its name

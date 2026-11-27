@@ -41,6 +41,20 @@ Pacenote. Earlier versions are described in the commit messages and in
   topic instead of 9, the lag the same).
   `python -m livetips_m0.topic_gate --md <call>.app.md` shows it for any saved call; limits in `rules/diet.yaml >
   topic_gate`.
+- **Project memory during the call: HELP NOW and typed questions (GraphRAG G4, PB-54).** Still behind the flag
+  `evidence_store` (off by default); with the flag off nothing changes, the request the tips AI gets is byte for byte
+  the one of the previous version. With the flag on, the call loads the copy of project memory its preparation saved
+  (quotes with their source and date) when it starts, and HELP NOW and a typed question get the matching items as
+  one more block next to the folder passages, found in memory on this Mac: no new AI request, no network, no wait.
+  A question about something the preparation did not expect is looked up in the project memory in the background;
+  what it finds goes into the deeper search Pacenote already runs for an unanswered question, and a repeat of the
+  question gets it at once. One case gains an AI request in the background: when the folders give that deeper
+  search nothing, it used to answer "nothing found" on its own and now asks the AI with the memory items. Hiding a
+  call or losing access to a document during the call takes its items out before the next question, also when it
+  happens while a background lookup is running; a slow background lookup on a busy Mac still delivers what it found; when the call's client scope changed since the preparation, only
+  items from the call client's own folders are used. Measured on the G0 benchmark (variants A, B and C): the match adds about 0.1 ms to a question
+  (0.07 to 0.12 ms at p95), 1.5% to 1.6% of the lookup's p95 on this run, inside the 5% limit. Note: the app's preparation does not save that copy yet (a
+  later G3 step), so until then only the background lookup works in the app.
 - **Project memory in call preparation, step 1: related evidence in the Meeting Sheet build (GraphRAG G3 S1,
   PB-53).** Still behind the flag `evidence_store` (off by default); with the flag off nothing changes: no store is
   opened and the prompt is byte for byte the one of the previous version on every AI route (checked against prompts
