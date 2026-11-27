@@ -177,6 +177,7 @@ class SlowStartClient(FakeClient):
 
 
 def _pm_interrupts_background(tmp_path, c):
+    # c has a long delay (30 s): only the interrupt ends the background search early
     import threading, time
     a = make(tmp_path, c, proactive=True)
     box = {}
@@ -197,11 +198,11 @@ def _pm_interrupts_background(tmp_path, c):
 
 
 def test_a_pm_question_interrupts_a_background_search(tmp_path):
-    _pm_interrupts_background(tmp_path, FakeClient([ResultMessage(ANS, 0.02), ResultMessage(ANS, 0.03)], delay=3.0))
+    _pm_interrupts_background(tmp_path, FakeClient([ResultMessage(ANS, 0.02), ResultMessage(ANS, 0.03)], delay=30.0))
 
 
 def test_a_pm_question_interrupts_a_background_search_on_a_loaded_machine(tmp_path):
-    _pm_interrupts_background(tmp_path, SlowStartClient([ResultMessage(ANS, 0.02), ResultMessage(ANS, 0.03)], delay=3.0))
+    _pm_interrupts_background(tmp_path, SlowStartClient([ResultMessage(ANS, 0.02), ResultMessage(ANS, 0.03)], delay=30.0))
 
 
 def test_background_prompt():
