@@ -393,8 +393,8 @@ ask_order: answer cards first, then the brief and the project memory
 # card and do not count), its whole title of at least stems_min content words, or for a competitor card the
 # competitor's name (the first word of a title of up to 3 words, said with a capital letter; the tag "конкурент" also
 # makes a competitor card here). "Use when" only ranks.
-# Words match whole (an English ending dropped: "price", "pricing"); forms of one Ukrainian word match ("ціна",
-# "ціну"). Without such a card, when the PM or a teammate spoke last, or on a second press on the same question, the
+# Words match whole (an English ending dropped: "price", "pricing"); forms of one Ukrainian word that differ only in the
+# ending match ("ціна", "ціну"; "плата" is not "план"). Without such a card, when the PM or a teammate spoke last, or on a second press on the same question, the
 # model answers as before.
 help_now_card:
   enabled: true

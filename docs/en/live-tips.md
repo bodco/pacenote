@@ -4369,8 +4369,8 @@ is shown once.
 still counts) and an answer card clearly matches it (the question has one of its subject tags, not a tag naming a
 kind of card such as "competitor" or "objection", its whole title of at least 2 content words, or for a competitor
 card the competitor's name, the first word of a card title of up to 3 words, said with a capital letter (a card with the tag "конкурент" counts as a competitor card here); "Use when"
-only ranks the matches; words match whole, an English ending dropped ("price", "pricing") and other forms of a
-Ukrainian word count as the same word ("ціна", "ціну"); some words of the title alone do not match,
+only ranks the matches; words match whole, an English ending dropped ("price", "pricing") and forms of a
+Ukrainian word that differ only in the ending count as the same word ("ціна", "ціну"; "плата" is not "план"); some words of the title alone do not match,
 `rules/sales.yaml > help_now_card`), HELP NOW shows that card at once: 🆘 with the card's title, its answer as the sentence to say, its
 "We win", "They win", "Ask" or "Limit" lines, and "Answer card: <title>" as the source. No model and no folder search
 run for it, so it comes in milliseconds, well under the 2 second target. It skips the model's own answer, the
@@ -4378,10 +4378,12 @@ deeper search, the Company playbook and your Help now additions in Settings. In 
 second press on the same question, or with Sales mode off, HELP NOW works as before. A tip that would be shown late
 (more than `late_after_s` after its line, 20 s and never less than `stale_after_s`: so only a red answer or a
 co-driver card, the tips still shown late) is not shown when the talk has moved on: at least 2 real lines of the other
-side came after its line, one of them is a new question (not a follow-up such as "And does it handle..." or "those",
+side came after its line, one of them opens a new subject in so many words (a `shift` phrase such as "Let us talk
+about", "Moving on", "Перейдемо до"; without one the tip is shown as before, since other words on the same
+subject, "What does a seat cost?" after a price tip, do not mean the talk moved on), one of them is a new question (not a follow-up such as "And does it handle..." or "those",
 the `follow_up` words), and no real line after it, yours and your teammates' included, touches its topic
 (`rules/diet.yaml > moved_on`; other forms of a Ukrainian word count as the same word: "ціна", "ціну"). Only the
-other side's lines count toward the 2 lines and the new question. A tip within 20 s, a first line already on screen,
+other side's lines count toward the 2 lines, the phrase and the new question. A tip within 20 s, a first line already on screen,
 warnings and tips on your own line are never dropped this way. `latency_audit` reports HELP NOW from the moment the engine reads the press to the
 answer written for the window, as p50 and p95, per route (card, model), with the 2 s target for card answers. The time
 from the click to the engine reading it (the engine checks for new presses every 0.15 s) and the window's paint are

@@ -394,7 +394,10 @@ def test_direct_question_to_the_pm_is_kept_inside_the_window(tmp_path):
     assert eng._tip_stale(run_of(q)) is None, "an add_fact tip at 15 s is on time too"
     red = {"gist": "Billing export ships in 2.4", "level": "red", "topic": "billing export"}
     clock["t"] = 36030.0
-    assert eng._tip_stale(run_of(q, "direct_question", red, {"to_pm": True})) == "stale_topic_moved_on", \
+    assert eng._tip_stale(run_of(q, "direct_question", dict(red), {"to_pm": True})) is None, \
+        "review r4: new words but nobody said the subject changed: kept, as main"
+    say(eng, "[10:00:12] Other (en): On another note, who signs the contract on your side?", 4)
+    assert eng._tip_stale(run_of(q, "direct_question", dict(red), {"to_pm": True})) == "stale_topic_moved_on", \
         "past stale_after_s a late red answer is judged"
 
 
@@ -416,6 +419,9 @@ def test_ukrainian_word_forms_keep_a_late_tip_on_its_topic(tmp_path):
     q3 = talk(eng3, "uk", "Нам треба вкластися в бюджет.",
               ["Хто у вас підписує договір?", "Коли ви плануєте старт команди?"])
     clock3["t"] = 36030.0
+    assert eng3._tip_stale(run_of(q3, CODRIVER, dict(budget))) is None, "review r4: no shift phrase: kept"
+    q3 = talk(eng3, "uk", "Нам треба вкластися в бюджет.",
+              ["Перейдемо до договору: хто у вас його підписує?", "Коли ви плануєте старт команди?"])
     assert eng3._tip_stale(run_of(q3, CODRIVER, dict(budget))) == "stale_topic_moved_on", \
         "another topic in Ukrainian still moves the talk on"
 
@@ -506,3 +512,70 @@ def test_moved_on_tip_through_the_tip_run_to_its_timing_row(tmp_path):
             assert timing[-1]["outcome"] == "stale_topic_moved_on" and not tips, timing[-1]
         else:
             assert timing[-1].get("outcome") != "stale_topic_moved_on" and tips, timing[-1]
+
+
+def test_review_r4_probes_late_are_kept(tmp_path):
+    """Review r3 blocker 1: at 28 and 30 s, past stale_after_s, the same subject in other words ("What does a seat
+    cost per year?" after "pricing", "What file format..." after the billing export) was dropped for a co-driver card
+    and a red answer; main shows them. Nobody said the subject changed, so they are kept."""
+    for i, (lang, first, later, obj) in enumerate(PROBES):
+        for t in (36028.0, 36030.0):
+            for trigger, span, level in ((CODRIVER, {}, "orange"), ("direct_question", {"to_pm": True}, "red")):
+                eng, clock, _ = moved_on_engine(tmp_path / "{}-{}-{}".format(i, int(t), trigger))
+                q = talk(eng, lang, first, later)
+                clock["t"] = t
+                assert eng._tip_stale(run_of(q, trigger, dict(obj, level=level), span)) is None, (first, t, trigger)
+
+
+def test_review_r4_shift_phrase_on_the_same_topic_keeps_the_tip(tmp_path):
+    """A shift phrase alone is not enough: a later line still on the tip's topic keeps it, and the list is in the
+    config (rules/diet.yaml > moved_on > shift)."""
+    eng, clock, q = moved_on_engine(tmp_path)
+    say(eng, "[10:00:04] Other (en): Moving on, how fast is the billing export?", 2)
+    say(eng, "[10:00:08] Other (en): Who joins the team in January?", 3)
+    clock["t"] = LATE
+    assert eng._tip_stale(run_of(q, CODRIVER)) is None
+    eng2, clock2, q2 = moved_on_engine(tmp_path / "b")
+    say(eng2, "[10:00:04] Other (en): Moving on, who joins the team in January?", 2)
+    say(eng2, "[10:00:08] Other (en): How many engineers are in the hiring plan?", 3)
+    clock2["t"] = LATE
+    assert eng2._tip_stale(run_of(q2, CODRIVER)) == "stale_topic_moved_on"
+    eng2.moved_on = dict(eng2.moved_on, shift=["let us talk about"])
+    assert eng2._tip_stale(run_of(q2, CODRIVER)) is None, "the phrase list comes from the config"
+
+
+def test_review_r4_ukrainian_word_pairs():
+    """Review r3 blocker 2: a 3-letter start matched "план" and "плата"; now the stems without an ending are compared."""
+    from livetips_m0.engine import _card_word
+    for a, b in [("ціна", "ціну"), ("ціна", "ціною"), ("безпека", "безпеки"), ("бюджет", "бюджету"),
+                 ("знижка", "знижку")]:
+        assert _card_word(a, b) and _card_word(b, a), (a, b)
+    for a, b in [("план", "плата"), ("кошти", "кошик"), ("ціна", "цінний"), ("ціна", "цінуємо"),
+                 ("безпека", "безкоштовно")]:
+        assert not _card_word(a, b) and not _card_word(b, a), (a, b)
+
+
+def test_review_r4_short_ukrainian_word_gets_no_wrong_card(tmp_path):
+    """"Яка плата за підтримку?" got the card "План впровадження" with no model call; now the model answers."""
+    cards = "## План впровадження\nЗапуск за 2 тижні.\nTags: план\n"
+    eng, clock, prov, out = engine(tmp_path, cards=cards)
+    say(eng, "[10:00:00] Other (uk): Яка плата за підтримку?", 1)
+    eng.on_request("sos")
+    eng.drain(5)
+    assert [s.get("route") for s in rows(out, "timing") if s.get("request") == "sos"] == ["model"]
+    eng2, clock2, prov2, out2 = engine(tmp_path / "b", cards=cards)
+    say(eng2, "[10:00:00] Other (uk): Який у вас план запуску?", 1)
+    eng2.on_request("sos")
+    assert [s["route"] for s in rows(out2, "timing") if s.get("request") == "sos"] == ["card"]
+    eng2.drain(1)
+
+
+def test_review_r4_another_question_on_the_same_subject_keeps_the_tip(tmp_path):
+    """"Another question: what does a seat cost per year?" after a price tip is still the price: no shift phrase."""
+    for i, (lang, first, later, obj) in enumerate(PROBES):
+        pre = "Наступне питання: " if lang == "uk" else "Another question: "
+        for trigger, span, level in ((CODRIVER, {}, "orange"), ("direct_question", {"to_pm": True}, "red")):
+            eng, clock, _ = moved_on_engine(tmp_path / "{}-{}".format(i, trigger))
+            q = talk(eng, lang, first, [pre + later[0]] + later[1:])
+            clock["t"] = 36030.0
+            assert eng._tip_stale(run_of(q, trigger, dict(obj, level=level), span)) is None, (first, trigger)

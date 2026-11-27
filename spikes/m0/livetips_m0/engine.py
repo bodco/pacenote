@@ -460,6 +460,13 @@ BACKCHANNEL = set("""мхм мг ага ахам угу ну да так та о
 MOVED_ON_FOLLOW_UP = tuple("""it its that those these this them they same це цього цим цієї воно його її їх ці цей ця
 той ті""".split())
 MOVED_ON_FOLLOW_UP_OPEN = tuple("""and also plus а і й та також ще""".split())
+# PB-119 review r4: phrases with which the other side opens a new subject (rules/diet.yaml > moved_on > shift). Word
+# overlap cannot tell "What does a seat cost?" (still the price) from a new subject, so only these say "moved on".
+# "Another question" or "наступне питання" often opens a follow-up on the same subject, so they are not in it.
+MOVED_ON_SHIFT = ("let us talk about", "let's talk about", "let us move on", "let's move on", "moving on",
+                  "next topic", "another topic", "a different topic", "change the subject", "on another note",
+                  "давайте поговоримо про", "давайте про інше", "давайте перейдемо", "перейдемо до", "інша тема",
+                  "наступна тема", "змінимо тему")
 
 
 def _on_topic(key: set, words: set) -> bool:
@@ -535,16 +542,30 @@ def _rival_named(title: str, question: str, generic: set) -> bool:
     return any(w[:1].isupper() and _card_word(first, w.lower()) for w in said)
 
 
+# PB-119 review r4: Ukrainian noun and adjective endings, longest first (_uk_stem)
+UK_ENDINGS = tuple(sorted("""ами ями ого ому ими ою ею єю ах ях ові еві єві ом ем ям ів їв ій ий ая яя их ім а я у ю е
+є і ї и о ь""".split(), key=len, reverse=True))
+
+
+def _uk_stem(w: str) -> str:
+    """A Ukrainian word without its ending (the longest of UK_ENDINGS that leaves at least 3 letters): "ціна", "ціну",
+    "ціною" -> "цін"; "плата" -> "плат", "план" stays "план"; "цінний" -> "цінн"."""
+    for e in UK_ENDINGS:
+        if w.endswith(e) and len(w) - len(e) >= 3:
+            return w[:-len(e)]
+    return w
+
+
 def _card_word(a: str, b: str) -> bool:
-    """PB-119 review r3: two whole content words (topic_gate.stems(..., 99)) are one word for a card match: equal (an
-    English word has lost its ending there), or two Cyrillic words that differ only in an ending of up to 2 letters
-    ("ціна", "ціну", "ціною"; not "ціна" and "цінуємо", not "безпека" and "безкоштовно")."""
+    """PB-119 review r3, r4: two whole content words (topic_gate.stems(..., 99)) are one word for a card match: equal
+    (an English word has lost its ending there), or two Cyrillic words equal once their Ukrainian ending is removed
+    (_uk_stem: "ціна", "ціну", "ціною"; "безпека", "безпеки"; not "план" and "плата", "кошти" and "кошик", "ціна" and
+    "цінний" or "цінуємо"). A form that also changes its stem ("безпеці") is no match: the model answers."""
     if a == b:
         return True
-    if not (CYRILLIC.match(a) and CYRILLIC.match(b)) or abs(len(a) - len(b)) > 2:
+    if not (CYRILLIC.match(a) and CYRILLIC.match(b)):
         return False
-    n = max(3, min(len(a), len(b)) - 2)
-    return a[:n] == b[:n]
+    return _uk_stem(a) == _uk_stem(b)
 
 
 def is_backchannel(text: str) -> bool:
@@ -894,7 +915,7 @@ class Engine:
         self.topic_sim = d["topic_similarity_min"]
         self.stale_s = d["stale_after_s"]
         self.moved_on = dict({"enabled": True, "late_after_s": self.stale_s, "lines_min": 2, "follow_up": MOVED_ON_FOLLOW_UP,
-                              "follow_up_open": MOVED_ON_FOLLOW_UP_OPEN},
+                              "follow_up_open": MOVED_ON_FOLLOW_UP_OPEN, "shift": MOVED_ON_SHIFT},
                              **(d.get("moved_on") or {}))
         self.history: List[Line] = []
         # Result application nests local state helpers; model requests stay outside this lock.
@@ -1182,10 +1203,12 @@ class Engine:
         trigger line ended more than late_after_s ago, never less than stale_after_s (review r2: a 15 s tip is on time,
         as the late flag of the card says), so only the tips shown late today are judged: a red one (up to
         RED_LATE_FACTOR x stale_after_s) and a co-driver card. Left = at least lines_min real lines (no "yeah", "mm")
-        of the other side came after it, one of them is a new question (not a follow-up: "And does it handle...",
-        "those"), and no real line after it, the PM's too, touches the tip's topic or its trigger line (_on_topic: word
-        forms of one Ukrainian word match). Only the other side's lines are counted toward lines_min and the new
-        question. A warning, a meeting-role tip and a tip from the PM's own line (_topic_free) are never dropped here."""
+        of the other side came after it, one of them opens a new subject in so many words (a shift phrase: "Let us talk
+        about...", "Перейдемо до..."; review r4: word overlap alone dropped "What does a seat cost?" after "pricing"),
+        one of them is a new question (not a follow-up: "And does it handle...", "those"), and no real line after it,
+        the PM's too, touches the tip's topic or its trigger line (_on_topic: word forms of one Ukrainian word match).
+        Only the other side's lines are counted toward lines_min, the shift and the new question. A warning, a
+        meeting-role tip and a tip from the PM's own line (_topic_free) are never dropped here."""
         mo = self.moved_on
         if not mo.get("enabled", True) or self._topic_free(run, obj):
             return None
@@ -1202,6 +1225,13 @@ class Engine:
             words = re.findall(r"[\w'ʼ’]+", text.lower())
             return (topic_gate.is_question(text) and not follow & set(words)
                     and not (words and words[0] in opens))
+        shifts = [str(p).lower().replace("’", "'").replace("ʼ", "'") for p in mo.get("shift") or ()]
+
+        def opens_new_subject(text: str) -> bool:
+            t = " " + " ".join(re.findall(r"[\w']+", text.lower().replace("’", "'").replace("ʼ", "'"))) + " "
+            return any(" " + " ".join(re.findall(r"[\w']+", p)) + " " in t for p in shifts if p.strip())
+        if not any(opens_new_subject(h.text) for h in after):
+            return None                   # nobody said the subject changed: unknown keeps the tip (as main)
         if not any(new_question(h.text) for h in after):
             return None                   # no new question of the other side: a statement or a follow-up
         key = topic_gate.stems(obj.get("topic") or obj.get("gist") or "", 99) | topic_gate.stems(run.line.text, 99)
