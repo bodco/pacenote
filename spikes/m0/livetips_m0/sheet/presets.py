@@ -25,6 +25,7 @@ def load_rules(rules_root: Path = DEFAULT_RULES) -> dict:
     sales_p = root / "sales.yaml"
     sales = yaml.safe_load(sales_p.read_text(encoding="utf-8")) if sales_p.exists() else {}
     ms["sales_methods"] = (sales or {}).get("methods") or {}
+    ms["sales_gaps"] = ((sales or {}).get("prep") or {}).get("gaps") or {}     # PB-112: the method's Gaps rows
     return ms
 
 

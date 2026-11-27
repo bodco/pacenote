@@ -639,7 +639,9 @@ def brief_covers(question: str, brief: str, share: float = 0.6) -> bool:
     stems = {w[:5] for w in words if w not in _STOP}
     if not stems:
         return True
-    text = (brief or "").lower()
+    # PB-112: the method's questions on the checklist (Sales on, a sheet without an agenda block) are questions, not
+    # answers: their lines do not count (Sales off has none)
+    text = "\n".join(ln for ln in (brief or "").splitlines() if "<!-- agenda:q-method-" not in ln).lower()
     if not text.strip() or text.strip().startswith("(no brief)") and len(text.strip()) < 20:
         return False
     hit = sum(1 for st in stems if st in text)
@@ -892,6 +894,15 @@ class Engine:
                 self.sales.set_stage(crm_stage(getattr(getattr(self, "prompt", None), "_brief_path", None)))
             except Exception:  # noqa: BLE001
                 pass
+            self._sales_plan()
+
+    def _sales_plan(self) -> None:
+        """PB-113 (SX6): the call plan from the prep's Meeting Sheet (taken once; tried again at the end when the
+        call started before the sheet was there)."""
+        try:
+            self.sales.set_plan(self._sheet())
+        except Exception:  # noqa: BLE001
+            pass
 
     @staticmethod
     def _sales_config(cfg, rules, sc):
@@ -3048,6 +3059,7 @@ class Engine:
             try:                     # 0.8.7: the Sales section and the scorecard of the call page (<stem>.sales.json)
                 md = Path(self.cfg["call_md"])
                 asks = [a for a in (sit.get("asks") or []) if a.get("type") != "update" and not a.get("unheard")]   # PB-104
+                self._sales_plan()
                 self.sales.write(call_layout.sidecar_of(md, ".sales.json") if md.name.endswith(".md") else call_layout.sidecar(md, ".sales.json"),
                                  open_questions=len(asks))
             except Exception as e:  # noqa: BLE001

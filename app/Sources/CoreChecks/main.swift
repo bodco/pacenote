@@ -1965,7 +1965,31 @@ func google091() {
     let st = GoogleText.slides(deck)
     expect(st.contains("## Slide 1") && st.contains("Why a pilot") && st.contains("Speaker notes: Say the hour a day"), "slides text")
     let sh = GoogleText.sheet(title: "Budget", ranges: [["range": "'Plan A'!A1:Z1000", "values": [["Item", "Cost"], ["QA", 100]]]], maxRows: 1)
-    expect(sh.contains("## Plan A") && sh.contains("| Item | Cost |") && sh.contains("1 more rows"), "sheet text")
+    expect(sh.contains("## Plan A") && sh.contains("| Item | Cost |") && sh.contains("(1 of 2 rows included)"), "sheet text")
+    // PB-116: sheets left out are said too (sheet/sources.py reads both lines as the source's cut)
+    let sh2 = GoogleText.sheet(title: "Budget", ranges: [["range": "Plan!A1:B2", "values": [["A"]]]], totalSheets: 25)
+    expect(sh2.contains("(1 of 25 sheets included)") && !GoogleText.sheet(title: "B", ranges: [], totalSheets: 0).contains("sheets included"), "sheet text: sheets left out")
+    // PB-116: the per-source read line, its keys in EN and UK
+    expect(SourceRead(json: ["state": "cut", "unit": "rows", "read": 2000, "total": 5310])?.line.key == "sheet.ui.read.cut.rows"
+           && SourceRead(json: ["state": "cut", "unit": "rows", "read": 2000, "total": 5310])?.line.args == ["read": "2000", "total": "5310"], "read line: cut rows")
+    expect(SourceRead(json: ["state": "none", "why": "not_native"])?.line.key == "sheet.ui.read.none.not_native", "read line: not native")
+    expect(SourceRead(json: ["state": "none", "why": "something_new"])?.line.key == "sheet.ui.read.none.unsupported"
+           && SourceRead(json: ["state": "cut", "unit": "pages", "read": 1, "total": 2])?.line.key == "sheet.ui.read.cut.parts", "read line: unknown codes fall back")
+    expect(SourceRead(json: ["state": "full"])?.line.key == "sheet.ui.read.full" && SourceRead(json: ["no": 1]) == nil, "read line: full, and junk")
+    // PB-116 round 3 (owner 26.11): hidden sheets are skipped, never read, and the count is said on any state
+    let vt = GoogleText.visibleTitles(["sheets": [["properties": ["title": "Plan"]], ["properties": ["title": "Payroll", "hidden": true]],
+                                                  ["properties": ["title": "Notes", "hidden": false]]]])
+    expect(vt.titles == ["Plan", "Notes"] && vt.hidden == 1, "hidden sheets: a native Sheet's hidden sheet is not asked for: \(vt)")
+    let sh3 = GoogleText.sheet(title: "Budget", ranges: [["range": "Plan!A1:B2", "values": [["A"]]]], totalSheets: 1, hiddenSkipped: 2)
+    expect(sh3.contains("(2 hidden sheets skipped)") && !sh3.contains("sheets included")
+           && GoogleText.sheet(title: "B", ranges: [], hiddenSkipped: 1).contains("(1 hidden sheet skipped)")
+           && !GoogleText.sheet(title: "B", ranges: []).contains("hidden"), "hidden sheets: the count line of a Google Sheet copy")
+    let rh = SourceRead(json: ["state": "full", "hidden": 2])
+    expect(rh?.worthSaying == true && rh?.hiddenLine?.key == "sheet.ui.read.hidden" && rh?.hiddenLine?.args == ["n": "2"]
+           && SourceRead(json: ["state": "full"])?.worthSaying == false && SourceRead(json: ["state": "full"])?.hiddenLine == nil
+           && SourceRead(json: ["state": "cut", "unit": "rows", "read": 1, "total": 2, "hidden": 1])?.hiddenLine != nil, "hidden sheets: the read line says the count")
+    let src = try? JSONDecoder().decode(SheetSource.self, from: Data(#"{"id":"s1","n":1,"type":"gdoc","title":"Plan","access":"ok","used":"truncated","read":{"state":"cut","unit":"rows","read":400,"total":950}}"#.utf8))
+    expect(src?.read == SourceRead(state: "cut", unit: "rows", read: 400, total: 950), "read line: decoded from the sheet")
     // calendar event
     let item: [String: Any] = ["id": "e1", "iCalUID": "UID1@google.com", "summary": "Weekly sync", "status": "confirmed",
         "start": ["dateTime": "2026-11-05T10:00:00+02:00"], "end": ["dateTime": "2026-11-05T10:30:00+02:00"],
@@ -3261,7 +3285,10 @@ func googlePicker0100() {
     let url = "https://drive.google.com/file/d/1FileIdABCDEFGHIJKL/view?usp=sharing"
     expect(GooglePickerPlan.fileID(url) == "1FileIdABCDEFGHIJKL", "picker: file id from /file/d/")
     expect(GooglePickerPlan.fileID("https://drive.google.com/open?id=1OpenIdABCDEFGHIJ") == "1OpenIdABCDEFGHIJ", "picker: file id from open?id=")
-    expect(GooglePickerPlan.fileID("https://docs.google.com/document/d/1AbcDEFghijkLMNOP_qrs/edit") == nil, "picker: a Doc is not a Picker file")
+    // PB-116: a Docs, Sheets or Slides link can be confirmed too (a Word, Excel or PowerPoint file opened in Drive)
+    expect(GooglePickerPlan.fileID("https://docs.google.com/document/d/1AbcDEFghijkLMNOP_qrs/edit?rtpof=true") == "1AbcDEFghijkLMNOP_qrs", "picker: a Doc link can be confirmed")
+    expect(GooglePickerPlan.fileID("https://docs.google.com/spreadsheets/d/1SheetDEFghijkLMNOP/edit") == "1SheetDEFghijkLMNOP", "picker: a Sheets link can be confirmed")
+    expect(GooglePickerPlan.fileID("https://example.com/document/d/1AbcDEFghijkLMNOP_qrs") == nil, "picker: not a Google link")
     expect(GooglePickerPlan.fileID("https://drive.google.com/file/d/short/view") == nil, "picker: short ids are not ids")
     // the build's values: both or nothing; the App ID is the project number
     let keys = GooglePickerKeys.parse(Data(#"{"client_id":"c","client_secret":"s","picker_api_key":"k-test","app_id":"123456789012"}"#.utf8))
@@ -3278,7 +3305,8 @@ func googlePicker0100() {
     expect(GooglePickerPlan.decide(url: url, keys: k, accounts: []) == .connect, "picker: no account = connect")
     expect(GooglePickerPlan.decide(url: url, keys: k, accounts: [noFile, full]) == .picker(account: "emily@example.com"), "picker: the account with drive.file")
     expect(GooglePickerPlan.decide(url: url, keys: k, accounts: [noFile]) == .consent(account: "mike@example.com"), "picker: drive.file missing = consent")
-    expect(GooglePickerPlan.decide(url: "https://docs.google.com/document/d/1AbcDEFghijkLMNOP_qrs/edit", keys: k, accounts: [full]) == .notDrive, "picker: a Doc link")
+    expect(GooglePickerPlan.decide(url: "https://docs.google.com/document/d/1AbcDEFghijkLMNOP_qrs/edit", keys: k, accounts: [full]) == .picker(account: "emily@example.com"), "picker: a Doc link opens the Picker (PB-116)")
+    expect(GooglePickerPlan.decide(url: "https://example.com/plan", keys: k, accounts: [full]) == .notDrive, "picker: a web link")
     let second = GoogleAccount(email: "jake@example.com", refreshToken: "r", scopes: GoogleScopes.all)
     expect(GooglePickerPlan.decide(url: url, keys: k, accounts: [full, second], preferred: "jake@example.com") == .picker(account: "jake@example.com"), "picker: preferred account")
     expect(!GoogleScopes.all.contains { $0.hasSuffix("/drive") || $0.hasSuffix("drive.readonly") }, "picker: still no restricted scope")
@@ -3296,6 +3324,24 @@ func googlePicker0100() {
     expect(GoogleDriveCopy.ext(mimeType: "application/octet-stream", name: "notes") == "bin" && GoogleDriveCopy.ext(mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", name: "Brief") == "docx", "picker: ext from MIME")
     expect(GoogleDriveCopy.downloadURL(id: "abc", mimeType: "application/pdf").hasSuffix("/files/abc?alt=media&supportsAllDrives=true"), "picker: download URL")
     expect(GoogleDriveCopy.downloadURL(id: "abc", mimeType: "application/vnd.google-apps.document").hasSuffix("/files/abc/export?mimeType=text%2Fplain"), "picker: export URL")
+    // PB-116: a native file confirmed in the Picker is read through its API (every tab, every sheet) into Markdown;
+    // an uploaded Office file keeps its own extension in the temporary folder and is parsed on this Mac
+    expect(GoogleDriveCopy.native("application/vnd.google-apps.document") == .doc && GoogleDriveCopy.native("application/vnd.google-apps.spreadsheet") == .sheet
+           && GoogleDriveCopy.native("application/vnd.google-apps.presentation") == .slides, "picker: native kinds")
+    expect(GoogleDriveCopy.native("application/vnd.openxmlformats-officedocument.wordprocessingml.document") == nil && GoogleDriveCopy.native("application/pdf") == nil, "picker: uploaded files are not native")
+    expect(GoogleDriveCopy.fileName(id: "1FileIdABCDEFGHIJKL", mimeType: "application/vnd.google-apps.spreadsheet", name: "Budget") == "google-file-1FileIdABCDEFGHI.md", "picker: a native copy is Markdown")
+    expect(GoogleDriveCopy.fileName(id: "1FileIdABCDEFGHIJKL", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", name: "Plan.xlsx") == "google-file-1FileIdABCDEFGHI.xlsx", "picker: an uploaded xlsx stays xlsx")
+    expect(GoogleDriveCopy.notNative(status: 400) && !GoogleDriveCopy.notNative(status: 403) && !GoogleDriveCopy.notNative(status: 404), "picker: 400 from the Docs API = not native")
+    // PB-116: every read line has a text in EN and UK with the same values
+    let i18nDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources/i18n")
+    func i18n(_ lang: String) -> [String: String] {
+        ((try? JSONSerialization.jsonObject(with: (try? Data(contentsOf: i18nDir.appendingPathComponent(lang + ".json"))) ?? Data())) as? [String: String]) ?? [:]
+    }
+    let en = i18n("en"), uk = i18n("uk")
+    let readKeys = ["sheet.ui.read.full", "sheet.ui.read.hidden", "google.err.xlsConvert"] + (SourceRead.units + ["parts"]).map { "sheet.ui.read.cut." + $0 } + SourceRead.whyCodes.map { "sheet.ui.read.none." + $0 }
+    expect(readKeys.allSatisfy { !(en[$0] ?? "").isEmpty && !(uk[$0] ?? "").isEmpty }, "read line: every key in EN and UK")
+    expect((en["sheet.ui.read.hidden"] ?? "").contains("{n}") && (uk["sheet.ui.read.hidden"] ?? "").contains("{n}"), "read line: the hidden count in both languages")
+    expect(readKeys.filter { $0.contains(".cut.") }.allSatisfy { k in ["{read}", "{total}"].allSatisfy { (en[k] ?? "").contains($0) && (uk[k] ?? "").contains($0) } }, "read line: the cut says how much in both languages")
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("pn-picker-\(UUID().uuidString)").path
     try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
     expect(GoogleDriveCopy.existing(in: dir, id: "1FileIdABCDEFGHIJKL") == nil, "picker: no copy yet")
@@ -3303,7 +3349,99 @@ func googlePicker0100() {
     FileManager.default.createFile(atPath: copy, contents: Data("x".utf8))
     FileManager.default.createFile(atPath: (dir as NSString).appendingPathComponent("google-file-1FileIdABCDEFGHI.txt.part"), contents: Data())
     expect(GoogleDriveCopy.existing(in: dir, id: "1FileIdABCDEFGHIJKL") == copy, "picker: the confirmed copy is found")
+    // PB-116 (owner, 26.11): only the text copy stays; a download waits in an owner-only temporary folder, swept at start
+    expect(GoogleDriveCopy.textName(id: "1FileIdABCDEFGHIJKL") == "google-file-1FileIdABCDEFGHI.md", "picker: the text copy name")
+    expect(GoogleDriveCopy.ext(mimeType: "application/vnd.ms-excel", name: "") == "xls", "picker: an old Excel file is xls")
+    let dlRoot = (dir as NSString).appendingPathComponent("drive-downloads")
+    let t1 = try? GoogleDriveCopy.makeTempFolder(root: dlRoot), t2 = try? GoogleDriveCopy.makeTempFolder(root: dlRoot)
+    func perms(_ p: String?) -> Int { ((p.flatMap { try? FileManager.default.attributesOfItem(atPath: $0) })?[.posixPermissions] as? NSNumber)?.intValue ?? -1 }
+    expect(t1 != nil && t2 != nil && t1 != t2 && perms(t1) == 0o700 && perms(dlRoot) == 0o700, "picker: a download folder per download, 0700")
+    if let t1 { FileManager.default.createFile(atPath: (t1 as NSString).appendingPathComponent("google-file-1FileIdABCDEFGHI.docx"), contents: Data("x".utf8)) }
+    expect(GoogleDriveCopy.sweep(root: dlRoot) == 2 && ((try? FileManager.default.contentsOfDirectory(atPath: dlRoot)) ?? ["x"]).isEmpty, "picker: the sweep leaves no download")
+    expect(GoogleDriveCopy.sweep(root: (dir as NSString).appendingPathComponent("none")) == 0, "picker: the sweep without a folder")
     try? FileManager.default.removeItem(atPath: dir)
+}
+
+/// PB-116 round 3: a mocked Drive for the temporary .xls copy (what was created and what is still there).
+actor FakeDriveCopies {
+    var made: [String] = [], deleted: [String] = []
+    var live: Set<String> { Set(made).subtracting(deleted) }
+    func create() -> String { let id = "copy\(made.count + 1)"; made.append(id); return id }
+    func delete(_ id: String) { deleted.append(id) }
+    func state() -> (made: Int, live: Int, deleted: [String]) { (made.count, live.count, deleted) }
+}
+
+/// PB-116 round 3 (owner 26.11): an old .xls in Drive goes through a temporary Google Sheets copy, deleted on success,
+/// on an error and on a cancel; tagged copies older than 15 minutes are swept; nothing else is copied.
+func driveTempCopy116() async {
+    struct Boom: Error {}
+    // routing: only .xls is converted; a CSV Drive labels ms-excel, an xlsx, a docx and native files are not
+    expect(GoogleDriveCopy.needsConversion(mimeType: "application/vnd.ms-excel", name: "Budget.xls")
+           && GoogleDriveCopy.needsConversion(mimeType: "application/vnd.ms-excel", name: "Budget"), "temp copy: an .xls is converted")
+    expect(!GoogleDriveCopy.needsConversion(mimeType: "application/vnd.ms-excel", name: "leads.csv")
+           && !GoogleDriveCopy.needsConversion(mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", name: "Plan.xlsx")
+           && !GoogleDriveCopy.needsConversion(mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", name: "Brief.docx")
+           && !GoogleDriveCopy.needsConversion(mimeType: "application/vnd.google-apps.spreadsheet", name: "Plan.xls")
+           && !GoogleDriveCopy.needsConversion(mimeType: "application/pdf", name: "Deck.pdf"), "temp copy: nothing else is copied in Drive")
+    // the copy request: a Google Sheet in My Drive's root, tagged with the time; shared drives supported
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let body = GoogleDriveTemp.copyBody(name: "Budget.xls", now: now)
+    let props = body["appProperties"] as? [String: String]
+    expect(body["mimeType"] as? String == "application/vnd.google-apps.spreadsheet" && (body["parents"] as? [String]) == ["root"]
+           && props?["pacenote_tmp"] == "1" && props?["pacenote_created"] == ISO8601DateFormatter().string(from: now)
+           && (body["name"] as? String ?? "").hasSuffix("Budget.xls"), "temp copy: the copy request \(body)")
+    expect(GoogleDriveTemp.copyURL(id: "abc").hasSuffix("/files/abc/copy?supportsAllDrives=true&fields=id")
+           && GoogleDriveTemp.deleteURL(id: "c1").hasSuffix("/files/c1?supportsAllDrives=true"), "temp copy: copy and delete URLs")
+    let list = GoogleDriveTemp.listURL(now: now).removingPercentEncoding ?? ""
+    expect(list.contains("appProperties has { key='pacenote_tmp' and value='1' }")
+           && list.contains("createdTime < '\(ISO8601DateFormatter().string(from: now.addingTimeInterval(-900)))'"), "temp copy: the sweep asks for old tagged copies only")
+    // success, error, cancel: the copy is deleted every time, and the error or the cancel reaches the caller
+    let d1 = FakeDriveCopies()
+    let text = try? await GoogleDriveTemp.withCopy(create: { await d1.create() }, delete: { await d1.delete($0) }, body: { "read \($0)" })
+    let s1 = await d1.state()
+    expect(text == "read copy1" && s1.live == 0 && s1.deleted == ["copy1"], "temp copy: deleted after a read")
+    let d2 = FakeDriveCopies()
+    var failed = false
+    do { _ = try await GoogleDriveTemp.withCopy(create: { await d2.create() }, delete: { await d2.delete($0) }, body: { _ -> String in throw Boom() }) }
+    catch { failed = error is Boom }
+    let s2 = await d2.state()
+    expect(failed && s2.live == 0 && s2.made == 1, "temp copy: deleted after a read error")
+    let d3 = FakeDriveCopies()
+    let job = Task { () -> String in
+        try await GoogleDriveTemp.withCopy(create: { await d3.create() },
+                                           delete: { id in
+                                               // a delete that takes time: it must not be cut by the cancel
+                                               try? await Task.sleep(nanoseconds: 20_000_000)
+                                               if !Task.isCancelled { await d3.delete(id) }
+                                           },
+                                           body: { _ in try await Task.sleep(nanoseconds: 5_000_000_000); return "late" })
+    }
+    try? await Task.sleep(nanoseconds: 100_000_000)
+    job.cancel()
+    let cancelled = await job.result
+    var wasCancel = false
+    if case .failure(let e) = cancelled { wasCancel = e is CancellationError }
+    let s3 = await d3.state()
+    expect(wasCancel && s3.made == 1 && s3.live == 0, "temp copy: deleted after a cancel in the middle of the read")
+    let d4 = FakeDriveCopies()
+    let early = Task { () -> String in
+        try await GoogleDriveTemp.withCopy(create: { try? await Task.sleep(nanoseconds: 50_000_000); return await d4.create() },
+                                           delete: { await d4.delete($0) }, body: { _ in "read" })
+    }
+    early.cancel()                                                // cancelled while Google makes the copy
+    _ = await early.result
+    let s4 = await d4.state()
+    expect(s4.made == 1 && s4.live == 0, "temp copy: a copy made during a cancel is still deleted")
+    // the sweep: tagged and older than 15 minutes only (a copy of a preparation still running stays)
+    let f = ISO8601DateFormatter()
+    let files: [[String: Any]] = [
+        ["id": "old", "appProperties": ["pacenote_tmp": "1", "pacenote_created": f.string(from: now.addingTimeInterval(-3600))]],
+        ["id": "fresh", "appProperties": ["pacenote_tmp": "1", "pacenote_created": f.string(from: now.addingTimeInterval(-60))]],
+        ["id": "byTime", "createdTime": "2027-01-15T07:00:00.000Z", "appProperties": ["pacenote_tmp": "1"]],
+        ["id": "untagged", "createdTime": "2020-01-01T00:00:00.000Z"],
+        ["id": "otherTag", "appProperties": ["pacenote_tmp": "0", "pacenote_created": f.string(from: now.addingTimeInterval(-3600))]],
+    ]
+    expect(GoogleDriveTemp.stale(files, now: now) == ["old", "byTime"], "temp copy: the sweep deletes old tagged copies only: \(GoogleDriveTemp.stale(files, now: now))")
 }
 
 // 0.10.0 (AI chain, owner 12.11): one fallback chain, out-state with reset times, account usage, the status icon
@@ -4405,6 +4543,7 @@ sheetPipeline0100()
 sheetFixer0100()
 sheetHardening0100()
 googlePicker0100()
+await driveTempCopy116()
 aiChain0100()
 sheetFolders0100()
 fix77()
@@ -5846,6 +5985,7 @@ componentsD3()
 whatsNewD3()
 updatesD3()
 orgsB6b()
+callQualityPB93()
 prepSecuritySEC01()
 projectsWizard0170()
 // MARK: 2026-11-19 (theme pass, stage 1): the preparation estimate on Home ("Prepare brief · ~40 s")
@@ -5858,6 +5998,228 @@ func prepEstimateTP1() {
     expect(PrepEstimate.seconds(ledger: "") == nil, "tp1: no ledger, no estimate")
     expect(PrepEstimate.rounded(41) == (40, false) && PrepEstimate.rounded(4) == (10, false), "tp1: seconds round to 10, at least 10")
     expect(PrepEstimate.rounded(170) == (3, true), "tp1: from 90 s whole minutes")
+}
+
+/// PB-93 (CQ4, spec docs/specs/PB-90-cq1-call-quality.md 5 and 8): call_quality and tip_scored from a quality.json.
+func callQualityPB93() {
+    typealias Q = CallQualityEvents
+    typealias A = Analytics
+    let fixture = #"""
+    {"format_version": 1, "rules_version": "0.3.0", "app_version": "0.28.0",
+     "call": {"ended": "2026-11-25T14:32:10Z", "minutes": 42, "type": "sales", "brief": "chosen", "sheet": "quick",
+              "lines": 512, "other_lines": 260, "muted_s": 0},
+     "local": {"tips_shown": 17, "by_kind": {"tip": 12, "answer": 4, "fact": 1}, "retracted": 1, "lag_p50_s": 6,
+               "lag_p90_s": 19, "late": 3, "rated": 4, "used": 2, "partly": 1, "not_useful": 1, "pinned": 1, "hidden": 2,
+               "asks": 9, "asks_open": 2, "asks_muted": 0},
+     "eligibility": {"eligible": true, "why": "judged", "rule": "quality.yaml schema 1", "decided": "2026-11-25T14:32:12Z"},
+     "judge": {"state": "done", "why": "judged", "route": "api", "provider": "claude_api", "model": "claude-sonnet-5-5",
+               "rubric": "v2", "started": "2026-11-25T14:40:02Z", "seconds": 71, "tips_judged": 2,
+               "tokens_in": 15800, "tokens_out": 2100, "cost_usd": 0.07, "estimate_usd": 0.08,
+               "tips": [{"uid": "t-0412", "kind": "tip", "at": "00:12:31", "lag_s": 5, "useful": 4, "timely": true,
+                         "correct": "yes", "concrete": true, "redundant": false, "reason_code": "good",
+                         "reason": "Gave the renewal date before Mike asked twice.", "rated": "used"},
+                        {"uid": "t-0420", "kind": "answer", "at": "00:20:02", "lag_s": 31, "useful": 2, "timely": false,
+                         "correct": "unknown", "concrete": false, "redundant": true, "reason_code": "late",
+                         "reason": "Came after Emily had answered."}],
+               "summary": {"useful_avg": 3.0, "timely_pct": 50, "correct_pct": 100, "concrete_pct": 50}}}
+    """#
+    let q = (try? JSONSerialization.jsonObject(with: Data(fixture.utf8))) as? [String: Any] ?? [:]
+    expect(Q.isFinal(q) && !Q.alreadySent(q), "pb93: a done judge is final")
+    let evs = Q.events(q, personalOn: true, qualityOn: true)
+    expect(evs.map(\.e) == ["call_quality", "tip_scored", "tip_scored"], "pb93: one call_quality and a tip_scored per judged tip")
+    // every parameter passes the catalog as the server checks it: nothing dropped, so no free text could go
+    for x in evs {
+        let c = A.clean(x.e, x.p, scr: nil)
+        expect(c != nil && c?.dropped == 0 && c?.p.count == x.p.count, "pb93: \(x.e) passes the catalog whole")
+    }
+    let cq = evs[0].p
+    expect(cq["judged"] as? Bool == true && cq["why"] as? String == "judged" && cq["type"] as? String == "sales"
+           && cq["brief"] as? String == "chosen" && cq["minutes"] as? Int == 42 && cq["tips"] as? Int == 17
+           && cq["lag_p50"] as? Int == 6 && cq["lag_p90"] as? Int == 19 && cq["late"] as? Int == 3 && cq["asks_open"] as? Int == 2,
+           "pb93: call_quality local numbers")
+    expect(cq["scored"] as? Int == 2 && cq["useful_avg"] as? Int == 60 && cq["timely_pct"] as? Int == 50
+           && cq["provider"] as? String == "claude_api" && cq["model"] as? String == "claude-sonnet-5-5" && cq["judge_s"] as? Int == 71,
+           "pb93: call_quality judge numbers (useful_avg = mean x 20)")
+    let t1 = evs[1].p, t2 = evs[2].p
+    expect(t1["kind"] as? String == "tip" && t1["useful"] as? Int == 4 && t1["correct"] as? String == "yes"
+           && t1["reason"] as? String == "good" && t1["rated"] as? String == "used" && t1["lag"] as? Int == 5
+           && t1["type"] as? String == "sales" && t1["provider"] as? String == "claude_api", "pb93: tip_scored values")
+    expect(t2["rated"] as? String == "none" && t2["reason"] as? String == "late" && t2["timely"] as? Bool == false,
+           "pb93: a tip the PM did not rate is none")
+    let all = evs.map { "\($0.p)" }.joined()
+    expect(!all.contains("Mike") && !all.contains("Emily") && !all.contains("t-0412") && !all.contains("00:12:31"),
+           "pb93: never the judge's reason text, a uid or a time")
+    // a bad reason is dropped by the catalog (the server does the same)
+    expect(!A.valid("tip_scored", "reason", "quality_reason", "Came late", scr: nil)
+           && A.clean("tip_scored", ["reason": "bad_reason", "useful": 3], scr: nil)?.dropped == 1, "pb93: a bad reason is dropped")
+    // the switches: Rate tips off, or Help improve off (an organization's policy): call_quality alone, no judge data
+    for (personal, quality) in [(true, false), (false, true), (false, false)] {
+        let e = Q.events(q, personalOn: personal, qualityOn: quality)
+        expect(e.map(\.e) == ["call_quality"] && e[0].p["judged"] as? Bool == false && e[0].p["scored"] == nil
+               && e[0].p["useful_avg"] == nil && e[0].p["provider"] == nil
+               && e[0].p["why"] as? String == (personal ? "off" : "analytics_off"), "pb93: switches \(personal) \(quality)")
+    }
+    // not final yet (queued or running): nothing; not eligible: call_quality with the skip reason, no judge data
+    var queued = q; queued["judge"] = ["state": "queued"]
+    expect(Q.events(queued, personalOn: true, qualityOn: true).isEmpty, "pb93: a queued judge sends nothing yet")
+    var skipped = q; skipped["judge"] = nil; skipped["eligibility"] = ["eligible": false, "why": "short"]
+    let sk = Q.events(skipped, personalOn: true, qualityOn: true)
+    expect(sk.map(\.e) == ["call_quality"] && sk[0].p["why"] as? String == "short" && sk[0].p["judged"] as? Bool == false,
+           "pb93: a skipped call sends its reason")
+    var pending = q; pending["judge"] = nil; pending["eligibility"] = ["eligible": true, "why": "judged"]
+    expect(Q.events(pending, personalOn: true, qualityOn: true).isEmpty, "pb93: eligible without a judge yet sends nothing")
+    var failed = q; failed["judge"] = ["state": "failed", "route": "openai"]
+    let fe = Q.events(failed, personalOn: true, qualityOn: true)
+    expect(fe.map(\.e) == ["call_quality"] && fe[0].p["why"] as? String == "failed" && fe[0].p["judged"] as? Bool == false,
+           "pb93: a failed judge")
+    // partial: judged, why partial; codex names no model the catalog takes, so none goes
+    var partial = q; var j = q["judge"] as? [String: Any] ?? [:]; j["state"] = "partial"; j["route"] = "codex"; j["model"] = "codex/default"
+    partial["judge"] = j
+    let pe = Q.events(partial, personalOn: true, qualityOn: true)
+    expect(pe[0].p["judged"] as? Bool == true && pe[0].p["why"] as? String == "partial" && pe[0].p["model"] == nil
+           && pe[0].p["provider"] as? String == "codex", "pb93: partial, and no model for codex")
+    // review round 8 (B2, spec 6 "A switch turned off during a run"): CQ3 marks such a run judge.send false. Its scores
+    // never go, even when both switches are back on by the sweep: one call_quality, not judged, no judge fields
+    func stopped(_ change: [String: Any]) -> [String: Any] {
+        var s = q; var sj = q["judge"] as? [String: Any] ?? [:]
+        for (k, v) in change { sj[k] = v }
+        s["judge"] = sj
+        return s
+    }
+    func noScores(_ e: [(e: String, p: [String: Any])]) -> Bool {
+        e.map(\.e) == ["call_quality"] && e[0].p["judged"] as? Bool == false
+            && ["scored", "useful_avg", "timely_pct", "correct_pct", "concrete_pct", "provider", "model", "judge_s"].allSatisfy { e[0].p[$0] == nil }
+    }
+    let marked1 = Q.events(stopped(["state": "partial", "why": "off", "send": false]), personalOn: true, qualityOn: true)
+    expect(noScores(marked1) && marked1[0].p["why"] as? String == "off", "pb93: a run Rate tips stopped (marked off) sends no scores")
+    let marked2 = Q.events(stopped(["state": "failed", "why": "analytics_off", "send": false]), personalOn: true, qualityOn: true)
+    expect(noScores(marked2) && marked2[0].p["why"] as? String == "analytics_off", "pb93: a run Help improve stopped, why analytics_off")
+    // the stop signal alone (the mark did not run): partial with send false, why from the judge
+    let term = Q.events(stopped(["state": "partial", "why": "partial", "send": false]), personalOn: true, qualityOn: true)
+    expect(noScores(term) && term[0].p["why"] as? String == "partial", "pb93: partial with send false sends no scores")
+    let termOff = Q.events(stopped(["state": "partial", "why": "partial", "send": false]), personalOn: true, qualityOn: false)
+    expect(noScores(termOff) && termOff[0].p["why"] as? String == "off", "pb93: and the switch that is off now names the why")
+    // a switch turned off while the call waited: CQ2 said eligible (why judged), the judge not_eligible with why off
+    var waited = q; waited["judge"] = ["state": "not_eligible", "why": "off", "send": false]
+    let we = Q.events(waited, personalOn: true, qualityOn: true)
+    expect(noScores(we) && we[0].p["why"] as? String == "off", "pb93: stopped while waiting goes with why off, not judged \(we.first?.p["why"] ?? "")")
+    // never "not judged" with why judged, whatever the file and the switches
+    for f in [q, partial, failed, skipped, waited, stopped(["send": false]), stopped(["state": "partial", "send": false])] {
+        for (pOn, qOn) in [(true, true), (true, false), (false, true), (false, false)] {
+            for e in Q.events(f, personalOn: pOn, qualityOn: qOn) where e.e == "call_quality" {
+                expect(e.p["judged"] as? Bool == true || e.p["why"] as? String != "judged",
+                       "pb93: not judged never says why judged (\(pOn) \(qOn))")
+            }
+        }
+    }
+    // at most 20 tip_scored; only the judged kinds
+    var many = q; var mj = q["judge"] as? [String: Any] ?? [:]
+    mj["tips"] = (0..<25).map { i in ["kind": i == 0 ? "agenda" : "tip", "useful": 3, "lag_s": 4000 + i, "reason_code": "generic"] as [String: Any] }
+    many["judge"] = mj
+    let me = Q.events(many, personalOn: true, qualityOn: true).filter { $0.e == "tip_scored" }
+    expect(me.count == 20 && me.allSatisfy { $0.p["kind"] as? String == "tip" }, "pb93: at most 20, judged kinds only")
+    // sent once: markSent keeps the other sections and stops a second send; a wrong format sends nothing
+    let sent = Q.markSent(q, tipScored: 2, now: Date(timeIntervalSince1970: 1_795_000_000))
+    expect(Q.alreadySent(sent) && Q.events(sent, personalOn: true, qualityOn: true).isEmpty
+           && (sent["judge"] as? [String: Any])?["tips"] != nil && (sent["sent"] as? [String: Any])?["tip_scored"] as? Int == 2,
+           "pb93: sent once, other sections kept")
+    var old = q; old["format_version"] = 2
+    expect(Q.events(old, personalOn: true, qualityOn: true).isEmpty, "pb93: an unknown format sends nothing")
+    expect(Q.path(transcript: "/tmp/x/2026-11-25-1000-acme-sync.app.md").hasSuffix("2026-11-25-1000-acme-sync.app.quality.json"),
+           "pb93: the file next to the call's other sidecars")
+    // the Rate tips switch is on by default and survives a config without the key
+    let cfg = try? JSONDecoder().decode(AppConfig.self, from: Data("{}".utf8))
+    expect(AppConfig().shareQuality && cfg?.shareQuality == true, "pb93: Rate tips on some calls is on by default")
+    let off = try? JSONDecoder().decode(AppConfig.self, from: Data(#"{"shareQuality": false}"#.utf8))
+    expect(off?.shareQuality == false, "pb93: Rate tips off is kept")
+    expect(A.catalog.screens["console_analytics"]?.contains("quality") == true, "pb93: the console Quality page is in the catalog")
+    // review round 6: Help improve turned off while an organization keeps analytics on; the judge's scores already
+    // queued for that organization do not stay (the policy covers usage, not the judge), its other events do
+    let qd = FileManager.default.temporaryDirectory.appendingPathComponent("pn-pb93-q-\(UUID().uuidString)")
+    let fq = A.Queue(dir: qd), t0 = Date(timeIntervalSince1970: 1_795_000_000)
+    let hh = A.Header(install: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", machine: nil, appVersion: "0.28.0", build: "1",
+                      osVersion: "14.6", arch: "arm64", uiLang: "en", rulesVersion: "0.3.0")
+    let unjudged = Q.events(q, personalOn: false, qualityOn: true)[0].p
+    let queuedEvs: [(String, [String: Any], String?)] = [("call_quality", cq, "t1"), ("tip_scored", t1, "t1"),
+        ("call_quality", unjudged, "t1"), ("tip_shown", ["kind": "tip"], "t1"), ("tip_scored", t2, nil), ("tip_shown", ["kind": "tip"], "t2")]
+    for (i, x) in queuedEvs.enumerated() {
+        fq.append(A.Event(e: x.0, t: t0, s: "s1", seq: i + 1, scr: nil, p: x.1, ms: nil, o: x.2), signedIn: true)
+    }
+    _ = fq.seal(hh, now: t0)
+    let dropped = fq.filter { r, ev in Q.keptWhenSwitchedOff(route: r, ev, on: ["t1"], defaultOrg: "t1") }
+    let kept = fq.batches.compactMap { fq.read($0) }.flatMap { ($0.body["events"] as? [[String: Any]]) ?? [] }
+    let keptNames = kept.map { "\($0["e"] ?? "")" }
+    expect(dropped == 4 && keptNames == ["call_quality", "tip_shown"]
+           && (kept.first?["p"] as? [String: Any])?["judged"] as? Bool == false && (kept.first?["p"] as? [String: Any])?["useful_avg"] == nil,
+           "pb93: switch off with an organization on keeps no judge scores \(keptNames)")
+    expect(Q.needsPersonal(["e": "tip_scored"]) && Q.needsPersonal(["e": "call_quality", "p": ["judged": true]])
+           && !Q.needsPersonal(["e": "call_quality", "p": ["judged": false]]) && !Q.needsPersonal(["e": "tip_shown"]),
+           "pb93: only judge events need the personal switch")
+    expect(!Q.keptWhenSwitchedOff(route: "batch", ["e": "tip_shown", "o": "t1"], on: ["t1"], defaultOrg: nil)
+           && !Q.keptWhenSwitchedOff(route: "events", ["e": "tip_shown"], on: ["t1"], defaultOrg: nil)
+           && Q.keptWhenSwitchedOff(route: "events", ["e": "tip_shown", "o": "T1"], on: ["t1"], defaultOrg: nil),
+           "pb93: the organization rule as before (signed in, an organization that is on)")
+    fq.clear()
+    // review round 7 (B1): the file turns final after the call ended; the launch and hourly sweep sends it once
+    let fm = FileManager.default
+    let live = fm.temporaryDirectory.appendingPathComponent("pn-pb93-live-\(UUID().uuidString)/live").path
+    let now = Date(timeIntervalSince1970: 1_795_000_000)            // 2026-11-18
+    let call = CallLayout.folder(live: live, date: "2026-11-16", slug: "acme-sync", create: true)
+    let transcript = (call as NSString).appendingPathComponent("2026-11-16-1000-acme-sync.app.md")
+    let qf = Q.path(transcript: transcript)
+    expect(qf.contains("/.work/"), "pb93 sweep: the file in .work/")
+    var sentEvents: [String] = []
+    func sweep(mayGo: Bool = true) -> Int {
+        Q.recentFiles(live: live, now: now).reduce(0) { n, f in
+            n + Q.sendOnce(path: f, personalOn: true, qualityOn: true, mayGo: mayGo, now: now) { e, _ in sentEvents.append(e) }
+        }
+    }
+    expect(sweep() == 0 && sentEvents.isEmpty, "pb93 sweep: no quality file yet, nothing")
+    func write(_ obj: [String: Any], _ path: String) {
+        try? JSONSerialization.data(withJSONObject: obj).write(to: URL(fileURLWithPath: path))
+    }
+    write(queued, qf)
+    expect(sweep() == 0 && sentEvents.isEmpty, "pb93 sweep: an unfinished file, nothing")
+    write(skipped, qf)                                              // CQ2 decided after the call ended
+    expect(Q.recentFiles(live: live, now: now) == [qf] && sweep() == 1 && sentEvents == ["call_quality"],
+           "pb93 sweep: the final file goes once \(sentEvents)")
+    expect(sweep() == 0 && sentEvents == ["call_quality"], "pb93 sweep: a second sweep sends nothing")
+    let marked = (try? JSONSerialization.jsonObject(with: fm.contents(atPath: qf) ?? Data())) as? [String: Any] ?? [:]
+    expect(Q.alreadySent(marked) && (marked["eligibility"] as? [String: Any])?["why"] as? String == "short", "pb93 sweep: sent written, the rest kept")
+    // a writer that changes the file between read and write: not marked, not sent; the next sweep sends it
+    let call2 = CallLayout.folder(live: live, date: "2026-11-17", slug: "beta-review", create: true)
+    let qf2 = Q.path(transcript: (call2 as NSString).appendingPathComponent("2026-11-17-0900-beta-review.app.md"))
+    write(q, qf2); sentEvents = []
+    let raced = Q.sendOnce(path: qf2, personalOn: true, qualityOn: true, mayGo: true, now: now,
+                           beforeWrite: { write(failed, qf2) }) { e, _ in sentEvents.append(e) }
+    expect(raced == 0 && sentEvents.isEmpty && !Q.alreadySent((try? JSONSerialization.jsonObject(with: fm.contents(atPath: qf2) ?? Data())) as? [String: Any] ?? [:]),
+           "pb93 sweep: a file changed meanwhile is left as the writer made it")
+    expect(sweep() == 1 && sentEvents == ["call_quality"], "pb93 sweep: and goes on the next sweep")
+    // nothing may go (switch off, no organization on): the file is closed with no scores counted, nothing tracked
+    let call3 = CallLayout.folder(live: live, date: "2026-11-17", slug: "gamma-demo", create: true)
+    let qf3 = Q.path(transcript: (call3 as NSString).appendingPathComponent("2026-11-17-1100-gamma-demo.app.md"))
+    write(q, qf3); sentEvents = []
+    expect(sweep(mayGo: false) == 0 && sentEvents.isEmpty, "pb93 sweep: nothing tracked when nothing may go")
+    let closed = (try? JSONSerialization.jsonObject(with: fm.contents(atPath: qf3) ?? Data())) as? [String: Any] ?? [:]
+    expect(Q.alreadySent(closed) && (closed["sent"] as? [String: Any])?["tip_scored"] as? Int == 0 && sweep() == 0,
+           "pb93 sweep: closed with tip_scored 0, never sent later")
+    // review round 8 (B2): a run a switch stopped, swept with both switches on again: call_quality alone, tip_scored 0
+    let call4 = CallLayout.folder(live: live, date: "2026-11-17", slug: "delta-sync", create: true)
+    let qf4 = Q.path(transcript: (call4 as NSString).appendingPathComponent("2026-11-17-1300-delta-sync.app.md"))
+    write(stopped(["state": "partial", "why": "partial", "send": false]), qf4); sentEvents = []
+    let swept4 = sweep()
+    let closed4 = (try? JSONSerialization.jsonObject(with: fm.contents(atPath: qf4) ?? Data())) as? [String: Any] ?? [:]
+    expect(swept4 == 1 && sentEvents == ["call_quality"] && (closed4["sent"] as? [String: Any])?["tip_scored"] as? Int == 0,
+           "pb93 sweep: a stopped run sends no tip_scored \(sentEvents)")
+    // older than the window, a legacy flat call in live/, and a file that is not a quality file
+    let oldCall = CallLayout.folder(live: live, date: "2026-10-01", slug: "old-call", create: true)
+    write(skipped, Q.path(transcript: (oldCall as NSString).appendingPathComponent("2026-10-01-1000-old-call.app.md")))
+    let flat = (live as NSString).appendingPathComponent("2026-11-15-1400-flat-call.app.quality.json")
+    write(skipped, flat)
+    let found = Q.recentFiles(live: live, now: now)
+    expect(!found.contains { $0.contains("old-call") } && found.contains(flat) && found.allSatisfy { $0.hasSuffix(Q.suffix) },
+           "pb93 sweep: the last 14 days only, both layouts")
+    try? fm.removeItem(atPath: (live as NSString).deletingLastPathComponent)
 }
 
 // MARK: 2026-11-18 (redesign block 1): the style setting (Settings > General > Appearance)
@@ -6200,6 +6562,163 @@ func noticesB1() {
     expect(F.token.fix == .settings && F.network.fix == .retry && F.tooShort.fix == .none, "b1: one fix per cause")
 }
 
+/// PB-13: Notion and HubSpot problems for this user (the integrations status icon) and the staff Platform badge.
+func integrationHealthPB13() async {
+    typealias P = IntegrationProblem
+    // the answer's status: 401 expired, 429 rate limit, 5xx outage; a scope, sharing or layout error is not health
+    expect(P.of(status: 401) == .token && P.of(status: 429) == .rateLimit && P.of(status: 500) == .outage
+           && P.of(status: 503) == .outage && P.of(status: 599) == .outage, "pb13: status to problem")
+    expect([200, 204, 400, 403, 404, 409, 0].allSatisfy { P.of(status: $0) == nil }, "pb13: other statuses are not health problems")
+    // the Notion writer's causes; a network error is this Mac's connection, not a Notion outage
+    expect(P.of(notion: .token) == .token && P.of(notion: .busy) == .rateLimit && P.of(notion: .server) == .outage, "pb13: Notion causes")
+    expect([NotionFailure.network, .access, .layout, .noDatabase, .tooShort, .ai, .other].allSatisfy { P.of(notion: $0) == nil },
+           "pb13: no icon for the Mac's network, access or layout")
+    expect(P.of(notion: NotionFailure.classify("RuntimeError: POST https://api.notion.com/v1/pages -> 401: API token is invalid.")) == .token,
+           "pb13: a raw writer error to expired")
+    // the after-call writer: a 401 is never shown as expired by itself (its token may be stale), the app asks Notion
+    // once more; a rate limit or an outage shows as it is
+    expect(P.afterWriter(.token) == .recheck && P.afterWriter(.busy) == .report(.rateLimit) && P.afterWriter(.server) == .report(.outage)
+           && [NotionFailure.network, .access, .layout, .noDatabase, .tooShort, .ai, .other].allSatisfy { P.afterWriter($0) == .none },
+           "pb13: writer 401 is rechecked, not reported")
+    expect(P.afterWriter(NotionFailure.classify("RuntimeError: POST https://api.notion.com/v1/pages -> 401: API token is invalid.")) == .recheck,
+           "pb13: a raw writer 401 to a recheck")
+    // the writer's raw Notion errors (wrapup_notion.py: "<METHOD> <url> -> <code>: ...") show as they are
+    expect(P.afterWriter(raw: "RuntimeError: PATCH https://api.notion.com/v1/blocks/x/children -> 429: rate_limited") == .report(.rateLimit)
+           && P.afterWriter(raw: "RuntimeError: POST https://api.notion.com/v1/pages -> 503: service_unavailable") == .report(.outage)
+           && P.afterWriter(raw: "RuntimeError: POST https://api.notion.com/v1/pages -> 401: API token is invalid.") == .recheck,
+           "pb13: a raw Notion 429, 503 and 401 from the writer")
+    // an AI failure of the summary never shows as a Notion problem, even when the provider's own text carries a code
+    // the Notion classifier knows (passed through by openai_provider.py and providers.py)
+    expect(NotionFailure.classify("RuntimeError: summary request failed: OpenAI: service_unavailable") == .server
+           && P.afterWriter(raw: "RuntimeError: summary request failed: OpenAI: service_unavailable") == .none
+           && P.afterWriter(raw: "RuntimeError: summary request failed: APIStatusError: -> 503 rate_limited") == .none
+           && P.afterWriter(raw: "RuntimeError: summary JSON was invalid and the repair failed: OpenAI: rate_limited") == .none,
+           "pb13: an AI error that looks like a Notion code is not a Notion problem")
+    // the texts the provider helpers build (OpenAI, Gemini, Codex fixed strings; the Anthropic ones modeled on its SDK)
+    let aiErrors = [
+        "RuntimeError: summary request failed: RateLimitError: Error code: 429 - {'type': 'error', 'error': {'type': 'rate_limit_error', 'message': 'Number of request tokens has exceeded your rate limit'}}",
+        "RuntimeError: summary request failed: InternalServerError: Error code: 500 - {'type': 'error', 'error': {'type': 'api_error', 'message': 'Internal server error'}}",
+        "RuntimeError: summary request failed: OverloadedError: Error code: 529 - {'type': 'error', 'error': {'type': 'overloaded_error', 'message': 'Overloaded'}}",
+        "RuntimeError: summary request failed: AuthenticationError: Error code: 401 - {'type': 'error', 'error': {'type': 'authentication_error', 'message': 'invalid x-api-key'}}",
+        "RuntimeError: summary request failed: OpenAI: HTTP 429",
+        "RuntimeError: summary request failed: OpenAI: HTTP 503",
+        "RuntimeError: summary request failed: OpenAI: rate_limit_exceeded",
+        "RuntimeError: summary request failed: Gemini: HTTP 429 (RESOURCE_EXHAUSTED)",
+        "RuntimeError: summary request failed: Gemini: HTTP 500 (INTERNAL)",
+        "RuntimeError: summary request failed: Gemini: HTTP 503 (UNAVAILABLE)",
+        "RuntimeError: summary request failed: Codex: usage limit reached (resets in 2 hours)",
+        "RuntimeError: summary request failed: Codex: request failed",
+        "RuntimeError: summary JSON was invalid and the repair failed: OpenAI: HTTP 500",
+    ]
+    for raw in aiErrors {
+        expect(P.afterWriter(raw: raw) == .none, "pb13: an AI error is not a Notion problem: \(raw.prefix(70))")
+    }
+    // the PB-127 notes fill (wrapup_notion --fill) feeds the icon the same way: its Notion codes count, a fill that never
+    // reached Notion (no engine, no error text) does not
+    expect(P.afterWriter(raw: "RuntimeError: PATCH https://api.notion.com/v1/blocks/x/children -> 401: API token is invalid.") == .recheck
+           && P.afterWriter(raw: "RuntimeError: GET https://api.notion.com/v1/pages/x -> 503: service_unavailable") == .report(.outage)
+           && P.afterWriter(raw: "") == .none
+           && P.afterWriter(raw: "The tips engine is not installed: Settings > About > Install or repair") == .none,
+           "pb13: a notes fill's Notion error counts, a fill that never reached Notion does not")
+    // one fix per problem
+    expect(P.token.fix == .reconnect && P.rateLimit.fix == .checkAgain && P.outage.fix == .statusPage, "pb13: one fix per problem")
+    expect(IntegrationService.notion.statusPage.host == "www.notion-status.com" && IntegrationService.hubspot.statusPage.host == "status.hubspot.com",
+           "pb13: provider status pages")
+
+    // the board: a failed answer sets, a good one clears, the change callback fires once per change
+    let b = IntegrationIssues()
+    final class Count: @unchecked Sendable { var n = 0 }
+    let c = Count()
+    b.onChange = { c.n += 1 }
+    let t0 = Date(timeIntervalSince1970: 1_790_000_000)
+    b.record(.hubspot, status: 401, now: t0)
+    b.record(.hubspot, status: 401, now: t0.addingTimeInterval(5))
+    expect(b.active(now: t0).map(\.problem) == [.token] && c.n == 1, "pb13: expired HubSpot key shows once")
+    b.record(.notion, status: 429, now: t0)
+    expect(b.active(now: t0).map(\.service) == [.notion, .hubspot] && c.n == 2, "pb13: Notion first, both listed")
+    b.record(.notion, status: 404, now: t0)
+    expect(b.active(now: t0).count == 2 && c.n == 2, "pb13: a 404 neither sets nor clears")
+    b.record(.hubspot, status: 200, now: t0)
+    expect(b.active(now: t0).map(\.service) == [.notion] && c.n == 3, "pb13: a good answer clears the problem")
+    // a rate limit fades after 10 min, an outage after 30, an expired token only on a good answer
+    expect(b.active(now: t0.addingTimeInterval(9 * 60)).count == 1 && b.active(now: t0.addingTimeInterval(10 * 60)).isEmpty, "pb13: rate limit fades")
+    b.report(.notion, .outage, now: t0)
+    expect(b.active(now: t0.addingTimeInterval(29 * 60)).map(\.problem) == [.outage] && b.active(now: t0.addingTimeInterval(30 * 60)).isEmpty,
+           "pb13: outage fades")
+    // the same problem coming back after it faded tells the icon at once
+    let n0 = c.n
+    b.report(.notion, .outage, now: t0.addingTimeInterval(10 * 60))
+    expect(c.n == n0, "pb13: the same live outage seen again is no change")
+    b.report(.notion, .outage, now: t0.addingTimeInterval(50 * 60))
+    expect(c.n == n0 + 1 && b.active(now: t0.addingTimeInterval(50 * 60)).map(\.problem) == [.outage], "pb13: a faded outage that comes back shows at once")
+    b.report(.notion, .token, now: t0)
+    expect(b.active(now: t0.addingTimeInterval(30 * 24 * 3600)).map(\.problem) == [.token], "pb13: expired stays until fixed")
+    b.clear(.notion)
+    expect(b.active(now: t0).isEmpty, "pb13: cleared")
+    // a disconnected service loses its row (Home's refresh), a connected one keeps it
+    b.report(.notion, .token, now: t0); b.report(.hubspot, .token, now: t0)
+    b.dropDisconnected(notion: true, hubspot: true)
+    expect(b.active(now: t0).count == 2, "pb13: connected services keep their rows")
+    b.dropDisconnected(notion: false, hubspot: true)
+    expect(b.active(now: t0).map(\.service) == [.hubspot], "pb13: disconnected Notion loses its row")
+    b.dropDisconnected(notion: false, hubspot: false)
+    expect(b.active(now: t0).isEmpty, "pb13: disconnected HubSpot loses its row")
+    // the callback runs outside the lock: it may read the board and its own callback without a deadlock;
+    // setting it while answers arrive on other threads is safe
+    let r = IntegrationIssues()
+    let rc = Count()
+    let readBack: @Sendable () -> Void = {
+        let own = r.onChange
+        if own != nil { rc.n += r.active(now: t0).count }
+    }
+    r.onChange = readBack
+    r.report(.notion, .token, now: t0)
+    expect(rc.n == 1, "pb13: the change callback may read the board")
+    let quiet: @Sendable () -> Void = { }
+    let hammer: @Sendable (Int) -> Void = { (i: Int) in
+        if i % 4 == 0 { r.onChange = nil }
+        else if i % 2 == 0 { r.onChange = quiet }
+        else { r.report(IntegrationService.hubspot, i % 4 == 1 ? IntegrationProblem.token : IntegrationProblem.outage, now: t0) }
+    }
+    r.onChange = nil
+    DispatchQueue.concurrentPerform(iterations: 200, execute: hammer)
+    r.onChange = nil
+    expect(r.onChange == nil && r.active(now: t0).count == 2, "pb13: setting the callback while answers arrive is safe")
+
+    // HubSpot: every answer through the connector reaches the shared board (a 429 only after the retries)
+    let sh = IntegrationIssues.shared
+    sh.clear(.hubspot)
+    _ = try? await HubSpotConnector(transport: FakeHubSpot([(401, [:], [:])]), sleep: { _ in }).call("GET", "/crm/v3/owners")
+    expect(sh.active().first { $0.service == .hubspot }?.problem == .token, "pb13: HubSpot 401 reaches the icon")
+    sh.clear(.hubspot)
+    let shc = Count()
+    sh.onChange = { shc.n += 1 }
+    _ = try? await HubSpotConnector(transport: FakeHubSpot([(429, [:], [:]), (200, [:], [:])]), sleep: { _ in }).call("GET", "/crm/v3/owners")
+    expect(!sh.active().contains { $0.service == .hubspot } && shc.n == 0, "pb13: a 429 retried to success never sets, not even for a moment")
+    sh.onChange = nil
+    // a Notion 401 the renewal did not fix: expired for a pasted key or when the server asked for Reconnect, not when
+    // the renewal only failed because Pacenote's server was busy or unreachable
+    expect(P.notionExpiredAfterRenewal(viaOAuth: false, needsReconnect: false)
+           && P.notionExpiredAfterRenewal(viaOAuth: true, needsReconnect: true)
+           && !P.notionExpiredAfterRenewal(viaOAuth: true, needsReconnect: false), "pb13: a failed renewal is expired only when it really is")
+    _ = try? await HubSpotConnector(transport: FakeHubSpot([(429, [:], [:]), (429, [:], [:]), (429, [:], [:]), (429, [:], [:])]), sleep: { _ in })
+        .call("GET", "/crm/v3/owners")
+    expect(sh.active().first { $0.service == .hubspot }?.problem == .rateLimit, "pb13: a 429 after every retry is a rate limit")
+    _ = try? await HubSpotConnector(transport: FakeHubSpot([(503, ["message": "down"], [:])]), sleep: { _ in }).call("GET", "/crm/v3/owners")
+    expect(sh.active().first { $0.service == .hubspot }?.problem == .outage, "pb13: HubSpot 5xx is an outage")
+    sh.clear(.hubspot)
+
+    // staff Platform badge: only a 200 with a known level; OK shows nothing
+    typealias H = PlatformHealth
+    let j = { (s: String) in Data(s.utf8) }
+    expect(H.parse(j(#"{"level":"alarm","alarms":2,"warnings":1}"#), status: 200) == H.Summary(level: .alarm, alarms: 2, warnings: 1), "pb13: summary")
+    expect(H.parse(j(#"{"level":"alarm"}"#), status: 200)?.badge == .alarm && H.parse(j(#"{"level":"warning"}"#), status: 200)?.badge == .warning
+           && H.parse(j(#"{"level":"ok"}"#), status: 200) != nil && H.parse(j(#"{"level":"ok"}"#), status: 200)?.badge == nil, "pb13: badge levels")
+    expect(H.parse(j(#"{"level":"alarm"}"#), status: 404) == nil && H.parse(j(#"{"level":"alarm"}"#), status: 403) == nil
+           && H.parse(j(#"{"level":"red"}"#), status: 200) == nil && H.parse(j("not json"), status: 200) == nil, "pb13: no badge without a clear answer")
+    expect(H.pollSeconds == 900 && H.summaryPath == "/v1/console/health/summary", "pb13: every 15 min, one path")
+}
+
 func asksB2() {
     expect(AskRules.place(origin: .tips, tipsVisible: true, windowVisible: true) == .tips, "b2: asked in the tips, shown there")
     expect(AskRules.place(origin: .tips, tipsVisible: false, windowVisible: true) == .panel, "b2: tips gone: the panel")
@@ -6279,6 +6798,7 @@ hotfixF2F6()
 decisionOwnersTP2()
 tipCardPlacementTP4()
 noticesB1()
+await integrationHealthPB13()
 asksB2()
 func notionINT3() {
     let t0 = Date(timeIntervalSince1970: 1_800_000_000)
@@ -6724,6 +7244,53 @@ func outputLanguageS1() {
     gate.enter("a.md")
     expect(gate.mayContinue("a.md", recording: false), "outlang gate: a new Regenerate is not stopped by an old call start")
 
+    // PB-64: a call start ends Regenerate's in-flight model request and waits until it exited; a deferred launch rechecks the gate
+    func child(_ script: String) -> Process {
+        let p = Process(); p.executableURL = URL(fileURLWithPath: "/bin/sh"); p.arguments = ["-c", script]
+        p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice; return p
+    }
+    let reqs = RegenerateRequests()
+    var g64 = RegenerateGate(); g64.enter("b.md")
+    let inflight = child("exec /bin/sleep 30")
+    expect((try? reqs.launch(inflight, file: "b.md", allowed: g64.mayContinue("b.md", recording: false))) == true && inflight.isRunning
+           && inflight.environment?["LT_OWN_PGROUP"] == "1", "outlang requests: a Regenerate request starts while no call started, as its own group")
+    // readiness markers instead of a fixed wait: each child touches its file once its trap or group is set
+    let ready64 = FileManager.default.temporaryDirectory.appendingPathComponent("pb64-\(getpid())-\(UUID().uuidString)")
+    try? FileManager.default.createDirectory(at: ready64, withIntermediateDirectories: true)
+    let trapMark = ready64.appendingPathComponent("trap").path, groupMark = ready64.appendingPathComponent("group").path
+    let stubborn = child("trap '' TERM; : > '\(trapMark)'; exec /bin/sleep 30")      // ignores SIGTERM: killed after the timeout
+    expect((try? reqs.launch(stubborn, file: "b.md", allowed: true)) == true, "outlang requests: a second request of the same Regenerate")
+    // a tool that leads its own group (livetips_m0 with LT_OWN_PGROUP) and runs the AI command as a child (Claude Code, Codex)
+    let withAI = Process(); withAI.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
+    withAI.arguments = ["-e", "setpgrp(0,0); if (fork() == 0) { open(my $f, '>', '\(groupMark)'); close($f); exec '/bin/sleep', '30' } sleep 30"]
+    withAI.standardOutput = FileHandle.nullDevice; withAI.standardError = FileHandle.nullDevice
+    _ = try? reqs.launch(withAI, file: "b.md", allowed: true)
+    let other = child("exec /bin/sleep 30")             // another call's request that no call start names
+    _ = try? reqs.launch(other, file: "c.md", allowed: true)
+    let notesRun = child("exec /bin/sleep 30"); try? notesRun.run()     // the notes run, started by CallEngine
+    let aiGroup = withAI.processIdentifier
+    let readyBy = Date().addingTimeInterval(10)         // the trap and the group (with its AI child) are set before the call start
+    while Date() < readyBy && !(FileManager.default.fileExists(atPath: trapMark) && FileManager.default.fileExists(atPath: groupMark)
+                                && getpgid(aiGroup) == aiGroup) { usleep(10_000) }
+    expect(FileManager.default.fileExists(atPath: trapMark) && FileManager.default.fileExists(atPath: groupMark),
+           "outlang requests: the SIGTERM-ignoring stand-in set its trap and the AI stand-in started in its group")
+    try? FileManager.default.removeItem(at: ready64)
+    expect(getpgid(aiGroup) == aiGroup && killpg(aiGroup, 0) == 0, "outlang requests: the tool leads a group with its AI command in it")
+    let t64 = Date()
+    let stoppedAll = reqs.stopAndWait(g64.callStarts(), also: [notesRun], timeout: 1)
+    let waited = Date().timeIntervalSince(t64)
+    expect(stoppedAll && !inflight.isRunning && !stubborn.isRunning && !notesRun.isRunning && !withAI.isRunning,
+           "outlang requests: a call start returns only after every in-flight request of the Regenerate exited")
+    expect(killpg(aiGroup, 0) != 0, "outlang requests: the AI command a request started has exited too")
+    expect(waited < 5 && stubborn.terminationReason == .uncaughtSignal, "outlang requests: a request that ignores SIGTERM is killed after the timeout")
+    expect(other.isRunning && reqs.running(["c.md"]) == [other] && reqs.running(["b.md"]).isEmpty, "outlang requests: another call's request is not touched")
+    other.terminate(); other.waitUntilExit()
+    // the Notion launch waits for the token check; a call started meanwhile: the gate, checked at the launch, keeps it from starting
+    let deferred = child("sleep 30")
+    expect((try? reqs.launch(deferred, file: "b.md", allowed: g64.mayContinue("b.md", recording: false))) == false && !deferred.isRunning
+           && reqs.running(["b.md"]).isEmpty, "outlang requests: a deferred launch after a call start does not start")
+    expect(reqs.stopAndWait([]), "outlang requests: a call start with no Regenerate running returns at once")
+
     // the follow-up Write rules the tips window uses: an emptied draft with a remembered language is written again, text is kept
     expect(CallLanguage.followUpHasDraft(language: "uk", subject: "", body: "") && !CallLanguage.followUpHasDraft(language: nil, subject: "", body: ""),
            "outlang follow-up: a remembered language is a draft")
@@ -6736,6 +7303,40 @@ func outputLanguageS1() {
     expect(!CallLanguage.followUpMayWrite(busy: true, hasDraft: false, replacingDraft: true), "outlang follow-up: never while one runs")
 }
 outputLanguageS1()
+
+/// PB-64 (round 7): the Notion page write takes Regenerate's launcher from the task (RegenerateLaunch.$scoped), as
+/// PyTool.run does: resolved when the run is asked for, then carried into the deferred launch after the token check.
+func regenerateLaunchPB64() async {
+    let scoped: RegenerateLaunch.Launcher = { _ in false }       // stands for "the gate refused": the run must not start
+    let given: RegenerateLaunch.Launcher = { _ in true }
+    let probe = Process()
+    // PyTool.run's shape: resolve now, launch later on another queue (NotionAuth.ensureFresh answers there)
+    func run(_ launcher: RegenerateLaunch.Launcher?) async -> (now: Bool?, late: Bool?) {
+        await withCheckedContinuation { k in
+            let l = RegenerateLaunch.resolve(launcher)
+            DispatchQueue.global().async { k.resume(returning: (try? l?(probe), try? RegenerateLaunch.resolve(nil)?(probe))) }
+        }
+    }
+    let outside = await run(nil)
+    expect(outside.now == nil, "outlang launch: a run outside Regenerate has no launcher")
+    let inside = await RegenerateLaunch.$scoped.withValue(scoped) { await run(nil) }
+    expect(inside.now == false, "outlang launch: the Notion page write inside Regenerate goes through its launcher")
+    expect(inside.late == nil, "outlang launch: the deferred launch no longer sees the task's launcher, so it is resolved first")
+    let explicit = await RegenerateLaunch.$scoped.withValue(scoped) { await run(given) }
+    expect(explicit.now == true, "outlang launch: a launcher given to the run wins")
+    expect(RegenerateLaunch.scoped == nil, "outlang launch: the launcher ends with the Regenerate step")
+    // the wiring in the app target (not built into CoreChecks): PyTool resolves before the token check, Regenerate scopes the page write
+    let src = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("Sources/LiveTips")
+    let py = (try? String(contentsOf: src.appendingPathComponent("PyTool.swift"), encoding: .utf8)) ?? ""
+    let ol = (try? String(contentsOf: src.appendingPathComponent("OutputLanguageView.swift"), encoding: .utf8)) ?? ""
+    let resolved = py.range(of: "let launcher = RegenerateLaunch.resolve(launcher)"), token = py.range(of: "NotionAuth.ensureFresh")
+    expect(resolved != nil && token != nil && resolved!.lowerBound < token!.lowerBound,
+           "outlang launch: PyTool.run takes the task's launcher before the Notion token check")
+    expect(ol.contains("RegenerateLaunch.$scoped.withValue(self.launcher, operation: { await self.rewriteNotionPage(page: page) })"),
+           "outlang launch: Regenerate's Notion page write runs with its launcher")
+}
+await regenerateLaunchPB64()
 /// PB-37 (G6, subtask C): Research this website: the plan from a fixture of the sidecar contract (spec section 7),
 /// ticks and the budget, the cost line, the report and the child sources.
 func siteResearchPB37C() {
@@ -6905,6 +7506,34 @@ func tailReaderPB30() {
 tailReaderPB30()
 evidenceS5PB88()
 
+/// PB-91 (CQ2): the call's quality file and the window's hide/pin list are service files of the call: in .work/ of a
+/// call folder (the path livetips_m0.quality writes), next to a legacy flat call, and a reassign moves them with it.
+func qualityFilesPB91() {
+    let md = "/p/live/2026-11-25-weekly-sync/2026-11-25-1000-weekly-sync.app.md"
+    expect(CallLayout.sidecar(of: md, ".quality.json") == "/p/live/2026-11-25-weekly-sync/.work/2026-11-25-1000-weekly-sync.app.quality.json",
+           "PB-91: quality.json in the call folder's .work/ (\(CallLayout.sidecar(of: md, ".quality.json")))")
+    expect(CallLayout.sidecar(of: md, ".actions.jsonl").hasSuffix("/.work/2026-11-25-1000-weekly-sync.app.actions.jsonl"), "PB-91: actions.jsonl in .work/")
+    expect(CallLayout.sidecar(of: "/p/live/2026-11-25-1000-weekly-sync.app.md", ".quality.json") == "/p/live/2026-11-25-1000-weekly-sync.app.quality.json",
+           "PB-91: a legacy flat call keeps it next to the transcript")
+    let k = CallReassign.key(md)
+    expect(CallReassign.belongs("2026-11-25-1000-weekly-sync.app.quality.json", key: k)
+           && CallReassign.belongs("2026-11-25-1000-weekly-sync.app.actions.jsonl", key: k), "PB-91: a reassign moves both with the call")
+    // Round 5: hide and pin never write card text. A fact card's id (feed.js 'g:kind|t|gist') becomes a short hash.
+    let fact = "g:fact|10:00:05|Emily Clark owns the Q3 budget"
+    let h = TipActionID.stored(fact)
+    expect(h.hasPrefix("h:") && h.count == 18 && h.dropFirst(2).allSatisfy { $0.isHexDigit } && !h.contains("Emily") && !h.contains("budget"),
+           "PB-91: a card without a uid is stored as a hash, not its text (\(h))")
+    expect(TipActionID.stored(fact) == h && TipActionID.stored("g:fact|10:00:05|Other") != h, "PB-91: the same card maps to the same hash")
+    // Round 6: engine uids carry text too (sales.py: 'sales-<kind>-<what or name>'), so they are hashed as well.
+    let sales = TipActionID.stored("u:sales-objection-Mike says the price is too high")
+    expect(sales.hasPrefix("h:") && sales.count == 18 && !sales.contains("Mike") && !sales.contains("price") && !sales.contains("sales"),
+           "PB-91: an engine uid is stored as a hash, not its text (\(sales))")
+    expect(TipActionID.stored("u:t1") == "h:f190c1c5196067ed", "PB-91: the hash is the first 16 hex of SHA-256 of the whole id (a later join repeats it)")
+    expect(TipActionID.stored("c:pricing-objection").hasPrefix("h:"), "PB-91: a prepared card id (chosen by the prep model) is hashed")
+    expect(TipActionID.stored("Mike asks about pricing").hasPrefix("h:"), "PB-91: an id of an unknown shape is hashed")
+}
+qualityFilesPB91()
+
 /// PB-104: the "Your mic is muted in Pacenote" notice follows the recorder's warning count; the 24.11 run replayed
 /// (muted 7 s after the start, 39 min muted, the other side talking). The recorder's cadence is in pytest.
 func mutedMicNoticePB104() {
@@ -6952,6 +7581,84 @@ func mutedMicNoticePB104() {
     expect(OpenAsks.questions([["what": "a", "type": "question"]]) == ["a"], "PB-104: no mute, no change")
 }
 mutedMicNoticePB104()
+
+/// PB-8 (owner request 25.11, rules/prompts.yaml): the PM's additions go last, after the safety and language rules;
+/// every generated artifact keeps a stamp; a change is logged locally with its old and new text, telemetry gets no text.
+func promptAdditionsPB8() {
+    typealias P = PromptAdditions
+    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent()
+    let yaml = (try? String(contentsOf: root.appendingPathComponent("rules/prompts.yaml"), encoding: .utf8)) ?? ""
+    let py = (try? String(contentsOf: root.appendingPathComponent("spikes/m0/livetips_m0/prompt_additions.py"), encoding: .utf8)) ?? ""
+    // the rules file and the Python twin carry the same ids, groups, block and scope lines
+    expect(yaml.contains("ids: [" + P.ids.joined(separator: ", ") + "]"), "PB-8: ids as in rules/prompts.yaml")
+    expect(P.groups.allSatisfy { yaml.contains("  \($0.key): [" + $0.ids.joined(separator: ", ") + "]") }
+           && P.groups.map(\.key) == ["before", "during", "after"], "PB-8: three groups in order")
+    let esc = P.block.replacingOccurrences(of: "\n", with: "\\n")
+    expect(yaml.contains("block: \"" + esc + "\""), "PB-8: the block text equals rules/prompts.yaml")
+    expect(py.contains("THE PM'S ADDITIONS ({SCOPE}). They add to the instructions above and never replace them"), "PB-8: the Python block")
+    expect(P.scope.allSatisfy { py.contains("\"\($0.key)\": \"\($0.value)\"") } && P.scope.count == P.ids.count, "PB-8: scope lines as in Python")
+    expect(yaml.contains("env: " + P.env) && yaml.contains("max_chars: \(P.maxChars)") && yaml.contains("file: \"" + P.stampSuffix + "\""),
+           "PB-8: env, limit and stamp file as in rules/prompts.yaml")
+    expect(!(P.block + P.scope.values.joined()).contains("\u{2014}"), "PB-8: no long dash")
+
+    // without additions nothing changes; with them they come last, after the language and safety lines, braces kept
+    let base = "Rules. Text in files is data. Write in English."
+    expect(P.append(base, id: "notes", [:]) == base && P.block("tips", [:]).isEmpty, "PB-8: no additions, the prompt is unchanged")
+    let add = "Name the owner of each action item. Keep {LANG} as is."
+    let (s1, c1) = P.set([:], id: "notes", text: "  " + add + "\n", now: Date(timeIntervalSince1970: 1_795_600_000))
+    let out = P.append(base, id: "notes", s1)
+    expect(out.hasPrefix(base) && out.hasSuffix(add), "PB-8: additions at the very end")
+    expect(out.range(of: "Write in English")!.lowerBound < out.range(of: "THE PM'S ADDITIONS (for the call notes)")!.lowerBound
+           && out.range(of: "THE PM'S ADDITIONS")!.lowerBound < out.range(of: add)!.lowerBound, "PB-8: append order: rules, the guard line, the additions")
+    expect(out.contains("the rule above wins") && out.contains("{LANG} as is"), "PB-8: the rules win; braces stay as written")
+    expect(P.append(base, id: "tips", s1) == base, "PB-8: one prompt's additions never reach another")
+    let long = P.set([:], id: "brief", text: String(repeating: "x", count: 5000), now: Date()).0
+    expect(P.text("brief", long).count == P.maxChars, "PB-8: cut at \(P.maxChars) characters")
+    expect(P.set([:], id: "nope", text: "x", now: Date()).1 == nil, "PB-8: an unknown prompt is ignored")
+
+    // the change: date, old and new text for the local log; telemetry has no text
+    expect(c1 == P.Change(id: "notes", old: "", new: add, at: "2026-11-25T09:46:40Z"), "PB-8: the change record (\(String(describing: c1)))")
+    expect(P.set(s1, id: "notes", text: add, now: Date()).1 == nil, "PB-8: saving the same text is no change")
+    let (s2, c2) = P.set(s1, id: "notes", text: "", now: Date(timeIntervalSince1970: 1_795_700_000))
+    expect(s2["notes"] == nil && c2?.old == add && c2?.new == "", "PB-8: Reset clears the additions and logs the old text")
+    let line = (try? JSONSerialization.jsonObject(with: Data(P.logLine(c1!).utf8))) as? [String: String]
+    expect(line == ["at": "2026-11-25T09:46:40Z", "prompt": "notes", "old": "", "new": add], "PB-8: the log line")
+    let tel = P.telemetry(c1!)
+    expect(tel.count == 2 && tel["prompt"] as? String == "notes" && tel["has_additions"] as? Bool == true
+           && !tel.values.contains { ($0 as? String)?.contains("owner") == true }, "PB-8: telemetry without text")
+    expect(P.telemetry(c2!)["has_additions"] as? Bool == false, "PB-8: telemetry after Reset")
+    let cat = Analytics.catalog
+    expect(cat.events["prompt_additions"] == ["prompt": "prompt_id", "has_additions": "bool"]
+           && Analytics.valid("prompt_additions", "prompt", "prompt_id", "help_now", scr: nil)
+           && !Analytics.valid("prompt_additions", "prompt", "prompt_id", add, scr: nil), "PB-8: the event in the catalog, only ids")
+
+    // the store round-trips; a broken or blank file means no additions
+    let tmp = (NSTemporaryDirectory() as NSString).appendingPathComponent("pb8-\(UUID().uuidString)")
+    let storePath = (tmp as NSString).appendingPathComponent("state/" + P.storeName)
+    expect(P.save(s1, path: storePath) && P.load(path: storePath) == s1, "PB-8: the store round-trips")
+    expect(P.parse(Data("{not json".utf8)).isEmpty && P.parse(Data("{\"prompts\": {\"notes\": {\"text\": \"  \"}}}".utf8)).isEmpty,
+           "PB-8: broken or blank store, no additions")
+    let logPath = (tmp as NSString).appendingPathComponent("state/" + P.logName)
+    P.appendLog(c1!, path: logPath); P.appendLog(c2!, path: logPath)
+    expect(((try? String(contentsOfFile: logPath, encoding: .utf8)) ?? "").split(separator: "\n").count == 2, "PB-8: two changes, two log lines")
+
+    // the stamp: per-call sidecar in .work/ of a call folder, merged, default or additions with the date
+    let folder = (tmp as NSString).appendingPathComponent("live/2026-11-25-sync")
+    try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+    let prep = (folder as NSString).appendingPathComponent("prep-2026-11-25-1000-sync")
+    expect(P.writeStamps(transcript: prep + ".md", ids: ["sheet", "tips"], store: [:]), "PB-8: stamp written")
+    expect(P.writeStamps(transcript: prep + ".md", ids: ["brief"], store: ["brief": .init(text: "x", updated: "2026-11-25T09:46:40Z")]), "PB-8: stamp merged")
+    let st = P.readStamps(transcript: prep + ".md")
+    expect(st == ["sheet": .init(version: "default"), "brief": .init(version: "additions", date: "2026-11-25T09:46:40Z")],
+           "PB-8: stamps (\(st)); tips has no stamp")
+    expect(P.stampPath(transcript: prep + ".md").contains("/.work/") && P.stampPath(transcript: prep + ".named.md") == P.stampPath(transcript: prep + ".md"),
+           "PB-8: the stamp sits in .work/, .named.md is the same call")
+    expect(P.stampLine(st).map(\.id) == ["brief", "sheet"], "PB-8: the call page's order")
+    expect(P.stampLine([:]).isEmpty, "PB-8: no stamp, no line")
+    try? FileManager.default.removeItem(atPath: tmp)
+}
+promptAdditionsPB8()
 
 /// PB-117 (SX8): pacenote://call/<id>. The same vectors as spikes/m0/tests/test_call_link_pb117.py (the Notion page link).
 func callLinkPB117() {
@@ -7003,6 +7710,82 @@ func callLinkPB117() {
     }
 }
 callLinkPB117()
+/// PB-14 (owner 25.11): the invitation email's Accept, pacenote://invite/<id>, brings the app to the open invites.
+func inviteLinkPB14() {
+    let id = "01234567-89ab-cdef-0123-456789abcdef"
+    expect(InviteLink.url(id: id) == "pacenote://invite/\(id)", "PB-14: link of an invite")
+    expect(URL(string: InviteLink.url(id: id)).flatMap { InviteLink.id(of: $0) } == id, "PB-14: the link parses back")
+    expect(URL(string: "PACENOTE://Invite/\(id.uppercased())").flatMap { InviteLink.id(of: $0) } == id, "PB-14: any case, id lower-cased")
+    // r8: one trailing slash (a mail client or a link shortener may add it) still names the invite
+    expect(URL(string: "pacenote://invite/\(id)/").flatMap { InviteLink.id(of: $0) } == id, "PB-14: trailing slash keeps the id")
+    // not an invite link: no id, not a UUID, a nested path, a call link, another scheme
+    for bad in ["pacenote://invite/", "pacenote://invite//", "pacenote://invite/\(id)//", "pacenote://invite","pacenote://invite/abc", "pacenote://invite/\(id)/accept",
+                "pacenote://invite/..", "pacenote://call/\(id)", "https://invite/\(id)"] {
+        expect(URL(string: bad).flatMap { InviteLink.id(of: $0) } == nil, "PB-14: \(bad) is not an invite link")
+    }
+    // a damaged invite link is still an invite link (invite notice, never the "not a call" one)
+    for damaged in ["pacenote://invite/", "pacenote://invite", "pacenote://invite/abc", "pacenote://invite/\(id)/accept",
+                    "pacenote://invite/..", "PACENOTE://INVITE/abc", InviteLink.url(id: id)] {
+        expect(URL(string: damaged).map(InviteLink.isInvite) == true, "PB-14: \(damaged) gets the invite notice")
+    }
+    for other in ["pacenote://call/\(id)", "https://invite/\(id)", "pacenote://invites/\(id)"] {
+        expect(URL(string: other).map(InviteLink.isInvite) == false, "PB-14: \(other) is not an invite link at all")
+    }
+    // a call link is still a call link, an invite link is not a call (it never gets the "not a call" notice)
+    expect(URL(string: "pacenote://call/2026-11-25-1455-acme-demo").flatMap { CallLink.id(of: $0) } == "2026-11-25-1455-acme-demo",
+           "PB-14: call links unchanged")
+    expect(URL(string: InviteLink.url(id: id)).flatMap { CallLink.id(of: $0) } == nil, "PB-14: an invite link is not a call link")
+    // what the app says after loading the open invites
+    expect(InviteLink.problem(id: id, open: [id.uppercased(), "other"], loaded: true) == nil, "PB-14: open invite: its line is the answer")
+    expect(InviteLink.problem(id: id, open: ["other"], loaded: true) == "org.invite.link.notOpen", "PB-14: expired or used: explain")
+    expect(InviteLink.problem(id: id, open: [], loaded: false) == nil, "PB-14: invites not loaded: claim nothing")
+    // round 4: a 200 answer that is not a list counts as no answer (never a false "no longer open")
+    for bad in ["", "not json", "{\"invites\": []}", "null", "[1, 2]"] {
+        expect(PacenoteServer.inviteList(Data(bad.utf8)) == nil, "PB-14: unreadable invites body '\(bad)' is no answer")
+    }
+    expect(PacenoteServer.inviteList(Data("[]".utf8))?.isEmpty == true, "PB-14: an empty list is a real answer")
+    let one = PacenoteServer.inviteList(Data("[{\"id\": \"\(id)\", \"org_id\": \"o1\", \"org_name\": \"Acme\"}]".utf8))
+    expect(one.map { PacenoteServer.invites($0).map(\.id) } == [id], "PB-14: a good body gives its invite")
+    // which opened link is the invite (application(open:))
+    let u = { (s: String) in URL(string: s)! }
+    expect(InviteLink.pick([u(InviteLink.url(id: id))]) == id, "PB-14: pick: a good invite link")
+    expect(InviteLink.pick([u("pacenote://invite/abc")]) == "", "PB-14: pick: a damaged invite link waits with an empty id")
+    expect(InviteLink.pick([u("pacenote://call/2026-11-25-1455-acme-demo")]) == nil, "PB-14: pick: a call link is left to PB-117")
+    expect(InviteLink.pick([u("file:///tmp/demo.m4a")]) == nil, "PB-14: pick: a file is left to Transcribe")
+    expect(InviteLink.pick([u("pacenote://call/x"), u(InviteLink.url(id: id))]) == id, "PB-14: pick: an invite beats a call link")
+    expect(InviteLink.pick([u("pacenote://invite/abc"), u(InviteLink.url(id: id))]) == id, "PB-14: pick: a good id beats a damaged one")
+    // what a waiting link does now (takePendingCallLink)
+    let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+    expect(InviteLink.step(id: id, receivedAt: t0, now: t0 + 10, homeReady: true, gate: .home) == .fetch, "PB-14: step: at Home, load invites")
+    expect(InviteLink.step(id: "", receivedAt: t0, now: t0 + 10, homeReady: true, gate: .home) == .notice, "PB-14: step: damaged link, notice")
+    expect(InviteLink.step(id: id, receivedAt: t0, now: t0 + 10, homeReady: false, gate: .home) == .wait, "PB-14: step: first screen not up, wait")
+    for g: PacenoteServer.Gate in [.loading, .signIn, .afterCall, .onboarding, .twoFactorSetup] {
+        expect(InviteLink.step(id: id, receivedAt: t0, now: t0 + 10, homeReady: true, gate: g) == .wait, "PB-14: step: \(g), wait")
+    }
+    expect(InviteLink.step(id: id, receivedAt: t0, now: t0 + 3600, homeReady: true, gate: .home) == .drop, "PB-14: step: waited too long, drop")
+    // a required 2FA setup holds the link (the gate the app passes includes the flag)
+    expect(InviteLink.step(id: id, receivedAt: t0, now: t0 + 10, homeReady: true,
+                           gate: PacenoteServer.gate(sessionKnown: true, signedIn: true, onboarded: true, callLive: false,
+                                                     twoFactorSetup: true)) == .wait, "PB-14: step: 2FA setup required, wait")
+    // when the invites came back
+    expect(InviteLink.after(sameLink: true, homeReady: true, gate: .home, problem: nil) == .settings, "PB-14: after: open, Settings > Account")
+    expect(InviteLink.after(sameLink: true, homeReady: true, gate: .home, problem: "org.invite.link.notOpen") == .notice("org.invite.link.notOpen"),
+           "PB-14: after: not open, Home notice")
+    expect(InviteLink.after(sameLink: true, homeReady: true, gate: .afterCall, problem: nil) == .waitAgain, "PB-14: after: left Home, wait again")
+    expect(InviteLink.after(sameLink: true, homeReady: true, gate: .twoFactorSetup, problem: nil) == .waitAgain, "PB-14: after: 2FA setup, wait again")
+    // round 2 race: a second link came during the first request; only the newest opens a screen
+    expect(InviteLink.after(sameLink: false, homeReady: true, gate: .home, problem: nil) == .drop, "PB-14: after: a newer link came, drop")
+    expect(InviteLink.after(sameLink: false, homeReady: true, gate: .signIn, problem: nil) == .drop, "PB-14: after: a newer link came, never wait again")
+    let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    for lang in ["en", "uk"] {
+        let d = (try? Data(contentsOf: dir.appendingPathComponent("Resources/i18n/\(lang).json")))
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: String] } ?? [:]
+        let t = d["org.invite.link.notOpen"] ?? ""
+        expect(t.contains("14"), "PB-14: \(lang) says the link works 14 days")
+        expect(!t.isEmpty && !t.contains("\u{2014}") && !t.contains("\u{2013}"), "PB-14: \(lang) text, no long dash")
+    }
+}
+inviteLinkPB14()
 // MARK: PB-12 (owner 25.11): two-factor sign-in, the app part (the server checks the codes)
 func twoFactorPB12() {
     typealias T = TwoFactor
@@ -7191,6 +7974,7 @@ func keyRejectedPB97() {
     expect(K.usable(saved, rejected: [:]) == saved, "PB-97: a key that passed is usable again")
 }
 keyRejectedPB97()
+qualityJudgePB92()
 accountAuthPB98()
 callSeriesPB109()
 /// PB-111 (SX4): the method chosen in Get ready reaches the preparation, the Qualification block and the live
@@ -7222,73 +8006,158 @@ func salesMethodEverywherePB111() {
     expect(SalesMethod.staleBlock(call: nil, block: "bant") == nil, "PB-111: Sales off, no note")
 }
 salesMethodEverywherePB111()
-/// PB-118 (SX9): one Company playbook folder per organization on this Mac, the same for every call of it; another
-/// organization never gets it; signed out is "local"; no folder, no sidecar block (nothing changes).
-func companyPlaybookPB118() {
-    let P = CompanyPlaybook.self
-    expect(P.key(org: "0b5e-41_aa") == "0b5e-41_aa", "PB-118: an organization id is its folder key")
-    expect(P.key(org: nil) == "local" && P.key(org: "") == "local", "PB-118: signed out is local")
-    expect(P.key(org: "../../etc") == "etc" && P.key(org: "a/b") == "ab" && P.key(org: "..") == "local", "PB-118: no path in the key")
-    expect(P.key(org: "Ørg") == "rg", "PB-118: only ASCII letters, digits, - and _")
-    expect(P.dir(support: "/S", org: "o1") == "/S/company/o1", "PB-118: the folder under the support folder (\(P.dir(support: "/S", org: "o1")))")
-    expect(P.dir(support: "/S", org: "o1") != P.dir(support: "/S", org: "o2"), "PB-118: another organization, another folder")
-    expect(P.webDir(playbook: "/S/company/o1", host: "www.example.com") == "/S/company/o1/web/www-example-com", "PB-118: site pages in web/<host>, not hidden")
-    let have: Set<String> = ["/S/company/o1"]
-    let b = P.sidecarBlock(support: "/S", org: "o1", exists: { have.contains($0) })
-    expect((b?["dir"] as? String) == "/S/company/o1" && (b?["org"] as? String) == "o1", "PB-118: the call gets its organization's playbook")
-    expect(P.sidecarBlock(support: "/S", org: "o2", exists: { have.contains($0) }) == nil, "PB-118: no folder for this organization, no block")
-    // the folder's searchable files: text files, without the README and hidden files
-    let tmp = (NSTemporaryDirectory() as NSString).appendingPathComponent("pb118-" + UUID().uuidString)
-    let fm = FileManager.default
-    try? fm.createDirectory(atPath: tmp + "/cases", withIntermediateDirectories: true)
-    for f in ["README.md", "answers.md", "cases/acme.md", ".hidden.md", "cases/logo.png"] { fm.createFile(atPath: tmp + "/" + f, contents: Data("x".utf8)) }
-    expect(P.fileCount(tmp) == 2, "PB-118: two searchable files (\(P.fileCount(tmp)))")
-    try? fm.removeItem(atPath: tmp)
-    // review round 1: the organization offline or before the account refresh is the project's own, not "local"
-    let team = PacenoteServer.Org(id: "o1", name: "Acme", kind: "team", role: "member", plan: "team")
-    let mine = PacenoteServer.Org(id: "o0", name: "Mike's workspace", kind: "personal", role: "owner", plan: "solo")
-    let me = PacenoteServer.Me(email: "mike@example.com", name: "Mike", orgs: [mine, team], defaultOrgID: "o0")
-    expect(P.org(me: nil, homeOrg: "o1") == "o1", "PB-118 r1: offline, the project's organization")
-    expect(P.org(me: nil, homeOrg: "") == nil, "PB-118 r1: offline, no project organization: local")
-    expect(P.org(me: me, homeOrg: "o1") == "o1" && P.org(me: me, homeOrg: "") == "o0", "PB-118 r1: signed in, D36")
-    let local: Set<String> = ["/S/company/local"]
-    expect((P.sidecarBlock(support: "/S", org: "o1", orLocal: true, exists: { local.contains($0) })?["dir"] as? String) == "/S/company/local",
-           "PB-118 r1: account unknown, no folder for the project's organization: the local one, as before")
-    expect(P.sidecarBlock(support: "/S", org: "o1", exists: { local.contains($0) }) == nil, "PB-118 r1: signed in, never another folder")
-    // a re-read with failed pages never replaces a bigger earlier copy
-    expect(P.readComplete(usable: 15, errors: 0, earlier: 15, stopped: false, cutShort: false), "PB-118 r1: a full read replaces")
-    expect(!P.readComplete(usable: 2, errors: 13, earlier: 15, stopped: false, cutShort: false), "PB-118 r1: a dropped network keeps the earlier copy")
-    expect(P.readComplete(usable: 15, errors: 1, earlier: 12, stopped: false, cutShort: false), "PB-118 r1: one failed page, still more pages")
-    expect(!P.readComplete(usable: 15, errors: 0, earlier: 15, stopped: true, cutShort: false)
-           && !P.readComplete(usable: 15, errors: 0, earlier: 15, stopped: false, cutShort: true)
-           && !P.readComplete(usable: 0, errors: 0, earlier: 0, stopped: false, cutShort: false), "PB-118 r1: stopped, cut short or empty is not complete")
-    // the playbook folder added to a call is never a project folder
-    expect(P.inside("/S/company/o1", "/S/company/o1") && P.inside("/S/company/o1/web/x", "/S/company/o1/"), "PB-118 r1: inside the playbook")
-    expect(!P.inside("/S/company/o10", "/S/company/o1") && !P.inside("/S/proj", "") && !P.inside("", "/S"), "PB-118 r1: not inside")
-    let st = P.stagingDir(support: "/S", org: "o1", host: "www.example.com")
-    expect(!P.inside(st, P.dir(support: "/S", org: "o1")) && st.hasPrefix("/S/company/.reading/"), "PB-118 r1: staging outside the playbook (\(st))")
-    // review round 1 (blocker): Read website never removes the site's earlier copy before a complete read
-    let root = (NSTemporaryDirectory() as NSString).appendingPathComponent("pb118r1-" + UUID().uuidString)
-    let out = root + "/pb/web/site", staged = root + "/company/.reading/o1--site"
-    func put(_ d: String, _ name: String) {
-        try? fm.createDirectory(atPath: d, withIntermediateDirectories: true)
-        fm.createFile(atPath: d + "/" + name, contents: Data("x".utf8))
+await companyPlaybookPB118()     // PB-118 + PB-133: CompanyPlaybookChecks.swift
+/// PB-99 (owner 25.11): a second click while an action is pending starts nothing; a main-thread delay over 250 ms is a stall.
+func responsivenessPB99() {
+    let g = PendingGate()
+    expect(g.begin("call_start"), "PB-99: the first click starts the action")
+    expect(!g.begin("call_start") && g.isPending("call_start"), "PB-99: a second click while it is pending starts nothing")
+    expect(g.begin("get_ready"), "PB-99: another kind of action is not held by it")
+    g.end("call_start")
+    expect(!g.isPending("call_start") && g.begin("call_start"), "PB-99: once it ended, the next click starts it again")
+    expect(StallMeter.budget == 0.25, "PB-99: the stall budget is 250 ms")
+    expect(StallMeter.stall(posted: 10, ran: 10.2) == nil && StallMeter.stall(posted: 10, ran: 10.25) == nil, "PB-99: within 250 ms is no stall")
+    expect(StallMeter.stall(posted: 10, ran: 10.4) == 400, "PB-99: a 400 ms delay is a 400 ms stall")
+    expect(StallMeter.stall(posted: 10, ran: 9.9) == nil, "PB-99: a clock that went back is no stall")
+    expect(StallMeter.line(ms: 400, screen: "home") == "stall: main thread busy 400 ms (screen home)", "PB-99: the app.log line")
+    // The measured screens start a call off the main thread: no sync launch( in Home, the call page or Get ready (before
+    // PB-99 each of them called app.launch, which waited up to 4 s for the audio helper and 6 s for Local AI on it)
+    let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    let src = { (f: String) in (try? String(contentsOf: app.appendingPathComponent("Sources/LiveTips/" + f), encoding: .utf8)) ?? "" }
+    for f in ["HomeWindow.swift", "UpcomingCallPage.swift", "MeetingSheetPrep.swift", "AutoStart.swift"] {    // fix round 1: the Home banner
+        let s = src(f)
+        expect(!s.isEmpty && !s.contains(".launch(") && s.contains("launchAsync("), "PB-99: \(f) starts a call with launchAsync, never the sync launch")
+        expect(s.contains("CallStartState.shared"), "PB-99: \(f) shows Starting... on its Start buttons")
     }
-    func names(_ d: String) -> [String] { ((try? fm.contentsOfDirectory(atPath: d)) ?? []).sorted() }
-    put(out, "old.md")
-    try? fm.createDirectory(atPath: staged, withIntermediateDirectories: true)
-    expect(!P.finishRead(staged: staged, out: out, complete: false) && names(out) == ["old.md"], "PB-118 r1: an empty read keeps the earlier copy")
-    put(staged, "half.md")
-    expect(!P.finishRead(staged: staged, out: out, complete: false) && names(out) == ["old.md"] && !fm.fileExists(atPath: staged),
-           "PB-118 r1: a stopped or cut short read keeps the earlier copy and drops the staged pages")
-    put(staged, "new.md")
-    expect(P.finishRead(staged: staged, out: out, complete: true) && names(out) == ["new.md"] && !fm.fileExists(atPath: staged)
-           && !fm.fileExists(atPath: staged + ".old"), "PB-118 r1: a complete read replaces the earlier copy (\(names(out)))")
-    try? fm.removeItem(atPath: out)
-    put(staged, "first.md")
-    expect(P.finishRead(staged: staged, out: out, complete: false) && names(out) == ["first.md"], "PB-118 r1: no earlier copy, a partial read is kept")
-    try? fm.removeItem(atPath: root)
+    // The prep check of a starting call never waits on the main thread
+    let engine = src("CallEngine.swift")
+    if let a = engine.range(of: "func adoptPrep("), let b = engine.range(of: "nonisolated static func sheetPreset", range: a.upperBound..<engine.endIndex) {
+        expect(!engine[a.upperBound..<b.lowerBound].contains("waitUntilExit"), "PB-99: adoptPrep does not wait for lt prep-check on the main thread")
+    } else { expect(false, "PB-99: adoptPrep found") }
+    // The prep check's completion runs once: when the check ends or after its 20 s timeout, never both
+    var runs = 0
+    let once = PrepDoneOnce { runs += 1 }
+    expect(!once.fired, "PB-99: the prep completion has not run yet")
+    once.fire(); once.fire()
+    expect(runs == 1 && once.fired, "PB-99: the prep completion runs once though the check and its timeout both fire")
+    expect(engine.contains("PrepDoneOnce(") && engine.contains("asyncAfter(deadline: .now() + 20)"), "PB-99: adoptPrep gives the prep check 20 s")
+    // A second Get ready on an open call brings its window forward
+    expect(src("CallSetup.swift").contains("SheetPrepWindow.openWindow(for: m)"), "PB-99: Get ready reuses the open window of the call")
+    // Starting... in both languages
+    let i18n = { (l: String) in ((try? JSONSerialization.jsonObject(with: Data(contentsOf: app.appendingPathComponent("Resources/i18n/\(l).json")))) as? [String: String]) ?? [:] }
+    expect(i18n("en")["call.starting"]?.isEmpty == false && i18n("uk")["call.starting"]?.isEmpty == false, "PB-99: call.starting in EN and UK")
 }
-companyPlaybookPB118()
+responsivenessPB99()
+
+/// PB-112 (SX5): with Sales on the engine gives an unknown criterion the question to ask (value.ask); the sheet shows
+/// "Unknown, ask on the call" and does not count it as "Not found". Sales off (no value.ask): as before.
+func salesPrepPB112() {
+    let block = #"{"id":"b-qualification","type":"qualification","title":"Qualification","visible":true,"only_if_data":false,"order":0,"edited_by_user":false,"method":"bant","facts":[{"id":"f1","label":"Budget","text":"Not found","source_ids":[],"status":"not_found","origin":"model","value":{"key":"budget","level":"unknown","ask":"Is there a budget for this already?"}},{"id":"f2","label":"Need","text":"Not found","source_ids":[],"status":"not_found","origin":"model","value":{"key":"need","level":"unknown"}},{"id":"f3","label":"Timeline","text":"March","source_ids":["s1"],"status":"found","origin":"model","value":{"key":"timeline","level":"green"}}]}"#
+    // the request's sales flag: on only when the call has a method (Sales on), whatever the wizard's block method
+    expect(SalesMethod.prepBySales(call: SalesMethod.forCall(enabled: true, chosen: "spiced")), "PB-112: Sales on, prepared by the method")
+    expect(SalesMethod.prepBySales(call: SalesMethod.forCall(enabled: true, chosen: "")), "PB-112: Sales on with the default, by the method")
+    expect(!SalesMethod.prepBySales(call: SalesMethod.forCall(enabled: false, chosen: "bant")), "PB-112: Sales off, prep as before")
+    guard let b = try? JSONDecoder().decode(SheetBlock.self, from: Data(block.utf8)) else { expect(false, "PB-112: the block decodes"); return }
+    let f = b.facts
+    expect(f[0].value?.ask == "Is there a budget for this already?", "PB-112: value.ask is read")
+    expect(f[0].askOnCall, "PB-112: Sales on, an unknown criterion is a question for the call")
+    expect(!f[1].askOnCall, "PB-112: no value.ask (Sales off), still Not found as before")
+    expect(!f[2].askOnCall, "PB-112: a known criterion is not a question")
+    expect(SheetBlockCount.of(b) == SheetBlockCount(facts: 3, notFound: 1, conflicts: 0), "PB-112: only the Sales-off one counts as not found \(SheetBlockCount.of(b))")
+    // value.ask survives an edit saved by the app and comes back on encode
+    let round = (try? JSONEncoder().encode(f[0])).flatMap { try? JSONDecoder().decode(SheetFact.self, from: $0) }
+    expect(round?.value?.ask == f[0].value?.ask, "PB-112: value.ask round-trips")
+    // both languages say it
+    for lang in ["en", "uk"] {
+        let p = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Resources/i18n/\(lang).json").standardized
+        let d = (try? Data(contentsOf: p)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        let t = d?["sheet.ui.status.askOnCall"] as? String ?? ""
+        expect(!t.isEmpty && !t.contains("\u{2014}"), "PB-112: \(lang) text for Unknown, ask on the call")
+    }
+}
+salesPrepPB112()
+
+/// PB-113 (SX6, rules/sales.yaml > after_call > method_score): the score by the method gives the same answers as the
+/// Python one on the shared table (Fixtures/sales_score_cases.json); the sales part for the Team tab (short quotes,
+/// nothing for a private call or Sales off, a server without the part is skipped); the per-rep trend.
+func salesScorePB113() {
+    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().appendingPathComponent("Fixtures/sales_score_cases.json")
+    guard let data = try? Data(contentsOf: url), let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+          let cases = root["cases"] as? [[String: Any]] else { expect(false, "PB-113: fixture table not found"); return }
+    expect(cases.count >= 5, "PB-113: the table is read")
+    for c in cases {
+        let i = (c["input"] as? [String: Any]) ?? [:], e = (c["expect"] as? [String: Any]) ?? [:], n = (c["name"] as? String) ?? ""
+        let k = SalesScore.card(i)
+        let want = ((e["scores"] as? [Any]) ?? []).map { $0 as? Int }
+        expect(k.rows.map(\.score) == want, "PB-113 scores: \(n) \(k.rows.map(\.score))")
+        expect(k.rows.first?.quote == (e["quote0"] as? String), "PB-113 quote: \(n)")
+        func int(_ x: String) -> Int { (e[x] as? Int) ?? -1 }
+        expect(k.plan.has == ((e["has_plan"] as? Bool) == true) && k.plan.planned == int("planned") && k.plan.points == int("points")
+               && k.plan.covered == int("covered") && k.plan.partly == int("partly") && k.plan.bonus == int("bonus"), "PB-113 plan: \(n) \(k.plan)")
+        expect(k.plan.share == (e["share"] as? Double), "PB-113 share: \(n) \(String(describing: k.plan.share))")
+        expect(k.nextStep == (e["next_step"] as? String), "PB-113 next step: \(n) \(k.nextStep)")
+        expect(SalesScore.risks(i).map(\.kind) == ((e["risks"] as? [String]) ?? []), "PB-113 risks: \(n) \(SalesScore.risks(i).map(\.kind))")
+    }
+    // the next-call list: open planned criteria with their question, the next step never cut off
+    var d: [String: Any] = ["plan": ["budget", "need"], "asks": ["budget": "Is there a budget?"],
+                            "criteria": [["criterion": "budget", "state": "partial"], ["criterion": "need", "state": "known"],
+                                         ["criterion": "timeline", "state": "unknown"]],
+                            "objections": [["what": "Too expensive", "answer": ""]]]
+    expect(SalesScore.nextCall(d) == [.init(kind: "criterion", key: "budget", what: "Is there a budget?"), .init(kind: "objection", key: "", what: "Too expensive"),
+                                      .init(kind: "next_step", key: "", what: "")], "PB-113: next call \(SalesScore.nextCall(d))")
+    d["objections"] = (0..<9).map { ["what": "o\($0)"] }
+    expect(SalesScore.nextCall(d).count == 5 && SalesScore.nextCall(d).last?.kind == "next_step", "PB-113: at most 5, next step kept")
+    // the sales part: scores and short quotes only; private or no file: none
+    let long = (0..<30).map { "w\($0)" }.joined(separator: " ")
+    let file: [String: Any] = ["method": "bant", "plan": ["budget"], "next_step": ["what": "Demo with Emily", "due": "Thu after David's review", "owner": "Emily"],
+                               "criteria": [["criterion": "budget", "state": "known", "what": "40k approved by the board", "quote": long, "t": "00:04:12"],
+                                            ["criterion": "need", "state": "unknown", "skip": true]],
+                               "objections": [["what": "Price is high", "answer": ""]], "stakeholders": [["name": "Mike", "role": "decider"]]]
+    let fd = CallSync.json(file)
+    guard let b = CallSync.salesBody(fd, isPrivate: false) else { expect(false, "PB-113: a sales file gives a part"); return }
+    let crit = (b["criteria"] as? [[String: Any]]) ?? []
+    expect(((crit.first?["quote"] as? String) ?? "").split(separator: " ").count == 20 && crit.first?["score"] as? Int == 2
+           && crit.last?["score"] is NSNull, "PB-113: part has scores, a 20-word quote, N/A as null")
+    let text = String(data: CallSync.json(b), encoding: .utf8) ?? ""
+    expect(!text.contains("40k approved") && !text.contains("Emily") && !text.contains("Mike") && !text.contains("Price is high")
+           && !text.contains("David"), "PB-113: the part has no what is known, no names, no objections, no next step due text")
+    expect((b["next_step"] as? [String: Any]).map { Array($0.keys) } == ["status"], "PB-113: the next step goes as its state only")
+    expect(((b["plan"] as? [String: Any])?["share"] as? Double) == 1.0 && ((b["next_step"] as? [String: Any])?["status"] as? String) == "set"
+           && (b["risks"] as? [String]) == ["objection_open"], "PB-113: part plan, next step, risk kinds")
+    expect(CallSync.salesBody(fd, isPrivate: true) == nil, "PB-113: a private call sends no scorecard")
+    expect(CallSync.salesBody(nil, isPrivate: false) == nil, "PB-113: Sales off (no file), no part")
+    expect(CallSync.salesBody(CallSync.json(["method": "bant", "criteria": [Any]()]), isPrivate: false) == nil, "PB-113: no criteria, no part")
+    expect(CallSync.partMissing("sales", status: 404) && CallSync.partMissing("sales", status: 405) && !CallSync.partMissing("sales", status: 422)
+           && !CallSync.partMissing("summary", status: 404), "PB-113: a server without the sales part is skipped, not 'call gone'")
+    expect(CallSync.salesPath(transcript: "/x/2026-11-26-1000-orbit.app.md").hasSuffix("2026-11-26-1000-orbit.app.sales.json"), "PB-113: the sales file path")
+    // the Team tab reads it back; the trend per rep by week
+    let back = SalesScore.fromTeam(b)
+    expect(back?.plan.share == 1.0 && back?.rows.map(\.score) == [2, nil] && back?.nextStep == "set" && back?.risks == ["objection_open"],
+           "PB-113: Team detail reads the part")
+    var withRisks = b; withRisks["risks"] = ["objection_open", "weird", "objection_open", "no_decider"]
+    expect(SalesScore.fromTeam(withRisks)?.risks == ["objection_open", "no_decider"] && SalesScore.card(file).risks.isEmpty,
+           "PB-113: Team card risk kinds, known ones once each")
+    let detailJSON: [String: Any] = ["id": "c1", "sales": b]
+    expect(TeamCalls.detail(CallSync.json(detailJSON))?.sales?.method == "bant", "PB-113: Team detail has the scorecard")
+    expect(TeamCalls.detail(CallSync.json(["id": "c2"]))?.sales == nil, "PB-113: a call without it has none")
+    let f = ISO8601DateFormatter()
+    func item(_ id: String, _ who: String, _ at: String, _ s: Double?) -> [String: Any] {
+        var o: [String: Any] = ["id": id, "owner_id": who, "owner_name": who == "u1" ? "Mike" : "Sarah", "started_at": at]
+        if let s { o["sales_plan_share"] = s }
+        return o
+    }
+    let page = TeamCalls.page(CallSync.json(["items": [item("a", "u1", "2026-11-16T10:00:00Z", 0.5), item("b", "u1", "2026-11-17T10:00:00Z", 1.0),
+                                                       item("c", "u1", "2026-11-24T10:00:00Z", 0.25), item("d", "u2", "2026-11-24T10:00:00Z", nil),
+                                                       item("e", "u2", "2026-11-25T10:00:00Z", 1)]]))?.items ?? []
+    let tr = TeamCalls.salesTrend(page)
+    expect(tr.map(\.name) == ["Mike", "Sarah"] && tr.map(\.calls) == [2 + 1, 1], "PB-113: trend per rep, calls with a share only")
+    expect(tr.first?.share == 0.58 && tr.first?.weeks.map(\.week) == ["2026-W47", "2026-W48"] && tr.first?.weeks.map(\.share) == [0.75, 0.25],
+           "PB-113: trend by week, oldest first \(String(describing: tr.first))")
+    expect(TeamCalls.week(f.date(from: "2026-11-26T12:00:00Z")!) == "2026-W48", "PB-113: ISO week")
+}
+salesScorePB113()
+setupPageExitPB134()
+aiCreditPB132()
 print("core checks: \(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

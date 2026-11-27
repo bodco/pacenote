@@ -302,7 +302,21 @@ public enum CallSync {
 
     /// 0.12.2 (L3): a server older than 0.4.0 has no risks part (404 or 405): skip it quietly, never treat it as
     /// "the call is gone".
-    public static func partMissing(_ name: String, status: Int) -> Bool { name == "risks" && (status == 404 || status == 405) }
+    /// PB-113: the same for the sales part, which a server before the scorecard does not have.
+    public static func partMissing(_ name: String, status: Int) -> Bool {
+        ["risks", "sales"].contains(name) && (status == 404 || status == 405)
+    }
+
+    /// PB-113 (SX6): <stem>.sales.json, written after a call with Sales on.
+    public static func salesPath(transcript t: String) -> String { CallLayout.sidecar(stem(t), ".sales.json") }
+
+    /// PB-113 (SX6): the sales part (SalesScore.teamBody: scores, short quotes, plan vs fact; no names, no "what is
+    /// known"), so a team lead sees the scorecard in the Team tab. nil with Sales off (no file), for a private call or
+    /// a file without criteria.
+    public static func salesBody(_ data: Data?, isPrivate: Bool) -> [String: Any]? {
+        guard !isPrivate, let data, let d = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
+        return SalesScore.teamBody(d)
+    }
 
     /// 0.12.2 (L4): the call's tasks from the commitments register (the store: text, owner, status, due), else by the
     /// one rule (CallLists: notes, live picture, older notes). `me`: the PM's name for "me" items ("" leaves it out).
@@ -360,7 +374,7 @@ public enum CallSync {
         // its facts go like any block's
         let blockKeys = Set(SheetBlock.CodingKeys.allCases.map(\.rawValue)).subtracting(["verbatim", "custom"])
         let factKeys = Set(SheetFact.CodingKeys.allCases.map(\.rawValue)).subtracting(["from_web"])
-        let sourceKeys = Set(SheetSource.CodingKeys.allCases.map(\.rawValue))
+        let sourceKeys = Set(SheetSource.CodingKeys.allCases.map(\.rawValue)).subtracting(["read"])   // PB-116: this Mac only
         let webSourceKeys: Set<String> = ["id", "n", "type", "parent", "access", "used"]
         var o = only(raw, topKeys)
         let sources = (o["sources"] as? [[String: Any]]) ?? []

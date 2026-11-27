@@ -313,6 +313,9 @@ final class SheetRunner: ObservableObject {
         }
         // PB-111 (SX4): the call's method as chosen (no general -> bant), also over an older wizard choice
         req["method"] = SalesMethod.forPrep(call: r.salesMethod, wizard: req["method"] as? String)
+        // PB-112 (SX5): Sales on or off for this call; on, the sheet is prepared by the method (a question and a Gaps
+        // row per open criterion); off, as before
+        req["sales"] = SalesMethod.prepBySales(call: r.salesMethod)
         return req
     }
 
@@ -349,7 +352,7 @@ final class SheetRunner: ObservableObject {
                 for (l, p) in res.files { copies[l.id] = p; status[l.id] = "ok" }
                 for p in res.problems {
                     let u = String(p.split(separator: " ").first ?? "").trimmingCharacters(in: CharacterSet(charactersIn: ":"))
-                    if let l = GoogleLink.parse(u) { status[l.id] = "denied" }
+                    if let l = GoogleLink.parse(u) { status[l.id] = res.notNative.contains(l.id) ? "not_native" : "denied" }
                 }
                 var j2 = j
                 j2.prep.googleDone = true
@@ -388,6 +391,8 @@ final class SheetRunner: ObservableObject {
         pr.failure = nil
         pr.costUSD = nil
         set(0.02, L("sheet.st.sources"))
+        // PB-116 round 3 (owner 26.11): temporary .xls copies a quit or a crash left in Drive go before each preparation
+        Task { await GoogleService.shared.sweepTempCopies() }
     }
 
     private func set(_ p: Double, _ s: String, _ d: String = "") {
@@ -433,6 +438,7 @@ final class SheetRunner: ObservableObject {
         for k in ["ANTHROPIC_API_KEY", "ANTHROPIC_CUSTOM_HEADERS", "OPENAI_API_KEY", "GEMINI_API_KEY"] { env.removeValue(forKey: k) }
         let store = SecretStore(service: Bundle.main.bundleIdentifier ?? "io.github.example.livetips")
         env["LT_AI_STATE"] = AIRoute.statePath          // 0.10.0 (AI chain): the shared out state, switches, account usage
+        env[PromptAdditions.env] = PromptsFile.path      // PB-8: the PM's additions for the Meeting Sheet prompt
         switch j.route {
         case AIRoute.api:
             if let key = store.get(.claudeAPIKey), !key.isEmpty {

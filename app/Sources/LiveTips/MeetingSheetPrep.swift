@@ -11,9 +11,25 @@ import UniformTypeIdentifiers
 @MainActor
 enum SheetPrepWindow {
     static var windows: [UUID: NSWindow] = [:]
+    /// PB-99: the call each window was opened for (its calendar event tells a second click on the same call).
+    static var events: [UUID: String] = [:]
+
+    /// PB-99: the open window of this call (its model or its calendar event), for a plain Get ready click.
+    static func openWindow(for m: StartCallModel) -> NSWindow? {
+        if let w = windows[m.id], w.isVisible { return w }
+        guard let e = m.calEventID, !e.isEmpty else { return nil }
+        return windows.first { events[$0.key] == e && $0.value.isVisible }?.value
+    }
 
     /// Get ready: Quick or Expert by the default rules (mode nil), or the one asked for; step for Expert.
     static func show(_ m: StartCallModel, mode: SheetMode? = nil, step: Int = 1, live: Bool = false) {
+        // PB-99: a second click on Get ready (the first one still opening, or the window already open) brings that window
+        // forward and keeps what was typed in it; an explicit mode or step (Add a source, Expert) still opens it anew
+        if mode == nil, step == 1, !live, let w = openWindow(for: m) {
+            w.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
         // 0.18.0 (B3): Quick needs meeting_sheet, Expert its expert level; with Expert closed the default rules fall to Quick
         var mode = mode
         if mode == .expert { guard ModuleGate.allow("meeting_sheet", "expert") else { return } }
@@ -34,6 +50,7 @@ enum SheetPrepWindow {
         w.isReleasedWhenClosed = false
         w.level = live ? .floating : .normal       // 0.10.1 (A4): during the call, next to the tips window that floats too
         windows[m.id] = w
+        events[m.id] = m.calEventID
         w.center()
         w.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -62,13 +79,14 @@ struct SheetPrepView: View {
             }
             .padding(.horizontal, 24).frame(minHeight: 52)
             Divider()
+            NoCreditWarnings(inset: EdgeInsets(top: 8, leading: 24, bottom: 0, trailing: 24))   // PB-132: notes or tips on an AI with no credit
             if draft.mode == .quick { SheetQuickView(draft: draft) } else { SheetExpertView(draft: draft) }
         }
         .background(PN.C.bg)
         .frame(minWidth: 720, minHeight: 600)
         // PB-96: the sign-in is checked again when Get ready opens and when the app comes back (a sign-in in Terminal),
         // and the route lines redraw on its answer and on the out state's next check time
-        .onAppear { draft.checkSources(); PrepRunner.shared.refreshAuth() }
+        .onAppear { draft.checkSources(); PrepRunner.shared.refreshAuth(); AIRoute.checkCredit("get ready") }   // PB-132
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             PrepRunner.shared.refreshAuth(); draft.objectWillChange.send()
         }
@@ -86,6 +104,7 @@ struct SheetQuickView: View {
     @ObservedObject var draft: SheetDraft
     @ObservedObject var jobs = SheetJobs.shared
     @ObservedObject var ready = CallReadyState.shared        // 0.24.1 (F6)
+    @ObservedObject private var callStart = CallStartState.shared     // PB-99: Starting... at once
     @State private var fixing: String?
 
     private var m: StartCallModel { draft.model }
@@ -294,8 +313,8 @@ struct SheetQuickView: View {
                         if let e = LivePrep.start() { draft.note = e } else { SheetPrepWindow.close(m) }
                     }.buttonStyle(.pnSecondary).help(L("sheet.ui.live.sameHelp"))
                 } else {
-                    Button(L("sheet.ui.startWithout")) { startCall() }.buttonStyle(.pnSecondary)
-                        .disabled(ready.blocked)
+                    Button { startCall() } label: { CallStartLabel(title: L("sheet.ui.startWithout"), busy: callStart.starting != nil) }
+                        .buttonStyle(.pnSecondary).disabled(ready.blocked || callStart.starting != nil)
                 }
                 Button(L("sheet.ui.quick.prepareBrief", ["n": "\(draft.estimateSeconds)"])) { if let e = draft.build() { draft.note = e } }
                     .buttonStyle(.pnPrimary).keyboardShortcut(.defaultAction).disabled(routeProblem != nil || draft.checking)
@@ -398,7 +417,7 @@ struct SheetQuickView: View {
         guard let app = NSApp.delegate as? AppDelegate else { return }
         m.useDefaultTargetIfEmpty()
         m.startFrom = "sheet"           // PB-89: call_started.from
-        if let e = app.launch(m) { draft.note = e } else { SheetPrepWindow.close(m) }
+        app.launchAsync(m) { e in if let e { draft.note = e } else { SheetPrepWindow.close(m) } }     // PB-99: the slow part off the main thread
     }
 }
 
@@ -413,6 +432,9 @@ extension SheetLabels {
 
     static func access(source s: DraftSource) -> String {
         switch s.access {
+        // PB-116: a file the check read says read in full or cut, not only that access is ok
+        case "ok" where s.read?.state == "cut": return L("sheet.ui.used.truncated")
+        case "ok" where s.read?.state == "full": return L("sheet.ui.used.full")
         case "ok": return L("sheet.ui.access.ok")
         case "denied": return L("sheet.ui.access.denied")
         case "unsupported": return L("sheet.ui.access.unsupported")
@@ -428,6 +450,7 @@ struct SheetQuickDone: View {
     @ObservedObject var draft: SheetDraft
     @ObservedObject var job: SheetJob
     @ObservedObject private var runner = SheetRunner.shared
+    @ObservedObject private var callStart = CallStartState.shared     // PB-99: Starting... at once
     @Environment(\.pnTheme) private var th
 
     var body: some View {
@@ -440,6 +463,12 @@ struct SheetQuickDone: View {
         } else {
             building
         }
+    }
+
+    /// PB-99: the start runs its slow part off the main thread; the window closes once the call started.
+    private func startCall() {
+        let m = draft.model
+        (NSApp.delegate as? AppDelegate)?.launchAsync(m) { e in if e == nil { SheetPrepWindow.close(m) } }
     }
 
     private func done(_ s: MeetingSheet) -> some View {
@@ -469,14 +498,17 @@ struct SheetQuickDone: View {
                 Spacer()
                 Button {
                     draft.model.startFrom = "sheet"      // PB-89: call_started.from
-                    if let app = NSApp.delegate as? AppDelegate, app.launch(draft.model) == nil { SheetPrepWindow.close(draft.model) }
+                    startCall()
                 } label: {
-                    HStack(spacing: 8) {
-                        Text(L("home.startCall"))
-                        Text("↵").font(th.homeMono(11)).accessibilityHidden(true)
+                    if callStart.starting != nil { CallStartLabel(title: L("home.startCall"), busy: true) }     // PB-99
+                    else {
+                        HStack(spacing: 8) {
+                            Text(L("home.startCall"))
+                            Text("↵").font(th.homeMono(11)).accessibilityHidden(true)
+                        }
                     }
                 }
-                .buttonStyle(.pnPrimary).keyboardShortcut(.defaultAction)
+                .buttonStyle(.pnPrimary).keyboardShortcut(.defaultAction).disabled(callStart.starting != nil)
             }
         }
         .overlay(alignment: .top) { Rectangle().fill(PN.C.ruleStrong).frame(height: th.ruleHeavy) }
@@ -509,11 +541,12 @@ struct SheetQuickDone: View {
             footer {
                 Button(L("sheet.ui.build.again")) { if switchTo != nil { runner.declineSwitch() }; draft.job = nil }.buttonStyle(.pnSecondary)
                 Spacer()
-                Button(L("sheet.ui.startWithout")) {
+                Button {
                     if switchTo != nil { runner.declineSwitch() }
                     draft.model.startFrom = "sheet"      // PB-89: call_started.from
-                    if let app = NSApp.delegate as? AppDelegate, app.launch(draft.model) == nil { SheetPrepWindow.close(draft.model) }
-                }.buttonStyle(.pnSecondary)
+                    startCall()
+                } label: { CallStartLabel(title: L("sheet.ui.startWithout"), busy: callStart.starting != nil) }
+                .buttonStyle(.pnSecondary).disabled(callStart.starting != nil)
                 if let to = switchTo {
                     Button(L("qp.failed.buildOn", ["route": AIRoute.name(to)])) { runner.acceptSwitch() }
                         .buttonStyle(.pnPrimary).keyboardShortcut(.defaultAction)
@@ -1610,6 +1643,9 @@ struct SheetDraftSourceRow: View {
                         .font(th.homeMono(11)).foregroundStyle(PN.C.text3).lineLimit(2)
                     if let f = source.folder {
                         Text(SheetLabels.folderLine(f)).font(th.homeText(13)).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
+                    } else if let rd = source.read, rd.worthSaying, let line = SheetLabels.read(rd) {
+                        // PB-116: what was cut (how much) or why the file was not read, in the PM's language
+                        Text(line).font(th.homeText(13)).foregroundStyle(PN.C.pending).fixedSize(horizontal: false, vertical: true)
                     } else if let r = source.reason {
                         Text(r).font(th.homeText(13)).foregroundStyle(source.access == "ok" ? PN.C.text2 : PN.C.pending).fixedSize(horizontal: false, vertical: true)
                     }
@@ -1675,7 +1711,7 @@ struct SheetDraftSourceRow: View {
         .accessibilityLabel(L("ea.s3.days", ["n": "\(now)"]))
     }
 
-    private var color: Color { source.access == "ok" ? PN.C.turn : source.access == "pending" ? PN.C.text3 : PN.C.pending }
+    private var color: Color { source.access == "ok" ? (source.read?.state == "cut" ? PN.C.pending : PN.C.turn) : source.access == "pending" ? PN.C.text3 : PN.C.pending }
 
     @ViewBuilder private var action: some View {
         if source.type == "web" && source.parentURI == nil && draft.research[source.id] == nil {

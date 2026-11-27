@@ -390,7 +390,7 @@ public enum SheetExport {
 
     static func statusNote(_ f: SheetFact) -> String {
         switch f.status {
-        case .notFound: return " (not found)"
+        case .notFound: return f.askOnCall ? " (unknown, ask on the call)" : " (not found)"     // PB-112
         case .needsCheck: return " (check)"
         case .conflict: return " (sources disagree)"
         case .stale: return " (old)"
@@ -532,6 +532,9 @@ public extension SheetFact {
     }
     /// The text the sheet shows next to the label.
     var shownText: String { status == .notFound && Self.isPlaceholder(text) ? "" : text }
+    /// PB-112 (SX5): a criterion of the call's method not known yet (Sales on): "Unknown, ask on the call", never
+    /// "Not found" (the engine sets value.ask only then).
+    var askOnCall: Bool { status == .notFound && !(value?.ask ?? "").isEmpty }
 }
 
 // 0.10.0 (Meeting Sheet, polish): the right column "On this sheet" (mockup S6): per block the facts shown, not found and
@@ -550,7 +553,7 @@ public struct SheetBlockCount: Equatable {
             }
             return true
         }
-        return SheetBlockCount(facts: shown.count, notFound: shown.filter { $0.status == .notFound }.count,
+        return SheetBlockCount(facts: shown.count, notFound: shown.filter { $0.status == .notFound && !$0.askOnCall }.count,
                                conflicts: shown.filter { $0.status == .conflict }.count)
     }
 
@@ -559,7 +562,8 @@ public struct SheetBlockCount: Equatable {
         let all = s.shownBlocks.flatMap { b in b.facts.filter { $0.supersededBy == nil } }
         let pairs = s.shownBlocks.reduce(0) { $0 + of($1).conflicts }
         return [FactStatus.found, .notFound, .needsCheck, .conflict, .stale, .edited].map { st in
-            (st, st == .conflict ? pairs : all.filter { $0.status == st }.count)
+            // PB-112: an open criterion to ask about on the call is not counted as "Not found"
+            (st, st == .conflict ? pairs : all.filter { $0.status == st && !(st == .notFound && $0.askOnCall) }.count)
         }
     }
 }

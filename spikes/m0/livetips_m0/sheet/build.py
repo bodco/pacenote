@@ -657,13 +657,15 @@ def tidy(blocks: List[dict], only: Optional[List[dict]] = None) -> int:
     return dropped
 
 
-def gap_facts(facts: Dict[str, List[dict]], blocks: List[dict], checked_at: str) -> List[dict]:
+def gap_facts(facts: Dict[str, List[dict]], blocks: List[dict], checked_at: str, skip: tuple = ()) -> List[dict]:
     title = {C.key(b): b.get("title", b["type"]) for b in blocks}
     out = []
     for t, lst in facts.items():
         for f in lst:
             if f.get("superseded_by"):
                 continue                  # 0.10.0 (round 2): replaced by a newer value, not a gap
+            if t in skip and f.get("status") == "not_found":
+                continue                  # PB-112: with Sales on the method's rows say what is missing (method_gaps)
             what = {"conflict": "Sources disagree", "not_found": "Not found", "stale": "Old"}.get(f["status"])
             if not what or t == "questions":
                 continue
@@ -1279,7 +1281,9 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
     lib = rules.get("blocks") or {}
     crit = {m: (rules.get("sales_methods") or {}).get(m, {}).get("criteria") or [] for m in (rules.get("sales_methods") or {})}
     blocks_text = PR.block_lines(ask_blocks, lib, crit, req.get("focus"), lang) + find_note
-    system = PR.system(lang, call_langs)
+    from .. import prompt_additions as PA
+    pa_store = PA.load()      # PB-8: the additions this build starts with go into its prompt and its stamp
+    system = PR.system(lang, call_langs, pa_store)
     asker = Asker(route, req, responder)
 
     def switched(rec: dict) -> None:
@@ -1302,7 +1306,7 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
         files = claude_files(usable, texts, os.path.join(str(CL.live_folder(Path(base))), ".sheet-cache", os.path.basename(base)))
         # 0.17.0 (SEC-01): only the pages the PM added himself, never one found automatically (LinkedIn Featured)
         hosts = sorted({urlparse(s["uri"]).hostname for s in usable if s.get("fetch") and s.get("uri") and not s.get("auto")} - {None})
-        prompt = PR.agent_prompt(req, blocks_text, usable, files, texts, lang, call_langs)
+        prompt = PR.agent_prompt(req, blocks_text, usable, files, texts, lang, call_langs, pa_store)
         try:
             text, meta = run_claude(req, prompt, files, hosts, emit, usable)
         except Exception as e:  # noqa: BLE001
@@ -1492,8 +1496,14 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
         notes.append(f"Clean-up: {n_rep} fact(s) that repeated another block were dropped.")
     allf = {C.key(b): b["facts"] for b in sheet["blocks"] if b["type"] not in ("header", "gaps")}
     gb = next((b for b in sheet["blocks"] if b["type"] == "gaps"), None)
+    # PB-112 (SX5): Sales on (the request says so; a request without the flag keeps the earlier sheet's): the sheet
+    # is prepared by the call's method and the Gaps block lists its criteria (method_gaps), not "Not found" rows
+    sales_on = bool(req["sales"]) if "sales" in req else bool((old or {}).get("sales"))
     if gb is not None:
-        gb["facts"] = gap_facts(allf, sheet["blocks"], checked)
+        # review round 1: only when the method's rows replace them (visible Qualification, a method about the client)
+        from . import method_gaps as MG
+        prep = sales_on and MG.prepares({"blocks": sheet["blocks"], "sales": {}}, rules)
+        gb["facts"] = gap_facts(allf, sheet["blocks"], checked, ("qualification",) if prep else ())
     if old:
         keep_cited_sources(sheet["blocks"], srcs, old)
     for s in srcs:                       # 0.10.0 (Meeting Sheet, hardening): a cut page is never reported as whole
@@ -1502,6 +1512,11 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
             s["used"] = "truncated"
             s["reason"] = "the page is longer than %d KB: only the first %d KB were read" % (
                 int(cut.get("limit_bytes") or 0) // 1000, int(cut.get("read_bytes") or 0) // 1000)
+        rd = s.get("read") or {}
+        if rd.get("state") == "cut" and s.get("used") in ("full", "truncated", None):
+            # PB-116: a file cut by its reader (rows of a spreadsheet, sheets of a Google Sheet) is never "read in full"
+            s["used"] = "truncated"
+            s["reason"] = SRC.cut_line(rd)
     sheet["sources"] = srcs
     sheet["client_scope"] = CS.for_sheet(req)       # the search during the call keeps to it, "hide nothing" included
     if tracker and SU.has_blocks(sheet["blocks"]):
@@ -1528,6 +1543,11 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
     n = next_version(base)
     sheet.setdefault("versions", []).append({"n": n, "built_at": checked, "route": asker.route, "model": asker.model or "",
                                              "note": "refresh" if old else ("first build" if n == 1 else "rebuild")})
+    qb = next((b for b in sheet["blocks"] if b["type"] == "qualification"), None)
+    if sales_on:
+        sheet["sales"] = {"method": (qb or {}).get("method") or req.get("method") or ""}
+    else:
+        sheet.pop("sales", None)
     R.apply(sheet, rules, req.get("today"), req.get("settings") or {}, req.get("app_root"))
     for b in sheet["blocks"]:
         for f in b.get("facts") or []:
@@ -1550,6 +1570,7 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
             _write_json(str(CL.sidecar(base, f".sheet.v{n}.json")), sheet)
             _write_json(str(CL.sidecar(base, ".sheet.json")), sheet)
     _write_json(str(CL.sidecar(base, ".sheet.sources.json")), rep)
+    PA.write_stamps(base + ".md", ("sheet",), pa_store)      # PB-8: which prompt wrote the sheet (copied to the call with it)
     _write_json(str(CL.sidecar(base, ".sheet.request.json")), {k: v for k, v in req.items() if k not in ("fake_answers", "_previous_labels")})
     from . import derive as D
     p_md = CL.sidecar(base, ".sheet.md")
@@ -1577,7 +1598,7 @@ def report(sheet: dict, failures: List[dict], notes: List[str], asker: Asker, me
     for s in sheet.get("sources") or []:
         rows.append({k: s.get(k) for k in ("id", "n", "type", "title", "path", "uri", "access", "access_reason",
                                            "fix_action", "used", "reason", "pass", "size_tokens", "chars",
-                                           "parent", "folder") if s.get(k) is not None}
+                                           "parent", "folder", "read") if s.get(k) is not None}
                     | {"facts": cites.get(s["id"], 0)})
     st = {}
     for s in sheet.get("sources") or []:

@@ -275,6 +275,7 @@ final class PacenoteAccount: ObservableObject {
             if var s = session, s.name != m.name || (s.email != m.email && !m.email.isEmpty) {
                 s.name = m.name; s.email = m.email; session = s; _ = store.set(.pacenoteSession, s.encoded())
             }
+            CompanyPlaybookSync.shared.syncAll()     // PB-118: the organizations' Company playbooks, in the background
             let (dd, dc) = try await call("GET", "/v1/devices")
             guard dc == 200 else { throw PacenoteAccountError.server(dc, PacenoteServer.problem(dd, status: dc)) }
             devices = PacenoteServer.devices(((try? JSONSerialization.jsonObject(with: dd)) as? [[String: Any]]) ?? [])
@@ -347,14 +348,29 @@ final class PacenoteAccount: ObservableObject {
         return me
     }
 
-    /// GET /v1/invites: the open invites to my confirmed email.
-    func loadInvites() async {
-        guard signedIn else { return }
+    /// GET /v1/invites: the open invites to my confirmed email. True when a readable list came (PB-14: an invite
+    /// link says "no longer open" only then).
+    @discardableResult
+    func loadInvites() async -> Bool {
+        guard signedIn else { return false }
         do {
             let (d, c) = try await call("GET", "/v1/invites")
-            guard c == 200 else { return }
-            invites = PacenoteServer.invites(((try? JSONSerialization.jsonObject(with: d)) as? [[String: Any]]) ?? [])
-        } catch {}
+            guard c == 200 else { return false }
+            let list = PacenoteServer.inviteList(d)
+            invites = PacenoteServer.invites(list ?? [])
+            return list != nil
+        } catch { return false }
+    }
+
+    /// PB-14: an invitation email's Accept (`pacenote://invite/<id>`) opened the app: the open invites are loaded fresh.
+    /// Returns the i18n key of "no longer open" when the invite is not among them (the caller shows it on Home), nil
+    /// when it is there or the list did not come (the caller opens Settings > Account). Joining stays a click in the app.
+    func inviteLinkProblem(_ id: String) async -> String? {
+        let loaded = await loadInvites()
+        let key = InviteLink.problem(id: id, open: invites.map(\.id), loaded: loaded)
+        if key == nil, loaded { inviteProblem = nil }
+        AppLog.app("invite link: \(key != nil ? "not open" : loaded ? "shown" : "invites not loaded")")
+        return key
     }
 
     /// Accepts an invite; by default the organization also becomes where new calls go. Returns the message to show,
@@ -420,6 +436,7 @@ final class PacenoteAccount: ObservableObject {
         twoFactorGate = false; afterTwoFactor = nil; unlockAsked = nil
         _ = store.remove(.pacenoteSession)
         EntitlementsStore.shared.signedOut()
+        CompanyPlaybookSync.shared.signedOut()      // PB-118: no organization's playbook stays after sign-out
         NotificationCenter.default.post(name: Self.sessionChanged, object: nil)     // 0.22.0 (D50): back to the sign-in screen
     }
 

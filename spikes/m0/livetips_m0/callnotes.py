@@ -22,7 +22,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import call_language, call_layout
+from . import call_language, call_layout, prompt_additions as PA
 from .transcript import hms_to_s, muted_spans
 from typing import List
 
@@ -234,11 +234,11 @@ def parse_meeting(notes: str) -> dict:
     return out
 
 
-def make_meeting(md: Path, notes: str, transcript: str, lang: str, ask, names: str = "") -> str:
+def make_meeting(md: Path, notes: str, transcript: str, lang: str, ask, names: str = "", store: dict = None) -> str:
     """One request: the readable ## Meeting notes from the full notes and the transcript with times."""
     L = call_language.language_name(lang)
     active = active_decisions(md)
-    sec = ask(MEETING_SYS.replace("{LANG}", L).replace("{NAMES}", names),
+    sec = ask(PA.append(PA.append(MEETING_SYS.replace("{LANG}", L).replace("{NAMES}", names), "summary", store), "recap", store),   # PB-8
               f"Call file: {md.name}.\n\n{register_input(active, area_options(md))}\n\n# FULL NOTES\n{notes[:60000]}\n\n# TRANSCRIPT\n{transcript[:150000]}", 5000)
     i = sec.find(MEETING_HEAD)
     return with_muted(with_register(sec[i:] if i >= 0 else MEETING_HEAD + "\n" + sec, active), muted_items(transcript, lang))
@@ -508,9 +508,11 @@ def make_meeting_only(md: Path, model: str, lang: str, provider=None, aliases: L
     text = (named if named.exists() else md).read_text(encoding="utf-8", errors="replace")
     lang = notes_lang(md, text, lang, meta)
     notes = out.read_text(encoding="utf-8")
-    notes = take_register(md, put_meeting(notes, make_meeting(md, notes, text, lang, ask, names_block(aliases or [], config))))
+    store = PA.load()      # PB-8: the additions this run starts with go into the prompt and the stamp
+    notes = take_register(md, put_meeting(notes, make_meeting(md, notes, text, lang, ask, names_block(aliases or [], config), store)))
     _write_then_check(out, md, notes, text, lang, ask)
     _written_in(md, "meeting_notes", lang)
+    PA.write_stamps(md, ("summary", "recap"), store)      # PB-8: which prompt wrote them
     _register_tasks(md, notes, aliases)
     return {"ok": True, "path": str(out), "coverage": None, "cost_usd": round(usd[0], 4), "parts": 0, "error": None}
 
@@ -572,12 +574,21 @@ def _sheet_check(md: Path, notes: str, text: str, lang: str, ask) -> str:
         return notes
 
 
+def made_line(model: str, used: dict) -> str:
+    """The end of the notes' last line: when and by which model, and PB-132 the AI route that answered ("via gemini"),
+    read by the call page (LiveTipsCore MeetingNotes.madeVia)."""
+    m = used.get("model") or model
+    via = " via " + used["route"] if used.get("route") else ""
+    return f"Made {time.strftime('%Y-%m-%d %H:%M')} by {m}{via}."
+
+
 def make_notes(md: Path, model: str, lang: str, provider=None, aliases: List[str] = None, config: str = "",
                rewrite: bool = False, meta: dict = None) -> dict:
     from .oneshot import provider_from_env
     from .cost import cost_usd
     prov = provider or provider_from_env()
     usd = [0.0]
+    used = {}       # PB-132: the last AI that answered (after a switch on no credit, the one that took over)
 
     def ask(system: str, user: str, max_tokens: int) -> str:
         c = prov.complete(model=model, system=[{"text": system}], user=user, max_tokens=max_tokens, cache_ttl=None)
@@ -585,6 +596,8 @@ def make_notes(md: Path, model: str, lang: str, provider=None, aliases: List[str
             raise RuntimeError("model request failed: " + str(c.error)[:200])
         u = cost_usd(c.model, c.input_tokens, c.cache_write_5m, c.cache_write_1h, c.cache_read, c.output_tokens)
         usd[0] += u or 0
+        if getattr(c, "route", None):
+            used.update(route=c.route, model=c.model or model)
         return c.text.strip()
 
     named = call_layout.place(md.name[:-3] + ".named.md", md.parent) if not md.name.endswith(".named.md") else md
@@ -595,24 +608,26 @@ def make_notes(md: Path, model: str, lang: str, provider=None, aliases: List[str
     title = re.sub(r"^\d{4}-\d\d-\d\d-\d{4}-", "", md.stem.split(".")[0]).replace("-", " ")
     ps = parts(text)
     names = names_block(aliases or [], config)
-    part_notes = [ask(PART_SYS.format(LANG=L, NAMES=names), f"Call file: {md.name}. Part {i + 1} of {len(ps)}.\n\n{p}", 6000)
+    store = PA.load()      # PB-8: one snapshot for the whole run, so the prompts and the stamp agree
+    merge_sys = PA.append(PA.append(MERGE_SYS.format(LANG=L, TITLE=title), "notes", store), "summary", store)   # PB-8: its ## Summary too
+    part_notes = [ask(PA.append(PART_SYS.format(LANG=L, NAMES=names), "notes", store), f"Call file: {md.name}. Part {i + 1} of {len(ps)}.\n\n{p}", 6000)
                   for i, p in enumerate(ps)]
     notes = part_notes[0] if len(ps) == 1 else ask(
-        MERGE_SYS.format(LANG=L, TITLE=title),
+        merge_sys,
         f"Call file: {md.name}.\n\n" + "\n\n".join(f"## Part {i + 1}\n{n}" for i, n in enumerate(part_notes)), 12000)
     if len(ps) == 1:
-        notes = ask(MERGE_SYS.format(LANG=L, TITLE=title), f"Call file: {md.name}.\n\n## Part 1\n{notes}", 10000)
+        notes = ask(merge_sys, f"Call file: {md.name}.\n\n## Part 1\n{notes}", 10000)
     d = details(text)
     c = covered(notes, d)
     miss = [raw for k in ("numbers", "keys", "addresses", "questions") for raw in (c[k][2] if k != "questions" else c[k][2])]
     if miss:
         uniq = list(dict.fromkeys(miss))[:120]
-        notes = ask(FIX_SYS.format(LANG=L), "## Missing details (transcript lines)\n" + "\n".join(uniq) + "\n\n## The notes\n" + notes, 12000)
+        notes = ask(PA.append(FIX_SYS.format(LANG=L), "notes", store), "## Missing details (transcript lines)\n" + "\n".join(uniq) + "\n\n## The notes\n" + notes, 12000)
         c = covered(notes, d)
-    notes = notes.rstrip() + "\n\n" + coverage_line(c) + f". Made {time.strftime('%Y-%m-%d %H:%M')} by {model}.\n"
+    notes = notes.rstrip() + "\n\n" + coverage_line(c) + ". " + made_line(model, used) + "\n"
     failed: list = []
     try:   # 0.9.5.2 (rules/notes.yaml schema 2): the readable meeting notes; the full notes are kept whatever happens
-        notes = take_register(md, put_meeting(notes, make_meeting(md, notes, text, lang, ask, names)))   # PB-127: register to its file
+        notes = take_register(md, put_meeting(notes, make_meeting(md, notes, text, lang, ask, names, store)))   # PB-127: register to its file
     except Exception as e:  # noqa: BLE001
         print("meeting notes: " + str(e)[:200], file=sys.stderr)
         failed.append("meeting_notes")
@@ -621,6 +636,7 @@ def make_notes(md: Path, model: str, lang: str, provider=None, aliases: List[str
     _written_in(md, "notes", lang)
     if "meeting_notes" not in failed:      # recorded only once written: a failed step stays "out of date" and can be retried
         _written_in(md, "meeting_notes", lang)
+    PA.write_stamps(md, ("notes", "summary") + (() if "meeting_notes" in failed else ("recap",)), store)   # PB-8
     _register_tasks(md, notes, aliases, rewrite)
     return {"ok": True, "path": str(out), "coverage": coverage_line(c), "cost_usd": round(usd[0], 4), "parts": len(ps),
             "error": None, "failed_steps": failed}

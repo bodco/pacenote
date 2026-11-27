@@ -1,7 +1,8 @@
 """PB-118 (SX9): the Company playbook, an organization's knowledge for HELP NOW, typed questions and auto tips.
 
 One test group per acceptance line:
-1. an org-level folder (site pages, cases, services, standard answers) added once and used in every call of the org;
+1. an org-level source (the server playbook's text copy on this Mac: cases, services, standard answers, site links)
+   added once and used in every call of the org;
 2. HELP NOW, asks and auto tips look there before "no data", never the internet;
 3. no evidence: the event and the fallback card say so plainly;
 4. org-wide, never mixed with another client's evidence (PB-70/PB-73 client scope stays on the project).
@@ -22,14 +23,13 @@ CASE = "Globex case study: we moved their billing to Kafka in 6 weeks and cut fa
 
 
 def _playbook(tmp_path):
-    d = tmp_path / "Company" / "org-o1"
-    company.init(str(d))
-    (d / "services" / "rates.md").write_text("# Rates\n\n" + RATE + "\n", encoding="utf-8")
-    (d / "cases" / "globex-kafka.md").write_text("# Kafka migration\n\n" + CASE + "\n", encoding="utf-8")
-    (d / "web" / "example.com").mkdir(parents=True)
-    (d / "web" / "example.com" / "example-com-services.txt").write_text(
-        "Services\nhttps://example.com/services\n\nWe build data platforms on Kafka and Postgres for fintech teams.\n",
-        encoding="utf-8")
+    """The copy the app keeps of the server playbook (PB-133): one .md per item, "<name>-<id8>.md", a title first."""
+    d = tmp_path / "company" / "o1"
+    d.mkdir(parents=True)
+    (d / "Rates-aaaaaaaa.md").write_text("# Rates.docx\n\n" + RATE + "\n", encoding="utf-8")
+    (d / "Kafka migration-bbbbbbbb.md").write_text("# Kafka migration.pdf\n\n" + CASE + "\n", encoding="utf-8")
+    (d / "Services page-cccccccc.md").write_text(
+        "# Services page\n\nWe build data platforms on Kafka and Postgres for fintech teams.\n", encoding="utf-8")
     return d
 
 
@@ -58,26 +58,23 @@ def _line(text, speaker="them"):
 
 # ---------------------------------------------------------------- 1. an org-level source, added once
 
-def test_init_makes_the_playbook_once_and_never_overwrites(tmp_path):
-    d = tmp_path / "pb"
-    company.init(str(d))
-    for sub in ("cases", "services", "web"):
-        assert (d / sub).is_dir()
-    (d / "answers.md").write_text("## How fast can you start?\nIn two weeks.\n", encoding="utf-8")
-    company.init(str(d))                                   # added once: a second init keeps the PM's answers
-    assert "two weeks" in (d / "answers.md").read_text(encoding="utf-8")
-    assert "answers.md" in company.files(str(d)) and "README.md" not in company.files(str(d))
+def test_the_synced_copy_is_searched_file_by_file(tmp_path):
+    d = _playbook(tmp_path)
+    assert sorted(company.files(str(d))) == ["Kafka migration-bbbbbbbb.md", "Rates-aaaaaaaa.md", "Services page-cccccccc.md"]
+    (d / "Pricing page-dddddddd.md").write_text("# Pricing page\n\nLink: https://example.com/pricing\n", encoding="utf-8")
+    hits = company.search(str(d), "pricing page link")          # a link is kept as its name and address, not opened
+    assert hits and "example.com/pricing" in hits[0]["text"]
 
 
 def test_site_pages_cases_services_and_standard_answers_are_all_searched(tmp_path):
     d = _playbook(tmp_path)
-    (d / "answers.md").write_text("## How fast can you start?\nWe start within two weeks of a signed scope.\n",
-                                  encoding="utf-8")
+    (d / "answers-eeeeeeee.md").write_text("# answers.md\n\n## How fast can you start?\nWe start within two weeks of a signed scope.\n",
+                                           encoding="utf-8")
     assert "two weeks" in " ".join(h["text"] for h in company.search(str(d), "how fast can you start"))
     assert "95 USD" in " ".join(h["text"] for h in company.search(str(d), "what is your hourly rate"))
-    assert any("Kafka" in h["text"] and "globex-kafka" in h["src"] for h in company.search(str(d), "kafka migration case"))
+    assert any("Kafka" in h["text"] and "Kafka migration-bbbbbbbb" in h["src"] for h in company.search(str(d), "kafka migration case"))
     web = company.search(str(d), "data platforms fintech")
-    assert web and web[0]["src"].startswith("Company playbook › web/example.com/")
+    assert web and web[0]["src"].startswith("Company playbook › Services page-cccccccc")
 
 
 def test_the_same_playbook_serves_every_call_of_the_org(tmp_path):
@@ -114,7 +111,7 @@ def test_auto_tip_on_a_question_gets_the_playbook(tmp_path):
     assert eng._codriver_gate(ln, span, {"trigger": "question_any"}) is None
     assert "COMPANY PLAYBOOK (" in span["event"] and "Kafka" in span["event"]
     # the project's PROJECT PASSAGES heading never holds the playbook (own block)
-    assert "globex-kafka" not in span["event"].split("COMPANY PLAYBOOK (")[0]
+    assert "Kafka migration-bbbbbbbb" not in span["event"].split("COMPANY PLAYBOOK (")[0]
 
 
 def test_the_playbook_search_makes_no_network_request(tmp_path, monkeypatch):
@@ -174,11 +171,11 @@ def test_weak_matches_still_carry_the_no_invention_rule(tmp_path):
     assert "COMPANY PLAYBOOK (" in ev and company.NO_INVENT in ev and "may not answer the question" in ev
 
 
-def test_a_fresh_playbook_holds_no_company_claim(tmp_path):
-    d = tmp_path / "fresh"
-    company.init(str(d))
+def test_an_empty_playbook_holds_no_company_claim(tmp_path):
+    d = tmp_path / "company" / "o1"
+    d.mkdir(parents=True)                                   # the server playbook is empty: the copy has no file
+    assert company.files(str(d)) == []
     assert company.search(str(d), "how fast can you start within two weeks") == []
-    assert company.search(str(d), "standard answers question topic cases services") == []   # README is never a source
 
 
 def test_a_question_to_the_pm_gets_the_playbook(tmp_path):
@@ -244,12 +241,9 @@ def test_a_playbook_given_as_an_added_folder_is_not_searched_as_a_project_folder
     assert eng._search_roots() == [str(proj)]
 
 
-def test_cli_init_list_search(tmp_path, capsys):
-    d = tmp_path / "pb"
-    assert company.main(["init", "--dir", str(d)]) == 0
-    assert json.loads(capsys.readouterr().out)["dir"] == str(d)
-    (d / "services" / "rates.md").write_text(RATE, encoding="utf-8")
+def test_cli_list_search(tmp_path, capsys):
+    d = _playbook(tmp_path)
     company.main(["list", "--dir", str(d)])
-    assert "services/rates.md" in json.loads(capsys.readouterr().out)["files"]
+    assert "Rates-aaaaaaaa.md" in json.loads(capsys.readouterr().out)["files"]
     company.main(["search", "--dir", str(d), "--q", "hourly rate"])
     assert RATE in json.loads(capsys.readouterr().out)["passages"][0]["text"]

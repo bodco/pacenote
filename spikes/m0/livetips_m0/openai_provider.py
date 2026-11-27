@@ -55,6 +55,11 @@ def api_error(err):
     except Exception:  # noqa: BLE001
         return ""
     parts = [str(e[k]) for k in ("param", "code") if isinstance(e.get(k), str) and len(e[k]) <= 60]
+    # PB-132 fix round 8: no credit is a 429 whose type is "insufficient_quota" whatever its code
+    # ("insufficient_quota", "credit_balance_exhausted", "organization_usage_limit_exceeded", a spend limit code;
+    # developers.openai.com/api/docs/guides/error-codes), so that fixed type goes on too
+    if e.get("type") == "insufficient_quota" and "insufficient_quota" not in parts:
+        parts.append("insufficient_quota")
     return " ".join(parts)
 
 
@@ -181,7 +186,8 @@ class OpenAIProvider(Provider):
                     self._stream(c, response, on_text)
             except urllib.error.HTTPError as err:
                 # Never the message or the body: they may echo the prompt or credentials; param and code only.
-                why = api_error(err) if err.code == 400 else ""
+                # PB-132: a 429 too, so "insufficient_quota" (no credit) is told from a rate limit by its code
+                why = api_error(err) if err.code in (400, 429) else ""
                 c.error = "OpenAI: HTTP " + str(err.code) + (" (" + why + ")" if why else "")
                 # a newer model that rejects this effort: once more with "low"
                 if not effort_retried and why.startswith("reasoning.effort") and body["reasoning"]["effort"] != "low":

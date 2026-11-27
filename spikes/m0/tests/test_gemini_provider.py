@@ -135,7 +135,15 @@ def test_http_errors_say_status_and_code_only(monkeypatch):
     monkeypatch.setattr("urllib.request.urlopen", quota)
     c = complete(GeminiProvider("test-key"))
     assert c.error == "Gemini: HTTP 429 (quota_exceeded)" and "secret" not in c.error and "test-key" not in c.error
-    assert out_reason("gemini", c.error) == "credit"
+    # PB-132 fix round 1: the words "quota_exceeded" alone no longer mean no credit (Google's per-minute reason
+    # RESOURCE_QUOTA_EXCEEDED contains them); a daily QuotaFailure does (tests/test_no_credit_pb132.py)
+    assert out_reason("gemini", c.error) is None
+
+    def daily(*a, **k):
+        raise http_error(429, {"error": {"code": 429, "status": "RESOURCE_EXHAUSTED", "details": [
+            {"violations": [{"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]}]}})
+    monkeypatch.setattr("urllib.request.urlopen", daily)
+    assert out_reason("gemini", complete(GeminiProvider("k")).error) == "quota"     # PB-132 fix round 8
 
     def plain(*a, **k):
         raise http_error(429, {"error": {"code": "rate_limit_exceeded"}})

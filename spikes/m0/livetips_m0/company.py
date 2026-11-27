@@ -1,9 +1,10 @@
-"""PB-118 (SX9, sales pilot 25.11): the Company playbook, an organization's own knowledge for HELP NOW and tips.
+"""PB-118 (SX9, sales pilot 25.11) + PB-133: the Company playbook, an organization's own knowledge for HELP NOW and tips.
 
-One folder per organization on this Mac (the app keeps it in Application Support/Pacenote/company/<org>): the
-company's site pages (read with Research this website, G6, into web/<site>), case studies, services and standard
-answers. It is added once and every call of that organization searches it; nothing is read from the internet
-during a call (the site is read only from Settings, never while a call is being recorded).
+The playbook lives on the Pacenote server, one per team organization, managed by its owners and admins in the console
+(owner decision 26.11). The app keeps a text copy per organization on this Mac (Application Support/LiveTips/company/
+<org>, one .md per file or link, synced in the background and never during a call) and gives the call its folder as
+company_playbook.dir. This module only searches that copy: nothing is read from the internet or the server during a
+call, and the server sends nothing to an AI.
 
 Rules:
 - Org-wide, never client evidence: the playbook is searched on its own, with no client scope (PB-70/PB-73 scope
@@ -17,7 +18,7 @@ Rules:
     playbook_dir(cfg) -> str or ""                       the call's playbook folder (cfg company_playbook.dir)
     search(dir, question, queries, k, budget, max_s)     passages, src "Company playbook › <file>"
     block(snips, configured) -> str                      the text the tip and HELP NOW events get
-CLI: python -m livetips_m0.company init --dir D | list --dir D | search --dir D --q TEXT
+CLI: python -m livetips_m0.company list --dir D | search --dir D --q TEXT
 """
 from __future__ import annotations
 
@@ -30,9 +31,6 @@ from typing import List, Optional
 
 LABEL = "Company playbook"
 SEP = " › "
-SUBDIRS = ("cases", "services", "web")
-ANSWERS = "answers.md"
-
 NO_INVENT = ("Never state a company fact (a case, a client, a rate, a service, a number, a team size) that is not "
              "written in this context; when the question needs one and nothing here holds it, say plainly that there "
              "is no evidence for it instead of a claim. This limits company claims only; every other output rule stays.")
@@ -43,24 +41,6 @@ HEADER = ("COMPANY PLAYBOOK (our own organization's knowledge: site pages, case 
           "question. " + NO_INVENT + "\n")
 
 NO_EVIDENCE = "COMPANY PLAYBOOK: nothing in it matches this question. " + NO_INVENT
-
-README = """# Company playbook
-
-What Pacenote may say about your company during every call of this organization: HELP NOW, typed questions and
-live tips look here before they say there is no data. Nothing here is read from the internet during a call.
-
-- `answers.md`: standard answers. One `## question or topic` per answer, the answer below it.
-- `cases/`: case studies, one file each (what the client needed, what you did, the result in numbers).
-- `services/`: what you offer, rates, terms.
-- `web/`: pages of your site, read with Settings > AI > Company playbook > Read website.
-
-Put here only what you would show any client: this folder is shared by every call of the organization and is never
-filtered by client. Text files (.md, .txt) are searched.
-"""
-
-# no claim in the template: a fresh answers.md must never give the model a company fact (the format is in the README)
-ANSWERS_TEMPLATE = ""
-
 
 def playbook_dir(cfg: Optional[dict]) -> str:
     """The call's playbook folder (the app sends company_playbook.dir), "" when none or not a folder."""
@@ -82,21 +62,8 @@ def inside(path: str, folder: str) -> bool:
     return a == b or a.startswith(b.rstrip(os.sep) + os.sep)
 
 
-def init(folder: str) -> str:
-    """Creates the folder with its README, answers.md and the three subfolders; existing files are never touched."""
-    root = Path(folder).expanduser()
-    root.mkdir(parents=True, exist_ok=True)
-    for sub in SUBDIRS:
-        (root / sub).mkdir(exist_ok=True)
-    for name, text in (("README.md", README), (ANSWERS, ANSWERS_TEMPLATE)):
-        p = root / name
-        if not p.exists():
-            p.write_text(text, encoding="utf-8")
-    return str(root)
-
-
 def files(folder: str) -> List[str]:
-    """The searchable files of the playbook (relative paths), without its README."""
+    """The searchable files of the playbook copy (relative paths)."""
     if not folder or not Path(folder).is_dir():
         return []
     from .sheet.lookup import walk_files
@@ -140,13 +107,11 @@ def block(snips: List[dict], configured: bool) -> str:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="livetips_m0.company")
-    ap.add_argument("command", choices=("init", "list", "search"))
+    ap.add_argument("command", choices=("list", "search"))
     ap.add_argument("--dir", required=True)
     ap.add_argument("--q", default="")
     a = ap.parse_args(argv)
-    if a.command == "init":
-        out = {"ok": True, "dir": init(a.dir)}
-    elif a.command == "list":
+    if a.command == "list":
         out = {"ok": True, "files": files(a.dir)}
     else:
         out = {"ok": True, "passages": search(a.dir, a.q)}
