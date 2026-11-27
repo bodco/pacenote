@@ -415,3 +415,117 @@ def test_the_gate_switched_off_holds_nothing(tmp_path):
     _, timing = _out(tmp_path)
     assert not [s for s in timing if str(s.get("outcome", "")).startswith("topic_")], timing
     assert not eng.topic_gate.judge({"topic": TOPICS[0]}, Q2, 36050.0, "x")[0]
+
+
+# ---------- review round 3: the PM's own question and the engine's own ask search ----------
+NO = {"kind": "tip", "topic": "Ledgerly sync scope", "phrase": "Ledgerly sync was not in Stage 4, it is planned later."}
+YES = {"kind": "answer", "uid": "d1", "q": "Was the Ledgerly sync in Stage 4?",
+       "gist": "🔎 Yes, Ledgerly sync was in Stage 4.", "phrase": "Ledgerly sync was in Stage 4."}
+
+
+def _retracts(d):
+    return [t["uid"] for t in _out(d)[0] if t.get("kind") == "retract"]
+
+
+def test_the_answer_to_the_pms_question_takes_away_the_card_it_contradicts(tmp_path):
+    """Before: the answer to a typed question (never held) was only remembered, so the card on screen that said the
+    opposite a few seconds earlier stayed next to it ("not in Stage 4" and "in Stage 4")."""
+    eng, _ = _meeting_engine(tmp_path, _resp())
+    with eng.lock:
+        eng.topic_gate.record(dict(NO, uid="t1"), YES["q"], 36001.0, "t1")
+    assert eng._answer_held(dict(YES), YES["q"], "ask", 36010.0) is False
+    assert _retracts(tmp_path) == ["t1"]
+    # a card more than a minute old is not taken away
+    old = tmp_path / "old"
+    eng2, _ = _meeting_engine(old, _resp())
+    with eng2.lock:
+        eng2.topic_gate.record(dict(NO, uid="t1"), "", 36001.0, "t1")
+    eng2._answer_held(dict(YES), YES["q"], "ask", 36070.0)
+    assert _retracts(old) == []
+
+
+def test_a_typed_answer_gets_a_uid_and_its_search_answer_replaces_it(tmp_path, monkeypatch):
+    """The call's own case: the quick answer to the PM's typed question said no, the search for the same question 6 s
+    later said yes. The quick answer had no uid, so nothing could take it away; now it has one and goes."""
+    from livetips_m0 import deep
+
+    def resp(model, user):
+        return json.dumps({"gist": "🎯 Ledgerly sync was not in Stage 4, it moved", "level": "red", "topic": "ask",
+                           "phrase": "Ledgerly sync was not in Stage 4.", "answered": False})
+    eng, clock = _meeting_engine(tmp_path, resp, deep_lookup=True)
+    eng._lookup_ok = lambda: True
+    eng._prep_provider = lambda: None
+    eng._project_snippets = lambda *a, **k: []
+    started = []
+    eng._start_deep = lambda q, kind, auto=False: started.append((q, kind))
+    eng.on_request("ask", YES["q"])
+    for f in list(eng.futures):
+        f.result(timeout=5)
+    typed = [t for t in _out(tmp_path)[0] if t.get("kind") == "answer"]
+    assert typed and typed[0]["uid"].startswith("r") and typed[0]["gist"].startswith("🎯 Ledgerly"), typed
+    assert started and started[0][1] == "ask", started
+    monkeypatch.setattr(deep, "local_lookup", lambda *a, **k: {"answered": True, "gist": "Yes, Ledgerly sync was in Stage 4.",
+                                                               "phrase": "Ledgerly sync was in Stage 4."})
+    clock["t"] += 6
+    eng._run_deep(started[0][0], "ask", [])
+    tips, _ = _out(tmp_path)
+    assert _retracts(tmp_path) == [typed[0]["uid"]], tips
+    assert tips[-1].get("kind") == "answer" and tips[-1]["gist"].startswith("🔎 Yes"), tips[-1]
+
+
+def test_no_ready_answer_is_not_a_no():
+    """Before: the English placeholder "No ready answer, searching" read as a "no", so a "yes" card on the same
+    question within a minute was held as a contradiction."""
+    from livetips_m0.engine import no_ready_answer
+    for uk in (False, True):
+        c = dict(no_ready_answer("ask", uk), kind="answer", q=YES["q"])
+        assert tg.verdict(c) == 0 and not tg.contradicts(c, YES)
+
+
+def test_an_interview_call_takes_nothing_away(tmp_path):
+    eng, _ = _meeting_engine(tmp_path, _resp(), call_type="interview", hiring_role="interviewer")
+    with eng.lock:
+        eng.topic_gate.record(dict(NO, uid="t1"), "", 36001.0, "t1")
+    eng._answer_held(dict(YES), YES["q"], "ask", 36010.0)
+    assert _retracts(tmp_path) == []
+
+
+def test_the_search_a_question_to_the_pm_starts_by_itself_is_gated(tmp_path):
+    """Before: the search _asks_to_tips starts for a question to the PM ran as kind "ask", the typed kind, so its
+    answer was never held as a repeat (the replay did hold it: a 🔎 answer counts as searched there)."""
+    from livetips_m0.transcript import parse_line
+    eng, _ = _meeting_engine(tmp_path, _resp())
+    with eng.lock:
+        eng.topic_gate.record({"kind": "tip", "topic": "Ledgerly and Bluebird prices", "phrase": "Price sync is planned."},
+                              Q1, 36001.0, "t1")
+    started = []
+    eng._start_deep = lambda q, kind, auto=False: started.append((q, kind, auto))
+    eng.prompt._brief = "(no brief)"
+    eng._submit_tip = lambda *a, **k: None
+    line = parse_line(Q2, 5, "Me")
+    eng.history.append(line)
+    eng._asks_to_tips({"asks": [{"type": "question", "t": line.t, "what": "Ledgerly and Bluebird prices"}]}, [line])
+    assert started == [("Ledgerly and Bluebird prices", "ask", True)], started
+    repeat = {"kind": "answer", "q": "Ledgerly and Bluebird prices", "gist": "🔎 Price sync is planned."}
+    assert eng._answer_held(dict(repeat), repeat["q"], "auto_ask", 36020.0) is True
+    assert eng._answer_held(dict(repeat), repeat["q"], "ask", 36021.0) is False    # typed: never held
+
+
+def test_replay_the_search_for_a_typed_question_replaces_the_quick_answer(tmp_path):
+    q = YES["q"]
+    cards = [{"kind": "answer", "engine": "app", "q": q, "src": "10:00:00", "at": "10:00:02", "level": "red",
+              "gist": "🎯 Mike asks if Ledgerly sync was in Stage 4: no, it moved.",
+              "note": "searching the project folder, about 1 min"},
+             {"kind": "answer", "engine": "app", "q": q, "src": "10:00:02", "at": "10:00:08", "level": "info",
+              "gist": "🔎 Yes, Ledgerly sync was in Stage 4."}]
+    md = _saved_call(tmp_path, cards, [("10:00:00", "Other [S2] (en)", q)])
+    _, _, after, dropped = tg.load_saved(md)
+    assert [c["gist"][:5] for c in after if c.get("kind") == "answer"] == ["🔎 Yes"], after
+    assert [d["_why"] for d in dropped] == ["contradicted_later"]
+    # a typed answer without "searching": a search on its question is the engine's quiet one, gated as live
+    cards[0].pop("note")
+    (tmp_path / "quiet").mkdir()
+    md2 = _saved_call(tmp_path / "quiet", cards, [("10:00:00", "Other [S2] (en)", q)])
+    _, _, after2, dropped2 = tg.load_saved(md2)
+    assert [d["gist"][:5] for d in dropped2] == ["🔎 Yes"] and dropped2[0]["_why"] != "contradicted_later"
+    assert [c["gist"][:5] for c in after2 if c.get("kind") == "answer"] == ["🎯 Mik"]

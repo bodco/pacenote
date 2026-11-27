@@ -200,7 +200,9 @@ def verdict(card: dict) -> int:
     text = claim_text(card)
     if card.get("kind") == "answer" and ":" in text.split(".")[0]:
         text = text.split(":", 1)[1]           # "<who> asks if ...: no, ..." the answer follows the colon
-    ws = [w.lower() for w in _words(text)[:1]]
+    ws = [w.lower() for w in _words(text)[:2]]
+    if ws[:2] == ["no", "ready"]:              # "No ready answer, searching" (engine.no_ready_answer) is no answer
+        return 0
     return 1 if ws and ws[0] in YES else (-1 if ws and ws[0] in NO else 0)
 
 
@@ -325,6 +327,16 @@ class TopicGate:
                 return "contradicts"
         return None
 
+    def contradicted(self, card: dict, now: float, uid: str = "") -> List[Shown]:
+        """The cards shown in the last minute that this one says the opposite of. For an answer to the PM's own
+        question (never held): the engine takes these away, so the two are never on screen together."""
+        if not self.enabled:
+            return []
+        w = float(self.cfg["contradiction_window_s"])
+        n = int(self.cfg["contradiction_anchors_min"])
+        return [s for s in self.shown if s.uid != uid and s.card is not card and now - s.at <= w
+                and contradicts(s.card, card, n, float(self.cfg["topic_overlap_min"]))]
+
     # ---- the bookkeeping
     def record(self, card: dict, line_text: str, now: float, uid: str = "", reask: bool = False,
                theirs: bool = False) -> None:
@@ -333,7 +345,7 @@ class TopicGate:
         other side's."""
         if not self.enabled:
             return
-        uid = uid or str(id(card))
+        uid = uid or "_" + str(id(card))      # "_": no uid of its own, a retract can not take it away
         self.shown = [s for s in self.shown if s.uid != uid and now - s.at <= float(self.cfg["contradiction_window_s"])]
         self.shown.append(Shown(uid, now, card))
         key = topic_key(card)
@@ -439,6 +451,9 @@ def is_gated(r: dict) -> Optional[str]:
     return None
 
 
+SEARCHING = re.compile(r"searching the project folder|шукаю (?:глибше )?в пап", re.I)
+
+
 def replay(recs: List[dict], lines: list, team: set, cfg: dict, trace: Optional[list] = None) -> Tuple[List[dict], List[dict]]:
     """(the rows a live gate would have written, the dropped cards with why). Lines and cards go in time order; a
     partial row is judged with its full row (the same uid) and both stay or go together."""
@@ -451,8 +466,15 @@ def replay(recs: List[dict], lines: list, team: set, cfg: dict, trace: Optional[
     pending = sorted(((hms_to_s(ln.t) or 0, ln) for ln in lines if ln.speaker == "me" or ln.stag in team),
                      key=lambda x: x[0])
     out, dropped, decided = [], [], {}
+    # the PM's typed questions whose answer said "searching" (engine.with_deep_note): that search's answer is the
+    # answer to the PM's question too (never held, it takes away the cards it contradicts)
+    typed_q = set()
     for r in recs:
         kind = is_gated(r)
+        if kind == "typed" and r.get("q") and SEARCHING.search(str(r.get("note") or "")):
+            typed_q.add(str(r["q"]))
+        elif kind == "searched" and str(r.get("q") or "") in typed_q:
+            kind = "typed"
         uid = r.get("uid") or ""
         if r.get("kind") == "retract" and uid:
             gate.forget(uid)
@@ -499,6 +521,15 @@ def replay(recs: List[dict], lines: list, team: set, cfg: dict, trace: Optional[
         if rep:
             card = demote(dict(card))
         gate.record(card, trigger, at, uid, reask=rep, theirs=theirs)
+        if kind == "typed":                     # never held: the cards it says the opposite of are taken away
+            for s in gate.contradicted(card, at, uid):
+                gate.forget(s.uid)
+                n = len(out)
+                out[:] = [x for x in out if not (x is s.card or (not s.uid.startswith("_") and x.get("uid") == s.uid))]
+                if len(out) < n:
+                    dropped.append(dict(s.card, _why="contradicted_later"))
+                if not s.uid.startswith("_"):
+                    decided[s.uid] = False
         if uid:
             decided[uid] = card
         out.append(dict(r, level=card.get("level"), gist=card.get("gist")) if r.get("partial") else card)

@@ -11,7 +11,10 @@ Pacenote. Earlier versions are described in the commit messages and in
   new number, and at most 3 while it stays alive; once you or a teammate (a voice on Our side) answered it aloud,
   follow-ups stop, except a new direct question to you in new words (shown orange). A card on a topic already
   answered is never red: red stays for a new direct question. A card that says the opposite of one shown in the last minute on the same fact ("X was in Phase 2" and
-  "X was not in Phase 2") is not shown. This covers the automatic tips, the "heard, searching" card and the answers of
+  "X was not in Phase 2") is not shown; when the later one is the answer to your own question (always shown), the
+  earlier automatic tip, "heard, searching" card or quick "searching" answer is taken away instead (on that call the
+  quick answer to a typed question said "no" and its folder search said "yes" 6 seconds later, both stayed on
+  screen). This covers the automatic tips, the "heard, searching" card and the answers of
   the searches Pacenote starts by itself; HELP NOW, your typed questions and anything on an interview call (with
   your role set) are never held. Two subjects of one product ("Ledgerly pricing" and "Ledgerly roadmap") are two
   topics, not one. No extra AI call, tips come as fast as before. On that saved call the same cards through the new

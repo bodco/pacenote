@@ -2177,11 +2177,18 @@ class Engine:
         item = request_item(obj, kind, text, span["src"], done, sources=getattr(self.prompt, "fact_sources", None))
         if kind == "ask":
             self._log_ask(text, obj)
+        # PB-105: a typed answer that says "searching" gets a uid (as the heard card has), so the search's answer that
+        # says the opposite can take it away; request_item does not copy the mark
+        if kind == "ask" and obj.pop("_searching", False) and self.topic_gate.enabled:
+            item["uid"] = "r{}-{}".format(line.line_id, int(done * 1000) % 1000000)
+        gone: List[str] = []
         with self.lock:
             self.tips.append(item)
             if kind in ("ask", "sos"):         # PB-105: never held, remembered for the automatic cards after it
-                self.topic_gate.record(dict(item, q=text or self._open_question(line)), text, done)
+                gone = self._topic_supersede(item, text or self._open_question(line), done)
         self.out_tips.write(item)
+        for uid in gone:
+            self._retract(uid)
         span.update({"outcome": "emitted", "emit_at": done, "tip_ms": c.ms(c.t_done), "error": c.error})
         self.out_timing.write(span)
 
@@ -2272,6 +2279,7 @@ class Engine:
         if unanswered and kind in ("ask", "sos") and self.cfg.get("deep_lookup", True) and self._lookup_ok():
             self._start_deep(query, kind)
             obj["note"] = with_deep_note(obj.get("note"), uk, fast=self.agent_fast())
+            obj["_searching"] = True          # PB-105: its search's answer may take this card away (_run_request)
         elif want and kind == "ask" and self.cfg.get("deep_lookup", True) and self._lookup_ok():
             self._start_deep(query, "quiet")
         obj.pop("search", None)
@@ -2390,7 +2398,7 @@ class Engine:
         span["rate_exempt"] = True
         self._run_tip(line, "topic_primer", span)
 
-    def _start_deep(self, question: str, kind: str) -> None:
+    def _start_deep(self, question: str, kind: str, auto: bool = False) -> None:
         if not self.cfg.get("deep_lookup", True) or not question.strip():
             return
         with self.lock:
@@ -2401,9 +2409,9 @@ class Engine:
             self.deep_running = running + 1
             self.deep_count = done + 1
             tail = ["{}: {}".format(h.speaker, h.text) for h in list(self.history)[-8:]]
-        threading.Thread(target=self._run_deep, args=(question, kind, tail), daemon=True).start()
+        threading.Thread(target=self._run_deep, args=(question, kind, tail, auto), daemon=True).start()
 
-    def _run_deep(self, question: str, kind: str, tail: List[str]) -> None:
+    def _run_deep(self, question: str, kind: str, tail: List[str], auto: bool = False) -> None:
         from . import deep
         uk = self._ui_uk()
         t0 = self.clock()
@@ -2472,7 +2480,8 @@ class Engine:
         out = {"schema_version": 1, "engine": "app", "t": s_to_hms(done), "src": s_to_hms(t0), "kind": "answer",
                "q": question.split(" | ")[0], "at": s_to_hms(done), **body}
         out = {k: v for k, v in out.items() if v not in ("", [], None)}
-        if self._answer_held(out, question, kind, done):
+        # PB-105: auto, a search the engine started for a question to the PM, is gated like its own searches
+        if self._answer_held(out, question, "auto_ask" if auto else kind, done):
             return
         if kind in ("ask", "quiet"):
             self._log_ask(question, out)
@@ -2609,24 +2618,42 @@ class Engine:
             self.tips.append(out)
         self.out_tips.write(out)
 
+    def _topic_supersede(self, card: dict, question: str, now: float) -> List[str]:
+        """PB-105, under self.lock: an answer to the PM's own question (typed, HELP NOW, the search for a typed one) is
+        never held. It is remembered for the cards after it, and the cards of the last minute it says the opposite of
+        are taken away (the uids to retract after the lock), so two contradicting cards are never on screen together.
+        Not on an interview call (nothing is held or taken away there)."""
+        c = dict(card, q=question)
+        uid = str(card.get("uid") or "")
+        self.topic_gate.record(c, question, now, uid)
+        if meeting_role(self.meta()):
+            return []
+        return [s.uid for s in self.topic_gate.contradicted(c, now, uid) if not s.uid.startswith("_")]
+
     def _answer_held(self, out: dict, question: str, kind: str, now: float) -> bool:
         """PB-105 (rules/diet.yaml > topic_gate): True when a search's answer is not shown. The engine's own searches
-        (quiet, proactive) pass the topic gate (with a number or a name the topic has not shown) and the contradiction
-        check, and one shown on a topic already shown is one of its re-asks (as in the replay); the answer to a heard
-        card only the
-        contradiction check (the heard card passed the gate), and a held one takes its heard card away. The answer to a
-        typed question and HELP NOW is never held, only remembered for the cards after it."""
+        (quiet, proactive, auto_ask: the search a question to the PM starts by itself) pass the topic gate (with a
+        number or a name the topic has not shown) and the contradiction check, and one shown on a topic already shown
+        is one of its re-asks (as in the replay); the answer to a heard card only the contradiction check (the heard
+        card passed the gate), and a held one takes its heard card away. The answer to a typed question and HELP NOW
+        is never held: it takes away the cards it contradicts (_topic_supersede)."""
         uid = str(out.get("uid") or "")
+        gone: List[str] = []
         with self.diet_lock, self.lock:
             why, rep = None, False
             if meeting_role(self.meta()):       # an interview call: nothing is held (as its tips, _topic_judge)
                 kind = "typed"
-            if kind in ("quiet", "proactive"):  # no line of its own: shown when it brings a new number or name
+            searched = kind in ("quiet", "proactive", "auto_ask")
+            if searched:                        # no line of its own: shown when it brings a new number or name
                 why, rep = self.topic_gate.judge(out, question, now, uid, searched=True)
-            if not why and kind in ("quiet", "proactive", "heard"):
+            if not why and (searched or kind == "heard"):
                 why = self.topic_gate.contradiction(out, now, uid)
-            if not why:                         # a searched answer on a shown topic is one of its re-asks (replay too)
+            if not why and kind in ("ask", "sos"):
+                gone = self._topic_supersede(out, question, now)
+            elif not why:                       # a searched answer on a shown topic is one of its re-asks (replay too)
                 self.topic_gate.record(out, question, now, uid, reask=rep)
+        for u in gone:
+            self._retract(u)
         if not why:
             return False
         self.out_timing.write({"outcome": why, "route": "answer_" + kind, "src": out.get("src"), "emit_at": now})
@@ -2832,7 +2859,7 @@ class Engine:
             # 2026-10-27 (owner): with no preparation, a question to the PM also starts a search of the project
             # folder at once, so the answer may be there before the PM has to ask for it.
             if a.get("type") == "question" and (getattr(self.prompt, "_brief", "") or "(no brief)").strip() == "(no brief)":
-                self._start_deep(a.get("what", ""), "ask")
+                self._start_deep(a.get("what", ""), "ask", auto=True)
             elif a.get("type") == "question":
                 self._maybe_proactive(a.get("what", ""), a.get("who") or self.speakers.who(line))   # 0.9.6 point 2
 
