@@ -152,12 +152,25 @@ struct SeriesView: View {
     @ObservedObject var register = Register.shared
     @ObservedObject private var seriesStore = CallSeriesStore.shared      // PB-109
     @Environment(\.pnTheme) private var t
-    @State private var allCalls = false
+    @State var allCalls = false
 
-    private struct SinceRow: Identifiable { let id = UUID(); let kind: String; let text: String }
+    struct SinceRow: Identifiable { let id = UUID(); let kind: String; let text: String }
 
-    var body: some View {
-        Group {
+    /// PB-77: everything the page shows, for both layouts (the calls newest first, what changed, the open items).
+    struct SeriesData {
+        let calls: [CallHistory.Record]
+        let df: DateFormatter
+        let manualName: String
+        let latest: CallHistory.Record?, prev: CallHistory.Record?
+        let newKey: String
+        let open: [Commitment]
+        let since: [SinceRow]
+        let lingering: [(text: String, calls: Int, since: Date)]
+        let reg: [(date: String, title: String, who: String)]
+        let next: CalendarService.CalEvent?
+    }
+
+    var data: SeriesData {
         let calls = CallPageView.series(of: record)          // newest first
         let df = CallPageView.fmt("EEEdMMM")
         let folder = CallLayout.liveFolder(of: record.file)
@@ -182,6 +195,16 @@ struct SeriesView: View {
         let lingering = SeriesWindow.lingering(calls)
         let reg = NotionAutoAdd.active(PyTool.project(of: record.file).project)
         let next = CalendarService.shared.events.first { $0.start > Date() && titleKeys.contains(EditLog.seriesKey($0.title)) }
+        return SeriesData(calls: calls, df: df, manualName: manualName, latest: latest, prev: prev, newKey: newKey, open: open,
+                          since: since, lingering: lingering, reg: reg, next: next)
+    }
+
+    var body: some View {
+        Group {
+        if t.style == .volya { volyaBody } else {      // PB-77: Volya/VolyaSeries.swift
+        let d = data
+        let (calls, df, manualName, latest, prev, newKey, open, since, lingering, reg, next) =
+            (d.calls, d.df, d.manualName, d.latest, d.prev, d.newKey, d.open, d.since, d.lingering, d.reg, d.next)
         VStack(spacing: 0) {
             PageBackBar(crumb: L("series.crumb", ["project": record.project])) {
                 if let n = next { Text(t.caps ? L("series.next", ["date": df.string(from: n.start)]).uppercased() : L("series.next", ["date": df.string(from: n.start)]))
@@ -254,9 +277,13 @@ struct SeriesView: View {
             }
         }
         .background(PN.C.bg)
+        }
     }
         .trackScreen("series")
     }
+
+    /// PB-77: the decisions of one call of the series (its outcome file), for the Volya timeline.
+    func callDecisions(_ c: CallHistory.Record) -> [String] { CallOutcome.read(transcript: c.file)?.decisions ?? [] }
 
     private var none: some View { Text(L("page.tasks.none")).font(t.homeText(15)).foregroundStyle(PN.C.text3).pageRow() }
 

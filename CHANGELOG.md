@@ -5,6 +5,21 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Volya layouts for group 1: Home, the menu bar and the screens opened from Home (PB-77, step 4 of 4).** With Volya on,
+  the header of Home rebuilds itself in a narrow window (down to its 680 pt minimum): first the buttons become icons and
+  the problems a count, then the header takes two rows, so New call, Settings and the other actions always stay on screen,
+  also in Ukrainian. The menu bar panel, Tracker, Statistics, All past calls, a series, the Team tab, the notices, the
+  questions such as End call? and the AI status now have their Volya layouts too: white cards, state chips with a word
+  (Ready, Needs you, Recording), filters and tabs as chips or one segmented group, and the numbers of Statistics as chips
+  instead of big figures. End call is a link in the menu bar panel and a question's confirm button is never red. Same data
+  and same buttons as before; Roadbook and Broadsheet are unchanged. Still on the current layouts in Volya: call pages,
+  preparation, Settings and onboarding (groups 2 to 5).
+- **Volya layout on the Home window (PB-77, group 1 of the app screens, step 4 of 4 started).** With Volya on, Home no
+  longer keeps today's layout in new colours: the tabs are chips, the next call is one white card (the time to it and
+  its state are chips, there is no big number), the rest of today is a second card, Recent calls is a white card with a
+  state chip per call, and This week is the one deep blue panel (a glass card in Dark). "Nothing else today" shows
+  only its one existing line, and End call is a plain link, not red. Same data and same buttons as before, only the
+  layout differs. Roadbook and Broadsheet are unchanged.
 - **Tips stop repeating the same answer (PB-105).** When the other side kept asking about one subject, a card with
   the same answer came every 10 to 30 seconds (on one client call 64 tips and answers, up to 18 on one subject). Now
   a topic that got a card in the last 3 minutes gets another only when the other side asks again with new wording or a

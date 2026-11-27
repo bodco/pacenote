@@ -11,15 +11,15 @@ import SwiftUI
 struct StatsScreen: View {
     @ObservedObject var history = CallHistory.shared
     @ObservedObject var ai = AIStatusModel.shared
-    @AppStorage("statsPeriod") private var period = "week"
+    @AppStorage("statsPeriod") var period = "week"
     @AppStorage("statsScope2") private var scope = ""
     @AppStorage("statsSales") private var salesOnly = false
     @State private var from = Calendar.current.date(byAdding: .day, value: -13, to: Date()) ?? Date()
     @State private var to = Date()
-    @State private var day: Date? = StatsScreen.shotDay
-    @State private var allCalls = false
+    @State var day: Date? = StatsScreen.shotDay
+    @State var allCalls = false
     @Environment(\.pnTheme) private var t
-    @State private var width: CGFloat = 1280
+    @State var width: CGFloat = 1280
     private var wide: Bool { width >= 900 }
     /// 0.25 (QA): the Ukrainian title and period buttons are longer; below this they go to their own row
     private var headWide: Bool { width >= (L10n.lang == "uk" ? 1180 : 900) }
@@ -72,7 +72,7 @@ struct StatsScreen: View {
         }
     }
 
-    private func model() -> Model {
+    func model() -> Model {
         var m = Model()
         let (rs, re) = range()
         m.rangeStart = rs; m.rangeEnd = re
@@ -128,7 +128,7 @@ struct StatsScreen: View {
         return hex.map { Color(pnHex: $0) }
     }
 
-    private func color(_ key: String, _ m: Model) -> Color {
+    func color(_ key: String, _ m: Model) -> Color {
         let p = palette
         guard !key.isEmpty, let i = m.legend.firstIndex(where: { $0.key == key }) else { return p[3] }
         return p[min(i, 3)]
@@ -137,6 +137,14 @@ struct StatsScreen: View {
     // MARK: body
 
     var body: some View {
+        Group {
+            if t.style == .volya { volyaBody } else { standardBody }      // PB-77: Volya/VolyaStats.swift
+        }
+        .onAppear { history.fillDetails(); ai.refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: StatsScreen.shotNote)) { _ in day = StatsScreen.shotDay; allCalls = false }
+    }
+
+    private var standardBody: some View {
         let m = model()
         return VStack(spacing: 0) {
             PageBackBar(crumb: L("home.week.detailsTitle"))
@@ -167,8 +175,6 @@ struct StatsScreen: View {
             }
         }
         .background(PN.C.bg)
-        .onAppear { history.fillDetails(); ai.refresh() }
-        .onReceive(NotificationCenter.default.publisher(for: StatsScreen.shotNote)) { _ in day = StatsScreen.shotDay; allCalls = false }
     }
 
     // MARK: head
@@ -178,7 +184,7 @@ struct StatsScreen: View {
             .tracking(t.style == .classic ? 0 : t.lblTrack * size).foregroundStyle(PN.C.text3)
     }
 
-    private func short(_ d: Date, _ f: String) -> String { CallPageView.fmt(f).string(from: d) }
+    func short(_ d: Date, _ f: String) -> String { CallPageView.fmt(f).string(from: d) }
 
     /// A fixed pattern ("EEE d MMM"), so a range reads "Mon 16 - Sun 22 Nov" (the templates add a comma in English).
     private func pattern(_ d: Date, _ p: String) -> String {
@@ -187,7 +193,7 @@ struct StatsScreen: View {
     }
 
     /// "Mon 16 - Sun 22 Nov · compared with the week before".
-    private func metaLine(_ m: Model) -> String {
+    func metaLine(_ m: Model) -> String {
         let last = cal.date(byAdding: .day, value: -1, to: m.end) ?? m.start
         let span: String
         if cal.isDate(m.start, inSameDayAs: last) { span = pattern(m.start, "EEE d MMM") }
@@ -245,7 +251,7 @@ struct StatsScreen: View {
         return L("stats.allProjects")
     }
 
-    private var scopeMenu: some View {
+    var scopeMenu: some View {
         let reg = ProjectRegistry.load(from: AppPaths.projects)
         let projects = reg.projects.filter { $0.status != "archived" }.map { ($0.slug, $0.name) }.sorted { $0.1.lowercased() < $1.1.lowercased() }
         let wss = reg.workspaces.map(\.name).sorted()
@@ -256,13 +262,14 @@ struct StatsScreen: View {
             Divider()
             Toggle(L("stats.salesOnly"), isOn: $salesOnly)
         } label: {
-            HomeField(text: scopeName + (salesOnly ? " · " + L("stats.salesOnly") : ""), height: 30)
+            if t.style == .volya { volyaScopeLabel(scopeName + (salesOnly ? " · " + L("stats.salesOnly") : "")) }      // PB-77
+            else { HomeField(text: scopeName + (salesOnly ? " · " + L("stats.salesOnly") : ""), height: 30) }
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
         .accessibilityLabel(L("stats.scope") + ": " + scopeName)
     }
 
-    private var customDates: some View {
+    var customDates: some View {
         HStack(spacing: 10) {
             DatePicker(L("stats.from"), selection: $from, displayedComponents: .date).fixedSize()
             DatePicker(L("stats.to"), selection: $to, displayedComponents: .date).fixedSize()
@@ -273,7 +280,7 @@ struct StatsScreen: View {
 
     // MARK: the big numbers
 
-    private struct KPI: Identifiable { var id: String { label }; let label: String; let n: String; let unit: String; let sub: String }
+    struct KPI: Identifiable { var id: String { label }; let label: String; let n: String; let unit: String; let sub: String }
 
     private func hm(_ m: Double) -> (String, String) {
         let v = Int(m.rounded())
@@ -285,7 +292,7 @@ struct StatsScreen: View {
         return L("stats.vs." + k, ["d": d])
     }
 
-    private func kpiList(_ m: Model) -> [KPI] {
+    func kpiList(_ m: Model) -> [KPI] {
         let mins = m.this.reduce(0) { $0 + ($1.minutes ?? 0) }, prevMins = m.prev.reduce(0) { $0 + ($1.minutes ?? 0) }
         let dc = m.this.count - m.prev.count
         let none = m.prev.isEmpty ? (m.this.isEmpty ? "" : L("stats.noneBefore")) : nil      // nothing to compare with
@@ -378,7 +385,7 @@ struct StatsScreen: View {
         Rectangle().fill(c).frame(width: 12, height: 12).overlay(Rectangle().strokeBorder(PN.C.field, lineWidth: 1)).accessibilityHidden(true)
     }
 
-    private func bars(_ m: Model) -> some View {
+    func bars(_ m: Model) -> some View {
         let maxM = max(1, m.bars.map(\.total).max() ?? 1)
         let many = m.bars.count > 10
         let plot: CGFloat = 210
@@ -459,7 +466,8 @@ struct StatsScreen: View {
 
     // MARK: the right column
 
-    private func qualitySection(_ m: Model) -> some View {
+    /// PB-77: how the calls went (value, label, sub) and the decisions per call with and without a sheet; both layouts.
+    func quality(_ m: Model) -> (items: [(String, String, String)], perCall: String) {
         let ms = m.this.map { ($0, CallMetrics.shared.of($0.file)) }
         let shares = ms.compactMap { $0.1.talkShare }
         let open = ms.reduce(0) { $0 + $1.1.unanswered }
@@ -472,6 +480,11 @@ struct StatsScreen: View {
             (shares.isEmpty ? "-" : "\(Int((shares.reduce(0, +) / Double(shares.count) * 100).rounded()))%", L("stats.talkShare"), L("stats.talkShare.sub")),
             ("\(noDecision)", L("stats.noDecision"), L("stats.noDecision.sub", ["n": "\(m.this.count)"])),
             ("\(open)", L("stats.unanswered"), L("stats.unanswered.sub"))]
+        return (items, L("stats.perCall", ["a": perCall(prep), "b": perCall(noPrep)]))
+    }
+
+    private func qualitySection(_ m: Model) -> some View {
+        let (items, perCallLine) = quality(m)
         return VStack(alignment: .leading, spacing: 0) {
             PageSectionHead(title: L("stats.quality"))
             if m.this.isEmpty { Text(L("stats.empty")).font(t.homeText(15)).foregroundStyle(PN.C.text3).pageRow(10) } else {
@@ -488,7 +501,7 @@ struct StatsScreen: View {
                     .pageRow(12)
                     .accessibilityElement(children: .combine)
                 }
-                Text(.init(L("stats.perCall", ["a": perCall(prep), "b": perCall(noPrep)]))).font(t.homeText(15)).foregroundStyle(PN.C.text)
+                Text(.init(perCallLine)).font(t.homeText(15)).foregroundStyle(PN.C.text)
                     .fixedSize(horizontal: false, vertical: true).pageRow(12)
             }
         }
@@ -508,7 +521,8 @@ struct StatsScreen: View {
         return n > 0 ? (k, n, method) : nil
     }
 
-    private func shortSection(_ m: Model) -> some View {
+    /// PB-77: the period in short (label, value) and its title key; both layouts.
+    func shortFacts(_ m: Model) -> (facts: [(String, String)], key: String) {
         let mins = m.this.reduce(0) { $0 + ($1.minutes ?? 0) }
         let longest = m.this.max { ($0.minutes ?? 0) < ($1.minutes ?? 0) }
         let sales = m.this.filter { CallStats.isSales($0) }
@@ -520,8 +534,13 @@ struct StatsScreen: View {
             facts.append((L("stats.salesOnly"), "\(sales.count)" + (s.map { " · " + L("stats.salesKnown", ["method": $0.method.isEmpty ? SalesMethods.shared.label(SalesMethod.defaultKey) : $0.method, "k": "\($0.known)", "n": "\($0.total)"]) } ?? "")))
         }
         let k = day != nil || period == "today" ? "day" : period == "week" || period == "lastweek" ? "week" : period == "month" ? "month" : "period"
+        return (facts, "stats.short." + k)
+    }
+
+    private func shortSection(_ m: Model) -> some View {
+        let (facts, key) = shortFacts(m)
         return VStack(alignment: .leading, spacing: 0) {
-            PageSectionHead(title: L("stats.short." + k))
+            PageSectionHead(title: L(key))
             if facts.isEmpty { Text(L("stats.empty")).font(t.homeText(15)).foregroundStyle(PN.C.text3).pageRow(10) }
             ForEach(facts, id: \.0) { f in factRow(f.0, f.1, mono: false) }
         }
@@ -539,7 +558,8 @@ struct StatsScreen: View {
     }
 
     /// API spend of the month from the day ledger against the monthly limit, and the accounts' own usage reports.
-    private var aiSection: some View {
+    /// PB-77: API spend of the month against the limit, and the accounts' usage; both layouts.
+    var aiFacts: (spend: String, accounts: String) {
         let cfg = AppConfig.load(from: AppPaths.config)
         let now = Date()
         let ms = cal.dateInterval(of: .month, for: now)?.start ?? now
@@ -549,10 +569,16 @@ struct StatsScreen: View {
             guard let m = r.usage.range(of: "^\\d+%", options: .regularExpression) else { return nil }
             return r.name + " " + r.usage[m]
         }
+        return (cap > 0 ? L("stats.spendOf", ["spent": String(format: "$%.2f", spent), "cap": String(format: "$%.0f", cap)]) : String(format: "$%.2f", spent),
+                accounts.joined(separator: " · "))
+    }
+
+    private var aiSection: some View {
+        let f = aiFacts
         return VStack(alignment: .leading, spacing: 0) {
             PageSectionHead(title: L("stats.aiMonth")) { HomeLink(L("stats.usage")) { SettingsWindow.show(tab: "usage") } }
-            factRow(L("stats.apiSpend"), cap > 0 ? L("stats.spendOf", ["spent": String(format: "$%.2f", spent), "cap": String(format: "$%.0f", cap)]) : String(format: "$%.2f", spent), mono: true)
-            if !accounts.isEmpty { factRow(L("stats.accounts"), accounts.joined(separator: " · "), mono: true) }
+            factRow(L("stats.apiSpend"), f.spend, mono: true)
+            if !f.accounts.isEmpty { factRow(L("stats.accounts"), f.accounts, mono: true) }
         }
     }
 }
