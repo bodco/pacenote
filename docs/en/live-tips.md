@@ -3189,12 +3189,16 @@ side) is checked against the brief before it is shown:
   topic takes it only when it names no subject of its own: "The estimate is about 30 hours" after a Phase 4 line is
   cut, "Phase 3 took 120 hours" or "The Gatewall upgrade took 6 hours" is not. A date for a talk about the topic
   ("let's meet / talk / sync on Phase 4 next week", "let's discuss Phase 4 next week", "Про Фазу 4 поговоримо
-  наступного тижня") is no date of the topic.
+  наступного тижня") is no date of the topic. The number of a topic counts only next to its word ("Phase 4",
+  "Phases 3 and 4", "4 фаза"): "We spent 4 hours on Phase 2" says nothing about Phase 4.
 - **Dates.** "Today" and "yesterday" in a sentence about a fact the brief dates (a fix done on March 12) stay only when
   they match the call date; otherwise the explicit date replaces them ("updated yesterday" on a call of March 12 about
-  that fix becomes "updated on March 12"). A version number in the brief ("updated to version 8.3", "Node 20.11") is
-  never read as a date. "Do not raise" items are no ban: the answer the brief allows passes, and so does setting a
-  separate call about the topic ("a separate call about Phase 4 next week").
+  that fix becomes "updated on March 12"). Only a sentence about the dated fact itself is re-dated: "Stripe closed
+  the dispute yesterday" keeps its "yesterday" when the brief dates the Stripe webhook. A person the brief names in
+  Cyrillic ("(відповідальний: Девід)") is the same person in Latin letters, never a dated subject. A version number
+  in the brief ("updated to version 8.3", "Node 20.11") is never read as a date. "Do not raise" items are no ban: the
+  answer the brief allows passes, and so does setting a separate call about the topic ("a separate call about Phase 4
+  next week").
 - **Done is done.** A fact the brief gives as done (a server updated, a webhook removed) is never said as in progress
   ("we are patching it now"). An open side of the same service the brief names (the price sync of a billing service
   next to its fixed webhook) is not touched, and neither is a follow-up on other work for that service ("I will

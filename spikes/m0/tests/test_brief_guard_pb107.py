@@ -696,3 +696,76 @@ def test_parsing_a_long_brief_stays_fast(cfg):
     finally:
         bg.Guard.terms = real
     assert len(calls) < 10 * (len(lines) + len(rules)), len(calls)
+
+
+# ---------- review round 4 ----------
+def test_a_number_of_the_topic_counts_only_after_its_word(g):
+    """Blocker: "Phase 4" was two loose words, so any 4 (hours, bugs, days) next to any phase cut a true sentence
+    about another phase. A number of the topic counts only written right after its topic word."""
+    for phrase in ("We spent 4 hours on Phase 2.", "Phase 2 has 4 open bugs, we fix them by Friday.",
+                   "Phase 2 will be closed in 4 days.", "Фаза 2 займе 4 години."):
+        same(g, phrase)
+    for phrase in ("Phase 4 will take 3 hours.", "We need 30 hours for Phase 4.", "Phase-4 is about 40 hours.",
+                   "Фаза 4 займе 30 годин.", "Phase 4 will be closed in 4 days.",
+                   # the number before the word, in a list, after "#"
+                   "Phases 3 and 4 take 40 hours.", "4 фаза займе 30 годин.", "У 4-й фазі це 30 годин.",
+                   "Phase #4 is 30 hours."):
+        assert kept(g, phrase) == "", phrase
+
+
+def test_a_mention_rule_binds_its_number_too(cfg):
+    guard = bg.Guard("- **Roadmap:** Do not mention Phase 5.\n", DAY, cfg)
+    for phrase in ("Phase 2 has 5 bugs.", "We spent 5 hours on Phase 2."):
+        same(guard, phrase)
+    for phrase in ("Phase 5 is planned.", "5 фаза запланована."):
+        assert kept(guard, phrase) == "", phrase
+
+
+@pytest.mark.parametrize("brief,phrase", [
+    ("- Про контракт на 2027 не називаємо цін.", "The contract for 2027 would cost $20,000."),
+    ("- Про контракт на 2027 не називаємо цін.", "The 2027 contract is $20,000."),
+    ("- Do not mention the 2025 price.", "The 2025 price was $40.")])
+def test_a_number_the_rule_names_on_its_own_counts_anywhere(cfg, brief, phrase):
+    """Only a number the rule writes next to its topic word ("Фазу 4") must stand next to it in the phrase."""
+    assert kept(bg.Guard(brief + "\n", DAY, cfg), phrase) == ""
+
+
+def test_a_day_word_is_re_dated_only_for_the_done_fact(cfg):
+    """Blocker: "yesterday" took the date of the subject's done fact even when the sentence was about other work, and
+    a name written in Cyrillic in the "(відповідальний: ...)" mark was no person, so it became a dated subject."""
+    brief = ("- **Stripe:** Stripe webhook fixed on 10.03.\n"
+             "- **Paystream:** Paystream вебхук прибрано 10.03, David перевірив (відповідальний: Девід).\n"
+             "- **Bluebird:** Bluebird оновлено 10.03, Emily перевірила (веде: Емілі).\n")
+    guard = bg.Guard(brief, DAY, cfg)
+    assert {"david", "emily"} <= guard.people and not {"david", "emily"} & set(guard.dated)
+    for phrase in ("Stripe closed the dispute yesterday.", "David fixed the login page yesterday.",
+                   "David fixed the Stripe export yesterday.", "Emily updated the reports yesterday."):
+        same(guard, phrase)
+    # the done fact itself is still re-dated
+    assert kept(guard, "We fixed the Stripe webhook yesterday.") == "We fixed the Stripe webhook on March 10."
+    assert kept(guard, "The Stripe webhook was fixed today.") == "The Stripe webhook was fixed on March 10."
+    assert kept(guard, "Stripe was fixed yesterday.") == "Stripe was fixed on March 10."
+    assert kept(guard, "The Stripe dispute was closed yesterday.") == "The Stripe dispute was closed yesterday."
+
+
+def test_who_did_it_and_which_build_still_re_date(g):
+    """A Ukrainian brief keeps its done words in Ukrainian: generic English words around the verb name no other work."""
+    assert kept(g, "Our team updated Gatewall yesterday.") == "Our team updated Gatewall on March 12."
+    assert kept(g, "The latest Gatewall version was deployed yesterday.") == \
+        "The latest Gatewall version was deployed on March 12."
+
+
+@pytest.mark.parametrize("cyr,lat", [("Девід", "David"), ("Майк", "Mike"), ("Сара", "Sarah"), ("Емілі", "Emily"),
+                                     ("Грег", "Greg"), ("Джон", "John")])
+def test_a_cyrillic_name_is_the_same_person_in_latin(cfg, cyr, lat):
+    guard = bg.Guard(f"- **Login:** Сторінку входу виправлено 10.03, {lat} перевірив (відповідальний: {cyr}).\n",
+                     DAY, cfg)
+    assert lat.lower() in guard.people and lat.lower() not in guard.dated
+
+
+def test_a_label_name_is_never_taken_for_a_person(cfg):
+    guard = bg.Guard("- **Sure:** Sure оновлено 10.03 (веде: Сара).\n", DAY, cfg)
+    assert "sure" not in guard.people and "sure" in guard.dated
+    # a person named after the subject of a label is still a person
+    guard = bg.Guard("- **Nginx: David:** David уже оновив Nginx на prod 10.03. (відповідальний: Девід)\n", DAY, cfg)
+    assert "david" in guard.people and "david" not in guard.dated and "nginx" in guard.dated

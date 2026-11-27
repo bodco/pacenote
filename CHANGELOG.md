@@ -17,7 +17,10 @@ Pacenote. Earlier versions are described in the commit messages and in
   brief is never said as in progress, while a follow-up such as "I will update you on Monday" or "I will send the
   report once it is done" stays; a date for other work next to a forbidden topic ("On Phase 4 let's talk
   separately, I will send the recap by Friday"), and so is a value whose sentence names its own subject ("Phase 3
-  took 120 hours") or a date for a talk about the topic ("let's meet on Phase 4 next week"); no date is
+  took 120 hours", "We spent 4 hours on Phase 2": a topic's number counts only next to its word) or a date for a
+  talk about the topic ("let's meet on Phase 4 next week"); "yesterday" is re-dated only in a sentence about the dated
+  fact itself ("Stripe closed the dispute yesterday" stays), and a person the brief writes in Cyrillic is never a
+  dated subject; no date is
   promised for what the brief marks as waiting on others. The headline of an answer (and of a tip whose phrase is
   gone) is checked too, since the window shows it as the line to say. HELP NOW, typed questions and the wrap check
   only lose the sentence, never the card. When the other side opens the topic of the brief's goal, a card "🎯 Your

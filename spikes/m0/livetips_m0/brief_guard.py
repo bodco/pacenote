@@ -132,6 +132,14 @@ OBJ_FILL = {"the", "our", "your", "their", "a", "an", "now", "still", "currently
 DAYWORD = re.compile(r"\b(today|yesterday|сьогодні|вчора|учора)\b", re.I | re.U)
 FUTURE = re.compile(r"\b(?:will|i'll|we'll|going to|shall|let me|буду|будемо|надішлю|напишу|зроблю|підтверджу|"
                     r"повернусь|повернуся)\b", re.I | re.U)
+# review round 4: the words around a done verb that name no other work ("was upgraded since", "has been fixed as of")
+NUM_AFTER = re.compile(r"[\s#№-]*\d+\b(?:\s*(?:,|and|or|&|і|й|та|або)\s*#?\d+\b)*", re.U)
+NUM_BEFORE = re.compile(r"\b(\d+)(?:-?(?:й|а|та|ій|ої|ою|st|nd|rd|th))?\s*$", re.U)
+DATE_FILL = {"was", "were", "has", "have", "had", "been", "got", "just", "already", "since", "as", "of", "until", "by",
+             "from", "before", "after", "successfully", "fully", "finally", "було", "вже", "успішно",
+             # who did it and which build: no other work ("Our team updated Gatewall", "the latest Gatewall version")
+             "team", "latest", "newest", "new", "version", "versions", "build", "release", "everything", "команда",
+             "остання", "останню", "нову", "версію", "версія"}
 ANCHOR_PREP = re.compile(r"\b(?:as of|since|until|by|from|before|after)\s+$", re.I)
 PEOPLE_LINE = re.compile(r"^(?:our side|their side|participants|учасники|хто вони|who they are|decision maker)",
                          re.I | re.U)
@@ -165,7 +173,7 @@ ASK_STOP = {"почут", "думку", "думка", "думає", "отрим"
 
 
 class Rule:
-    __slots__ = ("id", "kind", "text", "values", "topic", "need", "exc", "groups", "quote", "about", "allowed")
+    __slots__ = ("id", "kind", "text", "values", "topic", "need", "exc", "groups", "quote", "about", "allowed", "bound")
 
     def __init__(self, rid: str, kind: str, text: str, **kw):
         self.id, self.kind, self.text = rid, kind, text
@@ -177,6 +185,7 @@ class Rule:
         self.quote: str = kw.get("quote", "")
         self.about: Set[str] = kw.get("about") or set()      # the names of its label ("Stripe: status"): the phrase needs one
         self.allowed: Set[str] = set()                        # numbers the brief gives as facts on other topics
+        self.bound: Set[str] = kw.get("bound") or set()      # its numbers written next to a topic word ("Фазу 4")
 
     def brief(self) -> dict:
         return {"id": self.id, "kind": self.kind, "text": self.text[:100]}
@@ -205,6 +214,23 @@ def date_value(sent: str):
                 continue
         return m
     return None
+
+
+def people_of(text: str) -> Set[str]:
+    """The names of a people line or mark, Latin and Cyrillic (review round 4: "(відповідальний: Девід)")."""
+    return {w.lower() for w in re.findall(r"\b[A-Z][a-z]{2,}\b|\b[А-ЯІЇЄҐ][а-яіїєґ']{2,}\b", text or "", re.U)}
+
+
+def skeleton(name: str) -> str:
+    """The first letter and the consonants of a name in Latin letters: Девід and David, Майк and Mike, Сара and Sarah,
+    Грег and Greg, Джон and John, Емілі and Emily are one person."""
+    lat = "".join(TRANSLIT.get(c, c) for c in name.lower()).replace("dzh", "j")
+    return lat[:1] + re.sub(r"[aeiouyhw']", "", lat[1:])
+
+
+TRANSLIT = dict(zip("абвгґдеєжзиіїйклмнопрстуфхцчшщьюя'",
+                    ["a", "b", "v", "g", "g", "d", "e", "ie", "zh", "z", "y", "i", "i", "i", "k", "l", "m", "n", "o",
+                     "p", "r", "s", "t", "u", "f", "kh", "ts", "ch", "sh", "shch", "", "iu", "ia", ""]))
 
 
 def need_of(n: int) -> int:
@@ -272,6 +298,33 @@ class Guard:
                 out.add(w[:5])
         return out
 
+    def adjacent(self, text: str, keys: Optional[Set[str]] = None) -> Set[str]:
+        """The numbers a text writes next to a word of the lexicon ("Phase 4", "Phases 3 and 4", "Phase #4", "Фазу 4",
+        "4 фаза", "у 4-й фазі"), of the given keys only when given. A value word is no label ("40 hours",
+        "2027 цін")."""
+        out: Set[str] = set()
+        low = (text or "").lower()
+        for key, rx in self.lex:
+            if (keys is None or key in keys) and key not in ("date", "price", "hours", "budget", "free"):
+                for m in rx.finditer(low):
+                    n = NUM_AFTER.match(low[m.end():])
+                    if n:
+                        out |= set(re.findall(r"\d+", n.group()))
+                    n = NUM_BEFORE.search(low[:m.start()])
+                    if n:
+                        out.add(n.group(1))
+        return out
+
+    def topic_terms(self, text: str, topic: Set[str], bound: Set[str], ts: Optional[Set[str]] = None) -> Set[str]:
+        """The terms of a text as a topic sees them. Review round 4: a number the rule writes next to its topic word
+        ("Фазу 4", bound) counts only next to that word in the text too: "We spent 4 hours on Phase 2" names no Phase
+        4. A number the rule names on its own ("the contract for 2027") counts anywhere."""
+        ts = self.terms(text) if ts is None else ts
+        nums = bound & ts
+        if not nums:
+            return ts
+        return ts - (nums - self.adjacent(text, {t[1:] for t in topic if t.startswith("#")}))
+
     def _latin(self, text: str) -> Set[str]:
         """The Latin names of a text (products, services): the subjects of facts. People are no subject."""
         return {w for w in (m.group().lower() for m in TOKEN.finditer(text or ""))
@@ -306,9 +359,17 @@ class Guard:
         lines = list(self._lines(brief))
         for lab, txt, _ in lines:                 # people: the participants' lines and "(lead: Mike)" marks
             if PEOPLE_LINE.match(lab):
-                self.people |= {w.lower() for w in re.findall(r"\b[A-Z][a-z]{2,}\b", txt)}
+                self.people |= people_of(txt)
             for who in PEOPLE_MARK.findall(txt):
-                self.people |= {w.lower() for w in re.findall(r"\b[A-Z][a-z]{2,}\b", who)}
+                self.people |= people_of(who)
+        # a person the brief names in Cyrillic is the same person in Latin letters in a fact ("David виправив ...
+        # (відповідальний: Девід)"): never a subject of the fact. The first name of a label (its product or service,
+        # "**Sure:**"; not "**Nginx: David**") never is
+        skel = {s for s in (skeleton(p) for p in self.people if CYR.search(p)) if len(s) >= 2}
+        if skel:
+            labels = {m.group().lower() for m in (re.search(r"[A-Za-z]+", lab) for lab, _, _ in lines) if m}
+            self.people |= {w.lower() for w in re.findall(r"\b[A-Z][a-z]{2,}\b", brief)
+                            if skeleton(w) in skel and w.lower() not in labels}
         rule_lines = {i for i, (lab, txt, _) in enumerate(lines) if SAY.search(txt) or PROMISE.search(txt)}
         # review round 2: each fact line's terms and numbers once (they were recomputed for every rule and line)
         facts = [(self.terms(lab + " " + txt), set(re.findall(r"\d+", txt.replace(",", ""))))
@@ -386,6 +447,7 @@ class Guard:
             exc = self.terms(obj[e.end():])
             obj = obj[:e.start()]
         allt = self.terms(before + " " + obj)
+        bound = self.adjacent(before + " " + obj)
         values = {t for t in allt if t in ("#date", "#price", "#hours", "#budget", "#free")}
         topic = {t for t in allt if t not in values}
         if kind == "say" and values - {"#free"}:
@@ -393,7 +455,8 @@ class Guard:
                 topic = {t for t in self.terms(label) if t not in values}
             if not topic:
                 return                            # review round 3: "Дат не називати" alone would cut every date
-            self.rules.append(Rule(rid, "name", sent, values=values, topic=topic, need=need_of(len(topic))))
+            self.rules.append(Rule(rid, "name", sent, values=values, topic=topic, need=need_of(len(topic)),
+                                   bound=bound))
         elif kind == "say":
             obj = re.sub(r"\([^)]*\)", " ", obj)
             groups = [self.terms(g) for g in re.split(r",|;|/|\s(?:і|й|та|and|or|або)\s", obj)]
@@ -401,13 +464,15 @@ class Guard:
             if groups:
                 # "Stripe: we never call it a bug": a rule about "it" holds for the subject of its label only
                 pron = PRONOUN_OBJ.match(obj) or PRONOUN_END.search(before)
-                self.rules.append(Rule(rid, "mention", sent, groups=groups, about=self._names(label) if pron else set()))
+                self.rules.append(Rule(rid, "mention", sent, groups=groups, about=self._names(label) if pron else set(),
+                                       bound=bound))
         else:
             if not topic and label:
                 topic = {t for t in self.terms(label) if t not in values} - exc
             if not topic and values != {"#free"}:
                 return                            # "Do not promise dates" alone would cut our own follow-up date
-            self.rules.append(Rule(rid, "promise", sent, values=values, topic=topic, need=need_of(len(topic)), exc=exc))
+            self.rules.append(Rule(rid, "promise", sent, values=values, topic=topic, need=need_of(len(topic)), exc=exc,
+                                   bound=bound))
 
     def _facts(self, label: str, text: str, conflict: Optional[bool]) -> None:
         if conflict is None:
@@ -529,7 +594,7 @@ class Guard:
                 if r.about and not r.about & phrase_terms:
                     continue                      # "Stripe: never call it a bug" is about Stripe only
                 for g in r.groups:
-                    hit = g & st
+                    hit = g & self.topic_terms(sent, g, r.bound, st)
                     rare = {t for t in hit if self.freq.get(t, 0) == 0}
                     # a name said only in the rule is enough when the rest of it is in the other language ("Snyk-скан"
                     # against an English phrase); "the Keyhaven discount" needs both words
@@ -550,10 +615,12 @@ class Guard:
                 # separately, I will send the recap by Friday" names no date for Phase 4)
                 if at is not None and len(r.topic & self._value_context(sents, i, at, r, date)) >= r.need:
                     out.append(r)
-                elif ("#date" in r.values and promised and "#date" in st and len(r.topic & st) >= r.need):
+                elif ("#date" in r.values and promised and "#date" in st
+                      and len(r.topic & self.topic_terms(sent, r.topic, r.bound, st)) >= r.need):
                     out.append(r)
             elif r.kind == "promise":
-                if not promised or r.exc & phrase_terms or len(r.topic & st) < r.need:
+                if not promised or r.exc & phrase_terms or \
+                        len(r.topic & self.topic_terms(sent, r.topic, r.bound, st)) < r.need:
                     continue
                 if "#date" in r.values and not ("#date" in st or dated):
                     continue
@@ -646,13 +713,13 @@ class Guard:
             for cue in FOLLOWUP_DATE.finditer(sent[:at]):
                 pass
             if cue is not None:
-                return self.terms(sent[cue.start():at])
-        own = self.terms(sent[span[0]:span[1]])
+                return self.topic_terms(sent[cue.start():at], r.topic, r.bound)
+        own = self.topic_terms(sent[span[0]:span[1]], r.topic, r.bound)
         if len(r.topic & own) >= r.need or self._own_subject(sent[span[0]:span[1]], sent[span[0]:at], r):
             return own
-        ctx = own | self.terms(sent[:span[0]])
+        ctx = own | self.topic_terms(sent[:span[0]], r.topic, r.bound)
         for s in sents[:i]:
-            ctx |= self.terms(s)
+            ctx |= self.topic_terms(s, r.topic, r.bound)
         return ctx
 
     def _own_subject(self, clause: str, before: str, r: Rule) -> bool:
@@ -686,13 +753,30 @@ class Guard:
         return bool(ds) and all(d < self.call_date for d in ds) and not re.search(
             r"\b(?:monday|tuesday|wednesday|thursday|friday|tomorrow|next|завтра|наступн\w*)\b", sent, re.I)
 
+    def _about_fact(self, sent: str, subj: Set[str]) -> bool:
+        """Review round 4: the done verb's subject and object are the done fact itself (its subject, a pronoun, the
+        words of its done fact, where it sits), not other work of the same subject ("Stripe closed the dispute
+        yesterday" while the brief dates the Stripe webhook)."""
+        known = set(subj) | self.people | ACTION
+        for s in subj:
+            known |= self.done_terms.get(s, set())
+        low = DAYWORD.sub(" ", sent.lower())
+        for d in DONE.finditer(low):
+            before = re.split(r"[,;:]", low[:d.start()])[-1]
+            after = OBJ_END.split(" " + low[d.end():] + " ")[0]
+            words = [w for w in TOKEN.findall(before + " " + after)
+                     if w not in OBJ_FILL and w not in OBJ_PRON and w not in DATE_FILL and not DONE.fullmatch(w)]
+            if self.terms(" ".join(words)) - known:
+                return False
+        return True
+
     def _anchor_days(self, sent: str, sents: List[str], i: int) -> Tuple[str, List[str]]:
         """Day words of a sentence about a dated fact, matched to the call date; a wrong one becomes the fact's date."""
         if not DAYWORD.search(sent) or FUTURE.search(sent) or not DONE.search(sent) or not self.dated:
             return sent, []
         subj = self._subjects_near(sents, i, set(self.dated))
         dates = set().union(*(self.dated[s] for s in subj)) if subj else set()
-        if len(dates) != 1:
+        if len(dates) != 1 or not self._about_fact(sent, subj):
             return sent, []
         fact = next(iter(dates))
         fixed: List[str] = []
