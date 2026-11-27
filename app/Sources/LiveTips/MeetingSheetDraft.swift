@@ -130,10 +130,24 @@ final class SheetDraft: ObservableObject {
     @Published var research: [String: SiteResearchSession] = [:]
     /// The series had a Quick setup before (Quick says "Same as last time"); false = first time in the series.
     @Published var remembered = false
+    /// PB-53 G3 (S3, spec 9.2): related evidence from the project memory, only with the flag evidence_store on. The
+    /// preview's items live here, never in `sources` or `candidates`; unticks go by item id, never by position.
+    @Published var evidence: EvidencePreview?
+    @Published var evidenceOff = false
+    @Published var evidenceUnticked: [String] = []
+    @Published var evidenceLoading = false
+    private var evidencePaths: [String] = []         // files unticked in an earlier sheet of the series
+    private var evidenceGen = 0
+    var evidenceOn: Bool { EvidenceService.shared.on }
 
     init(model: StartCallModel) {
         self.model = model
         let mem = SheetSeriesMemory.shared.lookup(model)
+        if EvidenceService.shared.on, let e = mem?.evidence {
+            evidenceOff = e.off == true
+            evidenceUnticked = e.unticked ?? []
+            evidencePaths = e.excludePaths ?? []
+        }
         let lib = SheetLibrary.shared
         presetID = mem?.preset ?? Self.suggestedPreset(model)
         presetSuggested = mem == nil
@@ -459,7 +473,43 @@ final class SheetDraft: ObservableObject {
                        "status": googleStatus] as [String: Any]
         if let o = out { r["out"] = o }
         if let e = SheetFiles.earlier(for: model) { r["earlier_sheet"] = e }
+        if evidenceOn { r["evidence"] = evidenceChoices.request }       // PB-53 G3: only with the flag on
         return r
+    }
+
+    // MARK: PB-53 G3 (S3): related evidence
+
+    /// The PM's choices for this sheet: the block switch, the unticked items and every source unticked here.
+    var evidenceChoices: EvidencePrep.Choices {
+        let refs = sources.map { EvidencePrep.DraftRef(path: $0.path, uri: $0.uri, checked: $0.checked) }
+        return EvidencePrep.Choices(off: evidenceOff ? true : nil, unticked: evidenceUnticked,
+                                    excludePaths: EvidencePrep.excludePaths(sources: refs, remembered: evidencePaths))
+    }
+
+    func evidenceTicked(_ id: String) -> Bool { EvidencePrep.isTicked(id, unticked: Set(evidenceUnticked)) }
+
+    func setEvidence(_ id: String, ticked: Bool) {
+        evidenceUnticked = EvidencePrep.toggled(evidenceUnticked, itemID: id, ticked: ticked)
+    }
+
+    /// `evidence related --preview` with the wizard's sources (the same selection the build runs, no write), when the
+    /// sources step opens and after the sources change. Nothing runs with the flag off.
+    func loadEvidence() {
+        guard evidenceOn, let root = model.root, !root.isEmpty else { return }
+        evidenceGen += 1
+        let gen = evidenceGen
+        var req = request(out: nil)
+        req["evidence"] = evidenceChoices.previewRequest       // the ticks stay here, by item id
+        req["live"] = SheetFiles.liveFolder(model) ?? ""
+        req["tracker_folders"] = SheetRunner.trackerFolders(root: root)
+        // the call's own files are excluded by its stem: the build's base (newBase would create the call folder)
+        if let b = model.prepBase, !b.isEmpty { req["base"] = b }
+        evidenceLoading = true
+        EvidenceService.shared.preview(req, root: root) { [weak self] p in
+            guard let self = self, gen == self.evidenceGen else { return }
+            self.evidenceLoading = false
+            self.evidence = p
+        }
     }
 
     // MARK: sidecar calls
@@ -493,6 +543,7 @@ final class SheetDraft: ObservableObject {
                 }
             }
             self.note = ""
+            self.loadEvidence()                    // PB-53 G3: the preview follows the sources (flag on only)
         }
     }
 
@@ -610,7 +661,12 @@ final class SheetDraft: ObservableObject {
             if let u = s.uri { d["uri"] = u }
             return d
         }
-        SheetSeriesMemory.shared.remember(model, .init(preset: presetID, mode: mode.rawValue, route: route, sources: keep, language: nil, savedAt: Date()))
+        // PB-53 G3 (spec 9.2): the series remembers unticked item ids, unticked files and the block switch, never a
+        // block row as a source; nothing new with the flag off
+        let c = evidenceChoices
+        let ev = EvidencePrep.remembered(on: evidenceOn, off: evidenceOff, unticked: c.unticked ?? [], excludePaths: c.excludePaths ?? [])
+        SheetSeriesMemory.shared.remember(model, .init(preset: presetID, mode: mode.rawValue, route: route, sources: EvidencePrep.memorySources(keep),
+                                                       language: nil, savedAt: Date(), evidence: ev))
         return nil
     }
 

@@ -1509,12 +1509,16 @@ struct SheetSourcesStep: View {
             }
             .fixedSize(horizontal: false, vertical: true)
             inSheet
+            if draft.evidenceOn { SheetEvidencePreviewRow(draft: draft) }      // PB-53 G3: flag evidence_store only
             ForEach($draft.sources) { $s in
                 if s.type == "linkedin" || s.type == "linkedin_manual" { SheetLinkedInCard(draft: draft, source: $s) }
             }
             candidates
         }
-        .onAppear { if draft.candidates.isEmpty { draft.loadCandidates() } }
+        .onAppear {
+            if draft.candidates.isEmpty { draft.loadCandidates() }
+            if draft.evidence == nil { draft.loadEvidence() }
+        }
     }
 
     private func addPaste() { draft.add(pasted: paste); paste = "" }
@@ -1617,6 +1621,50 @@ struct SheetSourcesStep: View {
             }
         }
         .padding(16).frame(width: 300)
+    }
+}
+
+/// PB-53 G3 (S3, spec 9.2): "Related evidence (project memory)" before the build: the readiness line and the items
+/// `evidence related --preview` finds, each with its reason and a tick (ticked by default); the block's own tick
+/// switches it off for this sheet. Text only; Design shapes it later.
+struct SheetEvidencePreviewRow: View {
+    @ObservedObject var draft: SheetDraft
+    @Environment(\.pnTheme) private var th
+    @State private var open = false
+
+    var body: some View {
+        let lines = EvidenceSourcesText.wizard(draft.evidence, off: draft.evidenceOff, locale: L10n.lang)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Toggle("", isOn: Binding(get: { !draft.evidenceOff }, set: { draft.evidenceOff = !$0 }))
+                    .toggleStyle(.pnCheckbox).labelsHidden().accessibilityLabel(L("ev.wiz.title"))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L("ev.wiz.title")).font(th.homeText(15, .semibold)).foregroundStyle(PN.C.text)
+                    ForEach(Array(lines.enumerated()), id: \.offset) { _, l in
+                        Text(L(l.key, l.vars)).font(th.homeText(13)).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: 8)
+                if draft.evidenceLoading { PNSpinner(size: 14) }
+                if let p = draft.evidence, !p.items.isEmpty, !draft.evidenceOff {
+                    PrepLink(text: L(open ? "ev.wiz.hide" : "ev.wiz.show")) { open.toggle() }
+                }
+            }
+            .pageRow(8)
+            if open, !draft.evidenceOff, let p = draft.evidence {
+                ForEach(p.items) { it in
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Toggle("", isOn: Binding(get: { draft.evidenceTicked(it.itemID) }, set: { draft.setEvidence(it.itemID, ticked: $0) }))
+                            .toggleStyle(.pnCheckbox).labelsHidden().accessibilityLabel(it.reason)
+                        Text(it.reason).font(th.homeText(13)).foregroundStyle(PN.C.text2).lineLimit(2)
+                    }
+                    .padding(.leading, 28)
+                    .pageRow(6)
+                }
+            }
+        }
+        // a source unticked or ticked again changes what the block may hold
+        .onChange(of: draft.sources.map(\.checked)) { _ in draft.loadEvidence() }
     }
 }
 

@@ -152,6 +152,7 @@ enum SheetCLI {
         p.currentDirectoryURL = URL(fileURLWithPath: c.engine.sidecarDir)
         var env = AIRoute.env(job: "prep", config: c)
         env["PYTHONDONTWRITEBYTECODE"] = "1"
+        EvidencePrep.env(&env, on: EvidenceFlag.on(c), support: AppPaths.support.path)     // PB-53 G3: the store's folder
         p.environment = env
         return p
     }
@@ -247,6 +248,9 @@ final class SheetJob: ObservableObject, Identifiable {
     func start(_ req: [String: Any], requestPath: String) {
         // 0.10.0 (Meeting Sheet, round 2): the sidecar reads Retry / Skip from this job's control file
         var req = req
+        // PB-53 G3 (S3): a refresh from `.sheet.request.json` carries the flag only while it is on (one helper with
+        // SheetRunner, so the block is never dropped by a request sent without it, nor sent after the flag went off)
+        EvidenceService.shared.prepare(&req, choices: nil)
         _ = SheetCLI.writeRequest(["actions": [Any]()], to: ownControlPath)
         req["control"] = ownControlPath
         req["control_wait_s"] = 30
@@ -606,7 +610,10 @@ final class CustomBlockStore: ObservableObject {
 @MainActor
 final class SheetSeriesMemory {
     static let shared = SheetSeriesMemory()
-    struct Entry: Codable { var preset: String; var mode: String; var route: String; var sources: [[String: String]]; var language: String?; var savedAt: Date }
+    /// PB-53 G3 (S3): `evidence` is optional and nil with the flag off, so older files decode and a PM who never
+    /// touched the block writes nothing new.
+    struct Entry: Codable { var preset: String; var mode: String; var route: String; var sources: [[String: String]]; var language: String?; var savedAt: Date
+        var evidence: EvidencePrep.Choices? = nil }
     private var map: [String: Entry] = [:]
     private var path: URL { AppPaths.support.appendingPathComponent("sheet-series.json") }
 

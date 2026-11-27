@@ -354,7 +354,12 @@ def cmd_related(a) -> dict:
     if a.stem:
         # the snapshot as G4 would load it (7.3): no store open, every log line counts
         doc = REL.load_snapshot(a.project_uid or "", a.stem, config=a.config or None, store_path=a.store or None)
-        return {"ok": doc is not None, "snapshot": doc} if doc is not None else {"ok": False, "error": "no snapshot"}
+        if doc is None:
+            return {"ok": False, "error": "no snapshot"}
+        out = {"ok": True, "snapshot": doc}
+        if a.changes:                   # PB-53 G3 S3 (7.4): items whose file has a newer revision, store read-only
+            out["changed"] = REL.changed_items(doc, a.store or None, a.project_uid or "")
+        return out
     if not (a.preview and a.request_json):
         return {"ok": False, "error": "related needs --stem, or --preview and --request-json"}
     raw_req = Path(a.request_json[1:]).read_text(encoding="utf-8") if a.request_json.startswith("@") else a.request_json
@@ -376,7 +381,10 @@ def cmd_related(a) -> dict:
               "text": i["text_rendered"]} for i in block.get("items") or []]
     res = {"ok": True, "readiness": rd.get("class"), "lines": REL.readiness_lines(rd, len(items), req.get("_client_scope"),
                                                                                   bool(block.get("scope_stale"))),
-           "items": items, "counts": block.get("counts") or {}, "notes": notes}
+           "items": items, "counts": block.get("counts") or {}, "notes": notes,
+           # PB-53 G3 S3: the readiness as data, so the wizard says it in the PM's language
+           "readiness_info": dict({k: v for k, v in rd.items() if k != "lines"},
+                                  scope_stale=bool(block.get("scope_stale")))}
     if not a.json:
         res["text"] = "\n\n".join(i["text"] for i in items)
     return res
@@ -429,6 +437,7 @@ def parser() -> argparse.ArgumentParser:
     ap.add_argument("--request-json", default="")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--stem", default="")
+    ap.add_argument("--changes", action="store_true", help="with --stem: count items changed in their files (store read-only)")
     return ap
 
 

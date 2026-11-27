@@ -33,7 +33,11 @@ struct ProjectMemorySection: View {
     var body: some View {
         Section {
             Toggle(L("mem.switch"), isOn: Binding(get: { EvidenceFlag.on(model.config) },
-                                                    set: { EvidenceFlag.set(&model.config, on: $0) }))
+                                                    set: { on in
+                                                        EvidenceFlag.set(&model.config, on: on)
+                                                        // PB-53 G3 (spec 7.2): no snapshot outlives a time hides were not recorded
+                                                        if !on { EvidenceService.flagTurnedOff() }
+                                                    }))
             Text(L("mem.help")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
             Text(text(EvidenceText.consent(provider: EvidenceText.provider(route: route), local: route == AIRoute.local,
                                            estimate: firstEstimate)))

@@ -41,6 +41,20 @@ Pacenote. Earlier versions are described in the commit messages and in
   topic instead of 9, the lag the same).
   `python -m livetips_m0.topic_gate --md <call>.app.md` shows it for any saved call; limits in `rules/diet.yaml >
   topic_gate`.
+- **Project memory in call preparation, step 2: you see and choose the related evidence (GraphRAG G3 S3, PB-53).**
+  Still behind the flag `evidence_store` (off by default); with it off no row appears, no project memory command runs
+  and the preparation request is the same as before. With it on, Expert step 3 has a row "Related evidence (project
+  memory)" that says how ready the memory is and how many items the build would add; Show items lists each item
+  with why it is there, all ticked: untick an item, or the whole row to prepare this sheet without project memory.
+  A source you untick in step 3 is also kept out of the block, so it never brings back a file you took out, and the
+  series remembers your unticked items, files and the switch for its next sheet. The sheet's Sources tab shows the
+  same row with its readiness, "9 items, about 3,700 tokens", and when it applies that the block did not fit the
+  chosen AI, that items changed in their files after the preparation, or that items were removed (a call hidden, a
+  document no longer shared, a file deleted, a fact you rejected); a click on an item shows its quote, read from the
+  copy in Application Support, never from the sheet. Turning project memory off in Settings removes those copies.
+  Before this step the app never turned the block on: it now sends the flag and the project's memory with each
+  preparation and refresh while the flag is on, and takes them out again once it is off. All texts in English and
+  Ukrainian.
 - **Project memory in call preparation, step 1: related evidence in the Meeting Sheet build (GraphRAG G3 S1,
   PB-53).** Still behind the flag `evidence_store` (off by default); with the flag off nothing changes: no store is
   opened and the prompt is byte for byte the one of the previous version on every AI route (checked against prompts
