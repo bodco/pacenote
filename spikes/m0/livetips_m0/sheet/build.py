@@ -1512,6 +1512,11 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
             s["used"] = "truncated"
             s["reason"] = "the page is longer than %d KB: only the first %d KB were read" % (
                 int(cut.get("limit_bytes") or 0) // 1000, int(cut.get("read_bytes") or 0) // 1000)
+        rd = s.get("read") or {}
+        if rd.get("state") == "cut" and s.get("used") in ("full", "truncated", None):
+            # PB-116: a file cut by its reader (rows of a spreadsheet, sheets of a Google Sheet) is never "read in full"
+            s["used"] = "truncated"
+            s["reason"] = SRC.cut_line(rd)
     sheet["sources"] = srcs
     sheet["client_scope"] = CS.for_sheet(req)       # the search during the call keeps to it, "hide nothing" included
     if tracker and SU.has_blocks(sheet["blocks"]):
@@ -1593,7 +1598,7 @@ def report(sheet: dict, failures: List[dict], notes: List[str], asker: Asker, me
     for s in sheet.get("sources") or []:
         rows.append({k: s.get(k) for k in ("id", "n", "type", "title", "path", "uri", "access", "access_reason",
                                            "fix_action", "used", "reason", "pass", "size_tokens", "chars",
-                                           "parent", "folder") if s.get(k) is not None}
+                                           "parent", "folder", "read") if s.get(k) is not None}
                     | {"facts": cites.get(s["id"], 0)})
     st = {}
     for s in sheet.get("sources") or []:

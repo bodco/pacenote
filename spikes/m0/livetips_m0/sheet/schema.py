@@ -245,6 +245,13 @@ def _source(v, s, p):
         for k in ("days", "recent", "in_window", "searchable", "over_budget", "tokens"):
             v.typ(fo, k, int, f"{p}.folder")
         v.typ(fo, "fallback", bool, f"{p}.folder")
+    rd = s.get("read")               # PB-116: what was read of the source (full / cut / none with a why)
+    if rd is not None and v.obj(rd, f"{p}.read"):
+        v.enum(rd, "state", ("full", "cut", "none"), f"{p}.read")
+        for k in ("read", "total", "hidden"):        # hidden: hidden sheets skipped (round 3, owner 26.11)
+            v.typ(rd, k, int, f"{p}.read")
+        for k in ("unit", "why"):
+            v.typ(rd, k, str, f"{p}.read")
     v.enum(s, "access", ACCESS, p)
     v.enum(s, "fix_action", FIX_ACTIONS, p)
     v.enum(s, "used", USED, p)

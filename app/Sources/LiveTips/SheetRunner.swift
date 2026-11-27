@@ -352,7 +352,7 @@ final class SheetRunner: ObservableObject {
                 for (l, p) in res.files { copies[l.id] = p; status[l.id] = "ok" }
                 for p in res.problems {
                     let u = String(p.split(separator: " ").first ?? "").trimmingCharacters(in: CharacterSet(charactersIn: ":"))
-                    if let l = GoogleLink.parse(u) { status[l.id] = "denied" }
+                    if let l = GoogleLink.parse(u) { status[l.id] = res.notNative.contains(l.id) ? "not_native" : "denied" }
                 }
                 var j2 = j
                 j2.prep.googleDone = true
@@ -391,6 +391,8 @@ final class SheetRunner: ObservableObject {
         pr.failure = nil
         pr.costUSD = nil
         set(0.02, L("sheet.st.sources"))
+        // PB-116 round 3 (owner 26.11): temporary .xls copies a quit or a crash left in Drive go before each preparation
+        Task { await GoogleService.shared.sweepTempCopies() }
     }
 
     private func set(_ p: Double, _ s: String, _ d: String = "") {

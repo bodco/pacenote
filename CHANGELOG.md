@@ -19,6 +19,46 @@ Pacenote. Earlier versions are described in the commit messages and in
   Catalog `rules/analytics.yaml`: new list `prompt_id` and event `prompt_additions`. **Deploy order:** copy the
   catalog byte for byte to the server's `analytics_events.yaml` and deploy the server before this app version; an
   older server drops the new event.
+- **Notion and HubSpot problems show on Home, staff see the Platform health on the Console tab (PB-13, app side).**
+  When Notion or HubSpot stops working for you, an orange triangle appears on Home's top bar (red for an expired
+  connection); hover it for one row per service and one action: an expired or revoked connection (401) has
+  Reconnect, a rate limit (429; for HubSpot after Pacenote's retries) has Check again, an outage (5xx) has Open
+  status page. A normal answer from the service takes the row away; a rate limit fades after 10 min and an outage
+  after 30 min without a new failure. A Notion renewal that failed only because Pacenote's server was busy or
+  unreachable does not show as expired, and a 401 on the meeting page after a call is checked with Notion once more
+  before it does; the notes filled in on that page later (PB-127) count the same way. The service's row in
+  Settings > Integrations says the same; a disconnected service loses its row. Scope, sharing and layout errors, this Mac's own network and a failed AI summary after the call are not shown
+  there, and the Notion local copy and
+  risk register do not feed it yet. Nothing of a token, key or reply is kept. For staff, the Console tab gets an orange (Warning) or red (Alarm) dot from the server's
+  health check of external services (`GET /v1/console/health/summary`, at most every 15 min); without that answer
+  there is no dot. **Not in this branch:** the server side of PB-13 (the 15-min check of Postmark, Notion, HubSpot,
+  the API and the backup; Platform > Health; the banner; the Slack alert; its pytest) lives in the server repository
+  and ships there; until it does, the staff dot never shows.
+- **Word, Excel, PowerPoint and PDF files from Google Drive are read in full, and each source says what was read
+  (PB-116).** A company overview in Drive that was a Word file came back almost empty: its link looked like a Google
+  Doc, which Google's Docs access refuses, and the Word reader skipped text kept in content controls (a template's
+  fields), so only a name came through. Now such a source says "an uploaded file stored in Drive" with Confirm in
+  Google, also for a Docs, Sheets or Slides link (Pacenote takes Google's refusal of such a link as "an uploaded
+  file"; any other refusal gets the same Confirm in Google); once confirmed, Pacenote downloads the file as it is
+  (nothing is copied or converted in your Drive) and reads it on this Mac: Word with headings, lists, tables
+  (also rows and cells inside content controls), content controls and text boxes (each read once, on its own
+  lines); Excel (.xlsx) and CSV with every visible sheet by name, formulas as values and dates as dates; PowerPoint slide text with speaker notes; PDF text. The one
+  exception is an old Excel .xls: Google turns it into a temporary Google Sheet in your My Drive (never next to the
+  original, which is not changed, moved or shared), Pacenote reads that and deletes it at once for good, also after
+  an error or a cancel; a copy left by a quit or a crash is deleted when Pacenote starts or prepares next, after 15
+  minutes. This needs no new Google permission. If Google cannot open the .xls, the source says to save it as
+  .xlsx. Hidden Excel and Google sheets are skipped, never read (the 0.10.0 rule), and the source says how many,
+  for example "Hidden sheets skipped: 2"; an .xls on this Mac is read here the same way. A native Google Doc, Sheet
+  or Slides confirmed this way is read through Google's API with every tab and every visible sheet (before: a plain
+  text or CSV export, which for a Sheet is the first sheet only). Every source on the prep screen and in the
+  sheet's sources report says Read in full, Cut with how much ("2000 of 5310 rows read"), or Not read with why
+  (password, image, scan without text, .ppt or an Excel 95 or older .xls), in English and Ukrainian. The downloaded
+  file is temporary: it waits in a folder only your Mac user can open, is read right away and deleted, also after an
+  error, a cancel or a quit (leftovers are deleted when Pacenote starts); only its text stays in the project's
+  `live/google` folder. A file confirmed with an earlier version is turned into that text the next time it is read,
+  and its original is deleted. The privacy policy (PRIVACY.md, PRIVACY.uk.md) now says this: which Drive file types
+  are read, that the download is deleted after reading, and that the temporary .xls copy is the one thing written to
+  your Drive for reading.
 - **Start call answers at once, and a double click starts nothing twice (PB-99).** Before, Start call froze the window
   for up to several seconds (the checks before a call ran on the screen's own thread), so it looked like nothing
   happened and people clicked again. Now Start call on Home (its main card and the "Start tips for this call" banner

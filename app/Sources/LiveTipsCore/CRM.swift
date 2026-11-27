@@ -343,6 +343,7 @@ public final class HubSpotConnector: CRMConnector {
             if code == 429 && attempt < 3 {
                 await sleep(Double(headers["retry-after"] ?? "") ?? wait); wait *= 2; continue
             }
+            IntegrationIssues.shared.record(.hubspot, status: code)     // PB-13: the integrations status icon
             if code >= 200 && code < 300 { remember(method, path, obj); return obj }
             let msg = (obj["message"] as? String) ?? "HTTP \(code)"
             var scope = ""
