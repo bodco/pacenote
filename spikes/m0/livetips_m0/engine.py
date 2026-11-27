@@ -1354,7 +1354,7 @@ class Engine:
                 why, rep = self.topic_gate.judge(obj, run.line.text, now, run.uid, ours=run.side == "team",
                                                  direct=trigger in topic_gate.DIRECT, question=self._routed_question(run))
             if not why and full:
-                why = self.topic_gate.contradiction(obj, now, run.uid)
+                why = self.topic_gate.contradiction(obj, now, run.uid, run.line.text)
         if why:
             run.span["topic_gate"] = why
             return why
@@ -2656,7 +2656,7 @@ class Engine:
         self.topic_gate.record(c, question, now, uid)
         if meeting_role(self.meta()):
             return []
-        return [s.uid for s in self.topic_gate.contradicted(c, now, uid) if not s.uid.startswith("_")]
+        return [s.uid for s in self.topic_gate.contradicted(c, now, uid, question) if not s.uid.startswith("_")]
 
     def _answer_held(self, out: dict, question: str, kind: str, now: float) -> bool:
         """PB-105 (rules/diet.yaml > topic_gate): True when a search's answer is not shown. The engine's own searches
@@ -2675,7 +2675,7 @@ class Engine:
             if searched:                        # no line of its own: shown when it brings a new number or name
                 why, rep = self.topic_gate.judge(out, question, now, uid, searched=True)
             if not why and (searched or kind == "heard"):
-                why = self.topic_gate.contradiction(out, now, uid)
+                why = self.topic_gate.contradiction(out, now, uid, question)
             if not why and kind in ("ask", "sos"):
                 gone = self._topic_supersede(out, question, now)
             elif not why:                       # a searched answer on a shown topic is one of its re-asks (replay too)

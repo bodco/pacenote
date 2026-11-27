@@ -19,8 +19,10 @@ Pacenote. Earlier versions are described in the commit messages and in
   red stays for a new direct question. A warning (a new requirement, your promise, a wrong number) and a tip on
   your own line are never held and do not use up their topic, so a direct question on it right after is judged as
   a new question (the usual limits still apply). A card that says the opposite of one shown in the last minute on the same fact ("X was in Phase 2" and
-  "X was not in Phase 2", or a stand-alone "yes" and "no"; "No information on...", "Так само" or a search that found
-  nothing are no "no" or "yes") is not shown; when the later one is the answer to your own question (always shown), the
+  "X was not in Phase 2", or a stand-alone "yes" and "no" to one question; "No information on...", "Так само" or a search that found
+  nothing are no "no" or "yes") is not shown. A "yes" and a "no" to two questions on one subject ("Can the prices
+  sync?" and "Is there an annual discount?") both show, and so do two questions that name another thing ("SSO with
+  Okta?" and "SSO with Azure?"); when the later one is the answer to your own question (always shown), the
   earlier automatic tip, "heard, searching" card or quick "searching" answer is taken away instead (on that call the
   quick answer to a typed question said "no" and its folder search said "yes" 6 seconds later, both stayed on
   screen). This covers the automatic tips, the "heard, searching" card and the answers of

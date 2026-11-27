@@ -52,6 +52,7 @@ topic_gate:
                                 # with a new number or name, or a new direct question to the PM in new words (orange)
   contradiction_window_s: 60    # no card that says the opposite of one shown in the last 60 s on the same fact
   contradiction_anchors_min: 2  # same fact: a number and a name in common
+  same_question_min: 0.6        # a yes and a no are opposite only on one question: 60% of the stems in common, no other name or number
 long_kinds: [speech, agenda, sos, catch_up, your_turn]   # may exceed the length limits
 forbidden:
   - long_dash                 # never the em dash

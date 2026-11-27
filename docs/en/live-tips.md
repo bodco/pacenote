@@ -3080,7 +3080,10 @@ shows the same answer again every 10 to 30 seconds:
   they do not use up their topic: a direct question on it right after is judged as a new question (the usual limits
   on tips still apply).
 - A card that says the opposite of a card shown in the last minute on the same fact ("X was in Phase 2" and "X was
-  not in Phase 2", or a "yes" and a "no" to one question) is not shown; the first one stays. Only a "yes" or a "no"
+  not in Phase 2", or a "yes" and a "no" to one question) is not shown; the first one stays. A "yes" and a "no" are
+  opposite only when both cards answer one question: the questions share most of their words and neither names a
+  thing or a number the other does not ("Can the prices sync?" and "Is there an annual discount?" on one subject are
+  two questions, so are "SSO with Okta?" and "SSO with Azure?"). Only a "yes" or a "no"
   on its own counts ("No, ...", "Так, ..."): "No information on...", "No problem", "Так само" are not one, and an
   answer that found nothing ("No direct answer in the project") contradicts no card. The answer to your own
   question (typed, HELP NOW, or the folder search for your typed question) is always shown: when it says the opposite

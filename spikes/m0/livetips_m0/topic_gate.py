@@ -21,7 +21,9 @@ requirement, a promise of the PM, a wrong number) and a tip from the PM's own li
    the topic yet, or it is a new direct question to the PM in new words (shown as a re-ask, orange).
 3. A card shown as a re-ask is never red (red is for a new direct question).
 4. A card that states the opposite of a card shown in the last contradiction_window_s on the same fact (a yes and a
-   no to one question, or a clause with and one without a negation naming one number and name) is not shown.
+   no to one question, or a clause with and one without a negation naming one number and name) is not shown. A yes
+   and a no say the opposite only when both cards answer one question (same_question: their trigger lines or search
+   questions); on one topic label they may answer two (review round 10).
 
 Topic sameness has its own matcher, not topic_similarity_min: the model's topic strings for one subject differ by
 language and inflection ("Ціни Ledgerly і Bluebird", "Синхронізація цін Ledgerly", "Ledgerly and Bluebird prices"), so it
@@ -54,7 +56,7 @@ DEFAULTS = {"enabled": True, "window_s": 180, "topic_overlap_min": 0.5, "reask_m
             "triggers": ["direct_question", "red_direct_question", "question_to_others", "question_any", "topic_primer",
                          "reflect", "add_fact", "none"],
             "new_ask_words_min": 2, "new_ask_share_min": 0.5, "cover_words_min": 6, "cover_overlap_min": 2, "contradiction_window_s": 60,
-            "contradiction_anchors_min": 2}
+            "contradiction_anchors_min": 2, "same_question_min": 0.6}
 DIRECT = ("direct_question", "red_direct_question")     # a direct question to the PM
 QUESTION_TRIGGERS = DIRECT + ("question_to_others", "question_any")
 
@@ -325,16 +327,52 @@ def verdict(card: dict) -> int:
     return 1 if w in YES else (-1 if w in NO else 0)
 
 
-def contradicts(a: dict, b: dict, anchors_min: int = 2, sim: float = 0.5) -> bool:
+def _names(text: str) -> set:
+    """The numbers and names of a question: a number, a capitalised word (cut to 5). The word that opens the line is
+    a name too ("Okta SSO support", a search's question) unless it is a question, filler, request or small word."""
+    out = set()
+    for i, w in enumerate(_words(text)):
+        lw = w.lower()
+        if NUM.match(lw):
+            out.add(lw.rstrip(".,"))
+        elif w[0].isupper() and len(lw) >= 3 and lw not in STOP and not (
+                i == 0 and (lw in QWORDS or lw in FILLERS or lw in REQUEST or lw in POLITE or lw in NEG)):
+            out.add(lw[:5])
+    return out
+
+
+def same_question(qa: str, qb: str, m: float = 0.6) -> bool:
+    """Two cards answer one question: their questions (trigger line, or a search's question) share at least m of the
+    smaller one's stems, and neither names a number or a name the other does not, while the other names one of its
+    own ("SSO with Okta" and "SSO with Azure", "Phase 2" and "Phase 3" are two questions). The name a question is
+    addressed to is left out (unaddressed). A question not known is no question in common (review round 10: a yes
+    to "can the prices sync?" and a no to "is there an annual discount?" on one topic label were held as opposite)."""
+    ta, tb = unaddressed(ask_body(qa)), unaddressed(ask_body(qb))
+    sa, sb = stems(ta), stems(tb)
+    if not (sa and sb):
+        return False
+    na, nb = _names(ta), _names(tb)
+    if na - nb and nb - na:
+        return False
+    return len(sa & sb) / min(len(sa), len(sb)) >= m
+
+
+def question_of(card: dict, line_text: str = "") -> str:
+    """What a card answers: its trigger line, else an answer's question (q)."""
+    return str(line_text or "").strip() or re.sub(r"^\s*find:\s*", "", str(card.get("q") or ""), flags=re.I)
+
+
+def contradicts(a: dict, b: dict, anchors_min: int = 2, sim: float = 0.5, qa: str = "", qb: str = "",
+                qmin: float = 0.6) -> bool:
     """b says the opposite of a on one fact. Both are on one topic, and either their answers open with opposite yes
-    and no, or a clause of each names the same fact (anchors_min shared anchors, the anchor sets at least 60% the
-    same, so "not in Phase 2" and "planned for Phase 3" are two facts) and one of them negates it. A not-found
-    answer states nothing (no_claim)."""
+    and no to one question (same_question on qa and qb, the cards' questions: question_of), or a clause of each
+    names the same fact (anchors_min shared anchors, the anchor sets at least 60% the same, so "not in Phase 2" and
+    "planned for Phase 3" are two facts) and one of them negates it. A not-found answer states nothing (no_claim)."""
     (ka, la), (kb, lb) = key_of(a), key_of(b)
     if no_claim(a) or no_claim(b) or not same_topic(ka, kb, la and lb, sim):
         return False
     va, vb = verdict(a), verdict(b)
-    if va * vb == -1:
+    if va * vb == -1 and same_question(question_of(a, qa), question_of(b, qb), qmin):
         return True
     ca, cb = clauses(claim_text(a)), clauses(claim_text(b))
     return any(na != nb and same_fact(xa, xb, anchors_min) for na, xa in ca for nb, xb in cb)
@@ -371,6 +409,7 @@ class Shown:
     uid: str
     at: float
     card: dict
+    q: str = ""                     # what it answers (question_of): its trigger line or its search's question
 
 
 class TopicGate:
@@ -463,25 +502,28 @@ class TopicGate:
             best.last_at = max(best.last_at, now)
         return why, True
 
-    def contradiction(self, card: dict, now: float, uid: str = "") -> Optional[str]:
+    def _opposite(self, s: Shown, card: dict, line_text: str) -> bool:
+        return contradicts(s.card, card, int(self.cfg["contradiction_anchors_min"]), float(self.cfg["topic_overlap_min"]),
+                           s.q, question_of(card, line_text), float(self.cfg["same_question_min"]))
+
+    def contradiction(self, card: dict, now: float, uid: str = "", line_text: str = "") -> Optional[str]:
+        """line_text: the card's trigger line (what it answers), else its q."""
         if not self.enabled:
             return None
         w = float(self.cfg["contradiction_window_s"])
-        n = int(self.cfg["contradiction_anchors_min"])
         for s in self.shown:
-            if s.uid != uid and now - s.at <= w and contradicts(s.card, card, n, float(self.cfg["topic_overlap_min"])):
+            if s.uid != uid and now - s.at <= w and self._opposite(s, card, line_text):
                 return "contradicts"
         return None
 
-    def contradicted(self, card: dict, now: float, uid: str = "") -> List[Shown]:
+    def contradicted(self, card: dict, now: float, uid: str = "", line_text: str = "") -> List[Shown]:
         """The cards shown in the last minute that this one says the opposite of. For an answer to the PM's own
         question (never held): the engine takes these away, so the two are never on screen together."""
         if not self.enabled:
             return []
         w = float(self.cfg["contradiction_window_s"])
-        n = int(self.cfg["contradiction_anchors_min"])
         return [s for s in self.shown if s.uid != uid and s.card is not card and now - s.at <= w
-                and contradicts(s.card, card, n, float(self.cfg["topic_overlap_min"]))]
+                and self._opposite(s, card, line_text)]
 
     # ---- the bookkeeping
     def record(self, card: dict, line_text: str, now: float, uid: str = "", reask: bool = False,
@@ -495,7 +537,7 @@ class TopicGate:
             return
         uid = uid or "_" + str(id(card))      # "_": no uid of its own, a retract can not take it away
         self.shown = [s for s in self.shown if s.uid != uid and now - s.at <= float(self.cfg["contradiction_window_s"])]
-        self.shown.append(Shown(uid, now, card))
+        self.shown.append(Shown(uid, now, card, question_of(card, line_text)))
         if not opens:
             for t in self.topics:
                 t.uids.discard(uid)
@@ -691,11 +733,11 @@ def replay(recs: List[dict], lines: list, team: set, cfg: dict, trace: Optional[
         if kind == "typed" or own:              # the PM asked, a warning, the PM's own line: shown, remembered
             pass
         elif kind == "heard_answer":
-            why = gate.contradiction(card, at, uid)
+            why = gate.contradiction(card, at, uid, trigger)
         else:
             why, rep = gate.judge(card, trigger, at, uid, searched=kind == "searched", ours=ours,
                                   direct=str(card.get("trigger") or "") in DIRECT)
-            why = why or gate.contradiction(card, at, uid)
+            why = why or gate.contradiction(card, at, uid, trigger)
         if trace is not None:
             trace.append((r.get("at"), kind, why, rep, trigger, card))
         if why:
@@ -707,7 +749,7 @@ def replay(recs: List[dict], lines: list, team: set, cfg: dict, trace: Optional[
             card = demote(dict(card))
         gate.record(card, trigger, at, uid, reask=rep, theirs=theirs, opens=not own)
         if kind == "typed":                     # never held: the cards it says the opposite of are taken away
-            for s in gate.contradicted(card, at, uid):
+            for s in gate.contradicted(card, at, uid, trigger):
                 gate.forget(s.uid)
                 n = len(out)
                 out[:] = [x for x in out if not (x is s.card or (not s.uid.startswith("_") and x.get("uid") == s.uid))]

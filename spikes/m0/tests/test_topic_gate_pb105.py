@@ -124,6 +124,74 @@ def test_yes_and_no_to_two_questions_on_one_product_is_no_contradiction():
     assert g.contradiction(same, 30.0, "c") == "contradicts"
 
 
+TWO_ASKS = [("[10:00:00] Other [S2] (en): Can we sync the Ledgerly prices with Bluebird?", TOPICS[0],
+             "Yes, Ledgerly prices follow Bluebird every Monday."),
+            ("[10:00:20] Other [S2] (en): Is there an annual discount for the yearly plan on Bluebird?", TOPICS[1],
+             "No, the annual discount is not offered on Bluebird yet.")]
+
+
+def _two_asks_resp(model, user):
+    if "ROLE classify" in user:
+        return json.dumps({"need_tip": True, "level": "orange", "trigger": "question_any", "topic": "prices"})
+    i = 1 if user.rfind("annual discount") > user.rfind("sync the Ledgerly") else 0
+    gist = ("🟠 Mike asks if Ledgerly prices can sync with Bluebird", "🟠 Annual discount for the yearly plan")[i]
+    return json.dumps({"gist": gist, "level": "orange",
+                       "topic": TWO_ASKS[i][1], "trigger": "question_any", "phrase": TWO_ASKS[i][2]})
+
+
+def test_yes_and_no_to_two_questions_on_one_topic_label_both_show(tmp_path):
+    """Review round 10: a lone "Yes" and "No" on one topic label read as opposite, though the two cards answer two
+    questions ("sync the prices?" and "an annual discount?"): the 2nd card's first line showed, then was taken back,
+    and its full card never came. Main shows both. A yes and a no say the opposite only on one question."""
+    got = {}
+    for on in (True, False):
+        d = tmp_path / str(on)
+        d.mkdir()
+        eng, clock = _meeting_engine(d, _two_asks_resp, answer_any=True, topic_gate={"enabled": on})
+        for n, (raw, _, _) in enumerate(TWO_ASKS):
+            _feed(eng, clock, raw, n + 1, 36001 + 20 * n)
+        tips, timing = _out(d)
+        assert not [t for t in tips if t.get("kind") == "retract"], tips
+        assert not [s for s in timing if s.get("outcome") == "contradicts"], timing
+        got[on] = [t.get("phrase") for t in _shown(tips)]
+    assert got[True] == got[False] == [p for _, _, p in TWO_ASKS], got
+
+
+def test_same_question_reads_the_names_and_numbers():
+    sq = tg.same_question
+    assert sq(Q1.split(": ", 1)[1], Q2.split(": ", 1)[1])                # one question reworded
+    assert sq("Is Ledgerly on iPhone?", "Mike, is Ledgerly on the iPhone now?")
+    assert not sq(TWO_ASKS[0][0].split(": ", 1)[1], TWO_ASKS[1][0].split(": ", 1)[1])
+    assert not sq("Does Ledgerly support SSO with Okta?", "Does Ledgerly support SSO with Azure?")   # another name
+    assert not sq("Okta SSO support", "Azure SSO support")                       # a search's question: name first
+    assert not sq("Please explain Okta SSO support", "Please explain Azure SSO support")
+    assert sq("Ledgerly sync scope in Stage 4", "Was the Ledgerly sync in Stage 4?")
+    assert not sq("Was Ledgerly sync in Phase 2?", "Was Ledgerly sync in Phase 3?")                    # another number
+    assert not sq("", "Was Ledgerly sync in Phase 2?")      # a question not known: no yes/no contradiction (as main)
+
+
+def test_a_yes_then_a_no_to_one_question_reworded_is_still_held(tmp_path):
+    """The yes/no check stays for one question asked again in new words (acceptance 5): a reworded re-ask passes
+    judge as a new ask, and its card that flips the answer is still held within the minute."""
+    qs = ["[10:00:00] Other [S2] (en): Can we sync the Ledgerly prices with Bluebird?",
+          "[10:00:20] Other [S2] (en): So can the Ledgerly prices sync with Bluebird during weekends, holidays and "
+          "month closings without delays?"]
+    phrases = ["Yes, Ledgerly prices follow Bluebird every Monday.", "No, Ledgerly prices can not follow Bluebird."]
+
+    def resp(model, user):
+        if "ROLE classify" in user:
+            return json.dumps({"need_tip": True, "level": "orange", "trigger": "question_any", "topic": "prices"})
+        i = 1 if "holidays" in user else 0
+        return json.dumps({"gist": "🟠 Mike asks if Ledgerly prices follow Bluebird", "level": "orange",
+                           "topic": TOPICS[i], "trigger": "question_any", "phrase": phrases[i]})
+    eng, clock = _meeting_engine(tmp_path, resp, answer_any=True)
+    for n, raw in enumerate(qs):
+        _feed(eng, clock, raw, n + 1, 36001 + 20 * n)
+    tips, timing = _out(tmp_path)
+    assert [t.get("phrase") for t in _shown(tips)] == phrases[:1], tips
+    assert [s.get("outcome") for s in timing if str(s.get("outcome")) != "emitted"] == ["contradicts"], timing
+
+
 def test_topic_matcher_reads_inflection_and_two_languages():
     k = tg.topic_key
     assert tg.overlap(k({"topic": "Ціни Ledgerly і Bluebird"}), k({"topic": "Синхронізація цін Ledgerly і Bluebird"})) >= 0.5
