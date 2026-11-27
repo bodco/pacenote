@@ -85,6 +85,9 @@ enum PN {
     }
     /// A corner radius written as a number in a view: as written in Classic, square in Roadbook and Broadsheet.
     static func r(_ v: CGFloat) -> CGFloat { classicLook ? v : 0 }
+    /// PB-76: Volya draws rounded shapes (its own radius), Classic as written, Roadbook and Broadsheet square.
+    static var isVolya: Bool { PNThemeModel.shared.style == .volya }
+    static func r(_ v: CGFloat, volya: CGFloat) -> CGFloat { isVolya ? volya : r(v) }
     /// Shadows are Classic's depth; the other two styles have lines only (multiply a shadow's opacity by this).
     static var depth: Double { classicLook ? 1 : 0 }
     enum Space  { static let x1: CGFloat = 4; static let x2: CGFloat = 8; static let x3: CGFloat = 12

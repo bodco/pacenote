@@ -1714,6 +1714,16 @@ Motion. Colours, corners and fonts come from the style's tokens; the sizes of th
 code. The accent words of a title are listed per language in `app/Resources/i18n/accent.json`; a title without an entry has
 no accent (for now it holds only the gallery example, each screen step adds its titles). A gallery of all pieces in Light and Dark is in
 the code (`VolyaGallery`) for the Xcode canvas; the app does not show it.
+**Volya in the tips window and the call controls (PB-76).** In Volya the tips window, the compact card and the After
+the call view are rounded: the newest tip is a rounded card, buttons are rounded (the main one turquoise, the others white
+with a 2 pt frame), tabs and filters are chips with the chosen one in turquoise, and the call time, the slide timer and
+the time left are small chips, never big numbers. End call is a white button like Help now, not red, and its
+confirmation under the header (like every confirmation that used to be red) is a button in the text colour: red is only for the
+recording dot and the record button. A colleague's slide is grey, mine is in the accent (the badge, the current slide
+number and the slide track); in the split view the slide pane is a rounded framed card on either side. In Dark the compact card and the
+After the call view are glass cards (a gradient and a thin border, no blur, so the window stays cheap during a call). The
+floating strip is 60 pt wide with 42 pt buttons, and the What to record picker has rounded lists and previews with a 2 pt
+turquoise frame on the chosen row. Roadbook and Broadsheet look as before.
 
 **Windows and navigation.** Pacenote windows never join a tab group. The call page, a series, a transcript and
 Statistics open inside Home; Back (or Command-[) returns. The follow-up email is a tab of the call page (0.25).

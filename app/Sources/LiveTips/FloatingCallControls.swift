@@ -101,7 +101,10 @@ final class FloatingCallModel: ObservableObject {
 }
 
 struct FloatingCallControls: View {
-    static let width: CGFloat = 52
+    /// PB-76: 60 pt in Volya (42 pt targets), 52 pt otherwise
+    static var width: CGFloat { PN.isVolya ? 60 : 52 }
+    /// a control's tap target and its corner radius (Volya: 42 pt, radius 12)
+    private var side: CGFloat { PN.isVolya ? 42 : 36 }
     @ObservedObject var model: FloatingCallModel
     @ObservedObject private var recording = CallRecorder.shared
     @State private var hover: String?
@@ -142,13 +145,13 @@ struct FloatingCallControls: View {
                 .disabled(model.status.state != "recording")
             recordButton
             sep
-            control("end", "stop.fill", "menubar.endCall", tint: PN.C.danger) { model.app?.endCall() }
+            control("end", "stop.fill", "menubar.endCall", tint: PN.isVolya ? PN.C.text : PN.C.danger) { model.app?.endCall() }
         }
         .padding(.vertical, 8)
         .frame(width: Self.width)
         .foregroundStyle(PN.C.text2)
-        .background(PN.C.surface, in: RoundedRectangle(cornerRadius: PN.r(16)))
-        .overlay(RoundedRectangle(cornerRadius: PN.r(16)).stroke(Color.primary.opacity(0.12), lineWidth: 0.5))
+        .background(PN.C.surface, in: RoundedRectangle(cornerRadius: PN.r(16, volya: 16)))
+        .overlay(RoundedRectangle(cornerRadius: PN.r(16, volya: 16)).stroke(PN.isVolya ? PN.C.frame : Color.primary.opacity(0.12), lineWidth: PN.isVolya ? 2 : 0.5))
     }
         .trackScreen("floating_controls", o: AnalyticsTracker.shared.callOrg)
     }
@@ -176,8 +179,8 @@ struct FloatingCallControls: View {
         Button { model.app?.showTips() } label: {
             Image(systemName: "text.bubble.fill").font(PN.sys(15, .semibold))
                 .foregroundStyle(PN.C.onAccent)
-                .frame(width: 38, height: 38)
-                .background(RoundedRectangle(cornerRadius: PN.r(11)).fill(PN.C.accentFill.opacity(hover == "tips" ? 0.85 : 1)))
+                .frame(width: PN.isVolya ? 42 : 38, height: PN.isVolya ? 42 : 38)
+                .background(RoundedRectangle(cornerRadius: PN.r(11, volya: 12)).fill(PN.C.accentFill.opacity(hover == "tips" ? 0.85 : 1)))
                 .shadow(color: (PN.C.accentFill.opacity(0.35)).opacity(PN.depth), radius: 4, y: 1)
                 .contentShape(Rectangle())
         }
@@ -196,8 +199,8 @@ struct FloatingCallControls: View {
                 Circle().fill(on ? PN.C.rec : PN.C.text2).frame(width: on ? 8 : 6, height: on ? 8 : 6)
                     .opacity(recording.state == "paused" ? 0.4 : 1)
             }
-            .frame(width: 36, height: 36)
-            .background(RoundedRectangle(cornerRadius: PN.r(10)).fill(on ? PN.C.rec.opacity(0.13) : (hover == "rec" ? Color.primary.opacity(0.07) : .clear)))
+            .frame(width: side, height: side)
+            .background(RoundedRectangle(cornerRadius: PN.r(10, volya: 12)).fill(on ? PN.C.rec.opacity(0.13) : (hover == "rec" ? Color.primary.opacity(0.07) : .clear)))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -222,8 +225,8 @@ struct FloatingCallControls: View {
         Button(action: action) {
             Image(systemName: symbol).font(PN.sys(size, weight))
                 .foregroundStyle(tint ?? PN.C.text2)
-                .frame(width: 36, height: 36)
-                .background(RoundedRectangle(cornerRadius: PN.r(10)).fill(tint == PN.C.pending ? PN.C.pendingFill.opacity(0.16) : (hover == id ? Color.primary.opacity(0.07) : .clear)))
+                .frame(width: side, height: side)
+                .background(RoundedRectangle(cornerRadius: PN.r(10, volya: 12)).fill(tint == PN.C.pending ? PN.C.pendingFill.opacity(0.16) : (hover == id ? Color.primary.opacity(0.07) : .clear)))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain).onHover { hover = $0 ? id : (hover == id ? nil : hover) }

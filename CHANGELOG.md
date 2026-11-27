@@ -115,6 +115,18 @@ Pacenote. Earlier versions are described in the commit messages and in
   Catalog `rules/analytics.yaml`: new list `prompt_id` and event `prompt_additions`. **Deploy order:** copy the
   catalog byte for byte to the server's `analytics_events.yaml` and deploy the server before this app version; an
   older server drops the new event.
+- **Volya in the tips window, the compact card, after the call and the floating strip (PB-76, step 3 of 4).** In the
+  Volya style the tips window (live, ready, paused, presenting, a colleague presenting, Light) is rounded: the newest
+  tip is a rounded card on the light turquoise or blue surface, buttons are rounded (the main one turquoise, the rest
+  white with a 2 pt frame), tabs and filters are chips with the chosen one in turquoise, and the call time, the slide
+  timer and the time left are small chips instead of big numbers. **End call is no longer red** in Volya (a white
+  button like Help now, and its confirmation under the header is a button in the text colour, as is every other confirmation
+  that used to be red; red stays only for the recording dot and the record button). A colleague's slide shows in
+  grey and mine in the accent: the badge, the current slide number and the slide track. In the split view the slide
+  pane is a rounded framed card, also with the panes swapped. The compact card and the After the call view are rounded cards (glass in Dark, without
+  any blur, so the window stays cheap during a call). The floating strip is 60 pt wide with 42 pt buttons of radius 12
+  and an End button whose stop icon is no longer red, and the What to record picker has rounded lists, previews and a 2 pt turquoise frame on the
+  chosen row. Roadbook, Broadsheet and Classic are unchanged; no new texts.
 - **Volya, a new style in Settings > General > Appearance (PB-74, step 1 of 4).** Next to Roadbook and Broadsheet
   there is a third card, Volya ("Deep blue panels, a turquoise accent, rounded shapes."), for everyone, in Light and
   Dark. It brings the look of the Volya Technologies site: deep blue and white grounds, a turquoise main button,
