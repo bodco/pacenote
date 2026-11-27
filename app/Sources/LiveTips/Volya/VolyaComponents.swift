@@ -49,6 +49,8 @@ struct VolyaCtx {
     var ring: Color { c(inPanel ? t.accent : t.actEdge) }
     var edge: Color { inPanel ? c(t.panelInk2) : c(t.field) }
     var danger: Color { c(t.danger) }
+    /// The field error border: in a panel the danger of the dark grounds (the light danger is 2.66:1 on the deep blue).
+    var fieldDanger: Color { inPanel ? c(PNTheme.resolve(.volya, dark: true).danger) : c(t.danger) }
     var fieldFill: Color { (inPanel || dark) ? c(t.darkFieldBg) : c(t.surface) }
     var fieldInk: Color { (inPanel || dark) ? c(t.panelInk) : c(t.ink) }
     /// Placeholders: the token on the page; in a panel the field is the dark field, so the light panel grey.
@@ -69,10 +71,17 @@ private struct VFocusRing: ViewModifier {
     @Environment(\.volya) private var v
     @Environment(\.isFocused) private var focused
 
-    func body(content: Content) -> some View {
+    func body(content: Content) -> some View { content.vRing(radius, active: focused, v) }
+}
+
+private extension View {
+    func vFocusRing(_ radius: CGFloat) -> some View { modifier(VFocusRing(radius: radius)) }
+
+    /// The ring itself, for a control that knows its focus another way (VField has a @FocusState).
+    func vRing(_ radius: CGFloat, active: Bool, _ v: VolyaCtx) -> some View {
         let w = v.t.border, off = VM.ringOffset
-        content.overlay {
-            if focused {
+        return overlay {
+            if active {
                 RoundedRectangle(cornerRadius: radius + off + w / 2, style: .continuous)
                     .stroke(v.ring, lineWidth: w)
                     .padding(-(off + w / 2))
@@ -81,10 +90,6 @@ private struct VFocusRing: ViewModifier {
             }
         }
     }
-}
-
-private extension View {
-    func vFocusRing(_ radius: CGFloat) -> some View { modifier(VFocusRing(radius: radius)) }
 
     func vShadow(_ s: PNShadow?) -> some View {
         shadow(color: s?.color.color ?? .clear, radius: (s?.blur ?? 0) / 2, x: 0, y: s?.y ?? 0)
@@ -358,7 +363,7 @@ struct VButton: View {
         Button(action: action) {
             HStack(spacing: VM.tight) {
                 if isRunning {
-                    PNSpinner(size: VM.spinner, line: textColor, dot: Color(pnHex: v.t.spDot), track: textColor.opacity(VM.disabled))
+                    PNSpinner(size: VM.spinner, line: textColor, dot: Color(pnHex: v.t.spDot), track: textColor.opacity(VM.disabled), theme: v.t)
                 } else if let symbol {
                     Image(systemName: symbol).font(.system(size: VM.iconSize, weight: .semibold)).accessibilityHidden(true)
                 }
@@ -642,7 +647,8 @@ private struct VCheckboxStyle: ToggleStyle {
 
 enum VFieldKind { case light, panel, mono, search }
 
-/// A text field: focus border `actEdge`, error border `danger` with the message under it in ink.
+/// A text field: resting border `field` (3:1), focus border `actEdge` plus the 2 pt focus ring 2 pt outside,
+/// error border `danger` with the message under it in ink; focus and error show together.
 struct VField: View {
     @Binding var text: String
     let placeholder: String
@@ -657,7 +663,8 @@ struct VField: View {
         let shape = RoundedRectangle(cornerRadius: v.t.radiusField, style: .continuous)
         let tall = v.inPanel || v.dark
         let fill = kind == .search && !tall ? v.surface2 : v.fieldFill
-        let border: Color = error != nil ? v.danger : (focused ? v.ring : (tall ? Color.clear : v.frame))
+        // 3.2: the resting edge is `field` (panelInk2 in a panel), at least 3:1 on the ground and on the field fill
+        let border: Color = error != nil ? v.fieldDanger : (focused ? v.ring : v.edge)
         VStack(alignment: .leading, spacing: VM.tight) {
             HStack(spacing: VM.gap) {
                 if kind == .search {
@@ -674,6 +681,7 @@ struct VField: View {
             .frame(height: tall ? VM.fieldDark : VM.fieldLight)
             .background(shape.fill(fill))
             .overlay(shape.strokeBorder(border, lineWidth: v.t.border))
+            .vRing(v.t.radiusField, active: focused, v)   // spec 6: the focus ring outside, also over an error border
             if let error {
                 Text(error).font(vFont(v.t, .text, VM.caption)).foregroundStyle(v.ink)
             }

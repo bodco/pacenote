@@ -126,10 +126,13 @@ struct PNSpinner: View {
     var line: Color? = nil
     var dot: Color? = nil
     var track: Color? = nil
-    @Environment(\.pnTheme) private var t
+    /// The tokens to draw with (motion steps, default colours); nil = the app's style. Volya components pass their own.
+    var theme: PNTheme? = nil
+    @Environment(\.pnTheme) private var appTheme
     @Environment(\.accessibilityReduceMotion) private var reduce
 
     var body: some View {
+        let t = theme ?? appTheme
         let lineC = line ?? Color(pnHex: t.ink), trackC = track ?? Color(pnHex: t.rule), dotC = dot ?? Color(pnHex: t.spDot)
         let still = reduce || SheetShots.active      // the shot harness draws one still frame: no display-link redraws offscreen
         TimelineView(.animation(paused: still)) { tl in

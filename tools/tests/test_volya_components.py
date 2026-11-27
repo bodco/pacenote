@@ -160,7 +160,7 @@ def test_states_of_spec_6():
     assert len(re.findall(r"vFocusRing\(", s)) >= 5 and s.count("VPlainButtonStyle(radius:") >= 6
     # selectable card: 2 pt accent border; field: focus actEdge, error danger with a caption in ink; row hover surface2
     assert "(selected ?? false) ? v.accent" in s
-    assert "error != nil ? v.danger : (focused ? v.ring" in s
+    assert "error != nil ? v.fieldDanger : (focused ? v.ring : v.edge)" in s
     assert re.search(r"Text\(error\)\.font\(.*\)\.foregroundStyle\(v\.ink\)", s)
     assert "hovering ? (v.inPanel ? v.t.panelRule.color : v.surface2)" in s
     # async action: the brand spinner at 16 in place of the icon, the button disabled
@@ -318,3 +318,83 @@ def test_no_long_dash_no_stray_files_in_the_new_files():
     assert {"VolyaAccentStore.swift", "VolyaComponents.swift", "VolyaMetrics.swift", "VolyaPreview.swift"} <= {p.name for p in VOLYA.glob("*")}
     for p in files:
         assert chr(0x2014) not in p.read_text(), p
+
+
+# --- fix round 1: field edges at 3:1, the field focus ring, the spinner motion of Volya ---
+
+def block(src, name):
+    """The source of `struct <name>` up to the next top-level declaration or MARK."""
+    m = re.search(r"^struct " + name + r"\b.*?(?=^// MARK|^struct |^enum |^private |\Z)", src, re.S | re.M)
+    assert m, name
+    return m.group(0)
+
+
+def test_vfield_draws_the_focus_ring_outside_and_with_an_error():
+    f = block(code(COMPONENTS), "VField")
+    # the field knows its focus by @FocusState (the environment isFocused is false outside the TextField), so the ring
+    # is drawn from that state, on the box (not the caption), whatever the border colour is (error included)
+    assert "@FocusState private var focused" in f
+    assert ".vRing(v.t.radiusField, active: focused, v)" in f
+    assert f.index(".overlay(shape.strokeBorder(border") < f.index(".vRing(") < f.index("if let error")
+    # the resting edge is never invisible or the 1.15:1 frame grey
+    assert "Color.clear" not in f and "v.frame" not in f
+    assert "let border: Color = error != nil ? v.fieldDanger : (focused ? v.ring : v.edge)" in f
+    ring = code(COMPONENTS)
+    assert "func vRing(_ radius: CGFloat, active: Bool, _ v: VolyaCtx)" in ring and "VM.ringOffset" in ring
+    assert "content.vRing(radius, active: focused, v)" in ring
+
+
+def _theme(name):
+    src = (SRC / "PNTheme+Tokens.swift").read_text()
+    m = re.search(r"static let " + name + r" = PNTheme\((.*?hairline: \d+)\)", src, re.S)
+    assert m, name
+    body = m.group(1)
+
+    def tok(k):
+        mm = re.search(r"\b" + k + r": (?:PNRGBA\()?0x([0-9A-F]{6})", body)
+        return mm.group(1) if mm else None
+    return tok
+
+
+def _over(fg, alpha, bg):
+    """A colour with alpha composited over an opaque ground."""
+    a = [int(fg[i:i + 2], 16) for i in (0, 2, 4)]
+    b = [int(bg[i:i + 2], 16) for i in (0, 2, 4)]
+    return "".join("%02X" % round(x * alpha + y * (1 - alpha)) for x, y in zip(a, b))
+
+
+@pytest.mark.parametrize("mode", ["volyaLight", "volyaDark"])
+def test_field_edges_reach_3_to_1_on_every_ground_and_fill(mode):
+    from test_theme_volya import contrast
+    t, dark = _theme(mode), _theme("volyaDark")
+    grounds = {"bg": t("bg"), "surface": t("surface")}
+    # VolyaCtx: page field fill is surface (Light) or darkFieldBg (Dark); the search field on Light is surface2
+    page_fills = [t("darkFieldBg")] if mode == "volyaDark" else [t("surface"), t("surface2")]
+    for g, gc in grounds.items():
+        for fill in page_fills:
+            for name, edge in (("field", t("field")), ("actEdge", t("actEdge")), ("danger", t("danger"))):
+                for against, col in ((g, gc), ("fill " + fill, fill)):
+                    assert contrast(edge, col) >= 3, f"{mode} page {name} on {against}: {contrast(edge, col):.2f}"
+    # in a panel: the deep blue (Light) or the glass card (Dark, 0.9 over bg); the fill is darkFieldBg
+    panel = t("panelBg") or _over(t("glassTop"), 0.9, t("bg"))
+    fill = t("darkFieldBg")
+    for name, edge in (("panelInk2", t("panelInk2")), ("ring accent", t("accent")), ("fieldDanger", dark("danger"))):
+        for against, col in (("panel", panel), ("fill", fill)):
+            assert contrast(edge, col) >= 3, f"{mode} panel {name} on {against}: {contrast(edge, col):.2f}"
+    s = COMPONENTS.read_text()
+    assert "var edge: Color { inPanel ? c(t.panelInk2) : c(t.field) }" in s
+    assert "var fieldDanger: Color { inPanel ? c(PNTheme.resolve(.volya, dark: true).danger) : c(t.danger) }" in s
+
+
+def test_volya_spinner_moves_by_volya_tokens_not_the_app_style():
+    # PNSpinner read drawSteps from the app style (Roadbook: 6 steps); the Volya button passes its own tokens
+    s = COMPONENTS.read_text()
+    assert re.search(r"PNSpinner\(size: VM\.spinner,[^\n]*theme: v\.t\)", s)
+    brand = (SRC / "BrandComponents.swift").read_text()
+    assert "var theme: PNTheme? = nil" in brand and "let t = theme ?? appTheme" in brand
+    assert "PNMotion.draw(tl.date, steps: t.drawSteps)" in brand
+    # and nothing in the Volya files reads the app style any other way
+    for f in VOLYA.glob("*.swift"):
+        c = code(f)
+        for api in ("PN.C.", "PN.Font", "\\.pnTheme", "PNThemeModel", "pnRole"):
+            assert api not in c, (f.name, api)

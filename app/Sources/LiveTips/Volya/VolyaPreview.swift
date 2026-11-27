@@ -27,7 +27,7 @@ struct VolyaGallery: View {
                     VTitle("set.appearance.volya", size: .m)
                     VTitle("set.appearance.volya", size: .s)
                     VTitle("set.appearance.volya", size: .section)
-                    VTitle(text: L("set.appearance.volyaDesc"), accent: "turquoise accent", size: .s)
+                    VTitle("set.appearance.volyaDesc", size: .s)   // accent words from accent.json, in EN and UK
                 }
                 group("VPanel") {
                     VPanel { VTitle("set.appearance.volya", size: .s); GalleryText(text: L("set.appearance.volyaDesc")) }

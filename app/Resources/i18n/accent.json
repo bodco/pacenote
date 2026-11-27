@@ -1,4 +1,8 @@
 {
- "en": {},
- "uk": {}
+ "en": {
+  "set.appearance.volyaDesc": "turquoise accent"
+ },
+ "uk": {
+  "set.appearance.volyaDesc": "бірюзовий акцент"
+ }
 }
