@@ -1298,6 +1298,9 @@ class Engine:
         if self.meeting_block(part, run.trigger, run.span):
             run.shown = None
             return
+        if part["level"] == "red" and "topic" not in part and not self._topic_free(run, part):
+            return                             # PB-105: a gated red line waits for its topic (streamed next): judged
+                                               # by its gist alone, a repeat on that topic came through red
         now = self.clock()
         hold = self._early_hold(run)
         if hold == "wait":
@@ -1337,15 +1340,10 @@ class Engine:
         passes the diet of its own level and is made orange in _topic_record. The streamed gist decides for its full
         tip: the full tip of a gist on screen is only checked for a contradiction. Meeting-role tips and every tip of an
         interview call keep their own limits; a warning (rules/diet.yaml > topic_gate > triggers) and a tip from the PM's own line are never held."""
-        # a warning by either trigger (the run's or the card's own, as the saved card and the replay read it) is never
-        # held; a streamed line has no trigger of its own
-        run_trigger = run.trigger if run.trigger not in (None, "", "none") else None
-        trigger = obj.get("trigger") or run_trigger or "none"
-        warning = not self.topic_gate.gated(trigger) or (run_trigger and not self.topic_gate.gated(run_trigger))
-        # an interview call (any role): the other side mostly answers, so a held tip would not come back (review 26.11)
-        if run.span.get("meeting") or meeting_role(self.meta()) or run.line.speaker == "me" or warning:
+        if self._topic_free(run, obj):
             run.span.pop("topic_reask", None)  # a warning keeps its level even if its streamed line looked like a re-ask
             return None
+        trigger = self._topic_trigger(run, obj)
         if run.side is None:
             run.side = self.speakers.side(run.line)
         with self.lock:
@@ -1365,6 +1363,21 @@ class Engine:
         else:                                  # a gist judged a re-ask, held, then its topic retracted: not a re-ask now
             run.span.pop("topic_reask", None)
         return None
+
+    @staticmethod
+    def _topic_trigger(run: "TipRun", obj: dict) -> str:
+        """The card's own trigger, else the run's (a streamed line has no trigger of its own)."""
+        run_trigger = run.trigger if run.trigger not in (None, "", "none") else None
+        return obj.get("trigger") or run_trigger or "none"
+
+    def _topic_free(self, run: "TipRun", obj: dict) -> bool:
+        """True when the topic gate never holds this tip: a warning by either trigger (the run's or the card's own, as
+        the saved card and the replay read it), a meeting-role tip, any tip of an interview call (the other side mostly
+        answers, so a held tip would not come back, review 26.11) and a tip from the PM's own line."""
+        run_trigger = run.trigger if run.trigger not in (None, "", "none") else None
+        warning = (not self.topic_gate.gated(self._topic_trigger(run, obj))
+                   or (run_trigger and not self.topic_gate.gated(run_trigger)))
+        return bool(run.span.get("meeting") or meeting_role(self.meta()) or run.line.speaker == "me" or warning)
 
     def _topic_record(self, run: "TipRun", obj: dict, now: float) -> None:
         """Called under self.lock with the card that goes on screen, after its diet: a re-ask becomes orange here."""

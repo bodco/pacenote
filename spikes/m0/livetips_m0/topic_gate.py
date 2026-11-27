@@ -348,6 +348,9 @@ class TopicGate:
         uid = uid or "_" + str(id(card))      # "_": no uid of its own, a retract can not take it away
         self.shown = [s for s in self.shown if s.uid != uid and now - s.at <= float(self.cfg["contradiction_window_s"])]
         self.shown.append(Shown(uid, now, card))
+        # a topic past its window is never matched again (judge, cover): dropped, not rescanned on every card
+        w = float(self.cfg["window_s"])
+        self.topics = [t for t in self.topics if now - t.last_at <= w or uid in t.uids]
         key = topic_key(card)
         if not key:
             return

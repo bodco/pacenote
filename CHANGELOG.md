@@ -10,7 +10,8 @@ Pacenote. Earlier versions are described in the commit messages and in
   a topic that got a card in the last 3 minutes gets another only when the other side asks again with new wording or a
   new number, and at most 3 while it stays alive; once you or a teammate (a voice on Our side) answered it aloud,
   follow-ups stop, except a new direct question to you in new words (shown orange). A card on a topic already
-  answered is never red: red stays for a new direct question. A card that says the opposite of one shown in the last minute on the same fact ("X was in Phase 2" and
+  answered is never red, its short first line neither (a red first line waits the moment it takes for its topic):
+  red stays for a new direct question. A card that says the opposite of one shown in the last minute on the same fact ("X was in Phase 2" and
   "X was not in Phase 2") is not shown; when the later one is the answer to your own question (always shown), the
   earlier automatic tip, "heard, searching" card or quick "searching" answer is taken away instead (on that call the
   quick answer to a typed question said "no" and its folder search said "yes" 6 seconds later, both stayed on

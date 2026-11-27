@@ -252,6 +252,53 @@ def test_a_red_re_ask_is_shown_orange(tmp_path):
     assert all(t["level"] == "orange" for t in early), early
 
 
+def _stream_red(eng, raw, n, trigger, head_only):
+    """Drive the streamed first line by hand (the fake provider sends the whole JSON at once): a red gist with no
+    topic yet, then with its topic."""
+    from livetips_m0.engine import TipRun
+    from livetips_m0.transcript import parse_line
+    run = TipRun(parse_line(raw, n, "Me"), trigger, {"line_id": n}, None, "a{}-1".format(n))
+    head = '{"gist": "🎯 Mike wants the store listing to say the same", "level": "red"'
+    eng._early_gist(run, head + ', "phrase": "We are')
+    if not head_only:
+        eng._early_gist(run, head + ', "topic": "{}", "phrase": "We are'.format(TOPICS[1]))
+    return run
+
+
+def test_a_red_first_line_waits_for_its_topic(tmp_path):
+    """Review round 4: a red first line streams before its topic, and judged by its gist alone (other words than the
+    topic) a repeat on a shown topic came through red. It now waits for the topic, which streams next, and is held."""
+    eng, clock = _meeting_engine(tmp_path, _resp(), answer_any=True)
+    _feed(eng, clock, Q1, 1, 36001)
+    clock["t"] = 36021
+    raw = "[10:00:20] Other [S2] (en): Alex, so can the Ledgerly prices match Bluebird?"
+    run = _stream_red(eng, raw, 2, "direct_question", head_only=True)
+    assert run.shown is False and not [t for t in eng.tips if t.get("uid") == run.uid], eng.tips
+    run = _stream_red(eng, raw, 3, "direct_question", head_only=False)
+    assert run.shown is None and run.span.get("topic_gate") == "topic_repeat", run.span
+    assert not [t for t in eng.tips if t.get("uid") == run.uid]
+
+
+def test_a_red_first_line_on_a_new_topic_is_shown_red_once_its_topic_streams(tmp_path):
+    eng, clock = _meeting_engine(tmp_path, _resp(), answer_any=True)
+    clock["t"] = 36001
+    run = _stream_red(eng, "[10:00:00] Other [S2] (en): Alex, can we sync the Ledgerly prices with Bluebird?", 1,
+                      "direct_question", head_only=False)
+    assert run.shown is True, run.span
+    early = [t for t in eng.tips if t.get("uid") == run.uid]
+    assert early and early[0]["level"] == "red", early
+
+
+def test_a_red_warning_first_line_does_not_wait(tmp_path):
+    """A warning is never held, so its red first line is shown at once, topic or not (as before)."""
+    eng, clock = _meeting_engine(tmp_path, _resp(), answer_any=True)
+    _feed(eng, clock, Q1, 1, 36001)
+    clock["t"] = 36021
+    run = _stream_red(eng, "[10:00:20] Other [S2] (en): We also need refunds in the store.", 2, "new_requirement",
+                      head_only=True)
+    assert run.shown is True, run.span
+
+
 def test_demote_keeps_other_levels():
     assert tg.demote({"level": "red", "gist": "🎯 X"}) == {"level": "orange", "gist": "🟠 X"}
     assert tg.demote({"level": "info", "gist": "📌 X"}) == {"level": "info", "gist": "📌 X"}

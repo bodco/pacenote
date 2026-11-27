@@ -3029,9 +3029,11 @@ shows the same answer again every 10 to 30 seconds:
   not in Phase 2", or a "yes" and a "no" to one question) is not shown; the first one stays. The answer to your own
   question (typed, HELP NOW, or the folder search for your typed question) is always shown: when it says the opposite
   of an automatic tip, a "heard, searching" card or the quick "searching" answer to your question from the last
-  minute, that earlier card is taken away, so the two are never on screen together. An earlier search answer or HELP
-  NOW card is not taken away yet.
-- This covers the automatic tips (their short first line too), the "heard, searching" card and the answers of the
+  minute, that earlier card is taken away, so the two are never on screen together. So is the answer that replaced a
+  "heard, searching" card. An earlier HELP NOW card or the answer of a search Pacenote started by itself is not taken
+  away yet.
+- This covers the automatic tips (their short first line too: a red one waits the moment it takes for its topic, so
+  a repeat is not shown red first), the "heard, searching" card and the answers of the
   searches Pacenote starts by itself (also the search a question to you starts at once). HELP NOW, your typed questions, anything on an interview call with your role set (any role:
   observer, coach, interviewer; there the other side mostly answers, so a held card would not come back) and the
   presentation Q&A tips are never held; your typed answers count as shown, so an automatic card repeating one is held.
