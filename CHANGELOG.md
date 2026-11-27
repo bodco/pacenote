@@ -22,7 +22,8 @@ Pacenote. Earlier versions are described in the commit messages and in
   "X was not in Phase 2", or a stand-alone "yes" and "no" to one question; "No information on...", "Так само" or a search that found
   nothing are no "no" or "yes") is not shown. A "yes" and a "no" to two questions on one subject ("Can the prices
   sync?" and "Is there an annual discount?") both show, and so do two questions that name another thing ("SSO with
-  Okta?" and "SSO with Azure?"); when the later one is the answer to your own question (always shown), the
+  Okta?" and "SSO with Azure?") and two facts that only share a stage ("Ledgerly sync
+  was in Stage 4" and "Export to Bluebird is not in Stage 4"); when the later one is the answer to your own question (always shown), the
   earlier automatic tip, "heard, searching" card or quick "searching" answer is taken away instead (on that call the
   quick answer to a typed question said "no" and its folder search said "yes" 6 seconds later, both stayed on
   screen). This covers the automatic tips, the "heard, searching" card and the answers of

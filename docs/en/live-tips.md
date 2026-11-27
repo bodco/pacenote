@@ -3083,7 +3083,9 @@ shows the same answer again every 10 to 30 seconds:
   not in Phase 2", or a "yes" and a "no" to one question) is not shown; the first one stays. A "yes" and a "no" are
   opposite only when both cards answer one question: the questions share most of their words and neither names a
   thing or a number the other does not ("Can the prices sync?" and "Is there an annual discount?" on one subject are
-  two questions, so are "SSO with Okta?" and "SSO with Azure?"). Only a "yes" or a "no"
+  two questions, so are "SSO with Okta?" and "SSO with Azure?"). The same holds for a fact
+  stated with and without "not": "Ledgerly sync was in Stage 4" and "Export to Bluebird is not in Stage 4" answer two
+  questions and both show. Only a "yes" or a "no"
   on its own counts ("No, ...", "Так, ..."): "No information on...", "No problem", "Так само" are not one, and an
   answer that found nothing ("No direct answer in the project") contradicts no card. The answer to your own
   question (typed, HELP NOW, or the folder search for your typed question) is always shown: when it says the opposite

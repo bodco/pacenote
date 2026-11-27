@@ -1209,3 +1209,54 @@ def test_a_search_answer_after_a_card_that_only_put_it_off_is_shown():
     g.record({"topic": "Ledgerly SSO with Okta", "phrase": "Ledgerly has no SSO with Okta yet."}, "Does Ledgerly support SSO?",
              0.0, "a")
     assert g.judge(dict(ans), "", 20.0, "s", searched=True)[0] == "topic_repeat"
+
+
+# ---------- review round 11 (fixed in round 12): the contradiction check is held to one question on both of its paths ----------
+TWO_FACTS = [("[10:00:00] Other [S2] (en): Was the Ledgerly sync in Stage 4?", "Stage 4",
+              "Ledgerly sync was in Stage 4."),
+             ("[10:00:20] Other [S2] (en): Is the export to Bluebird in Stage 4?", "Stage 4 export to Bluebird",
+              "Export to Bluebird is not in Stage 4.")]
+
+
+def _two_facts_resp(model, user):
+    if "ROLE classify" in user:
+        return json.dumps({"need_tip": True, "level": "orange", "trigger": "question_any", "topic": "stage 4"})
+    i = 1 if user.rfind("export to Bluebird") > user.rfind("Ledgerly sync in") else 0
+    return json.dumps({"gist": "🟠 " + TWO_FACTS[i][1], "level": "orange", "topic": TWO_FACTS[i][1],
+                       "trigger": "question_any", "phrase": TWO_FACTS[i][2]})
+
+
+def test_two_questions_that_name_one_stage_both_show(tmp_path):
+    """Before (review round 11, blocker 1): "Ledgerly sync was in Stage 4" and "Export to Bluebird is not in Stage 4"
+    answer two questions, and main shows both (their topic labels "Stage 4" and "Stage 4 export to Bluebird" are two
+    topics for main). The gate joined the labels, read the shared "Stage 4" as one fact and dropped the 2nd card as a
+    contradiction. A clause names one fact only when both cards answer one question."""
+    got = {}
+    for on in (True, False):
+        d = tmp_path / str(on)
+        d.mkdir()
+        eng, clock = _meeting_engine(d, _two_facts_resp, answer_any=True, topic_gate={"enabled": on})
+        for n, (raw, _, _) in enumerate(TWO_FACTS):
+            _feed(eng, clock, raw, n + 1, 36001 + 20 * n)
+        tips, timing = _out(d)
+        assert not [t for t in tips if t.get("kind") == "retract"], tips
+        assert not [s for s in timing if s.get("outcome") == "contradicts"], timing
+        got[on] = [t.get("phrase") for t in _shown(tips)]
+    assert got[True] == got[False] == [p for _, _, p in TWO_FACTS], got
+
+
+def test_a_clause_contradiction_is_not_read_across_two_questions():
+    a = {"kind": "tip", "topic": "Stage 4", "phrase": "Ledgerly sync was in Stage 4."}
+    b = {"kind": "tip", "topic": "Stage 4 export to Bluebird", "phrase": "Export to Bluebird is not in Stage 4."}
+    assert not tg.contradicts(a, b, qa=TWO_FACTS[0][0].split(": ", 1)[1], qb=TWO_FACTS[1][0].split(": ", 1)[1])
+    # one question (asked again in other words): the clause path still holds the flip
+    n = dict(a, phrase="Ledgerly sync was not in Stage 4.")
+    assert tg.contradicts(a, n, qa="Was the Ledgerly sync in Stage 4?", qb="Did the Ledgerly sync make it into Stage 4?")
+    # a question not known (a card recorded without its line): the anchors alone decide, as before
+    assert tg.contradicts(a, n)
+    # a later line that names nothing is no other question: the flip on one fact is still held (acceptance 5)
+    flip = {"kind": "tip", "topic": "Ledgerly sync scope", "phrase": "Ledgerly sync was in Stage 4."}
+    assert tg.contradicts(dict(n, topic="Ledgerly sync"), flip, qa="I thought the Ledgerly sync was in Stage 4", qb="So when did it ship?")
+    assert tg.other_names(TWO_FACTS[0][0].split(": ", 1)[1], TWO_FACTS[1][0].split(": ", 1)[1])
+    assert not tg.other_names("Was the Ledgerly sync in Stage 4?", "So when did it ship?")
+

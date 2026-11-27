@@ -23,7 +23,9 @@ requirement, a promise of the PM, a wrong number) and a tip from the PM's own li
 4. A card that states the opposite of a card shown in the last contradiction_window_s on the same fact (a yes and a
    no to one question, or a clause with and one without a negation naming one number and name) is not shown. A yes
    and a no say the opposite only when both cards answer one question (same_question: their trigger lines or search
-   questions); on one topic label they may answer two (review round 10).
+   questions); on one topic label they may answer two (review round 10). A clause names one fact only on one
+   question too: not when each question names a thing the other does not (review round 11: "Ledgerly sync was in
+   Stage 4" and "Export to Bluebird is not in Stage 4" were held as opposite).
 
 Topic sameness has its own matcher, not topic_similarity_min: the model's topic strings for one subject differ by
 language and inflection ("Ціни Ledgerly і Bluebird", "Синхронізація цін Ledgerly", "Ledgerly and Bluebird prices"), so it
@@ -341,18 +343,25 @@ def _names(text: str) -> set:
     return out
 
 
+def other_names(qa: str, qb: str) -> bool:
+    """Each of two questions names a number or a name the other does not: two questions ("Was the Ledgerly sync in
+    Stage 4?" and "Is the export to Bluebird in Stage 4?"). A question that names nothing ("So when did it ship?") is
+    no other question. The opener words and the name a question is addressed to are left out."""
+    na, nb = _names(unaddressed(ask_body(qa))), _names(unaddressed(ask_body(qb)))
+    return bool(na - nb and nb - na)
+
+
 def same_question(qa: str, qb: str, m: float = 0.6) -> bool:
     """Two cards answer one question: their questions (trigger line, or a search's question) share at least m of the
     smaller one's stems, and neither names a number or a name the other does not, while the other names one of its
-    own ("SSO with Okta" and "SSO with Azure", "Phase 2" and "Phase 3" are two questions). The name a question is
+    own (other_names: "SSO with Okta" and "SSO with Azure", "Phase 2" and "Phase 3" are two questions). The name a question is
     addressed to is left out (unaddressed). A question not known is no question in common (review round 10: a yes
     to "can the prices sync?" and a no to "is there an annual discount?" on one topic label were held as opposite)."""
     ta, tb = unaddressed(ask_body(qa)), unaddressed(ask_body(qb))
     sa, sb = stems(ta), stems(tb)
     if not (sa and sb):
         return False
-    na, nb = _names(ta), _names(tb)
-    if na - nb and nb - na:
+    if other_names(ta, tb):
         return False
     return len(sa & sb) / min(len(sa), len(sb)) >= m
 
@@ -367,13 +376,16 @@ def contradicts(a: dict, b: dict, anchors_min: int = 2, sim: float = 0.5, qa: st
     """b says the opposite of a on one fact. Both are on one topic, and either their answers open with opposite yes
     and no to one question (same_question on qa and qb, the cards' questions: question_of), or a clause of each
     names the same fact (anchors_min shared anchors, the anchor sets at least 60% the same, so "not in Phase 2" and
-    "planned for Phase 3" are two facts) and one of them negates it. A not-found answer states nothing (no_claim)."""
+    "planned for Phase 3" are two facts) and one of them negates it, and the two questions do not each name a thing
+    of their own (other_names: "Ledgerly sync was in Stage 4" and "Export to Bluebird is not in Stage 4" answer two). A not-found answer states nothing (no_claim)."""
     (ka, la), (kb, lb) = key_of(a), key_of(b)
     if no_claim(a) or no_claim(b) or not same_topic(ka, kb, la and lb, sim):
         return False
-    va, vb = verdict(a), verdict(b)
-    if va * vb == -1 and same_question(question_of(a, qa), question_of(b, qb), qmin):
+    qa, qb = question_of(a, qa), question_of(b, qb)
+    if verdict(a) * verdict(b) == -1 and same_question(qa, qb, qmin):
         return True
+    if other_names(qa, qb):
+        return False
     ca, cb = clauses(claim_text(a)), clauses(claim_text(b))
     return any(na != nb and same_fact(xa, xb, anchors_min) for na, xa in ca for nb, xb in cb)
 
