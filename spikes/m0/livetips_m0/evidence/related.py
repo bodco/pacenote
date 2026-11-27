@@ -255,7 +255,8 @@ def walk(store: S.Store, roots: List[str], *, k: int, hops: int = 2, roots_cap: 
     """The edges walked and the claims of entities one and two edges away from the roots, the bench's hop_items order:
     roots in order, each card's edges in entity_card's order (no same_as, nothing seen), then the new neighbours'
     claims newest first, the next frontier capped. keep drops an item before the k cut; nodes caps the cards; ms is
-    a safety stop checked before every card. suggestions=False leaves out suggested edges and claims (the product).
+    a safety stop checked before every card. suggestions=False (the product) never follows a suggested edge and
+    leaves out suggested claims.
     Returns (items, paths parallel to items, stats)."""
     def card(eid):
         if nodes and stats["cards"] >= nodes:
@@ -293,6 +294,10 @@ def walk(store: S.Store, roots: List[str], *, k: int, hops: int = 2, roots_cap: 
                     for e in c.get("edges") or []:
                         other = e.get("dst") if e.get("src") == eid else e.get("src")
                         if not other or other in seen or e.get("rel") == "same_as":
+                            continue
+                        # spec 5.2 step 3: the product walks accepted edges only; a suggested edge is not a path,
+                        # so its far end is neither reached nor marked seen (a later accepted route stays open)
+                        if not suggestions and e.get("status") == "suggestion":
                             continue
                         seen.add(other)
                         nxt.append(other)

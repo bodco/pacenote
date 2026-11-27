@@ -438,6 +438,7 @@ final class SheetRunner: ObservableObject {
         for k in ["ANTHROPIC_API_KEY", "ANTHROPIC_CUSTOM_HEADERS", "OPENAI_API_KEY", "GEMINI_API_KEY"] { env.removeValue(forKey: k) }
         let store = SecretStore(service: Bundle.main.bundleIdentifier ?? "io.github.example.livetips")
         env["LT_AI_STATE"] = AIRoute.statePath          // 0.10.0 (AI chain): the shared out state, switches, account usage
+        env[PromptAdditions.env] = PromptsFile.path      // PB-8: the PM's additions for the Meeting Sheet prompt
         switch j.route {
         case AIRoute.api:
             if let key = store.get(.claudeAPIKey), !key.isEmpty {

@@ -1396,7 +1396,9 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
     lib = rules.get("blocks") or {}
     crit = {m: (rules.get("sales_methods") or {}).get(m, {}).get("criteria") or [] for m in (rules.get("sales_methods") or {})}
     blocks_text = PR.block_lines(ask_blocks, lib, crit, req.get("focus"), lang) + find_note
-    system = PR.system(lang, call_langs)
+    from .. import prompt_additions as PA
+    pa_store = PA.load()      # PB-8: the additions this build starts with go into its prompt and its stamp
+    system = PR.system(lang, call_langs, pa_store)
     asker = Asker(route, req, responder)
 
     def switched(rec: dict) -> None:
@@ -1419,7 +1421,7 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
         files = claude_files(usable, texts, os.path.join(str(CL.live_folder(Path(base))), ".sheet-cache", os.path.basename(base)))
         # 0.17.0 (SEC-01): only the pages the PM added himself, never one found automatically (LinkedIn Featured)
         hosts = sorted({urlparse(s["uri"]).hostname for s in usable if s.get("fetch") and s.get("uri") and not s.get("auto")} - {None})
-        prompt = PR.agent_prompt(req, blocks_text, usable, files, texts, lang, call_langs,
+        prompt = PR.agent_prompt(req, blocks_text, usable, files, texts, lang, call_langs, pa_store,
                                  evidence=any(s["id"] in ev_kids for s in usable))
         try:
             text, meta = run_claude(req, prompt, files, hosts, emit, usable)
@@ -1475,7 +1477,7 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
                 sr = Z.report(srcs, asker.route, None, windows, plan_mode)
                 notes.append("The sources did not fit one pass of " + asker.route + " after the switch: built in passes and merged.")
         # PB-53 G3 (6.2): the prompt sentence only when evidence items are packed on this route
-        system = PR.system(lang, call_langs, evidence=any(s["id"] in ev_kids for s in usable))
+        system = PR.system(lang, call_langs, pa_store, evidence=any(s["id"] in ev_kids for s in usable))
         # summaries first (compress): the biggest sources are summarized one by one, each named in the report
         if plan_mode == "compress":
             ids = (sr.get("plan") or {}).get("summarize") or []
@@ -1700,6 +1702,7 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
             _write_json(str(CL.sidecar(base, f".sheet.v{n}.json")), sheet)
             _write_json(str(CL.sidecar(base, ".sheet.json")), sheet)
     _write_json(str(CL.sidecar(base, ".sheet.sources.json")), rep)
+    PA.write_stamps(base + ".md", ("sheet",), pa_store)      # PB-8: which prompt wrote the sheet (copied to the call with it)
     _write_json(str(CL.sidecar(base, ".sheet.request.json")), {k: v for k, v in req.items() if k not in ("fake_answers", "_previous_labels")})
     from . import derive as D
     p_md = CL.sidecar(base, ".sheet.md")

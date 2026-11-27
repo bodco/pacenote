@@ -835,7 +835,10 @@ def test_walk_skips_same_as_and_suggestions_and_needs_both_ends_visible(env):
     extract(st, TECH, relations=[
         {"from": "e-item-13", "rel": "same_as", "to": "e-twin", "modality": "statement", "quote": q},
         {"from": "e-item-13", "rel": "depends_on", "to": "e-guess", "modality": "statement", "quote": q,
-         "suggestion": True}])
+         "suggestion": True}],
+            # an accepted claim on the far end of the suggested edge: the product walk must never reach it
+            claims=[{"subject": "e-guess", "predicate": "status", "value": "blocked", "modality": "statement",
+                     "quote": q}])
     extract(st, CONTRACT, relations=[{"from": "e-item-13", "rel": "mentions", "to": "e-terms-doc",
                                       "modality": "statement", "quote": "Payment terms are net 45."}])
     contract = st.one("SELECT id FROM source WHERE uri=?", (CONTRACT,))[0]
@@ -844,10 +847,13 @@ def test_walk_skips_same_as_and_suggestions_and_needs_both_ends_visible(env):
     try:
         def ends(items):
             return {x for i in items if i.get("kind") == "edge" for x in (i.get("src"), i.get("dst"))}
-        got, _m, _s = REL.walk(st, ["e-item-13"], k=20, scope=None, as_of=None, exclude=(), suggestions=False)
+        got, meta, _s = REL.walk(st, ["e-item-13"], k=20, scope=None, as_of=None, exclude=(), suggestions=False)
         assert {"e-sso", "e-terms-doc"} <= ends(got)
         assert not any(i.get("rel") == "same_as" or i.get("status") == "suggestion" for i in got)
         assert not {"e-twin", "e-guess"} & ends(got)
+        # round 9 blocker: a suggested edge is not a path (spec 5.2 step 3): no claim of its far end, no path over it
+        assert not any(i.get("kind") == "claim" and i.get("subject") == "e-guess" for i in got)
+        assert not any(step[2] == "e-guess" or step[0] == "e-guess" for m in meta for step in m["path"])
         bench, _m, _s = REL.walk(st, ["e-item-13"], k=20, scope=None, as_of=None, exclude=())
         assert any(i.get("status") == "suggestion" for i in bench)          # the bench's walk keeps suggestions
         assert not any(i.get("rel") == "same_as" for i in bench)            # no walk ever follows same_as
@@ -859,6 +865,48 @@ def test_walk_skips_same_as_and_suggestions_and_needs_both_ends_visible(env):
         assert ends(hid) <= vis                                             # both ends of every walked edge visible
     finally:
         st.close()
+
+
+def test_walk_suggested_edge_does_not_block_a_later_accepted_route(env):
+    """Round 9: before, a suggested edge marked its far end seen, so an accepted 2-hop route to it was lost."""
+    root, path = world(env)
+    q = "Item 13 blocks the SSO integration."
+    st = S.Store.open(path=path)
+    extract(st, TECH, relations=[
+        {"from": "e-item-13", "rel": "depends_on", "to": "e-guess", "modality": "statement", "quote": q,
+         "suggestion": True},
+        {"from": "e-sso", "rel": "mentions", "to": "e-guess", "modality": "statement", "quote": q}],
+            claims=[{"subject": "e-guess", "predicate": "status", "value": "blocked", "modality": "statement",
+                     "quote": q}])
+    st.close()
+    st = S.Store.open(path=path, readonly=True)
+    try:
+        got, meta, _s = REL.walk(st, ["e-item-13"], k=40, scope=None, as_of=None, exclude=(), suggestions=False)
+        hits = [(i, m) for i, m in zip(got, meta) if i.get("kind") == "claim" and i.get("subject") == "e-guess"]
+        assert hits, "the accepted route item-13 -> sso -> guess must reach e-guess"
+        for _i, m in hits:
+            assert m["depth"] == 2
+            assert [s[1] for s in m["path"]] == ["blocks", "mentions"]        # only accepted edges on the path
+    finally:
+        st.close()
+
+
+def test_select_never_returns_another_clients_items(env):
+    """Spec: client scope before ranking. The fixture holds Globex files and a Globex register line."""
+    root, path = world(env)
+    st = S.Store.open(path=path, readonly=True)
+    try:
+        globex = {r[0] for r in st.q("SELECT id FROM source WHERE lower(uri) LIKE '%globex%'")}
+    finally:
+        st.close()
+    assert globex
+    b = _select(root, path)
+    assert b["items"]
+    for it in b["items"]:
+        assert not set(it.get("source_ids") or []) & globex
+        assert "globex" not in (it.get("uri") or "").lower()
+        assert "globex" not in str((it.get("locator") or {}).get("event_id") or "").lower()
+        assert "globex" not in (it.get("text") or "").lower()
 
 
 def test_tracker_cap_and_twin_decide_what_is_taken(env, tmp_path):

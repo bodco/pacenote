@@ -10,6 +10,7 @@ import json
 from typing import Dict, List, Optional
 
 from .. import call_language as CL
+from .. import prompt_additions as PA
 from . import standup as SU
 
 LANGS = {"uk": "Ukrainian", "en": "English", "es": "Spanish", "de": "German", "pl": "Polish", "ru": "Russian"}
@@ -110,10 +111,16 @@ EVIDENCE_SENTENCE = ("Sources of type evidence_item are quotes from the project 
                      "confirmation.")
 
 
-def system(lang: str, call_langs: List[str], evidence: bool = False) -> str:
+def contract(lang: str, call_langs: List[str], evidence: bool = False) -> str:
     """evidence (PB-53 G3, spec 6.2): true only when related evidence items are packed on this route."""
     out = CONTRACT.format(LANG=lang_name(lang), CALL_LANGS=", ".join(lang_name(c) for c in call_langs or [lang]))
     return out + "\n" + EVIDENCE_SENTENCE if evidence else out
+
+
+def system(lang: str, call_langs: List[str], store: Optional[dict] = None, evidence: bool = False) -> str:
+    """The packed routes' system prompt; PB-8: the PM's additions at its end, after every rule (and after the
+    PB-53 evidence sentence)."""
+    return PA.append(contract(lang, call_langs, evidence), "sheet", store)
 
 
 def source_block(s: dict, text: str) -> str:
@@ -163,7 +170,7 @@ under. Drop repetition and boilerplate. Write in the source's own language. At m
 
 
 def agent_prompt(req: dict, blocks_text: str, sources: List[dict], files: Dict[str, str], texts: Dict[str, str],
-                 lang: str, call_langs: List[str], evidence: bool = False) -> str:
+                 lang: str, call_langs: List[str], store: Optional[dict] = None, evidence: bool = False) -> str:
     """The Claude routes: the same contract; Claude opens the files itself. files: id -> path to Read."""
     lines = []
     for s in sources:
@@ -175,12 +182,13 @@ def agent_prompt(req: dict, blocks_text: str, sources: List[dict], files: Dict[s
         elif s.get("fetch") and s.get("uri"):
             lines.append(f"- {s['id']} (web page, {s.get('title', '')}): WebFetch {s['uri']} (this page only)")
     inline = [source_block(s, texts[s["id"]]) for s in sources if s["id"] not in files and texts.get(s["id"])]
-    return (system(lang, call_langs, evidence) + "\n\n## The meeting\n" + header_text(req) + "\n\n## Blocks to fill\n" + blocks_text
+    return (contract(lang, call_langs, evidence) + "\n\n## The meeting\n" + header_text(req) + "\n\n## Blocks to fill\n" + blocks_text
             + ("\n\n## The user's note for this meeting\n" + req["instructions"] if req.get("instructions") else "")
             + ("\n\n" + req["_previous_labels"] if req.get("_previous_labels") else "")
             + "\n\n## Sources to open (read each one fully; read nothing else)\n" + ("\n".join(lines) or "(none)")
             + ("\n\n## Sources given here\n" + "\n".join(inline) if inline else "")
-            + "\n\nDo not write any file. Your final message is the JSON object only.")
+            + "\n\nDo not write any file. Your final message is the JSON object only."
+            + PA.block("sheet", store))         # PB-8: the PM's additions last, after every rule and the sources
 
 
 def as_json(text: str, want: str = "blocks") -> Optional[dict]:
