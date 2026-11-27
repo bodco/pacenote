@@ -34,7 +34,9 @@
       deal: { tab: 'Deal', unknown: 'Unknown', partial: 'Partly', known: 'Known', objections: 'Objections', next: 'Next step', signals: 'Signals', noNext: 'No next step with a date yet', cycle: 'Click to change the state',
         stage: 'Stage', stakeholders: 'Stakeholders', plan: 'Mutual action plan', competitors: 'Competitors', prices: 'Prices said', us: 'us', them: 'them', overLimit: 'Over the limit',
         role: { decider: 'decides', champion: 'champion', blocker: 'blocker', influencer: 'influencer', user: 'user', unknown: 'role unknown' },
-        stance: { for: 'for', neutral: 'neutral', against: 'against', unknown: '' } },
+        stance: { for: 'for', neutral: 'neutral', against: 'against', unknown: '' },
+        // PB-114 (SX7): the criteria map under the header
+        map: 'Criteria', mapState: { unknown: 'open', partial: 'partly', known: 'covered', skip: 'skipped' }, mapOpen: 'Open the Deal tab' },
       afterCall: 'What next', callPage: 'Call page', followup: 'Draft follow-up email',
       asked: (w) => `${w} asked`, now: 'now', ago: (m) => `${m}m`,
       from: 'from', endCall: 'End call', endingBtn: 'Ending…', endCallTip: 'End the call: Pacenote stops listening and writes the notes', saidIt: 'Said it', collapse: 'Collapse', expand: 'Expand', notByVoice: 'On this meeting, not matched by voice', del: 'Delete', delConfirm: 'Click again to delete', delTip: 'Delete this line from the transcript', restore: 'Restore', lineDeleted: 'Line deleted: it leaves the transcript after the call', backAuto: 'Back to latest', shorter: 'Shorter', hide: 'Hide', pin: 'Pin', unpin: 'Unpin', edit: 'Edit', save: 'Save', cancel: 'Cancel', rateUsed: 'Useful', ratePartly: 'Fine, but off the point', rateNot: 'Not useful', rateWhy: 'What was off?', rateComment: 'A comment, if you like (what to keep, what to change)', rateSave: 'Save', rateSkip: 'Skip', rateThanks: 'Rated: Pacenote learns from it after the call', reasons: { off_topic: 'Off topic', late: 'Late', wrong_fact: 'Wrong fact', too_long: 'Too long', not_now: 'Not now' },
@@ -128,7 +130,8 @@
       deal: { tab: 'Угода', unknown: 'Невідомо', partial: 'Частково', known: 'Відомо', objections: 'Заперечення', next: 'Наступний крок', signals: 'Сигнали', noNext: 'Ще немає наступного кроку з датою', cycle: 'Клік змінює стан',
         stage: 'Стадія', stakeholders: 'Стейкхолдери', plan: 'Спільний план дій', competitors: 'Конкуренти', prices: 'Ціни, що прозвучали', us: 'ми', them: 'вони', overLimit: 'Понад межу',
         role: { decider: 'вирішує', champion: 'чемпіон', blocker: 'блокер', influencer: 'впливає', user: 'користувач', unknown: 'роль невідома' },
-        stance: { for: 'за', neutral: 'нейтрально', against: 'проти', unknown: '' } },
+        stance: { for: 'за', neutral: 'нейтрально', against: 'проти', unknown: '' },
+        map: 'Критерії', mapState: { unknown: 'відкрито', partial: 'частково', known: 'покрито', skip: 'пропущено' }, mapOpen: 'Відкрити вкладку Угода' },
       afterCall: 'Що далі', callPage: 'Сторінка дзвінка', followup: 'Чернетка листа-підсумку',
       asked: (w) => `${w} питає`, now: 'щойно', ago: (m) => `${m} хв`,
       from: 'джерело:', endCall: 'Завершити', endingBtn: 'Завершую…', endCallTip: 'Завершити дзвінок: Pacenote перестане слухати і напише нотатки', saidIt: 'Сказав', collapse: 'Згорнути', expand: 'Розгорнути', notByVoice: 'Є на цій зустрічі, не за голосом', del: 'Видалити', delConfirm: 'Клацніть ще раз, щоб видалити', delTip: 'Видалити репліку з транскрипту', restore: 'Повернути', lineDeleted: 'Репліку видалено: її не буде в транскрипті після дзвінка', backAuto: 'До останньої', shorter: 'Коротше', hide: 'Сховати', pin: 'Закріпити', unpin: 'Відкріпити', edit: 'Виправити', save: 'Зберегти', cancel: 'Скасувати', rateUsed: 'Корисно', ratePartly: 'Ніби ок, але не в тему', rateNot: 'Не корисно', rateWhy: 'Що не так?', rateComment: 'Коментар, якщо хочете (що лишити, що змінити)', rateSave: 'Зберегти', rateSkip: 'Пропустити', rateThanks: 'Оцінено: Pacenote врахує це після дзвінка', reasons: { off_topic: 'Не в тему', late: 'Запізно', wrong_fact: 'Хибний факт', too_long: 'Задовго', not_now: 'Не зараз' },
@@ -362,6 +365,25 @@
     if (bar.dataset.html !== html) { bar.innerHTML = html; bar.dataset.html = html; }
   }
 
+  // PB-114 (SX7): the criteria map, a quiet row of chips (○ open, ◐ partly, ● covered, a dash for skipped) while a
+  // Sales call runs, for every method; a click opens the Deal tab. The engine's "deal" item is the only source.
+  function renderCritMap(t) {
+    const bar = $('critMap');
+    if (!bar) return;
+    const d = S.deal;
+    const show = !!(d && d.criteria.length && S.call.state === 'live');
+    bar.hidden = !show;
+    if (!show) return;
+    const mark = { unknown: '○', partial: '◐', known: '●' };
+    const chips = d.criteria.map((c) => {
+      const st = c.skip ? 'skip' : c.state;
+      return `<span class="cm-chip ${st}" title="${esc(c.name + ': ' + t.deal.mapState[st])}"><span class="cm-m" aria-hidden="true">${c.skip ? '-' : mark[c.state]}</span>${esc(c.name)}</span>`;
+    }).join('');
+    const label = t.deal.map + ': ' + d.criteria.map((c) => c.name + ' ' + t.deal.mapState[c.skip ? 'skip' : c.state]).join(', ');
+    const html = `<button class="cm-row" type="button" data-act="crit-map" title="${esc(t.deal.mapOpen)}" aria-label="${esc(label)}">${chips}</button>`;
+    if (bar.dataset.html !== html) { bar.innerHTML = html; bar.dataset.html = html; }
+  }
+
   // 0.10.0 (AI chain, owner 12.11): the limit status icon. S.ai = {level: ok|warn|out, title, head, rows: [{name, jobs,
   // status, usage, state}], recent: [text]}, pushed by the app (AIStatusModel.windowState); every text is localized there.
   const AI_ICON = {
@@ -484,6 +506,7 @@
     firstCallHint();
     renderBriefBar(t);
     renderProjBar();
+    guard('critmap', () => renderCritMap(t));
     // 0.8.7 (H4): "BANT 2/4" in the header for methods with a chip; a click opens the Deal tab
     const dealChip = S.deal && S.deal.chip ? `${S.deal.name} ${S.deal.known}/${S.deal.total}` : '';
     $('dealBtn').hidden = !dealChip; $('dealBtn').textContent = dealChip;
@@ -1869,6 +1892,7 @@
       }
       case 'pane-tab': S.ui.paneTab = b.dataset.tab; S.ui.briefEdit = false; break;
       case 'pane-close': closePane(); return;
+      case 'crit-map': openTab('deal'); return;     // PB-114: the criteria map opens the Deal tab
       case 'deal-cycle': {
         const c = S.deal && S.deal.criteria.find((x) => x.key === b.dataset.key);
         if (c) {

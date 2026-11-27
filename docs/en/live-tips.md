@@ -1865,7 +1865,18 @@ client reacted, and the tip says "Not done yet: Teach"; it is never a score of t
 
 During the call the Deal tab shows each criterion as unknown, partly or known with what was said; a click changes
 the state. For every method except Essentials a chip like "BANT 2/4" sits in the header. Sales tips: objection, qualify,
-pain, next step (5 minutes before the end without a dated step), competitor, buying signal, stakeholder, price limit. Answer cards are short
+pain, next step (5 minutes before the end without a dated step), competitor, buying signal, stakeholder, price limit.
+
+**Reminders about open criteria (PB-114).** Under the header a quiet row of chips maps the criteria of the method:
+○ open, ◐ partly, ● covered, struck through when skipped; a click opens the Deal tab. A qualify reminder ("Not clear
+yet: Timeline" with one question) comes when the client touches the topic of an open criterion ("we need it before
+the Q2 release"), at a pause (the client finished and you have the floor) or at 25%, 50% and 75% of the planned
+length. A pause and the time windows remind only the criteria of the prep's plan (without a prep, all criteria). No
+reminder in the first 3 minutes, at most one per 5 minutes, each criterion once. 5 minutes before the end one final
+card lists what is still open and asks for a next step with a date: "Not covered: Impact, Decision. And a next step
+with a date". This replaces the earlier rule (after 40% of the call or 10 minutes before the end).
+
+Answer cards are short
 ready answers per project in `<project>/pacenote/answer-cards.md` ("## question", then the answer), edited in
 Settings > Projects. The preparation adds Company (a web search with the company's name or domain only; switch it off
 in Settings > AI), From CRM, Where we are, Likely objections, Questions to ask and Goal of this call. After the call

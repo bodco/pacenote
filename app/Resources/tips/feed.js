@@ -256,7 +256,7 @@
           method: clean(it.method || ''), name: clean(it.method_name || it.name || it.method || ''), chip: !!it.chip,
           known: +it.known || 0, total: +it.total || (it.criteria || []).length,
           criteria: (it.criteria || []).map((c) => ({ key: clean(c.key), name: clean(c.name || c.key), state: ['known', 'partial'].includes(c.state) ? c.state : 'unknown',
-            what: clean(c.what || ''), quote: clean(c.quote || ''), t: clean(c.t || '') })),
+            what: clean(c.what || ''), quote: clean(c.quote || ''), t: clean(c.t || ''), skip: !!c.skip })),   // PB-114: skipped on purpose
           objections: (it.objections || []).map((o) => clean(typeof o === 'string' ? o : (o.what || ''))).filter(Boolean),
           nextStep: clean(typeof it.next_step === 'string' ? it.next_step : ((it.next_step || {}).what || '')),
           signals: (it.signals || []).map((o) => clean(typeof o === 'string' ? o : (o.what || ''))).filter(Boolean),
