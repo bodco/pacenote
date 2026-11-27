@@ -2,8 +2,8 @@
 
 The owner's case: a Word file stored in Drive (a .docx, not a native Google Doc) was connected to an Expert prep and
 almost every field came back "Not found". Uploaded files are downloaded by the app (Drive files.get alt=media after
-"Confirm in Google", nothing written to Drive) to a temporary folder, parsed here, on this Mac, and deleted: only the
-text copy <project>/live/google/google-file-<id16>.md stays (owner, 26.11). Fixtures are built in the test (stdlib
+"Confirm in Google"; only an old .xls goes through a temporary Google Sheets copy) to a temporary folder, parsed
+here, on this Mac, and deleted: only the text copy <project>/live/google/google-file-<id16>.md stays (owner, 26.11). Fixtures are built in the test (stdlib
 zip + XML, a compound file for .xls, one per type), with invented data only (Emily Parker, Mike Carter, Lumenfield).
 No network.
 """
@@ -611,3 +611,16 @@ def test_a_local_note_with_the_google_cut_words_is_full(tmp_path):
     s = SRC.normalize([{"path": str(p)}])[0]
     SRC.check(s, {}, {}, "codex", Z.load_windows())
     assert s["read"] == {"state": "full"}
+
+
+# ---------------------------------------------------------------- privacy text (review round 10)
+
+def test_privacy_policy_names_the_xls_temporary_copy_and_drive_downloads():
+    """The only write to Drive besides exports and recordings is the temporary .xls copy: the policy must say so."""
+    root = Path(__file__).resolve().parents[3]
+    en = (root / "PRIVACY.md").read_text(encoding="utf-8")
+    uk = (root / "PRIVACY.uk.md").read_text(encoding="utf-8")
+    assert "temporary Google Sheets copy" in en and "deletes that copy permanently" in en
+    assert "Excel, CSV or PowerPoint" in en and "downloaded file is deleted right after reading" in en
+    assert "тимчасову копію Google Sheets" in uk and "видаляє цю копію назавжди" in uk
+    assert "Excel, CSV чи PowerPoint" in uk and "завантажений файл видаляється одразу після читання" in uk

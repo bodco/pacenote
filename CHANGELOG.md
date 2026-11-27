@@ -27,7 +27,9 @@ Pacenote. Earlier versions are described in the commit messages and in
   file is temporary: it waits in a folder only your Mac user can open, is read right away and deleted, also after an
   error, a cancel or a quit (leftovers are deleted when Pacenote starts); only its text stays in the project's
   `live/google` folder. A file confirmed with an earlier version is turned into that text the next time it is read,
-  and its original is deleted.
+  and its original is deleted. The privacy policy (PRIVACY.md, PRIVACY.uk.md) now says this: which Drive file types
+  are read, that the download is deleted after reading, and that the temporary .xls copy is the one thing written to
+  your Drive for reading.
 - **A link to a call page (PB-117).** The "..." menu of a past call page has Copy link, next to Open in Notion: it
   copies `pacenote://call/<id>` (the id is the transcript's name, so the link survives moving the call to another
   project). Paste it in Notion, Slack or a task; opening it on a Mac with Pacenote brings Pacenote forward on that call
