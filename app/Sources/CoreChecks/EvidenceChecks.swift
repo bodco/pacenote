@@ -387,3 +387,16 @@ func evidenceS5PB88() {
     }
     expect((en["mem.consent.noEstimate"] ?? "").contains("{provider}") && (en["mem.consent"] ?? "").contains("{range}"), "S5: the consent line names the provider and the cost")
 }
+
+/// PB-54 G4: the live tips engine gets the flag and the project's uid only with the flag on (spec section 2).
+func evidenceLivePB54() {
+    var reg = ProjectRegistry()
+    var p = Project(name: "Northpoint", slug: "northpoint", root: "/w/Northpoint"); p.evidenceUid = "uid-n"
+    reg.projects = [p, Project(name: "Globex", slug: "globex", root: "/w/Globex")]
+    expect(EvidenceLive.sidecarBlock(flagOn: false, registry: reg, root: "/w/Northpoint") == nil, "G4: flag off: the engine config is unchanged")
+    let on = EvidenceLive.sidecarBlock(flagOn: true, registry: reg, root: "/w/Northpoint/")
+    expect((on?["features"] as? [String: Bool]) == ["evidence_store": true] && (on?["evidence"] as? [String: String]) == ["uid": "uid-n"],
+           "G4: flag on: the flag and the uid of the call's project")
+    expect(EvidenceLive.sidecarBlock(flagOn: true, registry: reg, root: "/w/Globex") == nil, "G4: a project without a uid: unchanged")
+    expect(EvidenceLive.sidecarBlock(flagOn: true, registry: reg, root: "") == nil, "G4: no project folder: unchanged")
+}

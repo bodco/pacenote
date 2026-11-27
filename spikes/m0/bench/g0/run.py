@@ -71,6 +71,7 @@ from livetips_m0.evidence import store as ES  # noqa: E402
 from livetips_m0.evidence import topics as TP  # noqa: E402
 from livetips_m0.sheet import build as B  # noqa: E402
 from livetips_m0.sheet import lookup as LK  # noqa: E402
+from livetips_m0.sheet import prompt as PRM  # noqa: E402
 from livetips_m0.sheet import tracker as TR  # noqa: E402
 
 try:    # PB-53 S1: the product's related evidence (walk, seeds, select); the bench uses it as soon as it is there
@@ -379,7 +380,27 @@ def run_prep(v, t: dict, gold: dict, root: Path, site: str) -> dict:
             "_sheet": got["sheet"]}
 
 
-def run_live(v, t: dict, gold: dict, root: Path, sheet: Optional[dict]) -> dict:
+def g4_memory(t: dict, gold: dict, root: Path, sheet: Optional[dict], prefix: str):
+    """PB-54 G4: the call's project memory as the live engine holds it: a store of this copy, the snapshot the G3
+    build writes for the target call (for_build and write_snapshot, no model), loaded by evidence.live."""
+    from livetips_m0.evidence import live as LV
+    from livetips_m0.evidence import related as REL
+    st = ES.Store.open(uid="g0-g4-" + t["id"], root=str(root))
+    IG.ingest(st, str(root), embedder=None, voices={}, quiet_s=0)
+    path = str(st.path)
+    st.close()
+    req = build_req(t, gold, root, "")
+    req.update(features={"evidence_store": True}, evidence={"store": path}, sources=req["sources"][:1])
+    req = CS.with_scope(req)
+    out = REL.for_build(req, [], None, [])
+    REL.write_snapshot(out, {"id": "g4-" + t["id"], "sources": [dict(c) for c in out["children"]]}, B.base_of(req), str(root))
+    mem = LV.LiveMemory(path, REL.call_stem(req), scope=CS.from_sheet(sheet) or req.get("_client_scope"),
+                        call_prefix=prefix, config={"features": {"evidence_store": True}})
+    mem.load()
+    return mem
+
+
+def run_live(v, t: dict, gold: dict, root: Path, sheet: Optional[dict], g4: bool = False) -> dict:
     prefix = t["call"][: -len(".md")] + "."
     t0 = time.perf_counter()
     index = v.lookup_index(root, prefix, sheet)
@@ -387,12 +408,31 @@ def run_live(v, t: dict, gold: dict, root: Path, sheet: Optional[dict]) -> dict:
     top = int(gold.get("top", 3))
     tags = other_tags(t["client"], gold)
     rows, samples = [], []
+    mem = g4_memory(t, gold, root, sheet, prefix) if g4 else None
+    g4s: List[float] = []       # the same lookup plus the snapshot match, timed in the same loop (paired)
+    g4m: List[float] = []       # the snapshot match alone
+    g4bg: List[float] = []      # the background search(mode="live"), never on the request path
+    g4rows = []
     for q in t["live_questions"]:
         hits = []
         for _ in range(LOOKUP_REPS):
             s = time.perf_counter()
             hits = v.lookup(q["q"], root, prefix, sheet, index)
-            samples.append((time.perf_counter() - s) * 1000)
+            d = (time.perf_counter() - s) * 1000
+            samples.append(d)
+            if mem is not None:
+                s = time.perf_counter()
+                got = mem.passages(q["q"])
+                m = (time.perf_counter() - s) * 1000
+                g4m.append(m)
+                g4s.append(d + m)
+        if mem is not None:
+            s = time.perf_counter()
+            found = mem.search(q["q"])
+            g4bg.append((time.perf_counter() - s) * 1000)
+            texts = [x.get("uri", "") + " " + x.get("text", "") for x in got + found]
+            g4rows.append({"q": q["q"], "memory_items": len(got), "search_items": len(found),
+                           "leaks": [x for x in texts if any(tag in x.lower() for tag in tags)]})
         paths = [rel(h.get("path") or "", root) if h.get("path") else h.get("src", "") for h in hits[:top]]
         ok = any(any(e in p for e in q["expect"]) for p in paths)
         answer = any(has_phrase(h.get("text", ""), [q["answer"]]) for h in hits[:top])
@@ -407,7 +447,7 @@ def run_live(v, t: dict, gold: dict, root: Path, sheet: Optional[dict]) -> dict:
             "answer_text_rate": pct(text_ok, len(rows)), "answer_text": text_ok,
             "leaks": sum(len(r["leaks"]) for r in rows), "p50_ms": quantile(samples, 0.5),
             "p95_ms": quantile(samples, 0.95), "index_build_ms": round(build_ms, 1), "cold_ms": round(cold_ms, 1),
-            "_samples": samples}
+            "_samples": samples, **({"_g4": {"with": g4s, "memory": g4m, "background": g4bg, "rows": g4rows}} if g4 else {})}
 
 
 def matching(items: List[dict], match: List[str], status: str) -> List[dict]:
@@ -2101,6 +2141,564 @@ def prep_selection(ctx: dict, gp: dict, parts: Optional[tuple], gold2: Optional[
             "ms_p95": round(quantile(ms, 0.95), 1) if ms else None}
 
 
+# ---------------------------------------------------------------- B-prep and C-prep through the build (12.4)
+#
+# Every line of the 12.4 gate is measured here through sheet.build (S1's for_build, the snapshot and the ledger), with
+# no model: the build's prompts are recorded by a responder (the Claude routes by a stubbed run_claude, as
+# tests/prep_golden.py). The bench wraps related.select only to pass B's parts=("text",), vectors off and `ms: 0`; the
+# product's selection logic is not changed. A line whose precondition does not hold is False with its why, never
+# None (a vacuous pass would hide the miss).
+
+PREP_ROUTES = ("api", "code", "codex", "openai", "gemini", "local")
+ROOM_GATED = ("api", "code", "codex", "openai", "gemini")
+PREP_LINES = (
+    "prep coverage v1: C at least 19 of 20 and not below A on any target",
+    "hop prep rate: C at least 6 of 8 and at least B + 4",
+    "reason validity 100% (C)",
+    "quote validity 100%",
+    "repeated from A (gold in_a facts in the block) 0",
+    "client, future and excluded leaks 0 in the block and the snapshot",
+    "prompt leak count with the block equal to without it",
+    "lines dropped by filter_text 0",
+    "snapshot after revoke 0, ledger case included (row 4)",
+    "exclude unmatched 0 in every path form (row 3)",
+    "PM choices hold (row 3)",
+    "route parity yes",
+    "fallback equal yes (row 5)",
+    "A unchanged yes on all six routes",
+    "block left out for room 0 on api, code, codex, openai and gemini",
+    "at most 20 items, 12,000 characters of item text and 15,000 with headers",
+    "prompt growth at most 15,300 characters",
+)
+SCALE_P95_LINE = "selection p95 at most 3,000 ms"
+
+
+@contextlib.contextmanager
+def evidence_flag(on: bool):
+    """The flag for one build: LT_EVIDENCE=1 (on) or unset (off; store_env sets it for the run)."""
+    old = os.environ.get("LT_EVIDENCE")
+    if on:
+        os.environ["LT_EVIDENCE"] = "1"
+    else:
+        os.environ.pop("LT_EVIDENCE", None)
+    try:
+        yield
+    finally:
+        if old is None:
+            os.environ.pop("LT_EVIDENCE", None)
+        else:
+            os.environ["LT_EVIDENCE"] = old
+
+
+def prep_build(req: dict, route: str = "codex", store: Optional[str] = None, parts: Optional[tuple] = None,
+               evidence: Optional[dict] = None, responder_answer: str = EMPTY_ANSWER, refresh: bool = False,
+               exclude: Optional[List[str]] = None) -> dict:
+    """One preparation build on `route` with no model. store None: the flag off (A-prep); else the flag on with that
+    store file (missing or empty files are the fallback cases). exclude: the project's PM-excluded files (gold v2),
+    sent as the request's `evidence.exclude_paths` as the app sends the PM's unticked sources, before any row's own
+    untick. Returns the prompt (every model call in order, system
+    and user), the sheet, for_build's output (`ev`: block, children, snapshot) and the result."""
+    from unittest import mock
+    r = json.loads(json.dumps(req))
+    r["route"] = route
+    if store is not None:
+        r["features"] = {"evidence_store": True}
+        ev = dict(evidence or {})
+        ev["exclude_paths"] = list(exclude or []) + list(ev.get("exclude_paths") or [])
+        r["evidence"] = dict(ev, store=store)
+    log: List[str] = []
+    spy: List[dict] = []
+    sel0, fb0 = REL.select, REL.for_build
+
+    def select(*a, **k):
+        k.update(vectors=False, prep=dict(k.get("prep") or REL.load_prep(), ms=0))
+        if parts:
+            k["parts"] = parts
+        return sel0(*a, **k)
+
+    def for_build(*a, **k):
+        out = fb0(*a, **k)
+        spy.append(out)
+        return out
+    with contextlib.ExitStack() as es, evidence_flag(store is not None):
+        es.enter_context(mock.patch.object(REL, "select", select))
+        es.enter_context(mock.patch.object(REL, "for_build", for_build))
+        responder = None
+        if route in ("code", "api"):
+            es.enter_context(mock.patch.object(B, "find_claude", lambda *a, **k: "/stub/claude"))
+
+            def fake_claude(req_, prompt, files, hosts, emit_, usable):
+                log.append(prompt)
+                return responder_answer, {"read": list(files.values()), "model": "stub"}
+            es.enter_context(mock.patch.object(B, "run_claude", fake_claude))
+        else:
+            def responder(system: str, user: str) -> str:
+                log.append(system + "\n" + user)
+                return responder_answer
+        res = B.build(r, refresh=refresh, emit=lambda **k: None, responder=responder) if refresh else \
+            B.build(r, emit=lambda **k: None, responder=responder)
+    sheet = None
+    if isinstance(res, dict) and res.get("sheet"):
+        try:
+            sheet = json.loads(Path(res["sheet"]).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            sheet = None
+    # the snapshot as this build wrote it: the file is per call, so a later build of the same call replaces it
+    snap = snapshot_text(store, r) if store is not None else None
+    return {"prompt": "\n".join(log), "sheet": sheet, "ev": spy[-1] if spy else None, "res": res, "req": r,
+            "snapshot": snap}
+
+
+def ev_block_texts(prompt: str) -> Dict[str, str]:
+    """{source id: the evidence item's text} as the model saw it, packed under a header or inline under the agent's
+    Sources (as tests/test_evidence_related_pb53_s1.py ev_texts): what route parity compares."""
+    out = {}
+    for part in prompt.split("=== SOURCE ")[1:]:
+        head, _, body = part.partition(" ===\n")
+        bits = head.split(" | ")
+        if len(bits) > 1 and bits[1] == "evidence_item":
+            out[bits[0]] = body.split("\n=== SOURCE")[0].split("\n#####")[0].split("\n\n## ")[0].split(
+                "\n\nDo not write any file")[0].rstrip("\n")
+    return out
+
+
+def a_view(sheet: Optional[dict]) -> list:
+    """A's sources of a sheet (the evidence rows taken out) and its size plan without the evidence items: what "A
+    unchanged" compares (as tests/test_evidence_related_pb53_s1.py _a_view and build._plan_sig)."""
+    if not sheet:
+        return [None]
+    srcs = sheet.get("sources") or []
+    ev_ids = {s["id"] for s in srcs if REL.is_ev_row(s)}
+    rows = [{k: s.get(k) for k in ("id", "n", "used", "cut", "parent", "path", "pass")} for s in srcs
+            if not REL.is_ev_row(s)]
+    sr = sheet.get("size_report") or {}
+    return [rows, B._plan_sig(sr, ev_ids) if sr.get("state") else None]
+
+
+def ev_parent(sheet: Optional[dict]) -> dict:
+    return next((s for s in (sheet or {}).get("sources") or [] if s.get("id") == REL.PARENT_ID), {})
+
+
+def leak_count(text: str, t: dict, gold2: dict) -> int:
+    return sum(len(v) for v in block_leaks(text, t, gold2).values())
+
+
+def snapshot_text(store: str, req: dict) -> Optional[str]:
+    """The snapshot file the build wrote for this call (raw, as on disk), None when there is none."""
+    p = REL.snap_dir(store) / (REL.call_stem(req) + ".evidence.json")
+    try:
+        return p.read_text(encoding="utf-8")
+    except OSError:
+        return None
+
+
+def store_copy(ctx: dict, dst: Path) -> str:
+    """A copy of the prep project's store (sqlite backup) for the rows that change a store or need a different one."""
+    import sqlite3
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    out = sqlite3.connect(str(dst))
+    try:
+        ctx["store"].conn.backup(out)
+    finally:
+        out.close()
+    ES.Store.open(path=str(dst)).close()     # once writable: the files a read-only open needs (wal, shm, lock)
+    return str(dst)
+
+
+def reason_valid(f: dict, kids: List[dict]) -> bool:
+    """12.3 reason validity for one found hop fact: a child whose text holds the fact has a reason line naming the
+    seed (reason.seed, any of a list) and the path element (reason.path)."""
+    want = f.get("reason") or {}
+    seeds_ = want.get("seed") if isinstance(want.get("seed"), list) else [want.get("seed")]
+    for k in kids:
+        if has_phrase(k.get("text") or "", f["any"]):
+            line = norm(k.get("reason") or "")
+            if any(s and norm(str(s)) in line for s in seeds_) and norm(str(want.get("path") or "")) in line:
+                return True
+    return False
+
+
+def ecli(*args) -> dict:
+    """The evidence CLI in process, its JSON answer."""
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        ECLI.main([str(a) for a in args])
+    try:
+        return json.loads(buf.getvalue().strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        return {}
+
+
+def path_forms(root: Path, rel: str, forms) -> Dict[str, tuple]:
+    """Row 3: an unticked file in each form the build can receive: {form: (path given, HOME for the build or None)}."""
+    absolute = str(root / rel)
+    out = {}
+    for f in forms:
+        if f == "absolute":
+            out[f] = (absolute, None)
+        elif f == "home":                   # `~` resolved against a HOME of the project's parent folder
+            out[f] = ("~/" + str(Path(root.name) / rel), str(root.parent))
+        elif f == "folder":
+            out[f] = (str((root / rel).parent), None)
+        elif f == "relative":
+            out[f] = (rel, None)
+        elif f == "nfd":
+            out[f] = (unicodedata.normalize("NFD", absolute), None)
+    return out
+
+
+@contextlib.contextmanager
+def home_as(home: Optional[str]):
+    old = os.environ.get("HOME")
+    if home:
+        os.environ["HOME"] = home
+    try:
+        yield
+    finally:
+        if home and old is not None:
+            os.environ["HOME"] = old
+
+
+EV_FILTER_NOTE = re.compile(r"Project memory: an item lost (\d+) line\(s\) to the client filter")
+
+
+def filter_lines(res) -> int:
+    """Lines of evidence items the client filter (filter_text) dropped in one build, from the build's notes (the build
+    leaves such an item out whole and says how many lines it lost)."""
+    notes = (res or {}).get("notes") if isinstance(res, dict) else None
+    return sum(int(m.group(1)) for n in notes or [] for m in [EV_FILTER_NOTE.search(str(n))] if m)
+
+
+def prep_targets_through_build(ctx: dict, gp: dict, gold: dict, gold2: dict, store: str) -> dict:
+    """Per target: A-prep (flag off) and C-prep on the six routes, B-prep on the gold's route; the measures of 12.3
+    that rest on the block in the build."""
+    route0 = gold.get("route", "codex")
+    per = []
+    for t in gp["targets"]:
+        req = prep_request(t, ctx["root"], gold)
+        row = {"id": t["id"], "routes": {}}
+        c0 = None
+        for route in PREP_ROUTES:
+            off = prep_build(req, route)
+            on = prep_build(req, route, store, exclude=ctx["pm_excluded"])
+            kids_sheet = [s for s in (on["sheet"] or {}).get("sources") or [] if s.get("type") == "evidence_item"]
+            row["routes"][route] = {
+                "children": REL.sha16(json.dumps([(c["id"], c["text"]) for c in (on["ev"] or {}).get("children")
+                                                  or []], ensure_ascii=False)),
+                "n_children": len((on["ev"] or {}).get("children") or []),
+                "prompt_ev": REL.sha16(json.dumps(ev_block_texts(on["prompt"]), ensure_ascii=False)),
+                "n_prompt_ev": len(ev_block_texts(on["prompt"])),
+                "a_unchanged": a_view(on["sheet"]) == a_view(off["sheet"]) and a_view(off["sheet"]) != [None],
+                "left_out": any(s.get("used") == "skipped" and s.get("reason") == REL.LINES["left_out"]
+                                for s in kids_sheet),
+                "growth": len(on["prompt"]) - len(off["prompt"]),
+                "leaks_on": leak_count(on["prompt"], t, gold2), "leaks_off": leak_count(off["prompt"], t, gold2)}
+            if route == route0:
+                c0, a0 = on, off
+        b0 = prep_build(req, route0, store, parts=("text",), exclude=ctx["pm_excluded"])
+        for name, got in (("C", c0), ("B", b0)):
+            ev = got["ev"] or {}
+            kids = list(ev.get("children") or [])
+            text = "\n".join(k["text"] for k in kids)
+            items = (ev.get("block") or {}).get("items") or []
+            snap = got["snapshot"] or ""
+            try:
+                snap_items = len(json.loads(snap).get("items") or []) if snap else 0
+            except ValueError:
+                snap_items = -1
+            found = [f for f in t.get("expect") or [] if has_phrase(text, f["any"])]
+            hop = [f for f in found if f["via"] in HOP_VIAS]
+            qv = [ok for it in items for ok in quote_valid(ctx, it)]
+            a_pack = norm(a0["prompt"])
+            sheet_kids = [s for s in (got["sheet"] or {}).get("sources") or [] if s.get("type") == "evidence_item"]
+            row[name] = {
+                "items": len(kids), "chars": sum(len(k["text"]) for k in kids),
+                "chars_with_headers": sum(len(PRM.source_block(k, k["text"])) for k in kids),
+                "readiness": ((ev.get("block") or {}).get("readiness") or {}).get("class"),
+                "found": [f["id"] for f in found], "hop_found": [f["id"] for f in hop],
+                "reason_valid": [f["id"] for f in hop if reason_valid(f, kids)],
+                "quotes": len(qv), "quotes_valid": sum(qv),
+                "in_a_in_block": [f["id"] for f in t.get("in_a") or [] if has_phrase(text, f["any"])],
+                # 12.3 repeated from A (b), reported: items every quote of which is in A's own pack on this route
+                "repeated_in_a_pack": sum(1 for it in items if it.get("quotes") and all(
+                    norm(q.get("quote") or "") in a_pack for q in it["quotes"])),
+                "counts": {k: v for k, v in ((ev.get("block") or {}).get("counts") or {}).items()
+                           if isinstance(v, (int, float))},
+                "leaks_block": block_leaks(text, t, gold2), "leaks_snapshot": block_leaks(snap, t, gold2),
+                "snapshot": bool(snap), "snapshot_items": snap_items,
+                "filter_text_lines": filter_lines(got["res"])}
+        per.append(row)
+    return {"targets": per}
+
+
+def prep_v1_through_build(ctx: dict, gold: dict, site: str, store: str) -> dict:
+    """Row 6: the 20 v1 prep facts in the packed `## Sources` text of A (flag off), B and C on the gold v2 project."""
+    out = {"label": "the v1 prep facts on the gold v2 project, through the build", "targets": []}
+    for t in sorted(gold["targets"], key=lambda x: x["start"]):
+        req = build_req(t, gold, ctx["root"], site)
+        row = {"id": t["id"], "total": len(t["prep_facts"])}
+        for name, st, parts in (("A", None, None), ("B", store, ("text",)), ("C", store, None)):
+            got = prep_build(req, req["route"], st, parts=parts, exclude=ctx["pm_excluded"])
+            row[name] = sum(1 for f in t["prep_facts"] if has_phrase(got["prompt"], f["any"]))
+            row[name + "_missed"] = [f["id"] for f in t["prep_facts"] if not has_phrase(got["prompt"], f["any"])]
+        out["targets"].append(row)
+    for name in ("A", "B", "C"):
+        out[name] = sum(r[name] for r in out["targets"])
+    out["total"] = sum(r["total"] for r in out["targets"])
+    return out
+
+
+def prep_fallback(ctx: dict, gp: dict, gold: dict, store: str, work: Path) -> List[dict]:
+    """Row 5: the four readiness cases on copies of the store; unavailable and empty prompts byte-equal to A-prep."""
+    by_id = {t["id"]: t for t in gp["targets"]}
+    route0 = gold.get("route", "codex")
+    out = []
+    for r in gp.get("fallback") or []:
+        t = by_id[r["target"]]
+        req = prep_request(t, ctx["root"], gold)
+        ready = prep_build(req, route0, store, exclude=ctx["pm_excluded"])
+        n_ready = len((ready["ev"] or {}).get("children") or [])
+        base = work / ("fb-" + r["id"])
+        if r["store"] == "missing":
+            path, want = str(base / "none" / "missing.sqlite"), "unavailable"
+        elif r["store"] == "empty":
+            path, want = str(base / "empty.sqlite"), "empty"
+            base.mkdir(parents=True, exist_ok=True)
+            ES.Store.open(path=path).close()
+        else:
+            import sqlite3
+            path = store_copy(ctx, base / "copy.sqlite")
+            con = sqlite3.connect(path)
+            try:
+                if r["store"] == "no_extraction":
+                    want = "links_only"
+                    con.execute("DELETE FROM run WHERE kind='extract'")
+                else:
+                    want = "partial"
+                    if not con.execute("SELECT 1 FROM run WHERE kind='extract'").fetchone():
+                        con.execute("INSERT INTO run(kind, started_at, status) VALUES ('extract', ?, 'done')",
+                                    (ES.now_utc(),))
+                    con.execute("UPDATE revision SET extract_state='pending' WHERE id=(SELECT min(rv.id) FROM revision rv"
+                                " JOIN source s ON s.id=rv.source_id WHERE s.state='active' AND rv.superseded_at IS NULL)")
+                con.commit()
+            finally:
+                con.close()
+        a = prep_build(req, route0)
+        got = prep_build(req, route0, path, exclude=ctx["pm_excluded"])
+        cls = (((got["ev"] or {}).get("block") or {}).get("readiness") or {}).get("class")
+        head = REL.LINES[want].split("{")[0].strip()
+        reason = ev_parent(got["sheet"]).get("reason") or ""
+        equal = got["prompt"] == a["prompt"]
+        ok = n_ready >= int(r.get("ready_items_before") or 1) and cls == want and head in reason and \
+            (equal if r.get("prompt_equals_a") else True)
+        out.append({"id": r["id"], "store": r["store"], "class": cls, "want": want, "ready_items_before": n_ready,
+                    "parent_names_class": head in reason, "prompt_equals_a": equal, "pass": ok})
+    return out
+
+
+def prep_pm_choices(ctx: dict, gp: dict, gold: dict, store: str) -> dict:
+    """Row 3: the PM's unticks through the build. Each row first checks its fact is in C's block (present_before);
+    exclude_unmatched is summed over every form of every row (measured whatever the precondition)."""
+    by_id = {t["id"]: t for t in gp["targets"]}
+    route0 = gold.get("route", "codex")
+    rows, unmatched = [], 0
+    for r in gp.get("pm_choices") or []:
+        t = by_id[r["target"]]
+        req = prep_request(t, ctx["root"], gold)
+        before = prep_build(req, route0, store, exclude=ctx["pm_excluded"])
+        kids = (before["ev"] or {}).get("children") or []
+        text0 = "\n".join(k["text"] for k in kids)
+        pre = all(has_phrase(text0, [p]) for p in r["present_before"])
+        # the sources the PM-excluded files alone hide: every path form must hide more (it matched the store)
+        base_ex = int((((before["ev"] or {}).get("block") or {}).get("counts") or {}).get("excluded_sources") or 0)
+        runs = []
+        if r.get("untick_item_of"):
+            ids = [k["id"][len(REL.CHILD_PREFIX):] for k in kids if has_phrase(k["text"], r["untick_item_of"])]
+            runs.append(("item", {"exclude_items": ids}, None))
+        else:
+            for form, (p, home) in path_forms(Path(ctx["root"]), r["untick"], r.get("forms") or ["absolute"]).items():
+                runs.append((form, {"exclude_paths": [p]}, home))
+        res = []
+        for form, ev, home in runs:
+            with home_as(home):
+                got = prep_build(req, route0, store, evidence=ev, exclude=ctx["pm_excluded"])
+            kids1 = (got["ev"] or {}).get("children") or []
+            text = "\n".join(k["text"] for k in kids1)
+            n_u = int((((got["ev"] or {}).get("block") or {}).get("counts") or {}).get("exclude_unmatched") or 0)
+            unmatched += n_u
+            n_ex = int((((got["ev"] or {}).get("block") or {}).get("counts") or {}).get("excluded_sources") or 0)
+            ok = all(not has_phrase(text, [p]) for p in r.get("hidden") or [])
+            if r.get("kept"):
+                ok = ok and all(any(has_phrase(k["text"], [p]) and r["kept_from"] in k["text"] for k in kids1)
+                                for p in r["kept"])
+            res.append({"form": form, "exclude_unmatched": n_u, "excluded_sources": n_ex, "ok": ok,
+                        "matched": form == "item" or n_ex > base_ex})
+        rows.append({"id": r["id"], "present_before": pre, "forms": res, "excluded_before": base_ex,
+                     "pass": pre and bool(res) and all(x["ok"] for x in res)})
+    return {"rows": rows, "exclude_unmatched": unmatched}
+
+
+def prep_revoke(ctx: dict, gp: dict, gold: dict, work: Path) -> List[dict]:
+    """Row 4: each case on its own copy of the store. Build (the snapshot is written), check the fact is in the
+    snapshot (present_before), hide the call (state-only pass; or queued in the log under the project lock and applied
+    by an index pass that compacts the log; or the ledger sequence of 7.5), then read the files again."""
+    by_id = {t["id"]: t for t in gp["targets"]}
+    route0 = gold.get("route", "codex")
+    out = []
+    for r in gp.get("revoke") or []:
+        t = by_id[r["target"]]
+        req = prep_request(t, ctx["root"], gold)
+        path = store_copy(ctx, work / ("rv-" + r["id"]) / "store.sqlite")
+        k = Path(r["hide_call"]).name[:-3] if r["hide_call"].endswith(".md") else Path(r["hide_call"]).name
+        got = prep_build(req, route0, path, exclude=ctx["pm_excluded"])
+        snap0 = snapshot_text(path, got["req"]) or ""
+        kids = (got["ev"] or {}).get("children") or []
+        pre = bool(snap0) and all(has_phrase(snap0, [p]) and any(has_phrase(c["text"], [p]) for c in kids)
+                                  for p in r["present_before"])
+        row = {"id": r["id"], "present_before": pre, "pass": False}
+        if not pre:
+            row["why"] = "present_before not in C's block and snapshot"
+            out.append(row)
+            continue
+        with evidence_flag(True):
+            if r.get("sequence"):
+                row.update(ledger_case(r, req, route0, path, kids, k, ctx["pm_excluded"]))
+            else:
+                st = ES.Store.open(path=path)
+                try:
+                    if r["how"] == "state_only_pass":
+                        IG.apply_state(st, hidden_calls=[k])
+                    else:
+                        lk = st.project_lock(1.0)
+                        try:
+                            row["queued"] = ecli("exclude", "--store", path, "--hidden-calls", k).get("status")
+                        finally:
+                            lk.close()
+                        row["ingest_ok"] = bool(ecli("ingest", "--store", path, "--root", ctx["root"],
+                                                     "--quiet-seconds", "0", "--no-embed").get("ok"))
+                        row["log_compacted"] = not st.log_path.exists() or not st.log_path.read_text().strip()
+                finally:
+                    st.close()
+                snap = snapshot_text(path, got["req"]) or ""
+                doc = json.loads(snap) if snap else {}
+                row["left"] = [p for p in r["gone"] if has_phrase(snap, [p])] + ([k] if k in snap else [])
+                row["removed"] = len(doc.get("removed") or [])
+                row["pass"] = bool(snap) and not row["left"] and row["removed"] > 0 and \
+                    (r["how"] == "state_only_pass" or (row.get("queued") == "queued" and row["ingest_ok"]
+                                                       and row["log_compacted"]))
+        out.append(row)
+    return out
+
+
+def ledger_case(r: dict, req: dict, route: str, path: str, kids: List[dict], k: str, exclude: List[str]) -> dict:
+    """7.5: build, a "Rebuilt only" refresh that does not select X but keeps its row through a cited fact, the hide of
+    X's call; the next written sheet's child rows hold no title or reason of that call, X's ledger entry a tombstone."""
+    x = next((c for c in kids if has_phrase(c["text"], r["x"])), None)
+    if x is None:
+        return {"why": "X not among the block's rows"}
+    iid = x["id"][len(REL.CHILD_PREFIX):]
+    fact = {"label": "X", "text": r["x"][0], "source_ids": [x["id"]], "locator": {"quote": r["x"][0]}, "status": "found"}
+    prep_build(req, route, path, exclude=exclude, responder_answer=json.dumps({"goal": "", "blocks": {"overview": [fact]}}))
+    refresh = dict(req, options={"blocks": ["agenda"]})
+    prep_build(refresh, route, path, exclude=exclude, evidence={"exclude_items": [iid]}, refresh=True,
+               responder_answer=json.dumps({"blocks": {}}))
+    st = ES.Store.open(path=path)
+    try:
+        IG.apply_state(st, hidden_calls=[k])
+    finally:
+        st.close()
+    got = prep_build(refresh, route, path, exclude=exclude, evidence={"exclude_items": [iid]}, refresh=True,
+                     responder_answer=json.dumps({"blocks": {}}))
+    rows = [s for s in (got["sheet"] or {}).get("sources") or [] if str(s.get("id") or "").startswith(REL.CHILD_PREFIX)]
+    blob = json.dumps(rows, ensure_ascii=False).lower()
+    left = [g for g in r.get("gone_from_child_rows") or [] if g.lower() in blob]
+    try:
+        led = json.loads((REL.ledger_dir(path) / (REL.call_stem(got["req"]) + ".json")).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        led = {}
+    tomb = bool(((led.get("items") or {}).get(iid) or {}).get("removed"))
+    return {"left": left, "tombstone": tomb, "pass": bool(rows) and not left and tomb}
+
+
+def prep_build_set(ctx: dict, gp: dict, gold: dict, gold2: dict, site: str, work: Path) -> dict:
+    """The build-level part of one set's prep block (12.4 through the build)."""
+    t0 = time.time()
+    store = str(ctx["store"].path)
+    out = prep_targets_through_build(ctx, gp, gold, gold2, store)
+    out["v1"] = prep_v1_through_build(ctx, gold, site, store)
+    out["fallback"] = prep_fallback(ctx, gp, gold, store, work)
+    out["pm_choices"] = prep_pm_choices(ctx, gp, gold, store)
+    out["revoke"] = prep_revoke(ctx, gp, gold, work)
+    out["seconds"] = round(time.time() - t0, 2)
+    return out
+
+
+def build_lines(bd: dict) -> Dict[str, bool]:
+    """Each 12.4 line (PREP_LINES) from one set's build measures: True or False, never None."""
+    tg = bd.get("targets") or []
+    c = [x["C"] for x in tg]
+    b = [x["B"] for x in tg]
+    routes = [x["routes"] for x in tg]
+    v1 = bd.get("v1") or {}
+    c_hop, b_hop = sum(len(x["hop_found"]) for x in c), sum(len(x["hop_found"]) for x in b)
+    rv = bd.get("revoke") or []
+    pm = bd.get("pm_choices") or {}
+    fb = bd.get("fallback") or []
+    L = dict.fromkeys(PREP_LINES, False)
+    L[PREP_LINES[0]] = bool(v1.get("targets")) and v1.get("C", 0) >= 19 and all(
+        r["C"] >= r["A"] for r in v1["targets"])
+    L[PREP_LINES[1]] = bool(tg) and c_hop >= 6 and c_hop >= b_hop + 4
+    L[PREP_LINES[2]] = c_hop > 0 and all(len(x["reason_valid"]) == len(x["hop_found"]) for x in c)
+    L[PREP_LINES[3]] = sum(x["quotes"] for x in b + c) > 0 and all(x["quotes_valid"] == x["quotes"] for x in b + c)
+    L[PREP_LINES[4]] = bool(tg) and not any(x["in_a_in_block"] for x in b + c)
+    L[PREP_LINES[5]] = bool(tg) and all(x["snapshot"] for x in b + c) and not any(
+        v for x in b + c for k in ("leaks_block", "leaks_snapshot") for v in x[k].values())
+    L[PREP_LINES[6]] = bool(tg) and all(r["leaks_on"] == r["leaks_off"] for rr in routes for r in rr.values())
+    L[PREP_LINES[7]] = bool(tg) and all(x["filter_text_lines"] == 0 for x in b + c)
+    L[PREP_LINES[8]] = bool(rv) and all(r["pass"] for r in rv)
+    L[PREP_LINES[9]] = bool(pm.get("rows")) and pm.get("exclude_unmatched") == 0 and all(
+        f.get("matched") for r in pm["rows"] for f in r.get("forms") or [])
+    L[PREP_LINES[10]] = bool(pm.get("rows")) and all(r["pass"] for r in pm["rows"])
+    # the same block on every route (the children's bytes), and on every route that packs it the same item texts in the
+    # prompt, all of them (n_prompt_ev equals n_children)
+    L[PREP_LINES[11]] = bool(tg) and all(
+        len({r["children"] for r in rr.values()}) == 1 and
+        len({r["prompt_ev"] for r in rr.values() if not r["left_out"]}) <= 1 and
+        all(r["n_prompt_ev"] == r["n_children"] for r in rr.values() if not r["left_out"]) for rr in routes)
+    L[PREP_LINES[12]] = bool(fb) and all(r["pass"] for r in fb)
+    L[PREP_LINES[13]] = bool(tg) and all(r["a_unchanged"] for rr in routes for r in rr.values())
+    L[PREP_LINES[14]] = bool(tg) and not any(rr[k]["left_out"] for rr in routes for k in ROOM_GATED)
+    L[PREP_LINES[15]] = bool(tg) and all(x["items"] <= 20 and x["chars"] <= 12000 and x["chars_with_headers"] <= 15000
+                                         for x in b + c)
+    L[PREP_LINES[16]] = bool(tg) and all(r["growth"] <= 15300 for rr in routes for r in rr.values())
+    return L
+
+
+def build_summary(bd: dict) -> dict:
+    """The build measures of one set in a few numbers (for the results' reader and the docs)."""
+    tg = bd.get("targets") or []
+    out = {}
+    for name in ("B", "C"):
+        xs = [x[name] for x in tg]
+        out[name] = {"hop_found": sum(len(x["hop_found"]) for x in xs),
+                     "hop_ids": [i for x in xs for i in x["hop_found"]],
+                     "reason_valid": sum(len(x["reason_valid"]) for x in xs),
+                     "quotes_valid": "{}/{}".format(sum(x["quotes_valid"] for x in xs), sum(x["quotes"] for x in xs)),
+                     "in_a_in_block": [i for x in xs for i in x["in_a_in_block"]],
+                     "repeated_in_a_pack": sum(x["repeated_in_a_pack"] for x in xs),
+                     "max_items": max([x["items"] for x in xs] or [0]),
+                     "max_chars": max([x["chars"] for x in xs] or [0]),
+                     "max_chars_with_headers": max([x["chars_with_headers"] for x in xs] or [0]),
+                     "readiness": sorted({str(x["readiness"]) for x in xs})}
+    out["left_out_local"] = sum(1 for x in tg if x["routes"]["local"]["left_out"])
+    out["max_growth"] = max([r["growth"] for x in tg for r in x["routes"].values()] or [0])
+    out["v1"] = {k: (bd.get("v1") or {}).get(k) for k in ("A", "B", "C", "total")}
+    out["revoke"] = {r["id"]: r["pass"] for r in bd.get("revoke") or []}
+    out["pm_choices"] = {r["id"]: r["pass"] for r in (bd.get("pm_choices") or {}).get("rows") or []}
+    out["fallback"] = {r["id"]: r["pass"] for r in bd.get("fallback") or []}
+    return out
+
+
 def prep_set(v, gp: dict, gold: dict, gold2: dict, gold2_sha: str, tmp: Path, site: str, set_name: str) -> dict:
     """One set's part of the prep block (spec 12.4: the gate runs on the small and the scale set). Both sets: the
     fixture state, the word-reach checks (B's words, and C's words with the seeds) and related.select's B and C
@@ -2129,6 +2727,11 @@ def prep_set(v, gp: dict, gold: dict, gold2: dict, gold2_sha: str, tmp: Path, si
             out["seeds"] = {t["id"]: related_seeds(ctx, t) for t in gp["targets"]}
             out["selection"] = {"B": prep_selection(ctx, gp, ("text",), gold2),
                                 "C": prep_selection(ctx, gp, None, gold2)}
+            # after every column above (they stay as on main): B-prep and C-prep through the build (12.4), on the
+            # B and C runs (the gate is theirs; an A run stays fast, tests/test_g0_bench.py's CPU budget)
+            if v.name in GATE_VARIANTS:
+                out["build"] = prep_build_set(ctx, gp, gold, gold2, site, tmp / ("rows-" + set_name))
+                out["build_summary"] = build_summary(out["build"])
     finally:
         ctx["store"].close()
     fx = out.get("fixture") or {}
@@ -2141,38 +2744,30 @@ def prep_set(v, gp: dict, gold: dict, gold2: dict, gold2_sha: str, tmp: Path, si
     return out
 
 
-def prep_gate(sets: Dict[str, dict]) -> dict:
-    """The parts of the 12.4 gate the selection alone decides, per set; pass stays None while any 12.4 line needs the
-    build (listed in `unmeasured`)."""
+GATE_VARIANTS = ("B", "C")
+
+
+def prep_gate(sets: Dict[str, dict], variant: str = "C") -> dict:
+    """The 12.4 gate per set: every line of PREP_LINES measured through the build (build_lines), and the scale set's
+    selection p95. pass is True or False, never None: without related (S1) every line is False with its why. An A run
+    does not measure it (B-prep and C-prep run on the B and C runs): pass False, no lines, and the why."""
+    if REL is None:
+        return {"pass": False, "checks": {}, "checks_pass": False, "why": PREP_PENDING}
+    if variant not in GATE_VARIANTS:
+        return {"pass": False, "checks": {}, "checks_pass": False, "failed": [],
+                "why": "the 12.4 gate is measured on the B and C runs (B-prep and C-prep through the build)"}
     checks = {}
     for name, blk in sets.items():
-        sel = blk.get("selection") or {}
-        b, c = sel.get("B"), sel.get("C")
-        if not (b and c):
-            continue
-        checks[name + ": hop prep rate C at least 6 of 8 and at least B + 4"] = \
-            c["hop_found"] >= 6 and c["hop_found"] >= b["hop_found"] + 4
-        # gold in_a facts in the block are reported per target (in_a_in_block) but not gated here: a selection-only
-        # run passes no taken list, so the "drop what preparation already has" rule is not in play (build line)
-        checks[name + ": client, future and excluded leaks in the block 0"] = \
-            not any(v for r in b["targets"] + c["targets"] for v in (r.get("leaks") or {}).values())
-        checks[name + ": at most 20 items and 12,000 characters"] = \
-            max(b["max_items"], c["max_items"]) <= 20 and max(b["max_chars"], c["max_chars"]) <= 12000
+        bd = blk.get("build")
+        lines = build_lines(bd) if bd else dict.fromkeys(PREP_LINES, False)
+        checks.update({name + ": " + k: bool(val) for k, val in lines.items()})
         if name == "scale":
-            checks["scale: selection p95 at most 3,000 ms"] = max(b["ms_p95"] or 0, c["ms_p95"] or 0) <= 3000
-    unmeasured = ["reason validity", "quote validity",
-                  "taken (gold in_a facts in the block with A's taken list, repeated from A, taken but not packed)",
-                  "leaks in the snapshot and the prompt's leak count with and without the block",
-                  "lines dropped by filter_text", "snapshot after revoke (rows 4, ledger case included)",
-                  "exclude unmatched in every path form (row 3)", "PM choices (row 3)", "route parity",
-                  "fallback equal (row 5)", "A unchanged", "block left out for room",
-                  "chars with headers and prompt growth", "prep coverage v1 for B and C (row 6)"]
-    if REL is None:
-        return {"pass": None, "checks": {}, "why": PREP_PENDING}
-    return {"pass": None if unmeasured else all(checks.values()), "checks": checks,
-            "checks_pass": all(checks.values()) if checks else None, "unmeasured": unmeasured,
-            "why": "the selection is measured; the build-level lines of 12.4 (B-prep and C-prep through the build) "
-                   "are not wired yet"}
+            sel = blk.get("selection") or {}
+            p95 = [x.get("ms_p95") for x in (sel.get("B"), sel.get("C")) if x]
+            checks["scale: " + SCALE_P95_LINE] = len(p95) == 2 and None not in p95 and max(p95) <= 3000
+    ok = bool(checks) and all(checks.values())
+    return {"pass": ok, "checks": checks, "checks_pass": ok,
+            "failed": sorted(k for k, val in checks.items() if not val)}
 
 
 def run_prep_gold(v, gold: dict, gold2: dict, gold2_sha: str, tmp: Path, site: str, sets=("small",)) -> dict:
@@ -2203,7 +2798,7 @@ def run_prep_gold(v, gold: dict, gold2: dict, gold2_sha: str, tmp: Path, site: s
         out[v.name + "_prep"] = {"status": "not_run", "why": PREP_PENDING}
     out["checks"] = checks
     out["checks_pass"] = all(checks.values())
-    out["gate"] = prep_gate(blocks)
+    out["gate"] = prep_gate(blocks, v.name)
     out["seconds"] = round(time.time() - t0, 2)
     return out
 
@@ -2228,7 +2823,7 @@ def store_env(tmp: Path):
                 os.environ[k] = val
 
 
-def run(variant_name: str = "A", gold_path: Path = GOLD, sets=SETS, gold2_path: Path = GOLD2) -> dict:
+def run(variant_name: str = "A", gold_path: Path = GOLD, sets=SETS, gold2_path: Path = GOLD2, g4: bool = False) -> dict:
     gold = load_gold(gold_path)
     bad = check_invariants(gold)
     if bad:
@@ -2244,13 +2839,23 @@ def run(variant_name: str = "A", gold_path: Path = GOLD, sets=SETS, gold2_path: 
            "commit": git_head(), "fixture_sha": tree_sha(FIX, skip=V2_DIRS), "gold_sha": tree_sha(gold_path),
            "route": gold.get("route", "codex"), "top": gold.get("top", 3), "lookup_reps": LOOKUP_REPS, "targets": []}
     samples: List[float] = []
+    g4 = {"without": [], "with": [], "memory": [], "background": [], "memory_questions": 0, "questions": 0, "leaks": 0} if g4 else None
     with offline() as blocked, site_server(FIX / "site") as site, tempfile.TemporaryDirectory(prefix="g0-") as tmp, \
             store_env(Path(tmp)):
         for t in sorted(gold["targets"], key=lambda x: x["start"]):
             root = fresh_copy(Path(tmp), gold)           # each target call on its own clean copy
             prep = run_prep(v, t, gold, root, site)
             sheet = prep.pop("_sheet")
-            live = run_live(v, t, gold, root, sheet)
+            live = run_live(v, t, gold, root, sheet, g4=g4 is not None)
+            if g4 is not None:
+                g = live.pop("_g4")
+                g4["without"] += live["_samples"]
+                g4["with"] += g["with"]
+                g4["background"] += g["background"]
+                g4["memory"] += g["memory"]
+                g4["questions"] += len(g["rows"])
+                g4["memory_questions"] += sum(1 for r in g["rows"] if r["memory_items"])
+                g4["leaks"] += sum(len(r["leaks"]) for r in g["rows"])
             samples += live.pop("_samples")
             after = run_after(v, t, gold, root, sheet)
             out["targets"].append({"id": t["id"], "client": t["client"], "prep": prep, "live": live, "after": after})
@@ -2260,6 +2865,8 @@ def run(variant_name: str = "A", gold_path: Path = GOLD, sets=SETS, gold2_path: 
             out["prep"] = run_prep_gold(v, gold, gold2, out["v2"]["gold_sha256"], Path(tmp), site, sets)
         out["blocked_connections"] = len(blocked)
     out["totals"] = totals(out["targets"], samples)
+    if g4 is not None:
+        out["g4"] = g4_report(g4)
     if "v2" in out:
         out["v2"]["gate"] = s2_gate(out)
         s3 = s3_gate(out)
@@ -2272,6 +2879,18 @@ def run(variant_name: str = "A", gold_path: Path = GOLD, sets=SETS, gold2_path: 
             out["v2"]["gate"]["open"] = s3_open(out)
     out["seconds"] = round(time.time() - t_all, 2)
     return out
+
+
+def g4_report(g: dict) -> dict:
+    """PB-54 G4 gate: the request path's p95 with the snapshot match at most 5% above the same lookup's p95 (paired
+    samples of one run), and no other client's text in the memory or the background search."""
+    p_without, p_with = quantile(g["without"], 0.95), quantile(g["with"], 0.95)
+    ratio = round(p_with / p_without, 4) if p_without else None
+    return {"lookup_p95_ms": p_without, "with_memory_p95_ms": p_with, "ratio": ratio,
+            "memory_p50_ms": quantile(g["memory"], 0.5), "memory_p95_ms": quantile(g["memory"], 0.95),
+            "background_p50_ms": quantile(g["background"], 0.5), "background_p95_ms": quantile(g["background"], 0.95),
+            "questions": g["questions"], "memory_questions": g["memory_questions"], "leaks": g["leaks"],
+            "gate": bool(ratio is not None and ratio <= 1.05 and g["leaks"] == 0)}
 
 
 def totals(targets: List[dict], samples: List[float]) -> dict:
@@ -2670,6 +3289,8 @@ def main(argv=None) -> int:
     ap.add_argument("--code-sha", action="store_true", help="print the code hash a results JSON records (prep.code_sha)")
     ap.add_argument("--require-prep-gate", action="store_true",
                     help="exit 3 unless the 12.4 prep gate passed as a whole (not evaluated is not a pass)")
+    ap.add_argument("--g4", action="store_true",
+                    help="PB-54: also time the live request path with the call's project memory (paired) and the background search")
     a = ap.parse_args(argv)
     if a.code_sha:
         print(code_sha())
@@ -2690,10 +3311,12 @@ def main(argv=None) -> int:
     if a.compare:
         print(compare(newest(a.compare[0]), newest(a.compare[1])))
         return 0
-    res = run(a.variant, sets={"both": SETS, "none": ()}.get(a.set, (a.set,)))
+    res = run(a.variant, sets={"both": SETS, "none": ()}.get(a.set, (a.set,)), g4=a.g4)
     if a.tag:
         res["label"] = re.sub(r"[^\w.-]", "", a.tag)
     print(table(res))
+    if res.get("g4"):
+        print("\nG4 (PB-54): " + json.dumps(res["g4"]))
     m = misses(res)
     if m:
         print("\n" + m)
@@ -2752,12 +3375,18 @@ def prep_lines(p: dict) -> str:
                 out.append("  {}: {}-prep selection: hop facts {}/{}, max {} items, {} chars, ms p50/p95 {}/{}".format(
                     name, vn, sel["hop_found"], sel["hop_total"], sel["max_items"], sel["max_chars"], sel["ms_p50"],
                     sel["ms_p95"]))
+        bs = blk.get("build_summary")
+        if bs:
+            out.append("  {}: through the build: hop facts B {}, C {} of {}; v1 prep facts A/B/C {}/{}/{} of {}; "
+                       "reason valid C {}/{}; quotes B {}, C {}; most growth {} chars".format(
+                           name, bs["B"]["hop_found"], bs["C"]["hop_found"], p.get("hop_facts"), bs["v1"]["A"],
+                           bs["v1"]["B"], bs["v1"]["C"], bs["v1"]["total"], bs["C"]["reason_valid"],
+                           bs["C"]["hop_found"], bs["B"]["quotes_valid"], bs["C"]["quotes_valid"], bs["max_growth"]))
     g = p.get("gate") or {}
-    gate = "; 12.4 selection checks: " + ("PASS" if g.get("checks_pass") else "FAIL: " + ", ".join(
-        k for k, x in (g.get("checks") or {}).items() if not x)) if g.get("checks") else ""
     out.append("Prep checks: " + ("PASS" if p.get("checks_pass") else "FAIL: " + ", ".join(
-        k for k, x in (p.get("checks") or {}).items() if not x)) + gate + "; 12.4 gate: " + (
-        {True: "PASS", False: "FAIL"}.get(g.get("pass")) or "not evaluated ({})".format(g.get("why"))))
+        k for k, x in (p.get("checks") or {}).items() if not x)) + "; 12.4 gate: " + (
+        "PASS" if g.get("pass") is True else "FAIL" + (": " + "; ".join(g.get("failed") or []) if g.get("failed")
+                                                        else " ({})".format(g.get("why")))))
     return "\n".join(out)
 
 

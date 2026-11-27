@@ -57,7 +57,9 @@ def test_qualify_after_40_percent_and_next_step_near_the_end():
     ns = [x for x in t.tips({}, 1800 - 240) if x["sales"] == "next_step"]
     assert ns
     t2 = tracker(planned=1800)
-    t2.update({"next_step": {"what": "Demo for Ann Lee", "due": "2026-11-05", "owner": "me"}})
+    t2.update({"next_step": {"what": "Demo for Ann Lee", "due": "2026-11-05", "owner": "me"},
+               # PB-114: the final card also lists open criteria, so all are known here
+               "deal": [{"criterion": k, "state": "known"} for k in ("budget", "authority", "need", "timeline")]})
     assert not [x for x in t2.tips({}, 1700) if x["sales"] == "next_step"]
 
 

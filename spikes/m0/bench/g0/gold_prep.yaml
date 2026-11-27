@@ -166,11 +166,11 @@ targets:
       - {id: pi-a-migration, any: ["data migration finished by april 30"], from: docs/initech/initech-kickoff.md (inside the 7-day window)}
     future: []
 
-# Rows 3 to 5 below (pm_choices, revoke, fallback): preconditions added, not evaluated, not ready to freeze. Every
-# row carries its "present before" precondition (present_before: the fact is in the block before the untick or the hide; ready_items_before: the ready
-# store's block has at least that many items), else a row would pass vacuously. run.py check_prep_rows checks them
-# when the gold loads. Their evaluator needs related.select, the snapshot and the ledger (PB-53 S1) on the base: until
-# then the results list them under prep.gate.unmeasured and the 12.4 gate is not evaluated. rv-ledger was rewritten
+# Rows 3 to 5 below (pm_choices, revoke, fallback): evaluated through the build (run.py prep_pm_choices, prep_revoke,
+# prep_fallback) since S2 fix round 12. Every row carries its "present before" precondition (present_before: the fact
+# is in the block before the untick or the hide; ready_items_before: the ready store's block has at least that many
+# items), else a row would pass vacuously; a row whose precondition does not hold is a failed 12.4 line, never a
+# pass. run.py check_prep_rows checks them when the gold loads. rv-ledger was rewritten
 # in fix round 8: its old X was stated by two overlay files by design, so hiding one left X standing; X now rests on
 # one call.
 #

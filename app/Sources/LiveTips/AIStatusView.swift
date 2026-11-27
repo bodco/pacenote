@@ -186,22 +186,28 @@ final class AIStatusModel: ObservableObject {
 
 /// The icon and its popover (Home's top bar). Hover or click shows the list.
 struct AIStatusIcon: View {
-    @ObservedObject private var m = AIStatusModel.shared
-    @State private var open = false
+    @ObservedObject var m = AIStatusModel.shared
+    @State var open = false
     @State private var hoverTask: DispatchWorkItem?
+    @Environment(\.pnTheme) private var t
 
     static func color(_ l: AIStatus.Level) -> Color {
         l == .out ? PN.C.rec : l == .warn ? PN.C.pendingFill : PN.C.text2
     }
 
     var body: some View {
-        Button { open.toggle() } label: {
-            Image(systemName: AIStatus.symbol(m.level))
-                .font(PN.sys(14, .semibold))
-                .foregroundStyle(Self.color(m.level))
-                .frame(width: 26, height: 26).contentShape(Rectangle())
+        Group {
+            if t.style == .volya { volyaTrigger }      // PB-77: Volya/VolyaNotices.swift; hover, popover and refresh stay here
+            else {
+                Button { open.toggle() } label: {
+                    Image(systemName: AIStatus.symbol(m.level))
+                        .font(PN.sys(14, .semibold))
+                        .foregroundStyle(Self.color(m.level))
+                        .frame(width: 26, height: 26).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
         }
-        .buttonStyle(.plain)
         .help(m.title)
         .accessibilityLabel(m.title)
         .onHover { inside in
@@ -221,7 +227,12 @@ struct AIStatusIcon: View {
 
 struct AIStatusList: View {
     @ObservedObject var m: AIStatusModel
+    @Environment(\.pnTheme) private var t
     var body: some View {
+        if t.style == .volya { volyaBody } else { standardBody }      // PB-77: Volya/VolyaNotices.swift
+    }
+
+    private var standardBody: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Image(systemName: AIStatus.symbol(m.level)).foregroundStyle(AIStatusIcon.color(m.level))

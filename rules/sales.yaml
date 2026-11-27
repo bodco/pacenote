@@ -322,7 +322,7 @@ methods:
         ask: {en: ["Let's agree on the next step and the date now."], uk: ["Давайте зараз домовимося про наступний крок і дату."]}
 states: [unknown, partial, known]
 call_picture:
-  key: '"deal": [{"criterion": "<criterion key>", "state": "unknown|partial|known", "what": "<what is known, max 14 words, call language>", "quote": "<the line, max 20 words>", "t": "<HH:MM:SS>"}], "objections": [{"what": "<the doubt, max 12 words>", "answer": "<how it was answered, or empty>", "t": "<HH:MM:SS>"}], "next_step": {"what": "<agreed next step or empty>", "due": "<date or empty>", "owner": "<name or me>"}, "signals": [{"what": "<buying signal, max 12 words>", "t": "<HH:MM:SS>"}], "competitors": [{"name": "<competitor or alternative named>", "what": "<what was said about it, max 12 words>", "t": "<HH:MM:SS>"}], "price_talk": [{"who": "us|them", "what": "<price, discount or terms said, max 14 words>", "t": "<HH:MM:SS>"}], "stakeholders": [{"name": "<person>", "role": "decider|champion|blocker|influencer|user|unknown", "stance": "for|neutral|against|unknown", "quote": "<the line, max 16 words>", "t": "<HH:MM:SS>"}], "mutual_plan": [{"step": "<agreed step, max 12 words>", "owner": "us|them|<name>", "due": "<date or empty>"}]'
+  key: '"deal": [{"criterion": "<criterion key>", "state": "unknown|partial|known", "what": "<what is known, max 14 words, call language>", "quote": "<the line, max 20 words>", "t": "<HH:MM:SS>"}], "objections": [{"what": "<the doubt, max 12 words>", "answer": "<how it was answered, or empty>", "t": "<HH:MM:SS>"}], "next_step": {"what": "<agreed next step or empty>", "due": "<date or empty>", "owner": "<name or me>"}, "signals": [{"what": "<buying signal, max 12 words>", "t": "<HH:MM:SS>"}], "adjacent": ["<criterion key>"], "competitors": [{"name": "<competitor or alternative named>", "what": "<what was said about it, max 12 words>", "t": "<HH:MM:SS>"}], "price_talk": [{"who": "us|them", "what": "<price, discount or terms said, max 14 words>", "t": "<HH:MM:SS>"}], "stakeholders": [{"name": "<person>", "role": "decider|champion|blocker|influencer|user|unknown", "stance": "for|neutral|against|unknown", "quote": "<the line, max 16 words>", "t": "<HH:MM:SS>"}], "mutual_plan": [{"step": "<agreed step, max 12 words>", "owner": "us|them|<name>", "due": "<date or empty>"}]'
   key_limits: '"limit_breach": [{"what": "<what our side offered, max 14 words>", "limit": "<the PRICE LIMIT it breaks>", "t": "<HH:MM:SS>"}]'
   rule: >-
     deal = the qualification CRITERIA (given with their keys) as heard on this call and before it: known when the client
@@ -330,6 +330,8 @@ call_picture:
     came from. Only the client's words count, never the PM's guesses. objections = doubts of the client and how the PM
     answered. next_step = only a step agreed by both sides; due when a date was said. signals = clear buying signals
     (asking about price, start date, contract, onboarding).
+    PB-114: adjacent = keys of criteria still unknown whose topic the client touched in the NEW lines without
+    covering them (says "before the Q2 release" while the timeline is unknown); empty when none.
     S1: competitors = competitors or alternatives the client named (including "build it ourselves"). price_talk =
     prices, discounts and payment terms said by either side (who: us or them). stakeholders = people who take part in
     the decision, named on this call or before it: role only when the call shows it (decider signs or approves money,
@@ -346,12 +348,23 @@ call_picture:
 tips:
   objection: the doubt in one line and 1-2 sentences of answer; from an answer card when one matches
   qualify:
-    when: a criterion is still unknown after 40% of the planned length or 10 minutes before the end, whichever comes first
+    when: >-
+      PB-114 (SX7): a criterion is still unknown and the client touches its topic (adjacent, any criterion of the
+      method), or at a pause (the client's line, then the PM's: the floor just passed to the PM) or at 25%, 50% and
+      75% of the planned length (windows), for the criteria of the prep's plan only (no plan: all criteria); never in
+      the first 3 minutes (quiet_s), at most one per 5 minutes (gap_s), each criterion once; not in the last 5
+      minutes (the final card)
     say: what is not clear yet and one question (from the criterion's ask)
+    quiet_s: 180
+    gap_s: 300
+    windows: [0.25, 0.5, 0.75]
   pain: the client named a pain without its size or consequence; ask about the scale or what happens if nothing changes
   next_step:
-    when: 5 minutes before the end and next_step is empty or has no date
-    say: propose a concrete next step with a date
+    when: 5 minutes before the end, once, when a planned criterion is still unknown or next_step is empty or has no date
+    say: >-
+      one final card: the planned criteria not covered yet ("Not covered: Impact, Decision") and, without a dated
+      step, "And a next step with a date"; the phrase proposes a concrete step with a date (or asks the first open
+      criterion's question when the step is set)
   competitor: a competitor was named; the answer card about it when there is one
   signal: a buying signal; how to lock it in (the step to propose now)
   price_limit: >-

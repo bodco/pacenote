@@ -513,7 +513,8 @@ def test_no_superseded_result_file_is_left(bench):
     """B6: the results of earlier S2 rounds and the s2base runs are gone; one run of each variant from this round."""
     names = sorted(p.name for p in bench.RESULTS.glob("*.json"))
     old = [n for n in names if any(n.endswith(s) for s in ("-pb53s2.json", "-pb53s2r.json", "-pb53s2r2.json",
-                                                            "-pb53s2r3.json", "-pb53s2r4.json", "-s2base.json"))]
+                                                            "-pb53s2r3.json", "-pb53s2r4.json", "-pb53s2r5.json",
+                                                            "-s2base.json"))]
     assert old == [], old
     for v in "ABC":
         assert len([n for n in names if n.startswith(v + "-") and "-pb53s2" in n]) == 1, names
@@ -633,23 +634,196 @@ def test_an_incomplete_row_3_to_5_fails_the_load(bench, gp, tmp_path, break_it, 
 
 def test_block_leaks_count_client_excluded_and_future_facts(bench, gp, monkeypatch):
     """Row 2 in the block (review r9): the other clients' facts, gold v2's excluded facts and the target's future
-    facts in the block's text, and the gate line that must be 0."""
-    monkeypatch.setattr(bench, "REL", object())           # the selection was measured (related importable)
+    facts in the block's text, and the gate line that must be 0 (now measured on the build's block and snapshot)."""
+    monkeypatch.setattr(bench, "REL", object())           # related importable
     gold2 = bench.load_gold(bench.GOLD2)
     t = gp["targets"][0]                                   # Acme weekly, future "exported every hour"
     clean = {"client": [], "excluded": [], "future": []}
     assert bench.block_leaks("Reviews happen only on Thursdays.", t, gold2) == clean
     got = bench.block_leaks("The csv only export. The teal palette. Data is exported every hour.", t, gold2)
     assert got == {"client": ["csv only"], "excluded": ["hidden-call"], "future": ["pw-f-hourly"]}
-
-    def sel(leaks, hops):
-        return {"hop_found": hops, "max_items": 5, "max_chars": 100, "ms_p95": 1.0,
-                "targets": [{"in_a_in_block": [], "leaks": leaks}]}
-    line = "small: client, future and excluded leaks in the block 0"
-    ok = bench.prep_gate({"small": {"selection": {"B": sel(clean, 0), "C": sel(clean, 6)}}})
+    line = "small: client, future and excluded leaks 0 in the block and the snapshot"
+    ok = bench.prep_gate({"small": {"build": _good_build(bench)}})
     assert ok["checks"][line] is True
-    bad = bench.prep_gate({"small": {"selection": {"B": sel(clean, 0), "C": sel(got, 6)}}})
-    assert bad["checks"][line] is False and bad["checks_pass"] is False
+    bd = _good_build(bench)
+    bd["targets"][0]["C"]["leaks_block"] = got
+    bad = bench.prep_gate({"small": {"build": bd}})
+    assert bad["checks"][line] is False and bad["checks_pass"] is False and bad["pass"] is False
+
+
+# ---------------------------------------------------------------- 12.4: every line measured through the build
+
+def _good_build(bench):
+    """One set's build measures (the shape prep_build_set returns) on which every 12.4 line holds."""
+    clean = {"client": [], "excluded": [], "future": []}
+
+    def side(hop):
+        return {"items": 3, "chars": 300, "chars_with_headers": 400, "readiness": "ready", "found": list(hop),
+                "hop_found": list(hop), "reason_valid": list(hop), "quotes": 2, "quotes_valid": 2,
+                "in_a_in_block": [], "repeated_in_a_pack": 0, "counts": {}, "leaks_block": dict(clean),
+                "leaks_snapshot": dict(clean), "snapshot": True, "filter_text_lines": 0}
+    route = {"children": "c1", "n_children": 1, "prompt_ev": "p1", "n_prompt_ev": 1, "a_unchanged": True,
+             "left_out": False, "growth": 900, "leaks_on": 1, "leaks_off": 1}
+    return {"targets": [{"id": "t1", "routes": {r: copy.deepcopy(route) for r in bench.PREP_ROUTES},
+                         "C": side(["h1", "h2", "h3", "h4", "h5", "h6"]), "B": side([])}],
+            "v1": {"targets": [{"id": "v", "total": 20, "A": 19, "B": 18, "C": 20}], "A": 19, "B": 18, "C": 20,
+                   "total": 20},
+            "fallback": [{"id": "fb", "pass": True}], "revoke": [{"id": "rv", "pass": True}],
+            "pm_choices": {"rows": [{"id": "pm", "pass": True}], "exclude_unmatched": 0}}
+
+
+def _hop2(bd):
+    bd["targets"][0]["C"]["hop_found"] = bd["targets"][0]["C"]["reason_valid"] = ["h1", "h2"]
+
+
+BREAK = {     # line index in PREP_LINES -> a change of the measures that fails that line alone
+    0: lambda bd: bd["v1"].update(C=18),
+    1: _hop2,
+    2: lambda bd: bd["targets"][0]["C"]["reason_valid"].pop(),
+    3: lambda bd: bd["targets"][0]["C"].update(quotes_valid=1),
+    4: lambda bd: bd["targets"][0]["B"].update(in_a_in_block=["pw-a"]),
+    5: lambda bd: bd["targets"][0]["C"]["leaks_snapshot"].update(client=["csv only"]),
+    6: lambda bd: bd["targets"][0]["routes"]["gemini"].update(leaks_on=2),
+    7: lambda bd: bd["targets"][0]["B"].update(filter_text_lines=1),
+    8: lambda bd: bd["revoke"][0].update(**{"pass": False}),
+    9: lambda bd: bd["pm_choices"].update(exclude_unmatched=1),
+    10: lambda bd: bd["pm_choices"]["rows"][0].update(**{"pass": False}),
+    11: lambda bd: bd["targets"][0]["routes"]["local"].update(prompt_ev="p2"),
+    12: lambda bd: bd["fallback"][0].update(**{"pass": False}),
+    13: lambda bd: bd["targets"][0]["routes"]["api"].update(a_unchanged=False),
+    14: lambda bd: bd["targets"][0]["routes"]["gemini"].update(left_out=True),
+    15: lambda bd: bd["targets"][0]["C"].update(items=21),
+    16: lambda bd: bd["targets"][0]["routes"]["code"].update(growth=15301),
+}
+
+
+def test_every_12_4_line_is_a_measured_bool_and_none_is_unmeasured(bench, monkeypatch):
+    """Review r8 root cause: the gate listed 14 build-level lines under `unmeasured` with pass None. Every line is now
+    a key of the gate on each set, True or False, and pass is a bool (old code: pass None, `unmeasured` present)."""
+    monkeypatch.setattr(bench, "REL", object())
+    gate = bench.prep_gate({"small": {"build": _good_build(bench)}, "scale": {
+        "build": _good_build(bench), "selection": {"B": {"ms_p95": 70.0}, "C": {"ms_p95": 90.0}}}})
+    assert "unmeasured" not in gate and gate["pass"] is True and gate["failed"] == []
+    want = ["{}: {}".format(s, line) for s in ("small", "scale") for line in bench.PREP_LINES]
+    want.append("scale: " + bench.SCALE_P95_LINE)
+    assert sorted(gate["checks"]) == sorted(want)
+    assert all(type(v) is bool for v in gate["checks"].values())
+    assert len(bench.PREP_LINES) == len(BREAK) == 17
+
+
+@pytest.mark.parametrize("i", sorted(BREAK))
+def test_each_12_4_line_fails_alone_on_its_own_measure(bench, i):
+    """One synthetic break per line: exactly that line turns False (a line that cannot fail is not measured)."""
+    bd = _good_build(bench)
+    assert all(bench.build_lines(bd).values())
+    BREAK[i](bd)
+    got = bench.build_lines(bd)
+    assert [k for k, v in got.items() if not v] == [bench.PREP_LINES[i]]
+
+
+def test_an_empty_or_missing_measure_is_false_not_none(bench, monkeypatch):
+    """A set whose build did not run, and a tree without related: every line False, pass False (never None)."""
+    assert set(bench.build_lines({}).values()) == {False}
+    monkeypatch.setattr(bench, "REL", object())
+    gate = bench.prep_gate({"small": {}})
+    assert gate["pass"] is False and set(gate["checks"].values()) == {False}
+    monkeypatch.setattr(bench, "REL", None)
+    assert bench.prep_gate({"small": {"build": _good_build(bench)}})["pass"] is False
+
+
+@pytest.fixture(scope="module")
+def built(bench, prep):
+    """B-prep and C-prep through the build on the small prep project (prep_build_set, about 35 s)."""
+    if bench.REL is None:
+        pytest.skip("related (PB-53 S1) is not importable")
+    gold, gold2 = bench.load_gold(), bench.load_gold(bench.GOLD2)
+    with bench.offline(), bench.site_server(bench.FIX / "site") as site, bench.store_env(prep["tmp"]):
+        return bench.prep_build_set(prep["ctx"], prep["gp"], gold, gold2, site, prep["tmp"] / "rows")
+
+
+def test_the_build_measures_every_line_on_the_prep_project(bench, built):
+    """Every 12.4 line comes out True or False from the real build; the lines this branch fixed hold."""
+    lines = bench.build_lines(built)
+    assert sorted(lines) == sorted(bench.PREP_LINES) and all(type(v) is bool for v in lines.values())
+    for i in (3, 4, 5, 6, 7, 9, 11, 12, 13, 14, 15, 16):
+        assert lines[bench.PREP_LINES[i]] is True, bench.PREP_LINES[i]
+
+
+def test_the_pm_excluded_file_never_reaches_the_block_or_the_snapshot(bench, built):
+    """Review r8: the build was run without gold v2's PM-excluded file in `evidence.exclude_paths`, so its fact
+    (`pm-excluded`) showed up in B's block and C's snapshot as a leak of the bench, not of the product."""
+    for t in built["targets"]:
+        for side in ("B", "C"):
+            assert not any(t[side]["leaks_block"].values()) and not any(t[side]["leaks_snapshot"].values()), t["id"]
+
+
+def test_each_side_checks_its_own_snapshot(bench, built):
+    """Review r8 (advisor): the snapshot file is per call, so B's build replaced C's before C's was read and both rows
+    checked B's snapshot. Each side's snapshot now holds that side's items."""
+    for t in built["targets"]:
+        for side in ("B", "C"):
+            assert t[side]["snapshot_items"] == t[side]["items"], (t["id"], side)
+
+
+def test_route_parity_reads_the_item_texts_not_the_route_framing(bench, built):
+    """Review r8: the agent routes (code, api) frame the Sources differently; parity compares each item's text."""
+    for t in built["targets"]:
+        assert len({r["prompt_ev"] for r in t["routes"].values()}) == 1, t["id"]
+        assert all(r["n_prompt_ev"] == r["n_children"] > 0 for r in t["routes"].values()), t["id"]
+
+
+def test_fallback_and_revoke_rows_run_on_copies_of_the_store(bench, built):
+    """Rows 4 and 5 through the build on store copies (a read-only open of a bare sqlite backup failed before: every
+    revoke row was empty). The ledger row and the PM rows report their unmet precondition as False, never None."""
+    assert all(r["pass"] for r in built["fallback"]), built["fallback"]
+    rv = {r["id"]: r for r in built["revoke"]}
+    assert rv["rv-state-only"]["pass"] and rv["rv-state-only"]["removed"] > 0
+    assert rv["rv-log-compact"]["pass"] and rv["rv-log-compact"]["log_compacted"]
+    assert rv["rv-ledger"]["pass"] in (True, False)
+    if not rv["rv-ledger"]["present_before"]:
+        assert rv["rv-ledger"]["pass"] is False and rv["rv-ledger"]["why"]
+    pm = built["pm_choices"]
+    assert pm["exclude_unmatched"] == 0 and len(pm["rows"][0]["forms"]) == len(bench.PATH_FORMS)
+    assert all(r["pass"] is (r["present_before"] and all(f["ok"] for f in r["forms"])) for r in pm["rows"])
+
+
+def test_every_unticked_path_form_hides_a_store_source(bench, built):
+    """Exclude unmatched 0 is not vacuous: each path form hides more store sources than the PM-excluded files alone."""
+    for r in built["pm_choices"]["rows"]:
+        for f in r["forms"]:
+            assert f["matched"] and (f["form"] == "item" or f["excluded_sources"] > r["excluded_before"]), (r["id"], f)
+
+
+def test_a_line_held_by_the_client_filter_is_counted(bench, prep, monkeypatch):
+    """The filter_text line can fail: an evidence item that loses a line to the client filter is counted from the
+    build's notes (forced here on every item text; the real project holds no such line)."""
+    if bench.REL is None:
+        pytest.skip("related (PB-53 S1) is not importable")
+    from livetips_m0 import client_scope as CS
+    real = CS.filter_text
+    monkeypatch.setattr(CS, "filter_text", lambda sc, text: (text, 1) if str(text).startswith("[E") else real(sc, text))
+    t = prep["gp"]["targets"][0]
+    ctx = prep["ctx"]
+    with bench.offline(), bench.store_env(prep["tmp"]):
+        got = bench.prep_build(bench.prep_request(t, ctx["root"], bench.load_gold()), "codex", str(ctx["store"].path),
+                               exclude=ctx["pm_excluded"])
+    assert got["ev"]["children"] and bench.filter_lines(got["res"]) >= 1
+
+
+def test_an_a_run_does_not_build_b_and_c_and_says_where_the_gate_is(bench, monkeypatch):
+    """The build-level runs cost about 35 s per set; they run on the B and C runs only, so the A run stays inside
+    tests/test_g0_bench.py's CPU budget. An A run's gate is False with its why, never None and never a pass."""
+    monkeypatch.setattr(bench, "REL", object())
+    gate = bench.prep_gate({"small": {"build": _good_build(bench)}}, "A")
+    assert gate["pass"] is False and gate["checks"] == {} and "B and C runs" in gate["why"]
+    assert bench.prep_gate({"small": {"build": _good_build(bench)}}, "B")["pass"] is True
+    assert bench.GATE_VARIANTS == ("B", "C")
+
+
+def test_the_scale_p95_line_reads_the_selection_time(bench, monkeypatch):
+    monkeypatch.setattr(bench, "REL", object())
+    sets = {"scale": {"build": _good_build(bench), "selection": {"B": {"ms_p95": 70.0}, "C": {"ms_p95": 3001.0}}}}
+    assert bench.prep_gate(sets)["checks"]["scale: " + bench.SCALE_P95_LINE] is False
 
 
 def test_prep_selection_reports_leaks_per_target(bench, gp, prep, monkeypatch):
@@ -679,9 +853,9 @@ def test_a_failing_or_unevaluated_prep_gate_sets_the_exit_code(bench, monkeypatc
     monkeypatch.setattr(bench, "table", lambda r: "")
     monkeypatch.setattr(bench, "misses", lambda r: "")
     assert bench.main(["--no-save", "--set", "none"]) == 1
-    res["prep"]["gate"] = {"pass": None, "checks": {}, "why": "related is not importable"}
-    assert bench.main(["--no-save", "--set", "none"]) == 0
-    assert bench.main(["--no-save", "--set", "none", "--require-prep-gate"]) == 3
+    res["prep"]["gate"] = {"pass": False, "checks": {}, "checks_pass": False, "why": "related is not importable"}
+    assert bench.main(["--no-save", "--set", "none"]) == 1
+    assert bench.main(["--no-save", "--set", "none", "--require-prep-gate"]) == 1
     res["prep"]["gate"] = {"pass": True, "checks": {"x": True}, "checks_pass": True}
     assert bench.main(["--no-save", "--set", "none", "--require-prep-gate"]) == 0
     res["prep"]["gate"] = {"pass": False, "checks": {"x": False}, "checks_pass": False}
