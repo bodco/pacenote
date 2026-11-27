@@ -45,6 +45,7 @@ from . import size as Z
 from . import sources as SRC
 from . import standup as SU
 from . import verbatim as V
+from . import custom as C
 
 PACKED = ("local", "codex", "openai", "gemini", "fake")
 CLAUDE = ("code", "api")
@@ -137,7 +138,7 @@ class Asker:
         st = self._state()
         if st is not None:
             from ..routing import reset_time
-            st.mark_down(self.route, reason, reset_time(error))
+            st.mark_down(self.route, reason, reset_time(error), error=error)
         st_ok = None
         for r in self.chain:
             if r in self.tried:
@@ -317,7 +318,7 @@ def facts_from(answer: dict, blocks: List[dict], source_ids: set, checked_at: st
     """The model's facts per block type, cleaned: unknown blocks and source ids dropped, a "found" fact without a
     known source becomes needs_check (never shown as sourced when it is not). PB-37: from_web marks every fact of a
     model call that was given a researched page, whatever it cites, so call sync keeps it local."""
-    want = {b["type"] for b in blocks if b["type"] not in PR.SKIP_BLOCKS}
+    want = {C.key(b) for b in blocks if b["type"] not in PR.SKIP_BLOCKS}     # PB-101: a custom block by its id
     out: Dict[str, List[dict]] = {}
     for t, facts in ((answer or {}).get("blocks") or {}).items():
         if t not in want or not isinstance(facts, list):
@@ -637,6 +638,8 @@ def tidy(blocks: List[dict], only: Optional[List[dict]] = None) -> int:
     for b in sorted(blocks, key=lambda b: b.get("order", 0)):
         if b.get("type") in ("header", "gaps") or not b.get("visible", True):
             continue
+        if C.is_custom(b):
+            continue        # PB-101: the PM asked for these points here; they neither lose nor take others' facts
         change = (only is None or b in only) and b.get("type") not in NO_DEDUP and not b.get("edited_by_user")
         keep = []
         for f in b.get("facts") or []:
@@ -654,13 +657,15 @@ def tidy(blocks: List[dict], only: Optional[List[dict]] = None) -> int:
     return dropped
 
 
-def gap_facts(facts: Dict[str, List[dict]], blocks: List[dict], checked_at: str) -> List[dict]:
-    title = {b["type"]: b.get("title", b["type"]) for b in blocks}
+def gap_facts(facts: Dict[str, List[dict]], blocks: List[dict], checked_at: str, skip: tuple = ()) -> List[dict]:
+    title = {C.key(b): b.get("title", b["type"]) for b in blocks}
     out = []
     for t, lst in facts.items():
         for f in lst:
             if f.get("superseded_by"):
                 continue                  # 0.10.0 (round 2): replaced by a newer value, not a gap
+            if t in skip and f.get("status") == "not_found":
+                continue                  # PB-112: with Sales on the method's rows say what is missing (method_gaps)
             what = {"conflict": "Sources disagree", "not_found": "Not found", "stale": "Old"}.get(f["status"])
             if not what or t == "questions":
                 continue
@@ -689,7 +694,9 @@ def claude_files(sources: List[dict], texts: Dict[str, str], cache_dir: str) -> 
         p = os.path.expanduser(p)
         # PB-102 (review round 1): a sheet file with Verbatim copies goes as the cleaned text, never the original
         from .verbatim import sheet_file_text
-        if p.lower().endswith((".md", ".txt", ".csv", ".pdf", ".json", ".yaml", ".yml")) and sheet_file_text(p) is None:
+        # PB-101: a custom block's file with a section pick goes as the picked text, never the whole file
+        if p.lower().endswith((".md", ".txt", ".csv", ".pdf", ".json", ".yaml", ".yml")) and sheet_file_text(p) is None \
+                and not s.get("sections"):
             files[s["id"]] = p
         else:
             os.makedirs(cache_dir, exist_ok=True)
@@ -957,12 +964,20 @@ def _wanted(b: dict, only: set) -> bool:
 
 
 def keep_cited_sources(blocks: List[dict], srcs: List[dict], old: dict) -> None:
-    """A fact kept from the previous sheet may cite a source this request no longer lists: keep that source."""
+    """A fact kept from the previous sheet may cite a source this request no longer lists: keep that source. PB-101
+    (review round 2): it keeps its old number only when no source of this build has it, else it gets the next one
+    (a hidden custom block's sources are not read, so the others are numbered without them)."""
     have = {s["id"] for s in srcs}
+    taken = {s["n"] for s in srcs if isinstance(s.get("n"), int)}
     cited = {i for b in blocks for f in b.get("facts") or [] for i in f.get("source_ids") or []}
     for os_ in old.get("sources") or []:
         if os_.get("id") in cited - have:
-            srcs.append(dict(os_, used=os_.get("used") or "full"))
+            s = dict(os_, used=os_.get("used") or "full")
+            if isinstance(s.get("n"), int) and s["n"] in taken:
+                s["n"] = max(taken) + 1
+            if isinstance(s.get("n"), int):
+                taken.add(s["n"])
+            srcs.append(s)
             have.add(os_["id"])
 
 
@@ -1024,11 +1039,54 @@ def _ev_rows(sheet: dict, ev: dict, ev_kids: set, notes: List[str], scope, gone:
     notes.append(parent["reason"])
 
 
-def gather_sources(req: dict, notes: List[str], digest=None) -> Tuple[List[dict], Optional[dict]]:
+def request_blocks(req: dict, lib: dict, keep: Optional[dict] = None) -> List[dict]:
+    """The sheet blocks of the request's own block list (the wizard's), in its order. keep: the preset's blocks by
+    type (their ids and defaults). One function, so `evidence related --preview` gives a custom block the id the build
+    gives it (its sources' ids s-<block id>-<n> depend on it)."""
+    keep = keep or {}
+    bl: List[dict] = []
+    seen_ids: set = set()
+    for i, t in enumerate(req["blocks"]):
+        d = t if isinstance(t, dict) else {"type": t}
+        t = d.get("type")
+        if t not in lib:
+            continue
+        if t == C.TYPE:
+            # PB-101: a custom block, several per call, each with its own id and settings (format verbatim = a
+            # Verbatim block with the custom settings along)
+            bl.append(C.block(d, C.uid(d.get("id"), seen_ids, i, "b-custom"),
+                              str(d.get("title") or lib[t].get("title", t)), i))
+            continue
+        if t == V.TYPE:
+            # PB-102: several Verbatim blocks per call, each with its own id and settings (never one per type)
+            vid = C.uid(d.get("id"), seen_ids, i, "b-verbatim")
+            bl.append({"id": vid, "type": t, "title": str(d.get("title") or lib[t].get("title", t)), "order": i,
+                       "visible": bool(d.get("visible", True)), "only_if_data": False, "facts": [],
+                       "edited_by_user": False, "verbatim": V.settings_of(d)})
+            continue
+        b = keep.get(t) or {"id": f"b-{t}", "type": t, "title": lib[t].get("title", t), "visible": True,
+                            "only_if_data": bool(lib[t].get("only_if_data")), "facts": [], "edited_by_user": False}
+        b["order"] = i
+        # 0.10.0 (Meeting Sheet, round 2): the wizard's eye (visible), "Only if there is data", title and method
+        if "visible" in d:
+            b["visible"] = bool(d["visible"])
+        if "only_if_data" in d:
+            b["only_if_data"] = bool(d["only_if_data"])
+        if d.get("title"):
+            b["title"] = str(d["title"])
+        if t == "qualification" and d.get("method"):
+            b["method"] = str(d["method"])
+        bl.append(b)
+    return bl
+
+
+def gather_sources(req: dict, notes: List[str], digest=None,
+                   blocks: Optional[List[dict]] = None) -> Tuple[List[dict], Optional[dict]]:
     """The build's source list before the block (PB-53 G3: one function, so `evidence related --preview` takes the
     same files as the build): the invitation header, what the user ticked, the call context, the auto sources and the
     auto_pick folder files. Returns (raw rows, today's Tracker or None); notes gets the build's lines. digest: the
-    digest reader (default digest_text; the preview passes one that reads nothing, a digest row has no path)."""
+    digest reader (default digest_text; the preview passes one that reads nothing, a digest row has no path). blocks:
+    the sheet's blocks, whose custom blocks add their own sources (PB-101; add_sources writes their source_ids)."""
     digest = digest or digest_text
     # the sources: the invitation header first, then what the user ticked
     raw = [{"id": "s-meeting", "type": "text", "title": "Meeting invitation", "text": PR.header_text(req), "role": "invite"}]
@@ -1036,6 +1094,9 @@ def gather_sources(req: dict, notes: List[str], digest=None) -> Tuple[List[dict]
     ctx = (req.get("context") or "").strip()
     if ctx and not any(s.get("role") == "context" for s in raw):
         raw.append({"id": "s-context", "type": "text", "title": "Call context", "text": ctx, "role": "context"})
+    # PB-101: the custom blocks' own sources (a file or folder, a call source, a past call, a link, free text)
+    if blocks:
+        raw = C.add_sources(blocks, raw)
     for s in raw:
         if s.get("type") == "digest" and not s.get("text") and not s.get("path"):
             s["text"] = digest(req)
@@ -1044,7 +1105,8 @@ def gather_sources(req: dict, notes: List[str], digest=None) -> Tuple[List[dict]
     # request already carries is replaced by today's. auto_sources: false in the request turns this off (tests).
     tracker, auto_n = None, {}
     if req.get("auto_sources", True):
-        have = {os.path.realpath(os.path.expanduser(s.get("path") or "")) for s in raw if s.get("path")}
+        # PB-101: a custom block's file read by sections only does not stand in for the whole file
+        have = {os.path.realpath(os.path.expanduser(s.get("path") or "")) for s in raw if s.get("path") and not s.get("sections")}
         try:
             autos = SRC.auto_sources(req)
         except Exception as e:  # noqa: BLE001
@@ -1052,6 +1114,12 @@ def gather_sources(req: dict, notes: List[str], digest=None) -> Tuple[List[dict]
             notes.append(f"Auto sources failed: {type(e).__name__}")
         for c in autos:
             if c.get("path") and os.path.realpath(os.path.expanduser(c["path"])) in have:
+                # PB-101: the same whole file as a custom block's source serves the whole sheet, like a call source
+                rp = os.path.realpath(os.path.expanduser(c["path"]))
+                for s in raw:
+                    if s.get("block") and s.get("path") and not s.get("sections") \
+                            and os.path.realpath(os.path.expanduser(s["path"])) == rp:
+                        s.pop("block")
                 continue
             if c["type"] == "tracker":
                 tracker = c.pop("_tracker", None)
@@ -1135,39 +1203,7 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
         return {"error": str(e).strip("'\""), "code": 3}
     goal_by_model = False
     if req.get("blocks"):
-        lib = rules.get("blocks") or {}
-        keep = {b["type"]: b for b in sheet["blocks"]}
-        bl = []
-        seen_ids = set()
-        for i, t in enumerate(req["blocks"]):
-            d = t if isinstance(t, dict) else {"type": t}
-            t = d.get("type")
-            if t not in lib:
-                continue
-            if t == V.TYPE:
-                # PB-102: several Verbatim blocks per call, each with its own id and settings (never one per type)
-                vid = re.sub(r"[^a-zA-Z0-9_-]", "-", str(d.get("id") or ""))[:60] or "b-verbatim"
-                while vid in seen_ids:
-                    vid += "-%d" % i
-                seen_ids.add(vid)
-                bl.append({"id": vid, "type": t, "title": str(d.get("title") or lib[t].get("title", t)), "order": i,
-                           "visible": bool(d.get("visible", True)), "only_if_data": False, "facts": [],
-                           "edited_by_user": False, "verbatim": V.settings_of(d)})
-                continue
-            b = keep.get(t) or {"id": f"b-{t}", "type": t, "title": lib[t].get("title", t), "visible": True,
-                                "only_if_data": bool(lib[t].get("only_if_data")), "facts": [], "edited_by_user": False}
-            b["order"] = i
-            # 0.10.0 (Meeting Sheet, round 2): the wizard's eye (visible), "Only if there is data", title and method
-            if "visible" in d:
-                b["visible"] = bool(d["visible"])
-            if "only_if_data" in d:
-                b["only_if_data"] = bool(d["only_if_data"])
-            if d.get("title"):
-                b["title"] = str(d["title"])
-            if t == "qualification" and d.get("method"):
-                b["method"] = str(d["method"])
-            bl.append(b)
-        sheet["blocks"] = bl
+        sheet["blocks"] = request_blocks(req, rules.get("blocks") or {}, {b["type"]: b for b in sheet["blocks"]})
     elif old:
         # PB-102: a Refresh without the wizard's block list keeps the Verbatim blocks of the sheet at their place
         sheet["blocks"] = V.carry_over(old, sheet["blocks"])
@@ -1209,7 +1245,7 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
     ask_blocks = [b for b in sheet["blocks"] if b.get("visible", True) and _wanted(b, only)]
     control = Control(req.get("control"))
     wait_s = float(req.get("control_wait_s") or 0)
-    raw, tracker = gather_sources(req, notes)
+    raw, tracker = gather_sources(req, notes, blocks=sheet["blocks"])
     if req.get("route_switch"):
         sw = req["route_switch"]
         notes.append(f"Route switched from {sw.get('from')} to {sw.get('to')}: {sw.get('reason', '')} (nobody was there to ask).")
@@ -1298,6 +1334,8 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
     # size budget; the folder itself has no text and is never "skipped" for it
     srcs = SRC.expand_folders(srcs, texts, req, route, windows)
     by_sid.update({s["id"]: s for s in srcs})
+    C.with_folder_files(sheet["blocks"], srcs)
+    notes += C.pick_sections(srcs, texts, lambda t: Z.estimate(t, route, windows))   # PB-101: a file's sections only
     sc = req.get("_client_scope")
     if sc:
         n_files = sum(int((s.get("folder") or {}).get("other_client") or 0) for s in srcs)
@@ -1554,13 +1592,23 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
             b["facts"] = []
         elif t == V.TYPE:
             V.fill(b, checked)            # PB-102: copied from its source unchanged, never through the model
+            if b.get("custom", {}).get("sources") and b["verbatim"].get("error") == "no source chosen":
+                b["verbatim"]["error"] = C.VERBATIM_NO_SOURCE      # PB-101: a custom block's link or folder
             if (b.get("verbatim") or {}).get("status") == "failed":
                 notes.append(f"Verbatim block \"{b.get('title')}\" failed: {b['verbatim'].get('error')}.")
         elif b in ask_blocks:
-            b["facts"] = facts.get(t, [])
+            b["facts"] = facts.get(C.key(b), [])
+            if C.is_custom(b):
+                # PB-101: only the block's own sources count, and the chosen length
+                b["facts"] = C.cap(C.own_sources(b, b["facts"]), (b.get("custom") or {}).get("length"))
+                if not (b.get("custom") or {}).get("source_ids"):
+                    b["facts"] = C.not_custom_sources(b["facts"], srcs)   # no own sources: the call's, not another's
+            else:
+                b["facts"] = C.not_custom_sources(b["facts"], srcs)   # PB-101: a custom block's sources are its own
         else:
-            # 0.10.0 (round 2): a block not rebuilt (options.blocks) or hidden keeps what it had
-            ob = old_blocks.get(b.get("id")) or old_blocks.get(t)
+            # 0.10.0 (round 2): a block not rebuilt (options.blocks) or hidden keeps what it had; PB-101: a custom
+            # block only by its id (several share the type, and a new one has nothing to keep)
+            ob = old_blocks.get(b.get("id")) or (None if C.is_custom(b) else old_blocks.get(t))
             b["facts"] = copy.deepcopy((ob or {}).get("facts") or [])
         if b.get("only_if_data") and b in ask_blocks and t not in ("header", "gaps"):
             if not any(f.get("status") != "not_found" for f in b["facts"]):
@@ -1568,10 +1616,16 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
     n_rep = tidy(sheet["blocks"], ask_blocks)
     if n_rep:
         notes.append(f"Clean-up: {n_rep} fact(s) that repeated another block were dropped.")
-    allf = {b["type"]: b["facts"] for b in sheet["blocks"] if b["type"] not in ("header", "gaps")}
+    allf = {C.key(b): b["facts"] for b in sheet["blocks"] if b["type"] not in ("header", "gaps")}
     gb = next((b for b in sheet["blocks"] if b["type"] == "gaps"), None)
+    # PB-112 (SX5): Sales on (the request says so; a request without the flag keeps the earlier sheet's): the sheet
+    # is prepared by the call's method and the Gaps block lists its criteria (method_gaps), not "Not found" rows
+    sales_on = bool(req["sales"]) if "sales" in req else bool((old or {}).get("sales"))
     if gb is not None:
-        gb["facts"] = gap_facts(allf, sheet["blocks"], checked)
+        # review round 1: only when the method's rows replace them (visible Qualification, a method about the client)
+        from . import method_gaps as MG
+        prep = sales_on and MG.prepares({"blocks": sheet["blocks"], "sales": {}}, rules)
+        gb["facts"] = gap_facts(allf, sheet["blocks"], checked, ("qualification",) if prep else ())
     if old:
         keep_cited_sources(sheet["blocks"], srcs, old)
     for s in srcs:                       # 0.10.0 (Meeting Sheet, hardening): a cut page is never reported as whole
@@ -1580,6 +1634,11 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
             s["used"] = "truncated"
             s["reason"] = "the page is longer than %d KB: only the first %d KB were read" % (
                 int(cut.get("limit_bytes") or 0) // 1000, int(cut.get("read_bytes") or 0) // 1000)
+        rd = s.get("read") or {}
+        if rd.get("state") == "cut" and s.get("used") in ("full", "truncated", None):
+            # PB-116: a file cut by its reader (rows of a spreadsheet, sheets of a Google Sheet) is never "read in full"
+            s["used"] = "truncated"
+            s["reason"] = SRC.cut_line(rd)
     sheet["sources"] = srcs
     sheet["client_scope"] = CS.for_sheet(req)       # the search during the call keeps to it, "hide nothing" included
     if tracker and SU.has_blocks(sheet["blocks"]):
@@ -1614,6 +1673,11 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
     n = next_version(base)
     sheet.setdefault("versions", []).append({"n": n, "built_at": checked, "route": asker.route, "model": asker.model or "",
                                              "note": "refresh" if old else ("first build" if n == 1 else "rebuild")})
+    qb = next((b for b in sheet["blocks"] if b["type"] == "qualification"), None)
+    if sales_on:
+        sheet["sales"] = {"method": (qb or {}).get("method") or req.get("method") or ""}
+    else:
+        sheet.pop("sales", None)
     R.apply(sheet, rules, req.get("today"), req.get("settings") or {}, req.get("app_root"))
     for b in sheet["blocks"]:
         for f in b.get("facts") or []:
@@ -1663,7 +1727,7 @@ def report(sheet: dict, failures: List[dict], notes: List[str], asker: Asker, me
     for s in sheet.get("sources") or []:
         rows.append({k: s.get(k) for k in ("id", "n", "type", "title", "path", "uri", "access", "access_reason",
                                            "fix_action", "used", "reason", "pass", "size_tokens", "chars",
-                                           "parent", "folder") if s.get(k) is not None}
+                                           "parent", "folder", "read") if s.get(k) is not None}
                     | {"facts": cites.get(s["id"], 0)})
     st = {}
     for s in sheet.get("sources") or []:

@@ -43,8 +43,10 @@ struct UpcomingCallPage: View {
     @ObservedObject var runner = PrepRunner.shared
     @ObservedObject var register = Register.shared
     @ObservedObject var history = CallHistory.shared
+    @ObservedObject private var seriesStore = CallSeriesStore.shared      // PB-109: Add and Take out show at once
     @AppStorage("moduleTracker") private var trackerOn = true
     @ObservedObject var jobs = SheetJobs.shared
+    @ObservedObject private var callStart = CallStartState.shared     // PB-99: Starting... on the Start button at once
     @State private var tab = UpcomingCallPage.shotTab ?? "setup"
     /// Shot mode only: the tab the page opens on.
     static var shotTab: String? = nil
@@ -54,6 +56,7 @@ struct UpcomingCallPage: View {
     @State private var exporting = false
     @State private var compareN: Int?
     @State private var snap: SetupSnap?
+    @State private var saveFailed = false        // PB-134 (review 1): Save could not write the call, the page stays
     @State private var note = ""
     @State private var confirmAgain = false
     @State private var newTask = ""
@@ -211,21 +214,21 @@ struct UpcomingCallPage: View {
         if let j = jobs.job(for: model.id) {
             Text(L("sheet.ui.building", ["p": "\(Int(j.progress * 100))"])).font(t.homeMono(12, .semibold)).foregroundStyle(PN.C.text2)
             Button(L("call.stop")) { j.stop() }.buttonStyle(.pnBar)
-            Button(L("home.startCall")) { start() }.buttonStyle(.pnPrimary)
+            startButton(L("home.startCall"), .pnPrimary)
         } else if doc != nil {
             Button(L("sheet.ui.refresh")) { confirmAgain = true }.buttonStyle(.pnBar)
-            Button(live ? L("home.switch") : L("home.startCall")) { start() }.buttonStyle(.pnPrimary)
+            startButton(live ? L("home.switch") : L("home.startCall"), .pnPrimary)
         } else if state == .preparing || state == .queued {
             Button(L("common.cancel")) { if state == .preparing { runner.cancel() } else { upnext.unqueue(model) } }.buttonStyle(.pnBar)
-            Button(L("home.startCall")) { start() }.buttonStyle(.pnPrimary)
+            startButton(L("home.startCall"), .pnPrimary)
         } else if state == .ready {
             // 0.10.0 (Meeting Sheet, hardening): a call prepared in 0.9.7 (a brief, no sheet) starts with that brief:
             // Start call stays the main button, Get ready (build a sheet) is the second choice.
             Button(L("home.getReady")) { getReady(nil) }.buttonStyle(.pnBar)
-            Button(live ? L("home.switch") : L("home.startCall")) { start() }.buttonStyle(.pnPrimary)
+            startButton(live ? L("home.switch") : L("home.startCall"), .pnPrimary)
         } else {
             if !SheetRoutes.ready(SheetRoutes.preferred) && SheetRoutes.firstReady() == nil { HomeLink(L("home.connectClaude")) { SettingsWindow.show(tab: "ai") } }
-            Button(L("sheet.ui.startWithout")) { start() }.buttonStyle(.pnBar)
+            startButton(L("sheet.ui.startWithout"), .pnBar)
             Button(L("home.getReady")) { getReady(nil) }.buttonStyle(.pnPrimary)
         }
     }
@@ -246,12 +249,19 @@ struct UpcomingCallPage: View {
         Button(action: run) { Text(t).font(PN.Font.body).foregroundStyle(PN.C.accent) }.buttonStyle(.plain)
     }
 
+    /// PB-99: a Start button that says Starting... and takes no click while a call is being started.
+    private func startButton<S: ButtonStyle>(_ title: String, _ style: S) -> some View {
+        let busy = callStart.starting != nil
+        return Button { start() } label: { CallStartLabel(title: title, busy: busy) }.buttonStyle(style).disabled(busy)
+    }
+
     private func start() {
         guard let app = app else { return }
         if dirty { save() }
         model.useDefaultTargetIfEmpty()
+        model.startFrom = "upcoming_page"     // PB-89: call_started.from
         if app.callIsLive { upnext.save(model); app.confirmSwitch(to: model, on: HomeWindow.window); return }
-        if let e = app.launch(model) { note = e } else { HomeNav.shared.path = [] }
+        app.launchAsync(model) { e in if let e { note = e } else { HomeNav.shared.path = [] } }     // PB-99: the slow part off the main thread
     }
 
     /// Get ready: the Quick or Expert window (by Settings > Meeting Sheet when mode is nil).
@@ -292,7 +302,8 @@ struct UpcomingCallPage: View {
                     }
                 }
             }
-            MeetingSheetTab(doc: d, onRefresh: {}, onEditBlocks: { getReady(.expert, step: 2) }, onCompare: { compareN = $0; tab = "versions" })
+            MeetingSheetTab(doc: d, onRefresh: {}, onEditBlocks: { getReady(.expert, step: 2) }, onCompare: { compareN = $0; tab = "versions" },
+                            onMethod: { pickMethod($0) }, call: model)     // PB-111
                 .environment(\.pageFlat, false)       // 0.25 (R2): the built sheet keeps its look (board MS, a later block)
         } else if briefPath != nil {
             VStack(alignment: .leading, spacing: 8) {
@@ -360,10 +371,28 @@ struct UpcomingCallPage: View {
         }
     }
 
-    private func save() {
-        model.useDefaultTargetIfEmpty()
-        upnext.save(model)
+    /// PB-111: a method picked in the sheet's Qualification header is saved state, not a pending Setup change: the
+    /// stored call gets the saved setup plus the new method (other unsaved Setup edits stay unsaved), and the
+    /// snapshot takes the new method, so Cancel or Discard never put the old method back next to the new sheet.
+    private func pickMethod(_ m: String) {
+        guard let s = snap, dirty else {             // nothing unsaved: save the pick, the snapshot takes it
+            model.adoptSheetMethod(m); snap?.salesMethod = model.salesMethod; return
+        }
+        var pending = SetupSnap(model)
+        let active = model.salesActive && !model.isLiveCall     // as on screen, with the unsaved edits
+        s.restore(model)
+        model.adoptSheetMethod(m)                                  // no-op when the saved setup has Sales off
         snap = SetupSnap(model)
+        if active { pending.salesMethod = m }                      // Sales just switched on, unsaved: goes with it
+        pending.restore(model)
+    }
+
+    /// False when the call could not be written: the snapshot keeps the stored values, so the edits stay unsaved.
+    @discardableResult private func save() -> Bool {
+        model.useDefaultTargetIfEmpty()
+        guard upnext.save(model) else { return false }
+        snap = SetupSnap(model)
+        return true
     }
 
     /// Leaving with unsaved Setup changes: ask, never drop them silently. 0.26.0 (block 3): a bar on top of the
@@ -387,7 +416,19 @@ struct UpcomingCallPage: View {
     // MARK: tabs
 
     private var setupTab: some View {
-        CallSetupView(model: model, mode: .page, onStart: { start() }, onCancel: { snap?.restore(model) }, onSave: { save() })
+        // PB-134: Save and Cancel end the edit and close the page (Save used to store silently, Cancel to revert and stay)
+        // review 1: a Save that could not write keeps the page, with a note next to the Save button
+        CallSetupView(model: model, mode: .page, onStart: { start() },
+                      onCancel: { exitSetup(.cancel) }, onSave: { exitSetup(.save) },
+                      pageNote: saveFailed ? L("page.saveFailed") : nil)
+    }
+
+    /// Back to where the page was opened from (only while this call's page is on top); a failed Save stays here.
+    private func exitSetup(_ a: SetupPageExit.Action) {
+        let r = SetupPageExit.run(a, path: HomeNav.shared.path, page: HomeNav.Route.upcoming(model.id.uuidString),
+                                  persist: { save() }, restore: { snap?.restore(model) })
+        saveFailed = r.outcome == .saveFailed
+        if r.path != HomeNav.shared.path { HomeNav.shared.path = r.path }
     }
 
     @ViewBuilder private var briefTab: some View {
@@ -427,12 +468,25 @@ struct UpcomingCallPage: View {
     private var series: [Commitment] {
         let key = EditLog.seriesKey(model.effectiveTitle)
         guard let slug = model.project?.slug ?? model.workspace?.name.lowercased(), !slug.isEmpty else { return [] }
-        return register.open(mine: nil).filter { $0.project == slug && $0.series.split(separator: "|", maxSplits: 1).last.map(String.init) == key }
+        let open = register.open(mine: nil).filter { $0.project == slug }
+        // PB-109: a series the PM put together: the items of its calls; calls taken out or picked elsewhere leave
+        guard !projectNames.isEmpty else { return open.filter { $0.series.split(separator: "|", maxSplits: 1).last.map(String.init) == key } }
+        return CallSeriesStore.shared.items(open, title: model.effectiveTitle, projects: projectNames)
+    }
+
+    /// The names a call of this project has in the history (PB-109).
+    private var projectNames: Set<String> {
+        Set([model.project?.name, model.workspace?.name].compactMap { $0 }.filter { !$0.isEmpty })
     }
 
     private var earlier: [CallHistory.Record] {
         let key = EditLog.seriesKey(model.effectiveTitle)
-        return history.visible.filter { $0.start < model.callDate && EditLog.seriesKey($0.title) == key }
+        if let p = projectNames.first(where: { CallSeriesStore.shared.book.manual(title: model.effectiveTitle, project: $0) != nil }) {
+            return CallSeriesStore.shared.earlier(title: model.effectiveTitle, projects: [p], before: model.callDate)     // PB-109
+        }
+        let book = CallSeriesStore.shared.book
+        return history.visible.filter { $0.start < model.callDate && EditLog.seriesKey($0.title) == key
+            && !book.isAlone($0.file, project: $0.project) && book.manual(file: $0.file, title: $0.title, project: $0.project) == nil }
     }
 
     /// 0.25 (R2, board UT row 2): On you on the left (with Add); Waiting on others and Decided last time on the right.

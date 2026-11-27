@@ -101,6 +101,10 @@ struct MenuBarPanel: View {
             header.padding(.bottom, 10)
             AskPanelSection(relayout: { model.app?.panel?.place() })         // 0.26.0 (block 2): End call? asked here
             NoticePanelSection(relayout: { model.app?.panel?.place() })      // 0.26.0: the app's notices wait here
+            KeyRejectedPanelSection(relayout: { model.app?.panel?.place() })  // PB-97: a rejected API key, with Fix
+            if !model.isLive {        // PB-132: before a call, the notes or the tips on an AI with no credit or quota
+                NoCreditWarnings(compact: true, relayout: { model.app?.panel?.place() })
+            }
             if model.micMissing { micBanner.padding(.bottom, 10) }
             if model.isLive { liveCard } else { nextCard }
             let rows = model.isLive ? ([model.next].compactMap { $0 } + model.later) : model.later
@@ -386,6 +390,7 @@ struct MenuBarPanel: View {
     private func start(_ c: MenuBarModel.Call) {
         model.run { app in
             let m = c.ahead.setup()
+            m.startFrom = "menu_bar"        // PB-89: call_started.from
             if let e = app.launch(m) { CallEngine.shared.notify(e, level: .error) }
         }
     }

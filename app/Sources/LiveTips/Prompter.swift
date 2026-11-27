@@ -819,6 +819,7 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
             guard let app = NSApp.delegate as? AppDelegate else { return }
             if CallEngine.shared.isRunning { window.close(); return }    // the next call is already starting (Up next switch)
             if let n = UpNext.shared.first {
+                n.startFrom = ""            // PB-89: the tips window has no start_from value
                 if let e = app.launch(n) { app.notifySwitchFailed(e, n) }
             } else {
                 window.close()
@@ -1124,12 +1125,21 @@ extension PrompterController {
             case "switch-call":
                 MainActor.assumeIsolated {
                     guard let app = NSApp.delegate as? AppDelegate else { return }
-                    if let n = UpNext.shared.first { app.confirmSwitch(to: n, on: window) } else { StartCallWindow.show(delegate: app, planOnly: true) }
+                    // PB-89: the tips window has no start_from value
+                    if let n = UpNext.shared.first { n.startFrom = ""; app.confirmSwitch(to: n, on: window) } else { StartCallWindow.show(delegate: app, planOnly: true) }
                 }
             default: break
             }
+        case "hide", "pin":
+            // PB-91 (CQ2): the window keeps them itself; one line per press in <stem>.actions.jsonl (card id and time,
+            // never the text: every card id is stored as a short hash, TipActionID) so the call's quality
+            // numbers count hidden and pinned cards. Stays on this Mac.
+            guard !args.demo, !stem.isEmpty, let id = d["id"] as? String, !id.isEmpty else { return }
+            var row: [String: Any] = ["t": nowHMS(), "action": act, "id": TipActionID.stored(id)]
+            if act == "pin" { row["on"] = (d["pinned"] as? Bool) ?? true }
+            appendLine(jsonLine(row), to: CallLayout.sidecar(stem, ".actions.jsonl"))
         default:
-            break                                                  // pin, hide, present, ready: the window keeps them itself
+            break                                                  // present, ready: the window keeps them itself
         }
     }
 

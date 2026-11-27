@@ -65,11 +65,32 @@ def spend_ledger(job: str, route: str, c, state_path) -> None:
                "model": c.model, "input": g("input_tokens"), "output": g("output_tokens"), "cache_read": g("cache_read"),
                "cache_write": g("cache_write_5m") + g("cache_write_1h"), "usd": round(usd, 6) if usd is not None else None,
                "error": bool(getattr(c, "error", None))}
+        if os.environ.get("LT_CALL"):       # PB-127: the call's tag (a short hash, never its name), set by the app
+            row["call"] = os.environ["LT_CALL"]
         p = Path(state_path).with_name("spend-ledger.jsonl")
         with open(p, "a", encoding="utf-8") as f:
             f.write(json.dumps(row) + "\n")
     except Exception:  # noqa: BLE001  the ledger never breaks a request
         pass
+
+
+def call_model_calls(state_path, call: str) -> dict:
+    """PB-127 (owner 25.11): the after-call model requests of one call, from the spend ledger rows the app tagged with
+    LT_CALL: {"calls": total, "by_stage": {stage: n}}. Every request counts, a failed one or a fallback retry too (each is
+    a request). Live tips are not tagged, so this is the after-call count only."""
+    by: dict = {}
+    try:
+        with open(Path(state_path).with_name("spend-ledger.jsonl"), encoding="utf-8") as f:
+            for line in f:
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if call and isinstance(row, dict) and row.get("call") == call:
+                    by[row.get("job") or "?"] = by.get(row.get("job") or "?", 0) + 1
+    except OSError:
+        pass
+    return {"calls": sum(by.values()), "by_stage": by}
 
 
 def default_state_path() -> str:
@@ -268,23 +289,90 @@ def note_switch(job: str, from_route: str, to_route: str, reason: str, state_pat
         pass
 
 
+# PB-132 fix round 3: the Claude account's plan limit, by the phrases of the Claude Code texts this repo records
+# ("Claude AI usage limit reached|<time>", "You've hit your limit", "5-hour limit reached", "Your limit will reset")
+# plus its weekly limit. Fix round 4: "session limit" and "out of usage" ("You've hit your session limit", "You're out
+# of usage credits", "Your org is out of usage") are texts of the installed Claude Code CLI 2.1.331 (its binary). The same
+# list is LiveTipsCore AICredit.planLimitWords (a pytest keeps the two equal).
+PLAN_LIMIT_WORDS = ("usage limit", "hit your limit", "limit will reset", "5-hour limit", "weekly limit", "session limit",
+                    "out of usage")
+
+# PB-132 fix round 5: Codex's (ChatGPT account) own limit phrases; Claude's PLAN_LIMIT_WORDS never apply to it. The
+# same list is LiveTipsCore AICredit.codexLimitWords (a pytest keeps the two equal).
+CODEX_LIMIT_WORDS = ("usage limit", "hit your limit", "purchase more credits")
+
 # Why a route is out, by the words of its error. (route or None for both, reason, words); first match wins.
 OUT_REASONS = [
     ("codex", "auth", ("not logged in",)),
-    ("codex", "limit", ("usage limit", "hit your limit", "purchase more credits")),
+    ("codex", "limit", CODEX_LIMIT_WORDS),
     ("openai", "auth", ("http 401", "http 403")),
+    # PB-132 fix round 8: no credit is a 429 of type insufficient_quota (openai_provider.api_error passes the type);
+    # a plain 429 rate_limit_exceeded is not (developers.openai.com/api/docs/guides/error-codes)
     ("openai", "credit", ("insufficient_quota", "billing_hard_limit", "exceeded your current quota")),
-    # 0.9.3: Gemini: 401 a bad key, 403 no permission, 402 prepay credit gone, 429 quota_exceeded the day's quota,
-    # 400 failed_precondition billing off. A plain 429 (rate_limit_exceeded) is a passing error: not listed.
+    # 0.9.3: Gemini: 401 a bad key, 403 no permission, 402 prepay credit gone, 400 failed_precondition billing off.
+    # A plain 429 (rate_limit_exceeded) is a passing error: not listed.
     ("gemini", "auth", ("http 401", "http 403")),
-    ("gemini", "credit", ("http 402", "quota_exceeded", "failed_precondition")),
+    # PB-132: the provider reads the error body into safe codes (gemini_provider.error_codes). No credit: HTTP 402 or
+    # "credit-depleted" (Google's "Your prepayment credits are depleted"). Fix round 8: a quota that is used up is
+    # its own reason, "quota" (shown as "quota reached"): a daily QuotaFailure ("daily-quota"), "limit: 0"
+    # ("zero-quota", Gemini CLI 0.58.0's rule) or "exceeded your current quota" without a per-minute violation
+    # ("quota-reached"). A per-minute RESOURCE_EXHAUSTED passes. Fix round 1: not the 0.9.3 word "quota_exceeded":
+    # Google's own reason RESOURCE_QUOTA_EXCEEDED (a per-minute rate limit too) contains it.
+    ("gemini", "credit", ("http 402", "failed_precondition", "credit-depleted")),
+    ("gemini", "quota", ("daily-quota", "zero-quota", "quota-reached")),
     (None, "no_key", ("no api key",)),
     (None, "missing", ("noroute", "not installed")),
-    (None, "credit", ("credit balance", "billing", "insufficient", "out of credits")),
+    # PB-132 fix round 6 (review, 65): not the bare words "billing" and "insufficient" ("insufficient permissions", a
+    # "billing address"). Fix round 8: Anthropic's two verified signals, HTTP 400 "Your credit balance is too low to
+    # access the Anthropic API." (Claude Code's "Credit balance is too low") and the error type "billing_error" (402,
+    # platform.claude.com/docs/en/api/errors); a 400 without the phrase stays a request error.
+    (None, "credit", ("credit balance is too low", "billing_error", "out of credits")),
     ("api", "auth", ("authentication", "x-api-key", "permissiondenied")),
-    ("code", "limit", ("limit",)),            # "usage limit reached", "5-hour limit", "weekly limit"
+    # PB-132 fix round 3: only the phrases of the plan's limit (PLAN_LIMIT_WORDS), not the bare word "limit": a rate
+    # limit, a context, output, file size or max turns limit is a passing error, not the plan limit
+    ("code", "limit", PLAN_LIMIT_WORDS),
     ("code", "auth", ("login", "logged in", "oauth", "authentication", "invalid api key")),
 ]
+
+
+# PB-132 fix round 2: `ping --precheck` exits with this when the AI gave no answer (offline, a timeout, a rate limit):
+# nothing was learned about its credit, so the app does not start the 30-minute wait (LiveTipsCore AICredit).
+PRECHECK_NO_ANSWER = 3
+
+# PB-132 fix round 5: the API key routes where the jobs pick the model (Settings > AI): `ping --precheck --job
+# <job>=<model>` asks each job's own model, not PING_MODEL, so a quota per model (the recorded Gemini daily quota
+# names its model: GenerateRequestsPerDayPerProjectPerModel) is seen before the call. The Claude API key and the
+# accounts keep the small model (PING_MODEL) as before.
+PRECHECK_JOB_MODEL_ROUTES = ("openai", "gemini")
+
+
+def precheck_models(route: str, jobs: list) -> list:
+    """The models of `jobs` ("tips=gemini-x", "after=" for the default) on an API key route, else []."""
+    if route not in PRECHECK_JOB_MODEL_ROUTES:
+        return []
+    if route == "gemini":
+        from .gemini_provider import job_model
+    else:
+        from .openai_provider import job_model
+    out = []
+    for j in jobs or []:
+        job, _, chosen = str(j).partition("=")
+        out.append(job_model(job.strip(), chosen.strip()))
+    return out
+
+
+def quota_error(route: str, err: Optional[str]) -> bool:
+    """PB-132: a 429 on an OpenAI or Gemini key that is neither a known no-credit or quota error nor a known short rate
+    limit (an unknown error): that one request goes to the next AI so the notes are made, and the key is not marked
+    out, so no warning or state comes from it. Gemini: a 429 or RESOURCE_EXHAUSTED without a per-minute violation;
+    OpenAI: a 429 without the code rate_limit_exceeded. A known rate limit never switches (rules/ai.yaml). Fix round 8:
+    no Claude API case (a 400 without "credit balance is too low" is a request error)."""
+    e = (err or "").lower()
+    if route == "gemini":
+        return ("http 429" in e or "resource_exhausted" in e) and "per-minute" not in e
+    if route == "openai":
+        return "http 429" in e and "rate_limit_exceeded" not in e
+    return False
 
 
 def out_reason(route: str, err: Optional[str]) -> Optional[str]:
@@ -296,6 +384,29 @@ def out_reason(route: str, err: Optional[str]) -> Optional[str]:
         if e and only in (None, route) and any(w in e for w in words):
             return reason
     return None
+
+
+# PB-97 (owner 25.11): a rejected API key. A key route out for "auth" (401 or 403) carries "rejected": <status> (0 when
+# the error names none); the mark stays through any other outage and goes only with mark_up. The app disables the
+# route in every AI picker, never assigns it and shows an alert (LiveTipsCore AIKeyRejected, same rules).
+KEY_ROUTES = ("api", "openai", "gemini")
+
+
+def rejected_status(err: Optional[str]) -> Optional[int]:
+    """401 or 403 named in an error text, else None."""
+    import re
+    m = re.search(r"(?<!\d)(401|403)(?!\d)", err or "")
+    return int(m.group(1)) if m else None
+
+
+def rejected_mark(route: str, reason: str, err: Optional[str], previous) -> Optional[int]:
+    if route not in KEY_ROUTES:
+        return None
+    prev = previous if isinstance(previous, int) and not isinstance(previous, bool) else None
+    if reason == "auth":
+        s = rejected_status(err)
+        return s if s is not None else (prev if prev is not None else 0)
+    return prev
 
 
 class RouteState:
@@ -333,7 +444,7 @@ class RouteState:
         checked = cur.get("checked")
         return checked is None or time.time() - float(checked) >= every_s
 
-    def mark_down(self, route: str, reason: str, until: Optional[float] = None) -> None:
+    def mark_down(self, route: str, reason: str, until: Optional[float] = None, error: Optional[str] = None) -> None:
         with self.lock:
             d = self.read()
             cur = d.get(route) or {}
@@ -342,6 +453,9 @@ class RouteState:
                         "checked": now}
             if until and until > now:
                 d[route]["until"] = float(until)        # 0.10.0 (AI chain): out until the limit resets
+            rej = rejected_mark(route, reason, error, cur.get("rejected"))
+            if rej is not None:
+                d[route]["rejected"] = rej              # PB-97: a rejected key, kept until mark_up
             self._write(d)
 
     def mark_up(self, route: str) -> None:
@@ -614,8 +728,19 @@ class RoutedProvider(Provider):
                     self.state.mark_up(r)
                     if r != self.preferred:
                         c.switched_from = self.preferred
-                return c
-            self.state.mark_down(r, reason, c.reset_at or reset_time(c.error))
+                    return c
+                # PB-132 fix round 7 (root cause of the repeated docs blocker): a Gemini quota error whose words match
+                # none of the rules (Google's real prepaid wording may differ from the sample) and is not a known
+                # per-minute limit (quota_error) failed this request after the provider's own retries, so no notes.
+                # The next AI of the chain gets this one request; the AI is not marked out and no switch is written.
+                # Not after a partial answer: the text already shown would repeat.
+                nxt = next((x for x in order if x not in tried and self._try_now(x)), None) \
+                    if quota_error(r, c.error) and not c.text else None
+                if nxt is None:
+                    return c
+                r = nxt
+                continue
+            self.state.mark_down(r, reason, c.reset_at or reset_time(c.error), error=c.error)
             nxt = next((x for x in order if x not in tried and self._try_now(x)), None)
             if nxt is None:
                 return c
@@ -657,19 +782,40 @@ class RoutedProvider(Provider):
             return False
         return self.probe(route)
 
-    def probe(self, route: str) -> bool:
-        """A one-word request on the route: it answers, so the job may go back to it."""
+    def probe(self, route: str, precheck: bool = False, models: Optional[list] = None) -> bool:
+        """A one-word request on the route: it answers, so the job may go back to it.
+        PB-132 `precheck` (the app's check at launch, before a preparation and before a call): only an outage with a
+        reason (no credit or quota, a limit, a bad key) is written; a passing error (offline, a timeout, a rate limit)
+        leaves the state as it was, so a launch without the internet does not move the jobs.
+        Fix round 5: `models` (precheck, an API key route only, PRECHECK_JOB_MODEL_ROUTES): the models the jobs use on
+        this route, each asked once; the first failure stops the check, so a pass on a small model never clears a daily
+        quota of the notes model (Gemini's quotas are per model)."""
         leg = self.legs.get(route)
         if leg is None:
-            self.state.mark_down(route, "no_key" if route in ("api", "openai") else "missing")
+            if not precheck:
+                self.state.mark_down(route, "no_key" if route in ("api", "openai") else "missing")
             return False
         self.state.touch(route)
-        c = leg.complete(model=PING_MODEL[route], system=[{"text": "Reply with OK."}], user="OK?", max_tokens=5,
-                         cache_ttl=None, extra=None)
-        note_account_usage(route, c.account_usage, self.state.path)
-        if c.error:
-            self.state.mark_down(route, out_reason(route, c.error) or "error", c.reset_at or reset_time(c.error))
-            return False
+        use = [m for m in (models or []) if m] if precheck and route in PRECHECK_JOB_MODEL_ROUTES else []
+        for model in list(dict.fromkeys(use)) or [PING_MODEL[route]]:
+            # PB-132 fix round 6 (review, 45): a precheck on an OpenAI or Gemini key is one billed request
+            # (single_request: no second, longer ask; the Claude API key passes extra to its SDK, so not there)
+            one = precheck and route in PRECHECK_JOB_MODEL_ROUTES
+            c = leg.complete(model=model, system=[{"text": "Reply with OK."}], user="OK?", max_tokens=5,
+                             cache_ttl=None, extra={"single_request": True} if one else None)
+            note_account_usage(route, c.account_usage, self.state.path)
+            # and an answer cut by the output limit (a reasoning model thinking past its 16 tokens) is an answer: the
+            # key has credit
+            if c.error and not (precheck and c.incomplete == "max_output_tokens"):
+                why = out_reason(route, c.error)
+                cur = self.state.read().get(route) or {}
+                if not why and (precheck or (cur.get("down") and cur.get("reason") in ("credit", "quota", "limit"))):
+                    # PB-132: a timeout on a recheck keeps "no credit or quota", the truth until it passes. Fix round 2:
+                    # a precheck that got no answer says so (`ping --precheck` exits 3), so the app checks again next time
+                    self.unsure = precheck
+                    return False
+                self.state.mark_down(route, why or "error", c.reset_at or reset_time(c.error), error=c.error)
+                return False
         self.state.mark_up(route)
         return True
 
@@ -729,13 +875,13 @@ class RoutedProvider(Provider):
             if not c.error:
                 self.state.mark_up(r)
             return c
-        self.state.mark_down(r, reason)
+        self.state.mark_down(r, reason, error=c.error)
         o = other(r)
         if self.auto and self.usable(o) and not self.state.is_down(o):
             c2 = self._run(o, **kw)
             r2 = out_reason(o, c2.error)
             if r2:
-                self.state.mark_down(o, r2)
+                self.state.mark_down(o, r2, error=c2.error)
             if not c2.error:
                 c2.switched_from = r
                 return c2
@@ -750,7 +896,7 @@ class RoutedProvider(Provider):
             g = self._run(b, **kw)
             why = out_reason(b, g.error)
             if why:
-                self.state.mark_down(b, why)
+                self.state.mark_down(b, why, error=g.error)
             if not g.error:
                 g.switched_from = route
                 return g
@@ -853,13 +999,21 @@ def main(argv=None) -> int:
     `status`: the shared state."""
     ap = argparse.ArgumentParser(description="Pacenote AI routes: check a way to Claude, show the shared state")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("ping").add_argument("--route", choices=ROUTES, required=True)
+    ping = sub.add_parser("ping")
+    ping.add_argument("--route", choices=ROUTES, required=True)
+    ping.add_argument("--precheck", action="store_true", help="PB-132: write only an outage with a reason (no credit, a bad key)")
+    ping.add_argument("--job", action="append", default=[], help="PB-132 fix round 5, with --precheck: job=model, "
+                      "the model a job uses on an OpenAI or Gemini key (empty model: the job default); each is asked")
     sub.add_parser("status")
     a = ap.parse_args(argv)
     st = RouteState()
     if a.cmd == "ping":
         legs = make_legs(os.environ.get("CLAUDE_API", ""), os.environ.get("CLAUDE_WORKSPACE", ""), find_claude_cli(), 30.0, 60.0)
-        RoutedProvider("ping", a.route, legs, auto=False, state=st).probe(a.route)
+        rp = RoutedProvider("ping", a.route, legs, auto=False, state=st)
+        rp.probe(a.route, precheck=a.precheck, models=precheck_models(a.route, a.job) if a.precheck else None)
+        if getattr(rp, "unsure", False):
+            print(json.dumps(st.read()))
+            return PRECHECK_NO_ANSWER
     print(json.dumps(st.read()))
     return 0
 

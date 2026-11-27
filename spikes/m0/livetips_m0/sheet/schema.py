@@ -12,7 +12,8 @@ BLOCK_TYPES = ("header", "my_focus", "company", "signals", "tech_stack", "fit", 
                "project_context", "agenda", "action_items", "questions", "best_outcome", "red_lines", "structure_roles",
                "overview", "gaps", "standup_since", "standup_today", "standup_blockers", "standup_waiting",
                "interview_candidate", "interview_role", "objections", "competitors", "stakeholders", "mutual_plan",
-               "verbatim")      # PB-102: a text copied unchanged from one source (sheet/verbatim.py)
+               "verbatim",      # PB-102: a text copied unchanged from one source (sheet/verbatim.py)
+               "custom")        # PB-101: the PM's own block from the personal library (sheet/custom.py)
 VERBATIM_STATUS = ("ok", "failed")
 FACT_STATUS = ("found", "not_found", "needs_check", "conflict", "stale", "edited")
 ORIGINS = ("model", "user", "readiness")
@@ -160,6 +161,13 @@ def validate(sheet: Any, methods: Optional[Iterable[str]] = None) -> List[str]:
         if vb is not None and v.obj(vb, f"{bp}.verbatim"):
             v.typ(vb, "text", str, f"{bp}.verbatim")
             v.enum(vb, "status", VERBATIM_STATUS, f"{bp}.verbatim")
+        cb = b.get("custom")
+        if cb is not None and v.obj(cb, f"{bp}.custom"):
+            from .custom import FORMATS, LENGTHS
+            v.typ(cb, "instruction", str, f"{bp}.custom")
+            v.enum(cb, "format", FORMATS, f"{bp}.custom")
+            v.enum(cb, "length", tuple(LENGTHS), f"{bp}.custom")
+            v.typ(cb, "sources", list, f"{bp}.custom")
         facts = b.get("facts")
         if facts is None:
             continue
@@ -238,6 +246,13 @@ def _source(v, s, p):
         for k in ("days", "recent", "in_window", "searchable", "over_budget", "tokens"):
             v.typ(fo, k, int, f"{p}.folder")
         v.typ(fo, "fallback", bool, f"{p}.folder")
+    rd = s.get("read")               # PB-116: what was read of the source (full / cut / none with a why)
+    if rd is not None and v.obj(rd, f"{p}.read"):
+        v.enum(rd, "state", ("full", "cut", "none"), f"{p}.read")
+        for k in ("read", "total", "hidden"):        # hidden: hidden sheets skipped (round 3, owner 26.11)
+            v.typ(rd, k, int, f"{p}.read")
+        for k in ("unit", "why"):
+            v.typ(rd, k, str, f"{p}.read")
     v.enum(s, "access", ACCESS, p)
     v.enum(s, "fix_action", FIX_ACTIONS, p)
     v.enum(s, "used", USED, p)

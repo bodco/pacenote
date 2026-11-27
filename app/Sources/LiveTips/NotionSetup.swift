@@ -18,8 +18,18 @@ enum NotionAPI {
     static func call(_ token: String, _ method: String, _ path: String, _ body: [String: Any]? = nil) async throws -> [String: Any] {
         do { return try await once(token, method, path, body) } catch let e as NSError where e.domain == "Notion" && e.code == 401 {
             // INT S2: the OAuth token gets one refresh through the server and one retry; a pasted key just fails
-            guard let fresh = await NotionAuth.shared.refreshAfter401(token) else { throw e }
-            return try await once(fresh, method, path, body)
+            guard let fresh = await NotionAuth.shared.refreshAfter401(token) else {
+                // PB-13: no renewal rescued it. Expired only for a pasted key or when the server asked for Reconnect.
+                let (oauth, reconnect) = await MainActor.run { (NotionAuth.shared.record != nil, NotionAuth.shared.needsReconnect) }
+                if IntegrationProblem.notionExpiredAfterRenewal(viaOAuth: oauth, needsReconnect: reconnect) {
+                    IntegrationIssues.shared.record(.notion, status: 401)
+                }
+                throw e
+            }
+            do { return try await once(fresh, method, path, body) } catch let e2 as NSError where e2.domain == "Notion" && e2.code == 401 {
+                IntegrationIssues.shared.record(.notion, status: 401)     // PB-13: the renewed token is refused too
+                throw e2
+            }
         }
     }
 
@@ -36,6 +46,9 @@ enum NotionAPI {
         let (data, resp) = try await URLSession.shared.data(for: req)
         let obj = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        // PB-13: the integrations status icon. A 401 is recorded by call() only when the renewal did not help, so a
+        // routine renewal never flashes "expired".
+        if code != 401 { IntegrationIssues.shared.record(.notion, status: code) }
         if code >= 300 {
             throw NSError(domain: "Notion", code: code, userInfo: [NSLocalizedDescriptionKey: (obj["message"] as? String) ?? "HTTP \(code)"])
         }

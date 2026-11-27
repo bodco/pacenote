@@ -92,6 +92,12 @@ def folders(req: dict) -> List[str]:
     return out
 
 
+def _merge_ids(kept: Optional[dict], fids: list) -> None:
+    """PB-53 G3: the ids of a copy deduped into a listed item count as listed (taken.tasks)."""
+    if kept is not None:
+        kept["ids"] += [x for x in fids if x not in kept["ids"]]
+
+
 def collect(req: dict, today: Optional[_dt.date] = None) -> dict:
     """{on_me: [...], waiting: [...], folders: n}; each item {text, owner, project, due, due_date, state, created,
     series}; state overdue | today | dated | none. Sorted as Home: overdue, today, by date, the rest newest first."""
@@ -111,15 +117,17 @@ def collect(req: dict, today: Optional[_dt.date] = None) -> dict:
                 continue
             twin = (CM.norm_text(i.get("text", "")), (i.get("owner") or "me").lower())
             fids = [str(x) for x in (i.get("ids") or [i.get("id")]) if x]
-            if i.get("id") in seen or twin in seen:
-                kept = by_twin.get(twin) or by_twin.get(i.get("id"))
-                if kept is not None:       # PB-53 G3: the ids of a twin deduped into a listed item count as listed
-                    kept["ids"] += [x for x in fids if x not in kept["ids"]]
+            if i.get("id") in seen:
+                _merge_ids(by_twin.get(i.get("id")), fids)
                 continue                   # the same item in two registers (a folder added twice) once
-            seen.update({i.get("id"), twin})
+            seen.add(i.get("id"))
             if scope and CS.item_side(scope, i) == "other":
-                other += 1
+                other += 1                 # PB-73: before the twin check, so it never hides this client's own twin
+                continue                   # PB-53 G3: and never adds its ids to this client's item
+            if twin in seen:
+                _merge_ids(by_twin.get(twin), fids)
                 continue
+            seen.add(twin)
             created = _day(i.get("created")) or today
             d = due_date(str(i.get("due") or ""), created)
             state = "none" if not d else ("overdue" if d < today else "today" if d == today else "dated")

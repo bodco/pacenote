@@ -743,6 +743,47 @@ def test_preview_gives_the_ids_of_the_build_and_status_has_coverage(env, capsys,
     assert hashlib.sha256(Path(path).read_bytes()).hexdigest() == h0
 
 
+def test_preview_takes_the_custom_blocks_sources_as_the_build(env, capsys):
+    """Merge with main (PB-101): a custom block's whole file is taken in the build (its evidence items stay out) and in
+    the preview alike, since both read the request's blocks through build.request_blocks and gather_sources; a file
+    the block reads by sections only is taken in neither."""
+    from livetips_m0.evidence import __main__ as EM
+    root, path = world(env)
+    _c, plain, _z = run(root, "codex", path)
+    def on(sheet_, name):       # the build's items quoting this file (a row's title names its file)
+        return {s["item_id"] for s in sheet_["sources"] if s.get("type") == "evidence_item"
+                and name in str(s.get("title") or "")}
+    terms, security = on(plain, "contract-terms.md"), on(plain, "security.md")
+    assert terms and security, [s.get("title") for s in plain["sources"]]   # both files feed the plain build's block
+    blocks = [{"type": "overview"},
+              {"type": "custom", "id": "b-custom-terms", "title": "Terms",
+               "custom": {"sources": [{"kind": "file", "path": str(root / CONTRACT)}]}},
+              {"type": "custom", "id": "b-custom-security", "title": "Security",
+               "custom": {"sources": [{"kind": "file", "path": str(root / "docs/shared/security.md"), "sections": "1"}]}}]
+    _c, sheet, _z = run(root, "codex", path, blocks=blocks)
+    built = sorted(s["item_id"] for s in sheet["sources"] if s.get("type") == "evidence_item")
+    assert not on(sheet, "contract-terms.md")               # the custom block's whole file is taken
+    assert on(sheet, "security.md")                         # a file read by sections only is not
+    rq = env / "req-custom.json"
+    rq.write_text(json.dumps(dict(G.request(root, "codex"), blocks=blocks)), encoding="utf-8")
+    os.environ["LT_EVIDENCE"] = "1"
+    try:
+        assert EM.main(["related", "--preview", "--json", "--request-json", "@" + str(rq), "--store", path]) == 0
+        out = json.loads(capsys.readouterr().out)
+    finally:
+        os.environ.pop("LT_EVIDENCE", None)
+    assert sorted(i["item_id"] for i in out["items"]) == built
+    # without the blocks the preview takes neither file: it would differ from this build
+    rq.write_text(json.dumps(G.request(root, "codex")), encoding="utf-8")
+    os.environ["LT_EVIDENCE"] = "1"
+    try:
+        assert EM.main(["related", "--preview", "--json", "--request-json", "@" + str(rq), "--store", path]) == 0
+        bare = json.loads(capsys.readouterr().out)
+    finally:
+        os.environ.pop("LT_EVIDENCE", None)
+    assert sorted(i["item_id"] for i in bare["items"]) != built
+
+
 def test_a_kept_row_this_build_did_not_select_is_blanked_without_a_ledger(env):
     root, path = world(env)
     _cap, sheet, _ = run(root, "codex", path)
@@ -844,6 +885,27 @@ def test_tracker_cap_and_twin_decide_what_is_taken(env, tmp_path):
     keep = REL.taken_test(set(), on_me | set(waiting[0]["ids"]), {})
     assert not keep({"kind": "snippet", "source_ids": [1], "locator": {"event_id": "c-twin-b"}})
     assert keep({"kind": "snippet", "source_ids": [1], "locator": {"event_id": cut.pop()}})
+
+
+@pytest.mark.parametrize("first", ["other", "own"])
+def test_another_clients_twin_never_adds_its_id_to_this_clients_task(tmp_path, first):
+    """Merge with main (PB-73 order): the scope check runs before the twin check, so another client's item with the
+    same text neither hides this client's task (either order) nor makes its own id count as taken."""
+    from livetips_m0.sheet import tracker as TR
+    add = lambda cid, client: {"v": 1, "op": "add", "id": cid, "text": "Send the pilot quote", "owner": "me",  # noqa: E731
+                               "series": "|weeklysync", "client": client, "created": "2026-11-10T10:00:00+00:00"}
+    # two registers (a folder added to the call), read in this order: the twin check is across them
+    regs = [("A", add("c-gggggggggg", "globex")), ("B", add("c-aaaaaaaaaa", "acme"))]
+    if first == "own":
+        regs.reverse()
+    for name, e in regs:
+        (tmp_path / name / "live").mkdir(parents=True)
+        (tmp_path / name / "live" / "commitments.jsonl").write_text(json.dumps(e) + "\n", encoding="utf-8")
+    scope = {"client": "acme", "others": ["globex"], "folders": {}, "root": str(tmp_path / regs[0][0]), "why": "test"}
+    tr = TR.collect({"project": {"root": str(tmp_path / regs[0][0])}, "folders": [str(tmp_path / regs[1][0])],
+                     "today": "2026-11-17", "_client_scope": scope})
+    rows = tr["on_me"] + tr["waiting"]
+    assert [x["ids"] for x in rows] == [["c-aaaaaaaaaa"]] and tr["other_client"] == 1
 
 
 def test_a_taken_task_still_seeds_the_walk(env):

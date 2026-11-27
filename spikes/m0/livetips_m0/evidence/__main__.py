@@ -365,7 +365,9 @@ def cmd_related(a) -> dict:
     # the build's own source list (auto sources and auto_pick included), so the taken files and the ids are the build's
     req["sources"] = [s for s in req.get("sources") or [] if not REL.is_ev_row(s)]
     notes: list = []
-    raw, tracker = BUILD.gather_sources(req, notes, digest=lambda _r: "")
+    # PB-101: the request's custom blocks with the build's ids, so their own sources are the build's too (throwaway)
+    blocks = BUILD.request_blocks(req, BUILD.P.load_rules().get("blocks") or {}) if req.get("blocks") else []
+    raw, tracker = BUILD.gather_sources(req, notes, digest=lambda _r: "", blocks=blocks)
     raw = [s for s in raw if not REL.is_ev_row(s)]
     out = REL.for_build(req, raw, tracker, notes)
     block = out["block"]

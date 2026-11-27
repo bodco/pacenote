@@ -64,6 +64,7 @@ public enum SettingsSearch {
         .init("gen.shortcuts", "general", adv("general"), title: "set.shortcuts", words: "shortcuts hotkeys keys keyboard клавіші гарячі"),
         .init("gen.usage", "general", adv("general"), title: "usage.toggle", words: "usage log statistics статистика лог"),
         .init("gen.telemetry", "general", adv("general"), title: "telemetry.toggle", words: "telemetry share privacy телеметрія приватність"),
+        .init("gen.quality", "general", adv("general"), title: "quality.toggle", words: "rate tips quality judge score privacy оцінювати підказки якість приватність"),
         .init("gen.addons", "general", adv("general"), title: "comp.addons", words: "add-on link downloader video yt-dlp відео"),
         .init("gen.appfolder", "general", adv("general"), title: "set.appFolder", words: "app folder data storage дані тека застосунку"),
         // Call recording
@@ -129,7 +130,7 @@ public enum SettingsSearch {
         .init("pr.scan", "projects", adv("projects"), title: "set.scanWorkFolder", words: "scan add project folder workspace сканувати додати проєкт"),
         .init("pr.import", "projects", title: "set.importControlTowerConfigs", words: "control tower import configs імпорт"),
         .init("pr.notion", "projects", projectPage: true, title: "proj.inNotion", words: "notion name project property назва в notion"),
-        .init("pr.sales", "projects", projectPage: true, title: "proj.sales", words: "sales bant spiced meddic продажі"),
+        .init("pr.sales", "projects", projectPage: true, title: "proj.sales", words: "sales bant spiced meddic meddpicc essentials основне продажі"),   // PB-111
         .init("pr.cards", "projects", projectPage: true, title: "search.cards", words: "answer cards картки відповідей"),
         .init("pr.ai", "projects", projectPage: true, title: "set.useClaudeForTips", words: "ai tips api allowed підказки"),
         .init("pr.index", "projects", projectPage: true, title: "set.searchThisFolder", words: "index search folder reindex індекс пошук"),

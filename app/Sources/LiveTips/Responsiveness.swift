@@ -1,0 +1,74 @@
+import AppKit
+import LiveTipsCore
+import SwiftUI
+
+// PB-99 (owner 25.11, "a click shows nothing for a moment, so I click again"): Start call shows Starting at once and
+// takes no second click (CallStartState, AppDelegate.launchAsync); MainThreadWatch writes every main-thread stall over
+// 250 ms to logs/app.log with the screen it happened on, so the slow screens are measured on a real Mac.
+
+/// The call being started (its model id), nil when none; the Start buttons show Starting and are disabled meanwhile.
+@MainActor
+final class CallStartState: ObservableObject {
+    static let shared = CallStartState()
+    @Published private(set) var starting: UUID?
+    private let gate = PendingGate()
+    private static let key = "callStart"     // a name for the gate only (not an analytics timer)
+
+    func begin(_ id: UUID) -> Bool {
+        guard gate.begin(Self.key) else { return false }
+        starting = id
+        return true
+    }
+
+    func end() { gate.end(Self.key); starting = nil }
+}
+
+/// A Start call button's label while its call is being started: a small spinner and "Starting...".
+struct CallStartLabel: View {
+    let title: String
+    let busy: Bool
+
+    var body: some View {
+        if busy {
+            HStack(spacing: 6) {
+                PNSpinner(size: 12).accessibilityHidden(true)
+                Text(L("call.starting"))
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(L("call.starting"))
+        } else {
+            Text(title)
+        }
+    }
+}
+
+/// A probe posted to the main thread every 0.1 s from a background queue; a probe that waits more than 250 ms is one
+/// stall line in app.log ("stall: main thread busy 412 ms (screen home)"). One probe at a time, so one long stall is
+/// one line. A stall from about 350 ms on is always caught; the number is a lower bound (up to 0.1 s short).
+/// Off in the shot harness and the command line modes (they never call start).
+enum MainThreadWatch {
+    private static let queue = DispatchQueue(label: "pacenote.mainwatch", qos: .utility)
+    nonisolated(unsafe) private static var timer: DispatchSourceTimer?
+    nonisolated(unsafe) private static var inFlight = false      // read and written on `queue` only
+
+    static func start() {
+        guard timer == nil, !SheetShots.active else { return }
+        let t = DispatchSource.makeTimerSource(queue: queue)
+        t.schedule(deadline: .now() + 2, repeating: 0.1, leeway: .milliseconds(20))
+        t.setEventHandler {
+            guard !inFlight else { return }
+            inFlight = true
+            let posted = ProcessInfo.processInfo.systemUptime
+            DispatchQueue.main.async {
+                let ran = ProcessInfo.processInfo.systemUptime
+                if let ms = StallMeter.stall(posted: posted, ran: ran) {
+                    let screen = MainActor.assumeIsolated { AnalyticsTracker.shared.lastScreen }
+                    AppLog.app(StallMeter.line(ms: ms, screen: screen))
+                }
+                queue.async { inFlight = false }
+            }
+        }
+        timer = t
+        t.resume()
+    }
+}
