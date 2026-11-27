@@ -1351,7 +1351,7 @@ class Engine:
                 why, rep = None, bool(run.span.get("topic_reask"))
             else:
                 why, rep = self.topic_gate.judge(obj, run.line.text, now, run.uid, ours=run.side == "team",
-                                                 direct=trigger in topic_gate.DIRECT)
+                                                 direct=trigger in topic_gate.DIRECT, question=self._routed_question(run))
             if not why and full:
                 why = self.topic_gate.contradiction(obj, now, run.uid)
         if why:
@@ -1363,6 +1363,13 @@ class Engine:
         else:                                  # a gist judged a re-ask, held, then its topic retracted: not a re-ask now
             run.span.pop("topic_reask", None)
         return None
+
+    @staticmethod
+    def _routed_question(run: "TipRun") -> bool:
+        """The router's question signal on the line ("?" or a question word in its first two words): speech to text
+        drops the mark (review round 4). Its own reading of the line, never the model's label nor the route name (the
+        question-to-anyone route takes statements too: "The weather is nice today")."""
+        return "question" in (run.span.get("signals") or [])
 
     @staticmethod
     def _topic_trigger(run: "TipRun", obj: dict) -> str:
@@ -2354,6 +2361,7 @@ class Engine:
             return
         asked = line.text if line is not None else q
         uid = "h{}-{}".format(span.get("line_id", 0), int(now * 1000) % 1000000)
+        ours = line is not None and self.speakers.side(line) == "team"
         with self.diet_lock, self.lock:
             if any(codriver.same_question(q, x) and now - at < 240 for x, at in self.cd_heard):
                 span["heard"] = "dup"
@@ -2363,7 +2371,9 @@ class Engine:
                 span["heard"] = "gap"
                 return
             # PB-105: a question on a topic answered on screen a moment ago gets no card and no search
-            why, rep = (None, False) if meeting_role(self.meta()) else self.topic_gate.judge({"q": q}, asked, now, uid)
+            # a heard card is a question (looks_like_question above); one to the PM may still reopen a covered topic
+            why, rep = (None, False) if meeting_role(self.meta()) else self.topic_gate.judge(
+                {"q": q}, asked, now, uid, ours=ours, direct=bool(span.get("to_pm")), question=True)
             if why:
                 span["heard"] = why
                 return

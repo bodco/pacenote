@@ -96,13 +96,29 @@ def stems(text: str, n: int = 5) -> set:
 
 QWORDS = set("""what why how when where which who whom whose is are was were do does did can could will would should
 have has any anything що чому як коли де куди який яка яке які хто чи скільки навіщо""".split())
+# words a spoken question often opens with before its question word ("So what...", "And how...", "А що...")
+FILLERS = set("""so and but okay ok well then also now right а і й ну так то ок гаразд добре""".split())
+VOCATIVE = re.compile(r"^\s*[\w'ʼ’]+\s*,")
 
 
 def is_question(text: str) -> bool:
-    """A question by its mark, or by its first word (speech to text often drops the "?")."""
+    """A question by its mark, or by its question word (speech to text often drops the "?"): the first word, or the
+    first after a leading name with a comma ("Alex, what...") and filler words ("So what...", "А що..."). Only a
+    question word in that place counts, so "It is planned" and "So it is planned" stay statements."""
     t = str(text or "")
-    ws = [w.lower() for w in _words(t)[:1]]
-    return "?" in t or bool(ws and ws[0] in QWORDS)
+    if "?" in t:
+        return True
+    for i, w in enumerate(x.lower() for x in _words(t)[:4]):
+        if w in QWORDS:
+            return True
+        if not (w in FILLERS or (i == 0 and VOCATIVE.match(t))):
+            return False
+    return False
+
+
+DEFER = re.compile(r"\b(?:let me (?:check|confirm|find out|look)|i(?:'ll| will) (?:check|confirm|find out|look into)|"
+                   r"get back to you|follow up|not sure|i don't know|need to check|перевірю|уточню|з'ясую|зʼясую|"
+                   r"повернуся|повернусь|не знаю|не впевнен)", re.I)
 
 
 def numbers(text: str) -> set:
@@ -264,10 +280,11 @@ class TopicGate:
         return [t for t in self.topics if now - t.last_at <= w and not (uid and uid in t.uids)
                 and overlap(key, t.key) >= m]
 
-    def new_ask(self, line_text: str, topics: List[Topic]) -> bool:
+    def new_ask(self, line_text: str, topics: List[Topic], question: bool = False) -> bool:
         """The other side asks again with new wording (a question with enough stems the topic has not had) or new
-        facts (a number not seen on it). A statement on the topic is talk, not a new ask."""
-        if not is_question(line_text):
+        facts (a number not seen on it). A statement on the topic is talk, not a new ask. question: the router took
+        the line for a question (its own reading, which sent it down a question route)."""
+        if not (question or is_question(line_text)):
             return False
         st = stems(line_text)
         seen = set().union(*(t.seen for t in topics)) if topics else set()
@@ -287,11 +304,12 @@ class TopicGate:
         return self.enabled and str(trigger or "none") in set(self.cfg["triggers"])
 
     def judge(self, card: dict, line_text: str, now: float, uid: str = "", searched: bool = False,
-              ours: bool = False, direct: bool = False) -> Tuple[Optional[str], bool]:
+              ours: bool = False, direct: bool = False, question: bool = False) -> Tuple[Optional[str], bool]:
         """(why it is not shown or None, whether it is a re-ask on a topic shown in the window). A re-ask is never red.
         searched: an answer the engine searched by itself (no line of its own) passes with a number or a name the
         topic has not shown. ours: the trigger line is a teammate's, which is no re-ask on the other side's topic.
-        direct: a direct question to the PM; on a covered topic it still passes as a re-ask when asked in new words."""
+        direct: a direct question to the PM; on a covered topic it still passes as a re-ask when asked in new words.
+        question: the router (or the heard check) took the trigger line for a question, "?" or not."""
         if not self.enabled:
             return None, False
         key = topic_key(card)
@@ -306,12 +324,12 @@ class TopicGate:
         elif searched:
             why = None if self._new_fact(claim_text(card), hits) else ("topic_covered" if covered else "topic_repeat")
         elif covered:
-            fresh = self._new_fact(line_text, hits) or (direct and not ours and self.new_ask(line_text, hits))
+            fresh = self._new_fact(line_text, hits) or (direct and not ours and self.new_ask(line_text, hits, question))
             why = None if fresh else "topic_covered"
         elif ours and any(t.theirs for t in hits):
             why = "topic_repeat"                # a teammate talking on the client's question does not ask it again
         else:
-            why = None if self.new_ask(line_text, hits) else "topic_repeat"
+            why = None if self.new_ask(line_text, hits, question) else "topic_repeat"
         if why and self.cfg["alive_on_repeat"]:
             for t in hits:                      # still asked about: the window runs from now, the card is in Earlier
                 t.last_at = max(t.last_at, now)
@@ -389,8 +407,9 @@ class TopicGate:
         of its cards' answer (phrase, items) answers it. A teammate answers the other side's questions; on a talk
         among teammates (an internal call) their lines are the talk itself, only the PM's answer counts. The line must
         say a word of the topic itself (a shared date or name alone is another point), and covering does not restart
-        the topic's window."""
-        if not self.enabled or len(_words(text)) < int(self.cfg["cover_words_min"]) or is_question(text):
+        the topic's window. A deferral ("let me check and get back to you", "я уточню") answers nothing."""
+        if not self.enabled or len(_words(text)) < int(self.cfg["cover_words_min"]) or is_question(text) \
+                or DEFER.search(text.replace("’", "'")):
             return
         st = stems(text)
         for t in self.topics:
@@ -459,7 +478,8 @@ SEARCHING = re.compile(r"searching the project folder|шукаю (?:глибше
 
 def replay(recs: List[dict], lines: list, team: set, cfg: dict, trace: Optional[list] = None) -> Tuple[List[dict], List[dict]]:
     """(the rows a live gate would have written, the dropped cards with why). Lines and cards go in time order; a
-    partial row is judged with its full row (the same uid) and both stay or go together."""
+    partial row is judged with its full row (the same uid) and both stay or go together. A saved row has no router
+    signals, so a question without "?" is read by is_question alone (the live gate also takes the router's)."""
     from .situation import hms_to_s
     gate = TopicGate(cfg)
     by_t: Dict[str, object] = {}

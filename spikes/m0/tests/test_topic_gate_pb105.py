@@ -576,3 +576,105 @@ def test_replay_the_search_for_a_typed_question_replaces_the_quick_answer(tmp_pa
     _, _, after2, dropped2 = tg.load_saved(md2)
     assert [d["gist"][:5] for d in dropped2] == ["🔎 Yes"] and dropped2[0]["_why"] != "contradicted_later"
     assert [c["gist"][:5] for c in after2 if c.get("kind") == "answer"] == ["🎯 Mik"]
+
+
+# ---------- review round 5: a spoken question without "?", the heard card, a deferral ----------
+NO_MARK = ["Alex, what does the vendor contract say about refunds there",
+           "So what does the vendor contract say about refunds there",
+           "А що каже договір постачальника про повернення коштів там"]
+
+
+def test_a_new_question_without_a_question_mark_is_shown_orange(tmp_path):
+    """Before (review round 4): speech to text drops the "?", and the gate read a question only by the mark or by its
+    very first word, so "Alex, what...", "So what..." or "А що..." on a shown topic was held as a repeat although the
+    router had sent it as a question."""
+    for i, text in enumerate(NO_MARK):
+        d = tmp_path / str(i)
+        d.mkdir()
+        eng, clock = _meeting_engine(d, _resp(level="red", trigger="direct_question"), answer_any=True)
+        _feed(eng, clock, "[10:00:00] Other [S2] (en): Alex, can we sync the Ledgerly prices with Bluebird?", 1, 36001)
+        _feed(eng, clock, "[10:01:10] Other [S2] (en): " + text, 2, 36071)
+        tips, timing = _out(d)
+        full = _shown(tips)
+        assert len(full) == 2, (text, full, [s.get("outcome") for s in timing])
+        assert full[0]["level"] == "red" and full[1]["level"] == "orange", (text, full)
+
+
+def test_is_question_skips_a_leading_name_or_filler_but_not_a_statement():
+    for q in NO_MARK + ["Alex, so is it ready", "And how long does onboarding take", "Ну, скільки це коштує"]:
+        assert tg.is_question(q), q
+    for s in ["It is planned for the next phase", "So it is planned for the next phase",
+              "Alex, it was in Phase 2", "Це заплановано на наступну фазу"]:
+        assert not tg.is_question(s), s
+
+
+def test_a_question_without_a_comma_after_the_name_passes_by_the_routers_signal(tmp_path):
+    """The gate's own reading needs "Alex," with a comma; the router reads the first two words, so "Alex what..."
+    passes on its signal alone (this pins the engine's wiring of the router's verdict into the gate)."""
+    line = "Alex what does the vendor contract say about refunds there"
+    assert not tg.is_question(line)
+    eng, clock = _meeting_engine(tmp_path, _resp(level="red", trigger="direct_question"), answer_any=True)
+    _feed(eng, clock, "[10:00:00] Other [S2] (en): Alex, can we sync the Ledgerly prices with Bluebird?", 1, 36001)
+    _feed(eng, clock, "[10:01:10] Other [S2] (en): " + line, 2, 36071)
+    tips, timing = _out(tmp_path)
+    assert [s for s in timing if s.get("line_id") == 2 and "question" in s.get("signals", [])], timing
+    full = _shown(tips)
+    assert len(full) == 2 and full[1]["level"] == "orange", (full, [s.get("outcome") for s in timing])
+
+
+def test_a_question_verdict_lets_a_new_number_through():
+    """Gate level: with a question verdict a new number reopens the topic. Known limit: live, "And for 500 seats" has
+    no "?" and no question word in the router's first two words, so it gets no verdict and stays held."""
+    g = tg.TopicGate()
+    g.record(COVERED_CARD, "Can we sync the Ledgerly prices with Bluebird?", 0.0, "a")
+    line = "And for 500 seats"
+    assert g.judge({"topic": "Ledgerly prices"}, line, 10.0, "b")[0] == "topic_repeat"
+    assert g.judge({"topic": "Ledgerly prices"}, line, 10.0, "b", question=True) == (None, True)
+    # a statement the router did not take for a question is still talk
+    assert g.judge({"topic": "Ledgerly prices"}, "The Ledgerly prices were 61 last year", 10.0, "b")[0] == "topic_repeat"
+
+
+def test_a_pm_question_without_a_mark_does_not_cover():
+    g = tg.TopicGate()
+    g.record(COVERED_CARD, "Can we sync the Ledgerly prices with Bluebird?", 0.0, "a")
+    g.cover("And how does the Ledgerly price sync with Bluebird work in March", 10.0)
+    assert all(t.covered_at is None for t in g.topics)
+
+
+def test_a_pm_deferral_does_not_cover_but_an_answer_does():
+    """Before (review round 4): "Let me check ... and get back to you" shares the card's words, so it marked the topic
+    answered and the client's next question on it got no card, right when the PM needs one."""
+    for line in ("Let me check the Ledgerly price sync with Bluebird for March and get back to you.",
+                 "I am not sure about the Ledgerly price sync with Bluebird in March, I will check.",
+                 "Я уточню синхронізацію цін Ledgerly з Bluebird і повернуся до вас."):
+        g = tg.TopicGate()
+        g.record(COVERED_CARD, "Can we sync the Ledgerly prices with Bluebird?", 0.0, "a")
+        g.cover(line, 10.0)
+        assert all(t.covered_at is None for t in g.topics), line
+    g = tg.TopicGate()
+    g.record(COVERED_CARD, "Can we sync the Ledgerly prices with Bluebird?", 0.0, "a")
+    g.cover("The Ledgerly price sync with Bluebird ships on 14 March.", 10.0)
+    assert g.topics[0].covered_at == 10.0
+
+
+def test_a_new_direct_question_on_a_covered_topic_gets_its_heard_card(tmp_path):
+    """Before (review round 4): the heard card called the gate without "direct", so a new direct question to the PM on
+    a topic answered aloud lost its "heard, searching" card and its search (topic_covered)."""
+    from livetips_m0.transcript import parse_line
+    eng, _ = _meeting_engine(tmp_path, _resp())
+    with eng.lock:
+        eng.topic_gate.record(dict(COVERED_CARD, kind="tip"), "Can we sync the Ledgerly prices with Bluebird?", 36001.0, "t1")
+        eng.topic_gate.cover("The Ledgerly price sync with Bluebird ships on 14 March.", 36010.0)
+    started = []
+    eng._start_deep = lambda q, kind, auto=False: started.append((q, kind))
+    q = "Who approves the refund policy for the Ledgerly prices"
+    line = parse_line("[10:00:30] Other [S2] (en): Alex, " + q.lower(), 3, "Me")
+    span = {"line_id": 3, "src": line.t, "to_pm": True}
+    eng._heard({"skip": True, "heard": q}, span, line)
+    assert span["heard"] == q and started, span
+    # the same question to anyone is still covered
+    q2 = q + " now"
+    span2 = {"line_id": 4, "src": line.t, "to_pm": False}
+    eng.cd_heard.clear()
+    eng._heard({"skip": True, "heard": q2}, span2, parse_line("[10:00:31] Other [S2] (en): " + q2, 4, "Me"))
+    assert span2["heard"] == "topic_covered", span2

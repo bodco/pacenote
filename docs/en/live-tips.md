@@ -3016,14 +3016,16 @@ shows the same answer again every 10 to 30 seconds:
 
 - A topic that got a card in the last 3 minutes gets another one only when the other side asks again with new wording
   (a question with words the topic has not had) or new facts (a number not said on it yet). A plain remark on the
-  topic is talk, not a new question. Two subjects of one product ("Ledgerly pricing" and "Ledgerly roadmap")
+  topic is talk, not a new question. A question counts as one even when the transcript drops its "?" and it opens
+  with your name or a filler ("Mike, what...", "So how...", "А що..."). Two subjects of one product ("Ledgerly pricing" and "Ledgerly roadmap")
   are two topics: one shared word is not enough. A topic gets at most 3 cards while it stays alive (the answer of a
   search Pacenote started by itself is one of them), and while it is still being
   asked about, the 3 minutes count from the last time it was asked.
 - Once you (or a teammate: a voice on Our side, by its own mark or by its name in the call's people) answered the
   topic aloud (in words of the topic itself, not only a shared date or name), follow-up cards on it are not shown,
   unless a new number or name comes up or the other side asks you directly a new question in new words (that one
-  comes orange and counts toward the 3).
+  comes orange and counts toward the 3, its "heard, searching" card too). A line that only puts the answer off ("let
+  me check and get back to you", "I'm not sure") and a question of yours are not an answer.
 - A card on a topic already answered is never red: red stays for a new direct question.
 - A card that says the opposite of a card shown in the last minute on the same fact ("X was in Phase 2" and "X was
   not in Phase 2", or a "yes" and a "no" to one question) is not shown; the first one stays. The answer to your own
