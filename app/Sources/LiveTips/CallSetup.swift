@@ -25,6 +25,7 @@ struct CallSetupView: View {
     var onSave: () -> Void = {}
     var onSwitch: () -> Void = {}
     var onRemove: () -> Void = {}
+    var pageNote: String?            // PB-134: shown next to the page's Save (a Save that could not write)
     var onPrepare: () -> Void = {}
 
     @AppStorage("callSetupOptions") private var showOptions = false
@@ -898,6 +899,9 @@ struct CallSetupView: View {
         Toggle(L("page.useForSeries", ["title": model.effectiveTitle]), isOn: $useForSeries).toggleStyle(.pnCheckbox)
             .help(L("page.useForSeries.help"))
         Spacer()
+        if let n = pageNote {
+            Text(n).font(t.homeText(12)).foregroundStyle(PN.C.notreadyText).lineLimit(3).frame(maxWidth: 320, alignment: .trailing)
+        }
         Button(L("common.cancel"), action: onCancel).buttonStyle(.pnSecondary).keyboardShortcut(.cancelAction)
         Button(L("common.save")) {
             model.useDefaultTargetIfEmpty()
@@ -993,6 +997,9 @@ final class StartCallWindow {
     /// A1 (2026-11-14): Get ready for a known call. Without a project it opens Expert at step 1 (the project picker
     /// is there), not the old Prepare form; with one, Quick or Expert by the default rules.
     static func getReady(_ m: StartCallModel) {
+        // PB-99: a second click while its window is opening or open brings that window forward: no second window and
+        // no second Up next entry for a calendar call (Home makes a new model for an event on each click)
+        if let w = SheetPrepWindow.openWindow(for: m) { w.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); return }
         if m.target.isEmpty { SheetPrepWindow.show(m, mode: .expert, step: 1); return }
         UpNext.shared.save(m)
         SheetPrepWindow.show(m)

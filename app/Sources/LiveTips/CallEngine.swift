@@ -43,6 +43,8 @@ final class CallEngine {
     /// preparation finished during this call joined it (call_ended.brief = late).
     var startFrom = ""
     private var lateBrief = false
+    /// PB-91 (CQ2): what call_ended knew about the call (minutes, brief, type, sheet), for its quality.json.
+    private var qualityArgs: [String] = []
     private var stopAt: Date?
     private var loadingSince: Date?
     private var sawLoading = false, sawRecording = false
@@ -167,9 +169,23 @@ final class CallEngine {
         }
     }
 
+    /// PB-99: the slow part of a start (up to 4 s for the audio helper, 6 s for Local AI), run off the main thread by
+    /// AppDelegate.launchAsync so the click shows at once; `start(preflighted: true)` then skips it. Reads files and
+    /// starts processes only: nothing of the main actor.
+    func preflight() -> String? {
+        verifyCore()
+        if let err = ensureAudioHelper() { return err }
+        let local = LocalAIService.shared
+        if config.localAI.enabled {
+            if local.embedded { local.apply(start: true) }     // wakes the built-in engine; start() applies again, then at once
+            _ = local.waitReady(timeout: 6)
+        }
+        return nil
+    }
+
     /// Starts recording. `request` goes to control/start.json (project_dir, title, slug, langs, call_type, audience).
     private var usageStart: Date?        // 0.8.7 (M): for call_ended minutes
-    func start(request: [String: Any], apiAllowed: Bool, onReady: @escaping (EngineStatus) -> Void) -> String? {
+    func start(request: [String: Any], apiAllowed: Bool, preflighted: Bool = false, onReady: @escaping (EngineStatus) -> Void) -> String? {
         UsageLog.log("call_started", ["type": String(((request["call_type"] as? String) ?? "auto").prefix(20)),
                                       "sales": ((request["sales"] as? [String: Any])?["enabled"] as? Bool) ?? false,
                                       "has_brief": CallBriefSignal.chosen(request)])     // PB-89: was always false
@@ -177,12 +193,19 @@ final class CallEngine {
         EditLog.callType = String(((request["call_type"] as? String) ?? "").prefix(20))   // 0.9.4: kept with every correction
         if isRunning { return "A call is already running" }
         if let first = problems().first { return first }
+        // PB-132: the AIs of the tips and the notes checked for credit as the call starts (at most once per 30 min), in
+        // the background: the call does not wait for it, so it cannot change the AI the call starts on. It marks an AI
+        // with no credit out for the notes after the call and the warnings; during the call the engine's own switch
+        // on the first failed request moves the job
+        DispatchQueue.main.async { MainActor.assumeIsolated { AIRoute.checkCredit("call start") } }
         Task { @MainActor in SiteResearchSession.stopAll() }                    // PB-37: nothing of "Research this website" runs during a call
-        verifyCore()
-        if let err = ensureAudioHelper() { return err }
+        if !preflighted {
+            verifyCore()
+            if let err = ensureAudioHelper() { return err }
+        }
         MainActor.assumeIsolated { OutputLanguageModel.stopForCall() }     // PB-32: a call never overlaps Regenerate (its model requests and notes run)
         LocalAIService.shared.apply(start: true)            // core config: semantic on/off, engine URL; 0.26.3: wake the engine
-        if config.localAI.enabled { _ = LocalAIService.shared.waitReady(timeout: 6) }
+        if config.localAI.enabled && !preflighted { _ = LocalAIService.shared.waitReady(timeout: 6) }
         // PB-30 (D56): the recorder translates a line Whisper wrote in another language in the background: first the local
         // model, then the PM's own AI route through the tips engine's text command. The command goes into config.json
         // (the app's trusted file, never a call request) only when this call may use the AI; the route settings and the
@@ -239,6 +262,7 @@ final class CallEngine {
         consentGiven = false; consentRecGiven = false; consentWaits = false
         poll?.invalidate()
         var sidecarStarted = false
+        var adopting = false         // PB-99: the prep check runs; the consent and a sidecar restart wait for it
         var consentDone = false
         poll = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] t in
             guard let self = self else { t.invalidate(); return }
@@ -259,17 +283,24 @@ final class CallEngine {
             if st.tips > self.liveTips { self.liveTips = st.tips }
             if !sidecarStarted, let file = st.file, ["recording", "loading_model", "standby"].contains(st.state) {
                 sidecarStarted = true
-                self.adoptPrep(file: file)
-                self.onReady?(st)
-                if apiAllowed { self.startSidecar(file: file, status: st) }
+                // PB-99: the prep check (a Python run) waits off the main thread; the tips window, the tips engine and
+                // the consent come after it, in the same order as before, and only while this call still records
+                let rec = self.recorder
+                adopting = true
+                self.adoptPrep(file: file) { [weak self] in
+                    adopting = false
+                    guard let self, self.recorder === rec, rec?.isRunning == true else { return }
+                    self.onReady?(st)
+                    if apiAllowed { self.startSidecar(file: file, status: st) }
+                }
             }
-            if !consentDone, st.state == "recording" {
+            if !consentDone, !adopting, st.state == "recording" {
                 consentDone = true
                 self.startCallRecording(file: st.file ?? self.lastFile)     // 0.9.5: before the consent, so it names the recording
                 self.consent()
             }
             // The tips engine must live as long as the recording: restart it if it ended (it reads on from now).
-            if sidecarStarted, apiAllowed, st.state == "recording", let file = st.file,
+            if sidecarStarted, !adopting, apiAllowed, st.state == "recording", let file = st.file,
                let sc = self.sidecar, !sc.isRunning, self.sidecarRestarts < 5 {
                 self.sidecarRestarts += 1
                 self.startSidecar(file: file, status: st, fromStart: false)
@@ -282,6 +313,7 @@ final class CallEngine {
                 // card; it is stopped only if it hangs (P2 26.10).
                 let sc = self.sidecar
                 DispatchQueue.main.asyncAfter(deadline: .now() + 25) { if sc?.isRunning == true { sc?.terminate() } }
+                if let file = st.file ?? self.lastFile { self.writeQuality(file: file, after: sc, facts: self.qualityArgs) }   // PB-91
                 IndexService.shared.resume()
                 LocalAIService.shared.holdForCall(false)   // 0.26.3: from now on it quits after its idle minutes
                 let f = DateFormatter(); f.dateFormat = "HH:mm"
@@ -342,7 +374,8 @@ final class CallEngine {
         }
     }
 
-    func adoptPrep(file: String) {
+    /// PB-99: `done` runs on the main thread once the prep check has ended (or at once when there is none to run).
+    func adoptPrep(file: String, done: @escaping () -> Void = {}) {
         // H2 (PB-58, fix round 5): the HubSpot link Refresh saved with the preparation this Start call window showed. A call
         // started without it (no crm_base) stays unlinked: lt never adopts a link. Fix round 6: only when it is verified for
         // this call (the prep chosen by hand, or a link saved for this calendar occurrence), never by title and time.
@@ -352,10 +385,10 @@ final class CallEngine {
         }
         let c = config
         let lt = (appRoot as NSString).appendingPathComponent("bin/lt")
-        guard FileManager.default.fileExists(atPath: lt) else { return }
+        guard FileManager.default.fileExists(atPath: lt) else { done(); return }
         // A preparation still being written: wait for it (adoptLatePrep) instead of picking an older one.
         let chosenNow = (callRequest["prep_file"] as? String).map { !$0.isEmpty } ?? false
-        if !chosenNow, MainActor.assumeIsolated({ PrepRunner.shared.running && PrepRunner.shared.joinsCurrentCall }) { return }
+        if !chosenNow, MainActor.assumeIsolated({ PrepRunner.shared.running && PrepRunner.shared.joinsCurrentCall }) { done(); return }
         // A prep chosen by hand in the Start call window: copy its files next to this call's transcript,
         // and do not let the automatic pick add files of another prep (QA 26.10).
         var auto = true
@@ -379,8 +412,14 @@ final class CallEngine {
         let log = FileHandle.forAppending(path: (appRoot as NSString).appendingPathComponent("logs/prep.log"))
         p.standardOutput = log
         p.standardError = log
-        try? p.run()
-        p.waitUntilExit()
+        // PB-99: before, the main thread waited for it. `done` runs once, on the main thread: when the check ends, or
+        // after 20 s if it hangs (the call then goes on with its tips window and consent, and app.log says why)
+        let once = PrepDoneOnce(done)
+        p.terminationHandler = { _ in DispatchQueue.main.async { once.fire() } }
+        if (try? p.run()) == nil { p.terminationHandler = nil; once.fire(); return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20) {
+            if !once.fired { AppLog.app("prep: prep-check still running after 20 s, the call goes on without it"); once.fire() }
+        }
     }
 
     /// 0.10.0 (Meeting Sheet, phase 7): the preset of the call's Meeting Sheet (the chosen preparation's <base>.sheet.json,
@@ -940,6 +979,41 @@ final class CallEngine {
         do { try p.run(); judgeRunning = p } catch { judgeResult = L("eng.judgeFailed") }
     }
 
+    /// PB-91 (CQ2, rules/quality.yaml > local): the call's quality numbers (tip lag, repeated topics, ratings, pins and
+    /// hides, questions to the PM) into <stem>.quality.json, from the call's own files: no AI, no network, every call.
+    /// Starts once the tips engine has ended (it writes its last cards then, 25 s at most), in the background; the notes
+    /// and Notion never wait for it. Any failure only leaves a line in logs/quality.log.
+    func writeQuality(file: String, after engine: Process?, facts: [String]) {
+        let c = config
+        guard !c.engine.sidecarPython.isEmpty, !c.engine.sidecarDir.isEmpty else { return }
+        let core = (try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: (appRoot as NSString).appendingPathComponent("config.json"))))) as? [String: Any] ?? [:]
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+        var args = ["-m", "livetips_m0.quality", "--md", file, "--write", "--me-label", (core["me_label"] as? String) ?? "Me"] + facts
+        if !version.isEmpty { args += ["--app-version", version] }
+        let python = c.engine.sidecarPython, dir = c.engine.sidecarDir
+        let logPath = (appRoot as NSString).appendingPathComponent("logs/quality.log")
+        DispatchQueue.global(qos: .background).async {
+            var waited = 0
+            while engine?.isRunning == true, waited < 60 { Thread.sleep(forTimeInterval: 0.5); waited += 1 }
+            guard FileManager.default.fileExists(atPath: file) else { return }
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: python)
+            p.arguments = args
+            p.currentDirectoryURL = URL(fileURLWithPath: dir)
+            p.qualityOfService = .background
+            // not AIRoute.env, and the AI route keys taken out (as the recorder with no AI): nothing to send with
+            var env = TranslateRoute.recorderEnv(allowed: false, base: ProcessInfo.processInfo.environment, route: [:])
+            for k in ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS", "CODEX_API_KEY"] { env.removeValue(forKey: k) }
+            env["PYTHONDONTWRITEBYTECODE"] = "1"
+            p.environment = env
+            let log = FileHandle.forAppending(path: logPath)
+            p.standardOutput = FileHandle.nullDevice           // the numbers are in quality.json; the log keeps errors only
+            p.standardError = log
+            p.terminationHandler = { _ in try? log?.close() }    // one log handle per call, closed when the run ends
+            do { try p.run() } catch { try? log?.close(); AppLog.app("quality: not started (\(error.localizedDescription))") }
+        }
+    }
+
     /// 0.26.0 (block 1): a notice of the app (NoticeCenter), never a modal alert: a line in the tips window during a call,
     /// a banner in an open Pacenote window, otherwise a dot on the menu bar icon. One action at most: the link, a
     /// Settings tab or Try again.
@@ -981,6 +1055,7 @@ final class CallEngine {
                 self.projectConfig = reg.projects.first { $0.slug == slug }?.config ?? ""
             }
             let api = ProjectRegistry.load(from: AppPaths.projects).projects.first { $0.slug == st.slug }?.apiAllowed ?? true
+            if saved { self.writeQuality(file: file, after: nil, facts: []) }     // PB-91: the call facts died with the old app
             if saved && api {
                 self.writeToNotion(file: file, lines: st.lines > 0 ? st.lines : nil)
                 self.runJudge(file: file)
@@ -1118,6 +1193,7 @@ final class CallEngine {
     /// 0.24.1 (F6, F7): the recorder ended. call_ended with the lines and the time from End call; with no line the
     /// reason goes next to the transcript (the call page shows "Nothing was recorded" with it).
     private func recorderEnded(file: String?) {
+        qualityArgs = []
         let stopMs = stopAt.map { Int(Date().timeIntervalSince($0) * 1000) }
         if let since = loadingSince {
             let secs = Int(Date().timeIntervalSince(since).rounded())
@@ -1131,7 +1207,9 @@ final class CallEngine {
             // PB-89: read now, before the hop to the main thread (an Up next switch may start the next call meanwhile)
             let brief = CallBriefSignal.atEnd(transcript: file, chosen: CallBriefSignal.chosen(callRequest), late: lateBrief)
             AnalyticsTracker.onMain { AnalyticsTracker.shared.callEnded(minutes: mins, recorded: CallRecorder.shared.state != "off", lines: lines, stopMs: stopMs, brief: brief) }
+            qualityArgs = ["--minutes", "\(min(max(mins, 0), 1440))", "--brief", brief]   // PB-91: the same values for quality.json
         }
+        qualityArgs += ["--type", Analytics.callType(callRequest["call_type"] as? String), "--sheet", CallBriefSignal.sheet(callRequest)]
         AppLog.app("call: ended, \(lines) lines" + (stopMs.map { ", \($0) ms after End call" } ?? ""))
         if lines == 0, let f = file {
             let why = NothingRecorded.reason(sawLoading: sawLoading, sawRecording: sawRecording)

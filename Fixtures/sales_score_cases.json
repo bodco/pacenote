@@ -1,0 +1,105 @@
+{
+ "_about": "PB-113 (SX6): the score by the method. Both implementations read this table: spikes/m0/livetips_m0/sales.py (method_score, deal_risks; pytest test_sales_score_pb113.py) and LiveTipsCore/SalesScore.swift (CoreChecks salesScorePB113). Change the rule in rules/sales.yaml > after_call > method_score, both implementations and this table together.",
+ "cases": [
+  {
+   "name": "plan 3, one covered, one partly, one outside the plan (the research example)",
+   "input": {
+    "method": "bant", "plan": ["budget", "authority", "need"],
+    "criteria": [
+     {"criterion": "budget", "state": "known", "what": "40k approved", "quote": "we have forty thousand set aside for this and the board has already approved it for the first quarter of next year, so that part is settled", "t": "00:04:12"},
+     {"criterion": "authority", "state": "partial", "quote": "Mike will decide", "t": "00:21:05"},
+     {"criterion": "need", "state": "unknown"},
+     {"criterion": "timeline", "state": "known", "quote": "by March", "t": "00:09:30"}
+    ],
+    "next_step": {"what": "Demo for the team", "due": "2026-12-03", "owner": "Emily"},
+    "stakeholders": [{"name": "Mike", "role": "decider", "stance": "for"}],
+    "objections": [{"what": "Price is high", "answer": ""}],
+    "competitors": [{"name": "Northwind"}]
+   },
+   "expect": {
+    "scores": [2, 1, 0, 2],
+    "quote0": "we have forty thousand set aside for this and the board has already approved it for the first quarter of...",
+    "has_plan": true, "planned": 3, "points": 3, "covered": 1, "partly": 1, "bonus": 1, "share": 0.5,
+    "next_step": "set",
+    "risks": ["objection_open", "competitor"]
+   }
+  },
+  {
+   "name": "a skipped criterion leaves the plan (N/A, not a miss)",
+   "input": {
+    "method": "bant", "plan": ["budget", "authority"],
+    "criteria": [
+     {"criterion": "budget", "state": "partial"},
+     {"criterion": "authority", "state": "unknown", "skip": true}
+    ],
+    "next_step": {}
+   },
+   "expect": {
+    "scores": [1, null], "quote0": "",
+    "has_plan": true, "planned": 1, "points": 1, "covered": 0, "partly": 1, "bonus": 0, "share": 0.5,
+    "next_step": "none",
+    "risks": ["no_next_step", "no_decider"]
+   }
+  },
+  {
+   "name": "no plan from the prep: no share, criteria still scored",
+   "input": {
+    "method": "general", "plan": null,
+    "criteria": [{"criterion": "pain", "state": "known"}, {"criterion": "value", "state": "partial"}],
+    "next_step": {"what": "Send the proposal"},
+    "stakeholders": [{"name": "Sarah", "role": "influencer", "stance": "against"}],
+    "limit_breach": [{"what": "30% discount asked", "limit": "20%"}]
+   },
+   "expect": {
+    "scores": [2, 1], "quote0": "",
+    "has_plan": false, "planned": 0, "points": 0, "covered": 0, "partly": 0, "bonus": 2, "share": null,
+    "next_step": "no_date",
+    "risks": ["no_next_step", "no_decider", "against", "over_limit"]
+   }
+  },
+  {
+   "name": "every planned criterion skipped: no share; a next step without an owner",
+   "input": {
+    "method": "bant", "plan": ["budget"],
+    "criteria": [{"criterion": "budget", "state": "known", "skip": true}, {"criterion": "authority", "state": "known"}],
+    "next_step": {"what": "Call back", "due": "2026-12-01", "owner": ""}
+   },
+   "expect": {
+    "scores": [null, 2], "quote0": "",
+    "has_plan": true, "planned": 0, "points": 0, "covered": 0, "partly": 0, "bonus": 1, "share": null,
+    "next_step": "no_owner",
+    "risks": []
+   }
+  },
+  {
+   "name": "1 point of 8 rounds half up to 13%",
+   "input": {
+    "method": "bant", "plan": ["budget", "authority", "need", "timeline"],
+    "criteria": [{"criterion": "budget", "state": "partial"}, {"criterion": "authority", "state": "unknown"},
+                 {"criterion": "need", "state": "unknown"}, {"criterion": "timeline", "state": "bogus"}],
+    "next_step": {"what": "Demo", "due": "2026-12-03", "owner": "David"},
+    "stakeholders": [{"name": "Emily", "role": "blocker", "stance": "unknown"}]
+   },
+   "expect": {
+    "scores": [1, 0, 0, 0], "quote0": "",
+    "has_plan": true, "planned": 4, "points": 1, "covered": 0, "partly": 1, "bonus": 0, "share": 0.13,
+    "next_step": "set",
+    "risks": ["no_decider", "against"]
+   }
+  },
+  {
+   "name": "a file from before PB-113 (no plan key): no plan",
+   "input": {
+    "method": "bant",
+    "criteria": [{"criterion": "budget", "state": "known", "what": "40k"}],
+    "next_step": {"what": "Demo", "due": "2026-11-05"}
+   },
+   "expect": {
+    "scores": [2], "quote0": "",
+    "has_plan": false, "planned": 0, "points": 0, "covered": 0, "partly": 0, "bonus": 1, "share": null,
+    "next_step": "no_owner",
+    "risks": ["no_decider"]
+   }
+  }
+ ]
+}

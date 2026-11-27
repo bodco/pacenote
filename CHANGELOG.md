@@ -12,8 +12,8 @@ Pacenote. Earlier versions are described in the commit messages and in
   Google, also for a Docs, Sheets or Slides link (Pacenote takes Google's refusal of such a link as "an uploaded
   file"; any other refusal gets the same Confirm in Google); once confirmed, Pacenote downloads the file as it is
   (nothing is copied or converted in your Drive) and reads it on this Mac: Word with headings, lists, tables
-  (also rows and cells inside content controls) and content controls; Excel (.xlsx) and CSV with every visible
-  sheet by name, formulas as values and dates as dates; PowerPoint slide text with speaker notes; PDF text. The one
+  (also rows and cells inside content controls), content controls and text boxes (each read once, on its own
+  lines); Excel (.xlsx) and CSV with every visible sheet by name, formulas as values and dates as dates; PowerPoint slide text with speaker notes; PDF text. The one
   exception is an old Excel .xls: Google turns it into a temporary Google Sheet in your My Drive (never next to the
   original, which is not changed, moved or shared), Pacenote reads that and deletes it at once for good, also after
   an error or a cancel; a copy left by a quit or a crash is deleted when Pacenote starts or prepares next, after 15
@@ -30,6 +30,51 @@ Pacenote. Earlier versions are described in the commit messages and in
   and its original is deleted. The privacy policy (PRIVACY.md, PRIVACY.uk.md) now says this: which Drive file types
   are read, that the download is deleted after reading, and that the temporary .xls copy is the one thing written to
   your Drive for reading.
+- **Start call answers at once, and a double click starts nothing twice (PB-99).** Before, Start call froze the window
+  for up to several seconds (the checks before a call ran on the screen's own thread), so it looked like nothing
+  happened and people clicked again. Now Start call on Home (its main card and the "Start tips for this call" banner
+  when a meeting begins), on a call's page and in Get ready shows Starting… the moment it is clicked (with a small
+  spinner on all but the main card's button), stays disabled until the call starts or says why it cannot, and a second
+  click does nothing; the checks run in the background. If the preparation check at the start of a call ever hangs, the
+  call goes on without it after 20 s (a line in `logs/app.log`). A second click on Get ready brings the already open
+  window to the front (with what was typed in it) instead of opening another one and adding the call to Up next twice.
+  Opening Get ready no longer waits for the config and key reads of its background checks. A moment when the app cannot
+  answer a click for more than about 350 ms (often from 250 ms) is now a line in `logs/app.log`
+  (`stall: main thread busy 412 ms (screen home)`), so slow screens can be found on a real Mac.
+- **Sales preparation follows the method and says what is missing (PB-112).** With the Sales call switch on, the
+  Meeting Sheet asks one question per criterion of the call's method that is not known yet, and the Gaps block starts
+  with one row per such criterion: "Budget: unknown, ask on the call" (or "partly known"), what is known with its
+  source, what is missing, where else to look (the CRM, earlier calls of this client, their website, LinkedIn by hand)
+  and the question to ask. An unknown criterion in the Qualification block reads "Unknown, ask on the call" instead of
+  "Not found", so a sheet with little in the sources is a list of questions, not a wall of "Not found". Rows and
+  questions go away when the criterion becomes known and follow a change of the method; your edits and deletions stay.
+  A criterion you typed in counts as known (its row shows your text), a red one reads "known, a risk", and an approach
+  method such as Challenger gets no rows (its criteria are your own moves). The live brief keeps the Sales-off wording
+  and leaves these rows out; the method's questions stay only on the checklist and never count as answers, so a client
+  question is not taken as answered and the background lookup still runs. Sales off: the preparation is the same as before. English and Ukrainian.
+- **Sales calls scored by their method, plan vs fact (PB-113).** After a call with Sales on, the call page's Sales
+  section scores each criterion of the chosen method 0 not covered, 1 partly, 2 covered, with a short quote (at most 20
+  words) and its time, which opens the transcript line. Skip in the criterion's menu makes it N/A instead of a miss.
+  Plan vs fact compares the criteria the prep had not known yet (the Meeting Sheet's Qualification block at the start
+  of the call; a block prepared for another method gives no plan) with what the call reached, as a share; the next step shows its date and owner or "No next step"; Deal
+  risks (by rule) and a short For the next call list follow. The Notion Sales section gets the same lines. It uses
+  what the live tracker already found, no second model call. In the Team tab a team lead sees the scorecard of a
+  colleague's sales call (short quotes and the kinds of deal risks; no stakeholder names, next step text, date or owner, or what is known) and plan vs fact per rep by
+  week; **needs the server part:** `PUT /v1/calls/{id}/sales`, and `sales` in the call detail and `sales_plan_share` in the call list (rules/sales.yaml >
+  after_call > team); with a server that does not have them the rest of the call syncs as before and the Team tab
+  shows no Sales section. Sales off: nothing changes.
+- **Invitation link opens the app, the app part of service emails (PB-14).** A `pacenote://invite/<id>` link (the
+  Accept button the invitation email will carry) brings Pacenote forward on Settings > Account with the open invites
+  fresh from the server, after sign-in if the app was closed (within 3 minutes of the click); joining stays a click on
+  Join... in the app, the link never joins by itself. An invite that is no longer open (expired after 14 days,
+  answered, withdrawn or sent to another email) opens Home with a notice asking the person who invited you for a new
+  one, in English or Ukrainian; a damaged invite link gets the same notice, never the one about calls. The emails
+  themselves (invitation, security notices, inactive account warnings, plan requests, new device sign-in, 2FA
+  recovery) are server work and are not in this release.
+- **Save and Cancel on a scheduled call respond (PB-134).** On the Setup tab of a call opened from the calendar, Up
+  next or Home, Save now stores the call and closes the page, and Cancel puts the saved values back and closes it.
+  Before, Save stored the call silently and Cancel reverted the fields but both left the page as it was, so clicks
+  looked dead. If the call cannot be written on this Mac, Save keeps the page open with the changes on it and says so.
 - **A link to a call page (PB-117).** The "..." menu of a past call page has Copy link, next to Open in Notion: it
   copies `pacenote://call/<id>` (the id is the transcript's name, so the link survives moving the call to another
   project). Paste it in Notion, Slack or a task; opening it on a Mac with Pacenote brings Pacenote forward on that call
@@ -52,6 +97,22 @@ Pacenote. Earlier versions are described in the commit messages and in
   with a server that does not have them nothing changes except the new Touch ID switch. The staff Reset 2FA, the
   organization policy, the email notice and the console sign-in are server and console work.
 
+- **An AI with no credit or quota left is caught before the call, and the notes go to another AI (PB-132).** A key
+  can be valid while its account has no money left (a negative balance in Google AI Studio, an empty Claude or
+  OpenAI balance), so the key check passed and the notes failed after the call. Now "no credit or quota" is its own
+  state, apart from "key rejected" and "not answering"; a used-up Gemini quota shows as "quota reached".
+  - **Check:** the smallest request (a one-word answer, a fraction of a cent) to each AI the preparation, the tips and
+    the notes use, 60 s after launch, when Get ready opens, when a preparation starts and when a call starts; at most
+    once per 30 minutes per AI. An AI found out is checked again at the next of these moments, so a top-up clears the
+    warning without Check now.
+  - **Before the call:** Get ready and the menu bar panel say which AI has no credit and name the one that takes
+    over, or say "Notes will not be made".
+  - **During and after the call:** an AI that runs out switches to the next one as a rejected key does, and the call
+    page says which AI made the notes ("Notes made by Claude account").
+  - **Settings > AI and the AI status icon** show the state with Open billing page.
+  - What counts follows the providers' own error descriptions (Anthropic, OpenAI, Google), listed with sources in the
+    docs; a short rate limit never counts. Logs and analytics name only the AI and the state, never a key, a balance
+    or request text. Out of scope: the balance amount, buying credit.
 - **A rejected API key is no longer offered as an AI, and you see it at once (PB-97).** Before, a Claude API, OpenAI
   API or Gemini API key that the provider rejected (HTTP 401 or 403) stayed in every AI picker, the automatic choice
   could still put a job on it, and the only sign was inside the key's details. Now a key that fails its check in
@@ -179,6 +240,29 @@ Pacenote. Earlier versions are described in the commit messages and in
   while tips arrive. Headings, lists and emphasis are kept on the sheet page, in the tips window and in the exports.
   The block stays on this Mac: call sync does not send it, and when the next call of the series (or project memory)
   reads this sheet again (also the search during that call), it reads it without the Verbatim text.
+- **Product analytics: call and tip quality events (CQ4, PB-93).** Two new events in the catalog
+  `rules/analytics.yaml`: `call_quality`, one per live call once its quality file `<stem>.quality.json` is final
+  (tips shown, late tips, delay p50 and p90, retracted, the PM's own ratings, open questions, type, length,
+  preparation and the reason it was or was not scored; on a scored call also the average usefulness, timely, correct
+  and concrete shares and the scoring AI's provider and model), and `tip_scored`, one per scored tip (20 at most:
+  kind, usefulness 1 to 5, on time, correct, concrete, repeated, a reason code, delay, the PM's own rating). Only
+  numbers and fixed codes; the judge's written reason, the tip text and its id stay on the Mac. The scores go only
+  with Help improve Pacenote and Rate tips on some calls both on (new setting, on by default; its Settings row comes
+  with the judge, CQ3); an organization's analytics policy sends the call's numbers, never the scores, and turning off Help improve
+  Pacenote drops scores still waiting in the queue even for such an organization. A scoring that one of the two
+  switches stopped while it waited or ran (the judge marks it `send: false`, or `why` off or analytics_off) sends no
+  `tip_scored` and a `call_quality` without scores, even when the switch is back on by the next look. Each call is
+  sent once (`sent` is written into the file before its events are queued). The app looks for final quality files of
+  the last 14 days at launch and every hour, so a call goes within the hour after its file turns final (CQ2 writes it
+  after the call ends, the judge later), also after a quit; a call whose file turned final while nothing could be sent
+  is closed and never sent later. New lists `quality_skip`, `quality_correct`, `quality_reason`, `quality_rated`,
+  `quality_tip_kind`, and the console sub-screen `console_analytics.quality` for CQ5. PRIVACY and TERMS (EN and UK)
+  and the Help improve Pacenote text name the scores. Nothing writes `quality.json` yet: the events start once the
+  local metrics (CQ2) and the judge (CQ3) are merged, so merge this after them. The server's rollup (`app.analytics_rollup`,
+  migration 0013) counts both events and their values like any other: per event, and per parameter its 10 most
+  frequent values with the rest as `other`, so no server code change; the Quality page (CQ5) reads the raw events. **Deploy order:** copy the catalog byte for
+  byte to the server's `analytics_events.yaml` (and the research copy) and deploy the server before this app
+  version; an older server drops both events as unknown.
 - **Product analytics: a real preparation signal on calls (PB-89).** `call_started.has_brief` was always false in
   every version up to 0.27.2 (it read a field no call ever had), so analytics before this release say nothing about
   preparations. Now `has_brief` is true when a preparation was chosen at the start (Pacenote's own pick by title and
@@ -266,6 +350,20 @@ Pacenote. Earlier versions are described in the commit messages and in
   not been run on a real AI yet, so the estimates still use the assumed 500 output tokens and 2,000-token catalog.
   It replaces the recorded answers only when the whole run finished on the chosen AI, so a run stopped at a ceiling
   or by an error leaves the fixture as it was.
+- **Tip quality numbers on every call, on this Mac (PB-91, CQ2).** After each call Pacenote writes the call's quality
+  file (`<call>.app.quality.json` in the call folder's `.work/`): how late the tips came (lag from the line that
+  triggered them to the moment the card first appeared, its short first line included, p50 and p90, how many over
+  20 s, for every card and for the engine's own tips and fact cards alone, HELP NOW answers and the wrap-up not
+  counted), how often a topic came back (repeats per topic), what you did with the tips (ratings, pinned, hidden, the
+  questions you typed, Shorter presses, HELP NOW; the app's own context refresh is not a question) and the questions
+  to you (open at the end, not heard while muted). It is counted from the call's own files with no AI, no cost and no
+  network, in the background after the tips engine ends, so the notes do not wait for it. The file stays on this Mac
+  (call sync does not send it) and moves with the call. Its numbers go with product analytics as `call_quality`
+  (PB-93) only once the file is final, which needs the call's scoring decision from the judge step (CQ3); until then
+  nothing from it is sent. The tips window now keeps a per-call list of the cards you hide or pin (`.actions.jsonl`,
+  a short hash of each card's id and the time, never the text). These are the "before" numbers for the live tips
+  work; `python -m livetips_m0.quality --md <call>` measures a saved or replayed call the same way. Nothing changes on
+  screen.
 - **Project memory in the app, behind the same flag (GraphRAG G2 S5, PB-88).** Still off by default; with
   `"features": {"evidence_store": true}` in `config.json`, Settings > AI gets a Project memory row: one line saying
   that project text goes to the AI provider chosen for indexing and what the first index is estimated to cost (not

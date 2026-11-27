@@ -366,7 +366,9 @@ final class GoogleService: ObservableObject {
             guard let body = got else { problems.append(l.url + ": " + (last.isEmpty ? L("google.err.noAccount") : last)); continue }
             let path = (folder as NSString).appendingPathComponent("google-\(l.kind.rawValue)-\(l.id.prefix(16)).md")
             let head = "<!-- Read from Google (\(l.url)) at \(ISO8601DateFormatter().string(from: Date())). Pacenote keeps this copy on this Mac. -->\n"
+            // PB-116 (review 10): every link ends in files or problems, so none stays "pending"
             if (try? (head + body).write(toFile: path, atomically: true, encoding: .utf8)) != nil { files.append((l, path)) }
+            else { problems.append(l.url + ": " + L("google.err.copyWrite")) }
         }
         return (files, problems, notNative)
     }

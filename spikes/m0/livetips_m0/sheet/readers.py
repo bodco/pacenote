@@ -10,7 +10,7 @@ read(path) -> {"text", "kind", "chars", "pages"?, "slides"?, "sheets"?, "error"?
   xlsx  every visible sheet by name (hidden ones skipped, hidden_skipped = N), as tab-separated rows (shared strings, inline strings, numbers,
         dates, the last computed value of a formula), stdlib only. More than max_rows rows: cut, and the result
         says how much (cut = {unit, read, total}).
-  docx  paragraphs, headings, lists, tables (nested ones too) and content controls (word/document.xml), stdlib only;
+  docx  paragraphs, headings, lists, tables (nested ones too), content controls and text boxes (word/document.xml), stdlib only;
         .doc/.rtf/.odt/.pages through textutil on a Mac.
   csv, md, txt, json, yaml, html (tags stripped): as text.
 A file that gives no text says why: why = encrypted | old_format | image | no_text | damaged | unsupported (PB-116,
@@ -785,17 +785,33 @@ def read_xls(p: str, max_rows: int = 2000) -> dict:
     return _done("\n\n".join(out), "xls", sheets=info, hidden_skipped=hidden, **extra)
 
 
-def _docx_text(el: ET.Element) -> str:
-    """The text of a paragraph or a cell: runs, tabs and line breaks (deleted text, w:delText, is not read)."""
+_MC = "http://schemas.openxmlformats.org/markup-compatibility/2006"
+
+
+def _docx_text(el: ET.Element, boxes: Optional[List[ET.Element]] = None) -> str:
+    """The text of a paragraph or a cell: runs, tabs and line breaks (deleted text, w:delText, is not read).
+    PB-116 (review 10): a text box (w:txbxContent) is not glued to the paragraph that anchors it; it goes to boxes, to be
+    read as its own blocks. Word stores a text box twice (mc:Choice and mc:Fallback), so mc:Fallback is skipped."""
     w = NS["w"]
-    out = []
-    for x in el.iter():
-        if x.tag == "{%s}t" % w:
-            out.append(x.text or "")
-        elif x.tag == "{%s}tab" % w:
-            out.append("\t")
-        elif x.tag in ("{%s}br" % w, "{%s}cr" % w):
-            out.append("\n")
+    out: List[str] = []
+
+    def walk(node: ET.Element) -> None:
+        for x in node:
+            if x.tag == "{%s}Fallback" % _MC:
+                continue
+            if x.tag == "{%s}txbxContent" % w:
+                if boxes is not None:
+                    boxes.append(x)
+                continue
+            if x.tag == "{%s}t" % w:
+                out.append(x.text or "")
+            elif x.tag == "{%s}tab" % w:
+                out.append("\t")
+            elif x.tag in ("{%s}br" % w, "{%s}cr" % w):
+                out.append("\n")
+            walk(x)
+
+    walk(el)
     return "".join(out).strip()
 
 
@@ -825,8 +841,11 @@ def _docx_blocks(parent: ET.Element, lines: List[str]) -> None:
     w = NS["w"]
     for el in parent:
         if el.tag == "{%s}p" % w:
-            t = _docx_text(el)
+            boxes: List[ET.Element] = []
+            t = _docx_text(el, boxes)
             if not t:
+                for b in boxes:
+                    _docx_blocks(b, lines)
                 continue
             style = el.find("w:pPr/w:pStyle", NS)
             sv = (style.get("{%s}val" % w) if style is not None else "") or ""
@@ -841,6 +860,8 @@ def _docx_blocks(parent: ET.Element, lines: List[str]) -> None:
                 lines.append("  " * depth + "- " + t)
             else:
                 lines.append(t)
+            for b in boxes:
+                _docx_blocks(b, lines)
         elif el.tag == "{%s}tbl" % w:
             for tr in _docx_children(el, "tr"):
                 cells = []

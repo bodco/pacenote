@@ -624,3 +624,26 @@ def test_privacy_policy_names_the_xls_temporary_copy_and_drive_downloads():
     assert "Excel, CSV or PowerPoint" in en and "downloaded file is deleted right after reading" in en
     assert "тимчасову копію Google Sheets" in uk and "видаляє цю копію назавжди" in uk
     assert "Excel, CSV чи PowerPoint" in uk and "завантажений файл видаляється одразу після читання" in uk
+
+
+# ---------------------------------------------------------------- review 10: Word text boxes (w:txbxContent)
+
+MC = 'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"'
+
+
+def test_docx_text_box_is_read_once_on_its_own_line(tmp_path):
+    # Word saves a text box twice: mc:Choice (DrawingML) and mc:Fallback (VML) hold the same w:txbxContent.
+    # Before: both copies were read and glued to the anchor paragraph ("Company factsLumenfield ...Lumenfield ...").
+    p = tmp_path / "box.docx"
+    box = "<w:txbxContent>" + _p("Lumenfield serves 40 hospitals") + _p("Contact: Sarah Miller") + "</w:txbxContent>"
+    run = ("<w:r><mc:AlternateContent><mc:Choice Requires=\"wps\"><w:drawing><wps:txbx>" + box +
+           "</wps:txbx></w:drawing></mc:Choice><mc:Fallback><w:pict><v:textbox>" + box +
+           "</v:textbox></w:pict></mc:Fallback></mc:AlternateContent></w:r>")
+    body = "<w:p><w:r><w:t>Company facts</w:t></w:r>" + run + "</w:p>" + _sdt(_p("Mike Carter"))
+    doc = (f'<?xml version="1.0" encoding="UTF-8"?><w:document {W} {MC} '
+           'xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" xmlns:v="urn:schemas-microsoft-com:vml">'
+           f'<w:body>{body}<w:sectPr/></w:body></w:document>')
+    with zipfile.ZipFile(p, "w") as z:
+        z.writestr("word/document.xml", doc)
+    lines = RD.read(str(p))["text"].splitlines()
+    assert lines == ["Company facts", "Lumenfield serves 40 hospitals", "Contact: Sarah Miller", "Mike Carter"]

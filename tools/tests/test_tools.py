@@ -33,12 +33,17 @@ def test_check_anonymized(tmp_path, capsys):
     assert A.main(["--root", str(tmp_path)]) == 0
 
 
-def test_check_anonymized_sees_review_build(tmp_path, capsys):
-    """PB-116: a reviewer build folder inside the tree is checked, not skipped (it leaked local paths once)."""
-    (tmp_path / "app" / ".build-review").mkdir(parents=True)
-    (tmp_path / "app" / ".build-review" / "description.json").write_text('"' + USERS + 'somebody/x"\n')
+def test_check_anonymized_skips_swiftpm_scratch_paths(tmp_path, capsys):
+    # `swift build --scratch-path .build-<name>` output holds absolute paths and is ignored by git.
+    for d in (".build", ".build-pb132", "src/.build-x"):
+        (tmp_path / d / "debug").mkdir(parents=True)
+        (tmp_path / d / "debug" / "debug.yaml").write_text(USERS + "somebody/x\n")
+    (tmp_path / "builder").mkdir()
+    (tmp_path / "builder" / "x.md").write_text(USERS + "somebody/x\n")
+    (tmp_path / ".build-notes.md").write_text(USERS + "somebody/x\n")   # a file, not a build folder: still scanned
     assert A.main(["--root", str(tmp_path)]) == 1
-    assert "absolute macOS user path" in capsys.readouterr().out
+    assert sorted(capsys.readouterr().out.splitlines()) == [".build-notes.md:1: absolute macOS user path", "anonymization: 2 finding(s)",
+                                                            "builder/x.md:1: absolute macOS user path"]
 
 
 def copy_rules(tmp_path):

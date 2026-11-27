@@ -657,13 +657,15 @@ def tidy(blocks: List[dict], only: Optional[List[dict]] = None) -> int:
     return dropped
 
 
-def gap_facts(facts: Dict[str, List[dict]], blocks: List[dict], checked_at: str) -> List[dict]:
+def gap_facts(facts: Dict[str, List[dict]], blocks: List[dict], checked_at: str, skip: tuple = ()) -> List[dict]:
     title = {C.key(b): b.get("title", b["type"]) for b in blocks}
     out = []
     for t, lst in facts.items():
         for f in lst:
             if f.get("superseded_by"):
                 continue                  # 0.10.0 (round 2): replaced by a newer value, not a gap
+            if t in skip and f.get("status") == "not_found":
+                continue                  # PB-112: with Sales on the method's rows say what is missing (method_gaps)
             what = {"conflict": "Sources disagree", "not_found": "Not found", "stale": "Old"}.get(f["status"])
             if not what or t == "questions":
                 continue
@@ -1492,8 +1494,14 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
         notes.append(f"Clean-up: {n_rep} fact(s) that repeated another block were dropped.")
     allf = {C.key(b): b["facts"] for b in sheet["blocks"] if b["type"] not in ("header", "gaps")}
     gb = next((b for b in sheet["blocks"] if b["type"] == "gaps"), None)
+    # PB-112 (SX5): Sales on (the request says so; a request without the flag keeps the earlier sheet's): the sheet
+    # is prepared by the call's method and the Gaps block lists its criteria (method_gaps), not "Not found" rows
+    sales_on = bool(req["sales"]) if "sales" in req else bool((old or {}).get("sales"))
     if gb is not None:
-        gb["facts"] = gap_facts(allf, sheet["blocks"], checked)
+        # review round 1: only when the method's rows replace them (visible Qualification, a method about the client)
+        from . import method_gaps as MG
+        prep = sales_on and MG.prepares({"blocks": sheet["blocks"], "sales": {}}, rules)
+        gb["facts"] = gap_facts(allf, sheet["blocks"], checked, ("qualification",) if prep else ())
     if old:
         keep_cited_sources(sheet["blocks"], srcs, old)
     for s in srcs:                       # 0.10.0 (Meeting Sheet, hardening): a cut page is never reported as whole
@@ -1533,6 +1541,11 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
     n = next_version(base)
     sheet.setdefault("versions", []).append({"n": n, "built_at": checked, "route": asker.route, "model": asker.model or "",
                                              "note": "refresh" if old else ("first build" if n == 1 else "rebuild")})
+    qb = next((b for b in sheet["blocks"] if b["type"] == "qualification"), None)
+    if sales_on:
+        sheet["sales"] = {"method": (qb or {}).get("method") or req.get("method") or ""}
+    else:
+        sheet.pop("sales", None)
     R.apply(sheet, rules, req.get("today"), req.get("settings") or {}, req.get("app_root"))
     for b in sheet["blocks"]:
         for f in b.get("facts") or []:

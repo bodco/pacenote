@@ -572,12 +572,21 @@ def _sheet_check(md: Path, notes: str, text: str, lang: str, ask) -> str:
         return notes
 
 
+def made_line(model: str, used: dict) -> str:
+    """The end of the notes' last line: when and by which model, and PB-132 the AI route that answered ("via gemini"),
+    read by the call page (LiveTipsCore MeetingNotes.madeVia)."""
+    m = used.get("model") or model
+    via = " via " + used["route"] if used.get("route") else ""
+    return f"Made {time.strftime('%Y-%m-%d %H:%M')} by {m}{via}."
+
+
 def make_notes(md: Path, model: str, lang: str, provider=None, aliases: List[str] = None, config: str = "",
                rewrite: bool = False, meta: dict = None) -> dict:
     from .oneshot import provider_from_env
     from .cost import cost_usd
     prov = provider or provider_from_env()
     usd = [0.0]
+    used = {}       # PB-132: the last AI that answered (after a switch on no credit, the one that took over)
 
     def ask(system: str, user: str, max_tokens: int) -> str:
         c = prov.complete(model=model, system=[{"text": system}], user=user, max_tokens=max_tokens, cache_ttl=None)
@@ -585,6 +594,8 @@ def make_notes(md: Path, model: str, lang: str, provider=None, aliases: List[str
             raise RuntimeError("model request failed: " + str(c.error)[:200])
         u = cost_usd(c.model, c.input_tokens, c.cache_write_5m, c.cache_write_1h, c.cache_read, c.output_tokens)
         usd[0] += u or 0
+        if getattr(c, "route", None):
+            used.update(route=c.route, model=c.model or model)
         return c.text.strip()
 
     named = call_layout.place(md.name[:-3] + ".named.md", md.parent) if not md.name.endswith(".named.md") else md
@@ -609,7 +620,7 @@ def make_notes(md: Path, model: str, lang: str, provider=None, aliases: List[str
         uniq = list(dict.fromkeys(miss))[:120]
         notes = ask(FIX_SYS.format(LANG=L), "## Missing details (transcript lines)\n" + "\n".join(uniq) + "\n\n## The notes\n" + notes, 12000)
         c = covered(notes, d)
-    notes = notes.rstrip() + "\n\n" + coverage_line(c) + f". Made {time.strftime('%Y-%m-%d %H:%M')} by {model}.\n"
+    notes = notes.rstrip() + "\n\n" + coverage_line(c) + ". " + made_line(model, used) + "\n"
     failed: list = []
     try:   # 0.9.5.2 (rules/notes.yaml schema 2): the readable meeting notes; the full notes are kept whatever happens
         notes = take_register(md, put_meeting(notes, make_meeting(md, notes, text, lang, ask, names)))   # PB-127: register to its file

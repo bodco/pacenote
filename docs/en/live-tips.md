@@ -208,7 +208,7 @@ action items), `<title>.polls.jsonl` (every poll), `<title>.tips.jsonl` and
 Since 0.26.2 every call has a folder, `<project>/live/<YYYY-MM-DD>-<title>/`; calls with the same title on the same day
 share it. On top: the transcript (`.md`, `.app.md`), the meeting notes (`.notes.md`), the brief (`.brief.md`) and the
 preparation sheet (`prep-*.sheet.md`). Every working file named above (`.state.json`, `.cards.json`, `.facts.json`,
-`.tips.jsonl`, `.inbox.jsonl`, `.speakers.json`, `.semantic.*`, sheet data, `.judge`) is in the hidden `.work/` inside
+`.tips.jsonl`, `.inbox.jsonl`, `.actions.jsonl`, `.quality.json`, `.speakers.json`, `.semantic.*`, sheet data, `.judge`) is in the hidden `.work/` inside
 it. `commitments.jsonl`, `lessons.md` and `sources/` stay in `live/`. In this guide `<title>.<x>` means that file
 wherever it is. Calls made before 0.26.2 are moved at launch (move only: nothing is deleted or overwritten; a call
 written in the last minutes waits for the next launch; a clashing file stays where it was; the result is counted in
@@ -1746,6 +1746,22 @@ is shown read only, because the live tips keep the method they started with. If 
 after the sheet is prepared, the Qualification block says "Prepared with BANT; the call uses SPICED" with Refresh.
 One default for the call and the sheet: Essentials. With the switch off nothing of this applies and the call runs as before.
 
+**Preparation by the method (PB-112).** With the Sales call switch on, the Meeting Sheet is prepared by the call's
+method. Every criterion of the method that is not known yet gets a question in Questions for the call (the method's
+own question for that criterion, unless one about it is already there) and a row on top of the Gaps block, in the
+method's order. A row says the criterion and its state ("Budget: unknown, ask on the call" or "Budget: partly known"),
+then what is known with its source number, what is missing, where else to look (the CRM, earlier calls of this
+client, their website, LinkedIn by hand) and the question to ask. In the Qualification block an unknown criterion
+reads "Unknown, ask on the call", not "Not found", and it is not counted as not found on the right. A criterion that
+becomes known loses its row and its question; a question you edited stays, one you deleted does not come back.
+Changing the method in the Qualification header follows at once. A criterion you typed in yourself counts as known:
+its row reads "partly known" with your text. A red criterion (known, but bad, such as "No budget this year") reads
+"known, a risk". An approach method such as Challenger gets no rows and no questions: its criteria are your own moves
+on the call, not facts about the client. The live brief the tips read keeps the Sales-off wording ("Not found") and
+leaves out these rows; the method's questions stay only on the checklist and never count as answers, so a client
+question is not taken as already answered by the brief just because it holds the same question (the background lookup
+still runs). With the switch off the sheet is prepared as before.
+
 A questioning method suggests
 the next question of its sequence. Challenger tracks your own moves: a step counts as done when you made it and the
 client reacted, and the tip says "Not done yet: Teach"; it is never a score of the seller.
@@ -1767,6 +1783,21 @@ follow-up email lists the plan. Two more tips: Stakeholder (after 40% of the cal
 blocker spoke) and Price limit (red: your side offered more than a limit allows, with a phrase to walk it back). When
 the call has a HubSpot snapshot, its deal stage is matched to Discovery, Qualification, Proposal, Negotiation or
 Closing and sets which criteria are asked first; a stage that matches none changes nothing.
+
+**The call scored by its method (PB-113).** After a call with Sales on, the call page's Sales section scores each
+criterion of the call's method: 0 not covered, 1 partly, 2 covered, with a short quote (at most 20 words) and its time;
+a click on the time opens that line of the transcript. The criterion's menu has **Skip**: a criterion you left out on
+purpose counts as N/A, not as a miss (**Count it in the score again** undoes it). **Plan vs fact** compares the
+criteria planned in the prep (the ones the Meeting Sheet's Qualification block did not know yet when the call started)
+with what the call reached, as a share: plan 3, one covered and one partly gives 50%; criteria outside the plan count
+as a bonus, never as a minus. Without a Qualification block in the prep, or with one prepared for another method, it
+says "no plan from the prep". The next step
+shows its date and owner (the menu sets them) or **No next step**. **Deal risks** come from rules, not from a guess:
+no next step with a date, nobody known who decides, a stakeholder against, an objection without an answer, a
+competitor named, a price over the limit. **For the next call** lists up to 5 points: the planned criteria still open
+with their question, the objections without an answer, and agreeing on a dated next step. The same lines go to the
+Notion Sales section. The score uses what the live tracker already found during the call; there is no second model
+call. Sales off: nothing changes.
 
 Answer cards have a type: Answer, Competitor (a battlecard: "They win:", "We win:", "Trap:" with a question that
 shows your strength) or Price limit ("Limit: no more than 20% discount"). Settings > Projects > Answer cards has the
@@ -2712,7 +2743,7 @@ exception is an old Excel .xls, see below the table:
 | Google Doc | every tab: headings, lists, tables |
 | Google Sheet | every visible sheet by name (up to 20, 400 rows each); hidden sheets are skipped |
 | Google Slides | slide text and speaker notes |
-| Word (.docx) | text, headings, lists, tables, content controls (not headers and footers) |
+| Word (.docx) | text, headings, lists, tables, content controls, text boxes (not headers and footers) |
 | Excel (.xlsx), CSV | every visible sheet by name, hidden sheets skipped; cells as a table, a formula as its value, dates as dates (up to 2,000 rows a sheet) |
 | Old Excel (.xls) | through a temporary Google Sheet, deleted at once (below); read like a Google Sheet |
 | PowerPoint (.pptx) | slide text and speaker notes (hidden slides are skipped) |
@@ -2890,6 +2921,49 @@ top of Settings > AI, a red line in the menu bar panel and a red dot on the menu
 opens the key in Settings > AI. A timeout or a lost connection does not clear the mark and does not set it. Paste the
 key again (or a new one): once it passes its check, or a job on it answers again, the mark and the alerts go. The jobs
 stay on the AI they moved to; choose the key's AI again in Settings > AI if you want it back.
+
+**No credit or quota (PB-132).** A key can be valid while its account has no money left (a negative balance in Google
+AI Studio, an empty Claude or OpenAI balance), a Gemini quota can be used up, and an account can reach its plan's
+usage limit. Pacenote shows these as their own states, "no credit or quota" and, for a used-up Gemini quota, "quota
+reached", apart from "key rejected" and "not answering":
+
+- **The check.** 60 s after launch, when Get ready opens, when a preparation starts or joins the line and when a call
+  starts, Pacenote sends the smallest possible request (a one-word answer, the job's own model on an OpenAI or Gemini
+  key) to each AI the preparation, the tips and the notes use, at most once per 30 minutes per AI. It costs a fraction
+  of a cent. A real request is needed: the providers' free model lists still answer with no credit, so the key check
+  in Settings cannot see it. A lost connection, a timeout or a short rate limit changes nothing. A check that got no
+  answer, or that found the AI out (also a backup AI that no job uses now), runs again at the next of these moments,
+  so a top-up is seen there without **Check now**.
+- **Before the call.** When the AI of the notes or the tips has no credit or quota, Get ready and the menu bar panel
+  say so and name the AI that takes over (never one past its monthly spending limit in Settings > AI, which Pacenote
+  skips), preferring one that answers now ("Notes: Gemini API has no credit or quota. Claude account will make the
+  notes."), or say "Notes will not be made" when no other AI can. The menu bar icon gets a dot (red when nothing can
+  take over).
+- **During and after the call.** An AI that runs out moves the job to the next AI of the chain, the same way as a
+  rejected key, and the switch is listed like any other. The call page says which AI made the notes ("Notes made by
+  Claude account"). A 429 on an OpenAI or Gemini key that is neither a known no-credit or quota error nor a short rate
+  limit is an unknown error: that one request still goes to the next AI when one is on, so the notes are made, and
+  the key is not marked out, so no warning shows.
+- **Where to fix it.** Settings > AI (on top) and the AI status icon show the state with **Open billing page**: Claude
+  API console.anthropic.com/settings/billing, OpenAI platform.openai.com/settings/organization/billing/overview,
+  Gemini ai.studio/projects, Claude account claude.ai/settings/usage, ChatGPT account chatgpt.com/settings/usage. Once
+  you top up, the next check or request that passes clears the state.
+- **What counts** (checked against the providers' own sources on 26.11, except the Gemini billing-off and "limit: 0"
+  rules, kept from 0.9.3 and from Google's own Gemini CLI):
+  - Claude API: HTTP 400 "Your credit balance is too low to access the Anthropic API." or HTTP 402 billing_error
+    (platform.claude.com/docs/en/api/errors, code.claude.com/docs/en/errors). A 400 without that phrase is a request
+    error.
+  - OpenAI API: HTTP 429 of type insufficient_quota, whatever its code (insufficient_quota, credit_balance_exhausted,
+    organization_usage_limit_exceeded; developers.openai.com/api/docs/guides/error-codes). A plain 429
+    rate_limit_exceeded is not.
+  - Gemini API: no credit is "Your prepayment credits are depleted" (HTTP 429 RESOURCE_EXHAUSTED, on some accounts
+    HTTP 402), or billing off (FAILED_PRECONDITION). Quota reached is a 429 RESOURCE_EXHAUSTED that names a daily
+    quota or says "limit: 0" (even next to a per-minute limit), or says "exceeded your current quota" without a
+    per-minute limit. A per-minute limit alone is a short rate limit.
+  - Claude account: the plan's usage limit in its own words (usage limit, 5-hour, session or weekly limit, out of
+    usage), and "Credit balance is too low"; any other limit (a rate, context, output or file size limit) is not.
+    ChatGPT account: its own words (usage limit, hit your limit, purchase more credits).
+  - Logs and analytics name only the AI and the state, never a key, a balance or the text of a request.
 
 **The status icon.** On Home (top bar, next to the setup pill) and in the tips window header:
 
@@ -3123,7 +3197,12 @@ teams, organization projects and invites are managed in the Pacenote console, no
 
 - **Invites.** When someone invites your email to an organization, a line on Home and in Settings > Account says
   who invited you and where: **Join...** or **Decline**. Joining asks once whether new calls go there ("Use Acme for
-  new calls", on). Calls you already made stay in your personal space. The server sends no emails about invites.
+  new calls", on). Calls you already made stay in your personal space. The server sends no emails about invites yet.
+  The app is ready for the invitation email (PB-14): its Accept link `pacenote://invite/<id>` brings Pacenote forward
+  on Settings > Account with your open invites (after sign-in if the app was closed, within 3 minutes of the click),
+  and you join there with **Join...**; the link alone never joins. An invite that is no longer open (an invite link
+  works for 14 days, or it was answered, withdrawn or sent to another email) opens Home with a notice asking the
+  person who invited you to send a new one. A damaged invite link shows the same notice, not the one about calls.
 - **Where calls go.** Settings > Account > Organizations lists your personal space and every organization you are
   in, with your role and plan, and **New calls go to** (shown with more than one). A call keeps its organization once
   it is on the server; if you leave an organization (or it is deleted), its calls come back to your personal space.
@@ -3144,6 +3223,14 @@ teams, organization projects and invites are managed in the Pacenote console, no
   looks for all its words in the titles, summaries, decisions, tasks and risks of the calls that are not private,
   in the period you picked (the latest 2000 calls; pick a shorter period for more). The team's calls are kept in
   memory only and never written to your Mac.
+- **Sales scorecard in the Team tab (PB-113).** A sales call that is not private also sends the server its score by
+  the method: each criterion's score with its short quote (at most 20 words) and time, plan vs fact, whether the next
+  step has a date and an owner, and the kinds of the deal risks. Never what is known, the objections, the next step's
+  text, date or owner or the stakeholders' names; a short quote is what was said on the call, so it may still hold a name.
+  The colleague's call page then has a **Sales** section with that scorecard and the deal risk kinds, a call row shows "plan 50%", and above
+  the list **Sales calls: plan vs fact by rep** shows each person's share and its trend by week for the calls in the
+  list. It scores the call against the method, not the person. It needs a server that keeps the sales part; an older
+  server skips it and the rest of the call syncs as before.
 - **Who viewed my calls (0.20.0).** When a team lead or C-level sees your calls, Settings > Account > **Who viewed my
   calls** lists who opened which of your calls in the last 90 days. Opening a colleague's call, the team overview
   (once a day) and each search are recorded on the server; a search is recorded with the number of results, never
@@ -3328,6 +3415,18 @@ teams, organization projects and invites are managed in the Pacenote console, no
   where Start was pressed; its end says which preparation the call had: none, the chosen one, one Pacenote picked up
   by itself, or one that finished during the call. Never its name or text. Up to version 0.27.2 "has a brief" was
   always "no" (fixed in PB-89), so earlier numbers of it say nothing.
+  Call and tip quality (PB-93): once a call's quality file (`<stem>.quality.json`, on this Mac) is final, one
+  `call_quality` goes with the call's numbers: tips shown, how many came late, the delay (median and 90th
+  percentile, in seconds), retracted tips, your own ratings, questions asked and left open, the call type, its length
+  and its preparation, and why it was or was not scored (a code such as `short` or `no_brief`). On a scored call it
+  also carries the scores (average usefulness, shares of timely, correct and concrete tips), the scoring AI's provider
+  and model, and one `tip_scored` per scored tip (20 at most): kind, usefulness 1 to 5, on time, correct (yes, no,
+  unknown), concrete, repeated, a reason from a fixed list, the delay and your own rating of it. Never the words of
+  the call, the tip's text, the scoring AI's written reason or which tip it was. Scores go only with both Help improve
+  Pacenote and Rate tips on some calls on; an organization that turns analytics on gets the call's numbers, not the
+  scores. A scoring that one of these switches stopped while it waited or ran sends no scores at all, even after the
+  switch is back on: its call goes as not scored, with the switch as the reason. Each call is sent once (the file records it): the app looks for final quality files of the last 14 days at
+  launch and every hour. Only Pacenote staff see these events.
 
 ### 14.1z11 First run and readiness of a call (0.24.1, beta)
 
@@ -3381,6 +3480,14 @@ recorded" with why: the model was still loading, the recorder did not start, or 
 every run of a log starts with a header (date and time zone, app, Python and packages, macOS, the call), lines carry
 the date, files are appended and rotated by size. Help > Export diagnostics saves a zip of logs/ and state/ with the
 versions and the components; the home folder is written as ~ and anything that looks like a key is cut.
+Since PB-99 app.log also notes a moment the app could not answer a click for more than about 350 ms (often from 250 ms), as
+`stall: main thread busy 412 ms (screen home)` (the screen's name only, never a call title).
+
+**Start call answers at once.** Start call (on Home, in its "Start tips for this call" banner, on a call's page and in
+Get ready) shows Starting… (with a small spinner on most of these buttons) the moment it is clicked and takes no second
+click until the call has started or said why it cannot; the checks before a call (the audio helper, Local AI) no longer
+freeze the window. A second click on Get ready brings the window that is already open to the front, with what was typed
+in it, instead of opening another one.
 
 **A participant's voice is named right away.** When a voice matches a person in the voice library closely (cosine
 0.72 or more, clearly ahead of the next person) and that person is a participant of this call (Start call or the
@@ -3548,6 +3655,27 @@ python -m livetips_m0.judge --config <cfg.json> --md <project folder>/live/<call
 
 `report` gives the tip count, latency and cost of each side; `judge` is a blind quality judge
 that scores every tip of both sides 1 to 5 without knowing which side wrote it.
+
+**Quality numbers of every call (PB-91).** After every call the app writes `<call>.app.quality.json` (in `.work/`)
+from the call's own files, with no AI and no network, in the background once the tips engine has ended (the notes
+never wait for it). `local` holds: tips shown and by kind, retracted; lag from the trigger line to the moment the card
+first appeared (its short first line when the tip comes in two steps, not the full tip; p50, p90, late = over 20 s,
+capped at 600 s) for every card and, as `tip_lag_*`, for the tips the engine offered
+from a trigger line only (tips, 📌 fact cards and answers, not answers to your typed questions or to HELP NOW; the speech, the wrap-up and HELP NOW carry their own time as the trigger); topics and repeats over
+those tips (a tip whose topic the engine counts as the same as an earlier tip's, `repeats_per_topic`); your ratings (the last per card: used, partly, not useful), pinned and
+hidden cards, the questions you typed (not Shorter, which is counted apart as `shorter`, and not the app's own "refresh context"), HELP NOW; questions to you (`asks`, open at the end, and not heard because the mic
+was muted). `call` holds the lines, the other side's lines, the muted seconds, the minutes, the call type and the
+preparation. The file stays on this Mac (call sync does not send it) and moves with the call. Its numbers go with
+product analytics as `call_quality` (PB-93, above) only once the file is final, which needs the call's scoring
+decision from the judge step (CQ3); until then nothing from it is sent. To measure a saved or replayed call the same
+way:
+
+```bash
+python -m livetips_m0.quality --md <project folder>/live/<date>-<title>/<call>.app.md [--write]
+```
+
+A rerun with `--write` keeps the minutes, call type, brief and sheet the app wrote at the call's end. Thresholds:
+`rules/quality.yaml > local`. The scoring by an AI judge (CQ3) comes in a later step.
 
 ### 14.4 Shortcuts
 

@@ -322,6 +322,9 @@ public struct FactValue: Codable, Equatable {
     public var key: String?
     public var owner: String?
     public var due: String?
+    /// PB-112 (SX5): a criterion of the call's method nobody knows yet (Sales on): the question to ask instead of
+    /// "Not found" (sheet/method_gaps.py).
+    public var ask: String? = nil
 }
 
 public struct SheetSource: Codable, Equatable, Identifiable {
@@ -586,7 +589,7 @@ public enum MeetingSheetIO {
     static let keyTree = KeyTree(known: Set(MeetingSheet.CodingKeys.allCases.map(\.rawValue)), children: [
         "blocks": KeyTree(known: Set(SheetBlock.CodingKeys.allCases.map(\.rawValue)), children: [
             "facts": KeyTree(known: Set(SheetFact.CodingKeys.allCases.map(\.rawValue)), children: [
-                "value": KeyTree(known: ["level", "key", "owner", "due"], children: [:]),
+                "value": KeyTree(known: ["level", "key", "owner", "due", "ask"], children: [:]),
                 "locator": KeyTree(known: ["quote", "line", "page", "url", "slide", "cell"], children: [:]),
             ]),
         ]),
