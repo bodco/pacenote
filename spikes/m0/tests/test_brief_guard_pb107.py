@@ -332,20 +332,24 @@ def test_the_goal_card_comes_when_the_other_side_opens_its_topic(tmp_path):
     _feed(eng, clock, "[10:00:10] Other [S2] (en): Can we talk about an hourly support contract?", 2, 36010)
     _feed(eng, clock, "[10:00:30] Other [S2] (en): The support contract, hourly, how would it work?", 3, 36030)
     tips, timing = _out(tmp_path)
-    cards = [t for t in tips if t.get("card") == "brief-goal"]
+    cards = [t for t in tips if _goal(t)]
     assert len(cards) == 1 and cards[0]["src"] == "10:00:10" and cards[0]["gist"].startswith("🎯 Your ask: ")
     assert [s for s in timing if s.get("outcome") == "goal_card"]
     eng.speakers.side = lambda line: "team"                     # a teammate opening it is no cue
     eng.goal_card_at = -1e9
     _feed(eng, clock, "[10:06:00] Other [S1] (en): About the hourly support contract, I think we wait.", 4, 36360)
-    assert len([t for t in _out(tmp_path)[0] if t.get("card") == "brief-goal"]) == 1
+    assert len([t for t in _out(tmp_path)[0] if _goal(t)]) == 1
+
+
+def _goal(t):
+    return str(t.get("card") or "").startswith("brief-goal")
 
 
 def test_no_goal_card_on_an_interview_call(tmp_path):
     eng, clock = _engine(tmp_path, _tip("ok"))
     assert eng.set_meeting({"call_type": "interview", "hiring_role": "coach"})
     _feed(eng, clock, "[10:00:10] Other [S2] (en): Can we talk about an hourly support contract?", 1, 36010)
-    assert not [t for t in _out(tmp_path)[0] if t.get("card") == "brief-goal"]
+    assert not [t for t in _out(tmp_path)[0] if _goal(t)]
 
 
 # ---------- acceptance 7: the replay of a saved call ----------
@@ -462,12 +466,13 @@ def test_the_gist_keeps_the_rules_too(tmp_path):
 
 
 def test_each_goal_card_is_a_new_card(tmp_path):
-    """Item 4: the window keys a card by its uid (else by "card"), so a second goal card replaced the first."""
+    """Item 4: the window keys a card by its uid (else by "card"), so a second goal card replaced the first. Round 2:
+    the window also holds the same "card" name back for 10 minutes (feed.js cardPasses), so the name differs too."""
     eng, clock = _engine(tmp_path, _tip("ok"))
     _feed(eng, clock, "[10:00:10] Other [S2] (en): Can we talk about an hourly support contract?", 1, 36010)
     _feed(eng, clock, "[10:06:10] Other [S2] (en): Back to the hourly support contract.", 2, 36370)
-    cards = [t for t in _out(tmp_path)[0] if t.get("card") == "brief-goal"]
-    assert len(cards) == 2 and len({c["uid"] for c in cards}) == 2
+    cards = [t for t in _out(tmp_path)[0] if _goal(t)]
+    assert len(cards) == 2 and len({c["uid"] for c in cards}) == 2 and len({c["card"] for c in cards}) == 2
 
 
 def test_the_switch_takes_a_plain_true_or_false(tmp_path):
@@ -528,3 +533,80 @@ def test_a_tip_that_promises_an_update_is_shown(tmp_path):
     tips, timing = _out(tmp_path)
     assert [t["phrase"] for t in _shown(tips)] == ["I will update you on Gatewall on Monday."]
     assert not [s for s in timing if s.get("outcome") == "brief_rule"]
+
+
+# ---------- review round 2 ----------
+def test_a_date_for_another_clause_is_no_date_of_the_topic(g):
+    """Blocker: the topic was matched over the whole phrase, so a date for other work next to the topic cut the card
+    ("On Phase 4 let's talk separately, I will send the recap by Friday" was dropped as brief_rule)."""
+    for phrase in ("On Phase 4 let's talk separately, I will send the recap by Friday.",
+                   "Phase 4 is separate and I will send the recap by Friday.",
+                   "Phase 4 is a separate call. I will send the Gatewall recap by Friday.",
+                   "Phase 3 took 120 hours. Phase 4 we discuss on a separate call."):
+        same(g, phrase)
+    # a value named after the topic is still the topic's, in any clause or sentence after it
+    assert kept(g, "That is planned for Phase 4. The estimate is about 30 hours.") == "That is planned for Phase 4."
+    assert kept(g, "Phase 4 is planned next. The development will take about 40 hours.") == "Phase 4 is planned next."
+    assert kept(g, "Phase 4 is next. The whole thing would cost about $20,000.") == "Phase 4 is next."
+    for phrase in ("Regarding Phase 4, the work is around 40 hours.", "Phase 4, we can start it next week.",
+                   "Phase 4 starts next week, let's have a call.", "We will send you Phase 4 by Friday."):
+        assert kept(g, phrase) == "", phrase
+
+
+def test_once_it_is_done_waits_on_what_the_sentence_names(g):
+    """Blocker: "once it is done" was read as the done fact in progress whatever "it" stood for."""
+    same(g, "I will send the Gatewall report once it is done.")
+    # "it" with nothing else named is the done fact: still a slip
+    assert kept(g, "Gatewall was updated. I will confirm once it is done.") == "Gatewall was updated."
+
+
+def test_a_date_for_another_clause_keeps_the_tip_in_the_engine(tmp_path):
+    eng, clock = _engine(tmp_path, _tip("On Phase 4 let's talk separately, I will send the recap by Friday."))
+    _feed(eng, clock, ASK, 1, 36012)
+    tips, timing = _out(tmp_path)
+    assert [t["phrase"] for t in _shown(tips)] == ["On Phase 4 let's talk separately, I will send the recap by Friday."]
+    assert not [s for s in timing if s.get("outcome") == "brief_rule"]
+
+
+def _answer(phrase, gist="🔎 Phase 4"):
+    def resp(model, user):
+        if "ROLE classify" in user:
+            return json.dumps({"need_tip": False})
+        if "queries" in user and "search queries" in user:
+            return json.dumps({"queries": ["phase 4"]})
+        return json.dumps({"gist": gist, "level": "info", "phrase": phrase})
+    return resp
+
+
+@pytest.mark.parametrize("kind,text", [("ask", "What do we say about Phase 4?"), ("sos", ""),
+                                       ("find", "find the Phase 4 spec")])
+def test_on_request_cards_lose_the_sentence_never_the_card(tmp_path, kind, text):
+    """The PM's typed question, HELP NOW and the folder search through on_request: the card is written, the sentence
+    that names hours for Phase 4 is gone and the span says so."""
+    eng, clock = _engine(tmp_path, _answer("Phase 4 is about 40 hours. Let's set a separate call for it."))
+    clock["t"] = 36050
+    eng.on_request(kind, text)
+    _wait(eng)
+    tips, timing = _out(tmp_path)
+    cards = [t for t in tips if "Let's set a separate call" in str(t.get("phrase"))]
+    assert len(cards) == 1, tips
+    assert cards[0]["phrase"] == "Let's set a separate call for it."
+    assert any((s.get("brief_guard") or {}).get("kinds") == ["name"] for s in timing if s.get("request") == kind)
+    assert not [s for s in timing if s.get("outcome") == "brief_rule"]
+
+
+def test_parsing_a_long_brief_stays_fast(cfg):
+    """The terms of every fact line were recomputed for every rule (3.3 s on this 35k brief). Now once per line: the
+    count of terms() calls grows with the lines, not with lines times rules (a count, not a time: the machine is
+    shared)."""
+    lines = [f"- **Item {i}:** Service{i} оновлено 1{i % 9}.03, ticket {i} closed." for i in range(400)]
+    rules = [f"- **Topic{i}:** Про Topic{i} не називаємо цін і дат." for i in range(200)]
+    brief = "\n".join(["## Project context"] + lines + ["## Red lines"] + rules)
+    calls = []
+    real = bg.Guard.terms
+    bg.Guard.terms = lambda self, text: (calls.append(1), real(self, text))[1]
+    try:
+        bg.Guard(brief, DAY, cfg)
+    finally:
+        bg.Guard.terms = real
+    assert len(calls) < 10 * (len(lines) + len(rules)), len(calls)

@@ -3180,7 +3180,9 @@ side) is checked against the brief before it is shown:
   не називаємо цін, годин і дат" or "Do not promise anything for free beyond the first update" become rules. A sentence that names
   what the brief forbids (a banned name, hours or a price or a date for the topic, free work beyond the exception)
   is cut. A sentence that only repeats the rule ("we do not mention it"), a question and a negated promise ("I will
-  not promise a date") pass. A value the brief itself gives on another topic (the plan price) is no slip.
+  not promise a date") pass. A value the brief itself gives on another topic (the plan price) is no slip. The topic
+  is taken from the part of the sentence that names the hours, the price or the date: a date for other work next to
+  the topic is no slip ("On Phase 4 let's talk separately, I will send the recap by Friday").
 - **Dates.** "Today" and "yesterday" in a sentence about a fact the brief dates (a fix done on March 12) stay only when
   they match the call date; otherwise the explicit date replaces them ("updated yesterday" on a call of March 12 about
   that fix becomes "updated on March 12"). A version number in the brief ("updated to version 8.3", "Node 20.11") is
@@ -3189,7 +3191,7 @@ side) is checked against the brief before it is shown:
 - **Done is done.** A fact the brief gives as done (a server updated, a webhook removed) is never said as in progress
   ("we are patching it now"). An open side of the same service the brief names (the price sync of a billing service
   next to its fixed webhook) is not touched, and neither is a follow-up on other work for that service ("I will
-  update you on it on Monday", "we are working on its documentation").
+  update you on it on Monday", "we are working on its documentation", "I will send the report once it is done").
 - **No date for what waits on others.** For what the brief says is waiting on someone else (a vendor that does not
   answer, "waiting for their approval", "outside our control") no phrase promises a date ("I will get you a date for
   it today"); your own follow-up ("I will come back to you by Friday") stays.

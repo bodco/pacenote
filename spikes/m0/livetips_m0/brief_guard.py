@@ -106,6 +106,8 @@ INPROG_STATE = re.compile(r"\b(?:is|are) being (?:patched|fixed|updated|upgraded
 INPROG_IT = re.compile(r"\bonce it is done\b|\bwhen (?:it is|it's) (?:done|fixed|ready)\b", re.I | re.U)
 OBJ_END = re.compile(r"[,;:.!?]|\s(?:on|for|as|and|once|by|in|at|with|after|before|until|when|so|to|this week|"
                      r"і|й|та|на|для|до|коли|після)\s", re.I | re.U)
+FOLLOW_UP = {"i", "we", "will", "ll", "i'll", "we'll", "can", "confirm", "let", "know", "tell", "inform", "notify",
+             "come", "back", "write", "ping", "follow", "up", "and", "then", "as", "soon", "in", "writing", "also"}
 OBJ_YOU = {"you", "them", "everyone", "everybody", "us", "him", "her", "client", "clients", "вас", "вам", "тебе", "клієнта"}
 OBJ_PRON = {"it", "this", "that", "these", "those", "його", "її", "це", "їх"}
 OBJ_FILL = {"the", "our", "your", "their", "a", "an", "now", "still", "currently", "right", "again", "yet", "all",
@@ -126,6 +128,12 @@ UNTIL = re.compile(r"\s(?:до|until|before|поки)\s", re.I | re.U)
 WINDOW = re.compile(r"\b(?:within|in|after|протягом|через)\s+(?:the\s+)?(?:next\s+)?$", re.I | re.U)
 WILL_BE = re.compile(r"\b(?:will be|'ll be|is going to be|буде|запрацює|запустимо)\b", re.I | re.U)
 YEAR = re.compile(r"\b(20\d\d)\b")
+# review round 2: the clause a value is named in, and our own follow-up a date may belong to
+CLAUSE = re.compile(r"[^,;]+")
+FOLLOWUP_DATE = re.compile(r"\b(?:i will|i'll|we will|we'll|let me|i can|we can|i am going to|i'm going to)\s+"
+                           r"(?:\w+\s+){0,2}?(?:send|confirm|come back|get back|follow up|share|write|update you|"
+                           r"circle back|recap)\b|\b(?:надішлю|надішлемо|підтверджу|підтвердимо|повернусь|повернуся|"
+                           r"повернемося|напишу|напишемо)\b", re.I | re.U)
 MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
           "November", "December"]
 
@@ -288,10 +296,12 @@ class Guard:
             for who in PEOPLE_MARK.findall(txt):
                 self.people |= {w.lower() for w in re.findall(r"\b[A-Z][a-z]{2,}\b", who)}
         rule_lines = {i for i, (lab, txt, _) in enumerate(lines) if SAY.search(txt) or PROMISE.search(txt)}
-        for i, (lab, txt, _) in enumerate(lines):
-            if i not in rule_lines:
-                for t in self.terms(lab + " " + txt):
-                    self.freq[t] = self.freq.get(t, 0) + 1
+        # review round 2: each fact line's terms and numbers once (they were recomputed for every rule and line)
+        facts = [(self.terms(lab + " " + txt), set(re.findall(r"\d+", txt.replace(",", ""))))
+                 for i, (lab, txt, _) in enumerate(lines) if i not in rule_lines]
+        for ts, _ in facts:
+            for t in ts:
+                self.freq[t] = self.freq.get(t, 0) + 1
         n = 0
         for lab, txt, conflict in lines:
             for sent in SENT.split(txt):
@@ -304,9 +314,9 @@ class Guard:
             self._facts(lab, txt, conflict)
         for r in self.rules:                      # a value the brief states on another topic is a fact, not a slip
             if r.kind == "name":
-                for i, (lab, txt, _) in enumerate(lines):
-                    if i not in rule_lines and len(r.topic & self.terms(lab + " " + txt)) < max(1, r.need):
-                        r.allowed |= set(re.findall(r"\d+", txt.replace(",", "")))
+                for ts, nums in facts:
+                    if len(r.topic & ts) < max(1, r.need):
+                        r.allowed |= nums
                 r.allowed -= r.topic                  # "Phase 3 takes 3 hours" names the hours all the same
         self._goal(brief, lines)
 
@@ -490,10 +500,16 @@ class Guard:
                         out.append(r)
                         break
             elif r.kind == "name":
-                named = (("#hours" in r.values and self._new_value(HOURS_VALUE, sent, r))
-                         or (r.values & {"#price", "#budget"} and self._new_value(PRICE_VALUE, sent, r))
-                         or ("#date" in r.values and dated and not question and not self._past(sent)))
-                if named and len(r.topic & phrase_terms) >= r.need:
+                at, date = None, False            # where the sentence names the value (hours, a price, a date)
+                if "#hours" in r.values:
+                    at = self._new_value(HOURS_VALUE, sent, r)
+                if at is None and r.values & {"#price", "#budget"}:
+                    at = self._new_value(PRICE_VALUE, sent, r)
+                if at is None and "#date" in r.values and dated and not question and not self._past(sent):
+                    at, date = dv.start(), True
+                # review round 2: the topic said before the value, not anywhere in the phrase ("On Phase 4 let's talk
+                # separately, I will send the recap by Friday" names no date for Phase 4)
+                if at is not None and len(r.topic & self._value_context(sents, i, at, date)) >= r.need:
                     out.append(r)
                 elif ("#date" in r.values and promised and "#date" in st and len(r.topic & st) >= r.need):
                     out.append(r)
@@ -532,8 +548,6 @@ class Guard:
         webhook") or the state's subject ("Gatewall is not upgraded yet") is the done fact itself: its subject, a
         pronoun or the words of that subject's own done fact. Review round 1: "I will update you on Gatewall",
         "working on the Gatewall documentation", "the Gatewall config change is in progress" are other work."""
-        if INPROG_IT.search(low):
-            return True                           # "once it is done": the subject is the sentence's own
         own = self._subjects_near(sents, i, done)
         known = set(own)
         for s in own:
@@ -542,6 +556,13 @@ class Guard:
         def is_fact(words: List[str]) -> bool:
             words = [w for w in words if w not in OBJ_FILL and w not in OBJ_PRON]
             return not (self.terms(" ".join(words)) - known - self.people - ACTION)
+
+        it = INPROG_IT.search(low)
+        # "once it is done": "it" is the done fact unless the sentence names other work it may stand for (review round
+        # 2: "I will send the Gatewall report once it is done" waits on the report)
+        if it and is_fact([w for w in TOKEN.findall(low[:it.start()] + " " + low[it.end():])
+                           if w not in FOLLOW_UP and w not in OBJ_YOU]):
+            return True
 
         for m in INPROG_STATE.finditer(low):
             if is_fact(TOKEN.findall(re.split(r"[,;:]", low[:m.start()])[-1])):
@@ -562,15 +583,33 @@ class Guard:
         return False
 
     @staticmethod
-    def _new_value(rx, sent: str, r: Rule) -> bool:
-        """The sentence names a value (hours, a price) the brief does not give as a fact of another topic."""
+    def _new_value(rx, sent: str, r: Rule) -> Optional[int]:
+        """Where the sentence names a value (hours, a price) the brief does not give as a fact of another topic."""
         for m in rx.finditer(sent):
             if WINDOW.search(sent[:m.start()]):
                 continue                          # "a recap within 24 hours": a follow-up window, not the estimate
             nums = set(re.findall(r"\d+", m.group().replace(",", "")))
             if not nums or not nums <= r.allowed:
-                return True
-        return False
+                return m.start()
+        return None
+
+    def _value_context(self, sents: List[str], i: int, at: int, date: bool = False) -> Set[str]:
+        """The terms a value at `at` of sentence i can be said about: the phrase up to the end of the value's clause,
+        never what comes after it ("Phase 3 took 120 hours. Phase 4 we discuss on a separate call"). A date in our own
+        follow-up ("..., I will send the recap by Friday") is about the follow-up, unless the topic is named between
+        the promise and the date ("we will send you Phase 4 by Friday")."""
+        sent = sents[i]
+        end = next((m.end() for m in CLAUSE.finditer(sent) if m.start() <= at < m.end()), len(sent))
+        if date:
+            cue = None
+            for cue in FOLLOWUP_DATE.finditer(sent[:at]):
+                pass
+            if cue is not None:
+                return self.terms(sent[cue.start():at])
+        ctx = self.terms(sent[:end])
+        for s in sents[:i]:
+            ctx |= self.terms(s)
+        return ctx
 
     def _past(self, sent: str) -> bool:
         """A date before the call ("in December 2025", "on 18.11"): a past fact, not a date named for the future."""

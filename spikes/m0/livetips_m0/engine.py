@@ -835,7 +835,7 @@ class Engine:
         self._bg_text: Optional[str] = None
         self._bg_lock = threading.Lock()      # its own: callers may hold self.lock or diet_lock
         self.goal_card_at = -1e9
-        self.brief_guard()                    # parsed at the start (tens of ms on a long brief), never on a tip
+        self.brief_guard()                    # parsed at the start (about 0.1 s on a 35k brief), never on a tip
         self.diet_lock = threading.Lock()     # diet check + "shown" bookkeeping are one step
         # Names the PM gave to voices in the tips window (<stem>.speakers.json, written by the recorder).
         self.speakers = SpeakerNames(cfg.get("speakers_file"))
@@ -1613,9 +1613,11 @@ class Engine:
         uk = self._ui_uk()
         t = s_to_hms(now)
         gist = ("🎯 Твоя мета: " if uk else "🎯 Your ask: ") + g.goal
-        # a uid per line: the tips window keys a card by its uid, so a later goal card is a new card (review round 1)
-        self.out_tips.write({"schema_version": 1, "engine": "app", "kind": "card", "card": "brief-goal",
-                             "uid": "goal" + str(line.t).replace(":", ""),
+        # a uid and a card name per line: the tips window keys a card by its uid and holds the same card name back for
+        # 10 minutes (feed.js cardPasses), so a later goal card is a new card (review rounds 1 and 2)
+        stamp = str(line.t).replace(":", "")
+        self.out_tips.write({"schema_version": 1, "engine": "app", "kind": "card", "card": "brief-goal-" + stamp,
+                             "uid": "goal" + stamp,
                              "level": "orange", "gist": gist[:160], "src": line.t, "t": t, "at": t,
                              "note": "мета з брифу" if uk else "goal from the brief"})
         self.out_timing.write({"line_id": line.line_id, "src": line.t, "outcome": "goal_card", "emit_at": now})
