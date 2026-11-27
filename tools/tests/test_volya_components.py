@@ -303,8 +303,8 @@ def test_gallery_shows_the_variants_and_states():
 
 # --- acceptance: no screen changes yet ---
 
-def test_no_screen_uses_the_components_yet():
-    # Step 3 and 4 of PB-74/75 (screens) delete this test when the first screen takes a component.
+def test_components_are_referenced_only_from_the_volya_folder():
+    # PB-77: screens take the components through their Volya layout files (Sources/LiveTips/Volya), never from the old layouts.
     pattern = re.compile(r"\b(?:" + "|".join(NAMES) + r")\(|VolyaGallery|VolyaAccentStore|\bVM\.")
     users = [str(p.relative_to(ROOT)) for p in SRC.rglob("*.swift") if VOLYA not in p.parents and pattern.search(p.read_text())]
     assert users == [], users

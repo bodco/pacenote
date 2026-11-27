@@ -5,6 +5,14 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Volya layout on the Home window (PB-77, group 1 of the app screens, step 4 of 4 started).** With Volya on, Home no
+  longer keeps today's layout in new colours: the tabs are chips, the next call is one white card (the time to it and
+  its state are chips, there is no big number), the rest of today is a second card, Recent calls is a white card with a
+  state chip per call, and This week is the one deep blue panel (a glass card in Dark). "Nothing else today" shows
+  only its one existing line, and End call is a plain link, not red. Same data and same buttons as before, only the
+  layout differs. Roadbook and Broadsheet are unchanged. Still on the current layouts in Volya: the menu bar panel,
+  Tracker, Insights, Past calls, Team, the notices and Ask bars and the AI status list (the rest of group 1), then call
+  pages, preparation, Settings and onboarding (groups 2 to 5).
 - **Tips stop repeating the same answer (PB-105).** When the other side kept asking about one subject, a card with
   the same answer came every 10 to 30 seconds (on one client call 64 tips and answers, up to 18 on one subject). Now
   a topic that got a card in the last 3 minutes gets another only when the other side asks again with new wording or a

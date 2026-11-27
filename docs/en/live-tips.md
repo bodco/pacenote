@@ -1724,6 +1724,15 @@ number and the slide track); in the split view the slide pane is a rounded frame
 After the call view are glass cards (a gradient and a thin border, no blur, so the window stays cheap during a call). The
 floating strip is 60 pt wide with 42 pt buttons, and the What to record picker has rounded lists and previews with a 2 pt
 turquoise frame on the chosen row. Roadbook and Broadsheet look as before.
+**Volya on Home (PB-77, group 1 of the app screens, Home window).** With Volya on, Home has its own layout: tabs
+(Home, Tracker, Team, Console) are chips with the open one in turquoise, the main button says "New call" with an arrow, and
+the next call is one white card: the time to it and its state are chips (no big number), then the title, the people, the
+brief line and the buttons. The rest of today is a second card with a row and a state chip per call. Nothing else today
+shows only the one line Pacenote already has for it. Recent calls is a white card with a chip for the state of each
+call's notes; This week is the one deep blue panel (a glass card in Dark) with calls, hours and prepared calls as small
+chips and the AI spend under it. End call is a plain link, never red. The rest of the app screens (the menu bar,
+Tracker, Insights, Past calls, Team, notices and the AI status list, then groups 2 to 5) follow in the next steps and
+keep their current layouts until then. Roadbook and Broadsheet look as before.
 
 **Windows and navigation.** Pacenote windows never join a tab group. The call page, a series, a transcript and
 Statistics open inside Home; Back (or Command-[) returns. The follow-up email is a tab of the call page (0.25).

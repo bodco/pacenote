@@ -396,14 +396,19 @@ struct HomeRecentRow: View {
     var onHide: () -> Void
     @Environment(\.pnTheme) private var t
 
-    var body: some View {
+    /// What a row says (shared with the Volya layout): the state of its notes, its word and the line under the title.
+    static func facts(_ r: CallHistory.Record) -> (kind: HomeTag, tag: String, sub: String) {
         let transcribed = (r.lines ?? 1) > 0
         let notes = transcribed && RecentCard.summary(r.file) != nil
         let kind: HomeTag = !transcribed ? .notReady : notes ? .ready : .neutral
         let tag = L(!transcribed ? "home.tag.notTranscribed" : notes ? "home.tag.notesReady" : "home.tag.transcriptOnly")
         let mins = r.minutes.map { L("call.page.minutes", ["n": "\(max(1, Int($0.rounded())))"]) } ?? ""
         let sub = [r.project, mins, RecentCard.counts(OutcomeCache.shared.outcome(r.file))].filter { !$0.isEmpty }.joined(separator: " · ")
-        let series = CallPageView.series(of: r).count
+        return (kind, tag, sub)
+    }
+
+    var body: some View {
+        let (kind, tag, sub) = Self.facts(r)
         Button { CallPageWindow.show(file: r.file) } label: {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(Self.day(r.start)).font(t.homeMono(12)).foregroundStyle(PN.C.text3).frame(width: 86, alignment: .leading)
@@ -426,16 +431,20 @@ struct HomeRecentRow: View {
         }
         .buttonStyle(.plain)
         .help(L("home.recent.help.page"))
-        .contextMenu {
-            if let u = r.notionURL.flatMap({ URL(string: $0) }) { Button(L("home.recent.notion")) { NSWorkspace.shared.open(u) } }
-            Button(L("home.recent.transcript")) { TranscriptWindow.show(file: r.file) }
-            Button(L("call.page.followup")) { FollowUpWindow.show(file: r.file) }
-            if series > 1 { Button(L("call.page.series", ["n": "\(series)"])) { SeriesWindow.show(record: r) } }
-            Button(L("home.recent.finder")) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: r.file)]) }
-            Button(L("reassign.menu")) { ReassignPanel.show(file: r.file) }
-            Divider()
-            Button(L("home.recent.hide"), action: onHide)
-        }
+        .contextMenu { Self.menuItems(r, onHide: onHide) }
+    }
+
+    /// The row's context menu (shared with the Volya layout).
+    @ViewBuilder static func menuItems(_ r: CallHistory.Record, onHide: @escaping () -> Void) -> some View {
+        let series = CallPageView.series(of: r).count
+        if let u = r.notionURL.flatMap({ URL(string: $0) }) { Button(L("home.recent.notion")) { NSWorkspace.shared.open(u) } }
+        Button(L("home.recent.transcript")) { TranscriptWindow.show(file: r.file) }
+        Button(L("call.page.followup")) { FollowUpWindow.show(file: r.file) }
+        if series > 1 { Button(L("call.page.series", ["n": "\(series)"])) { SeriesWindow.show(record: r) } }
+        Button(L("home.recent.finder")) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: r.file)]) }
+        Button(L("reassign.menu")) { ReassignPanel.show(file: r.file) }
+        Divider()
+        Button(L("home.recent.hide"), action: onHide)
     }
 
     /// "Mon 16 Nov"
