@@ -99,7 +99,8 @@ def func_body(src, signature):
 
 def test_the_actions_run_the_real_calls_and_both_layouts_share_them():
     """Review PB-77 r1: emptying New call or End call must fail a test. Each action is one HomeView method that does the
-    work, and each button of both layouts calls that method (not a copy, not an empty closure)."""
+    work. Every Volya button calls that method; the other layout shares End call and Open sheet, and its New call and
+    Plan a call buttons (unchanged from before PB-77) call StartCallWindow directly, so each of those sites is pinned."""
     code = strip_comments(VOLYA_HOME)
     wiring = {
         'VButton(L("home.callNow"), kind: .primary, arrow: true, symbol: "plus", height: VM.buttonInline) { newCallNow() }': "newCallNow",
@@ -127,6 +128,19 @@ def test_the_actions_run_the_real_calls_and_both_layouts_share_them():
     assert "HomeLink(L(\"home.hero.endCall\"), size: 15, color: PN.C.recText) { endCall() }" in HOME
     assert "Button(hasBrief ? L(\"home.hero.openSheet\") : L(\"bb.prepareNow\")) { openLiveSheet() }" in HOME
     assert HOME.count("app.askEndCall(from: .window)") == 1 and VOLYA_HOME.count("askEndCall") == 0
+    # the other layout (kept from before PB-77) starts and plans calls directly; pin every site so an emptied one fails
+    old = strip_comments(HOME)
+    for site in (
+        'HomeIconButton(symbol: "calendar.badge.plus", label: L("home.planCall")) { StartCallWindow.show(delegate: app, planOnly: true) }',
+        'Button(L("home.planCall")) { StartCallWindow.show(delegate: app, planOnly: true) }\n',
+        'Button { StartCallWindow.startNow(delegate: app) } label: {',
+        'heroPrimary(L("home.startCallNow"), glyph: "⌘N") { StartCallWindow.startNow(delegate: app) }',
+        'Button(L("home.planCall")) { StartCallWindow.show(delegate: app, planOnly: true) }.buttonStyle(',
+        'Button(L("home.planByHand")) { StartCallWindow.show(delegate: app, planOnly: true) }',
+    ):
+        assert site in old, site
+    assert old.count("{ StartCallWindow.startNow(delegate: app) }") == 4      # 3 buttons + newCallNow
+    assert old.count("{ StartCallWindow.show(delegate: app, planOnly: true) }") == 5      # 4 buttons + planCall
     # no do-nothing action: the only empty closure is the disabled running button
     empties = re.findall(r"[^\n]*\)\s*\{\s*\}[^\n]*", code)
     assert all("isRunning: true" in e and ".disabled(true)" in e for e in empties), empties
