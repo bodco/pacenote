@@ -9,8 +9,10 @@ Pacenote. Earlier versions are described in the commit messages and in
   organization and leaves your personal space on Solo, so Settings > Account > Plan listed both Solo and Team and
   looked like two paid plans. Now it shows one plan, marked "Current plan": the organization new calls go to when it
   is a team, else your newest team, else your personal space. Compare plans opens for that same plan. Your other
-  organizations are still listed with their role and plan under Settings > Account > Organizations. App side only; the
-  console /plans and /me pages still open on the personal space and need a server change to pick the same plan.
+  organizations are still listed with their role and plan under Settings > Account > Organizations. App side only:
+  the console button in the plans window passes the organization, so the console /plans page opens on the same plan.
+  The console /me page (Your use > open in the console, and the Console tab for someone who runs no team) and /plans
+  without an organization still show the personal space until the server picks the same plan (server subtask).
 - **Tips stop repeating the same answer (PB-105).** When the other side kept asking about one subject, a card with
   the same answer came every 10 to 30 seconds (on one client call 64 tips and answers, up to 18 on one subject). Now
   a topic that got a card in the last 3 minutes gets another only when the other side asks again with new wording or a
