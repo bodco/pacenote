@@ -4366,13 +4366,15 @@ A late red warning is still shown (up to 40 s after the speech, marked late). Th
 is shown once.
 
 **HELP NOW speed (PB-119).** In Sales mode, when the latest line of the other side is a question (a dropped "?"
-still counts) and an answer card clearly matches it (its title, tags and "Use when" share at least half of their
-words and 2 content words with it, one of them from its tags or "Use when"; a card without such a hit needs every
-content word of its title in the question, `rules/sales.yaml > help_now_card`), HELP
-NOW shows that card at once: 🆘 with the card's title, its answer as the sentence to say, its "We win" or "Limit" lines,
-and "Answer card: <title>" as the source. No model and no folder search run for it, so it comes in well under a
-second. It skips the model's own answer, the deeper search, the Company playbook and your Help now additions in
-Settings. In Coach mode its title starts with "Seller:". Without such a card, when you or a teammate spoke last, on a
+still counts) and an answer card clearly matches it (the question has one of its subject tags, not a tag naming a
+kind of card such as "competitor" or "objection", its whole title of at least 2 content words, or for a competitor
+card the competitor's name, the first word of a card title of up to 3 words, said with a capital letter (a card with the tag "конкурент" counts as a competitor card here); "Use when"
+only ranks the matches; words match whole, an English ending dropped ("price", "pricing") and other forms of a
+Ukrainian word count as the same word ("ціна", "ціну"); some words of the title alone do not match,
+`rules/sales.yaml > help_now_card`), HELP NOW shows that card at once: 🆘 with the card's title, its answer as the sentence to say, its
+"We win", "They win", "Ask" or "Limit" lines, and "Answer card: <title>" as the source. No model and no folder search
+run for it, so it comes in milliseconds, well under the 2 second target. It skips the model's own answer, the
+deeper search, the Company playbook and your Help now additions in Settings. In Coach mode its title starts with "Seller:". Without such a card, when you or a teammate spoke last, on a
 second press on the same question, or with Sales mode off, HELP NOW works as before. A tip that would be shown late
 (more than `late_after_s` after its line, 20 s and never less than `stale_after_s`: so only a red answer or a
 co-driver card, the tips still shown late) is not shown when the talk has moved on: at least 2 real lines of the other

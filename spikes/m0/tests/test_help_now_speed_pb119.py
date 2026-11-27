@@ -202,6 +202,100 @@ def test_help_now_card_in_ukrainian_window(tmp_path):
     eng.drain(1)
 
 
+MORE_CARDS = """## Ціна зависока
+Окупається за 4 місяці для команди з 20 людей.
+Tags: ціна, дорого
+Limit: знижка не більше 15%
+## Competitors overview
+We compare well on setup time.
+Tags: competitor
+## Безпека
+Ми маємо SOC 2 Type II.
+Tags: безпека
+## Integration
+Our API connects in a day.
+Tags: integration
+## Old competitor card
+We used to lose here.
+Tags: competitor
+## Cheaper alternatives
+We cost more and include onboarding.
+Type: competitor
+## Акме
+Ми швидші і з навчанням.
+Tags: конкурент
+## Acme Cloud
+They are cheaper per seat; we include onboarding.
+Tags: competitor
+They win: lower list price
+We win: onboarding included
+Trap: ask how long their last rollout took
+"""
+
+
+def test_review_r3_real_questions_get_their_card():
+    """Review r3: real wording of a call, not the card's own words: a competitor's name, Ukrainian word forms."""
+    from livetips_m0.engine import help_now_card
+    from livetips_m0.sales import parse_cards
+    cards = parse_cards(CARDS + MORE_CARDS)
+    for q, title in [("Why should we pick you over Northwind Analytics?", "Northwind Analytics"),
+                     ("Is Northwind Analytics cheaper than you?", "Northwind Analytics"),
+                     ("What about Northwind?", "Northwind Analytics"),
+                     ("Чому ціна така висока?", "Ціна зависока"),
+                     ("Яка ціна за 20 місць?", "Ціна зависока"),
+                     ("Чи можна знижку на ціну?", "Ціна зависока"),
+                     ("Як щодо безпеки даних?", "Безпека"),
+                     ("What is your pricing?", "Price is too high"),
+                     ("How does Acme compare with you?", "Acme Cloud"),
+                     ("Ok. So Acme is cheaper, why you?", "Acme Cloud"),
+                     ("Чим ви кращі за Акме?", "Акме")]:
+        assert (help_now_card(q, cards) or {}).get("title") == title, q
+
+
+def test_review_r3_near_misses_get_no_card():
+    """Words match whole: a 5-letter start ("North", "integrity") or a 3-letter Cyrillic start is no hit, and a tag
+    that names a kind of card ("competitor") or the first word of "Competitors overview" is no subject."""
+    from livetips_m0.engine import help_now_card
+    from livetips_m0.sales import parse_cards
+    cards = parse_cards(CARDS + MORE_CARDS)
+    for q in ["Do you host in North America?", "Who are your competitors?", "Is the integrity of our data guaranteed?",
+              "Це безкоштовно?", "Ми цінуємо ваш час, що далі?", "Is it too high a risk to move all our data at once?",
+              "Is it old?", "Is there a cheaper plan?", "Old setups, do you migrate them?",
+              "Thanks. Old setups are a pain, do you migrate them?"]:
+        assert help_now_card(q, cards) is None, q
+
+
+def test_review_r3_competitor_question_gets_the_card_at_once(tmp_path):
+    """Review r3: before, "Is Northwind Analytics cheaper than you?" shared too few words with the card and went to the model."""
+    eng, clock, prov, out = engine(tmp_path)
+    say(eng, "[10:00:00] Other (en): Is Northwind Analytics cheaper than you?", 1)
+    eng.on_request("sos")
+    assert [s["route"] for s in rows(out, "timing") if s.get("request") == "sos"] == ["card"]
+    assert prov.calls == []
+    eng.drain(1)
+
+
+def test_ukrainian_question_gets_the_ukrainian_card(tmp_path):
+    eng, clock, prov, out = engine(tmp_path, cards=MORE_CARDS)
+    eng.cfg["tips_lang"] = "uk"
+    say(eng, "[10:00:00] Other (uk): Чому ціна така висока?", 1)
+    eng.on_request("sos")
+    card = next(t for t in rows(out, "tips") if t.get("kind") == "tip")
+    assert card["gist"] == "🆘 Ціна зависока" and card["items"] == ["Межа: знижка не більше 15%"]
+    assert card["source"] == "Картка відповіді: Ціна зависока" and prov.calls == []
+    eng.drain(1)
+
+
+def test_competitor_card_shows_all_its_battlecard_lines(tmp_path):
+    eng, clock, prov, out = engine(tmp_path, cards=MORE_CARDS)
+    say(eng, "[10:00:00] Other (en): Is Acme Cloud cheaper than you?", 1)
+    eng.on_request("sos")
+    card = next(t for t in rows(out, "tips") if t.get("kind") == "tip")
+    assert card["items"] == ["We win: onboarding included", "They win: lower list price",
+                             "Ask: ask how long their last rollout took"]
+    eng.drain(1)
+
+
 def test_latency_audit_help_now_p50_p95_per_route():
     rows_ = [{"request": "sos", "route": "card", "available_at": 10.0, "first_text_at": 10.0 + d, "emit_at": 10.0 + d}
              for d in (0.01, 0.02, 0.05, 0.1)]

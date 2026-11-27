@@ -6,9 +6,10 @@ Pacenote. Earlier versions are described in the commit messages and in
 ## Unreleased
 
 - **HELP NOW answers from your answer cards at once (PB-119).** In Sales mode, when the other side's latest line is a
-  question and an answer card clearly matches it, including one of its tags or its "Use when", or its whole title for a
-  card without them ("Is the price not too
-  high for a team our size?" and the card "Price is too high" with the tag "price"), HELP NOW shows the card's answer right away, with its "We win" or "Limit" lines and "Answer card: <title>" as the
+  question and an answer card clearly matches it (one of its subject tags, its whole title, or a competitor's name:
+  "Is Northwind Analytics cheaper than you?" and the card "Northwind Analytics", "Яка ціна за 20 місць?" and the card
+  "Ціна зависока" with the tag "ціна"; other forms of a Ukrainian word count), HELP NOW shows the card's answer right
+  away, with its "We win", "They win", "Ask" or "Limit" lines and "Answer card: <title>" as the
   source: no model and no folder search, so it comes in well under the 2 second target instead of waiting for the
   search and the model (the card answer skips the model's own answer, the deeper search and the Company playbook).
   In Coach mode the card starts with "Seller:". Without a clear card, when you or a colleague spoke last, on a second

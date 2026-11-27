@@ -480,6 +480,71 @@ def _on_topic(key: set, words: set) -> bool:
 
 
 CYRILLIC = re.compile(r"^[а-щьюяєіїґ'ʼ’]+$")
+# PB-119 review r3: tags that name a kind of card, not its subject (rules/sales.yaml > help_now_card > generic_tags)
+CARD_GENERIC_TAGS = ("competitor", "competitors", "objection", "objections", "answer", "faq", "general", "конкурент",
+                     "конкуренти", "заперечення", "відповідь")
+
+
+def help_now_card(question: str, cards: List[dict], rule: Optional[dict] = None) -> Optional[dict]:
+    """PB-119 (rules/sales.yaml > help_now_card): the answer card HELP NOW may show without the model for the other
+    side's question, or None. A card matches when the question has 1) one of its subject tags (not a kind of card such
+    as "competitor"; every word of a tag of several words), 2) its whole title of at least stems_min content words, or
+    3) for a competitor card, the competitor's name said as a name (_rival_named). "Use when" only ranks the matches.
+    Words match whole (_card_word: an English ending is dropped, so "price", "pricing" are one word, but "north" is not
+    "Northwind"; Ukrainian forms of one word too: "ціна", "ціну"). One subject tag is enough ("What is your pricing?" gets the price card). Title words
+    alone never match ("too high a risk" is no hit for "Price is too high"), nor does one word of a one-word title
+    ("security" for "Security"). Among matches the card with the most shared words of its title, tags and use-when
+    wins, the first one on a tie."""
+    rule = rule or {}
+    q = topic_gate.stems(question, 99)
+    if not q:
+        return None
+    generic = {str(t).lower() for t in rule.get("generic_tags", CARD_GENERIC_TAGS)}
+    need = int(rule.get("stems_min", 2))
+
+    def hit(s: str) -> bool:
+        return any(_card_word(s, w) for w in q)
+    best, score = None, 0
+    for c in cards or []:
+        title = topic_gate.stems(c["title"], 99)
+        tag_hit = any((st := topic_gate.stems(t, 99)) and all(hit(s) for s in st)
+                      for t in c["tags"] if t.lower() not in generic)
+        whole_title = len(title) >= need and all(hit(s) for s in title)
+        rival = (c.get("type") == "competitor" or "конкурент" in c["tags"]) and _rival_named(c["title"], question, generic)
+        if not (tag_hit or whole_title or rival):
+            continue
+        head = topic_gate.stems(c["title"] + " " + " ".join(c["tags"]) + " " + c["use_when"], 99)
+        sc = sum(1 for s in head if hit(s))
+        if sc > score:
+            best, score = c, sc
+    return best
+
+
+def _rival_named(title: str, question: str, generic: set) -> bool:
+    """PB-119 review r3: a competitor card's name (the first word of a title of up to 3 words, not a kind of card word)
+    said in the question as a name: with a capital letter and not as its first word ("Is Acme cheaper?", "Чим ви
+    кращі за Акме?"), so a phrase title ("Old competitor card", "Cheaper alternatives") is no hit for "Is it old?"."""
+    parts = re.findall(r"[\w'ʼ’-]+", title)
+    if not parts or len(parts) > 3 or not parts[0][:1].isupper():
+        return False
+    first = parts[0].lower()
+    if first in generic or first.rstrip("s") in generic:
+        return False
+    # the first word of every sentence has its capital anyway ("Thanks. Old setups...")
+    said = [w for part in re.split(r"[.!?…]+", question) for w in re.findall(r"[\w'ʼ’-]+", part)[1:]]
+    return any(w[:1].isupper() and _card_word(first, w.lower()) for w in said)
+
+
+def _card_word(a: str, b: str) -> bool:
+    """PB-119 review r3: two whole content words (topic_gate.stems(..., 99)) are one word for a card match: equal (an
+    English word has lost its ending there), or two Cyrillic words that differ only in an ending of up to 2 letters
+    ("ціна", "ціну", "ціною"; not "ціна" and "цінуємо", not "безпека" and "безкоштовно")."""
+    if a == b:
+        return True
+    if not (CYRILLIC.match(a) and CYRILLIC.match(b)) or abs(len(a) - len(b)) > 2:
+        return False
+    n = max(3, min(len(a), len(b)) - 2)
+    return a[:n] == b[:n]
 
 
 def is_backchannel(text: str) -> bool:
@@ -1952,20 +2017,13 @@ class Engine:
         rule = (getattr(sales, "rules", None) or {}).get("help_now_card") or {}
         if sales is None or not sales.cards or rule.get("enabled") is False:
             return False
-        from .sales import best_card, card_lines
+        from .sales import card_lines
         q = self._card_question()
         if not q:
             return False                 # the latest real line is the PM's, a teammate's or no question: the model
-        card = best_card(q, [c for c in sales.cards if c.get("answer")], float(rule.get("min_share", 0.5)))
+        card = help_now_card(q, [c for c in sales.cards if c.get("answer")], rule)
         if not card:
             return False
-        head = topic_gate.stems(card["title"] + " " + " ".join(card["tags"]) + " " + card["use_when"])
-        shared = head & topic_gate.stems(q)
-        if len(shared) < int(rule.get("stems_min", 2)):
-            return False                 # "What about the team" is no card for "What about the timeline?"
-        title = topic_gate.stems(card["title"])
-        if not (shared & topic_gate.stems(" ".join(card["tags"]) + " " + card["use_when"]) or title <= shared):
-            return False                 # some title words alone ("too high a risk" vs "Price is too high"): the model
         if getattr(self, "_last_card", None) == (card["title"], q):
             return False                 # a second press on the same question: the card did not help, the model answers
         self._last_card = (card["title"], q)
