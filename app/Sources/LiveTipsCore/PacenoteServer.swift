@@ -123,6 +123,9 @@ public enum PacenoteServer {
         public var defaultOrg: Org? { org(defaultOrgID) ?? personal }
         /// The organization filter on Home is shown only with more than one organization.
         public var showsOrgFilter: Bool { orgs.count > 1 }
+        /// PB-135: the organizations whose plan Settings lists. Starting a team keeps the personal space on Solo, so
+        /// with a team organization the personal row is left out and only the plan in use is shown.
+        public var planOrgs: [Org] { orgs.contains { !$0.isPersonal } ? orgs.filter { !$0.isPersonal } : orgs }
         /// 0.18.0 (B3): organization id -> `entitlements_etag` (empty from a server before 0.9.0).
         public var entitlementsETags: [String: String] {
             Dictionary(orgs.map { ($0.id.lowercased(), $0.entitlementsETag) }, uniquingKeysWith: { a, _ in a })

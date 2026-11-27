@@ -8258,6 +8258,14 @@ func salesMethodEverywherePB111() {
     expect(SalesMethod.staleBlock(call: nil, block: "bant") == nil, "PB-111: Sales off, no note")
 }
 salesMethodEverywherePB111()
+do {   // PB-135: after Solo -> Team Settings lists one current plan
+    let solo = PacenoteServer.Org(id: "p1", name: "Mike", kind: "personal", role: "owner", plan: "solo")
+    let team = PacenoteServer.Org(id: "t1", name: "Acme", kind: "team", role: "owner", plan: "team")
+    let before = PacenoteServer.Me(email: "mike@example.com", name: "Mike", orgs: [solo])
+    let after = PacenoteServer.Me(email: "mike@example.com", name: "Mike", orgs: [solo, team], defaultOrgID: "t1")
+    expect(before.planOrgs.map(\.plan) == ["solo"], "pb135: Solo alone shows Solo")
+    expect(after.planOrgs.map(\.plan) == ["team"], "pb135: after the switch only Team is listed, not Solo and Team")
+}
 await companyPlaybookPB118()     // PB-118 + PB-133: CompanyPlaybookChecks.swift
 /// PB-99 (owner 25.11): a second click while an action is pending starts nothing; a main-thread delay over 250 ms is a stall.
 func responsivenessPB99() {

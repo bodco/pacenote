@@ -3424,7 +3424,7 @@ teams, organization projects and invites are managed in the Pacenote console, no
 
 ### 14.1z9 Your plan, the beta, and what a closed feature looks like (0.19.0, beta, server 0.9.0)
 
-- **Settings > Account > Plan** shows the plan of your personal space and of each organization you are in. During the
+- **Settings > Account > Plan** shows the plan of each organization you are in, and of your personal space only while you are in no team (after you move from Solo to a team, only the team's plan is listed, so you never see two plans). During the
   beta every plan is free: the planned price is struck through, next to it "$0 until further notice", and we promise to
   tell you 30 days before any plan costs money. A plan Pacenote gave an organization by hand reads "Custom". The limits
   of the plan (seats, storage, organization projects) are listed under it.

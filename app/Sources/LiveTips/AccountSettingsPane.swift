@@ -198,7 +198,7 @@ struct AccountPlanSection: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                ForEach(me.orgs) { o in orgRow(o, r.record(o.id), free: r.allPlansFree) }
+                ForEach(me.planOrgs) { o in orgRow(o, r.record(o.id), free: r.allPlansFree) }
                 HStack {
                     Button(L("plans.compare")) { PlansWindow.show(org: me.defaultOrg?.id, from: "account") }
                         .buttonStyle(.pnSecondary).help(L("plans.compare.help"))

@@ -5,6 +5,10 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Settings shows only your current plan after you move from Solo to a team (PB-135).** Starting a team creates a new
+  organization and leaves your personal space on Solo, so Settings > Account > Plan listed both Solo and Team and
+  looked like two paid plans. Now, once you are in a team organization, only the team plans are listed; the personal
+  space row shows again only if you are in no team. App side only; the console plans page is a server view and still lists the personal space too (needs a server change).
 - **Company playbook: HELP NOW and tips answer from your company's own knowledge (PB-118, app side of PB-133).** Each
   team organization has one Company playbook on the Pacenote server (case studies, services, rates, standard answers,
   links to your site), managed by owners and admins in the console; Settings > AI > Company playbook shows, per
