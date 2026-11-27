@@ -168,8 +168,12 @@ def is_ask(text: str) -> bool:
 def ask_body(text: str) -> str:
     """The words of an ask that can be new: a request without its opener ("Please explain the X" -> "the X"), so
     the request words are no new wording; a question as it is (its own words are content: "reminders", "sharing")."""
-    end = _request_end(text)
-    return " ".join(_words(text)[end:]) if end is not None else str(text or "")
+    t = str(text or "")
+    end = _request_end(t)
+    if end is None:
+        return t
+    at = list(WORD.finditer(t))         # the rest of the line as said, its sentence marks kept (_names reads them)
+    return t[at[end].start():] if end < len(at) else ""
 
 
 def unaddressed(text: str) -> str:
@@ -329,17 +333,26 @@ def verdict(card: dict) -> int:
     return 1 if w in YES else (-1 if w in NO else 0)
 
 
+# words a spoken line often opens with that are no name ("Because we planned it.", "Sorry, was...", "Дякую. ...")
+OPENERS = set("""because thank thanks sorry sure great actually basically honestly look listen wait alright cool
+perfect good fine understood got right бо дякую вибачте зрозуміло слухайте дивіться чудово""".split())
+
+
 def _names(text: str) -> set:
     """The numbers and names of a question: a number, a capitalised word (cut to 5). The word that opens the line is
-    a name too ("Okta SSO support", a search's question) unless it is a question, filler, request or small word."""
+    a name too ("Okta SSO support", a search's question) unless it is a question, filler, request, small word or a
+    usual opener (OPENERS). The same holds for the word that opens each later sentence (review round 13: "...in
+    Stage 4? Thank you." and "Because we planned it. Was the...?" were two questions by "Thank" and "Was"; "Okay.
+    Okta SSO, ..." still names Okta)."""
     out = set()
-    for i, w in enumerate(_words(text)):
-        lw = w.lower()
-        if NUM.match(lw):
-            out.add(lw.rstrip(".,"))
-        elif w[0].isupper() and len(lw) >= 3 and lw not in STOP and not (
-                i == 0 and (lw in QWORDS or lw in FILLERS or lw in REQUEST or lw in POLITE or lw in NEG)):
-            out.add(lw[:5])
+    for sent in re.split(r"[.!?\n]+(?=\s|$)", str(text or "")):     # "v2.1" opens no sentence
+        for i, w in enumerate(_words(sent)):
+            lw = w.lower()
+            if NUM.match(lw):
+                out.add(lw.rstrip(".,"))
+            elif w[0].isupper() and len(lw) >= 3 and lw not in STOP and not (i == 0 and (
+                    lw in QWORDS or lw in FILLERS or lw in REQUEST or lw in POLITE or lw in NEG or lw in OPENERS)):
+                out.add(lw[:5])
     return out
 
 

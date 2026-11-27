@@ -20,7 +20,7 @@ import urllib.request
 from pathlib import Path
 from typing import List, Optional
 
-from . import call_language, call_layout
+from . import call_language, call_layout, prompt_additions as PA
 
 PACK_CHARS = 120_000          # about 35-40K tokens: what a 26-35B model on a 32 GB Mac can hold with room to answer
 NUM_CTX = 65_536
@@ -420,7 +420,7 @@ def main(argv=None) -> int:
 
         # Pass 2: the brief, every section but the speech
         say(stage="model", pass_="brief")
-        brief = clean_md(ask("brief", BRIEF_SYS.format(BRIEF_LANG=brief_lang, CALL_LANG=call_lang, HEAD=head),
+        brief = clean_md(ask("brief", PA.append(BRIEF_SYS.format(BRIEF_LANG=brief_lang, CALL_LANG=call_lang, HEAD=head), "brief"),
                              f"{call}\n\n## Notes of the earlier calls (newest first)\n{notes_txt}\n\n## Material\n{pack}"))
         if not brief:
             raise RuntimeError("the model returned no brief")

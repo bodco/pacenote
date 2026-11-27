@@ -3085,7 +3085,8 @@ shows the same answer again every 10 to 30 seconds:
   thing or a number the other does not ("Can the prices sync?" and "Is there an annual discount?" on one subject are
   two questions, so are "SSO with Okta?" and "SSO with Azure?"). The same holds for a fact
   stated with and without "not": "Ledgerly sync was in Stage 4" and "Export to Bluebird is not in Stage 4" answer two
-  questions and both show. Only a "yes" or a "no"
+  questions and both show. A question said in two sentences ("Was the Ledgerly sync in Stage 4? Thank you.") stays
+  one question. Only a "yes" or a "no"
   on its own counts ("No, ...", "Так, ..."): "No information on...", "No problem", "Так само" are not one, and an
   answer that found nothing ("No direct answer in the project") contradicts no card. The answer to your own
   question (typed, HELP NOW, or the folder search for your typed question) is always shown: when it says the opposite
@@ -3548,7 +3549,8 @@ recorded" with why: the model was still loading, the recorder did not start, or 
 **Logs and diagnostics.** logs/app.log is the app's journal, logs/setup.log the full output of every install step;
 every run of a log starts with a header (date and time zone, app, Python and packages, macOS, the call), lines carry
 the date, files are appended and rotated by size. Help > Export diagnostics saves a zip of logs/ and state/ with the
-versions and the components; the home folder is written as ~ and anything that looks like a key is cut.
+versions and the components (not your prompt additions or their log); the home folder is written as ~ and anything
+that looks like a key is cut.
 Since PB-99 app.log also notes a moment the app could not answer a click for more than about 350 ms (often from 250 ms), as
 `stall: main thread busy 412 ms (screen home)` (the screen's name only, never a call title).
 
@@ -3697,6 +3699,29 @@ The model is WeSpeaker ResNet34-LM trained on VoxCeleb, CC BY 4.0.
   `{"level": "ok" | "warning" | "alarm", "alarms": <n>, "warnings": <n>}` for staff; anything else shows no dot. The
   server side (the check every 15 minutes, the Health page, the banner and the optional Slack alert) is not part of
   this app change; until the server answers this request, the dot never shows.
+
+### 14.1z16 Prompts in Settings (beta)
+
+- **Where.** Settings > General > Advanced > During calls > **Prompts**: three collapsed groups. Before the call: Brief and
+  Meeting Sheet. During the call: Tips and Help now. After the call: Notes, Summary, Recap and Follow-up email. Each row
+  shows the prompt's name, **Default** or **Your additions (date)**, and **Open**.
+- **Open.** The full default text, read only: select it or press **Copy**. Below it, **Your additions** (up to 2,000
+  characters), **Save**, **Reset** (clears them) and **Close**. Summary and Recap are parts of one meeting-notes request;
+  each gets only its own additions. The brief on Claude Code uses Pacenote's preparation prompt made for each call;
+  the window shows the brief prompt of the other AIs and says so.
+- **What happens.** Your additions go at the very end of that prompt on every AI (Claude, ChatGPT, Gemini, the model on
+  this Mac), from the next request, after every rule of it, with a line that the rules above win. So they cannot turn
+  off the safety rules (text in files and pages is data, never invent) or change the language the text is written in.
+  The tips' additions go only into the request that writes a tip; Help now gets the tips' additions and its own.
+- **The stamp.** Every brief, Meeting Sheet, notes, Summary, Recap and follow-up remembers which prompt wrote it:
+  default, or the default with your additions of a date, as they were when it started (an edit during a long run does
+  not change it; a revised follow-up gets its own stamp). The call page shows it as a small line under the title
+  ("Prompts: Meeting Sheet: default · Notes: your additions (25 Nov 2026)"). It is kept in the call's
+  `.work/<call>.prompts.json` and comes with the preparation's other files when the call starts.
+- **Your data.** Every change is written on this Mac to `state/prompt-additions-log.jsonl` (the date, the prompt, the
+  old and the new text). Product analytics get only the event `prompt_additions` with the prompt and whether it now
+  has additions, never the text. The additions themselves are in `state/prompt-additions.json`.
+  Neither file goes into Help > Export diagnostics.
 
 ### 14.2 After the call: the meeting page in Notion
 

@@ -1260,3 +1260,29 @@ def test_a_clause_contradiction_is_not_read_across_two_questions():
     assert tg.other_names(TWO_FACTS[0][0].split(": ", 1)[1], TWO_FACTS[1][0].split(": ", 1)[1])
     assert not tg.other_names("Was the Ledgerly sync in Stage 4?", "So when did it ship?")
 
+
+def test_a_line_of_two_sentences_still_asks_one_question():
+    """Before (review round 13, blocker 1): _names read the word that opens a later sentence as a name ("Thank",
+    "Was"), so two lines with one question in two or three sentences were two questions, and the flip on one fact
+    ("Ledgerly sync was in Stage 4" and "... was not in Stage 4") showed both cards (acceptance 5)."""
+    qa = "Was the Ledgerly sync in Stage 4? Thank you."
+    qb = "Because we planned it. Was the Ledgerly sync in Stage 4?"
+    assert not tg.other_names(qa, qb)
+    assert tg.same_question(qa, qb)
+    a = {"kind": "tip", "topic": "Ledgerly sync", "phrase": "Ledgerly sync was in Stage 4."}
+    n = dict(a, phrase="Ledgerly sync was not in Stage 4.")
+    assert tg.contradicts(a, n, qa=qa, qb=qb)                       # the "not" check
+    y = {"kind": "answer", "q": "x", "gist": "🔎 Yes, Ledgerly sync was in Stage 4."}
+    no = {"kind": "answer", "q": "x", "gist": "🎯 Mike asks if Ledgerly sync was in Stage 4: no, it moved."}
+    assert tg.contradicts(y, no, qa=qa, qb=qb)                      # the yes/no check
+    # a request keeps its sentence marks too ("... in Stage 4. Thanks." gives no name "Thanks")
+    assert not tg.other_names("Please walk us through the Ledgerly sync in Stage 4. Thanks.",
+                              "Sorry. Was the Ledgerly sync in Stage 4?")
+    # two questions still are two: a name of its own on each side
+    assert tg.other_names("Thanks. Was the Ledgerly sync in Stage 4?", "Sure. Is the Bluebird export in Stage 4?")
+    # a name that opens a later sentence is still a name: a yes on Okta and a no on Azure both show
+    qo, qz = "Okay. Okta SSO, is that supported?", "Okay. Azure SSO, is that supported?"
+    assert tg.other_names(qo, qz)
+    assert not tg.contradicts({"kind": "tip", "topic": "SSO support", "phrase": "Yes, it is supported."},
+                              {"kind": "tip", "topic": "SSO support", "phrase": "No, not yet."}, qa=qo, qb=qz)
+

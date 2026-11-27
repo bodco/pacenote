@@ -23,7 +23,8 @@ Pacenote. Earlier versions are described in the commit messages and in
   nothing are no "no" or "yes") is not shown. A "yes" and a "no" to two questions on one subject ("Can the prices
   sync?" and "Is there an annual discount?") both show, and so do two questions that name another thing ("SSO with
   Okta?" and "SSO with Azure?") and two facts that only share a stage ("Ledgerly sync
-  was in Stage 4" and "Export to Bluebird is not in Stage 4"); when the later one is the answer to your own question (always shown), the
+  was in Stage 4" and "Export to Bluebird is not in Stage 4"; a question said in two sentences, "Was the Ledgerly
+  sync in Stage 4? Thank you.", is still one question); when the later one is the answer to your own question (always shown), the
   earlier automatic tip, "heard, searching" card or quick "searching" answer is taken away instead (on that call the
   quick answer to a typed question said "no" and its folder search said "yes" 6 seconds later, both stayed on
   screen). This covers the automatic tips, the "heard, searching" card and the answers of
@@ -39,6 +40,20 @@ Pacenote. Earlier versions are described in the commit messages and in
   topic instead of 9, the lag the same).
   `python -m livetips_m0.topic_gate --md <call>.app.md` shows it for any saved call; limits in `rules/diet.yaml >
   topic_gate`.
+- **Prompts in Settings: read every prompt and add your own instructions (PB-8).** Settings > General > Advanced >
+  During calls > Prompts has three collapsed groups: Before the call (Brief, Meeting Sheet),
+  During the call (Tips, Help now) and After the call (Notes, Summary, Recap, Follow-up email). Each row says Default
+  or Your additions (with the date) and has Open: the full default text, read only and copyable, and a Your additions
+  field with Save and Reset. Your additions go at the very end of that prompt on every AI (Claude, ChatGPT, Gemini,
+  the model on this Mac), after its safety and language rules, with a line that those rules win, so additions cannot
+  switch them off. Every brief, Meeting Sheet, notes, Summary, Recap and follow-up remembers which prompt wrote it
+  (default, or your additions of a date, as they were when it started; a revised follow-up gets its own) and the call
+  page shows that as a small line under the title. Each change is logged on this Mac with its date and the old and
+  new text (the additions and this log stay out of Export diagnostics); product analytics get only
+  `prompt_additions` (which prompt, and whether it now has additions), never the text. Without additions every prompt is exactly as before.
+  Catalog `rules/analytics.yaml`: new list `prompt_id` and event `prompt_additions`. **Deploy order:** copy the
+  catalog byte for byte to the server's `analytics_events.yaml` and deploy the server before this app version; an
+  older server drops the new event.
 - **Notion and HubSpot problems show on Home, staff see the Platform health on the Console tab (PB-13, app side).**
   When Notion or HubSpot stops working for you, an orange triangle appears on Home's top bar (red for an expired
   connection); hover it for one row per service and one action: an expired or revoked connection (401) has
