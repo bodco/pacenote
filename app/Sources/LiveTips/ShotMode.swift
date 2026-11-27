@@ -188,6 +188,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
     /// PB-137: a pass/fail check of the floating strip's drag, run at the end of --shots with the real controller
     /// (FloatingCallController and its refresh), a probe-only autosave name (the user's saved place is never touched), no
     /// app delegate (so no button reaches the call) and an invisible window (alpha 0) on the main display.
+    /// 0) the reproduction: main's strip (same content, no grip, same panel) has no point where a background drag starts;
     /// 1) the strip has a grip, every grip point hits the grip and no other point does, so a drag never starts on a button;
     /// 2) a real click on the mic flips its state (the control: without it the "no button pressed" checks prove nothing);
     /// 3) a mouse-down, five drags and a mouse-up on the grip move the strip by the drag, and no button is pressed;
@@ -197,7 +198,8 @@ final class ShotMode: NSObject, NSApplicationDelegate {
     /// Any failure is written to shots.log and stderr and ends --shots with exit code 2.
     func stripDragProbe() {
         let name = "PB137ProbeStrip", key = "NSWindow Frame PB137ProbeStrip"
-        UserDefaults.standard.removeObject(forKey: key)
+        let legacyName = "PB137ProbeMainStrip", legacyKey = "NSWindow Frame PB137ProbeMainStrip"
+        UserDefaults.standard.removeObject(forKey: key); UserDefaults.standard.removeObject(forKey: legacyKey)
         var status = EngineStatus(); status.state = "recording"
         let config = AppConfig()
         let c = FloatingCallController(app: nil, autosave: name)
@@ -209,7 +211,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
         func finish() {
             if done { return }
             done = true
-            UserDefaults.standard.removeObject(forKey: key)
+            UserDefaults.standard.removeObject(forKey: key); UserDefaults.standard.removeObject(forKey: legacyKey)
             if fails.isEmpty { log("pb137 strip probe: OK"); next(); return }
             let m = "FAILED pb137 strip probe: " + fails.joined(separator: "; ")
             log(m); FileHandle.standardError.write((m + "\n").data(using: .utf8)!)
@@ -222,6 +224,14 @@ final class ShotMode: NSObject, NSApplicationDelegate {
         c.refresh(status, config: config)
         let start = NSPoint(x: (vis.minX + 300).rounded(), y: (vis.maxY - w.frame.height - 60).rounded())
         w.setFrameOrigin(start)
+        // The reproduction: main's strip (the same content without the grip, in a panel with main's flags from the shared
+        // makePanel, window-background moving on), on its own probe-only autosave name.
+        let legacyModel = FloatingCallModel(); legacyModel.status = status
+        let legacyHost = NSHostingView(rootView: FloatingCallControls(model: legacyModel, grip: false))
+        let lw = FloatingCallController.makePanel(legacyHost, autosave: legacyName)
+        lw.alphaValue = 0
+        lw.setFrameOrigin(NSPoint(x: start.x + 120, y: start.y))
+        lw.orderFrontRegardless()
         later(10) { if !done { fails.append("the probe did not finish in 10 s"); w.close(); finish() } }   // a stuck event ends with exit 2, not a timeout
         func send(_ type: NSEvent.EventType, _ p: NSPoint) {      // p in screen points
             let loc = NSPoint(x: p.x - w.frame.minX, y: p.y - w.frame.minY)
@@ -238,8 +248,37 @@ final class ShotMode: NSObject, NSApplicationDelegate {
         }
         func screen(_ hostPoint: NSPoint) -> NSPoint { w.convertPoint(toScreen: host.convert(hostPoint, to: nil)) }
         later(0.5) { [self] in
-            host.layoutSubtreeIfNeeded()
+            host.layoutSubtreeIfNeeded(); legacyHost.layoutSubtreeIfNeeded()
             @MainActor func views(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap { views($0) } }
+            // One grid over a strip: every 4 x 2 pt, the view AppKit hits there. AppKit starts a window-background drag
+            // on a mouse-down only when that view's mouseDownCanMoveWindow is true.
+            @MainActor func grid(_ h: NSView, _ f: (NSPoint, NSView?) -> Void) -> (text: String, count: Int) {
+                var kinds: [String: Int] = [:]
+                for y in stride(from: CGFloat(1), to: h.bounds.height, by: 2) {
+                    for x in stride(from: CGFloat(4), to: h.bounds.width - 3, by: 4) {
+                        let p = NSPoint(x: x, y: y)
+                        let v = h.hitTest(h.convert(p, to: h.superview))
+                        kinds[(v.map { String(describing: type(of: $0)) } ?? "nil") + " moves=\(v?.mouseDownCanMoveWindow == true)", default: 0] += 1
+                        f(p, v)
+                    }
+                }
+                return (kinds.sorted { $0.value > $1.value }.map { "\($0.key): \($0.value)" }.joined(separator: "; "), kinds.count)
+            }
+            // 0) the reproduction on main's strip: no point may start a background drag (the reported bug). If one can,
+            // the mouse-down cause does not hold and the probe fails, so the fix's rationale is looked at again.
+            var legacyMovers = 0, legacyPoints = 0
+            let legacyKinds = grid(legacyHost) { _, v in legacyPoints += 1; if v?.mouseDownCanMoveWindow == true { legacyMovers += 1 } }
+            log("pb137 strip probe: main's strip (no grip, background moving \(lw.isMovableByWindowBackground)): \(legacyMovers) of "
+                + "\(legacyPoints) points can start a window-background drag; hit views: \(legacyKinds.text)")
+            if legacyKinds.count < 2 {
+                log("pb137 strip probe: every point of main's strip hits the same view, so the count says nothing about the buttons")
+            }
+            if legacyMovers > 0 {
+                fails.append("main's strip can start a background drag at \(legacyMovers) points: the mouse-down root cause does not hold")
+            } else {
+                log("pb137 strip probe: reproduced, main's strip has no point to drag it from")
+            }
+            lw.orderOut(nil); lw.close()
             guard let grip = views(host).first(where: { $0 is StripGripView }) else {
                 fails.append("no grip view in the strip, no place on it can move it"); w.close(); finish(); return
             }
@@ -248,26 +287,16 @@ final class ShotMode: NSObject, NSApplicationDelegate {
             if g.height < CardGrip.height - 0.5 || g.width < FloatingCallControls.width - 1 || gripTop > 9 {
                 fails.append("grip frame \(g) in a strip of \(host.bounds.size), expected full width at the top")
             }
-            // 1) a grid over the whole strip.
-            // bgMovers is the control for main: points outside the grip (the content main has) where AppKit's
-            // window-background drag could start. 0 means main's strip had no place to drag it from (the reported bug).
-            var inGrip = 0, gripMiss = 0, outside = 0, outsideOnGrip = 0, movers = 0, bgMovers = 0, nonGrip = 0
-            for y in stride(from: CGFloat(1), to: host.bounds.height, by: 2) {
-                for x in stride(from: CGFloat(4), to: host.bounds.width - 3, by: 4) {
-                    let p = NSPoint(x: x, y: y)
-                    let v = host.hitTest(host.convert(p, to: host.superview))
-                    let onGrip = v.map { $0 === grip || $0.isDescendant(of: grip) } ?? false
-                    if onGrip || v?.mouseDownCanMoveWindow == true { movers += 1 }
-                    if !onGrip { nonGrip += 1; if v?.mouseDownCanMoveWindow == true { bgMovers += 1 } }
-                    if g.insetBy(dx: 0.5, dy: 0.5).contains(p) { inGrip += 1; if !onGrip { gripMiss += 1 } }
-                    else if !g.insetBy(dx: -0.5, dy: -0.5).contains(p) { outside += 1; if onGrip { outsideOnGrip += 1 } }
-                }
+            // 1) the same grid over the fixed strip: the grip hits exactly the grip's frame.
+            var inGrip = 0, gripMiss = 0, outside = 0, outsideOnGrip = 0, movers = 0
+            let kinds = grid(host) { p, v in
+                let onGrip = v.map { $0 === grip || $0.isDescendant(of: grip) } ?? false
+                if onGrip || v?.mouseDownCanMoveWindow == true { movers += 1 }
+                if g.insetBy(dx: 0.5, dy: 0.5).contains(p) { inGrip += 1; if !onGrip { gripMiss += 1 } }
+                else if !g.insetBy(dx: -0.5, dy: -0.5).contains(p) { outside += 1; if onGrip { outsideOnGrip += 1 } }
             }
             log("pb137 strip probe: grip \(g), \(movers) points can move the strip, \(inGrip - gripMiss) of \(inGrip) grip points hit the grip, "
-                + "\(outsideOnGrip) of \(outside) other points hit it")
-            log("pb137 strip probe: control for main (no grip): \(bgMovers) of \(nonGrip) points outside the grip "
-                + "can start a window-background drag" + (bgMovers == 0 ? ", so main's strip could not be dragged anywhere (the mouse-down root cause holds)"
-                                : ", so main's strip could start a background drag there (the cause is elsewhere, look at refresh)"))
+                + "\(outsideOnGrip) of \(outside) other points hit it; hit views: \(kinds.text)")
             if movers == 0 { fails.append("no point of the strip can move it") }
             if inGrip == 0 || gripMiss > 0 { fails.append("\(gripMiss) of \(inGrip) grip points miss the grip") }
             if outsideOnGrip > 0 { fails.append("\(outsideOnGrip) points outside the grip hit it (a button could start a drag)") }

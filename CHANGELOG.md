@@ -13,8 +13,9 @@ Pacenote. Earlier versions are described in the commit messages and in
   moves the strip itself from the mouse events it gets, and `--shots` now ends with a pass/fail check of the strip on the
   real controller: mouse events on the grip move it, a click on the mic presses it, a grip drag or a press dragged off the mic
   presses nothing, status updates keep the place and the next call's strip opens there. It exits with code 2 when it fails.
-  `LT_SHOTS_ONLY=pb137 LiveTips --shots <dir>` runs only this check (no screenshots), and its log also counts the points
-  outside the grip where the old background drag could start (the control for the pre-fix strip).
+  `LT_SHOTS_ONLY=pb137 LiveTips --shots <dir>` runs only this check (no screenshots). The check first reproduces the bug
+  on main's strip (the same content without the grip, in the same panel): no point of it may start a window drag, and
+  the check fails if one can, because then the root cause is a different one.
 - **Prompts in Settings: read every prompt and add your own instructions (PB-8).** Settings > General > Advanced >
   During calls > Prompts has three collapsed groups: Before the call (Brief, Meeting Sheet),
   During the call (Tips, Help now) and After the call (Notes, Summary, Recap, Follow-up email). Each row says Default

@@ -105,11 +105,18 @@ struct FloatingCallControls: View {
     @ObservedObject var model: FloatingCallModel
     @ObservedObject private var recording = CallRecorder.shared
     @State private var hover: String?
+    /// PB-137: false only in shot mode's control strip, which is main's strip (no grip) for the reproduction.
+    let grip: Bool
+
+    init(model: FloatingCallModel, grip: Bool = true) {
+        _model = ObservedObject(wrappedValue: model)
+        self.grip = grip
+    }
 
     var body: some View {
         Group {
         VStack(spacing: 4) {
-            grip
+            if grip { gripBar }
             PacenoteSymbol(height: 26, dot: dotColor)
                 .frame(width: 36, height: 34)
                 .help(model.title + " · " + stateLabel)
@@ -148,7 +155,7 @@ struct FloatingCallControls: View {
 
     /// PB-137: an explicit drag handle (an AppKit view, StripGripView), so the drag does not depend on SwiftUI letting a
     /// window-background drag through. It sits above the mark and overlaps no button.
-    private var grip: some View {
+    private var gripBar: some View {
         Capsule().fill(Color.primary.opacity(0.25)).frame(width: 22, height: 3)
             .frame(width: Self.width, height: CardGrip.height)
             .overlay(StripGrip())
@@ -289,32 +296,4 @@ final class MenuAction: NSObject {
     let f: () -> Void
     init(_ f: @escaping () -> Void) { self.f = f }
     @objc func run(_ sender: Any?) { f() }
-}
-
-/// The AppKit side of the strip's grip: a transparent view that moves the strip.
-struct StripGrip: NSViewRepresentable {
-    func makeNSView(context: Context) -> StripGripView { StripGripView() }
-    func updateNSView(_ view: StripGripView, context: Context) {}
-}
-
-final class StripGripView: NSView {
-    /// The grip moves the window itself from the mouse events it gets (no AppKit drag loop), so every drag is the same code
-    /// path that shot mode's probe drives with real mouse events, and the buttons never see the drag.
-    private var start: (mouse: NSPoint, origin: NSPoint)?
-    override var mouseDownCanMoveWindow: Bool { false }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func mouseDown(with event: NSEvent) {
-        guard let w = window else { return }
-        start = (w.convertPoint(toScreen: event.locationInWindow), w.frame.origin)
-    }
-    override func mouseDragged(with event: NSEvent) {
-        guard let w = window, let s = start else { return }
-        let p = w.convertPoint(toScreen: event.locationInWindow)
-        w.setFrameOrigin(NSPoint(x: s.origin.x + p.x - s.mouse.x, y: s.origin.y + p.y - s.mouse.y))
-    }
-    override func mouseUp(with event: NSEvent) {
-        start = nil
-        if let w = window, !w.frameAutosaveName.isEmpty { w.saveFrame(usingName: w.frameAutosaveName) }   // remembered for the next call
-    }
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
 }
