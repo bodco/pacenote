@@ -684,6 +684,14 @@ enum SheetLabels {
 
     static func used(_ u: SourceUse) -> String { L("sheet.ui.used." + u.rawValue) }
 
+    /// PB-116: "Read in full" / "Cut: 2,000 of 5,310 rows read (size limit)" / "Not read: ..." for a source with a read state.
+    static func read(_ r: SourceRead?) -> String? {
+        guard let r else { return nil }
+        let l = r.line
+        // round 3 (owner 26.11): "Read in full · 2 hidden sheets skipped"
+        return ([L(l.key, l.args)] + [r.hiddenLine.map { L($0.key, $0.args) }].compactMap { $0 }).joined(separator: " · ")
+    }
+
     static func fix(_ a: FixAction) -> String { L("sheet.ui.fix." + a.rawValue) }
 
     static func icon(_ t: SourceType) -> String {

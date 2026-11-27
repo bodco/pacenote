@@ -2732,11 +2732,47 @@ today?" is still only offered with Move to Sources.
 Google Docs, Sheets and Slides are read with your Google account as before. Other Drive files (a PDF or a Word file
 behind a `/file/d/` link) are not readable with those permissions: such a source says No access with **Confirm in
 Google**. The button opens Google Picker on that one file (the file from the link is already selected); confirm it
-and Pacenote reads only that file, keeps its copy in the project's `live/google` folder and the source turns Access
+and Pacenote reads only that file, keeps its text in the project's `live/google` folder and the source turns Access
 ok. This uses the same "files you create or pick" Google permission (`drive.file`) as the export to Google Docs;
 Pacenote never asks for access to all of your Drive. If Google Picker is not set up in your build, the button opens
 the file in the browser and says so in one line; save the file and add it as a file. If your Google account was
 connected without that permission, Pacenote asks Google once more, then press Confirm in Google again.
+
+**Which Drive files are read (PB-116).** A Word, Excel or PowerPoint file uploaded to Drive often opens in Google Docs,
+Sheets or Slides, so its link looks like a Google Doc, but Google's Docs, Sheets and Slides access refuses it. Such a
+source says "Not read yet: an uploaded file ... stored in Drive" with **Confirm in Google**; after you confirm it,
+Pacenote downloads the file as it is (nothing is copied or converted in your Drive) and reads it on this Mac. The one
+exception is an old Excel .xls, see below the table:
+
+| Type in Drive | What is read |
+|---|---|
+| Google Doc | every tab: headings, lists, tables |
+| Google Sheet | every visible sheet by name (up to 20, 400 rows each); hidden sheets are skipped |
+| Google Slides | slide text and speaker notes |
+| Word (.docx) | text, headings, lists, tables, content controls, text boxes (not headers and footers) |
+| Excel (.xlsx), CSV | every visible sheet by name, hidden sheets skipped; cells as a table, a formula as its value, dates as dates (up to 2,000 rows a sheet) |
+| Old Excel (.xls) | through a temporary Google Sheet, deleted at once (below); read like a Google Sheet |
+| PowerPoint (.pptx) | slide text and speaker notes (hidden slides are skipped) |
+| PDF | the text layer, page by page |
+| Not read | images, scans without text, password-protected files, old .ppt (save as .pptx) |
+
+Hidden sheets are never read, in Drive and on this Mac; the source says how many were skipped ("Hidden sheets
+skipped: 2"). An old .xls in Drive is converted by Google, not read from its bytes: Pacenote asks Google for a
+temporary Google Sheet copy in your My Drive (never next to the original, which is not changed, moved or shared),
+reads it and deletes it for good at once (not to the trash), also after an error or a cancel. Each copy is tagged
+as Pacenote's, so a copy left by a quit or a crash is deleted when Pacenote starts and before each preparation,
+once it is 15 minutes old. This uses the same Google permission as Confirm in Google (only files you pick or
+Pacenote makes); nothing more is asked. If Google cannot open the .xls, the source says to save it as .xlsx. An
+.xls on this Mac is read here, hidden sheets skipped the same way.
+
+The downloaded file is temporary: it waits in a folder only your Mac user can open (in Pacenote's Application
+Support folder, never in the project), is read right away and deleted, also after an error or a cancel; a download
+left by a quit or a crash is deleted when Pacenote starts. Only the text stays, as `live/google/google-file-<id>.md`.
+A file confirmed with an earlier version, whose original is still in `live/google`, is turned into that text copy
+the next time the preparation reads it, and the original is deleted.
+
+Each source on the prep screen says what was read: **Read in full**, **Cut** with how much (for example "2000 of
+5310 rows read (size limit)"), or **Not read** with the reason and what to do.
 
 **Size.** Before the run the **Size** step counts the sources in tokens for the chosen route and compares them with
 the model's window (from the providers' documentation, `rules/ai.yaml > windows`), keeping room for the answer. It
@@ -3592,6 +3628,39 @@ The model is WeSpeaker ResNet34-LM trained on VoxCeleb, CC BY 4.0.
   (Connect with Notion, with a Sign in button when you are not signed in, then the local copy offer) and HubSpot (the
   key). Nothing there is required: **Skip** moves on while nothing is connected, and every row lives in Settings >
   Integrations later.
+
+### 14.1z15 Integration problems on Home, the Platform health badge (PB-13, beta)
+
+- **The integrations status icon.** When Notion or HubSpot stops working for you, an orange triangle appears on Home's
+  top bar, next to the status pill (red when a connection expired). It stays hidden while everything works. Hover or
+  click it for the list: one row per service with what happened and one action.
+  - **Expired or revoked** (the service answered 401, or Notion refused a renewal): **Reconnect** opens Settings >
+    Integrations on that service. The row stays until the service answers normally again. When a Notion renewal failed
+    only because Pacenote's server was busy or unreachable, there is no row: Reconnect would not help. When the meeting
+    page after a call gets a 401, Pacenote first asks Notion once more (renewing the connection if needed) and shows
+    the row only if that fails too. Testing the pasted Notion key in Settings changes the icon only when OAuth is not
+    connected.
+  - **Rate limit** (429; HubSpot after Pacenote's own retries, Notion at the first one): **Check again** asks the service once more. The row goes by
+    itself after 10 minutes without a new limit.
+  - **Outage** (the service answered 5xx): **Open status page** opens Notion's or HubSpot's public status page. The
+    row goes by itself after 30 minutes without a new failure.
+  Any normal answer from the service takes its row away. A missing scope, a page that is not shared or a database
+  layout problem is not shown here: the feature that met it already says what to fix. This Mac's own network being
+  down is not shown as an outage, and neither is a failed AI summary before the meeting page (whatever code the AI
+  provider gave). The icon keeps only the service, the kind of problem and when it was seen, never a
+  token, a key or the service's reply. The same problem shows on the service's row in Settings > Integrations
+  ("Connection expired", "Rate limit", "Service outage"). A service you disconnect loses its row. What feeds
+  the icon: Pacenote's own Notion requests (Settings, setup, the Notion pickers), the meeting page after a call
+  (and the notes filled in on it later) and every HubSpot request; the other Notion tools (local copy, risk
+  register) do not feed it yet.
+- **Platform health badge (staff).** For Pacenote staff the Console tab title gets a dot when the server's health check
+  of external services is in Warning (orange) or Alarm (red); the details will be on Platform > Health once the server side ships. The app
+  asks `GET /v1/console/health/summary` at most every 15 minutes, only for staff. Without an answer (a server that does
+  not have the check yet, an error) there is no dot, so the badge never depends on the service that failed. The
+  answer the app expects (the contract for the server side): `200` with
+  `{"level": "ok" | "warning" | "alarm", "alarms": <n>, "warnings": <n>}` for staff; anything else shows no dot. The
+  server side (the check every 15 minutes, the Health page, the banner and the optional Slack alert) is not part of
+  this app change; until the server answers this request, the dot never shows.
 
 ### 14.2 After the call: the meeting page in Notion
 
