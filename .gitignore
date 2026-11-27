@@ -31,3 +31,5 @@ google_oauth.json
 *.patch
 *.orig
 *.rej
+# PB-116: merge scratch folders (.pb<n>main/)
+.pb*/

@@ -1,5 +1,6 @@
 """0.10.0 (Meeting Sheet, Google Picker): a Drive file link stays "denied" with confirm_google until the PM confirms
-it in Google Picker; the app's copy in <project>/live/google/google-file-<id16>.<ext> then makes it "ok". No network:
+it in Google Picker; the app's text copy in <project>/live/google/google-file-<id16>.md then makes it "ok" (PB-116: an
+original an earlier version kept there becomes that text copy and is deleted). No network:
 the copies are written here. Invented data only (Emily Parker, Lumenfield)."""
 import os
 import time
@@ -35,7 +36,9 @@ def test_confirmed_copy_on_disk_makes_it_ok(tmp_path):
                                                             encoding="utf-8")
     s, texts = _check({"uri": URL}, _req(tmp_path))
     assert s["access"] == "ok" and "fix_action" not in s
-    assert s["copy"].endswith(".txt") and "Emily Parker" in texts[s["id"]]
+    # PB-116 (owner, 26.11): only the text copy (.md) stays, the downloaded original is deleted
+    assert s["copy"].endswith(".md") and "Emily Parker" in texts[s["id"]]
+    assert sorted(os.listdir(folder)) == [f"google-file-{FILE_ID[:16]}.md"]
     # even without a Google connection the confirmed copy is read (it is on this Mac)
     s, _ = _check({"uri": URL}, _req(tmp_path, connected=False))
     assert s["access"] == "ok"
@@ -52,25 +55,32 @@ def test_copy_from_the_request_wins_and_newest_copy_is_used(tmp_path):
     os.utime(old, (t - 100, t - 100))
     os.utime(new, (t, t))
     (folder / f"google-file-{FILE_ID[:16]}.pdf.part").write_text("partial", encoding="utf-8")
-    assert SRC.picked_copy(_req(tmp_path), {"uri": URL}) == str(new)
+    # the newest original becomes the text copy (PB-116: the original itself is deleted)
+    picked = SRC.picked_copy(_req(tmp_path), {"uri": URL})
+    assert picked == str(old) and "Emily Parker,owner" in old.read_text(encoding="utf-8") and not new.exists()
     given = tmp_path / "given.md"
     given.write_text("from the app's google.copies", encoding="utf-8")
     s, texts = _check({"uri": URL}, _req(tmp_path, copies={FILE_ID: str(given)}))
     assert s["copy"] == str(given) and "google.copies" in texts[s["id"]]
 
 
-def test_a_copy_of_another_file_or_a_doc_link_is_not_used(tmp_path):
+def test_a_copy_of_another_file_is_not_used_and_a_doc_link_prefers_the_api_copy(tmp_path):
     folder = tmp_path / "live" / "google"
     folder.mkdir(parents=True)
     (folder / "google-file-1OtherFileIdIdId.txt").write_text("another file", encoding="utf-8")
     s, _ = _check({"uri": URL}, _req(tmp_path))
     assert s["access"] == "denied" and s["fix_action"] == "confirm_google"
-    # a Google Doc link never takes a Picker copy: Docs are read through documents.readonly
+    # PB-116: a Docs link takes the Picker copy too (a Word file opened in Drive has a Docs link the Docs API refuses),
+    # but the copy the app read through documents.readonly wins when there is one
     doc = "https://docs.google.com/document/d/1FileIdIdIdIdIdXYZ/edit"
     (folder / f"google-file-{FILE_ID[:16]}.txt").write_text("picked", encoding="utf-8")
-    assert SRC.picked_copy(_req(tmp_path), {"uri": doc}) is None
-    s, _ = _check({"uri": doc}, _req(tmp_path))
-    assert s["access"] == "pending" and s["fix_action"] == "retry"
+    assert SRC.picked_copy(_req(tmp_path), {"uri": doc}).endswith(f"google-file-{FILE_ID[:16]}.md")
+    s, texts = _check({"uri": doc}, _req(tmp_path))
+    assert s["access"] == "ok" and texts[s["id"]] == "picked"
+    api = tmp_path / "google-doc.md"
+    api.write_text("# Plan\nread through the Docs API", encoding="utf-8")
+    s, texts = _check({"uri": doc}, _req(tmp_path, copies={FILE_ID: str(api)}))
+    assert s["copy"] == str(api) and "Docs API" in texts[s["id"]]
 
 
 def test_empty_copy_is_unsupported_not_ok(tmp_path):

@@ -20,6 +20,31 @@ Pacenote. Earlier versions are described in the commit messages and in
   there is no dot. **Not in this branch:** the server side of PB-13 (the 15-min check of Postmark, Notion, HubSpot,
   the API and the backup; Platform > Health; the banner; the Slack alert; its pytest) lives in the server repository
   and ships there; until it does, the staff dot never shows.
+- **Word, Excel, PowerPoint and PDF files from Google Drive are read in full, and each source says what was read
+  (PB-116).** A company overview in Drive that was a Word file came back almost empty: its link looked like a Google
+  Doc, which Google's Docs access refuses, and the Word reader skipped text kept in content controls (a template's
+  fields), so only a name came through. Now such a source says "an uploaded file stored in Drive" with Confirm in
+  Google, also for a Docs, Sheets or Slides link (Pacenote takes Google's refusal of such a link as "an uploaded
+  file"; any other refusal gets the same Confirm in Google); once confirmed, Pacenote downloads the file as it is
+  (nothing is copied or converted in your Drive) and reads it on this Mac: Word with headings, lists, tables
+  (also rows and cells inside content controls), content controls and text boxes (each read once, on its own
+  lines); Excel (.xlsx) and CSV with every visible sheet by name, formulas as values and dates as dates; PowerPoint slide text with speaker notes; PDF text. The one
+  exception is an old Excel .xls: Google turns it into a temporary Google Sheet in your My Drive (never next to the
+  original, which is not changed, moved or shared), Pacenote reads that and deletes it at once for good, also after
+  an error or a cancel; a copy left by a quit or a crash is deleted when Pacenote starts or prepares next, after 15
+  minutes. This needs no new Google permission. If Google cannot open the .xls, the source says to save it as
+  .xlsx. Hidden Excel and Google sheets are skipped, never read (the 0.10.0 rule), and the source says how many,
+  for example "Hidden sheets skipped: 2"; an .xls on this Mac is read here the same way. A native Google Doc, Sheet
+  or Slides confirmed this way is read through Google's API with every tab and every visible sheet (before: a plain
+  text or CSV export, which for a Sheet is the first sheet only). Every source on the prep screen and in the
+  sheet's sources report says Read in full, Cut with how much ("2000 of 5310 rows read"), or Not read with why
+  (password, image, scan without text, .ppt or an Excel 95 or older .xls), in English and Ukrainian. The downloaded
+  file is temporary: it waits in a folder only your Mac user can open, is read right away and deleted, also after an
+  error, a cancel or a quit (leftovers are deleted when Pacenote starts); only its text stays in the project's
+  `live/google` folder. A file confirmed with an earlier version is turned into that text the next time it is read,
+  and its original is deleted. The privacy policy (PRIVACY.md, PRIVACY.uk.md) now says this: which Drive file types
+  are read, that the download is deleted after reading, and that the temporary .xls copy is the one thing written to
+  your Drive for reading.
 - **Start call answers at once, and a double click starts nothing twice (PB-99).** Before, Start call froze the window
   for up to several seconds (the checks before a call ran on the screen's own thread), so it looked like nothing
   happened and people clicked again. Now Start call on Home (its main card and the "Start tips for this call" banner

@@ -2732,11 +2732,47 @@ today?" is still only offered with Move to Sources.
 Google Docs, Sheets and Slides are read with your Google account as before. Other Drive files (a PDF or a Word file
 behind a `/file/d/` link) are not readable with those permissions: such a source says No access with **Confirm in
 Google**. The button opens Google Picker on that one file (the file from the link is already selected); confirm it
-and Pacenote reads only that file, keeps its copy in the project's `live/google` folder and the source turns Access
+and Pacenote reads only that file, keeps its text in the project's `live/google` folder and the source turns Access
 ok. This uses the same "files you create or pick" Google permission (`drive.file`) as the export to Google Docs;
 Pacenote never asks for access to all of your Drive. If Google Picker is not set up in your build, the button opens
 the file in the browser and says so in one line; save the file and add it as a file. If your Google account was
 connected without that permission, Pacenote asks Google once more, then press Confirm in Google again.
+
+**Which Drive files are read (PB-116).** A Word, Excel or PowerPoint file uploaded to Drive often opens in Google Docs,
+Sheets or Slides, so its link looks like a Google Doc, but Google's Docs, Sheets and Slides access refuses it. Such a
+source says "Not read yet: an uploaded file ... stored in Drive" with **Confirm in Google**; after you confirm it,
+Pacenote downloads the file as it is (nothing is copied or converted in your Drive) and reads it on this Mac. The one
+exception is an old Excel .xls, see below the table:
+
+| Type in Drive | What is read |
+|---|---|
+| Google Doc | every tab: headings, lists, tables |
+| Google Sheet | every visible sheet by name (up to 20, 400 rows each); hidden sheets are skipped |
+| Google Slides | slide text and speaker notes |
+| Word (.docx) | text, headings, lists, tables, content controls, text boxes (not headers and footers) |
+| Excel (.xlsx), CSV | every visible sheet by name, hidden sheets skipped; cells as a table, a formula as its value, dates as dates (up to 2,000 rows a sheet) |
+| Old Excel (.xls) | through a temporary Google Sheet, deleted at once (below); read like a Google Sheet |
+| PowerPoint (.pptx) | slide text and speaker notes (hidden slides are skipped) |
+| PDF | the text layer, page by page |
+| Not read | images, scans without text, password-protected files, old .ppt (save as .pptx) |
+
+Hidden sheets are never read, in Drive and on this Mac; the source says how many were skipped ("Hidden sheets
+skipped: 2"). An old .xls in Drive is converted by Google, not read from its bytes: Pacenote asks Google for a
+temporary Google Sheet copy in your My Drive (never next to the original, which is not changed, moved or shared),
+reads it and deletes it for good at once (not to the trash), also after an error or a cancel. Each copy is tagged
+as Pacenote's, so a copy left by a quit or a crash is deleted when Pacenote starts and before each preparation,
+once it is 15 minutes old. This uses the same Google permission as Confirm in Google (only files you pick or
+Pacenote makes); nothing more is asked. If Google cannot open the .xls, the source says to save it as .xlsx. An
+.xls on this Mac is read here, hidden sheets skipped the same way.
+
+The downloaded file is temporary: it waits in a folder only your Mac user can open (in Pacenote's Application
+Support folder, never in the project), is read right away and deleted, also after an error or a cancel; a download
+left by a quit or a crash is deleted when Pacenote starts. Only the text stays, as `live/google/google-file-<id>.md`.
+A file confirmed with an earlier version, whose original is still in `live/google`, is turned into that text copy
+the next time the preparation reads it, and the original is deleted.
+
+Each source on the prep screen says what was read: **Read in full**, **Cut** with how much (for example "2000 of
+5310 rows read (size limit)"), or **Not read** with the reason and what to do.
 
 **Size.** Before the run the **Size** step counts the sources in tokens for the chosen route and compares them with
 the model's window (from the providers' documentation, `rules/ai.yaml > windows`), keeping room for the answer. It

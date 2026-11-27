@@ -1965,7 +1965,31 @@ func google091() {
     let st = GoogleText.slides(deck)
     expect(st.contains("## Slide 1") && st.contains("Why a pilot") && st.contains("Speaker notes: Say the hour a day"), "slides text")
     let sh = GoogleText.sheet(title: "Budget", ranges: [["range": "'Plan A'!A1:Z1000", "values": [["Item", "Cost"], ["QA", 100]]]], maxRows: 1)
-    expect(sh.contains("## Plan A") && sh.contains("| Item | Cost |") && sh.contains("1 more rows"), "sheet text")
+    expect(sh.contains("## Plan A") && sh.contains("| Item | Cost |") && sh.contains("(1 of 2 rows included)"), "sheet text")
+    // PB-116: sheets left out are said too (sheet/sources.py reads both lines as the source's cut)
+    let sh2 = GoogleText.sheet(title: "Budget", ranges: [["range": "Plan!A1:B2", "values": [["A"]]]], totalSheets: 25)
+    expect(sh2.contains("(1 of 25 sheets included)") && !GoogleText.sheet(title: "B", ranges: [], totalSheets: 0).contains("sheets included"), "sheet text: sheets left out")
+    // PB-116: the per-source read line, its keys in EN and UK
+    expect(SourceRead(json: ["state": "cut", "unit": "rows", "read": 2000, "total": 5310])?.line.key == "sheet.ui.read.cut.rows"
+           && SourceRead(json: ["state": "cut", "unit": "rows", "read": 2000, "total": 5310])?.line.args == ["read": "2000", "total": "5310"], "read line: cut rows")
+    expect(SourceRead(json: ["state": "none", "why": "not_native"])?.line.key == "sheet.ui.read.none.not_native", "read line: not native")
+    expect(SourceRead(json: ["state": "none", "why": "something_new"])?.line.key == "sheet.ui.read.none.unsupported"
+           && SourceRead(json: ["state": "cut", "unit": "pages", "read": 1, "total": 2])?.line.key == "sheet.ui.read.cut.parts", "read line: unknown codes fall back")
+    expect(SourceRead(json: ["state": "full"])?.line.key == "sheet.ui.read.full" && SourceRead(json: ["no": 1]) == nil, "read line: full, and junk")
+    // PB-116 round 3 (owner 26.11): hidden sheets are skipped, never read, and the count is said on any state
+    let vt = GoogleText.visibleTitles(["sheets": [["properties": ["title": "Plan"]], ["properties": ["title": "Payroll", "hidden": true]],
+                                                  ["properties": ["title": "Notes", "hidden": false]]]])
+    expect(vt.titles == ["Plan", "Notes"] && vt.hidden == 1, "hidden sheets: a native Sheet's hidden sheet is not asked for: \(vt)")
+    let sh3 = GoogleText.sheet(title: "Budget", ranges: [["range": "Plan!A1:B2", "values": [["A"]]]], totalSheets: 1, hiddenSkipped: 2)
+    expect(sh3.contains("(2 hidden sheets skipped)") && !sh3.contains("sheets included")
+           && GoogleText.sheet(title: "B", ranges: [], hiddenSkipped: 1).contains("(1 hidden sheet skipped)")
+           && !GoogleText.sheet(title: "B", ranges: []).contains("hidden"), "hidden sheets: the count line of a Google Sheet copy")
+    let rh = SourceRead(json: ["state": "full", "hidden": 2])
+    expect(rh?.worthSaying == true && rh?.hiddenLine?.key == "sheet.ui.read.hidden" && rh?.hiddenLine?.args == ["n": "2"]
+           && SourceRead(json: ["state": "full"])?.worthSaying == false && SourceRead(json: ["state": "full"])?.hiddenLine == nil
+           && SourceRead(json: ["state": "cut", "unit": "rows", "read": 1, "total": 2, "hidden": 1])?.hiddenLine != nil, "hidden sheets: the read line says the count")
+    let src = try? JSONDecoder().decode(SheetSource.self, from: Data(#"{"id":"s1","n":1,"type":"gdoc","title":"Plan","access":"ok","used":"truncated","read":{"state":"cut","unit":"rows","read":400,"total":950}}"#.utf8))
+    expect(src?.read == SourceRead(state: "cut", unit: "rows", read: 400, total: 950), "read line: decoded from the sheet")
     // calendar event
     let item: [String: Any] = ["id": "e1", "iCalUID": "UID1@google.com", "summary": "Weekly sync", "status": "confirmed",
         "start": ["dateTime": "2026-11-05T10:00:00+02:00"], "end": ["dateTime": "2026-11-05T10:30:00+02:00"],
@@ -3261,7 +3285,10 @@ func googlePicker0100() {
     let url = "https://drive.google.com/file/d/1FileIdABCDEFGHIJKL/view?usp=sharing"
     expect(GooglePickerPlan.fileID(url) == "1FileIdABCDEFGHIJKL", "picker: file id from /file/d/")
     expect(GooglePickerPlan.fileID("https://drive.google.com/open?id=1OpenIdABCDEFGHIJ") == "1OpenIdABCDEFGHIJ", "picker: file id from open?id=")
-    expect(GooglePickerPlan.fileID("https://docs.google.com/document/d/1AbcDEFghijkLMNOP_qrs/edit") == nil, "picker: a Doc is not a Picker file")
+    // PB-116: a Docs, Sheets or Slides link can be confirmed too (a Word, Excel or PowerPoint file opened in Drive)
+    expect(GooglePickerPlan.fileID("https://docs.google.com/document/d/1AbcDEFghijkLMNOP_qrs/edit?rtpof=true") == "1AbcDEFghijkLMNOP_qrs", "picker: a Doc link can be confirmed")
+    expect(GooglePickerPlan.fileID("https://docs.google.com/spreadsheets/d/1SheetDEFghijkLMNOP/edit") == "1SheetDEFghijkLMNOP", "picker: a Sheets link can be confirmed")
+    expect(GooglePickerPlan.fileID("https://example.com/document/d/1AbcDEFghijkLMNOP_qrs") == nil, "picker: not a Google link")
     expect(GooglePickerPlan.fileID("https://drive.google.com/file/d/short/view") == nil, "picker: short ids are not ids")
     // the build's values: both or nothing; the App ID is the project number
     let keys = GooglePickerKeys.parse(Data(#"{"client_id":"c","client_secret":"s","picker_api_key":"k-test","app_id":"123456789012"}"#.utf8))
@@ -3278,7 +3305,8 @@ func googlePicker0100() {
     expect(GooglePickerPlan.decide(url: url, keys: k, accounts: []) == .connect, "picker: no account = connect")
     expect(GooglePickerPlan.decide(url: url, keys: k, accounts: [noFile, full]) == .picker(account: "emily@example.com"), "picker: the account with drive.file")
     expect(GooglePickerPlan.decide(url: url, keys: k, accounts: [noFile]) == .consent(account: "mike@example.com"), "picker: drive.file missing = consent")
-    expect(GooglePickerPlan.decide(url: "https://docs.google.com/document/d/1AbcDEFghijkLMNOP_qrs/edit", keys: k, accounts: [full]) == .notDrive, "picker: a Doc link")
+    expect(GooglePickerPlan.decide(url: "https://docs.google.com/document/d/1AbcDEFghijkLMNOP_qrs/edit", keys: k, accounts: [full]) == .picker(account: "emily@example.com"), "picker: a Doc link opens the Picker (PB-116)")
+    expect(GooglePickerPlan.decide(url: "https://example.com/plan", keys: k, accounts: [full]) == .notDrive, "picker: a web link")
     let second = GoogleAccount(email: "jake@example.com", refreshToken: "r", scopes: GoogleScopes.all)
     expect(GooglePickerPlan.decide(url: url, keys: k, accounts: [full, second], preferred: "jake@example.com") == .picker(account: "jake@example.com"), "picker: preferred account")
     expect(!GoogleScopes.all.contains { $0.hasSuffix("/drive") || $0.hasSuffix("drive.readonly") }, "picker: still no restricted scope")
@@ -3296,6 +3324,24 @@ func googlePicker0100() {
     expect(GoogleDriveCopy.ext(mimeType: "application/octet-stream", name: "notes") == "bin" && GoogleDriveCopy.ext(mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", name: "Brief") == "docx", "picker: ext from MIME")
     expect(GoogleDriveCopy.downloadURL(id: "abc", mimeType: "application/pdf").hasSuffix("/files/abc?alt=media&supportsAllDrives=true"), "picker: download URL")
     expect(GoogleDriveCopy.downloadURL(id: "abc", mimeType: "application/vnd.google-apps.document").hasSuffix("/files/abc/export?mimeType=text%2Fplain"), "picker: export URL")
+    // PB-116: a native file confirmed in the Picker is read through its API (every tab, every sheet) into Markdown;
+    // an uploaded Office file keeps its own extension in the temporary folder and is parsed on this Mac
+    expect(GoogleDriveCopy.native("application/vnd.google-apps.document") == .doc && GoogleDriveCopy.native("application/vnd.google-apps.spreadsheet") == .sheet
+           && GoogleDriveCopy.native("application/vnd.google-apps.presentation") == .slides, "picker: native kinds")
+    expect(GoogleDriveCopy.native("application/vnd.openxmlformats-officedocument.wordprocessingml.document") == nil && GoogleDriveCopy.native("application/pdf") == nil, "picker: uploaded files are not native")
+    expect(GoogleDriveCopy.fileName(id: "1FileIdABCDEFGHIJKL", mimeType: "application/vnd.google-apps.spreadsheet", name: "Budget") == "google-file-1FileIdABCDEFGHI.md", "picker: a native copy is Markdown")
+    expect(GoogleDriveCopy.fileName(id: "1FileIdABCDEFGHIJKL", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", name: "Plan.xlsx") == "google-file-1FileIdABCDEFGHI.xlsx", "picker: an uploaded xlsx stays xlsx")
+    expect(GoogleDriveCopy.notNative(status: 400) && !GoogleDriveCopy.notNative(status: 403) && !GoogleDriveCopy.notNative(status: 404), "picker: 400 from the Docs API = not native")
+    // PB-116: every read line has a text in EN and UK with the same values
+    let i18nDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources/i18n")
+    func i18n(_ lang: String) -> [String: String] {
+        ((try? JSONSerialization.jsonObject(with: (try? Data(contentsOf: i18nDir.appendingPathComponent(lang + ".json"))) ?? Data())) as? [String: String]) ?? [:]
+    }
+    let en = i18n("en"), uk = i18n("uk")
+    let readKeys = ["sheet.ui.read.full", "sheet.ui.read.hidden", "google.err.xlsConvert"] + (SourceRead.units + ["parts"]).map { "sheet.ui.read.cut." + $0 } + SourceRead.whyCodes.map { "sheet.ui.read.none." + $0 }
+    expect(readKeys.allSatisfy { !(en[$0] ?? "").isEmpty && !(uk[$0] ?? "").isEmpty }, "read line: every key in EN and UK")
+    expect((en["sheet.ui.read.hidden"] ?? "").contains("{n}") && (uk["sheet.ui.read.hidden"] ?? "").contains("{n}"), "read line: the hidden count in both languages")
+    expect(readKeys.filter { $0.contains(".cut.") }.allSatisfy { k in ["{read}", "{total}"].allSatisfy { (en[k] ?? "").contains($0) && (uk[k] ?? "").contains($0) } }, "read line: the cut says how much in both languages")
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("pn-picker-\(UUID().uuidString)").path
     try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
     expect(GoogleDriveCopy.existing(in: dir, id: "1FileIdABCDEFGHIJKL") == nil, "picker: no copy yet")
@@ -3303,7 +3349,99 @@ func googlePicker0100() {
     FileManager.default.createFile(atPath: copy, contents: Data("x".utf8))
     FileManager.default.createFile(atPath: (dir as NSString).appendingPathComponent("google-file-1FileIdABCDEFGHI.txt.part"), contents: Data())
     expect(GoogleDriveCopy.existing(in: dir, id: "1FileIdABCDEFGHIJKL") == copy, "picker: the confirmed copy is found")
+    // PB-116 (owner, 26.11): only the text copy stays; a download waits in an owner-only temporary folder, swept at start
+    expect(GoogleDriveCopy.textName(id: "1FileIdABCDEFGHIJKL") == "google-file-1FileIdABCDEFGHI.md", "picker: the text copy name")
+    expect(GoogleDriveCopy.ext(mimeType: "application/vnd.ms-excel", name: "") == "xls", "picker: an old Excel file is xls")
+    let dlRoot = (dir as NSString).appendingPathComponent("drive-downloads")
+    let t1 = try? GoogleDriveCopy.makeTempFolder(root: dlRoot), t2 = try? GoogleDriveCopy.makeTempFolder(root: dlRoot)
+    func perms(_ p: String?) -> Int { ((p.flatMap { try? FileManager.default.attributesOfItem(atPath: $0) })?[.posixPermissions] as? NSNumber)?.intValue ?? -1 }
+    expect(t1 != nil && t2 != nil && t1 != t2 && perms(t1) == 0o700 && perms(dlRoot) == 0o700, "picker: a download folder per download, 0700")
+    if let t1 { FileManager.default.createFile(atPath: (t1 as NSString).appendingPathComponent("google-file-1FileIdABCDEFGHI.docx"), contents: Data("x".utf8)) }
+    expect(GoogleDriveCopy.sweep(root: dlRoot) == 2 && ((try? FileManager.default.contentsOfDirectory(atPath: dlRoot)) ?? ["x"]).isEmpty, "picker: the sweep leaves no download")
+    expect(GoogleDriveCopy.sweep(root: (dir as NSString).appendingPathComponent("none")) == 0, "picker: the sweep without a folder")
     try? FileManager.default.removeItem(atPath: dir)
+}
+
+/// PB-116 round 3: a mocked Drive for the temporary .xls copy (what was created and what is still there).
+actor FakeDriveCopies {
+    var made: [String] = [], deleted: [String] = []
+    var live: Set<String> { Set(made).subtracting(deleted) }
+    func create() -> String { let id = "copy\(made.count + 1)"; made.append(id); return id }
+    func delete(_ id: String) { deleted.append(id) }
+    func state() -> (made: Int, live: Int, deleted: [String]) { (made.count, live.count, deleted) }
+}
+
+/// PB-116 round 3 (owner 26.11): an old .xls in Drive goes through a temporary Google Sheets copy, deleted on success,
+/// on an error and on a cancel; tagged copies older than 15 minutes are swept; nothing else is copied.
+func driveTempCopy116() async {
+    struct Boom: Error {}
+    // routing: only .xls is converted; a CSV Drive labels ms-excel, an xlsx, a docx and native files are not
+    expect(GoogleDriveCopy.needsConversion(mimeType: "application/vnd.ms-excel", name: "Budget.xls")
+           && GoogleDriveCopy.needsConversion(mimeType: "application/vnd.ms-excel", name: "Budget"), "temp copy: an .xls is converted")
+    expect(!GoogleDriveCopy.needsConversion(mimeType: "application/vnd.ms-excel", name: "leads.csv")
+           && !GoogleDriveCopy.needsConversion(mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", name: "Plan.xlsx")
+           && !GoogleDriveCopy.needsConversion(mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", name: "Brief.docx")
+           && !GoogleDriveCopy.needsConversion(mimeType: "application/vnd.google-apps.spreadsheet", name: "Plan.xls")
+           && !GoogleDriveCopy.needsConversion(mimeType: "application/pdf", name: "Deck.pdf"), "temp copy: nothing else is copied in Drive")
+    // the copy request: a Google Sheet in My Drive's root, tagged with the time; shared drives supported
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let body = GoogleDriveTemp.copyBody(name: "Budget.xls", now: now)
+    let props = body["appProperties"] as? [String: String]
+    expect(body["mimeType"] as? String == "application/vnd.google-apps.spreadsheet" && (body["parents"] as? [String]) == ["root"]
+           && props?["pacenote_tmp"] == "1" && props?["pacenote_created"] == ISO8601DateFormatter().string(from: now)
+           && (body["name"] as? String ?? "").hasSuffix("Budget.xls"), "temp copy: the copy request \(body)")
+    expect(GoogleDriveTemp.copyURL(id: "abc").hasSuffix("/files/abc/copy?supportsAllDrives=true&fields=id")
+           && GoogleDriveTemp.deleteURL(id: "c1").hasSuffix("/files/c1?supportsAllDrives=true"), "temp copy: copy and delete URLs")
+    let list = GoogleDriveTemp.listURL(now: now).removingPercentEncoding ?? ""
+    expect(list.contains("appProperties has { key='pacenote_tmp' and value='1' }")
+           && list.contains("createdTime < '\(ISO8601DateFormatter().string(from: now.addingTimeInterval(-900)))'"), "temp copy: the sweep asks for old tagged copies only")
+    // success, error, cancel: the copy is deleted every time, and the error or the cancel reaches the caller
+    let d1 = FakeDriveCopies()
+    let text = try? await GoogleDriveTemp.withCopy(create: { await d1.create() }, delete: { await d1.delete($0) }, body: { "read \($0)" })
+    let s1 = await d1.state()
+    expect(text == "read copy1" && s1.live == 0 && s1.deleted == ["copy1"], "temp copy: deleted after a read")
+    let d2 = FakeDriveCopies()
+    var failed = false
+    do { _ = try await GoogleDriveTemp.withCopy(create: { await d2.create() }, delete: { await d2.delete($0) }, body: { _ -> String in throw Boom() }) }
+    catch { failed = error is Boom }
+    let s2 = await d2.state()
+    expect(failed && s2.live == 0 && s2.made == 1, "temp copy: deleted after a read error")
+    let d3 = FakeDriveCopies()
+    let job = Task { () -> String in
+        try await GoogleDriveTemp.withCopy(create: { await d3.create() },
+                                           delete: { id in
+                                               // a delete that takes time: it must not be cut by the cancel
+                                               try? await Task.sleep(nanoseconds: 20_000_000)
+                                               if !Task.isCancelled { await d3.delete(id) }
+                                           },
+                                           body: { _ in try await Task.sleep(nanoseconds: 5_000_000_000); return "late" })
+    }
+    try? await Task.sleep(nanoseconds: 100_000_000)
+    job.cancel()
+    let cancelled = await job.result
+    var wasCancel = false
+    if case .failure(let e) = cancelled { wasCancel = e is CancellationError }
+    let s3 = await d3.state()
+    expect(wasCancel && s3.made == 1 && s3.live == 0, "temp copy: deleted after a cancel in the middle of the read")
+    let d4 = FakeDriveCopies()
+    let early = Task { () -> String in
+        try await GoogleDriveTemp.withCopy(create: { try? await Task.sleep(nanoseconds: 50_000_000); return await d4.create() },
+                                           delete: { await d4.delete($0) }, body: { _ in "read" })
+    }
+    early.cancel()                                                // cancelled while Google makes the copy
+    _ = await early.result
+    let s4 = await d4.state()
+    expect(s4.made == 1 && s4.live == 0, "temp copy: a copy made during a cancel is still deleted")
+    // the sweep: tagged and older than 15 minutes only (a copy of a preparation still running stays)
+    let f = ISO8601DateFormatter()
+    let files: [[String: Any]] = [
+        ["id": "old", "appProperties": ["pacenote_tmp": "1", "pacenote_created": f.string(from: now.addingTimeInterval(-3600))]],
+        ["id": "fresh", "appProperties": ["pacenote_tmp": "1", "pacenote_created": f.string(from: now.addingTimeInterval(-60))]],
+        ["id": "byTime", "createdTime": "2027-01-15T07:00:00.000Z", "appProperties": ["pacenote_tmp": "1"]],
+        ["id": "untagged", "createdTime": "2020-01-01T00:00:00.000Z"],
+        ["id": "otherTag", "appProperties": ["pacenote_tmp": "0", "pacenote_created": f.string(from: now.addingTimeInterval(-3600))]],
+    ]
+    expect(GoogleDriveTemp.stale(files, now: now) == ["old", "byTime"], "temp copy: the sweep deletes old tagged copies only: \(GoogleDriveTemp.stale(files, now: now))")
 }
 
 // 0.10.0 (AI chain, owner 12.11): one fallback chain, out-state with reset times, account usage, the status icon
@@ -4405,6 +4543,7 @@ sheetPipeline0100()
 sheetFixer0100()
 sheetHardening0100()
 googlePicker0100()
+await driveTempCopy116()
 aiChain0100()
 sheetFolders0100()
 fix77()
