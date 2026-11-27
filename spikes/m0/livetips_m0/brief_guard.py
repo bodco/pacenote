@@ -260,7 +260,7 @@ class Guard:
     def _clause(self, sent: str, m) -> Tuple[str, str]:
         """(the words before the cue, the object after it) of the clause holding the cue: up to ":" and to the next
         negated clause ("Mike does not name the figures and does not agree the scope"). With nothing after the cue but
-        a time limit ("... не обговорюємо до відповіді Evan") the object is the words before it."""
+        a time limit ("... не обговорюємо до відповіді David") the object is the words before it."""
         before = sent[:m.start()]
         before = re.split(r"[,;:]\s*", before)[-1]
         words = before.split()
