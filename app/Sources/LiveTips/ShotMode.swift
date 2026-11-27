@@ -175,8 +175,35 @@ final class ShotMode: NSObject, NSApplicationDelegate {
             }
         }
         }
+        steps.append { [unowned self] in self.stripDragProbe() }
         steps.append { exit(0) }
         next()
+    }
+
+    /// PB-137: which view gets the mouse-down on the floating strip, written to shots.log (nothing is clicked).
+    /// The grip must hit CardGrip (it starts the drag); the mark shows whether a window-background drag could start there.
+    func stripDragProbe() {
+        let host = NSHostingView(rootView: FloatingCallControls(model: FloatingCallModel()))
+        let w = NSPanel(contentRect: NSRect(x: -40000, y: -40000, width: FloatingCallControls.width, height: 300),
+                        styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        w.isReleasedWhenClosed = false
+        w.isMovableByWindowBackground = true
+        w.contentView = host
+        w.setContentSize(host.fittingSize)
+        w.orderFrontRegardless()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in
+            host.layoutSubtreeIfNeeded()
+            func probe(_ fromTop: CGFloat) -> String {
+                let y = host.isFlipped ? fromTop : host.bounds.height - fromTop
+                let v = host.hitTest(host.convert(NSPoint(x: host.bounds.midX, y: y), to: host.superview))
+                return "\(v.map { String(describing: type(of: $0)) } ?? "nil") canMove=\(v?.mouseDownCanMoveWindow ?? false)"
+            }
+            // padding 8, then the grip (CardGrip.height), spacing 4, the mark (34 pt)
+            let line = "pb137 strip probe: grip=" + probe(8 + CardGrip.height / 2) + "; mark=" + probe(8 + CardGrip.height + 4 + 17)
+            log(line); print(line); fflush(stdout)
+            w.orderOut(nil); w.contentView = nil; w.close()
+            next()
+        }
     }
 
     func log(_ m: String) {

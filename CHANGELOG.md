@@ -7,9 +7,9 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 - **The floating call strip can be moved again (PB-137).** The strip with pause, mic, Record, stop and Tips now has a
   small grey grip bar at the top: drag it to put the strip anywhere on any display. Buttons never start a drag. The
-  place stays while the call updates and is remembered for the next call. A strip that is not fully on a display
-  (a display was unplugged, or it was left over an edge) is pulled back onto the display it covers most, instead of
-  the first one in the list.
+  place stays while the call updates and is remembered for the next call. A strip that is not fully visible (a display was
+  unplugged, or it was left over an edge) is pulled back onto the display it covers most, instead of the first one in
+  the list; a strip fully visible across two adjacent displays stays where it is.
 - **Prompts in Settings: read every prompt and add your own instructions (PB-8).** Settings > General > Advanced >
   During calls > Prompts has three collapsed groups: Before the call (Brief, Meeting Sheet),
   During the call (Tips, Help now) and After the call (Notes, Summary, Recap, Follow-up email). Each row says Default

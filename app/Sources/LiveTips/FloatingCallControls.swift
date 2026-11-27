@@ -38,7 +38,8 @@ final class FloatingCallController {
         model.status = status
         model.syncMic()
         let fit = (window.contentView as? NSHostingView<FloatingCallControls>)?.fittingSize ?? window.frame.size
-        if abs(fit.height - window.frame.height) > 0.5 {      // keep the top edge where it is
+        let dragging = NSEvent.pressedMouseButtons & 1 != 0   // PB-137: never move the strip under the user's hand
+        if abs(fit.height - window.frame.height) > 0.5, !dragging {      // keep the top edge where it is
             let top = window.frame.maxY
             window.setFrame(NSRect(x: window.frame.minX, y: top - fit.height, width: fit.width, height: fit.height), display: true)
         }
@@ -48,7 +49,7 @@ final class FloatingCallController {
         // Recover a saved position after unplugging a display; a place the user chose on any display is kept.
         let origin = FloatingStripPlacement.origin(frame: window.frame, screens: NSScreen.screens.map(\.visibleFrame),
                                                    main: NSScreen.main?.visibleFrame,
-                                                   dragging: NSEvent.pressedMouseButtons & 1 != 0)
+                                                   dragging: dragging)
         if origin != window.frame.origin { window.setFrameOrigin(origin) }
         if !window.isVisible { window.orderFrontRegardless() }
     }
@@ -140,8 +141,8 @@ struct FloatingCallControls: View {
         .trackScreen("floating_controls", o: AnalyticsTracker.shared.callOrg)
     }
 
-    /// PB-137: an explicit drag handle. Every other part of the strip is a button, so a window-background drag had no
-    /// place to start. It sits above the mark and overlaps no button.
+    /// PB-137: an explicit drag handle, the same AppKit view as the tip card's grip (Prompter.swift CardGrip), so the drag
+    /// does not depend on SwiftUI letting a window-background drag through. It sits above the mark and overlaps no button.
     private var grip: some View {
         Capsule().fill(Color.primary.opacity(0.25)).frame(width: 22, height: 3)
             .frame(width: Self.width, height: CardGrip.height)

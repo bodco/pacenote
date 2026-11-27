@@ -345,7 +345,7 @@ func engineFollowsAMovedAppFolder() {
 }
 
 /// Pacenote 0.8.5: slide owners, talk time and Prepare again (rules/presentation.yaml).
-// PB-137: the floating strip keeps the place the user chose while fully on a display; otherwise it is pulled onto the display it covers most.
+// PB-137: the floating strip keeps the place the user chose while fully visible (also across two adjacent displays); otherwise it is pulled onto the display it covers most.
 func floatingStripPlacement() {
     let primary = CGRect(x: 0, y: 0, width: 1440, height: 875)
     let second = CGRect(x: 1440, y: -200, width: 1920, height: 1055)
@@ -358,7 +358,9 @@ func floatingStripPlacement() {
     let onSecond = CGRect(x: 2000, y: -150, width: 52, height: 300)
     expect(at(onSecond) == onSecond.origin, "pb137: a place on a second display (negative y) is kept")
     let straddle = CGRect(x: 1420, y: 100, width: 52, height: 300)   // 20 pt on the primary, 32 pt on the second
-    expect(at(straddle).x >= 1440, "pb137: a strip across two displays goes to the one it mostly covers")
+    expect(at(straddle) == straddle.origin, "pb137: a strip fully visible across two adjacent displays is kept")
+    let half = CGRect(x: 1420, y: 700, width: 52, height: 300)    // top 125 pt above the primary, 32 pt on the second
+    expect(at(half).x >= 1440 && second.contains(CGRect(origin: at(half), size: half.size)), "pb137: a strip partly off every display goes whole onto the one it mostly covers")
     let back = at(onSecond, [primary])
     expect(primary.contains(CGRect(origin: back, size: onSecond.size)), "pb137: unplugged display, the strip comes back whole")
     let tooLow = CGRect(x: 300, y: -90, width: 52, height: 300)
