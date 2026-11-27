@@ -45,13 +45,11 @@ final class FloatingCallController {
         model.title = CallEngine.shared.renamed ?? (CallEngine.shared.callRequest["title"] as? String) ?? status.project ?? L("app.name")
         // Follow the current call's sharing choice, including changes made in Call settings.
         window.sharingType = model.app?.tips?.window?.sharingType ?? (config.stealthDefault ? .none : .readOnly)
-        // Recover a saved position after unplugging a display, keeping the whole panel reachable.
-        let frame = window.frame
-        let screen = NSScreen.screens.first { $0.visibleFrame.intersects(frame) } ?? NSScreen.main
-        if let bounds = screen?.visibleFrame {
-            window.setFrameOrigin(NSPoint(x: min(max(frame.minX, bounds.minX), bounds.maxX - frame.width),
-                                          y: min(max(frame.minY, bounds.minY), bounds.maxY - frame.height)))
-        }
+        // Recover a saved position after unplugging a display; a place the user chose on any display is kept.
+        let origin = FloatingStripPlacement.origin(frame: window.frame, screens: NSScreen.screens.map(\.visibleFrame),
+                                                   main: NSScreen.main?.visibleFrame,
+                                                   dragging: NSEvent.pressedMouseButtons & 1 != 0)
+        if origin != window.frame.origin { window.setFrameOrigin(origin) }
         if !window.isVisible { window.orderFrontRegardless() }
     }
 }
@@ -105,6 +103,7 @@ struct FloatingCallControls: View {
     var body: some View {
         Group {
         VStack(spacing: 4) {
+            grip
             PacenoteSymbol(height: 26, dot: dotColor)
                 .frame(width: 36, height: 34)
                 .help(model.title + " · " + stateLabel)
@@ -139,6 +138,15 @@ struct FloatingCallControls: View {
         .overlay(RoundedRectangle(cornerRadius: PN.r(16)).stroke(Color.primary.opacity(0.12), lineWidth: 0.5))
     }
         .trackScreen("floating_controls", o: AnalyticsTracker.shared.callOrg)
+    }
+
+    /// PB-137: an explicit drag handle. Every other part of the strip is a button, so a window-background drag had no
+    /// place to start. It sits above the mark and overlaps no button.
+    private var grip: some View {
+        Capsule().fill(Color.primary.opacity(0.25)).frame(width: 22, height: 3)
+            .frame(width: Self.width, height: CardGrip.height)
+            .overlay(StripGrip())
+            .help(L("floating.drag")).accessibilityLabel(L("floating.drag"))
     }
 
     private var sep: some View { Rectangle().fill(Color.primary.opacity(0.1)).frame(width: 26, height: 1).padding(.vertical, 3) }
@@ -275,4 +283,10 @@ final class MenuAction: NSObject {
     let f: () -> Void
     init(_ f: @escaping () -> Void) { self.f = f }
     @objc func run(_ sender: Any?) { f() }
+}
+
+/// The AppKit side of the strip's grip: the same transparent drag view as the tip card's.
+struct StripGrip: NSViewRepresentable {
+    func makeNSView(context: Context) -> CardGrip { CardGrip() }
+    func updateNSView(_ view: CardGrip, context: Context) {}
 }

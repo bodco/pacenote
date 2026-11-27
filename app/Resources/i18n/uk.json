@@ -173,6 +173,7 @@
  "floating.mute": "Вимкнути мікрофон",
  "floating.unmute": "Увімкнути мікрофон",
  "floating.pause": "Призупинити транскрипцію та підказки",
+ "floating.drag": "Потягніть, щоб перемістити",
  "floating.resume": "Продовжити транскрипцію та підказки",
  "floating.paused": "Пауза",
  "floating.transcribing": "Транскрибую",
