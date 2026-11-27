@@ -89,6 +89,84 @@ def test_states_are_chips_with_a_word_and_selected_is_accent():
         assert re.search(r"return \." + state + r"\b", m.group(1)), state
 
 
+def func_body(src, signature):
+    """The body of a one-level Swift func: from its signature to the closing brace at the same indent."""
+    i = src.index(signature)
+    indent = src[src.rindex("\n", 0, i) + 1:i]
+    j = src.index("\n" + indent + "}", i)
+    return src[i:j]
+
+
+def test_the_actions_run_the_real_calls_and_both_layouts_share_them():
+    """Review PB-77 r1: emptying New call or End call must fail a test. Each action is one HomeView method that does the
+    work, and each button of both layouts calls that method (not a copy, not an empty closure)."""
+    code = strip_comments(VOLYA_HOME)
+    wiring = {
+        'VButton(L("home.callNow"), kind: .primary, arrow: true, symbol: "plus", height: VM.buttonInline) { newCallNow() }': "newCallNow",
+        'VButton(L("home.hero.endCall"), kind: .link, height: VM.buttonInline) { endCall() }': "endCall",
+        'VButton(li.hasBrief ? L("home.hero.openSheet") : L("bb.prepareNow"), kind: .secondary) { openLiveSheet() }': "openLiveSheet",
+        'VButton(L("home.planCall"), kind: .secondary, height: VM.buttonInline) { planCall() }': "planCall",
+        'VButton(symbol: "calendar.badge.plus", accessibilityLabel: L("home.planCall")) { planCall() }': "planCall",
+        'VButton(L("menubar.showTips"), kind: .primary, arrow: true) { app.showTips() }': None,
+        'VButton(L("home.startCallNow"), kind: .primary, arrow: true) { newCallNow() }': "newCallNow",
+    }
+    for button in wiring:
+        assert button in code, button
+    bodies = {
+        "func endCall()": ["app.askEndCall(from: .window)", 'AnalyticsTracker.shared.action("end_call", scr: "home"'],
+        "func openLiveSheet()": ["LivePrep.openSheet()", "note = e", 'AnalyticsTracker.shared.action("prepare_again", scr: "home"'],
+        "func newCallNow()": ["StartCallWindow.startNow(delegate: app)"],
+        "func planCall()": ["StartCallWindow.show(delegate: app, planOnly: true)"],
+    }
+    for sig, calls in bodies.items():
+        line = HOME[HOME.index(sig):HOME.index("\n", HOME.index(sig))]
+        body = line if line.rstrip().endswith("}") else func_body(HOME, sig)
+        for c in calls:
+            assert c in body, (sig, c)
+    # the other layout calls the same two live-card actions, so a broken action breaks both
+    assert "HomeLink(L(\"home.hero.endCall\"), size: 15, color: PN.C.recText) { endCall() }" in HOME
+    assert "Button(hasBrief ? L(\"home.hero.openSheet\") : L(\"bb.prepareNow\")) { openLiveSheet() }" in HOME
+    assert HOME.count("app.askEndCall(from: .window)") == 1 and VOLYA_HOME.count("askEndCall") == 0
+    # no do-nothing action: the only empty closure is the disabled running button
+    empties = re.findall(r"[^\n]*\)\s*\{\s*\}[^\n]*", code)
+    assert all("isRunning: true" in e and ".disabled(true)" in e for e in empties), empties
+
+
+def test_the_header_reflows_at_the_window_minimum():
+    """Review PB-77 r1: at 680 pt the whole header reflows, not only Plan a call. Three tiers: labelled buttons, icons
+    with the problems as a count, two rows; the org name is cut, so the last tier fits by construction."""
+    code = strip_comments(VOLYA_HOME)
+    head = code[code.index("private var volyaHeader: some View"):code.index("private var volyaNav: some View")]
+    assert head.count("ViewThatFits(in: .horizontal)") == 1
+    tiers = head.split("ViewThatFits(in: .horizontal) {", 1)[1]
+    assert tiers.count("volyaHeaderButtons(icons: false)") == 1 and tiers.count("volyaHeaderButtons(icons: true)") == 2
+    assert tiers.count("volyaStatus(compact: false)") == 1 and tiers.count("volyaStatus(compact: true)") == 2
+    last = tiers[tiers.index("VStack(alignment: .leading, spacing: VM.gap) {"):]
+    assert last.index("volyaNav") < last.index("volyaOrgFilter") < last.index("volyaHeaderButtons(icons: true)")
+    # compact status: never the problem's own text
+    status = code[code.index("private func volyaStatus(compact: Bool)"):code.index("private func volyaHeaderButtons")]
+    assert "ps.count == 1, !compact" in status and 'L("home.pill.n"' in status
+    org = code[code.index("private var volyaOrgFilter"):code.index("private func volyaStatus")]
+    assert "name.count > VH.orgMax ? String(name.prefix(VH.orgMax))" in org
+    assert re.search(r"static let orgMax = \d+", VOLYA_HOME)
+    # every action stays reachable in the icon tiers: search, transcribe, settings, plan, New call
+    buttons = code[code.index("private func volyaHeaderButtons"):code.index("var volyaHero: some View")]
+    for a in ('"magnifyingglass"', '"waveform"', '"slider.horizontal.3"', '"calendar.badge.plus"', 'L("home.callNow")'):
+        assert a in buttons, a
+    assert 'VButton(L("home.callNow")' in buttons and "if icons" in buttons     # New call keeps its word in every tier
+
+
+def test_the_gate_shoots_volya_home_at_its_minimum_in_en_and_uk():
+    shots = (SRC / "ShotMode.swift").read_text()
+    assert 'if lang == "en" || theme == "light" { volyaGroup1(theme, uk: lang == "uk") }' in shots
+    fn = shots[shots.index("func volyaGroup1("):]
+    fn = fn[:fn.index("\n    }\n")]
+    assert "PNThemeModel.shared.style = .volya" in fn and "PNThemeModel.shared.style = PNStyle.buildDefault" in fn
+    assert "NSSize(width: 680, height: 900)" in fn and '"volya-home-680-\\(tt)"' in fn
+    assert fn.index("if !uk {") < fn.index("width: 680")       # the 680 shot runs in both languages
+    assert '.frame(minWidth: 680, minHeight: 560)' in HOME
+
+
 def test_the_main_action_carries_the_arrow():
     code = strip_comments(VOLYA_HOME)
     assert 'VButton(L("home.callNow"), kind: .primary, arrow: true' in code

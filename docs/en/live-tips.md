@@ -1730,9 +1730,22 @@ the next call is one white card: the time to it and its state are chips (no big 
 brief line and the buttons. The rest of today is a second card with a row and a state chip per call. Nothing else today
 shows only the one line Pacenote already has for it. Recent calls is a white card with a chip for the state of each
 call's notes; This week is the one deep blue panel (a glass card in Dark) with calls, hours and prepared calls as small
-chips and the AI spend under it. End call is a plain link, never red. The rest of the app screens (the menu bar,
-Tracker, Insights, Past calls, Team, notices and the AI status list, then groups 2 to 5) follow in the next steps and
-keep their current layouts until then. Roadbook and Broadsheet look as before.
+chips and the AI spend under it. End call is a plain link, never red. In a narrow window the header rebuilds itself down
+to the 680 pt minimum: first the buttons become icons and the problems one count chip, then it takes two rows (the tabs
+and the status above, the organization filter and the actions below), so every action stays on screen; a long
+organization name is cut.
+**Volya on the menu bar and the screens opened from Home (PB-77, rest of group 1).** The menu bar panel is a page with
+cards: the call in progress shows its state as a chip (Recording), Show tips, the recording menu and End call as a link;
+the next call shows when it is and its state as chips and one main button. Tracker has its tabs as one segmented group
+with the counts in the names, the filters as chips (turquoise when set), a card per group (Overdue with an error
+chip, Waiting with a Needs you chip) and a real checkbox per task. Statistics shows its four numbers as chips, the
+period as a segmented group and How the calls went as the one deep blue panel. All past calls has a card per week or
+month and a state chip per call. A series has What changed, the commitments and the timeline as cards and the questions
+that stay open as the panel. The Team tab has Calls and Overview as a segmented group and a row per colleague's call.
+Notices are white banners with the icon and border of their level (VoiceOver reads the level's word) and Close; a
+question such as End call? is a panel whose buttons are never red; the AI status is a chip with the list of AI routes. A narrow window puts the side column under
+the main one. Call pages, preparation, Settings and onboarding (groups 2 to 5) keep their current layouts until their
+steps. Roadbook and Broadsheet look as before.
 
 **Windows and navigation.** Pacenote windows never join a tab group. The call page, a series, a transcript and
 Statistics open inside Home; Back (or Command-[) returns. The follow-up email is a tab of the call page (0.25).

@@ -868,15 +868,10 @@ struct HomeView: View {
             HStack(spacing: 12) {
                 heroPrimary(L("menubar.showTips")) { app.showTips() }.keyboardShortcut(.defaultAction)
                 if !preparing {
-                    Button(hasBrief ? L("home.hero.openSheet") : L("bb.prepareNow")) {
-                        AnalyticsTracker.shared.action("prepare_again", scr: "home", o: AnalyticsTracker.shared.callOrg)   // 0.19.0 (S4)
-                        if let e = LivePrep.openSheet() { note = e }      // 0.10.1 (A4): the Meeting Sheet in live mode
-                    }
+                    Button(hasBrief ? L("home.hero.openSheet") : L("bb.prepareNow")) { openLiveSheet() }
                     .buttonStyle(PNOutlineButtonStyle(height: 48)).fixedSize()
                 }
-                HomeLink(L("home.hero.endCall"), size: 15, color: PN.C.recText) {
-                    AnalyticsTracker.shared.action("end_call", scr: "home", o: AnalyticsTracker.shared.callOrg); app.askEndCall(from: .window)
-                }
+                HomeLink(L("home.hero.endCall"), size: 15, color: PN.C.recText) { endCall() }
                 .padding(.leading, 8)
             }
             .padding(.top, 4)
@@ -895,7 +890,7 @@ struct HomeView: View {
                     .overlay(alignment: .top) { Rectangle().fill(PN.C.rule).frame(height: 1) }
             }
             if !today.isEmpty {
-                asideHead(L("home.laterToday"), notReady: today.filter { [.notReady, .failed, .noBrief].contains(state(of: $0)) }.count, top: 0)
+                asideHead(L("home.laterToday"), notReady: ld.notReady, top: 0)
                 ForEach(today.prefix(4)) { r in asideRow(r) }
             }
             if !tomorrow.isEmpty {
@@ -1328,6 +1323,23 @@ struct HomeView: View {
     }
 
     /// The calls ahead split for the "later" list: today, tomorrow, and how many of today's are not ready (shared).
+    // PB-77: the actions of the live card, one place for both layouts (a layout only says where the button is).
+    /// The Meeting Sheet in live mode (0.10.1, A4); 0.19.0 (S4) counts it.
+    func openLiveSheet() {
+        AnalyticsTracker.shared.action("prepare_again", scr: "home", o: AnalyticsTracker.shared.callOrg)
+        if let e = LivePrep.openSheet() { note = e }
+    }
+
+    /// End the call: asks first, in this window (0.26.0).
+    func endCall() {
+        AnalyticsTracker.shared.action("end_call", scr: "home", o: AnalyticsTracker.shared.callOrg)
+        app.askEndCall(from: .window)
+    }
+
+    /// A new call now (the header's New call, Command-N) and a call planned for later.
+    func newCallNow() { StartCallWindow.startNow(delegate: app) }
+    func planCall() { StartCallWindow.show(delegate: app, planOnly: true) }
+
     struct LaterData { var rest: [Ahead], today: [Ahead], tomorrow: [Ahead], notReady: Int }
 
     var laterData: LaterData {
@@ -1521,20 +1533,20 @@ struct RecentCard: View {
 /// and the state of its notes; on hover Summary, Follow-up and Series.
 struct PastCallsView: View {
     @ObservedObject var history = CallHistory.shared
-    @AppStorage("callFilterOrg") private var filterOrg = ""          // 0.17.0 (B6b, D39)
-    @AppStorage("callFilterProject") private var filterProject = ""
+    @AppStorage("callFilterOrg") var filterOrg = ""          // 0.17.0 (B6b, D39)
+    @AppStorage("callFilterProject") var filterProject = ""
     @ObservedObject private var acct = PacenoteAccount.shared
-    @State private var find = ""
+    @State var find = ""
     @Environment(\.pnTheme) private var t
 
-    private var shown: [CallHistory.Record] {
+    var shown: [CallHistory.Record] {
         let q = find.lowercased()
         return CallFilter.apply(history.visible, org: filterOrg, project: filterProject)
             .filter { q.isEmpty || $0.title.lowercased().contains(q) || $0.project.lowercased().contains(q) }
     }
 
     /// This week, Last week, then one group a month ("October 2026").
-    private var groups: [(String, [CallHistory.Record])] {
+    var groups: [(String, [CallHistory.Record])] {
         let cal = Calendar.current
         let now = Date()
         let weekStart = cal.dateInterval(of: .weekOfYear, for: now)?.start ?? now
@@ -1550,6 +1562,7 @@ struct PastCallsView: View {
 
     var body: some View {
         Group {
+        if t.style == .volya { volyaBody } else {      // PB-77: Volya/VolyaPastCalls.swift
         VStack(spacing: 0) {
             PageBackBar(crumb: L("past.crumb"))
             ScrollView {
@@ -1590,6 +1603,7 @@ struct PastCallsView: View {
             }
         }
         .background(PN.C.bg)
+        }
     }
         .trackScreen("past_calls")
     }
@@ -1603,7 +1617,10 @@ struct PastCallRow: View {
     @State private var hover = false
     @Environment(\.pnTheme) private var t
 
-    var body: some View {
+    /// PB-77: what a row says, for both layouts: the state, its word, project and length, what came out, the series size.
+    struct Facts { let transcribed: Bool; let kind: HomeTag; let tag: String; let sub: String; let outcome: String; let series: Int }
+
+    static func facts(_ r: CallHistory.Record) -> Facts {
         let transcribed = (r.lines ?? 1) > 0
         let o = OutcomeCache.shared.outcome(r.file)
         let notes = transcribed && RecentCard.summary(r.file) != nil
@@ -1614,6 +1631,24 @@ struct PastCallRow: View {
         let sub = [r.project, mins].filter { !$0.isEmpty }.joined(separator: " · ")
         let counts = RecentCard.counts(o)
         let outcome = !transcribed ? L("past.notTranscribed") : notes ? (counts.isEmpty ? L("past.noDecisions") : counts) : L("past.transcriptOnly")
+        return Facts(transcribed: transcribed, kind: kind, tag: tag, sub: sub, outcome: outcome, series: series)
+    }
+
+    /// The row's context menu, for both layouts.
+    @ViewBuilder static func menuItems(_ r: CallHistory.Record, series: Int, onHide: @escaping () -> Void) -> some View {
+        if let u = r.notionURL.flatMap({ URL(string: $0) }) { Button(L("home.recent.notion")) { NSWorkspace.shared.open(u) } }
+        Button(L("home.recent.transcript")) { TranscriptWindow.show(file: r.file) }
+        Button(L("call.page.followup")) { FollowUpWindow.show(file: r.file) }
+        if series > 1 { Button(L("call.page.series", ["n": "\(series)"])) { SeriesWindow.show(record: r) } }
+        Button(L("home.recent.finder")) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: r.file)]) }
+        Button(L("reassign.menu")) { ReassignPanel.show(file: r.file) }
+        Divider()
+        Button(L("home.recent.hide"), action: onHide)
+    }
+
+    var body: some View {
+        let f = Self.facts(r)
+        let (transcribed, kind, tag, series, sub, outcome) = (f.transcribed, f.kind, f.tag, f.series, f.sub, f.outcome)
         let df = CallPageView.fmt("EEEdMMMHHmm")
         HStack(alignment: .top, spacing: 14) {
             Text(df.string(from: r.start)).font(t.homeMono(12)).foregroundStyle(PN.C.text3).frame(width: 150, alignment: .leading).padding(.top, 3)
@@ -1648,16 +1683,7 @@ struct PastCallRow: View {
         .contentShape(Rectangle())
         .onHover { hover = $0 }
         .onTapGesture { CallPageWindow.show(file: r.file) }
-        .contextMenu {
-            if let u = r.notionURL.flatMap({ URL(string: $0) }) { Button(L("home.recent.notion")) { NSWorkspace.shared.open(u) } }
-            Button(L("home.recent.transcript")) { TranscriptWindow.show(file: r.file) }
-            Button(L("call.page.followup")) { FollowUpWindow.show(file: r.file) }
-            if series > 1 { Button(L("call.page.series", ["n": "\(series)"])) { SeriesWindow.show(record: r) } }
-            Button(L("home.recent.finder")) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: r.file)]) }
-            Button(L("reassign.menu")) { ReassignPanel.show(file: r.file) }
-            Divider()
-            Button(L("home.recent.hide"), action: onHide)
-        }
+        .contextMenu { Self.menuItems(r, series: series, onHide: onHide) }
         .accessibilityElement(children: .contain)
     }
 }

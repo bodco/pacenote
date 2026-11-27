@@ -151,27 +151,27 @@ struct TrackerScreen: View {
     @ObservedObject var register = Register.shared
     @ObservedObject var org = OrgRegisterStore.shared      // 0.17.0 (block 4): my colleagues' items in organization projects
     @ObservedObject var htasks = HubSpotTasks.shared        // PB-17: the PM's HubSpot tasks
-    @State private var orgSheet: OrgItemSheet.Mode?
-    @AppStorage("trackerTab") private var tab = "tasks"
+    @State var orgSheet: OrgItemSheet.Mode?
+    @AppStorage("trackerTab") var tab = "tasks"
     @AppStorage("trackerWS") private var ws = ""
     @AppStorage("trackerProject") private var project = ""
     @AppStorage("trackerCall") private var call = ""
     @AppStorage("trackerOwner") private var owner = "me"
     @AppStorage("trackerStatus") private var status = "open"
-    @State private var find = ""
-    @State private var newOpen = false
-    @State private var newText = ""
-    @State private var newProject = ""
+    @State var find = ""
+    @State var newOpen = false
+    @State var newText = ""
+    @State var newProject = ""
 
-    private var notionOn: Bool { TrackerModel.shotNotion || SettingsWindow.model.notionConnected }
+    var notionOn: Bool { TrackerModel.shotNotion || SettingsWindow.model.notionConnected }
     private var me: [String] { ["me"] + SettingsWindow.model.config.nameAliases.map { $0.lowercased() } }
 
-    private func isMine(_ i: TrackerItem) -> Bool {
+    func isMine(_ i: TrackerItem) -> Bool {
         let o = i.owner.lowercased()
         return o == "me" || (!o.isEmpty && me.contains { !$0.isEmpty && o.contains($0) })
     }
 
-    private func list(_ k: TrackerItem.Kind) -> [TrackerItem] {
+    func list(_ k: TrackerItem.Kind) -> [TrackerItem] {
         let q = find.lowercased()
         return allItems.filter { i in
             i.kind == k
@@ -184,7 +184,7 @@ struct TrackerScreen: View {
         }
     }
 
-    private var allItems: [TrackerItem] {
+    var allItems: [TrackerItem] {
         let hs = htasks.trackerItems()
         let shownIds = Set(hs.map(\.crmTask))
         return model.items.filter { $0.commitment.map { !shownIds.contains($0.crmTask) } ?? true } + org.trackerItems() + hs
@@ -195,6 +195,8 @@ struct TrackerScreen: View {
     // 0.25 (R4, boards TR, TX): the bar, the sync line and the title with New on the right, the local banner, the tabs
     // with counts, a row of filter fields, then the table: a head row, groups under a heavy rule, a footnote.
     var body: some View {
+        Group {
+        if t.style == .volya { volyaBody } else {      // PB-77: Volya/VolyaTracker.swift
         VStack(spacing: 0) {
             PageBackBar(crumb: L("home.nav.tracker"))
             ScrollView {
@@ -248,12 +250,14 @@ struct TrackerScreen: View {
             }
         }
         .background(PN.C.bg)
+        }
+        }
         .onAppear { model.reload(); Task { await org.reload() }; htasks.keepFresh() }
         .onChange(of: register.version) { model.reload() }
         .sheet(item: $orgSheet) { m in OrgItemSheet(mode: m) { orgSheet = nil } }
     }
 
-    private var footKey: String {
+    var footKey: String {
         if !notionOn && tab != "tasks" { return "tracker.foot.local" }   // 0.25: no Notion words about rows that cannot be here
         switch tab {
         case "decisions": return "tracker.foot.dec"
@@ -262,7 +266,7 @@ struct TrackerScreen: View {
         }
     }
 
-    private var subline: String {
+    var subline: String {
         guard notionOn else { return L("tracker.kept") }
         guard let d = model.mirrorAt else { return L("tracker.synced", ["ago": "-"]) }
         let f = RelativeDateTimeFormatter(); f.locale = Locale(identifier: L10n.lang == "uk" ? "uk_UA" : "en_US"); f.unitsStyle = .short
@@ -274,6 +278,9 @@ struct TrackerScreen: View {
         let fill: Color = set ? (t.hlBg.map { Color(pnHex: $0) } ?? PN.C.surface2) : .clear
         let ink: Color = set && t.hlBg != nil ? Color(pnHex: t.hlFg) : PN.C.text
         return Menu { items() } label: {
+            if t.style == .volya {      // PB-77: the Volya filter is a chip, selected when set
+                volyaFilterLabel(label, value, set: set)
+            } else {
             HStack(spacing: 6) {
                 Text(t.caps ? label.uppercased() : label).font(t.homeMono(12)).foregroundStyle(set && t.hlBg != nil ? ink : PN.C.text3)
                 Text((t.caps ? value.uppercased() : value) + " ▾").font(t.homeMono(12, .semibold)).foregroundStyle(ink)
@@ -282,17 +289,28 @@ struct TrackerScreen: View {
             .padding(.horizontal, 10).frame(height: 30)
             .background(fill)
             .overlay(RoundedRectangle(cornerRadius: t.style == .classic ? 6 : 0).strokeBorder(PN.C.field, lineWidth: 1.5))
+            }
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
         .accessibilityLabel(label + ": " + value)
     }
 
     private var filters: some View {
+        HStack(spacing: 8) {
+            filterMenus
+            Spacer(minLength: 8)
+            TextField("", text: $find, prompt: Text(L("tracker.find"))).labelsHidden().pageField(30).frame(width: 220)
+        }
+        .padding(.horizontal, PageMetrics.side).padding(.vertical, 14)
+        .overlay(alignment: .bottom) { Rectangle().fill(PN.C.rule).frame(height: 1) }
+    }
+
+    /// PB-77: the filter menus, for both layouts (filterField draws them in the style).
+    @ViewBuilder var filterMenus: some View {
         let projects = Array(Set(allItems.map(\.project).filter { !$0.isEmpty })).sorted()
         let wss = Array(Set(allItems.flatMap { $0.workspace.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) } }.filter { !$0.isEmpty })).sorted()
         let calls = Array(Set(allItems.map(\.callTitle).filter { !$0.isEmpty })).sorted()
         let all = L("tracker.all")
-        return HStack(spacing: 8) {
             if !wss.isEmpty {
                 filterField(L("tracker.f.workspace"), ws.isEmpty ? all : ws, set: !ws.isEmpty) {
                     Button(all) { ws = "" }; ForEach(wss, id: \.self) { w in Button(w) { ws = w } }
@@ -312,11 +330,6 @@ struct TrackerScreen: View {
             filterField(L("tracker.f.status"), L(status == "open" ? "tracker.open" : status == "done" ? "page.tasks.done" : "tracker.all"), set: status != "all") {
                 Button(L("tracker.open")) { status = "open" }; Button(L("page.tasks.done")) { status = "done" }; Button(all) { status = "all" }
             }
-            Spacer(minLength: 8)
-            TextField("", text: $find, prompt: Text(L("tracker.find"))).labelsHidden().pageField(30).frame(width: 220)
-        }
-        .padding(.horizontal, PageMetrics.side).padding(.vertical, 14)
-        .overlay(alignment: .bottom) { Rectangle().fill(PN.C.rule).frame(height: 1) }
     }
 
     // MARK: table, grouped
@@ -340,33 +353,40 @@ struct TrackerScreen: View {
         }
     }
 
-    @ViewBuilder private var table: some View {
+    /// PB-77: the groups of the tab (title, rows, kind), for both layouts.
+    var groups: [(title: String, rows: [TrackerItem], kind: GroupKind)] {
         switch tab {
         case "decisions":
             let all = list(.decision)
             let waiting = all.filter { ["proposed", "draft", "pending", "waiting"].contains($0.status.lowercased()) }
-            groupView(L("tracker.g.waiting"), waiting, kind: .waiting)
-            groupView(L("tracker.g.confirmed"), all.filter { !waiting.contains($0) }, kind: .plain)
+            return [(L("tracker.g.waiting"), waiting, .waiting), (L("tracker.g.confirmed"), all.filter { !waiting.contains($0) }, .plain)]
         case "risks":
             let all = list(.risk)
-            groupView(L("tracker.g.open"), all.filter { !$0.done }, kind: .plain)
-            groupView(L("tracker.g.closed"), all.filter { $0.done }, kind: .quiet)
+            return [(L("tracker.g.open"), all.filter { !$0.done }, .plain), (L("tracker.g.closed"), all.filter { $0.done }, .quiet)]
         default:
             let all = list(.task)
             let today = Calendar.current.startOfDay(for: Date())
             let week = Calendar.current.date(byAdding: .day, value: 7, to: today) ?? today
             let overdue = all.filter { ($0.dueDate.map { $0 < today } ?? false) && !$0.done }
             let thisWeek = all.filter { d in !overdue.contains(d) && (d.dueDate.map { $0 < week } ?? false) }
-            groupView(L("tracker.g.overdue"), overdue, kind: .danger)
-            groupView(L("tracker.g.week"), thisWeek, kind: .plain)
-            groupView(L("tracker.g.later"), all.filter { !overdue.contains($0) && !thisWeek.contains($0) }, kind: .plain)
+            return [(L("tracker.g.overdue"), overdue, .danger), (L("tracker.g.week"), thisWeek, .plain),
+                    (L("tracker.g.later"), all.filter { !overdue.contains($0) && !thisWeek.contains($0) }, .plain)]
         }
+    }
+
+    @ViewBuilder private var table: some View {
+        ForEach(groups, id: \.title) { g in groupView(g.title, g.rows, kind: g.kind) }
         if list(tab == "decisions" ? .decision : tab == "risks" ? .risk : .task).isEmpty {
             Text(L("page.tasks.none")).font(t.homeText(15)).foregroundStyle(PN.C.text3).pageRow(10)
         }
     }
 
-    private enum GroupKind { case plain, danger, waiting, quiet }
+    enum GroupKind { case plain, danger, waiting, quiet }
+
+    /// PB-77: the rows of a group in their order, for both layouts.
+    func sorted(_ rows: [TrackerItem]) -> [TrackerItem] {
+        rows.sorted { ($0.dueDate ?? .distantFuture, $0.title) < ($1.dueDate ?? .distantFuture, $1.title) }
+    }
 
     @ViewBuilder private func groupView(_ title: String, _ rows: [TrackerItem], kind: GroupKind) -> some View {
         if !rows.isEmpty {
@@ -382,7 +402,7 @@ struct TrackerScreen: View {
                 }
                 .padding(.top, 10).padding(.bottom, 8)
                 .overlay(alignment: .top) { Rectangle().fill(PN.C.ruleStrong).frame(height: t.ruleHeavy) }
-                ForEach(rows.sorted { ($0.dueDate ?? .distantFuture, $0.title) < ($1.dueDate ?? .distantFuture, $1.title) }) { r in
+                ForEach(sorted(rows)) { r in
                     row(r, danger: kind == .danger)
                 }
             }
@@ -405,26 +425,48 @@ struct TrackerScreen: View {
             .accessibilityHidden(true)
     }
 
-    private func row(_ r: TrackerItem, danger: Bool) -> some View {
+    /// PB-77: the owner, date or impact (third) and the due date or status (fourth) of a row, and its note; both layouts.
+    func facts(_ r: TrackerItem) -> (third: String, fourth: String, note: String) {
         let third = r.kind == .task ? (isMine(r) ? L("series.me") : r.owner) : r.kind == .decision ? Register.dueText(String(r.date.prefix(10))) : r.impact
         let fourth = r.kind == .task ? (r.due.isEmpty ? L("page.tasks.noDate") : Register.dueText(r.due))
             : r.orgItem.map { L("orgreg.st." + $0.kind.rawValue + "." + $0.status) } ?? r.status
-        let imp = r.impact.lowercased()
-        let thirdColor: Color = r.kind == .risk ? (imp.hasPrefix("high") || imp.hasPrefix("висок") ? PN.C.recText : imp.hasPrefix("med") || imp.hasPrefix("серед") ? PN.C.notreadyText : PN.C.text2) : PN.C.text2
-        let proposed = r.kind == .decision && ["proposed", "draft", "pending", "waiting"].contains(r.status.lowercased())
-        let fourthColor: Color = (danger && r.kind == .task) ? PN.C.recText : proposed ? PN.C.notreadyText : r.done ? PN.C.text3 : PN.C.text2
         let note: String = {
             if let i = r.orgItem { return r.callTitle + (org.editedBy(i, r.orgProject).map { " · " + L("orgreg.changedBy", ["who": $0]) } ?? "") }
             if !r.crmTask.isEmpty { return L("htask.inHubSpot") }        // PB-17
             return r.local ? L("tracker.kept") : ""
         }()
+        return (third, fourth, note)
+    }
+
+    /// PB-77: ticking a task done, for both layouts (an organization item, a HubSpot task, a call commitment, else Notion).
+    func doneBinding(_ r: TrackerItem) -> Binding<Bool> {
+        Binding(get: { r.done }, set: { on in
+            if let i = r.orgItem { Task { await org.change(i, orgProject: r.orgProject, .init(status: on ? "done" : "open")) } }
+            else if let t = htasks.tasks.first(where: { !r.crmTask.isEmpty && $0.id == r.crmTask }) { htasks.tick(t, done: on) }
+            else if let c = r.commitment { if !htasks.mark(c, on ? "done" : "reopen") { register.mark(c) } } else if let u = URL(string: r.url) { NSWorkspace.shared.open(u) } })
+    }
+
+    /// PB-77: a row's context menu, for both layouts.
+    @ViewBuilder func rowMenu(_ r: TrackerItem) -> some View {
+        OrgItemMenu(row: r, sheet: $orgSheet)
+        if let u = URL(string: r.url), !r.url.isEmpty { Button(L(r.crmTask.isEmpty ? "ntask.openNotion" : "htask.open")) { NSWorkspace.shared.open(u) } }
+        if !r.callFile.isEmpty { Button(L("reg.openCall")) { CallPageWindow.show(file: r.callFile) } }
+        Button(L("reg.copy")) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(r.title, forType: .string) }
+        if let t = htasks.tasks.first(where: { !r.crmTask.isEmpty && $0.id == r.crmTask }) {      // PB-17
+            Button(L("ntask.remove")) { htasks.confirmRemove(t, commitment: htasks.linkedCommitment(t)) }
+        }
+    }
+
+    private func row(_ r: TrackerItem, danger: Bool) -> some View {
+        let (third, fourth, note) = facts(r)
+        let imp = r.impact.lowercased()
+        let thirdColor: Color = r.kind == .risk ? (imp.hasPrefix("high") || imp.hasPrefix("висок") ? PN.C.recText : imp.hasPrefix("med") || imp.hasPrefix("серед") ? PN.C.notreadyText : PN.C.text2) : PN.C.text2
+        let proposed = r.kind == .decision && ["proposed", "draft", "pending", "waiting"].contains(r.status.lowercased())
+        let fourthColor: Color = (danger && r.kind == .task) ? PN.C.recText : proposed ? PN.C.notreadyText : r.done ? PN.C.text3 : PN.C.text2
         return HStack(alignment: .center, spacing: 12) {
             Group {
                 if r.kind == .task {
-                    Toggle("", isOn: Binding(get: { r.done }, set: { on in
-                        if let i = r.orgItem { Task { await org.change(i, orgProject: r.orgProject, .init(status: on ? "done" : "open")) } }
-                        else if let t = htasks.tasks.first(where: { !r.crmTask.isEmpty && $0.id == r.crmTask }) { htasks.tick(t, done: on) }
-                        else if let c = r.commitment { if !htasks.mark(c, on ? "done" : "reopen") { register.mark(c) } } else if let u = URL(string: r.url) { NSWorkspace.shared.open(u) } }))
+                    Toggle("", isOn: doneBinding(r))
                         .toggleStyle(.pnCheckbox).labelsHidden().accessibilityLabel(L("reg.markDoneA11y", ["text": r.title]))
                         .disabled(r.orgItem.map { !$0.canEdit } ?? false)
                 } else { tile(r) }
@@ -448,25 +490,24 @@ struct TrackerScreen: View {
         .pageRow(9)
         .contentShape(Rectangle())
         .onTapGesture(count: 2) { if let u = URL(string: r.url), !r.url.isEmpty { NSWorkspace.shared.open(u) } }
-        .contextMenu {
-            OrgItemMenu(row: r, sheet: $orgSheet)
-            if let u = URL(string: r.url), !r.url.isEmpty { Button(L(r.crmTask.isEmpty ? "ntask.openNotion" : "htask.open")) { NSWorkspace.shared.open(u) } }
-            if !r.callFile.isEmpty { Button(L("reg.openCall")) { CallPageWindow.show(file: r.callFile) } }
-            Button(L("reg.copy")) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(r.title, forType: .string) }
-            if let t = htasks.tasks.first(where: { !r.crmTask.isEmpty && $0.id == r.crmTask }) {      // PB-17
-                Button(L("ntask.remove")) { htasks.confirmRemove(t, commitment: htasks.linkedCommitment(t)) }
-            }
-        }
+        .contextMenu { rowMenu(r) }
     }
 
     // MARK: new
 
-    private func newItem() {
+    func newItem() {
         if tab == "tasks" { newOpen.toggle(); return }
         let cfg = AppConfig.load(from: AppPaths.config)
         let db = tab == "decisions" ? cfg.notionDecisionsDB : cfg.notionRisksDB
         if !notionOn || db.isEmpty { SettingsWindow.show(tab: "notion"); return }
         if let u = URL(string: "https://www.notion.so/" + db.replacingOccurrences(of: "-", with: "")) { NSWorkspace.shared.open(u) }
+    }
+
+    /// PB-77: the projects a new task can go to and the chosen one's name, for both layouts.
+    var newTaskChoices: (projects: [(slug: String, name: String)], chosen: String) {
+        let reg = ProjectRegistry.load(from: AppPaths.projects)
+        return (reg.projects.filter { $0.status != "archived" }.map { (slug: $0.slug, name: $0.name) },
+                reg.projects.first { $0.slug == newProject }?.name ?? L("call.chooseProject"))
     }
 
     private var newTaskRow: some View {
@@ -486,7 +527,7 @@ struct TrackerScreen: View {
         .overlay(alignment: .bottom) { Rectangle().fill(PN.C.rule).frame(height: 1) }
     }
 
-    private func addTask() {
+    func addTask() {
         let reg = ProjectRegistry.load(from: AppPaths.projects)
         guard let p = reg.projects.first(where: { $0.slug == newProject }), !p.root.isEmpty else { return }
         let t = newText.trimmingCharacters(in: .whitespaces); guard !t.isEmpty else { return }

@@ -21,6 +21,8 @@ enum VH {
     static let bodyMax: CGFloat = 640
     static let listLimit = 4
     static let listLimitTomorrow = 3
+    /// The longest organization name the header chip shows before it is cut.
+    static let orgMax = 24
 }
 
 extension HomeTag {
@@ -67,7 +69,29 @@ extension HomeView {
 
     // MARK: header
 
+    /// The whole header reflows (spec 4.8, the window's minimum is 680 pt): one row with labelled buttons; one row with
+    /// icon buttons and the problems as a count; two rows (the tabs and the status above, the filter and the actions
+    /// below). The last tier fits 680 pt by construction: the org name is cut to VH.orgMax characters, the status is the count.
     private var volyaHeader: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: VH.gapRow) {
+                volyaNav; volyaOrgFilter; Spacer(minLength: VM.gap); IntegrationHealthIcon(); volyaStatus(compact: false); volyaHeaderButtons(icons: false)
+            }
+            .frame(height: VH.header)
+            HStack(alignment: .center, spacing: VH.gapRow) {
+                volyaNav; volyaOrgFilter; Spacer(minLength: VM.gap); IntegrationHealthIcon(); volyaStatus(compact: true); volyaHeaderButtons(icons: true)
+            }
+            .frame(height: VH.header)
+            VStack(alignment: .leading, spacing: VM.gap) {
+                HStack(alignment: .center, spacing: VH.gapRow) { volyaNav; Spacer(minLength: VM.gap); IntegrationHealthIcon(); volyaStatus(compact: true) }
+                HStack(alignment: .center, spacing: VH.gapRow) { volyaOrgFilter; Spacer(minLength: VM.gap); volyaHeaderButtons(icons: true) }
+            }
+            .padding(.vertical, VM.gap)
+        }
+        .padding(.horizontal, VH.page)
+    }
+
+    private var volyaNav: some View {
         HStack(alignment: .center, spacing: VH.gapRow) {
             PacenoteSymbol(height: VH.mark).accessibilityLabel(L("app.name"))
             HStack(spacing: VM.gap) {
@@ -81,22 +105,33 @@ extension HomeView {
                     }
                 }
             }
-            orgFilter
-            Spacer(minLength: VM.gap)
-            IntegrationHealthIcon()
-            volyaStatus
-            ViewThatFits(in: .horizontal) { volyaHeaderButtons(icons: false); volyaHeaderButtons(icons: true) }
         }
-        .padding(.horizontal, VH.page)
-        .frame(height: VH.header)
+        .fixedSize()
     }
 
-    /// "AI ok" (the AI status chip keeps its popover), or the problems as one needs-you chip: one is a button, several a menu.
-    @ViewBuilder private var volyaStatus: some View {
+    /// The organization filter as a chip; a long name is cut so the header never pushes an action out.
+    @ViewBuilder private var volyaOrgFilter: some View {
+        if let me = acct.me, me.showsOrgFilter {
+            let name = filterOrg.isEmpty ? L("org.filter.all") : (me.org(filterOrg)?.name ?? L("org.filter.all"))
+            Menu {
+                Button(L("org.filter.all")) { filterOrg = "" }
+                Divider()
+                ForEach(me.orgs) { o in Button(o.name) { filterOrg = o.id } }
+            } label: {
+                VChip(text: name.count > VH.orgMax ? String(name.prefix(VH.orgMax)) + "…" : name)
+            }
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+            .help(L("org.filter.help")).accessibilityLabel(name)
+        }
+    }
+
+    /// "AI ok" (the AI status chip keeps its popover), or the problems as one needs-you chip: one is a button, several a
+    /// menu; compact: always the count, so a long problem text never widens the header.
+    @ViewBuilder private func volyaStatus(compact: Bool) -> some View {
         let ps = problems
         if ps.isEmpty {
             HomeAIStatus()
-        } else if ps.count == 1, let p = ps.first {
+        } else if ps.count == 1, !compact, let p = ps.first {
             VChip(text: p.text, kind: .state(.needs), action: p.run).fixedSize()
         } else {
             Menu { ForEach(ps) { p in Button(p.text, action: p.run) } } label: {
@@ -119,12 +154,12 @@ extension HomeView {
             VButton(symbol: "slider.horizontal.3", accessibilityLabel: L("home.settings")) { SettingsWindow.show() }
             if !live {
                 if icons {
-                    VButton(symbol: "calendar.badge.plus", accessibilityLabel: L("home.planCall")) { StartCallWindow.show(delegate: app, planOnly: true) }
+                    VButton(symbol: "calendar.badge.plus", accessibilityLabel: L("home.planCall")) { planCall() }
                 } else {
-                    VButton(L("home.planCall"), kind: .secondary, height: VM.buttonInline) { StartCallWindow.show(delegate: app, planOnly: true) }
+                    VButton(L("home.planCall"), kind: .secondary, height: VM.buttonInline) { planCall() }
                         .help(L("home.planCall.help"))
                 }
-                VButton(L("home.callNow"), kind: .primary, arrow: true, symbol: "plus", height: VM.buttonInline) { StartCallWindow.startNow(delegate: app) }
+                VButton(L("home.callNow"), kind: .primary, arrow: true, symbol: "plus", height: VM.buttonInline) { newCallNow() }
                     .keyboardShortcut("n", modifiers: .command).help(L("home.newCall.help"))
             }
         }
@@ -231,14 +266,9 @@ extension HomeView {
             HStack(spacing: VH.gapRow) {
                 VButton(L("menubar.showTips"), kind: .primary, arrow: true) { app.showTips() }.keyboardShortcut(.defaultAction)
                 if !li.preparing {
-                    VButton(li.hasBrief ? L("home.hero.openSheet") : L("bb.prepareNow"), kind: .secondary) {
-                        AnalyticsTracker.shared.action("prepare_again", scr: "home", o: AnalyticsTracker.shared.callOrg)
-                        if let e = LivePrep.openSheet() { note = e }
-                    }
+                    VButton(li.hasBrief ? L("home.hero.openSheet") : L("bb.prepareNow"), kind: .secondary) { openLiveSheet() }
                 }
-                VButton(L("home.hero.endCall"), kind: .link, height: VM.buttonInline) {
-                    AnalyticsTracker.shared.action("end_call", scr: "home", o: AnalyticsTracker.shared.callOrg); app.askEndCall(from: .window)
-                }
+                VButton(L("home.hero.endCall"), kind: .link, height: VM.buttonInline) { endCall() }
             }
         }
     }
@@ -287,8 +317,8 @@ extension HomeView {
             }
             vText(L("home.empty.body"), size: VM.titleSection).frame(maxWidth: VH.bodyMax, alignment: .leading)
             HStack(spacing: VH.gapRow) {
-                VButton(L("home.startCallNow"), kind: .primary, arrow: true) { StartCallWindow.startNow(delegate: app) }
-                VButton(L("home.planCall"), kind: .secondary) { StartCallWindow.show(delegate: app, planOnly: true) }
+                VButton(L("home.startCallNow"), kind: .primary, arrow: true) { newCallNow() }
+                VButton(L("home.planCall"), kind: .secondary) { planCall() }
                 VButton(L("home.empty.transcribe"), kind: .link, height: VM.buttonInline) { TranscribeWindow.show() }
             }
         }
@@ -304,7 +334,7 @@ extension HomeView {
                 vText(L("home.seeDay.body")).frame(maxWidth: VH.bodyMax, alignment: .leading)
                 HStack(spacing: VH.gapRow) {
                     VButton(L("home.connectCalendar"), kind: .primary, arrow: true) { cal.connect() }
-                    VButton(L("home.planByHand"), kind: .secondary) { StartCallWindow.show(delegate: app, planOnly: true) }
+                    VButton(L("home.planByHand"), kind: .secondary) { planCall() }
                 }
             }
         } aside: {
@@ -330,7 +360,7 @@ extension HomeView {
                 VTitle(text: L("home.welcome.pre") + " " + L("app.name"), size: .m)
                 vText(L("home.welcome.body")).frame(maxWidth: VH.bodyMax, alignment: .leading)
                 vText(L("home.welcome.anyway"), weight: .semibold)
-                VButton(L("home.startCallNow"), kind: .secondary, symbol: "play") { StartCallWindow.startNow(delegate: app) }
+                VButton(L("home.startCallNow"), kind: .secondary, symbol: "play") { newCallNow() }
                 vCaption(L("home.welcome.anywayHelp"))
             }
         } aside: {

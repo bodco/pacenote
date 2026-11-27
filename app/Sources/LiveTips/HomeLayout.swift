@@ -318,20 +318,25 @@ struct HomeProblemPill: View {
 
 /// "AI ok" in the header (board HM): a dot and a word; a click opens the limits of the AIs the jobs use.
 struct HomeAIStatus: View {
-    @ObservedObject private var m = AIStatusModel.shared
-    @State private var open = false
+    @ObservedObject var m = AIStatusModel.shared
+    @State var open = false
     @Environment(\.pnTheme) private var t
     var body: some View {
         let dot: Color = m.level == .out ? PN.C.rec : m.level == .warn ? PN.C.notready : PN.C.ready
         let word = L(m.level == .out ? "home.ai.out" : m.level == .warn ? "home.ai.warn" : "home.ai.ok")
-        Button { open.toggle() } label: {
-            HStack(spacing: 6) {
-                HomeDot(color: dot)
-                Text(t.caps ? word.uppercased() : word).font(t.homeMono(12, .semibold)).foregroundStyle(PN.C.text2).lineLimit(1)
+        Group {
+            if t.style == .volya { volyaTrigger }      // PB-77: Volya/VolyaNotices.swift; the popover and the refresh stay here
+            else {
+                Button { open.toggle() } label: {
+                    HStack(spacing: 6) {
+                        HomeDot(color: dot)
+                        Text(t.caps ? word.uppercased() : word).font(t.homeMono(12, .semibold)).foregroundStyle(PN.C.text2).lineLimit(1)
+                    }
+                    .frame(height: 32).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
-            .frame(height: 32).contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         .help(m.title).accessibilityLabel(m.title)
         .popover(isPresented: $open, arrowEdge: .bottom) { AIStatusList(m: m).frame(width: 380) }
         .onChange(of: open) { if open { AIUsageProbe.shared.popoverOpened() } }
