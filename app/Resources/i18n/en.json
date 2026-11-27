@@ -173,6 +173,7 @@
  "floating.mute": "Turn the microphone off",
  "floating.unmute": "Turn the microphone on",
  "floating.pause": "Pause transcript and tips",
+ "floating.drag": "Drag to move",
  "floating.resume": "Resume transcript and tips",
  "floating.paused": "Paused",
  "floating.transcribing": "Transcribing",

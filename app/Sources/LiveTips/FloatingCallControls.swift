@@ -8,12 +8,17 @@ final class FloatingCallController {
     let model = FloatingCallModel()
     let window: NSPanel
 
-    init(app: AppDelegate) {
+    /// `autosave` is the saved-frame name; shot mode's PB-137 probe passes its own so the user's place is never touched.
+    init(app: AppDelegate?, autosave: String = "PacenoteFloatingStrip") {
         model.app = app
         // 2026-11-05 (owner): a narrow vertical strip with the mark on top instead of a wide card with empty space.
-        let host = NSHostingView(rootView: FloatingCallControls(model: model))
-        window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: FloatingCallControls.width, height: 300),
-                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        // a new name: the old card's saved frame (348 pt wide) must not size the strip
+        window = Self.makePanel(NSHostingView(rootView: FloatingCallControls(model: model)), autosave: autosave)
+    }
+
+    static func makePanel(_ host: NSView, autosave: String) -> NSPanel {
+        let window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: FloatingCallControls.width, height: 300),
+                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         window.contentView = host
         window.level = .floating
         window.hidesOnDeactivate = false
@@ -27,9 +32,9 @@ final class FloatingCallController {
         if let screen = NSScreen.main?.visibleFrame {
             window.setFrameOrigin(NSPoint(x: screen.maxX - FloatingCallControls.width - 16, y: screen.midY - window.frame.height / 2))
         }
-        // a new name: the old card's saved frame (348 pt wide) must not size the strip
-        _ = window.setFrameUsingName("PacenoteFloatingStrip")
-        _ = window.setFrameAutosaveName("PacenoteFloatingStrip")
+        _ = window.setFrameUsingName(autosave)
+        _ = window.setFrameAutosaveName(autosave)
+        return window
     }
 
     func refresh(_ status: EngineStatus, config: AppConfig) {
@@ -38,20 +43,19 @@ final class FloatingCallController {
         model.status = status
         model.syncMic()
         let fit = (window.contentView as? NSHostingView<FloatingCallControls>)?.fittingSize ?? window.frame.size
-        if abs(fit.height - window.frame.height) > 0.5 {      // keep the top edge where it is
+        let dragging = NSEvent.pressedMouseButtons & 1 != 0   // PB-137: never move the strip under the user's hand
+        if abs(fit.height - window.frame.height) > 0.5, !dragging {      // keep the top edge where it is
             let top = window.frame.maxY
             window.setFrame(NSRect(x: window.frame.minX, y: top - fit.height, width: fit.width, height: fit.height), display: true)
         }
         model.title = CallEngine.shared.renamed ?? (CallEngine.shared.callRequest["title"] as? String) ?? status.project ?? L("app.name")
         // Follow the current call's sharing choice, including changes made in Call settings.
         window.sharingType = model.app?.tips?.window?.sharingType ?? (config.stealthDefault ? .none : .readOnly)
-        // Recover a saved position after unplugging a display, keeping the whole panel reachable.
-        let frame = window.frame
-        let screen = NSScreen.screens.first { $0.visibleFrame.intersects(frame) } ?? NSScreen.main
-        if let bounds = screen?.visibleFrame {
-            window.setFrameOrigin(NSPoint(x: min(max(frame.minX, bounds.minX), bounds.maxX - frame.width),
-                                          y: min(max(frame.minY, bounds.minY), bounds.maxY - frame.height)))
-        }
+        // Recover a saved position after unplugging a display; a place the user chose on any display is kept.
+        let origin = FloatingStripPlacement.origin(frame: window.frame, screens: NSScreen.screens.map(\.visibleFrame),
+                                                   main: NSScreen.main?.visibleFrame,
+                                                   dragging: dragging)
+        if origin != window.frame.origin { window.setFrameOrigin(origin) }
         if !window.isVisible { window.orderFrontRegardless() }
     }
 }
@@ -101,10 +105,18 @@ struct FloatingCallControls: View {
     @ObservedObject var model: FloatingCallModel
     @ObservedObject private var recording = CallRecorder.shared
     @State private var hover: String?
+    /// PB-137: false only in shot mode's control strip, which is main's strip (no grip) for the reproduction.
+    let grip: Bool
+
+    init(model: FloatingCallModel, grip: Bool = true) {
+        _model = ObservedObject(wrappedValue: model)
+        self.grip = grip
+    }
 
     var body: some View {
         Group {
         VStack(spacing: 4) {
+            if grip { gripBar }
             PacenoteSymbol(height: 26, dot: dotColor)
                 .frame(width: 36, height: 34)
                 .help(model.title + " · " + stateLabel)
@@ -139,6 +151,15 @@ struct FloatingCallControls: View {
         .overlay(RoundedRectangle(cornerRadius: PN.r(16)).stroke(Color.primary.opacity(0.12), lineWidth: 0.5))
     }
         .trackScreen("floating_controls", o: AnalyticsTracker.shared.callOrg)
+    }
+
+    /// PB-137: an explicit drag handle (an AppKit view, StripGripView), so the drag does not depend on SwiftUI letting a
+    /// window-background drag through. It sits above the mark and overlaps no button.
+    private var gripBar: some View {
+        Capsule().fill(Color.primary.opacity(0.25)).frame(width: 22, height: 3)
+            .frame(width: Self.width, height: CardGrip.height)
+            .overlay(StripGrip())
+            .help(L("floating.drag")).accessibilityLabel(L("floating.drag"))
     }
 
     private var sep: some View { Rectangle().fill(Color.primary.opacity(0.1)).frame(width: 26, height: 1).padding(.vertical, 3) }

@@ -20,6 +20,17 @@ Pacenote. Earlier versions are described in the commit messages and in
   searched as a project folder or put in Project memory. The server sends nothing to an AI. Without a playbook, or with an
   empty one, nothing changes. **Needs the server part:** `GET /v1/orgs/{org}/playbook` and `/playbook/{item}` (PB-133); with a server
   that does not have them the playbook stays empty.
+- **The floating call strip can be moved again (PB-137).** The strip with pause, mic, Record, stop and Tips now has a
+  small grey grip bar at the top: drag it to put the strip anywhere on any display. Buttons never start a drag. The
+  place stays while the call updates and is remembered for the next call. A strip that is not fully visible (a display was
+  unplugged, or it was left over an edge) is pulled back onto the display it covers most, instead of the first one in
+  the list; a strip fully visible across two adjacent displays stays where it is. For developers: the grip
+  moves the strip itself from the mouse events it gets, and `--shots` now ends with a pass/fail check of the strip on the
+  real controller: mouse events on the grip move it, a click on the mic presses it, a grip drag or a press dragged off the mic
+  presses nothing, status updates keep the place and the next call's strip opens there. It exits with code 2 when it fails.
+  `LT_SHOTS_ONLY=pb137 LiveTips --shots <dir>` runs only this check (no screenshots). The check first reproduces the bug
+  on main's strip (the same content without the grip, in the same panel): no point of it may start a window drag, and
+  the check fails if one can, because then the root cause is a different one.
 - **Prompts in Settings: read every prompt and add your own instructions (PB-8).** Settings > General > Advanced >
   During calls > Prompts has three collapsed groups: Before the call (Brief, Meeting Sheet),
   During the call (Tips, Help now) and After the call (Notes, Summary, Recap, Follow-up email). Each row says Default
