@@ -52,6 +52,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // PB-92: calls a quit app left waiting for the judge go back to its queue (after the call folders moved)
         DispatchQueue.main.asyncAfter(deadline: .now() + 120) { CallEngine.shared.queueJudgeLeftovers() }
         SetupModel.repairEnginePaths()      // 0.8.3: the engine follows the app after a rename or a move
+        // PB-115 (SX1): the team calendar sync, after the accounts load
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { MainActor.assumeIsolated { TeamCalendarSync.shared.start() } }
         SetupModel.healEnginePython()       // 0.26.3: and runs a Python that has the engine's modules
         // 0.24.1 (F3, owner 18.11): the AI of each job follows what is connected: keys now, accounts once their
         // sign-in is checked (and again whenever it changes)

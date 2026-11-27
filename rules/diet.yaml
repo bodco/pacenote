@@ -46,6 +46,8 @@ topic_gate:
                                 # without a break still gets one card (orange) 3 minutes after its last shown one
   new_ask_words_min: 2          # a re-ask: a question of the other side with 2+ stems the topic has not had
                                 # (a request worded as a command counts, "Please walk us through...", without its opener)
+  new_ask_short_max: 2          # a short question (1 or 2 stems: "How much does it cost?", "And the timeline?") with a "?"
+                                # or a wh-word opener needs 1 new stem; question words and a check ("Are you sure?", "Точно?") are no new wording
   new_ask_share_min: 0.5        # and at least half of the question's stems new (or a number not seen on the topic)
   cover_words_min: 6            # the PM's or a teammate's line of 6+ words
   cover_overlap_min: 2          # a line with a word of the topic sharing 2+ stems with its cards covers it: follow-ups only

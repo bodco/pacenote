@@ -35,6 +35,14 @@ def test_no_probe_or_debug_leftovers_are_tracked():
     assert [name for name in _tracked_files() if scratch(name)] == []
 
 
+def test_no_swift_build_output_is_tracked():
+    # PB-115: a reviewer's `swift build --build-path app/.build-review115` got committed (5064 files)
+    def is_build_dir(part):
+        return part == ".build" or part.startswith(".build-")
+    tracked = [name for name in _tracked_files() if any(is_build_dir(p) for p in name.split("/")[:-1])]
+    assert tracked == []
+
+
 def test_no_swiftpm_build_folders_are_tracked():
     # A reviewer step once committed app/.build-review (5000+ third-party files).
     build = [name for name in _tracked_files()

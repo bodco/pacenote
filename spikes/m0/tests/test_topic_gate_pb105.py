@@ -1363,3 +1363,71 @@ def test_engine_a_new_system_name_on_a_fresh_topic_is_shown_orange(tmp_path):
     assert len(shown) == 2 and "topic_repeat" not in [s.get("outcome") for s in timing], (shown, timing)
     assert [s["level"] for s in shown] == ["red", "orange"], [s["level"] for s in shown]
 
+
+# ---------- review round 15 (fix round 9): a short follow-up question is a new ask ----------
+def _one_label_resp(trigger):
+    """Every card on one topic label, as the model labels a follow-up on the subject of the first card."""
+    def resp(model, user):
+        if "ROLE classify" in user:
+            return json.dumps({"need_tip": True, "level": "orange", "trigger": "question_any", "topic": "Ledgerly SSO"})
+        red = trigger == "red_direct_question"
+        return json.dumps({"gist": ("🎯" if red else "🟠") + " Ledgerly SSO", "level": "red" if red else "orange",
+                           "topic": "Ledgerly SSO", "trigger": trigger, "phrase": "Ledgerly supports SSO with Okta."})
+    return resp
+
+
+def test_engine_a_short_follow_up_question_is_shown_orange(tmp_path):
+    """Before (review round 15, blocker): a new wording needed 2 stems the topic had not had, so a short follow-up
+    with one content word ("How much does it cost?", "When can we start?", "And the timeline?") was held as
+    topic_repeat, direct to the PM or not, while its Ukrainian twin passed by its question word ("Скільки..."). A
+    restatement of the answer stays a repeat ("So SSO works with Okta, right?", "Okta SSO is supported then?")."""
+    cases = [(t, line, shown) for t in ("red_direct_question", "question_any") for line, shown in (
+        ("How much does it cost?", 2), ("When can we start?", 2), ("And the timeline?", 2),
+        ("So SSO works with Okta, right?", 1), ("Okta SSO is supported then?", 1))]
+    for i, (trigger, line, shown) in enumerate(cases):
+        d = tmp_path / str(i)
+        d.mkdir()
+        eng, clock = _meeting_engine(d, _one_label_resp(trigger), answer_any=True)
+        _feed(eng, clock, "[10:00:00] Other [S2] (en): Alex, does Ledgerly support SSO with Okta?", 1, 36001)
+        _feed(eng, clock, "[10:01:30] Other [S2] (en): " + line, 2, 36091)
+        tips, timing = _out(d)
+        full = _shown(tips)
+        assert len(full) == shown, (trigger, line, full, [s.get("outcome") for s in timing])
+        assert all(c["level"] == "orange" for c in full[1:]), (line, full)
+        if shown == 1:
+            assert "topic_repeat" in [s.get("outcome") for s in timing], (line, timing)
+
+
+def test_engine_two_short_follow_ups_in_quick_succession_are_shown_orange(tmp_path):
+    """The reviewer's second case: "And the timeline?" and "How much does it cost?" 20 s apart, not direct to the PM,
+    were both held as topic_repeat; each is a new question on the topic. The topic gate holds neither; the third
+    orange card in 40 s still meets the usual orange rate limit (diet_meeting_rate), not this gate."""
+    eng, clock = _meeting_engine(tmp_path, _one_label_resp("question_any"), answer_any=True)
+    _feed(eng, clock, "[10:00:00] Other [S2] (en): Does Ledgerly support SSO with Okta?", 1, 36001)
+    _feed(eng, clock, "[10:00:20] Other [S2] (en): And the timeline?", 2, 36021)
+    _feed(eng, clock, "[10:00:40] Other [S2] (en): How much does it cost?", 3, 36041)
+    tips, timing = _out(tmp_path)
+    outcomes = [s.get("outcome") for s in timing]
+    assert outcomes == ["emitted", "emitted", "diet_meeting_rate"], outcomes
+    assert len(_shown(tips)) == 2 and all(c["level"] == "orange" for c in _shown(tips)), (_shown(tips), outcomes)
+
+
+def test_new_ask_takes_one_new_word_in_a_short_question_only():
+    g = _sso_gate()
+    for q in ("How much does it cost?", "When can we start?", "And the timeline?", "Скільки це коштує?",
+              "Коли можемо почати?", "А терміни?", "What about the price?"):
+        assert g.new_ask(q, g.topics), q
+    for q in ("So SSO works with Okta, right?", "Okta SSO is supported then?", "Does Ledgerly support SSO with Okta?",
+              "And SSO?", "Are you sure?", "Is that correct?", "Mike, is that true?", "Ви впевнені?", "Точно?",
+              # a remark is talk, however short
+              "Sounds good.", "Timeline is fine.", "Would be great.", "Should work.", "Is fine."):
+        assert not g.new_ask(q, g.topics), q
+    # known limit: a short question with one new word of two passes ("Does SSO work?", one more orange card at most,
+    # within the topic's cap), and one that names a new subject with one new word of three is held
+    assert g.new_ask("Does SSO work?", g.topics)
+    assert not g.new_ask("How much does Ledgerly SSO cost?", g.topics)
+    # a covered topic: "Are you sure?" after the PM answered aloud asks nothing new, a short new question does
+    g.cover("Yes, Ledgerly supports SSO with Okta on every plan we sell.", 10.0)
+    assert g.judge({"topic": "Ledgerly SSO"}, "Are you sure?", 20.0, "b", direct=True)[0] == "topic_covered"
+    assert g.judge({"topic": "Ledgerly SSO"}, "How much does it cost?", 20.0, "c", direct=True) == (None, True)
+

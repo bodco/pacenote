@@ -12,7 +12,8 @@ requirement, a promise of the PM, a wrong number) and a tip from the PM's own li
 1. Same topic within window_s of the last card on it: the card is shown only when the other side asks again with new
    wording or new facts (a number or a name not seen on the topic, read the same way on every branch: _new_fact,
    review round 13), judged on the other side's trigger line (never on the card's text: the model rewords every
-   card); a request worded as a command ("Please walk us through...", "Поясніть...") asks too. Otherwise
+   card); a request worded as a command ("Please walk us through...", "Поясніть...") asks too, and a short question
+   ("How much does it cost?", new_ask_short_max stems) needs one new word, not new_ask_words_min. Otherwise
    topic_repeat. An answer the engine searched itself has no line of its own: it is shown when it brings a number or
    a name the topic has not shown, or when the topic's cards only put the answer off. A topic gets 1 + reask_max cards; past that only a direct
    question to the PM with a number or a name not seen on it passes. A held card keeps the topic alive, so a topic
@@ -58,7 +59,7 @@ CLAUSE = re.compile(r"[.;:!?,\n()]+|\s[-\N{EN DASH}]\s|\b(?:but|while|whereas|а
 DEFAULTS = {"enabled": True, "window_s": 180, "topic_overlap_min": 0.5, "reask_max": 2, "alive_on_repeat": True,
             "triggers": ["direct_question", "red_direct_question", "question_to_others", "question_any", "topic_primer",
                          "reflect", "add_fact", "none"],
-            "new_ask_words_min": 2, "new_ask_share_min": 0.5, "cover_words_min": 6, "cover_overlap_min": 2, "contradiction_window_s": 60,
+            "new_ask_words_min": 2, "new_ask_short_max": 2, "new_ask_share_min": 0.5, "cover_words_min": 6, "cover_overlap_min": 2, "contradiction_window_s": 60,
             "contradiction_anchors_min": 2, "same_question_min": 0.6}
 DIRECT = ("direct_question", "red_direct_question")     # a direct question to the PM
 QUESTION_TRIGGERS = DIRECT + ("question_to_others", "question_any")
@@ -113,7 +114,7 @@ FILLERS = set("""so and but okay ok well then also now right а і й ну та�
 VOCATIVE = re.compile(r"^\s*[\w'ʼ’]+\s*,")
 
 
-def is_question(text: str) -> bool:
+def is_question(text: str, words: frozenset = frozenset(QWORDS)) -> bool:
     """A question by its mark, or by its question word (speech to text often drops the "?"): the first word, or the
     first after a leading name with a comma ("Alex, what...") and filler words ("So what...", "А що..."). Only a
     question word in that place counts, so "It is planned" and "So it is planned" stay statements."""
@@ -121,7 +122,7 @@ def is_question(text: str) -> bool:
     if "?" in t:
         return True
     for i, w in enumerate(x.lower() for x in _words(t)[:4]):
-        if w in QWORDS:
+        if w in words:
             return True
         if not (w in FILLERS or (i == 0 and VOCATIVE.match(t))):
             return False
@@ -160,6 +161,16 @@ def is_request(text: str) -> bool:
     """A request worded as a command (_request_end). Only the other side's line is read this way (new_ask): a PM's
     answer that opens with "Give me a second, ..." still covers its topic."""
     return _request_end(text) is not None
+
+
+# words that ask but say nothing new in a re-ask (new_ask), matched whole: the question words stems() keeps
+# ("скільки", "навіщо") and the words that only check the answer given ("Are you sure?", "Is that correct?", "Точно?")
+ASK_ONLY = QWORDS | set("""sure correct true certain exactly accurate точно правда правильно вірно впевнені впевнений
+впевнена""".split())
+# a short question passes with one new word only when it is plainly asked: a "?" or a wh-word opener. An auxiliary
+# opener is no such sign on a short line ("Would be great.", "Should work.", "Is fine." are remarks)
+WH = frozenset("""what why how when where which who whom whose що чому як коли де куди який яка яке які хто скільки
+навіщо""".split())
 
 
 def is_ask(text: str) -> bool:
@@ -473,12 +484,19 @@ class TopicGate:
         the line for a question (its own reading, which sent it down a question route)."""
         if not (question or is_ask(line_text)):
             return False
-        st = stems(ask_body(unaddressed(line_text)))    # who is asked is no new wording either ("..., Emily?")
+        # who is asked is no new wording either ("..., Emily?"), nor a question word ("Скільки...", as "how much" in
+        # English) or a check of the answer given ("Are you sure?", "Точно?")
+        body = ask_body(unaddressed(line_text))
+        st = stems(" ".join(w for w in _words(body) if w.lower() not in ASK_ONLY))
         seen = set().union(*(t.seen for t in topics)) if topics else set()
         if self._new_fact(unaddressed(line_text), topics):     # a number or a name not seen on it (review round 13)
             return True
         new = st - seen
-        return len(new) >= int(self.cfg["new_ask_words_min"]) and len(new) / max(1, len(st)) >= float(self.cfg["new_ask_share_min"])
+        # review round 15: a short question has one or two content words ("How much does it cost?", "And the
+        # timeline?"), so one new word of them is a new wording when it is plainly asked (WH); else new_ask_words_min
+        short = len(st) <= int(self.cfg["new_ask_short_max"]) and is_question(unaddressed(line_text), WH)
+        need = 1 if short else int(self.cfg["new_ask_words_min"])
+        return len(new) >= need and len(new) / max(1, len(st)) >= float(self.cfg["new_ask_share_min"])
 
     def _new_fact(self, line_text: str, topics: List[Topic]) -> bool:
         anchors = set().union(*(t.anchors for t in topics)) if topics else set()

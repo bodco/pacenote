@@ -203,9 +203,11 @@
 
   // ---------- State ----------
   const PREFS = window.LT_PREFS || {};
+  // The app's styles (PNStyle). PB-74: Volya, so the tips window takes it at start and when Settings switches to it.
+  const STYLES = ['classic', 'roadbook', 'broadsheet', 'volya'];
   const S = {
     lang: PREFS.ui_lang === 'uk' ? 'uk' : 'en', theme: 'auto',
-    style: ['classic', 'roadbook', 'broadsheet'].includes(PREFS.ui_style) ? PREFS.ui_style : 'roadbook',     // redesign block 1: Settings > General > Appearance
+    style: STYLES.includes(PREFS.ui_style) ? PREFS.ui_style : 'roadbook',     // redesign block 1: Settings > General > Appearance
     view: PREFS.view === 'card' ? 'card' : 'window',     // theme pass stage 4: the app puts 'card' in the prefs for the compact card
     call: { title: '', state: 'live', startedAt: null, paused: false, micOff: false, minutesLeft: null, mode: 'normal', recap: '', briefLine: '', alert: null },
     agenda: [], questions: [], cards: [], onMe: [], next: null, deal: null,
@@ -2148,7 +2150,7 @@
     },
     setLang(l) { S.lang = STR[l] ? l : 'en'; if (feed) feed.emit(); render(); post('setting', { key: 'ui_lang', value: S.lang }); },
     setTheme(th) { S.theme = th; render(); },
-    setStyle(st) { if (['classic', 'roadbook', 'broadsheet'].includes(st)) { S.style = st; render(); } },     // redesign block 1: the app's style changed
+    setStyle(st) { if (STYLES.includes(st)) { S.style = st; render(); } },     // redesign block 1: the app's style changed
     setOpacity(v) { document.documentElement.style.setProperty('--fade', String(Math.max(0.35, Math.min(1, +v || 1)))); },
     setMode,
     setKeys(k) { S.keys = Object.assign({}, S.keys, k); render(); },

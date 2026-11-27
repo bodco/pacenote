@@ -316,6 +316,9 @@ struct OnboardingView: View {
                               note: L("onboarding.permissions.calendarsNote")) {
                     cal.connect()
                 }
+                // PB-115 (SX1): said once here; in a team, the Home line then leads to the list of calendars
+                Text(L("onboarding.teamcal")).font(PN.Font.caption).foregroundStyle(PN.C.text2)
+                    .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 12)
             }
         case .folder:
             VStack(alignment: .leading, spacing: 10) {
