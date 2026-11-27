@@ -1035,6 +1035,11 @@ layers are tuned there too: `speakers_enabled`, `speaker_join` (0.45), `speaker_
 
 The full texts: [privacy policy](https://pacenote.bodco.pm/privacy/) and [terms of use](https://pacenote.bodco.pm/terms/)
 (also [PRIVACY.md](../../PRIVACY.md) and [TERMS.md](../../TERMS.md)). The only thing sent to the author is Help improve Pacenote (Settings > General > Data; on by default since 0.10.1, the switch turns it off): the usage log's event names and numbers of whole days go once a week, with a random id of this Mac. No words of a call, tip texts, your edits or comments, names or files.
+Rate tips on some calls (Settings > General > Privacy, on by default, see 14.5 item 11) sends tip texts and the
+transcript (around each tip, and the whole call, up to about 24,000 characters, once for missed moments) only to
+your own After the call AI, a few times a week. The scores stay on this Mac for now; once the rubric check on
+recorded calls passes (`rules/quality.yaml > judge.send_scores`), Pacenote gets only the scores as numbers and fixed
+codes (14.1z10, PB-93). The AI's written reasons always stay on this Mac.
 
 - Text goes only to the AI you chose for each job in Settings > AI (Claude, OpenAI or Gemini).
   Gemini requires an API key. With automatic switching enabled, jobs can move to the next connected AI in the
@@ -1421,7 +1426,8 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   Recap and an existing follow-up draft again in that language and rewrites the Summary, Recap and meeting notes on the
   Notion page in place (blocks outside the Pacenote section and the transcript page stay; the transcript is not uploaded again); a step that fails is named so you can press Regenerate again; it asks first for a call over one hour. A line shows the language each text was written in and marks the ones out of date; a follow-up chosen in the
   client’s language is not marked. The transcript never changes. A one-language call shows no control. Regenerate does
-  not start while a call is recording, and a call you start during Regenerate stops it: what was not written again
+  not start while a call is recording, and a call you start during Regenerate stops it: the step it is running
+  (notes, Notion page or follow-up) is ended before recording begins and nothing else of it starts during the call; what was not written again
   stays out of date, press Regenerate after the call. On a Notion page written by an older version the old blocks stay
   next to the new text and the page stays out of date until you delete them. If a Notion error leaves new blocks on the
   page that Pacenote could neither record nor take off again, the next Regenerate removes them first and fails, writing
@@ -3733,9 +3739,33 @@ address", `references/sweep.md`, `references/presentation.md`).
    slide: a question in the Q&A gets the prepared answer locally in about a second. A red card
    with the PM's entry line appears before the PM's next slide, and one time line ("⏱ 18:00 з
    40:00 · behind 2 min") replaces the red timing cards.
-11. **Rated after every call.** With Settings > AI > "Rate tips after each call" on (off for new installs, see 44), the
-   app runs a quick blind judge (Sonnet, up to 25 tips of the app and the skill, about $0.10) and
-   shows "Last call: app 3.4/5, skill 2.9/5" in the menu; details in `<call>.judge/`.
+11. **Rated on some calls (PB-92).** Settings > General > Privacy > "Rate tips on some calls" (on by default, works
+   only with Help improve Pacenote on) replaces the developer switch "Rate tips after each call". After a call ends and
+   its after-call jobs are done, the judge v2 (`livetips_m0.quality_judge`, rules in `rules/quality.yaml`) decides
+   whether the call is scored: a prepared call (a chosen, automatic or late brief) of at least 10 minutes, with at
+   least 3 tips shown (of the scored kinds tip, fact, answer; else `few_tips`), 60 transcript lines, 20 lines of the other side and less than 30% muted, at most 1 call a day
+   and 3 in 7 days. It runs only on the After the call AI saved in Settings > AI, never another AI and never the
+   model on this Mac; an AI that is out or whose key was rejected, economy mode, or a provider at its alert share
+   skips the call. It scores up to 20 shown tips (tip, fact, answer) blind against the transcript around each one
+   (useful 1 to 5, on time, correct by the transcript with `wrong_fact` when it is contradicted, concrete,
+   repeated, a reason code) and asks once for missed moments (where a tip was needed and none came, checked against
+   every card shown in the call; call picture updates, consent and other rows that are not cards never count as
+   shown tips). An AI that fails during the run (a rejected key, no credit, or two errors in a row)
+   ends it at once, `failed` or `partial` with the scores so far, and is not retried. Budget guard on
+   key routes: an estimate before the first request ($0.15 a call; fewer tips when it does not fit, the missed
+   moments pass dropped first), $1.00 a month of judge spend from the Usage ledger, and a stop with the scores kept
+   when a cap is reached during the run; an unpriced model does not run. A call that starts stops the judge, which
+   comes back once after that call; turning off the switch or Help improve Pacenote stops it at once. Everything,
+   including the reason a call was skipped (`why`), goes into `<call>.quality.json` next to the call, and the scores
+   are not shown in the app. Until the v1/v2 replay on recorded calls (spec 4.5) turns `judge.send_scores` on, every
+   run is written with `send` false (`send_held: not_validated`) and the scores stay on this Mac; after that only the
+   scores as numbers and codes go to Pacenote (PB-93, 14.1z10). A malformed answer counts as one error; an
+   unexpected failure ends the run `failed`, never left `running`. Every call with a
+   `<call>.quality.json` ends with a final state there, so its call quality event (PB-93) goes once: a project with the AI off is written as skipped
+   (`no_route`, no request); a failure before the first request ends `failed`; and 2 minutes after launch the calls
+   of the last 14 days that a quit app left waiting go back to the queue with their real end time
+   (`quality_judge --leftover`), where those older than 24 h are skipped as `expired` and a run the quit cut off ends `partial` (with the
+   scores so far) or `failed`, never sent.
 12. **The speech first.** When the prep has the PM's speech ("Your speech" in the brief), the app
    shows it as the first card the moment the engine starts, without a model call, as the skill does.
 13. **Questions to anyone (0.5.3).** A question asked to anyone on the call gets a tip when the

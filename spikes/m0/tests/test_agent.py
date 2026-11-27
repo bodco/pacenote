@@ -165,18 +165,19 @@ def test_background_count_limit_and_busy(tmp_path):
 
 def test_a_pm_question_interrupts_a_background_search(tmp_path):
     import threading, time
-    c = FakeClient([ResultMessage(ANS, 0.02), ResultMessage(ANS, 0.03)], delay=3.0)
+    c = FakeClient([ResultMessage(ANS, 0.02), ResultMessage(ANS, 0.03)], delay=30.0)   # only the interrupt ends it early
     a = make(tmp_path, c, proactive=True)
     box = {}
     t = threading.Thread(target=lambda: box.setdefault("bg", a.ask("bg q", [], "English", background=True)))
     t.start()
-    end = time.time() + 2
+    end = time.time() + 10
     while not a._bg_active and time.time() < end:
         time.sleep(0.01)
     assert a._bg_active
-    c.delay = 0.0
+    # no delay change here: on a loaded machine the background search could then finish before the PM question
+    # reaches it; interrupt() itself makes the rest fast
     fg = a.ask("PM q", [], "English")
-    t.join(5)
+    t.join(10)
     a.close()
     assert c.interrupted == 1 and "error" in box["bg"]               # the background result is dropped
     assert fg.get("answered") is True and "BACKGROUND CHECK" not in c.prompts[-1]

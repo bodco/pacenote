@@ -110,6 +110,34 @@ Pacenote. Earlier versions are described in the commit messages and in
   the menu bar panel and a red dot on the menu bar icon say so, each with Fix, which opens the key. The mark clears as
   soon as the key passes its check (or a job on it answers again); a timeout or a lost connection neither sets nor
   clears it. The engine writes the status into `state/ai-routes.json` (`rejected`), the app reads it from there.
+
+- **Tip quality is scored on a few prepared calls, on your own AI (PB-92, CQ3).** New switch Settings > General >
+  Privacy > Rate tips on some calls, on by default and usable only with Help improve Pacenote on. It replaces the
+  developer switch Settings > AI > Rate tips after each call, which is gone. After a prepared call of 10 minutes or
+  more (enough tips and transcript, the other side speaking, not mostly muted), at most once a day and 3 times a week,
+  the After the call AI saved in Settings > AI scores up to 20 tips against the transcript (useful 1 to 5, on time,
+  correct, with "wrong fact" when the transcript contradicts a tip, concrete, repeated) and lists missed moments
+  where a tip was needed. It never moves to another AI or the model on this Mac; an AI that is out or has a rejected
+  key, economy mode or a provider near its limit skips the call. Budget guard on key routes: about $0.15 a call
+  (fewer tips when the estimate is higher) and $1.00 a month, the spend shows in Settings > Usage with the other after-call work. It never
+  runs during a call (a call that starts pauses it once) and stops at once when either switch is turned off. A call
+  needs at least 3 shown tips of the scored kinds (tip, fact, answer), else it is skipped as "few tips". When the AI
+  fails (a rejected key, no credit, or two errors in a row) the run ends at once with the scores so far, without
+  further requests. Missed moments are checked against every card shown in the call, not only the scored tips; the
+  call picture updates and other rows of the tips file that are not cards never count as shown tips. The
+  result and the reason a call was skipped are written to the call's `.quality.json` on this Mac, and the scores
+  are not shown in the app. For now the scores stay on this Mac: they go to Pacenote (as numbers and fixed codes,
+  with both switches on, PB-93) only after a check of the new rubric on recorded calls turns
+  `rules/quality.yaml > judge.send_scores` on. Until then the call's quality event carries only the local numbers.
+  A malformed AI answer counts as one error and the run goes on; an unexpected failure ends the run as failed
+  instead of leaving it running and holding a weekly slot; its log line in `logs/judge.log` names the error and the
+  code lines, never the message. The privacy policy (EN, UK) now says that a scored call's transcript, up to about
+  24,000 characters, goes once to that AI to find missed moments, and the switch's text says the scores stay on this
+  Mac for now. Every call with a quality file now gets a final state in it, so its quality event is never left waiting: a project
+  with the AI off is recorded as skipped (no AI request), a failure before the first request ends as failed, and
+  calls a quit app left in the queue are picked up again 2 minutes after launch (older than 24 hours: skipped as
+  expired; a run the quit cut off: ended, never sent).
+
 - **Settings > AI: Sign in and Sign out for the Claude and ChatGPT accounts, and a Check that tells the truth
   (PB-98).** Each account row now says Signed in with a Sign out button, or Signed out in red with Sign in. Sign out
   asks first and runs the tool's own sign-out, so Claude Code or Codex in Terminal on this Mac signs out too. A
@@ -265,6 +293,14 @@ Pacenote. Earlier versions are described in the commit messages and in
   before this app version; an older server drops `call_ended.brief` as an unknown parameter. Copy it in the same
   step as the merge: CoreChecks and the server's pytest compare the two files.
 
+- **Starting a call stops a running Regenerate for good (PB-64).** Before, a call started during Regenerate ended only
+  its notes step: a Notion page write or a follow-up request to the AI that was already running kept running during the
+  call, and a Notion page write that was still waiting for the Notion sign-in check could start after the call began.
+  Now a call start ends whatever step of Regenerate is running (notes, Notion page or follow-up), together with the
+  Claude Code or Codex command a step runs, and waits until it has stopped before recording begins (a few seconds at
+  most), and a Notion page write that had not started yet does not start. A Notion page stopped in the middle keeps
+  its text: at worst the old and the new text stand together, and the page stays out of date.
+  What was not written again stays out of date, as before; press Regenerate after the call.
 - **A warning when your mic stays muted in Pacenote (PB-104).** On 24.11 the mic was muted in Pacenote 7 s into a
   call and stayed muted for 39 min with no sign of it, so the tips never heard you. Now, once the other side has
   talked for 60 s in all since you muted, the tips window and the menu bar panel show "Your mic is muted in

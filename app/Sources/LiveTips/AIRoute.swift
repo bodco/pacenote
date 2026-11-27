@@ -294,6 +294,20 @@ enum AIRoute {
         return env
     }
 
+    /// PB-92 (CQ3, spec section 7): the judge v2 runs on the After the call route as Settings saved it (never
+    /// `effective` or `canRun`, which may move it to another AI), pinned to that one route (QualityJudge.pinEnv).
+    static func judgeEnv(config c: AppConfig) -> [String: String] {
+        QualityJudge.pinEnv(env(job: "after", config: c), route: c.ai.after, openaiModel: c.ai.openaiAfter, geminiModel: c.ai.geminiAfter)
+    }
+
+    /// PB-92: what the judge's rules 12, 13 and 15 need about the saved After the call route. A rejected key (PB-97) or
+    /// an AI that is out counts as no route.
+    @MainActor static func judgeRoute(config c: AppConfig) -> QualityJudge.Route {
+        let r = c.ai.after
+        let near = AIUsage.provider(route: r).map { SpendWatch.level($0, config: c) != .ok } ?? false
+        return QualityJudge.Route(route: r, available: available(r), due: due(r), rejected: rejected()[r] != nil, nearLimit: near)
+    }
+
     /// For sidecar-config.json (the tips engine and the judge).
     static func sidecarBlock(config c0: AppConfig) -> [String: Any] {
         let c = effective(c0)
