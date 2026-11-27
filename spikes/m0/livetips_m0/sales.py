@@ -149,15 +149,17 @@ def parse_cards(text: str) -> List[dict]:
     return cards
 
 
+def card_lines(c: dict, lang: str = "en") -> List[str]:
+    """The battlecard or limit lines of a card, labelled ("We win: ...", "Limit: ...")."""
+    uk = lang == "uk"
+    return [(ua if uk else en) + ": " + c[f]
+            for f, en, ua in (("we_win", "We win", "Ми сильніші"), ("they_win", "They win", "Вони сильніші"),
+                              ("trap", "Ask", "Спитайте"), ("limit", "Limit", "Межа")) if c.get(f)]
+
+
 def card_text(c: dict, lang: str = "en") -> str:
     """S1: a card in one line for the model and the tips: the answer plus its battlecard or limit lines."""
-    uk = lang == "uk"
-    parts = [c.get("answer") or ""]
-    for f, en, ua in (("we_win", "We win", "Ми сильніші"), ("they_win", "They win", "Вони сильніші"),
-                      ("trap", "Ask", "Спитайте"), ("limit", "Limit", "Межа")):
-        if c.get(f):
-            parts.append((ua if uk else en) + ": " + c[f])
-    return " ".join(p for p in parts if p).strip()
+    return " ".join(p for p in [c.get("answer") or ""] + card_lines(c, lang) if p).strip()
 
 
 def price_limits(cards: List[dict]) -> List[dict]:

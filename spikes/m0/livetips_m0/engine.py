@@ -801,6 +801,7 @@ class Engine:
         self.pm_window = d["pm_speaking_window_s"]
         self.topic_sim = d["topic_similarity_min"]
         self.stale_s = d["stale_after_s"]
+        self.moved_on = dict({"enabled": True, "late_after_s": 10, "lines_min": 2}, **(d.get("moved_on") or {}))
         self.history: List[Line] = []
         # Result application nests local state helpers; model requests stay outside this lock.
         self.lock = threading.RLock()
@@ -1072,14 +1073,33 @@ class Engine:
         with self.lock:
             return [h for h in self.history if h.line_id > line.line_id]
 
-    def _expired(self, line: Line, limit: Optional[float] = None) -> bool:
+    def _age(self, line: Line) -> float:
         """Age of the source audio, allowing calls to cross midnight."""
         # the end of speech; without a timing record the time the line arrived (a 28 s segment is not old when it lands)
         end = line.seg_end if line.seg_end is not None else (line.written if line.written is not None else line.t_s)
         age = self.clock() - end
-        if age < -43200:
-            age += 86400
-        return age > (self.stale_s if limit is None else limit)
+        return age + 86400 if age < -43200 else age
+
+    def _expired(self, line: Line, limit: Optional[float] = None) -> bool:
+        return self._age(line) > (self.stale_s if limit is None else limit)
+
+    def _moved_on(self, run: "TipRun", obj: dict) -> Optional[str]:
+        """PB-119 (SX10, rules/diet.yaml > moved_on): a late automatic tip whose topic the talk has left. Late = its
+        trigger line ended more than late_after_s ago; left = at least lines_min real lines (no "yeah", "mm") came
+        after it and none of them shares a content stem with the tip's topic or its trigger line. A warning, a
+        meeting-role tip and a tip from the PM's own line are never dropped here (_topic_free)."""
+        mo = self.moved_on
+        if not mo.get("enabled", True) or self._topic_free(run, obj):
+            return None
+        if self._age(run.line) <= float(mo.get("late_after_s", 10)):
+            return None
+        after = [h for h in self._after(run.line) if not is_backchannel(h.text)]
+        if len(after) < int(mo.get("lines_min", 2)):
+            return None
+        key = topic_gate.stems(obj.get("topic") or obj.get("gist") or "") | topic_gate.stems(run.line.text)
+        if not key:
+            return None
+        return None if key & topic_gate.stems(" ".join(h.text for h in after)) else "topic_moved_on"
 
     def stale(self, line: Line, trigger: str, obj: Optional[dict] = None) -> Optional[str]:
         """Review 2026-10-23: in 38 of 52 late tips the trigger was already resolved when the tip came.
@@ -1317,7 +1337,7 @@ class Engine:
         hold = self._early_hold(run)
         if hold == "wait":
             return                             # classify still running: the gist waits for its verdict
-        if hold or not self._early_admit(run, part, now):
+        if hold or self._moved_on(run, part) or not self._early_admit(run, part, now):
             run.shown = None                   # decided: wait for the full tip, no early card
             return
         self._show_early(run, part, now)
@@ -1512,6 +1532,8 @@ class Engine:
         # a red warning (a wrong number, a promise to stop) is worth showing late: up to twice the window, marked late
         if why == "expired" and run.obj.get("level") == "red" and not self._expired(run.line, self.stale_s * RED_LATE_FACTOR):
             why = None
+        if not why and not run.kept:     # PB-119: a gist already on screen came in time; it is not taken away
+            why = self._moved_on(run, run.obj)
         return "stale_" + why if why else None
 
     def _tip_unseen_number(self, run: "TipRun") -> Optional[str]:
@@ -1874,7 +1896,45 @@ class Engine:
             last = self.history[-1] if self.history else None
         line = last or Line(-1, s_to_hms(now), "them", "", None, "en", "")
         span = {"line_id": line.line_id, "src": s_to_hms(now), "request": kind, "available_at": now}
+        if kind == "sos" and self._card_answer(span):
+            return
         self.futures.append(self.pool.submit(self._run_request, kind, text, line, span))
+
+    def _card_answer(self, span: dict) -> bool:
+        """PB-119 (SX10, rules/sales.yaml > help_now_card): in sales mode HELP NOW answers at once from a prepared
+        answer card that clearly matches the open question: no model, no folder search, no queue behind the tips, so
+        the first text comes in milliseconds. False (the model answers as before) without a clear match."""
+        sales = getattr(self, "sales", None)
+        rule = (getattr(sales, "rules", None) or {}).get("help_now_card") or {}
+        if sales is None or not sales.cards or rule.get("enabled") is False:
+            return False
+        from .sales import best_card, card_lines
+        q = self._open_question(None)
+        card = best_card(q, [c for c in sales.cards if c.get("answer")], float(rule.get("min_share", 0.5)))
+        if not card:
+            return False
+        head = topic_gate.stems(card["title"] + " " + " ".join(card["tags"]) + " " + card["use_when"])
+        if len(head & topic_gate.stems(q)) < int(rule.get("stems_min", 2)):
+            return False                 # "What about the team" is no card for "What about the timeline?"
+        if getattr(self, "_last_card", None) == (card["title"], q):
+            return False                 # a second press on the same question: the card did not help, the model answers
+        self._last_card = (card["title"], q)
+        uk = self._ui_uk()
+        obj = {"gist": "🆘 " + card["title"], "phrase": card["answer"], "items": card_lines(card, "uk" if uk else "en"),
+               "source": ("Картка відповіді: " if uk else "Answer card: ") + card["title"]}
+        done = self.clock()
+        item = request_item(obj, "sos", "", span["src"], done)
+        with self.lock:
+            self.tips.append(item)
+            gone = self._topic_supersede(item, q, done)       # PB-105: as every HELP NOW answer
+        self.out_tips.write(item)
+        written = self.clock()
+        for uid in gone:
+            self._retract(uid)
+        span.update({"outcome": "emitted", "route": "card", "emit_at": done, "first_text_at": written,
+                     "card": card["title"][:80]})
+        self.out_timing.write(span)
+        return True
 
     # ---------- "Search the project" from the tips window (2026-10-26) ----------
     FIND_QUERIES = ("You turn a question asked during a call into search queries for a project folder "
@@ -2240,9 +2300,12 @@ class Engine:
             if kind in ("ask", "sos"):         # PB-105: never held, remembered for the automatic cards after it
                 gone = self._topic_supersede(item, text or self._open_question(line), done)
         self.out_tips.write(item)
+        written = self.clock()
         for uid in gone:
             self._retract(uid)
         span.update({"outcome": "emitted", "emit_at": done, "tip_ms": c.ms(c.t_done), "error": c.error})
+        if kind == "sos":            # PB-119 (SX10): the answer's first text in the tips file, for latency_audit
+            span.update({"route": "model", "first_text_at": written})
         self.out_timing.write(span)
 
     def wrap_event(self) -> str:

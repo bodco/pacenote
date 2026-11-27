@@ -8,6 +8,10 @@ live_topic_window_s: 60        # a tip topic must match the talk of the last N s
 one_tip_per_topic: true
 topic_similarity_min: 0.5      # token Jaccard at or above this = same topic
 stale_after_s: 20              # automatic tips older than N s are suppressed before streaming and final output; historical lines remain context
+# PB-119 (SX10): a late automatic tip (its line ended more than late_after_s ago) is dropped when at least lines_min
+# real lines came after its line and none shares a content stem with the tip's topic or its line: the talk moved on.
+# A gist already on screen stays; warnings, meeting-role tips and tips from the PM's own line are never dropped here.
+moved_on: {enabled: true, late_after_s: 10, lines_min: 2}
 proactive_default: off
 # 2026-11-05 (owner): tips read like telegrams and needed re-reading. The gist is now a plain sentence about what is
 # happening, a new "why" line gives the context to build an answer, the phrase may be 2-3 natural sentences.

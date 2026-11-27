@@ -1,0 +1,222 @@
+"""PB-119 (SX10): HELP NOW speed. The press to first text is measured (latency_audit help_now p50/p95), a HELP NOW
+answer from a prepared answer card comes at once (no model, no search), and a late automatic tip is dropped when the
+talk has already moved on from its topic (rules/diet.yaml > moved_on)."""
+import json
+import time
+
+from conftest import FIX
+from livetips_m0.engine import TipRun
+from livetips_m0.latency_audit import summarize
+from livetips_m0.providers import FakeProvider
+from livetips_m0.replay import build_engine
+from livetips_m0.transcript import parse_line
+
+CARDS = """## Price is too high
+Orbit pays back in 4 months for a team of 20; we can start with a pilot.
+Tags: price, objection
+Limit: no more than 15% discount
+## Northwind Analytics
+They need a data team; we work with your engineers from day one.
+Tags: competitor
+Use when: the client compares us with Northwind
+"""
+
+CFG = {"variant": "test", "models": {"classify": "fake-haiku", "tip": "fake-sonnet"}, "cache_ttl": "1h",
+       "me_label": "Me", "them_label": "Other", "name_aliases": ["Mike"], "langs": ["en"], "tips_lang": "en",
+       "active_rate_seconds": 45, "periodic_classify_s": 999, "situation": False, "speech_card": False,
+       "hedge": {"enabled": False}, "deep_lookup": False,
+       "budget": {"ledger": "", "call_soft_usd": 1, "call_hard_usd": 2, "monthly_hard_usd": 100}}
+
+SLOW_S = 3.0     # the model and its searches take longer than the whole target
+
+
+def sos_answer(model, user):
+    return json.dumps({"gist": "🆘 Let me check", "level": "red", "phrase": "Let me confirm after the call.",
+                       "answered": False})
+
+
+def engine(tmp_path, sales=True, cards=CARDS, total=SLOW_S):
+    proj = tmp_path / "proj"
+    (proj / "pacenote").mkdir(parents=True)
+    (proj / "pacenote" / "answer-cards.md").write_text(cards, encoding="utf-8")
+    cfg = dict(CFG, budget=dict(CFG["budget"], ledger=str(tmp_path / "spend.json")), project_dir=str(proj))
+    if sales:
+        cfg["sales"] = {"enabled": True, "method": "bant"}
+    clock = {"t": 36000.0}
+    prov = FakeProvider(sos_answer, ttft=total / 2, total=total)
+    eng, _ = build_engine(cfg, FIX / "demo-call.md", tmp_path / "out", lambda: clock["t"], prov)
+    return eng, clock, prov, tmp_path / "out"
+
+
+def rows(out, name):
+    p = out / ("demo-call.app." + name + ".jsonl")
+    return [json.loads(x) for x in p.read_text().splitlines()] if p.exists() else []
+
+
+def say(eng, raw, n):
+    eng.history.append(parse_line(raw, n, "Me"))
+
+
+def test_help_now_answers_from_a_matching_card_at_once(tmp_path):
+    eng, clock, prov, out = engine(tmp_path)
+    say(eng, "[10:00:00] Other (en): Honestly, is the price not too high for a team our size?", 1)
+    t0 = time.monotonic()
+    eng.on_request("sos")
+    wall = time.monotonic() - t0
+    tips = [t for t in rows(out, "tips") if t.get("kind") == "tip"]
+    assert tips, "the card answer is written before on_request returns"
+    card = tips[0]
+    assert card["gist"] == "🆘 Price is too high" and card["level"] == "red" and "uid" not in card
+    assert card["phrase"].startswith("Orbit pays back in 4 months")
+    assert card["items"] == ["Limit: no more than 15% discount"]
+    assert card["source"] == "Answer card: Price is too high"
+    assert prov.calls == [], "no model call and no search for a card answer"
+    assert wall < 2.0
+    span = next(s for s in rows(out, "timing") if s.get("request") == "sos")
+    assert span["route"] == "card" and span["outcome"] == "emitted"
+    assert span["first_text_at"] - span["available_at"] < 2.0
+    eng.drain(1)
+
+
+def test_help_now_without_a_clear_card_goes_to_the_model_and_is_measured(tmp_path):
+    eng, clock, prov, out = engine(tmp_path, total=0.02)
+    say(eng, "[10:00:00] Other (en): How is the weather in Kyiv this week?", 1)
+    eng.on_request("sos")
+    eng.drain(5)
+    assert len(prov.calls) == 1
+    span = next(s for s in rows(out, "timing") if s.get("request") == "sos")
+    assert span["route"] == "model" and "first_text_at" in span
+    assert [t["gist"] for t in rows(out, "tips") if t.get("kind") == "tip"] == ["🆘 Let me check"]
+
+
+def test_help_now_card_needs_sales_mode(tmp_path):
+    eng, clock, prov, out = engine(tmp_path, sales=False, total=0.02)
+    say(eng, "[10:00:00] Other (en): Honestly, is the price not too high for a team our size?", 1)
+    eng.on_request("sos")
+    eng.drain(5)
+    assert len(prov.calls) == 1, "sales off: HELP NOW is unchanged"
+    assert next(s for s in rows(out, "timing") if s.get("request") == "sos")["route"] == "model"
+
+
+def test_loose_card_match_goes_to_the_model(tmp_path):
+    """A card that shares only a function word or one stem with the question is not sent without the model."""
+    eng, clock, prov, out = engine(tmp_path, cards="## What about the team\nTwelve engineers in two squads.\n"
+                                                    "## Security\nWe hold SOC 2 Type II.\n", total=0.02)
+    say(eng, "[10:00:00] Other (en): What about the timeline?", 1)
+    eng.on_request("sos")
+    say(eng, "[10:00:05] Other (en): Which security certificates does your hosting hold?", 2)
+    eng.on_request("sos")
+    eng.drain(5)
+    assert len(prov.calls) == 2
+    assert [s["route"] for s in rows(out, "timing") if s.get("request") == "sos"] == ["model", "model"]
+
+
+def test_second_press_on_the_same_question_goes_to_the_model(tmp_path):
+    eng, clock, prov, out = engine(tmp_path, total=0.02)
+    say(eng, "[10:00:00] Other (en): Honestly, is the price not too high for a team our size?", 1)
+    eng.on_request("sos")
+    eng.on_request("sos")
+    eng.drain(5)
+    assert [s["route"] for s in rows(out, "timing") if s.get("request") == "sos"] == ["card", "model"]
+    assert len(prov.calls) == 1
+
+
+def test_help_now_card_can_be_switched_off(tmp_path):
+    eng, clock, prov, out = engine(tmp_path, total=0.02)
+    eng.sales.rules = dict(eng.sales.rules, help_now_card={"enabled": False})
+    say(eng, "[10:00:00] Other (en): Honestly, is the price not too high for a team our size?", 1)
+    eng.on_request("sos")
+    eng.drain(5)
+    assert len(prov.calls) == 1
+
+
+def test_help_now_card_in_ukrainian_window(tmp_path):
+    eng, clock, prov, out = engine(tmp_path)
+    eng.cfg["tips_lang"] = "uk"
+    say(eng, "[10:00:00] Other (en): The client compares Northwind Analytics with you, a competitor?", 1)
+    eng.on_request("sos")
+    card = next(t for t in rows(out, "tips") if t.get("kind") == "tip")
+    assert card["gist"] == "🆘 Northwind Analytics" and card["source"] == "Картка відповіді: Northwind Analytics"
+    eng.drain(1)
+
+
+def test_latency_audit_help_now_p50_p95_per_route():
+    rows_ = [{"request": "sos", "route": "card", "available_at": 10.0, "first_text_at": 10.0 + d, "emit_at": 10.0 + d}
+             for d in (0.01, 0.02, 0.05, 0.1)]
+    rows_ += [{"request": "sos", "route": "model", "available_at": 20.0, "first_text_at": 24.0, "emit_at": 24.0},
+              {"request": "sos", "available_at": 86399.0, "emit_at": 1.0},           # an older row: no route, over midnight
+              {"request": "ask", "available_at": 1.0, "emit_at": 9.0},              # a typed question is not HELP NOW
+              {"seg_end": 1, "emit_at": 3, "tip_start": 2}]
+    hn = summarize(rows_)["help_now"]
+    assert hn["all"]["n"] == 6 and hn["card"]["n"] == 4 and hn["model"]["n"] == 1
+    assert hn["card"]["p50_s"] == 0.04 and hn["card"]["p95_s"] < 0.1
+    assert hn["model"]["p95_s"] == 4.0
+    assert hn["card_target_s"] == 2.0 and hn["card_target_met"] is True
+    assert summarize([])["help_now"]["card_target_met"] is None
+
+
+def moved_on_engine(tmp_path):
+    cfg = dict(CFG, budget=dict(CFG["budget"], ledger=str(tmp_path / "s.json")))
+    clock = {"t": 36000.0}
+    eng, _ = build_engine(cfg, FIX / "demo-call.md", tmp_path / "o", lambda: clock["t"],
+                          FakeProvider(sos_answer))
+    q = parse_line("[10:00:00] Other (en): We need the export to work with the billing system.", 1, "Me")
+    eng.history.append(q)
+    return eng, clock, q
+
+
+def run_of(q, trigger="add_fact", obj=None, span=None):
+    r = TipRun(q, trigger, dict(span or {}), None, "a1-1")
+    r.obj = obj or {"gist": "Billing export ships in 2.4", "level": "orange", "topic": "billing export"}
+    return r
+
+
+def test_late_tip_dropped_when_the_talk_moved_on(tmp_path):
+    eng, clock, q = moved_on_engine(tmp_path)
+    say(eng, "[10:00:05] Other (en): Yeah.", 2)
+    say(eng, "[10:00:07] Other (en): Let us talk about the hiring plan for next quarter.", 3)
+    assert eng._moved_on(run_of(q), run_of(q).obj) is None, "one real line after it is not enough"
+    say(eng, "[10:00:10] Me (en): Sure, we plan two new engineers in January.", 4)
+    clock["t"] = 36008.0
+    assert eng._moved_on(run_of(q), run_of(q).obj) is None, "on time: never dropped for the topic"
+    clock["t"] = 36015.0
+    assert eng._moved_on(run_of(q), run_of(q).obj) == "topic_moved_on"
+    assert eng._tip_stale(run_of(q)) == "stale_topic_moved_on"
+    kept = run_of(q)
+    kept.kept = True
+    assert eng._tip_stale(kept) is None, "a gist already on screen stays"
+    eng.moved_on = dict(eng.moved_on, enabled=False)
+    assert eng._tip_stale(run_of(q)) is None, "switched off in rules/diet.yaml"
+    eng.moved_on = dict(eng.moved_on, enabled=True)
+    warn = run_of(q, "new_requirement", {"gist": "New requirement", "level": "red", "topic": "billing export"})
+    assert eng._tip_stale(warn) is None, "a warning is never dropped for the topic"
+
+
+def test_late_red_answer_dropped_when_moved_on_but_kept_on_topic(tmp_path):
+    """Before PB-119 a late red tip (up to 2 x stale_after_s) was shown late even when the talk had left it."""
+    eng, clock, q = moved_on_engine(tmp_path)
+    say(eng, "[10:00:06] Other (en): Let us talk about the hiring plan for next quarter.", 2)
+    say(eng, "[10:00:12] Other (en): Who joins the team in January?", 3)
+    clock["t"] = 36030.0
+    red = {"gist": "Billing export ships in 2.4", "level": "red", "topic": "billing export"}
+    assert eng._tip_stale(run_of(q, "direct_question", dict(red), {"to_pm": True})) == "stale_topic_moved_on"
+    eng2, clock2, q2 = moved_on_engine(tmp_path / "b")
+    say(eng2, "[10:00:06] Other (en): And the billing numbers, do they match?", 2)
+    say(eng2, "[10:00:12] Other (en): Who checks them on your side?", 3)
+    clock2["t"] = 36030.0
+    assert eng2._tip_stale(run_of(q2, "direct_question", dict(red), {"to_pm": True})) is None, "still on the topic: shown late"
+
+
+def test_streamed_gist_of_a_moved_on_tip_is_not_shown(tmp_path):
+    eng, clock, q = moved_on_engine(tmp_path)
+    say(eng, "[10:00:06] Other (en): Let us talk about the hiring plan for next quarter.", 2)
+    say(eng, "[10:00:09] Me (en): Sure, we plan two new engineers in January.", 3)
+    clock["t"] = 36014.0
+    r = run_of(q)
+    eng._early_gist(r, '{"gist": "Billing export ships in 2.4", "level": "orange", "topic": "billing export", ')
+    assert r.shown is None, "decided against: no early card, the full tip is judged (and dropped) later"
+    on_time = run_of(q)
+    clock["t"] = 36005.0
+    eng.history[:] = eng.history[:1]
+    eng._early_gist(on_time, '{"gist": "Billing export ships in 2.4", "level": "orange", "topic": "billing export", ')
+    assert on_time.shown is True

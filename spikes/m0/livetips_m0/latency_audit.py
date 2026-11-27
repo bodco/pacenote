@@ -2,6 +2,9 @@
 
 python -m livetips_m0.latency_audit /path/to/*.timing.jsonl
 Legacy e2e values without seg_end are not audio latency. UI paint is unmeasured.
+PB-119 (SX10): help_now is HELP NOW from the engine reading the press (available_at) to the answer written to the
+tips file (first_text_at), p50 and p95, per route: card (a prepared answer card, target p95 under 2 s) and model. Not
+in it: the click to the engine reading the inbox (the engine polls it every 0.15 s) and the window's paint.
 """
 import argparse
 import json
@@ -14,6 +17,33 @@ def elapsed(end, start):
         return None
     delta = end - start
     return delta + 86400 if delta < -43200 else (delta if delta >= 0 else None)
+
+
+HELP_NOW_TARGET_S = 2.0      # PB-119: p95 of a HELP NOW answer from a prepared card
+
+
+def stat(v):
+    return {"n": len(v), "p50_s": pct(v, .5), "p90_s": pct(v, .9), "p95_s": pct(v, .95),
+            "max_s": max(v) if v else None, "over_20s": sum(x > 20 for x in v)}
+
+
+def help_now(rows):
+    """PB-119: HELP NOW press to first text, all and per route, and whether the card answers meet the target."""
+    by = {"all": [], "card": [], "model": []}
+    for row in rows:
+        if row.get("request") != "sos":
+            continue
+        value = elapsed(row.get("first_text_at", row.get("emit_at")), row.get("available_at"))
+        if value is None:
+            continue
+        by["all"].append(value)
+        if row.get("route") in by:
+            by[row["route"]].append(value)
+    out = {k: stat(v) for k, v in by.items()}
+    p95 = out["card"]["p95_s"]
+    out["card_target_s"] = HELP_NOW_TARGET_S
+    out["card_target_met"] = None if p95 is None else p95 < HELP_NOW_TARGET_S
+    return out
 
 
 def summarize(rows):
@@ -32,8 +62,7 @@ def summarize(rows):
             if value is not None:
                 stages[key].append(value)
     return {"events": len(rows), "missing_audio_end": missing, "ui_paint": "not measured",
-            "stages": {k: {"n": len(v), "p50_s": pct(v, .5), "p90_s": pct(v, .9),
-                           "max_s": max(v) if v else None, "over_20s": sum(x > 20 for x in v)} for k, v in stages.items()}}
+            "stages": {k: stat(v) for k, v in stages.items()}, "help_now": help_now(rows)}
 
 
 def main():

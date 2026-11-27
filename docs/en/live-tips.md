@@ -4365,6 +4365,20 @@ other side asks them something; only an automatic statement that would answer fo
 A late red warning is still shown (up to 40 s after the speech, marked late). The same non-red tip within 5 minutes
 is shown once.
 
+**HELP NOW speed (PB-119).** In Sales mode, when an answer card clearly matches the open question of the other side
+(its title, tags and "Use when" share at least half of their words and 2 content words with it,
+`rules/sales.yaml > help_now_card`), HELP
+NOW shows that card at once: 🆘 with the card's title, its answer as the sentence to say, its "We win" or "Limit" lines,
+and "Answer card: <title>" as the source. No model and no folder search run for it, so it comes in well under a
+second. It skips the model's own answer, the deeper search, the Company playbook and your Help now additions in
+Settings. Without such a card, on a second press on the same question, or with Sales mode off, HELP NOW works as before. A tip that comes late (more than 10 s
+after its line) is not shown when the talk has moved on: at least 2 real lines came after its line and none of them
+touches its topic (`rules/diet.yaml > moved_on`). A first line already on screen stays; warnings and tips on your own
+line are never dropped this way. `latency_audit` reports HELP NOW from the moment the engine reads the press to the
+answer written for the window, as p50 and p95, per route (card, model), with the 2 s target for card answers. The time
+from the click to the engine reading it (the engine checks for new presses every 0.15 s) and the window's paint are
+not in it.
+
 ### Agenda continuity and diagnostic audits
 
 Prepare again during the current call passes stable agenda identities to preparation. Rewording and reordering

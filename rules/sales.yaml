@@ -388,6 +388,10 @@ priority: >-
   The PM triggers stay. In sales mode a sales tip wins over another tip of the same importance. The overall rate does
   not grow: the same limits apply.
 ask_order: answer cards first, then the brief and the project memory
+# PB-119 (SX10): HELP NOW answers at once from the answer card whose title, tags and use-when share at least min_share
+# of their words and at least stems_min content stems with the open question (no model, no search); without such a
+# card, or on a second press on the same question, the model answers as before.
+help_now_card: {enabled: true, min_share: 0.5, stems_min: 2}
 coach: >-
   With Coach mode, tips address the person being observed (the seller): when the PM watches someone else sell
   (interview role observer, or a coach call with role mentor) every sales tip starts with "Seller:" / "Продавцю:" and
