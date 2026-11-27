@@ -3128,9 +3128,9 @@ shows the same answer again every 10 to 30 seconds:
   one question. Only a "yes" or a "no"
   on its own counts ("No, ...", "Так, ..."): "No information on...", "No problem", "Так само" are not one, and an
   answer that found nothing ("No direct answer in the project") contradicts no card. The answer to your own
-  question (typed, HELP NOW, or the folder search for your typed question) is always shown: when it says the opposite
-  of an automatic tip, a "heard, searching" card or the quick "searching" answer to your question from the last
-  minute, that earlier card is taken away, so the two are never on screen together. So is the answer that replaced a
+  question (typed, HELP NOW, or the folder search for your typed question, also the one started next to a quick
+  answer) is always shown: when it says the opposite of an automatic tip, a "heard, searching" card or the quick
+  answer to your question from the last minute, that earlier card is taken away, so the two are never on screen together. So is the answer that replaced a
   "heard, searching" card. An earlier HELP NOW card or the answer of a search Pacenote started by itself is not taken
   away yet.
 - This covers the automatic tips (their short first line too: a red one waits the moment it takes for its topic, so

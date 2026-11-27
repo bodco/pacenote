@@ -4,6 +4,8 @@ no follow-ups once the PM or a teammate answered aloud, a re-ask never red, and 
 the opposite of each other (livetips_m0.topic_gate, rules/diet.yaml > topic_gate)."""
 import json
 
+import pytest
+
 from livetips_m0 import call_layout, topic_gate as tg
 from test_engine import _feed, _meeting_engine, _out
 
@@ -595,7 +597,7 @@ def test_a_typed_answer_gets_a_uid_and_its_search_answer_replaces_it(tmp_path, m
     eng._prep_provider = lambda: None
     eng._project_snippets = lambda *a, **k: []
     started = []
-    eng._start_deep = lambda q, kind, auto=False: started.append((q, kind))
+    eng._start_deep = lambda q, kind, auto=False, typed=False: started.append((q, kind))
     eng.on_request("ask", YES["q"])
     for f in list(eng.futures):
         f.result(timeout=5)
@@ -609,6 +611,89 @@ def test_a_typed_answer_gets_a_uid_and_its_search_answer_replaces_it(tmp_path, m
     tips, _ = _out(tmp_path)
     assert _retracts(tmp_path) == [typed[0]["uid"]], tips
     assert tips[-1].get("kind") == "answer" and tips[-1]["gist"].startswith("🔎 Yes"), tips[-1]
+
+
+def _typed_with_a_quiet_search(d, monkeypatch, before):
+    """The PM types a question, the quick answer says "answered": true with a "search" (the quiet search runs), and
+    the search's answer 6 s later says the opposite. `before` sets the topic up first."""
+    from livetips_m0 import deep
+
+    def resp(model, user):
+        if "ROLE classify" in user:
+            return json.dumps({"need_tip": True, "level": "orange", "trigger": "question_any", "topic": "scope"})
+        return json.dumps({"gist": "🎯 Ledgerly sync was not in Stage 4, it moved", "level": "red",
+                           "topic": "Ledgerly sync scope", "phrase": "Ledgerly sync was not in Stage 4.",
+                           "answered": True, "search": "Ledgerly sync scope in Stage 4"})
+    eng, clock = _meeting_engine(d, resp, deep_lookup=True, answer_any=True)
+    eng._lookup_ok = lambda: True
+    eng._prep_provider = lambda: None
+    eng._project_snippets = lambda *a, **k: []
+    started = []
+    eng._start_deep = lambda q, kind, auto=False, typed=False: started.append((q, kind, {k: v for k, v in dict(auto=auto, typed=typed).items() if v}))
+    before(eng, clock)
+    del started[:]                                     # only the typed question's search
+    eng.on_request("ask", YES["q"])
+    for f in list(eng.futures):
+        f.result(timeout=5)
+    quick = [t for t in _out(d)[0] if t.get("kind") == "answer"]
+    assert quick and quick[0]["gist"].startswith("🎯 Ledgerly"), quick
+    assert len(started) == 1 and started[0][1] == "quiet", started
+    monkeypatch.setattr(deep, "local_lookup", lambda *a, **k: {"answered": True, "gist": "Yes, Ledgerly sync was in Stage 4.",
+                                                               "phrase": "Ledgerly sync was in Stage 4."})
+    clock["t"] += 6
+    q, kind, kw = started[0]
+    eng._run_deep(q, kind, [], **kw)
+    return quick[0]
+
+
+def _pm_said_it(eng, clock):
+    _feed(eng, clock, "[10:00:00] Me (en): The Ledgerly sync was not in Stage 4, it is planned for the next phase.", 1, 36001)
+
+
+def _a_tip_on_the_topic(eng, clock):
+    _feed(eng, clock, "[10:00:00] Other [S2] (en): Was the Ledgerly sync in Stage 4?", 1, 36001)
+
+
+@pytest.mark.parametrize("before", [lambda e, c: None, _pm_said_it, _a_tip_on_the_topic], ids=["plain", "covered", "repeat"])
+def test_the_quiet_search_of_a_typed_question_replaces_the_quick_answer(tmp_path, monkeypatch, before):
+    """Review round 10. Before: a typed question whose quick answer came with a "search" started that search as the
+    engine's own quiet one, so its answer was gated (held as a contradiction, a topic repeat or a covered topic) and
+    the quick answer had no uid: only the wrong quick "no" stayed. Now it is the answer to the PM's question: shown,
+    and it takes the quick answer away."""
+    quick = _typed_with_a_quiet_search(tmp_path, monkeypatch, before)
+    tips, timing = _out(tmp_path)
+    assert tips[-1].get("kind") == "answer" and tips[-1]["gist"].startswith("🔎 Yes"), (tips[-1], timing)
+    assert not [s for s in timing if str(s.get("route", "")).startswith("answer_")], timing
+    assert quick.get("uid", "").startswith("r"), quick
+    assert "searching" not in str(quick.get("note") or ""), quick
+    assert quick["uid"] in _retracts(tmp_path), tips
+
+
+def test_the_quiet_search_of_a_typed_question_with_the_gate_off(tmp_path, monkeypatch):
+    """The gate switched off: no uid on the quick answer and nothing taken away, as before PB-105."""
+    d = tmp_path / "off"
+    d.mkdir()
+    from livetips_m0 import deep
+
+    def resp(model, user):
+        return json.dumps({"gist": "🎯 Ledgerly sync was not in Stage 4", "level": "red", "topic": "Ledgerly sync scope",
+                           "answered": True, "search": "Ledgerly sync scope in Stage 4"})
+    eng, clock = _meeting_engine(d, resp, deep_lookup=True, topic_gate={"enabled": False})
+    eng._lookup_ok = lambda: True
+    eng._prep_provider = lambda: None
+    eng._project_snippets = lambda *a, **k: []
+    monkeypatch.setattr(deep, "local_lookup", lambda *a, **k: {"answered": True, "gist": "Yes, it was in Stage 4."})
+    started = []
+    eng._start_deep = lambda q, kind, auto=False, typed=False: started.append((q, kind, {k: v for k, v in dict(auto=auto, typed=typed).items() if v}))
+    eng.on_request("ask", YES["q"])
+    for f in list(eng.futures):
+        f.result(timeout=5)
+    q, kind, kw = started[0]
+    eng._run_deep(q, kind, [], **kw)
+    tips, _ = _out(d)
+    answers = [t for t in tips if t.get("kind") == "answer"]
+    assert [a["gist"][:1] for a in answers] == ["🎯", "🔎"] and "uid" not in answers[0], answers
+    assert _retracts(d) == []
 
 
 def test_no_ready_answer_is_not_a_no():
@@ -660,13 +745,22 @@ def test_replay_the_search_for_a_typed_question_replaces_the_quick_answer(tmp_pa
     _, _, after, dropped = tg.load_saved(md)
     assert [c["gist"][:5] for c in after if c.get("kind") == "answer"] == ["🔎 Yes"], after
     assert [d["_why"] for d in dropped] == ["contradicted_later"]
-    # a typed answer without "searching": a search on its question is the engine's quiet one, gated as live
+    # review round 10: a typed answer without "searching" (the quiet search the model asked for next to its answer):
+    # the search on its question answers the PM too, as live, and replaces the quick answer
     cards[0].pop("note")
     (tmp_path / "quiet").mkdir()
     md2 = _saved_call(tmp_path / "quiet", cards, [("10:00:00", "Other [S2] (en)", q)])
     _, _, after2, dropped2 = tg.load_saved(md2)
-    assert [d["gist"][:5] for d in dropped2] == ["🔎 Yes"] and dropped2[0]["_why"] != "contradicted_later"
-    assert [c["gist"][:5] for c in after2 if c.get("kind") == "answer"] == ["🎯 Mik"]
+    assert [c["gist"][:5] for c in after2 if c.get("kind") == "answer"] == ["🔎 Yes"], after2
+    assert [d["_why"] for d in dropped2] == ["contradicted_later"]
+    # still gated: a 🔎 answer on another question, and an auto row (the engine's proactive search) on the same one
+    for name, change in (("other_q", {"q": "Was the Ledgerly sync in Stage 4 or later?"}), ("auto", {"auto": True})):
+        (tmp_path / name).mkdir()
+        md3 = _saved_call(tmp_path / name, [cards[0], dict(cards[1], **change)], [("10:00:00", "Other [S2] (en)", q)])
+        _, _, after3, dropped3 = tg.load_saved(md3)
+        assert [d["gist"][:5] for d in dropped3] == ["🔎 Yes"], (name, dropped3)
+        assert dropped3[0]["_why"] != "contradicted_later", (name, dropped3)
+        assert [c["gist"][:5] for c in after3 if c.get("kind") == "answer"] == ["🎯 Mik"], (name, after3)
 
 
 # ---------- review round 5: a spoken question without "?", the heard card, a deferral ----------

@@ -2339,7 +2339,10 @@ class Engine:
             obj["note"] = with_deep_note(obj.get("note"), uk, fast=self.agent_fast())
             obj["_searching"] = True          # PB-105: its search's answer may take this card away (_run_request)
         elif want and kind == "ask" and self.cfg.get("deep_lookup", True) and self._lookup_ok():
-            self._start_deep(query, "quiet")
+            # PB-105 (review round 10): still the answer to the PM's typed question: never held, it takes away the
+            # quick answer it contradicts, so the quick answer gets a uid too (without the "searching" note)
+            self._start_deep(query, "quiet", typed=True)
+            obj["_searching"] = True
         obj.pop("search", None)
         return obj
 
@@ -2467,7 +2470,7 @@ class Engine:
         span["rate_exempt"] = True
         self._run_tip(line, "topic_primer", span)
 
-    def _start_deep(self, question: str, kind: str, auto: bool = False) -> None:
+    def _start_deep(self, question: str, kind: str, auto: bool = False, typed: bool = False) -> None:
         if not self.cfg.get("deep_lookup", True) or not question.strip():
             return
         with self.lock:
@@ -2478,9 +2481,11 @@ class Engine:
             self.deep_running = running + 1
             self.deep_count = done + 1
             tail = ["{}: {}".format(h.speaker, h.text) for h in list(self.history)[-8:]]
-        threading.Thread(target=self._run_deep, args=(question, kind, tail, auto), daemon=True).start()
+        threading.Thread(target=self._run_deep, args=(question, kind, tail, auto, typed), daemon=True).start()
 
-    def _run_deep(self, question: str, kind: str, tail: List[str], auto: bool = False) -> None:
+    def _run_deep(self, question: str, kind: str, tail: List[str], auto: bool = False, typed: bool = False) -> None:
+        """kind says how the answer is shown ("quiet": silent when not found); auto and typed say who asked: auto, a
+        search the engine started for a question to the PM; typed, the quiet search the PM's typed question asked for."""
         from . import deep
         uk = self._ui_uk()
         t0 = self.clock()
@@ -2549,8 +2554,9 @@ class Engine:
         out = {"schema_version": 1, "engine": "app", "t": s_to_hms(done), "src": s_to_hms(t0), "kind": "answer",
                "q": question.split(" | ")[0], "at": s_to_hms(done), **body}
         out = {k: v for k, v in out.items() if v not in ("", [], None)}
-        # PB-105: auto, a search the engine started for a question to the PM, is gated like its own searches
-        if self._answer_held(out, question, "auto_ask" if auto else kind, done):
+        # PB-105: auto, a search the engine started for a question to the PM, is gated like its own searches; the
+        # search a typed question asked for answers the PM (never held, review round 10)
+        if self._answer_held(out, question, "auto_ask" if auto else ("ask" if typed else kind), done):
             return
         if kind in ("ask", "quiet"):
             self._log_ask(question, out)
@@ -2705,7 +2711,8 @@ class Engine:
         number or a name the topic has not shown) and the contradiction check, and one shown on a topic already shown
         is one of its re-asks (as in the replay); the answer to a heard card only the contradiction check (the heard
         card passed the gate), and a held one takes its heard card away. The answer to a typed question and HELP NOW
-        is never held: it takes away the cards it contradicts (_topic_supersede)."""
+        is never held: it takes away the cards it contradicts (_topic_supersede); the quiet search a typed question
+        asked for comes here as "ask" (_run_deep typed)."""
         uid = str(out.get("uid") or "")
         gone: List[str] = []
         with self.diet_lock, self.lock:

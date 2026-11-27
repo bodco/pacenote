@@ -22,7 +22,7 @@ def _ask(tmp_path, monkeypatch, answer):
                              deep_lookup=True)
     eng._prepp = Prep()
     started = []
-    eng._start_deep = lambda q, kind: started.append((q, kind))
+    eng._start_deep = lambda q, kind, **kw: started.append((q, kind))
     eng.on_request("ask", "давай мені по К2")
     end = time.monotonic() + 5
     while time.monotonic() < end and any(not f.done() for f in eng.futures):

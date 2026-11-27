@@ -706,8 +706,8 @@ def is_gated(r: dict) -> Optional[str]:
     """Which saved cards the gate sees: 'tip' (an automatic tip), 'auto' (an answer the engine searched by itself)
     or 'typed' (the answer to the PM's own question: never dropped as a repeat, still checked and remembered).
     Answers: 'heard' (the heard card), 'heard_answer' (its answer: only the contradiction check), 'searched' (an
-    answer the engine searched by itself; a saved row does not tell a quiet search from a typed one's, both count
-    here), 'typed' (the answer to the PM's own question: never held, remembered)."""
+    answer the engine searched by itself; replay turns one on a typed question's q into 'typed'), 'typed' (the
+    answer to the PM's own question: never held, remembered)."""
     kind = r.get("kind")
     if kind == "tip":
         if not r.get("uid") or str(r.get("uid")).startswith("wrap"):
@@ -720,9 +720,6 @@ def is_gated(r: dict) -> Optional[str]:
             return "searched"
         return "typed"
     return None
-
-
-SEARCHING = re.compile(r"searching the project folder|шукаю (?:глибше )?в пап", re.I)
 
 
 def replay(recs: List[dict], lines: list, team: set, cfg: dict, trace: Optional[list] = None) -> Tuple[List[dict], List[dict]]:
@@ -746,14 +743,15 @@ def replay(recs: List[dict], lines: list, team: set, cfg: dict, trace: Optional[
     pending = sorted(((hms_to_s(ln.t) or 0, ln) for ln in lines if ln.speaker == "me" or ln.stag in team),
                      key=lambda x: x[0])
     out, dropped, decided = [], [], {}
-    # the PM's typed questions whose answer said "searching" (engine.with_deep_note): that search's answer is the
-    # answer to the PM's question too (never held, it takes away the cards it contradicts)
+    # the PM's typed questions: a search on the same question (the one its answer said "searching" for, or the quiet
+    # one the model asked for next to its answer) is the answer to the PM's question too, never held, and it takes
+    # away the cards it contradicts (review round 10); an auto row (the engine's proactive search) stays gated
     typed_q = set()
     for r in recs:
         kind = is_gated(r)
-        if kind == "typed" and r.get("q") and SEARCHING.search(str(r.get("note") or "")):
+        if kind == "typed" and r.get("q"):
             typed_q.add(str(r["q"]))
-        elif kind == "searched" and str(r.get("q") or "") in typed_q:
+        elif kind == "searched" and not r.get("auto") and str(r.get("q") or "") in typed_q:
             kind = "typed"
         uid = r.get("uid") or ""
         if r.get("kind") == "retract" and uid:

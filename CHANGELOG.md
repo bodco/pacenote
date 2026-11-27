@@ -26,9 +26,9 @@ Pacenote. Earlier versions are described in the commit messages and in
   Okta?" and "SSO with Azure?") and two facts that only share a stage ("Ledgerly sync
   was in Stage 4" and "Export to Bluebird is not in Stage 4"; a question said in two sentences, "Was the Ledgerly
   sync in Stage 4? Thank you.", is still one question); when the later one is the answer to your own question (always shown), the
-  earlier automatic tip, "heard, searching" card or quick "searching" answer is taken away instead (on that call the
+  earlier automatic tip, "heard, searching" card or quick answer is taken away instead (on that call the
   quick answer to a typed question said "no" and its folder search said "yes" 6 seconds later, both stayed on
-  screen). This covers the automatic tips, the "heard, searching" card and the answers of
+  screen; this holds also when the quick answer did not say "searching" and the folder search ran next to it). This covers the automatic tips, the "heard, searching" card and the answers of
   the searches Pacenote starts by itself; HELP NOW, your typed questions and anything on an interview call (with
   your role set) are never held. Two subjects of one product ("Ledgerly pricing" and "Ledgerly roadmap") are two
   topics, not one, also in Ukrainian with an English name in one of them ("Календар дзвінків і Notion" and "Тестові
