@@ -1047,7 +1047,11 @@ def snapshot_doc(store: Optional[S.Store], block: dict, req: dict, now: Optional
     L = SNAP_LIMITS
     cap = L["rests_on"]
     P = dict(PREP_DEFAULTS, **(block.get("_budget") or {}))
-    rd = {k: v for k, v in (block.get("readiness") or {}).items() if k not in ("lines", "classes")}
+    # PB-53 G3 S3: the classes (partial and stale can both hold) and the stale scope stay, so the app can say each
+    # readiness line of section 8 in the PM's language
+    rd = {k: v for k, v in (block.get("readiness") or {}).items() if k != "lines"}
+    if block.get("scope_stale"):
+        rd["scope_stale"] = True
     items = block.get("items") or []
     scope = req.get("_client_scope") if isinstance(req.get("_client_scope"), dict) else None
     m = req.get("meeting") or {}
@@ -1734,6 +1738,36 @@ def load_snapshot(uid: str, stem: str, config=None, store_path=None) -> Optional
     lj, rej = log_judge(read_log(sp))
     apply_rules(doc, lj, rejected_test(rej))
     return doc
+
+
+def changed_items(doc: dict, store_path=None, uid: str = "") -> Optional[int]:
+    """PB-53 G3 S3 (7.4, 9.1): how many of the snapshot's items have a quote whose source got a newer revision since
+    the build ("2 items changed in their files since this preparation"). The store is opened read-only (never
+    written, no project lock); None when it cannot be read. A source matched by id with the first_seen guard only."""
+    try:
+        sp = Path(store_path) if store_path else S.store_path(uid)
+        if not sp.exists():
+            return None
+        st = S.Store.open(path=str(sp), readonly=True)
+    except Exception:  # noqa: BLE001  no count is better than a failed loader call
+        return None
+    try:
+        guard = {s.get("source_id"): s.get("first_seen") for s in doc.get("sources") or []}
+        cur = {r[0]: (r[1], r[2]) for r in st.q("SELECT s.id, s.first_seen, max(rv.id) FROM source s JOIN revision rv"
+                                                   " ON rv.source_id=s.id AND rv.superseded_at IS NULL GROUP BY s.id")}
+        n = 0
+        for it in doc.get("items") or []:
+            for q in it.get("quotes") or []:
+                sid, rev = q.get("source_id"), q.get("revision_id")
+                row = cur.get(sid)
+                if rev is not None and row is not None and row[0] == guard.get(sid, row[0]) and row[1] != rev:
+                    n += 1
+                    break
+        return n
+    except Exception:  # noqa: BLE001
+        return None
+    finally:
+        st.close()
 
 
 def vacuum_snapshots(store: S.Store, now: Optional[_dt.datetime] = None) -> dict:

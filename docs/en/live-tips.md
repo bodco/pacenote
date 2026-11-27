@@ -2749,6 +2749,29 @@ suggestions come last. What can go in:
   commits of the folders. A stand-up sheet is written as your own short update lines (since last time, today from
   the Tracker items due today or overdue, blockers, whom to ask); a line about the sources instead of the work is
   dropped, and a block with nothing concrete says "not found";
+- related evidence from Project memory (GraphRAG G3, PB-53; only with the feature `evidence_store` on, see Project
+  memory in section 14.1d; with it off this row, its CLI calls and its request fields do not exist). Expert step 3 shows
+  one row **Related evidence (project memory)** with how ready the memory is ("Project memory covers 412 of 678
+  parts; older files may be missing.", "Project memory was last updated Nov 20, 14:10. Newer changes are in the
+  usual sources only.", "Project memory is not indexed yet.", "Project memory has links from the task register
+  only.") and how many items the build would add, found locally with no AI and no network. Show items lists each
+  item with the line that says why it is there; every item is ticked, untick the ones you do not want, or untick the
+  row to leave project memory out of this sheet. Every source you untick in Expert step 3 is also kept out of the
+  block, so it never brings back a file you took out; an unticked Tracker keeps Tracker and task register items out
+  too. A skipped LinkedIn profile takes nothing out of the block. The series remembers the unticked items, the unticked files and
+  the switch for its next sheet (never the items themselves). After the build the sheet's **Sources** tab shows the
+  same row with its readiness line, "9 items, about 3,700 tokens", "Project memory left out: no room on this model."
+  when the block did not fit the chosen AI, "2 items changed in their files since this preparation." and "1 item was
+  removed: its call was hidden." (or its document is no longer shared, its file was deleted, you rejected it) when
+  that happened after the build; Show items lists the items with their reason, title and date, and a click on an
+  item shows its quote and where it is, read from the copy in Application Support, never from the sheet. An item
+  the build found that you did not see before arrives ticked: untick it and refresh. **Privacy:** the block goes only
+  to the AI you already chose for preparation and holds only quotes from this project's own files, calls, notes,
+  task register, Tracker items and stored pages. What changes is that this AI can now get quotes from older
+  files and from calls of other series that the usual 7-day and last-3-calls window would not have sent for this
+  call (files and calls preparation sends on other days, which the indexing AI has already read); hidden calls, documents that lost access, other clients' files and
+  everything you unticked never go. Turning project memory off in Settings removes these copies of the items
+  (`evidence/snapshots/`); the list of which files each sheet row rests on (`evidence/ledger/`, no text) stays;
 - one project folder with several clients (PB-70): the call's client is decided first, from the other side's company,
   else the call's title, matched to the client folders of the project (sibling folders such as `docs/acme` and
   `docs/globex` whose names are also a client company or the first word of a meeting series). The call's own folder

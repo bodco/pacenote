@@ -382,6 +382,59 @@ final class EvidenceService: ObservableObject {
             ?? projects().first(where: { !p.slug.isEmpty && $0.slug == p.slug }) ?? p
     }
 
+    // MARK: PB-53 G3 (S3): preparation
+
+    /// The evidence uid of the project at this folder (minted now if it has none), nil with the flag off.
+    func uid(root: String) -> String? {
+        guard on, !root.isEmpty else { return nil }
+        ensureUIDs()
+        let r = ProjectRegistry.norm(root)
+        return projects().first(where: { ProjectRegistry.norm($0.root) == r })?.evidenceUid
+    }
+
+    /// A Meeting Sheet request with the block's fields (spec 9.2): the flag, the project's uid and the PM's choices;
+    /// with the flag off the fields are taken out again (a request file written while it was on).
+    func prepare(_ req: inout [String: Any], choices: EvidencePrep.Choices?) {
+        let root = ((req["project"] as? [String: Any])?["root"] as? String) ?? ""
+        let known = (req["project"] as? [String: Any])?["evidence_uid"] as? String
+        EvidencePrep.apply(&req, on: on, uid: on ? (uid(root: root) ?? known) : nil, choices: choices)
+    }
+
+    /// `evidence related --preview --json` for the wizard (read-only, no project lock); nil with the flag off, in the
+    /// offscreen pictures, or when the CLI gives nothing usable.
+    func preview(_ req: [String: Any], root: String, done: @escaping @MainActor (EvidencePreview?) -> Void) {
+        guard on, !SheetShots.active, let uid = uid(root: root), let p = projects().first(where: { $0.evidenceUid == uid }),
+              let t = target(p) else { done(nil); return }
+        var r = req
+        prepare(&r, choices: nil)
+        let path = (SheetCLI.stateDir as NSString).appendingPathComponent("evidence-preview-\(UUID().uuidString.prefix(8)).request.json")
+        guard SheetCLI.writeRequest(r, to: path) else { done(nil); return }
+        run(EvidenceCommand.base("related", t) + ["--preview", "--json", "--request-json", "@" + path], env: [:], uid: uid, nice: false) { o in
+            try? FileManager.default.removeItem(atPath: path)
+            done(EvidencePreview.parse(o))
+        }
+    }
+
+    /// The snapshot of a sheet as the loader gives it (every pending hide applied) with the changed count; nil with the
+    /// flag off or when there is none. The quotes Sources opens come from here, never from the sheet (spec 9.1).
+    func snapshot(root: String, base: String, done: @escaping @MainActor (EvidenceSnapshot?) -> Void) {
+        guard on, !SheetShots.active, let uid = uid(root: root), let p = projects().first(where: { $0.evidenceUid == uid }),
+              let t = target(p) else { done(nil); return }
+        run(EvidenceCommand.base("related", t) + ["--stem", EvidenceSnapshot.stem(base: base), "--changes"], env: [:], uid: uid, nice: false) { o in
+            done(EvidenceSnapshot.parse(o))
+        }
+    }
+
+    /// Settings turned the flag off (spec 7.2): every project's `snapshots/<uid>/` folder goes, nothing else. Run by
+    /// the Settings switch only (a flag edited by hand with the app closed leaves them; the next build replaces its own).
+    static func flagTurnedOff() {
+        let dir = EvidenceSnapshots.dir(support: AppPaths.support.path)
+        let listing = (try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []
+        for p in EvidenceSnapshots.removalPaths(support: AppPaths.support.path, listing: listing) {
+            try? FileManager.default.removeItem(atPath: p)
+        }
+    }
+
     private func target(_ p: Project) -> EvidenceCommand.Target? {
         guard let uid = p.evidenceUid, !uid.isEmpty else { return nil }
         return .init(uid: uid, root: p.root, slug: p.slug, config: AppPaths.config.path)
