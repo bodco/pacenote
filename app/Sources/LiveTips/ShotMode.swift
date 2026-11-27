@@ -121,6 +121,11 @@ final class ShotMode: NSObject, NSApplicationDelegate {
         // Pacenote 0.8: every screen in English and Ukrainian (files of the Ukrainian pass end in -uk).
         // LT_SHOTS_ONLY=tips: only the tips window, =ai: only Settings > AI, when nothing else changed.
         let env = ProcessInfo.processInfo.environment
+        // PB-137: LT_SHOTS_ONLY=pb137 runs only the floating strip probe (no screenshots), exit 0 = pass, 2 = fail.
+        if env["LT_SHOTS_ONLY"] == "pb137" {
+            steps = [{ [unowned self] in self.stripDragProbe() }, { exit(0) }]
+            next(); return
+        }
         let all = env["LT_SHOTS_ALL"] == "1", tipsOnly = env["LT_SHOTS_ONLY"] == "tips"
         for lang in ["en", "uk"] {
         steps.append { [unowned self] in SettingsWindow.model.config.uiLanguage = lang; self.next(after: 0.3) }
@@ -244,19 +249,25 @@ final class ShotMode: NSObject, NSApplicationDelegate {
                 fails.append("grip frame \(g) in a strip of \(host.bounds.size), expected full width at the top")
             }
             // 1) a grid over the whole strip.
-            var inGrip = 0, gripMiss = 0, outside = 0, outsideOnGrip = 0, movers = 0
+            // bgMovers is the control for main: points outside the grip (the content main has) where AppKit's
+            // window-background drag could start. 0 means main's strip had no place to drag it from (the reported bug).
+            var inGrip = 0, gripMiss = 0, outside = 0, outsideOnGrip = 0, movers = 0, bgMovers = 0, nonGrip = 0
             for y in stride(from: CGFloat(1), to: host.bounds.height, by: 2) {
                 for x in stride(from: CGFloat(4), to: host.bounds.width - 3, by: 4) {
                     let p = NSPoint(x: x, y: y)
                     let v = host.hitTest(host.convert(p, to: host.superview))
                     let onGrip = v.map { $0 === grip || $0.isDescendant(of: grip) } ?? false
                     if onGrip || v?.mouseDownCanMoveWindow == true { movers += 1 }
+                    if !onGrip { nonGrip += 1; if v?.mouseDownCanMoveWindow == true { bgMovers += 1 } }
                     if g.insetBy(dx: 0.5, dy: 0.5).contains(p) { inGrip += 1; if !onGrip { gripMiss += 1 } }
                     else if !g.insetBy(dx: -0.5, dy: -0.5).contains(p) { outside += 1; if onGrip { outsideOnGrip += 1 } }
                 }
             }
             log("pb137 strip probe: grip \(g), \(movers) points can move the strip, \(inGrip - gripMiss) of \(inGrip) grip points hit the grip, "
                 + "\(outsideOnGrip) of \(outside) other points hit it")
+            log("pb137 strip probe: control for main (no grip): \(bgMovers) of \(nonGrip) points outside the grip "
+                + "can start a window-background drag" + (bgMovers == 0 ? ", so main's strip could not be dragged anywhere (the mouse-down root cause holds)"
+                                : ", so main's strip could start a background drag there (the cause is elsewhere, look at refresh)"))
             if movers == 0 { fails.append("no point of the strip can move it") }
             if inGrip == 0 || gripMiss > 0 { fails.append("\(gripMiss) of \(inGrip) grip points miss the grip") }
             if outsideOnGrip > 0 { fails.append("\(outsideOnGrip) points outside the grip hit it (a button could start a drag)") }
