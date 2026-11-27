@@ -72,7 +72,7 @@ func companyPlaybookPB118() async {
 
     // sync against a mocked server
     let support = (NSTemporaryDirectory() as NSString).appendingPathComponent("pb118-" + UUID().uuidString)
-    let org = "0b5e0000-0000-0000-0000-000000000001"
+    let org = "org-test-0001"
     let dir = P.dir(support: support, org: org)
     let srv = PlaybookServer()
     var inCall = false
