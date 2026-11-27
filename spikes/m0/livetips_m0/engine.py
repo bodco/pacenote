@@ -455,6 +455,13 @@ BACKCHANNEL = set("""мхм мг ага ахам угу ну да так та о
 ясно добре норм нормально класно супер цікаво interesting cool nice great т е тобто 100 точно звісно ясне ага-ага""".split())
 
 
+# PB-119: words that tie a question to what was just said (rules/diet.yaml > moved_on): pronouns anywhere in it,
+# linking words only as its first word ("And does it...", "А скільки...")
+MOVED_ON_FOLLOW_UP = tuple("""it its that those these this them they same це цього цим цієї воно його її їх ці цей ця
+той ті""".split())
+MOVED_ON_FOLLOW_UP_OPEN = tuple("""and also plus а і й та також ще""".split())
+
+
 def is_backchannel(text: str) -> bool:
     t = (text or "").strip()
     if "?" in t:
@@ -801,7 +808,9 @@ class Engine:
         self.pm_window = d["pm_speaking_window_s"]
         self.topic_sim = d["topic_similarity_min"]
         self.stale_s = d["stale_after_s"]
-        self.moved_on = dict({"enabled": True, "late_after_s": 10, "lines_min": 2}, **(d.get("moved_on") or {}))
+        self.moved_on = dict({"enabled": True, "late_after_s": 10, "lines_min": 2, "follow_up": MOVED_ON_FOLLOW_UP,
+                              "follow_up_open": MOVED_ON_FOLLOW_UP_OPEN},
+                             **(d.get("moved_on") or {}))
         self.history: List[Line] = []
         # Result application nests local state helpers; model requests stay outside this lock.
         self.lock = threading.RLock()
@@ -1085,21 +1094,37 @@ class Engine:
 
     def _moved_on(self, run: "TipRun", obj: dict) -> Optional[str]:
         """PB-119 (SX10, rules/diet.yaml > moved_on): a late automatic tip whose topic the talk has left. Late = its
-        trigger line ended more than late_after_s ago; left = at least lines_min real lines (no "yeah", "mm") came
-        after it and none of them shares a content stem with the tip's topic or its trigger line. A warning, a
-        meeting-role tip and a tip from the PM's own line are never dropped here (_topic_free)."""
+        trigger line ended more than late_after_s ago; left = at least lines_min real lines (no "yeah", "mm") of the
+        other side came after it, one of them is a new question (not a follow-up: "And does it handle...", "those"),
+        and none shares a content stem with the tip's topic or its trigger line. The PM's and teammates' lines do not
+        count. A warning, a meeting-role tip, a tip from the PM's own line (_topic_free) and a direct question to the
+        PM inside stale_after_s are never dropped here."""
         mo = self.moved_on
         if not mo.get("enabled", True) or self._topic_free(run, obj):
             return None
         if self._age(run.line) <= float(mo.get("late_after_s", 10)):
             return None
-        after = [h for h in self._after(run.line) if not is_backchannel(h.text)]
+        direct = run.span.get("to_pm") or self._topic_trigger(run, obj) in topic_gate.DIRECT
+        if direct and not self._expired(run.line):
+            return None
+        real = [h for h in self._after(run.line) if not is_backchannel(h.text)]
+        after = [h for h in real if h.speaker != "me" and self.speakers.side(h) != "team"]
         if len(after) < int(mo.get("lines_min", 2)):
             return None
+        follow = {w.lower() for w in mo.get("follow_up") or ()}
+        opens = {w.lower() for w in mo.get("follow_up_open") or ()}
+
+        def new_question(text: str) -> bool:
+            words = re.findall(r"[\w'ʼ’]+", text.lower())
+            return (topic_gate.is_question(text) and not follow & set(words)
+                    and not (words and words[0] in opens))
+        if not any(new_question(h.text) for h in after):
+            return None                   # no new question of the other side: a statement or a follow-up
         key = topic_gate.stems(obj.get("topic") or obj.get("gist") or "") | topic_gate.stems(run.line.text)
         if not key:
             return None
-        return None if key & topic_gate.stems(" ".join(h.text for h in after)) else "topic_moved_on"
+        # any real line still on the topic keeps the tip, the PM's too: only the counting above is the other side's
+        return None if key & topic_gate.stems(" ".join(h.text for h in real)) else "topic_moved_on"
 
     def stale(self, line: Line, trigger: str, obj: Optional[dict] = None) -> Optional[str]:
         """Review 2026-10-23: in 38 of 52 late tips the trigger was already resolved when the tip came.
@@ -1909,21 +1934,32 @@ class Engine:
         if sales is None or not sales.cards or rule.get("enabled") is False:
             return False
         from .sales import best_card, card_lines
-        q = self._open_question(None)
+        q = self._card_question()
+        if not q:
+            return False                 # the latest real line is the PM's, a teammate's or no question: the model
         card = best_card(q, [c for c in sales.cards if c.get("answer")], float(rule.get("min_share", 0.5)))
         if not card:
             return False
         head = topic_gate.stems(card["title"] + " " + " ".join(card["tags"]) + " " + card["use_when"])
-        if len(head & topic_gate.stems(q)) < int(rule.get("stems_min", 2)):
+        shared = head & topic_gate.stems(q)
+        if len(shared) < int(rule.get("stems_min", 2)):
             return False                 # "What about the team" is no card for "What about the timeline?"
+        title = topic_gate.stems(card["title"])
+        if not (shared & topic_gate.stems(" ".join(card["tags"]) + " " + card["use_when"]) or title <= shared):
+            return False                 # some title words alone ("too high a risk" vs "Price is too high"): the model
         if getattr(self, "_last_card", None) == (card["title"], q):
             return False                 # a second press on the same question: the card did not help, the model answers
         self._last_card = (card["title"], q)
         uk = self._ui_uk()
         obj = {"gist": "🆘 " + card["title"], "phrase": card["answer"], "items": card_lines(card, "uk" if uk else "en"),
                "source": ("Картка відповіді: " if uk else "Answer card: ") + card["title"]}
+        if getattr(sales, "observed", False):     # Coach mode: as every sales tip, addressed to the seller
+            pre = (sales.rules.get("coach_prefix") or {}).get("uk" if uk else "en") or ("Продавцю: " if uk else "Seller: ")
+            obj["gist"] = "🆘 " + pre + card["title"]
         done = self.clock()
         item = request_item(obj, "sos", "", span["src"], done)
+        if getattr(sales, "observed", False):
+            item["to"] = "seller"
         with self.lock:
             self.tips.append(item)
             gone = self._topic_supersede(item, q, done)       # PB-105: as every HELP NOW answer
@@ -1935,6 +1971,20 @@ class Engine:
                      "card": card["title"][:80]})
         self.out_timing.write(span)
         return True
+
+    def _card_question(self) -> str:
+        """The question a HELP NOW card may answer: the latest real line (no "yeah", "mm"), only when it is the other
+        side's and a question (a dropped "?" still counts, topic_gate.is_question). An older question the PM already
+        answered, or a newer line without a question word, gets no card: the model reads the talk."""
+        with self.lock:
+            hist = list(self.history)
+        for h in reversed(hist):
+            if is_backchannel(h.text):
+                continue
+            if h.speaker == "me" or self.speakers.side(h) == "team":
+                return ""
+            return h.text if topic_gate.is_question(h.text) else ""
+        return ""
 
     # ---------- "Search the project" from the tips window (2026-10-26) ----------
     FIND_QUERIES = ("You turn a question asked during a call into search queries for a project folder "

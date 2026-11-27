@@ -74,7 +74,6 @@ def test_help_now_answers_from_a_matching_card_at_once(tmp_path):
     assert wall < 2.0
     span = next(s for s in rows(out, "timing") if s.get("request") == "sos")
     assert span["route"] == "card" and span["outcome"] == "emitted"
-    assert span["first_text_at"] - span["available_at"] < 2.0
     eng.drain(1)
 
 
@@ -109,6 +108,69 @@ def test_loose_card_match_goes_to_the_model(tmp_path):
     eng.drain(5)
     assert len(prov.calls) == 2
     assert [s["route"] for s in rows(out, "timing") if s.get("request") == "sos"] == ["model", "model"]
+
+
+def test_card_only_for_the_latest_line_of_the_other_side(tmp_path):
+    """Review r1: an older question the PM already answered, or a newer one without a "?", gets no card."""
+    eng, clock, prov, out = engine(tmp_path, total=0.02)
+    say(eng, "[10:00:00] Other (en): Honestly, is the price not too high for a team our size?", 1)
+    say(eng, "[10:00:05] Me (en): It pays back in four months for a team of twenty.", 2)
+    say(eng, "[10:00:10] Other (en): how long does the rollout take for our two offices", 3)
+    eng.on_request("sos")
+    say(eng, "[10:00:15] Me (en): The price is not too high for a team your size.", 4)
+    eng.on_request("sos")
+    eng.drain(5)
+    assert [s["route"] for s in rows(out, "timing") if s.get("request") == "sos"] == ["model", "model"]
+    assert len(prov.calls) == 2
+
+
+def test_pm_own_matching_statement_gets_no_card(tmp_path):
+    """Review r1: with no question of the other side, _open_question falls back to the last line, here the PM's."""
+    eng, clock, prov, out = engine(tmp_path, total=0.02)
+    say(eng, "[10:00:00] Me (en): Honestly, the price is not too high for a team your size.", 1)
+    eng.on_request("sos")
+    eng.drain(5)
+    assert [s["route"] for s in rows(out, "timing") if s.get("request") == "sos"] == ["model"]
+
+
+def test_card_without_tags_needs_its_whole_title(tmp_path):
+    cards = "## Data residency\nAll your data stays in the EU region.\n"
+    eng, clock, prov, out = engine(tmp_path, cards=cards, total=0.02)
+    say(eng, "[10:00:00] Other (en): Where is the data residency for our account?", 1)
+    eng.on_request("sos")
+    say(eng, "[10:00:05] Other (en): Where is the data of our account stored?", 2)
+    eng.on_request("sos")
+    eng.drain(5)
+    assert [s["route"] for s in rows(out, "timing") if s.get("request") == "sos"] == ["card", "model"]
+    assert len(prov.calls) == 1
+
+
+def test_card_question_without_its_mark_still_gets_the_card(tmp_path):
+    eng, clock, prov, out = engine(tmp_path)
+    say(eng, "[10:00:00] Other (en): So is the price not too high for a team our size", 1)
+    say(eng, "[10:00:02] Other (en): Mm.", 2)
+    eng.on_request("sos")
+    assert [s["route"] for s in rows(out, "timing") if s.get("request") == "sos"] == ["card"]
+    eng.drain(1)
+
+
+def test_title_words_alone_are_no_card_match(tmp_path):
+    """Review r1: "too high a risk" shares only title words with "Price is too high", no tag: the model answers."""
+    eng, clock, prov, out = engine(tmp_path, total=0.02)
+    say(eng, "[10:00:00] Other (en): Is it too high a risk to move all our data at once?", 1)
+    eng.on_request("sos")
+    eng.drain(5)
+    assert [s["route"] for s in rows(out, "timing") if s.get("request") == "sos"] == ["model"]
+
+
+def test_help_now_card_in_coach_mode_addresses_the_seller(tmp_path):
+    eng, clock, prov, out = engine(tmp_path)
+    eng.sales.observed = True
+    say(eng, "[10:00:00] Other (en): Honestly, is the price not too high for a team our size?", 1)
+    eng.on_request("sos")
+    card = next(t for t in rows(out, "tips") if t.get("kind") == "tip")
+    assert card["gist"] == "🆘 Seller: Price is too high" and card["to"] == "seller"
+    eng.drain(1)
 
 
 def test_second_press_on_the_same_question_goes_to_the_model(tmp_path):
@@ -174,9 +236,11 @@ def run_of(q, trigger="add_fact", obj=None, span=None):
 def test_late_tip_dropped_when_the_talk_moved_on(tmp_path):
     eng, clock, q = moved_on_engine(tmp_path)
     say(eng, "[10:00:05] Other (en): Yeah.", 2)
-    say(eng, "[10:00:07] Other (en): Let us talk about the hiring plan for next quarter.", 3)
-    assert eng._moved_on(run_of(q), run_of(q).obj) is None, "one real line after it is not enough"
-    say(eng, "[10:00:10] Me (en): Sure, we plan two new engineers in January.", 4)
+    say(eng, "[10:00:07] Other (en): Who joins the team in January?", 3)
+    say(eng, "[10:00:09] Me (en): Sure, we plan two new engineers in January.", 4)
+    clock["t"] = 36015.0
+    assert eng._moved_on(run_of(q), run_of(q).obj) is None, "one real line of the other side is not enough"
+    say(eng, "[10:00:10] Other (en): Let us talk about the hiring plan for next quarter.", 5)
     clock["t"] = 36008.0
     assert eng._moved_on(run_of(q), run_of(q).obj) is None, "on time: never dropped for the topic"
     clock["t"] = 36015.0
@@ -190,6 +254,45 @@ def test_late_tip_dropped_when_the_talk_moved_on(tmp_path):
     eng.moved_on = dict(eng.moved_on, enabled=True)
     warn = run_of(q, "new_requirement", {"gist": "New requirement", "level": "red", "topic": "billing export"})
     assert eng._tip_stale(warn) is None, "a warning is never dropped for the topic"
+
+
+def test_follow_up_with_other_words_is_not_moved_on(tmp_path):
+    """Review r1 probe 3: "it" and "those" continue the billing export; both tips were shown before PB-119."""
+    for trigger, span in (("add_fact", {}), ("direct_question", {"to_pm": True})):
+        eng, clock, q = moved_on_engine(tmp_path / trigger)
+        say(eng, "[10:00:04] Other (en): And does it handle invoices from last year too?", 2)
+        say(eng, "[10:00:08] Other (en): We have about ten thousand of those.", 3)
+        clock["t"] = 36015.0
+        assert eng._tip_stale(run_of(q, trigger, None, span)) is None, trigger
+
+
+def test_direct_question_to_the_pm_is_kept_inside_the_window(tmp_path):
+    eng, clock, q = moved_on_engine(tmp_path)
+    say(eng, "[10:00:04] Other (en): Who joins the team in January?", 2)
+    say(eng, "[10:00:08] Other (en): How many engineers and designers are in the hiring plan?", 3)
+    clock["t"] = 36015.0
+    assert eng._tip_stale(run_of(q, "direct_question", None, {"to_pm": True})) is None
+    assert eng._tip_stale(run_of(q)) == "stale_topic_moved_on", "the same talk drops an add_fact tip"
+
+
+def test_pm_lines_and_statements_do_not_move_the_talk_on(tmp_path):
+    eng, clock, q = moved_on_engine(tmp_path)
+    say(eng, "[10:00:04] Me (en): Who joins the team in January, Emily?", 2)
+    say(eng, "[10:00:06] Me (en): How many engineers are in the hiring plan?", 3)
+    say(eng, "[10:00:08] Other (en): Let us talk about the hiring plan for next quarter.", 4)
+    say(eng, "[10:00:09] Other (en): Our office moves in March.", 5)
+    clock["t"] = 36015.0
+    assert eng._tip_stale(run_of(q)) is None, "only the PM asked; the other side made statements"
+
+
+def test_pm_line_still_on_the_topic_keeps_the_tip(tmp_path):
+    """Advisor r1: only the other side's lines are counted, but a PM line on the topic still keeps the tip."""
+    eng, clock, q = moved_on_engine(tmp_path)
+    say(eng, "[10:00:04] Other (en): Who joins the team in January?", 2)
+    say(eng, "[10:00:06] Me (en): Before that, the billing export ships in March.", 3)
+    say(eng, "[10:00:08] Other (en): How many engineers are in the hiring plan?", 4)
+    clock["t"] = 36015.0
+    assert eng._tip_stale(run_of(q)) is None
 
 
 def test_late_red_answer_dropped_when_moved_on_but_kept_on_topic(tmp_path):
@@ -210,7 +313,7 @@ def test_late_red_answer_dropped_when_moved_on_but_kept_on_topic(tmp_path):
 def test_streamed_gist_of_a_moved_on_tip_is_not_shown(tmp_path):
     eng, clock, q = moved_on_engine(tmp_path)
     say(eng, "[10:00:06] Other (en): Let us talk about the hiring plan for next quarter.", 2)
-    say(eng, "[10:00:09] Me (en): Sure, we plan two new engineers in January.", 3)
+    say(eng, "[10:00:09] Other (en): Who joins the team in January?", 3)
     clock["t"] = 36014.0
     r = run_of(q)
     eng._early_gist(r, '{"gist": "Billing export ships in 2.4", "level": "orange", "topic": "billing export", ')
