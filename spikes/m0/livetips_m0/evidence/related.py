@@ -806,6 +806,9 @@ def call_stem(req: dict) -> str:
     return b[len("prep-"):] if b.startswith("prep-") else b
 
 
+LINK_TYPES = ("gdoc", "gsheet", "gslides", "drive_file", "notion", "web")
+
+
 def build_inputs(req: dict, raw: List[dict], tracker: Optional[dict]) -> dict:
     """What select needs from the build, route-free: meeting, scope, as_of, taken (paths and tasks), exclude, stems."""
     from ..sheet import sources as SRC
@@ -813,6 +816,10 @@ def build_inputs(req: dict, raw: List[dict], tracker: Optional[dict]) -> dict:
     paths = [os.path.expanduser(s["path"]) for s in raw
              if s.get("path") and not s.get("sections") and not os.path.isdir(os.path.expanduser(s["path"]))]
     paths += SRC.folder_taken(raw, req)
+    # a link the build reads (Google, Notion, web) is taken too: its local copy (_notion/..., live/google/...) matches
+    # by ext_id in source_ids, so the block never repeats a page preparation already carries
+    paths += [s.get("uri") or s.get("url") for s in raw if s.get("type") in LINK_TYPES and not s.get("sections")
+              and (s.get("uri") or s.get("url"))]
     # an earlier call of the series is taken whole: its notes and its transcript carry the same call
     tstems = sorted({re.sub(r"(\.app)?(\.notes|\.named)?\.md$", "", os.path.basename(s["path"]))
                      for s in raw if s.get("type") == "prev_call" and s.get("path")})

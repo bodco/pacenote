@@ -1262,3 +1262,55 @@ def test_filter_text_drops_no_line_of_the_block_on_every_scope(env):
         for k in REL.children(b):
             assert CS.filter_text(sc, k["text"])[1] == 0, (title, k["id"])
     assert {"acme", "globex"} <= {str(s).lower() for s in scopes if s}
+
+
+NOTION_ID = "1a2b3c4d5e6f40718293a4b5c6d7e8f9"
+GOOGLE_ID = "1AbCdEfGhIjKlMnOpQrStUvWxYz012345"
+
+
+def test_a_link_the_build_reads_takes_its_local_copy(env):
+    """A Google or Notion link in the build's sources is taken: the block never repeats its local copy
+    (_notion/... or live/google/...), matched by ext_id. An unrelated fact stays. Fails without the link rows."""
+    root, path = world(env)
+    notion_rel = "_notion/Acme rollout plan {}.md".format(NOTION_ID)
+    google_rel = "live/google/google-file-{}.txt".format(GOOGLE_ID)
+    G.put(root, notion_rel, "# Acme rollout plan\n\nThe Acme rollout needs the SSO test tenant before the pilot.\n")
+    G.put(root, google_rel, "Acme pricing sheet\n\nThe Acme pilot price is 40 dollars per seat for the SSO tier.\n")
+    st = S.Store.open(path=path)
+    try:
+        IG.ingest(st, str(root), quiet_s=0, voices={})
+        exts = {r["uri"]: r["ext_id"] for r in st.q("SELECT uri, ext_id FROM source WHERE uri IN (?, ?)",
+                                                       (notion_rel, google_rel))}
+        assert exts == {notion_rel: NOTION_ID, google_rel: GOOGLE_ID[:16]}
+        extract(st, notion_rel, claims=[{"subject": "e-rollout", "predicate": "status", "value": "waiting",
+                                          "modality": "statement",
+                                          "quote": "The Acme rollout needs the SSO test tenant before the pilot."}])
+        extract(st, google_rel, claims=[{"subject": "e-price", "predicate": "value", "value": "40",
+                                          "modality": "statement",
+                                          "quote": "The Acme pilot price is 40 dollars per seat for the SSO tier."}])
+    finally:
+        st.close()
+    req = CS.with_scope(G.request(root, "codex"))
+    links = [{"type": "notion", "uri": "https://www.notion.so/acme/Acme-rollout-plan-{}".format(NOTION_ID)},
+             {"type": "gdoc", "url": "https://docs.google.com/document/d/{}/edit".format(GOOGLE_ID)}]
+    taken = REL.build_inputs(req, links, None)["taken"]["paths"]
+    assert links[0]["uri"] in taken and links[1]["url"] in taken
+    # a link read by some sections only is not taken whole, the same as a file
+    assert REL.build_inputs(req, [dict(links[0], sections=["Decisions"])], None)["taken"]["paths"] == \
+        REL.build_inputs(req, [], None)["taken"]["paths"]
+
+    def uris(raw):
+        st = S.Store.open(path=path, readonly=True)
+        try:
+            inp = REL.build_inputs(req, raw, None)
+            b = REL.select(st, meeting=inp["meeting"], scope=inp["scope"], as_of=inp["as_of"], taken=inp["taken"],
+                           root=str(root), stems=inp["stems"], prep=dict(REL.load_prep(), ms=0))
+        finally:
+            st.close()
+        return {q.get("uri") for it in b["items"] for q in REL._quotes(it)} | {it.get("uri") for it in b["items"]}
+
+    free = uris([])
+    assert {notion_rel, google_rel} <= free                 # without the links both copies reach the block
+    got = uris(links)
+    assert not ({notion_rel, google_rel} & got)             # with them neither does
+    assert (free - {notion_rel, google_rel}) & got          # an unrelated fact stays
