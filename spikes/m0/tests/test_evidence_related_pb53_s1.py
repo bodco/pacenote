@@ -1264,7 +1264,7 @@ def test_filter_text_drops_no_line_of_the_block_on_every_scope(env):
     assert {"acme", "globex"} <= {str(s).lower() for s in scopes if s}
 
 
-NOTION_ID = "1a2b3c4d5e6f40718293a4b5c6d7e8f9"
+NOTION_ID = "0123456789abcdef0123456789abcdef"  # made-up id (0-9a-f in order)
 GOOGLE_ID = "1AbCdEfGhIjKlMnOpQrStUvWxYz012345"
 
 

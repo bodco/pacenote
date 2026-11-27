@@ -195,6 +195,9 @@ final class CallEngine {
         EditLog.callType = String(((request["call_type"] as? String) ?? "").prefix(20))   // 0.9.4: kept with every correction
         if isRunning { return "A call is already running" }
         if let first = problems().first { return first }
+        // PB-118: a Company playbook sync in flight stops now (no network for it during a call)
+        if Thread.isMainThread { MainActor.assumeIsolated { CompanyPlaybookSync.shared.stop() } }
+        else { DispatchQueue.main.async { CompanyPlaybookSync.shared.stop() } }
         // PB-132: the AIs of the tips and the notes checked for credit as the call starts (at most once per 30 min), in
         // the background: the call does not wait for it, so it cannot change the AI the call starts on. It marks an AI
         // with no credit out for the notes after the call and the warnings; during the call the engine's own switch
@@ -510,9 +513,22 @@ final class CallEngine {
         let added: [String] = (callRequest["folders"] as? [String]) ?? []
         // A single added file: its folder is searched (2026-10-28, files next to folders).
         let dirs: [String] = added.map { (p: String) -> String in StartCallModel.isDir(p) ? p : (p as NSString).deletingLastPathComponent }
-        var extra: [String] = ws
-        for d in dirs where !extra.contains(d) { extra.append(d) }
+        // PB-118 (SX9): the copy on this Mac of the Company playbook of the call's organization (D36: where the project's
+        // calls go; offline or before the account is refreshed, the project's own organization, else the last known
+        // default), synced from the server before the call and searched on this Mac by HELP NOW, typed questions and
+        // tips; no copy or an empty one, nothing changes
+        let me: PacenoteServer.Me? = Thread.isMainThread ? MainActor.assumeIsolated { PacenoteAccount.shared.me } : nil
+        let pdir = (callRequest["project_dir"] as? String) ?? ""
+        let home = pdir.isEmpty ? "" : (ProjectRegistry.load(from: AppPaths.projects).projects.first { $0.root == pdir }?.homeOrg ?? "")
+        let pb = CompanyPlaybook.sidecarBlock(support: AppPaths.support.path,
+                                              org: CompanyPlaybook.org(me: me, homeOrg: home, lastDefault: CompanyPlaybookSync.lastDefault),
+                                              searchable: CompanyPlaybook.hasFiles)
+        let pbDir = (pb?["dir"] as? String) ?? ""
+        var extra: [String] = []
+        // the playbook folder (or a folder inside it) added to the call is never searched as a project folder
+        for d in ws + dirs where !extra.contains(d) && !CompanyPlaybook.inside(d, pbDir) { extra.append(d) }
         if !extra.isEmpty { sc["extra_dirs"] = extra }
+        if let pb { sc["company_playbook"] = pb }
         if let d = try? JSONSerialization.data(withJSONObject: sc, options: [.prettyPrinted]) {
             try? d.write(to: URL(fileURLWithPath: cfgPath), options: .atomic)
         }

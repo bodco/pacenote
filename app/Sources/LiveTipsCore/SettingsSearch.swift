@@ -56,7 +56,7 @@ public enum SettingsSearch {
         .init("gen.name", "general", title: "set.yourNameOnCalls", words: "name alias me імʼя ім'я псевдонім"),
         .init("gen.folder", "general", adv("general"), title: "set.workFolder", words: "folder work root тека папка робоча"),
         .init("gen.lang", "general", title: "callSettings.uiLang", words: "language english ukrainian мова англійська українська"),
-        .init("gen.theme", "general", title: "set.appearance", words: "appearance style mode theme dark light classic roadbook broadsheet вигляд стиль режим тема темна світла"),
+        .init("gen.theme", "general", title: "set.appearance", words: "appearance style mode theme dark light classic roadbook broadsheet volya воля вигляд стиль режим тема темна світла"),
         .init("gen.dock", "general", adv("general"), title: "settings.general.dock", words: "dock icon док іконка"),
         .init("gen.stealth", "general", adv("general"), title: "set.hideTheTipsWindow", words: "stealth hide screen sharing tips window приховати вікно підказок"),
         .init("gen.tipsMode", "general", adv("general"), title: "set.tipsMode", words: "compact card camera tips window mode компактна картка камера вікно підказок"),

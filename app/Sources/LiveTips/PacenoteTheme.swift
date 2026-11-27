@@ -121,8 +121,9 @@ extension PNTheme {
     var buttonFont: Font { style == .classic ? .system(size: 13, weight: .semibold) : font(.display, bSize, .heavy) }
     var buttonTracking: CGFloat { style == .classic ? 0 : bTrack * bSize }
     var heroFont: Font { style == .classic ? .system(size: 16, weight: .semibold) : font(.display, bigBtn, .heavy) }
-    var heroRadius: CGFloat { style == .classic ? 12 : 0 }
-    var badgeRadius: CGFloat { style == .classic ? 6 : 0 }
+    /// PB-74: from the style's tokens (Roadbook and Broadsheet 0, Volya 16).
+    var heroRadius: CGFloat { style == .classic ? 12 : radiusButton }
+    var badgeRadius: CGFloat { style == .classic ? 6 : radiusChip }
     /// Text on a solid status colour: white in Classic, the dark of the style otherwise.
     var onSolid: Color { style == .classic ? .white : Color(pnHex: dark ? edge : ink) }
 }

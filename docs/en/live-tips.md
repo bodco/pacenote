@@ -1349,6 +1349,28 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   the engine's register (what the tips and the skill read), and the suggestions are in its command line
   (`commitments suggest`, `same`, `reject`, `split`): the app's Tracker window still lists each joined mention and
   each "we will try" item as open, and does not show the suggestions yet.
+- **Company playbook (PB-118, with the server's playbook PB-133).** What Pacenote may say about your own company in
+  every call of a team organization: case studies, services, rates, standard answers and links to your site. It lives
+  on the Pacenote server, one per organization: owners and admins add, replace, rename and delete its files (PDF, Word,
+  Excel, PowerPoint, text) and links in the console (Settings > AI > Company playbook > **Manage in the console**);
+  every member's Mac keeps a text copy in `~/Library/Application Support/LiveTips/company/<organization>`, one file
+  per item. The copy is updated in the background each time Pacenote reads your account (at start, and when you come
+  back to the app after 10 minutes or more) and with **Sync now**, never while a call is being recorded: only what
+  changed is downloaded (the list's ETag and each item's version), a file deleted in the console is deleted here, and
+  the downloaded original is turned into text on this Mac and deleted at once. A link is kept as its name and
+  address: Pacenote does not open it. A file without readable text (a scan, a password) is counted, not searched.
+  Leaving the organization removes its copy at the next account read, and signing out removes every copy. A personal
+  organization has no playbook. The call uses the copy of the call's organization (the organization of the call's
+  project, else the one new calls go to; offline, the one new calls went to when the account was last read). During
+  a call HELP NOW, typed questions and the auto tips on a question (and a topic card, when the playbook holds the
+  topic) search the copy on this Mac, never the internet or the server, and the passages reach the model under their
+  own COMPANY PLAYBOOK heading, apart from the project passages. When the playbook holds nothing for the question, the
+  model is told to say plainly that there is no evidence instead of inventing a case, a client, a rate or a number,
+  and the fallback card reads "No evidence in the brief or the company playbook" (with a project folder: "No evidence
+  in the company playbook, searching the project folder"). The playbook is org-wide: the client scope of a project
+  (PB-70, PB-73) is not applied to it, it is never searched as a project folder and never goes to Project memory, so
+  put there only what you would show any client. The server only stores the playbook and sends nothing to an AI.
+  Without a playbook, or with an empty one, nothing changes.
 - **Project memory (GraphRAG G2, PB-52; behind a flag, off by default).** A local store per project in
   `~/Library/Application Support/LiveTips/evidence/` (never in the project folder, never synced, never sent to the
   Pacenote server) that keeps who and what your calls, notes, files, the commitments register, the Tracker items and
@@ -1669,6 +1691,16 @@ Broadsheet, each with the Mode; Classic is no longer offered (its code stays), a
 Roadbook. Roadbook has a warm paper ground in Light and a warm graphite in Dark, and its yellow fills only the main
 button (framed in ink in Light), not the countdown. Broadsheet Dark is a lighter graphite with a brighter violet for
 the main button and a lighter one for links. "Not ready" is orange text with a mark, without the orange plate.
+
+**Volya, the third style card (PB-74).** Settings > General > Appearance offers Volya next to Roadbook and Broadsheet,
+in every build, Light and Dark: deep blue and white grounds, a turquoise accent, rounded main buttons, Home card and
+status pills (other cards and fields round off in the next steps), round status dots, and no big highlighted numbers
+(the time to the next call on Home, the Meeting Sheet size count, the This week numbers on Home and the Statistics numbers are title-sized). Volya uses Hanken Grotesk for
+headings and Inter for text once their font files are added in a follow-up step; until then it shows the system font.
+The Pacenote mark keeps its shape in Volya colours (deep blue line in Light, white in Dark, the blue
+dot); the menu bar icon is the same in every style. Roadbook stays the default. This is the first of four steps:
+Volya's own screen layouts, panels and components come in the next ones, until then the screens keep today's layouts
+in Volya colours.
 
 **Windows and navigation.** Pacenote windows never join a tab group. The call page, a series, a transcript and
 Statistics open inside Home; Back (or Command-[) returns. The follow-up email is a tab of the call page (0.25).
@@ -3241,6 +3273,35 @@ teams, organization projects and invites are managed in the Pacenote console, no
   calls** lists who opened which of your calls in the last 90 days. Opening a colleague's call, the team overview
   (once a day) and each search are recorded on the server; a search is recorded with the number of results, never
   the words.
+- **Team calendar on Home.** Everyone in a team can show calendars to whoever sees their calls (Settings >
+  Integrations > Calendars > Team). **Share my calendar with my team lead** is on by default; below it, every macOS
+  calendar and every Google calendar connected in Pacenote has its own **Show to my team lead** box. A ticked calendar
+  shares all its events, an unticked one nothing, and every calendar starts unticked (one that appears later too), so
+  nothing is shared until you tick one. One meeting that is in two calendars (a macOS copy of a Google event) is shared
+  when either of them is ticked. The switch and the ticks belong to your Pacenote account: someone else signing in on the
+  same Mac starts with nothing ticked, and their switch never changes yours. Only calendars Pacenote reads have events to share (ticked in **3. Calendars with your
+  calls**, switched on in Settings > Integrations > Google). Each shared event carries only its title, start and end, the
+  number of other people and the call link; never names, emails, the description or the calendar. Events hidden with
+  Not my call are not shared. Pacenote does not look at whether an event is marked private or confidential: in a
+  ticked calendar such an event is shared like any other, with its title; only the
+  tick decides. Pacenote says so once in setup, and once on Home when you are in a team (**Choose
+  calendars** opens the list; the line itself sends nothing). Sharing works when exactly one team organization has
+  someone who sees your calls; with two or more nothing is shared. A change applies at the next sync (within about 5
+  minutes); off or unticking removes your events from the lead's view, and signing out on this Mac asks the server to
+  remove them (if that does not get through, they stay until they end). A call link goes only when it is a Meet, Zoom or Teams https link,
+  and only up to its path: the part after `?` (a Zoom passcode, a Google account email, Teams ids) stays on the Mac, so
+  Join may ask the lead for the passcode (a Teams link without its ids is not checked yet). With two Macs, each sync
+  sends the whole set of the Mac it runs on, so tick the same calendars on both. A Mac that never shared anything sends
+  nothing and leaves the other Mac's set as it is; unticking everything, switching off or signing out on a Mac that did
+  share removes the other Mac's events too, until that Mac syncs again (when its calendar changes, at the latest after
+  6 hours).
+  A team lead gets **My calls / Team / All** next to Recent calls on Home: Team and All add **Team calendar** (the
+  shared events under way or in the next 36 hours, with the person's name, the number of people and **Join**) and the team's calls
+  of the last 14 days in Recent calls, each with the person's name; a click opens the same read-only call page as the
+  Team tab, with what your role allows. Your own calls and shared events stay under My calls only. If the team list
+  cannot be loaded, the lists already on screen stay, and an empty Team calendar says it could not load (while it loads, for example just after your organizations changed, it says so and loads at once); signing out or another account signing in clears them at once. A shared event has no call page of its own until it becomes a call. Needs the
+  server part (`PUT /v1/calendar/shared`, `GET /v1/team/calendar`); with a server that does not have it yet, nothing is
+  shared and Team calendar stays empty.
 - **Private calls.** On the call page of an organization's call, **Private** keeps it to "it happened, this long" for
   your team lead and leadership. Settings > Projects > a project > Organization > **New calls are private** marks the
   project's new calls private when they end. If the organization turned private calls off, the switch is locked; a

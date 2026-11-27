@@ -329,7 +329,11 @@ screen with every preset and format and writes `bench.json`.
 
 Audio and voice prints never leave the Mac, and a call recording leaves it only to the PM's own Google Drive when the
 PM uploads it. With a Pacenote account (optional) the server keeps the account and its devices; from B8 also
-summaries, decisions, tasks, call details and the Meeting Sheet, never audio, video or transcripts. Only text goes to the model API. Keys are read at
+summaries, decisions, tasks, call details and the Meeting Sheet, never audio, video or transcripts. In a team (PB-115)
+the events of the calendars the person ticked go too, each only as title, start, end, number of other people and call
+link (`LiveTipsCore/TeamCalendar.swift` decides which events, whether a request is made at all and builds the body,
+CoreChecks `teamCalendarSX1`;
+`LiveTips/TeamCalendarSync.swift` sends it and loads a lead's Home; contract in `docs/team/README.md`). Only text goes to the model API. Keys are read at
 runtime (Keychain in the app, an environment variable or a secrets file in the spike) and are
 never printed or logged.
 

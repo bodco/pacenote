@@ -28,6 +28,21 @@ Pacenote. Earlier versions are described in the commit messages and in
   row says "Saved for the call: no", and the live tips do not get this build's items.
   The copy is removed 30 days after the call; both go with "Delete this project's memory". The app does not send the flag,
   the project memory or the PM's choices to the build yet (a later step), so nothing changes in the app today.
+- **Company playbook: HELP NOW and tips answer from your company's own knowledge (PB-118, app side of PB-133).** Each
+  team organization has one Company playbook on the Pacenote server (case studies, services, rates, standard answers,
+  links to your site), managed by owners and admins in the console; Settings > AI > Company playbook shows, per
+  organization, how many files are on this Mac and when they were updated, with Sync now and, for owners and admins,
+  Manage in the console. Pacenote keeps a text copy per organization on this Mac, updated in the background when it
+  reads your account and never during a call: only changed items are downloaded (ETag and version), files deleted in
+  the console are deleted here, each download is turned into text on this Mac and deleted, a link is kept as its name
+  and address (never opened), leaving the organization or signing out removes the copy. Added once, every call of that
+  organization uses it: HELP NOW, typed questions and the auto tips on a question look there before they say there is
+  no data, on this Mac only, never the internet. With nothing in it for the question, the tip says plainly that there
+  is no evidence ("No evidence in the brief or the company playbook") instead of inventing a case or a rate. It is
+  org-wide and kept apart from client evidence: the project's client scope stays as it is, and the playbook is never
+  searched as a project folder or put in Project memory. The server sends nothing to an AI. Without a playbook, or with an
+  empty one, nothing changes. **Needs the server part:** `GET /v1/orgs/{org}/playbook` and `/playbook/{item}` (PB-133); with a server
+  that does not have them the playbook stays empty.
 - **Prompts in Settings: read every prompt and add your own instructions (PB-8).** Settings > General > Advanced >
   During calls > Prompts has three collapsed groups: Before the call (Brief, Meeting Sheet),
   During the call (Tips, Help now) and After the call (Notes, Summary, Recap, Follow-up email). Each row says Default
@@ -42,6 +57,17 @@ Pacenote. Earlier versions are described in the commit messages and in
   Catalog `rules/analytics.yaml`: new list `prompt_id` and event `prompt_additions`. **Deploy order:** copy the
   catalog byte for byte to the server's `analytics_events.yaml` and deploy the server before this app version; an
   older server drops the new event.
+- **Volya, a new style in Settings > General > Appearance (PB-74, step 1 of 4).** Next to Roadbook and Broadsheet
+  there is a third card, Volya ("Deep blue panels, a turquoise accent, rounded shapes."), for everyone, in Light and
+  Dark. It brings the look of the Volya Technologies site: deep blue and white grounds, a turquoise main button,
+  rounded main buttons, Home card and status pills (other cards and fields round off in steps 2 to 4), round status
+  dots, and no big highlighted numbers (Home's time to the next call, the Meeting Sheet size count, the
+  This week numbers and the Statistics numbers are title-sized). Volya's typefaces, Hanken Grotesk for headings and Inter for text, are wired in but their font files
+  arrive in a follow-up step; until then Volya shows the system font. The tips window follows the switch at once. The Pacenote mark keeps its
+  shape in Volya colours; the menu bar icon does not change. Roadbook stays the default. Screens keep today's layouts
+  for now; Volya's own layouts and components come in steps 2 to 4. The style's colours come from the design source
+  `design/volya/themes.volya.js` through `scripts/gen-theme.py`, which now also writes the panel, glass, tile, shadow
+  and corner tokens for every style (Roadbook and Broadsheet unchanged).
 - **Notion and HubSpot problems show on Home, staff see the Platform health on the Console tab (PB-13, app side).**
   When Notion or HubSpot stops working for you, an orange triangle appears on Home's top bar (red for an expired
   connection); hover it for one row per service and one action: an expired or revoked connection (401) has
@@ -356,6 +382,32 @@ Pacenote. Earlier versions are described in the commit messages and in
   before this app version; an older server drops `call_ended.brief` as an unknown parameter. Copy it in the same
   step as the merge: CoreChecks and the server's pytest compare the two files.
 
+- **Team calendar: a team lead sees the team's calls on Home (PB-115, SX1).** A team lead (and C-level on Enterprise)
+  gets **My calls / Team / All** next to Recent calls on Home. Team and All add **Team calendar** (the team's shared
+  events under way or in the next 36 hours, with the person's name, the number of people and Join) and put the team's calls of the
+  last 14 days into Recent calls, each with the person's name; a click opens the same read-only call page as the Team
+  tab, with what the role allows (the lead's own calls and shared events stay under My calls only; if loading fails,
+  the lists already on screen stay, and an empty Team calendar says it could not load instead of "shared nothing"; signing out or another account signing in on the same Mac clears them at once, so the next person never
+  sees the previous lead's team). Settings > Integrations > Calendars gets **Share my calendar with my team lead** (on
+  by default) and a list of every macOS calendar and every Google calendar connected in Pacenote, each with its own
+  **Show to my team lead** box. A ticked calendar shares all its events, an unticked one nothing, and every calendar
+  starts unticked, so nothing is shared until the person ticks one. One meeting in two calendars (a macOS copy of a
+  Google event) is shared when either calendar is ticked. The switch and the ticks belong to the Pacenote account: another
+  account signing in on the same Mac starts with nothing ticked and sees the Home line again, and turning the switch on there never undoes your off. Only the title, start and end, the number of other
+  people and the call link of a shared event leave the Mac. Events hidden with Not my call stay. There is no privacy filter: an event marked private or confidential in a ticked calendar is shared with its title like any other; only the tick decides. Onboarding mentions it,
+  and people in a team get a Home line once whose **Choose calendars** opens the list; neither the line nor its
+  buttons send anything. Sharing works with exactly one team organization where someone sees the person's calls; with
+  two or more it shares nothing. A change applies at the next sync (within about 5 minutes), and off or unticking
+  everything sends one empty set, which removes the person's events from the lead's view; signing out on this Mac sends it too (best effort, also right after launch, and no older set can land after it).
+  A call link is shared only when it is a Meet, Zoom or Teams https link, and only up to its path: a Zoom passcode, a
+  Google account email or Teams ids after the `?` stay on the Mac (Join may then ask the lead for the passcode). PRIVACY
+  and TERMS say so (EN and UK). Just after the organizations change or another account signs in, Team calendar says
+  it is loading and loads again at once, instead of saying the team shared nothing. A second Mac that never shared
+  anything sends nothing, so it never empties what the first Mac shared (the docs say how two Macs that both share
+  behave). **Server:** needs `PUT /v1/calendar/shared` (with `org_id`) and `GET /v1/team/calendar` in the server
+  repository (contract in `docs/team/README.md`); until it has them the app shares nothing, shows an empty Team
+  calendar and reports no error, and asks again only every 6 hours. A set the server refuses is not sent again for an
+  hour, while a changed set still goes at the next sync. Team calendar says "1 person", not "1 people".
 - **Starting a call stops a running Regenerate for good (PB-64).** Before, a call started during Regenerate ended only
   its notes step: a Notion page write or a follow-up request to the AI that was already running kept running during the
   call, and a Notion page write that was still waiting for the Notion sign-in check could start after the call began.
