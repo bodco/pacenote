@@ -21,7 +21,8 @@ LEVELS = ("green", "yellow", "red", "unknown")
 DIFFS = ("new", "changed", "gone")
 SOURCE_TYPES = ("file", "folder_file", "gdoc", "gsheet", "gslides", "drive_file", "notion", "web", "web_page",
                 "linkedin", "linkedin_manual", "text", "prev_call", "tracker", "web_search", "crm", "project_state",
-                "digest", "transcript", "folder")      # 0.10.0 (Meeting Sheet, folders): folder
+                "digest", "transcript", "folder",      # 0.10.0 (Meeting Sheet, folders): folder
+                "evidence", "evidence_item")           # PB-53 G3: related evidence (parent row and its items)
 ACCESS = ("ok", "denied", "unsupported", "pending")
 FIX_ACTIONS = ("confirm_google", "connect_notion", "connect_google", "open_in_browser", "save_as_pdf", "paste_text",
                "fill_by_hand", "retry")

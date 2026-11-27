@@ -121,6 +121,11 @@ final class ShotMode: NSObject, NSApplicationDelegate {
         // Pacenote 0.8: every screen in English and Ukrainian (files of the Ukrainian pass end in -uk).
         // LT_SHOTS_ONLY=tips: only the tips window, =ai: only Settings > AI, when nothing else changed.
         let env = ProcessInfo.processInfo.environment
+        // PB-137: LT_SHOTS_ONLY=pb137 runs only the floating strip probe (no screenshots), exit 0 = pass, 2 = fail.
+        if env["LT_SHOTS_ONLY"] == "pb137" {
+            steps = [{ [unowned self] in self.stripDragProbe() }, { exit(0) }]
+            next(); return
+        }
         let all = env["LT_SHOTS_ALL"] == "1", tipsOnly = env["LT_SHOTS_ONLY"] == "tips"
         for lang in ["en", "uk"] {
         steps.append { [unowned self] in SettingsWindow.model.config.uiLanguage = lang; self.next(after: 0.3) }
@@ -175,8 +180,184 @@ final class ShotMode: NSObject, NSApplicationDelegate {
             }
         }
         }
+        steps.append { [unowned self] in self.stripDragProbe() }
         steps.append { exit(0) }
         next()
+    }
+
+    /// PB-137: a pass/fail check of the floating strip's drag, run at the end of --shots with the real controller
+    /// (FloatingCallController and its refresh), a probe-only autosave name (the user's saved place is never touched), no
+    /// app delegate (so no button reaches the call) and an invisible window (alpha 0) on the main display.
+    /// 0) the reproduction: main's strip (same content, no grip, same panel) has no point where a background drag starts;
+    /// 1) the strip has a grip, every grip point hits the grip and no other point does, so a drag never starts on a button;
+    /// 2) a real click on the mic flips its state (the control: without it the "no button pressed" checks prove nothing);
+    /// 3) a mouse-down, five drags and a mouse-up on the grip move the strip by the drag, and no button is pressed;
+    /// 4) a press on the mic dragged off it presses nothing and does not move the strip (window-background moving is off
+    ///    during the synthetic events, so this checks the button and the grip, not AppKit's background drag);
+    /// 5) status updates (refresh) keep the moved place, it is saved, and the next call's strip opens there after its refresh.
+    /// Any failure is written to shots.log and stderr and ends --shots with exit code 2.
+    func stripDragProbe() {
+        let name = "PB137ProbeStrip", key = "NSWindow Frame PB137ProbeStrip"
+        let legacyName = "PB137ProbeMainStrip", legacyKey = "NSWindow Frame PB137ProbeMainStrip"
+        UserDefaults.standard.removeObject(forKey: key); UserDefaults.standard.removeObject(forKey: legacyKey)
+        var status = EngineStatus(); status.state = "recording"
+        let config = AppConfig()
+        let c = FloatingCallController(app: nil, autosave: name)
+        let w = c.window
+        w.alphaValue = 0
+        var fails: [String] = []
+        func later(_ s: Double, _ f: @escaping @MainActor () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + s) { f() } }
+        var done = false
+        func finish() {
+            if done { return }
+            done = true
+            UserDefaults.standard.removeObject(forKey: key); UserDefaults.standard.removeObject(forKey: legacyKey)
+            if fails.isEmpty { log("pb137 strip probe: OK"); next(); return }
+            let m = "FAILED pb137 strip probe: " + fails.joined(separator: "; ")
+            log(m); FileHandle.standardError.write((m + "\n").data(using: .utf8)!)
+            exit(2)
+        }
+        guard let vis = NSScreen.main?.visibleFrame,
+              let host = w.contentView as? NSHostingView<FloatingCallControls> else {
+            fails.append("no main display or no strip view"); w.close(); finish(); return
+        }
+        c.refresh(status, config: config)
+        let start = NSPoint(x: (vis.minX + 300).rounded(), y: (vis.maxY - w.frame.height - 60).rounded())
+        w.setFrameOrigin(start)
+        // The reproduction: main's strip (the same content without the grip, in a panel with main's flags from the shared
+        // makePanel, window-background moving on), on its own probe-only autosave name.
+        let legacyModel = FloatingCallModel(); legacyModel.status = status
+        let legacyHost = NSHostingView(rootView: FloatingCallControls(model: legacyModel, grip: false))
+        let lw = FloatingCallController.makePanel(legacyHost, autosave: legacyName)
+        lw.alphaValue = 0
+        lw.setFrameOrigin(NSPoint(x: start.x + 120, y: start.y))
+        lw.orderFrontRegardless()
+        later(10) { if !done { fails.append("the probe did not finish in 10 s"); w.close(); finish() } }   // a stuck event ends with exit 2, not a timeout
+        func send(_ type: NSEvent.EventType, _ p: NSPoint) {      // p in screen points
+            let loc = NSPoint(x: p.x - w.frame.minX, y: p.y - w.frame.minY)
+            if let e = NSEvent.mouseEvent(with: type, location: loc, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                          windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                                          pressure: type == .leftMouseUp ? 0 : 1) {
+                w.sendEvent(e)
+            }
+        }
+        func drag(_ p: NSPoint, by d: CGVector) {
+            send(.leftMouseDown, p)
+            for i in 1...5 { send(.leftMouseDragged, NSPoint(x: p.x + d.dx * CGFloat(i) / 5, y: p.y + d.dy * CGFloat(i) / 5)) }
+            send(.leftMouseUp, NSPoint(x: p.x + d.dx, y: p.y + d.dy))
+        }
+        func screen(_ hostPoint: NSPoint) -> NSPoint { w.convertPoint(toScreen: host.convert(hostPoint, to: nil)) }
+        later(0.5) { [self] in
+            host.layoutSubtreeIfNeeded(); legacyHost.layoutSubtreeIfNeeded()
+            @MainActor func views(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap { views($0) } }
+            // One grid over a strip: every 4 x 2 pt, the view AppKit hits there. AppKit starts a window-background drag
+            // on a mouse-down only when that view's mouseDownCanMoveWindow is true.
+            @MainActor func grid(_ h: NSView, _ f: (NSPoint, NSView?) -> Void) -> (text: String, count: Int) {
+                var kinds: [String: Int] = [:]
+                for y in stride(from: CGFloat(1), to: h.bounds.height, by: 2) {
+                    for x in stride(from: CGFloat(4), to: h.bounds.width - 3, by: 4) {
+                        let p = NSPoint(x: x, y: y)
+                        let v = h.hitTest(h.convert(p, to: h.superview))
+                        kinds[(v.map { String(describing: type(of: $0)) } ?? "nil") + " moves=\(v?.mouseDownCanMoveWindow == true)", default: 0] += 1
+                        f(p, v)
+                    }
+                }
+                return (kinds.sorted { $0.value > $1.value }.map { "\($0.key): \($0.value)" }.joined(separator: "; "), kinds.count)
+            }
+            // 0) the reproduction on main's strip: no point may start a background drag (the reported bug). If one can,
+            // the mouse-down cause does not hold and the probe fails, so the fix's rationale is looked at again.
+            var legacyMovers = 0, legacyPoints = 0
+            let legacyKinds = grid(legacyHost) { _, v in legacyPoints += 1; if v?.mouseDownCanMoveWindow == true { legacyMovers += 1 } }
+            log("pb137 strip probe: main's strip (no grip, background moving \(lw.isMovableByWindowBackground)): \(legacyMovers) of "
+                + "\(legacyPoints) points can start a window-background drag; hit views: \(legacyKinds.text)")
+            if legacyKinds.count < 2 {
+                log("pb137 strip probe: every point of main's strip hits the same view, so the count says nothing about the buttons")
+            }
+            if legacyMovers > 0 {
+                fails.append("main's strip can start a background drag at \(legacyMovers) points: the mouse-down root cause does not hold")
+            } else {
+                log("pb137 strip probe: reproduced, main's strip has no point to drag it from")
+            }
+            lw.orderOut(nil); lw.close()
+            guard let grip = views(host).first(where: { $0 is StripGripView }) else {
+                fails.append("no grip view in the strip, no place on it can move it"); w.close(); finish(); return
+            }
+            let g = grip.convert(grip.bounds, to: host)
+            let gripTop = host.isFlipped ? g.minY : host.bounds.height - g.maxY
+            if g.height < CardGrip.height - 0.5 || g.width < FloatingCallControls.width - 1 || gripTop > 9 {
+                fails.append("grip frame \(g) in a strip of \(host.bounds.size), expected full width at the top")
+            }
+            // 1) the same grid over the fixed strip: the grip hits exactly the grip's frame.
+            var inGrip = 0, gripMiss = 0, outside = 0, outsideOnGrip = 0, movers = 0
+            let kinds = grid(host) { p, v in
+                let onGrip = v.map { $0 === grip || $0.isDescendant(of: grip) } ?? false
+                if onGrip || v?.mouseDownCanMoveWindow == true { movers += 1 }
+                if g.insetBy(dx: 0.5, dy: 0.5).contains(p) { inGrip += 1; if !onGrip { gripMiss += 1 } }
+                else if !g.insetBy(dx: -0.5, dy: -0.5).contains(p) { outside += 1; if onGrip { outsideOnGrip += 1 } }
+            }
+            log("pb137 strip probe: grip \(g), \(movers) points can move the strip, \(inGrip - gripMiss) of \(inGrip) grip points hit the grip, "
+                + "\(outsideOnGrip) of \(outside) other points hit it; hit views: \(kinds.text)")
+            if movers == 0 { fails.append("no point of the strip can move it") }
+            if inGrip == 0 || gripMiss > 0 { fails.append("\(gripMiss) of \(inGrip) grip points miss the grip") }
+            if outsideOnGrip > 0 { fails.append("\(outsideOnGrip) points outside the grip hit it (a button could start a drag)") }
+            // The mic button: its accessibility frame (screen points), else its place in the strip's layout.
+            func ax(_ o: NSAccessibilityProtocol, depth: Int = 0) -> [NSAccessibilityProtocol] {
+                guard depth < 12 else { return [] }
+                let kids = (o.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityProtocol }
+                return [o] + kids.flatMap { ax($0, depth: depth + 1) }
+            }
+            let micLabels = [L("floating.mute"), L("floating.unmute")]
+            let micEl = ax(host).first { el in micLabels.contains(el.accessibilityLabel() ?? "") }
+            let micAX: NSRect? = micEl.map { $0.accessibilityFrame() }.flatMap { w.frame.contains(NSPoint(x: $0.midX, y: $0.midY)) ? $0 : nil }
+            // padding 8, grip, mark 34, separator 7, Home 36, Tips 42, pause 36, then the mic's middle; spacing 4 between rows
+            let micTop: CGFloat = 8 + g.height + 4 + 34 + 4 + 7 + 4 + 36 + 4 + 42 + 4 + 36 + 4 + 18
+            let mic = micAX.map { NSPoint(x: $0.midX, y: $0.midY) }
+                ?? screen(NSPoint(x: host.bounds.midX, y: host.isFlipped ? micTop : host.bounds.height - micTop))
+            log("pb137 strip probe: mic at \(mic) (" + (micAX == nil ? "from the layout" : "from accessibility") + ")")
+            // The background drag is AppKit's own loop, which synthetic events cannot end: off while they are sent.
+            w.isMovableByWindowBackground = false
+            // 2) the control: a real click on the mic.
+            let mic0 = c.model.micOff
+            send(.leftMouseDown, mic); send(.leftMouseUp, mic)
+            later(0.3) { [self] in
+                if c.model.micOff == mic0 { fails.append("a click on the mic did not press it, so the no-press checks would prove nothing") }
+                c.model.micOff = mic0
+                // 3) drag by the grip.
+                let before = w.frame.origin, d = CGVector(dx: -120, dy: -80)
+                drag(screen(NSPoint(x: g.midX, y: g.midY)), by: d)
+                later(0.3) { [self] in
+                    let moved = w.frame.origin
+                    log("pb137 strip probe: grip drag by \(d) moved the strip from \(before) to \(moved)")
+                    if abs(moved.x - before.x - d.dx) > 0.5 || abs(moved.y - before.y - d.dy) > 0.5 {
+                        fails.append("a grip drag by \(d) moved the strip from \(before) to \(moved)")
+                    }
+                    if c.model.micOff != mic0 { fails.append("a grip drag pressed the mic") }
+                    // 4) a press on the mic dragged off it.
+                    let micNow = NSPoint(x: mic.x + moved.x - before.x, y: mic.y + moved.y - before.y)
+                    drag(micNow, by: CGVector(dx: -70, dy: 0))
+                    later(0.3) { [self] in
+                        w.isMovableByWindowBackground = true
+                        if c.model.micOff != mic0 { fails.append("a press on the mic dragged off it pressed the mic") }
+                        if w.frame.origin != moved { fails.append("a press on the mic dragged off it moved the strip to \(w.frame.origin)") }
+                        // 5) status updates, save, next call.
+                        for _ in 0..<3 { c.refresh(status, config: config) }
+                        if w.frame.origin != moved { fails.append("status updates moved the strip from \(moved) to \(w.frame.origin)") }
+                        later(0.3) { [self] in
+                            if UserDefaults.standard.string(forKey: key) == nil { fails.append("the moved strip was not saved") }
+                            w.orderOut(nil); w.close()
+                            let c2 = FloatingCallController(app: nil, autosave: name)
+                            c2.window.alphaValue = 0
+                            c2.refresh(status, config: config)
+                            log("pb137 strip probe: next call's strip opens at \(c2.window.frame.origin), expected \(moved)")
+                            let o2 = c2.window.frame.origin
+                            if abs(o2.x - moved.x) > 1 || abs(o2.y - moved.y) > 1 { fails.append("the next call's strip opened at \(c2.window.frame.origin), expected \(moved)") }
+                            c2.window.orderOut(nil); c2.window.close()
+                            finish()
+                        }
+                    }
+                }
+            }
+        }
     }
 
     func log(_ m: String) {

@@ -7,8 +7,80 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 - **Settings shows only your current plan after you move from Solo to a team (PB-135).** Starting a team creates a new
   organization and leaves your personal space on Solo, so Settings > Account > Plan listed both Solo and Team and
-  looked like two paid plans. Now, once you are in a team organization, only the team plans are listed; the personal
-  space row shows again only if you are in no team. App side only; the console plans page is a server view and still lists the personal space too (needs a server change).
+  looked like two paid plans. Now it shows one plan, marked "Current plan": the organization new calls go to when it
+  is a team, else your newest team, else your personal space. Compare plans opens for that same plan. Your other
+  organizations are still listed with their role and plan under Settings > Account > Organizations. App side only; the
+  console /plans and /me pages still open on the personal space and need a server change to pick the same plan.
+- **Tips stop repeating the same answer (PB-105).** When the other side kept asking about one subject, a card with
+  the same answer came every 10 to 30 seconds (on one client call 64 tips and answers, up to 18 on one subject). Now
+  a topic that got a card in the last 3 minutes gets another only when the other side asks again with new wording or a
+  new number or name ("And does it support Azure?" after a card on Okta, shown orange; a question counts as one without its "?" too, as speech to text often drops it: "Mike, what...", "So
+  how...", and so does a request worded as a command: "Please walk us through...", "Поясніть..."; in a short question, "How much does it cost?" or "And the timeline?", one new word is enough, while
+  "Are you sure?" or "So SSO works with Okta, right?" after a card on it stays a repeat), and at most 3 while it stays alive; past that only a direct question to you with a new number or name
+  comes through (orange; the name it is addressed to, "So Mike, ...", is no new name), and a topic asked about without a break gets one orange card 3 minutes after its last shown
+  one instead of being held for good; once you or a teammate (a voice on Our side) answered it aloud,
+  follow-ups stop, except a new direct question to you in new words (shown orange, its "heard, searching" card
+  too). "Let me check and get back to you" is no answer: follow-ups keep coming, and
+  the answer of the search Pacenote started by itself is shown after such a card. A card on a topic already
+  answered is never red, its short first line neither (a red first line waits the moment it takes for its topic):
+  red stays for a new direct question. A warning (a new requirement, your promise, a wrong number) and a tip on
+  your own line are never held and do not use up their topic, so a direct question on it right after is judged as
+  a new question (the usual limits still apply). A card that says the opposite of one shown in the last minute on the same fact ("X was in Phase 2" and
+  "X was not in Phase 2", or a stand-alone "yes" and "no" to one question; "No information on...", "Так само" or a search that found
+  nothing are no "no" or "yes") is not shown. A "yes" and a "no" to two questions on one subject ("Can the prices
+  sync?" and "Is there an annual discount?") both show, and so do two questions that name another thing ("SSO with
+  Okta?" and "SSO with Azure?") and two facts that only share a stage ("Ledgerly sync
+  was in Stage 4" and "Export to Bluebird is not in Stage 4"; a question said in two sentences, "Was the Ledgerly
+  sync in Stage 4? Thank you.", is still one question); when the later one is the answer to your own question (always shown), the
+  earlier automatic tip, "heard, searching" card or quick answer is taken away instead (on that call the
+  quick answer to a typed question said "no" and its folder search said "yes" 6 seconds later, both stayed on
+  screen; this holds also when the quick answer did not say "searching" and the folder search ran next to it). This covers the automatic tips, the "heard, searching" card and the answers of
+  the searches Pacenote starts by itself; HELP NOW, your typed questions and anything on an interview call (with
+  your role set) are never held. Two subjects of one product ("Ledgerly pricing" and "Ledgerly roadmap") are two
+  topics, not one, also in Ukrainian with an English name in one of them ("Календар дзвінків і Notion" and "Тестові
+  дзвінки"; only an English topic and its Ukrainian translation, "QUOKKA risk" and "Ризики Quokka", stay one; two
+  shared words still make one topic: "Google Drive integration" and "Google Drive permissions");
+  a search's long question is on a topic only with most of its words, and each card is judged on the one topic it
+  matches best, so a new subject is not held because it shares "payment" and "status" with a 4-word topic that had
+  its 3 cards (a topic of 3 words or fewer still matches a question with 2 of them). No extra AI call, tips come as fast as before. On that saved call the same cards through the new
+  check give 37 instead of 64 (by the quality numbers: 33 tips instead of 57, repeats 8 instead of 27, at most 2 per
+  topic instead of 9, the lag the same).
+  `python -m livetips_m0.topic_gate --md <call>.app.md` shows it for any saved call; limits in `rules/diet.yaml >
+  topic_gate`.
+- **Project memory in call preparation, step 1: related evidence in the Meeting Sheet build (GraphRAG G3 S1,
+  PB-53).** Still behind the flag `evidence_store` (off by default); with the flag off nothing changes: no store is
+  opened and the prompt is byte for byte the one of the previous version on every AI route (checked against prompts
+  captured before this change). With the flag on, the build adds up to 20 quotes from the project memory that the
+  usual sources do not already carry (other series, older calls and files, the task register), each with its quote,
+  where it is, its date and a reason line built from the links, never by an AI; an AI topic summary sentence is
+  marked as such for the AI, with the facts it cites. A fact first said in a file the preparation already reads is
+  shown with its quote from another source. The same block goes to every AI
+  route; it never pushes the usual sources out, and where it would change their plan (a full local model) it is left
+  out and the sheet's sources say so. The sheet's source list gets one "Related evidence (project memory)" row saying
+  how ready the memory is, and one row per item (title and reason, never the quote). The block goes only to the AI
+  already chosen for preparation and holds only text of the project's own sources. Each build also keeps, in
+  Application Support and never in the project folder, a copy of its items with their quotes for the live tips of a
+  later step, and a list of which project files each item rests on. When you later hide a call, revoke a document,
+  delete a file or reject a fact, both are cleaned when the project memory records the change (a change still
+  waiting in the queue is already left out when the copy is read), and the next
+  sheet of that call keeps no title or reason of an item whose source is gone, even when a kept fact still cites it.
+  A sheet built with the flag on and refreshed with it off drops the block's rows, except an item a kept fact still
+  cites: that row stays, with its title and reason, until the next build with the flag on.
+  When the copy cannot be saved (a full disk, a folder that cannot be written), the sheet keeps its items and the
+  row says "Saved for the call: no", and the live tips do not get this build's items.
+  The copy is removed 30 days after the call; both go with "Delete this project's memory". The app does not send the flag,
+  the project memory or the PM's choices to the build yet (a later step), so nothing changes in the app today.
+- **Volya components in the code, no screen changes yet (PB-75, step 2 of 4).** The 16 shared pieces of the Volya style
+  now exist, in Light and Dark: title with up to two accent words, panel (glass on Dark and inside a panel), card, chip
+  and status chip (Ready, Needs you, Recording, Off, Information, Error, always with the word), button (primary,
+  secondary, link, quiet, panel pair), segmented group, switch, checkbox, field (search, code, on a panel), tile, row,
+  step bar, progress bar, banner (error, warning, information, Ask bar), Settings sidebar and section head, with hover,
+  pressed, disabled, keyboard focus, selected, error and running states (a field shows its focus ring and its error
+  border together; field edges are at least 3:1 on Light, Dark and a panel), VoiceOver labels and Reduce Motion. Nothing on
+  screen changes: no screen uses them until steps 3 and 4. Colours, corners and fonts come from the style tokens, the
+  spec's sizes from one table. Title accent words come from the new `Resources/i18n/accent.json` (a title without an
+  entry has no accent; for now it holds only the gallery example and each screen step fills it). A gallery of all pieces in both modes is in
+  the code for the Xcode canvas (the app does not show it). Volya's font files are still the follow-up of PB-74.
 - **Company playbook: HELP NOW and tips answer from your company's own knowledge (PB-118, app side of PB-133).** Each
   team organization has one Company playbook on the Pacenote server (case studies, services, rates, standard answers,
   links to your site), managed by owners and admins in the console; Settings > AI > Company playbook shows, per
@@ -24,6 +96,17 @@ Pacenote. Earlier versions are described in the commit messages and in
   searched as a project folder or put in Project memory. The server sends nothing to an AI. Without a playbook, or with an
   empty one, nothing changes. **Needs the server part:** `GET /v1/orgs/{org}/playbook` and `/playbook/{item}` (PB-133); with a server
   that does not have them the playbook stays empty.
+- **The floating call strip can be moved again (PB-137).** The strip with pause, mic, Record, stop and Tips now has a
+  small grey grip bar at the top: drag it to put the strip anywhere on any display. Buttons never start a drag. The
+  place stays while the call updates and is remembered for the next call. A strip that is not fully visible (a display was
+  unplugged, or it was left over an edge) is pulled back onto the display it covers most, instead of the first one in
+  the list; a strip fully visible across two adjacent displays stays where it is. For developers: the grip
+  moves the strip itself from the mouse events it gets, and `--shots` now ends with a pass/fail check of the strip on the
+  real controller: mouse events on the grip move it, a click on the mic presses it, a grip drag or a press dragged off the mic
+  presses nothing, status updates keep the place and the next call's strip opens there. It exits with code 2 when it fails.
+  `LT_SHOTS_ONLY=pb137 LiveTips --shots <dir>` runs only this check (no screenshots). The check first reproduces the bug
+  on main's strip (the same content without the grip, in the same panel): no point of it may start a window drag, and
+  the check fails if one can, because then the root cause is a different one.
 - **Prompts in Settings: read every prompt and add your own instructions (PB-8).** Settings > General > Advanced >
   During calls > Prompts has three collapsed groups: Before the call (Brief, Meeting Sheet),
   During the call (Tips, Help now) and After the call (Notes, Summary, Recap, Follow-up email). Each row says Default
@@ -38,6 +121,18 @@ Pacenote. Earlier versions are described in the commit messages and in
   Catalog `rules/analytics.yaml`: new list `prompt_id` and event `prompt_additions`. **Deploy order:** copy the
   catalog byte for byte to the server's `analytics_events.yaml` and deploy the server before this app version; an
   older server drops the new event.
+- **Volya in the tips window, the compact card, after the call and the floating strip (PB-76, step 3 of 4).** In the
+  Volya style the tips window (live, ready, paused, presenting, a colleague presenting, Light) is rounded: the newest
+  tip is a rounded card on the light turquoise or blue surface, buttons are rounded (the main one turquoise, the rest
+  white with a 2 pt frame), tabs and filters are chips with the chosen one in turquoise, and the call time, the slide
+  timer and the time left are small chips instead of big numbers. **End call is no longer red** in Volya (a white
+  button like Help now, and its confirmation under the header is a button in the text colour, as is every other confirmation
+  that used to be red; red stays only for the recording dot and the record button). A colleague's slide shows in
+  grey and mine in the accent: the badge, the current slide number and the slide track. In the split view the slide
+  pane is a rounded framed card, also with the panes swapped. The compact card and the After the call view are rounded cards (glass in Dark, without
+  any blur, so the window stays cheap during a call). The floating strip is 60 pt wide with 42 pt buttons of radius 12
+  and an End button whose stop icon is no longer red, and the What to record picker has rounded lists, previews and a 2 pt turquoise frame on the
+  chosen row. Roadbook, Broadsheet and Classic are unchanged; no new texts.
 - **Volya, a new style in Settings > General > Appearance (PB-74, step 1 of 4).** Next to Roadbook and Broadsheet
   there is a third card, Volya ("Deep blue panels, a turquoise accent, rounded shapes."), for everyone, in Light and
   Dark. It brings the look of the Volya Technologies site: deep blue and white grounds, a turquoise main button,

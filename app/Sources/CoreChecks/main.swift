@@ -345,6 +345,29 @@ func engineFollowsAMovedAppFolder() {
 }
 
 /// Pacenote 0.8.5: slide owners, talk time and Prepare again (rules/presentation.yaml).
+// PB-137: the floating strip keeps the place the user chose while fully visible (also across two adjacent displays); otherwise it is pulled onto the display it covers most.
+func floatingStripPlacement() {
+    let primary = CGRect(x: 0, y: 0, width: 1440, height: 875)
+    let second = CGRect(x: 1440, y: -200, width: 1920, height: 1055)
+    let screens = [primary, second]
+    func at(_ f: CGRect, dragging: Bool = false, _ sc: [CGRect]? = nil) -> CGPoint {
+        FloatingStripPlacement.origin(frame: f, screens: sc ?? screens, main: primary, dragging: dragging)
+    }
+    let moved = CGRect(x: 300, y: 120, width: 52, height: 300)
+    expect(at(moved) == moved.origin, "pb137: a user-moved origin on the primary display is kept on every update")
+    let onSecond = CGRect(x: 2000, y: -150, width: 52, height: 300)
+    expect(at(onSecond) == onSecond.origin, "pb137: a place on a second display (negative y) is kept")
+    let straddle = CGRect(x: 1420, y: 100, width: 52, height: 300)   // 20 pt on the primary, 32 pt on the second
+    expect(at(straddle) == straddle.origin, "pb137: a strip fully visible across two adjacent displays is kept")
+    let half = CGRect(x: 1420, y: 700, width: 52, height: 300)    // top 125 pt above the primary, 32 pt on the second
+    expect(at(half).x >= 1440 && second.contains(CGRect(origin: at(half), size: half.size)), "pb137: a strip partly off every display goes whole onto the one it mostly covers")
+    let back = at(onSecond, [primary])
+    expect(primary.contains(CGRect(origin: back, size: onSecond.size)), "pb137: unplugged display, the strip comes back whole")
+    let tooLow = CGRect(x: 300, y: -90, width: 52, height: 300)
+    expect(at(tooLow, [primary]).y == 0 && at(tooLow, [primary]).x == 300, "pb137: only the unreachable axis is moved")
+    expect(at(onSecond, dragging: true, [primary]) == onSecond.origin, "pb137: no pull back while the mouse button is down")
+}
+
 func presentationCore() {
     let sp = ["Ann Lee", "Bob"]
     let a = DeckOwners.parse("slides 5-9 Ann", speakers: sp, count: 14)
@@ -2037,6 +2060,7 @@ await crmDeals()
 await crmTasksChecks()
 await crmTaskFlowChecks()
 await crmTimeline()
+floatingStripPlacement()
 learningPatterns()
 enginePathsFollowTheApp()
 engineHealsAPythonWithoutModules()
@@ -2760,6 +2784,28 @@ func verbatimPB102() {
                && u?.checkedAt == "2026-11-25T10:00:00Z" && u?.sections == "" && ns.blocks[2].verbatim?.source == nil,
                "verbatim: a block with an empty source decodes, its source is none and the sheet survives")
     } else { expect(false, "verbatim: a sheet with an empty Verbatim source decodes") }
+}
+
+// PB-53 G3 S1 (spec 4.2, 7.5): a sheet with the related evidence rows the sidecar writes (the parent "evidence", its
+// "evidence_item" children, one blanked by the ledger) opens without a decode error and keeps the rows as they were.
+func evidenceRowsPB53() {
+    let json = """
+    {"schema":"pacenote.sheet/1","id":"s-ev","title":"Acme weekly status","meeting_ref":{"start":"2026-11-17T10:00:00Z"},"mode":"quick","preset":"blank","language":"en",
+     "sources":[
+      {"id":"s-ev-f7447b57d60a121d","type":"evidence_item","title":"Project memory: contract-terms.md, Nov 1 2025","auto":true,"parent":"s-evidence","reason":"Matches the call: terms","why":["related evidence","Matches the call: terms"],"item_id":"f7447b57d60a121d","item_kind":"claim","modified_at":"2025-11-01","said_at":"2025-11-01T00:00:00Z","n":1,"used":"full","access":"ok","chars":138,"size_tokens":42},
+      {"id":"s-ev-81f5e3dc433046d0","type":"evidence_item","title":"","auto":true,"parent":"s-evidence","reason":"its source is no longer available","why":[],"item_id":"81f5e3dc433046d0","n":2,"used":"skipped","access":"ok"},
+      {"id":"s-evidence","type":"evidence","title":"Related evidence (project memory)","auto":true,"access":"ok","used":"full","reason":"Project memory: 1 related items.","why":["related evidence"],"readiness":"ready","n":3}],
+     "blocks":[{"id":"b-my_focus","type":"my_focus","title":"My focus","visible":true,"only_if_data":false,"order":0,"edited_by_user":false,
+       "facts":[{"id":"f-1","text":"Payment terms are net 45.","source_ids":["s-ev-f7447b57d60a121d"],"status":"found","origin":"model"}]}]}
+    """
+    if let s = try? MeetingSheetIO.decode(Data(json.utf8)), s.sources.count == 3 {
+        expect(s.sources[0].type.rawValue == "evidence_item" && s.sources[0].parent == "s-evidence" && s.sources[0].used == .full
+               && s.sources[1].title == "" && s.sources[1].used.rawValue == "skipped" && s.sources[2].type.rawValue == "evidence",
+               "evidence: the parent and child rows decode as written")
+        if let d = try? MeetingSheetIO.encode(s), let back = try? MeetingSheetIO.decode(d) {
+            expect(back.sources.map { $0.type.rawValue } == ["evidence_item", "evidence_item", "evidence"], "evidence: rows survive a save")
+        } else { expect(false, "evidence: a sheet with evidence rows encodes and decodes again") }
+    } else { expect(false, "evidence: a sheet with evidence and evidence_item rows decodes") }
 }
 
 // PB-101 (Meeting Sheet, owner 24.11): custom blocks in the app's models: a sheet with custom blocks (and a Verbatim
@@ -4537,6 +4583,7 @@ func prepSecuritySEC01() {
 deckCapacity097()
 meetingSheet0100()
 verbatimPB102()
+evidenceRowsPB53()
 customBlocksPB101()
 meetingSheetUI0100()
 browserCapture0100()
@@ -8263,8 +8310,23 @@ do {   // PB-135: after Solo -> Team Settings lists one current plan
     let team = PacenoteServer.Org(id: "t1", name: "Acme", kind: "team", role: "owner", plan: "team")
     let before = PacenoteServer.Me(email: "mike@example.com", name: "Mike", orgs: [solo])
     let after = PacenoteServer.Me(email: "mike@example.com", name: "Mike", orgs: [solo, team], defaultOrgID: "t1")
-    expect(before.planOrgs.map(\.plan) == ["solo"], "pb135: Solo alone shows Solo")
-    expect(after.planOrgs.map(\.plan) == ["team"], "pb135: after the switch only Team is listed, not Solo and Team")
+    expect(before.currentPlanOrg?.plan == "solo", "pb135: Solo alone shows Solo")
+    expect(after.currentPlanOrg?.plan == "team", "pb135: after the switch the current plan is Team, not Solo")
+    // starting a team does not move the default (server org_create_team): the default stays personal
+    let kept = PacenoteServer.Me(email: "mike@example.com", name: "Mike", orgs: [solo, team], defaultOrgID: "p1")
+    expect(kept.currentPlanOrg?.id == "t1", "pb135: default still personal, the new team is the current plan")
+    // already a member of Acme, then starts Beta: one current plan, not two team rows
+    let beta = PacenoteServer.Org(id: "t2", name: "Beta", kind: "team", role: "owner", plan: "business")
+    let acme = PacenoteServer.Org(id: "t1", name: "Acme", kind: "team", role: "member", plan: "team")
+    let two = PacenoteServer.Me(email: "mike@example.com", name: "Mike", orgs: [solo, acme, beta], defaultOrgID: "p1")
+    expect(two.currentPlanOrg?.id == "t2", "pb135: with two teams and a personal default, the newest team is current")
+    var onAcme = two; onAcme.defaultOrgID = "t1"
+    expect(onAcme.currentPlanOrg?.id == "t1", "pb135: a team default is the current plan")
+    // from the server's /v1/me shape (personal first, then by creation; default_org_id = personal)
+    let parsed = PacenoteServer.me(["user": ["email": "mike@example.com"], "default_org_id": "p1", "organizations": [
+        ["id": "p1", "kind": "personal", "plan": "solo"], ["id": "t1", "kind": "team", "name": "Acme", "plan": "team"]]])
+    expect(parsed?.currentPlanOrg?.id == "t1", "pb135: /v1/me after Solo to Team gives Team as the current plan")
+    expect(PacenoteServer.Me(email: "", name: "", orgs: []).currentPlanOrg == nil, "pb135: no organization, no plan row")
 }
 await companyPlaybookPB118()     // PB-118 + PB-133: CompanyPlaybookChecks.swift
 /// PB-99 (owner 25.11): a second click while an action is pending starts nothing; a main-thread delay over 250 ms is a stall.
@@ -8419,5 +8481,6 @@ func salesScorePB113() {
 salesScorePB113()
 setupPageExitPB134()
 aiCreditPB132()
+volyaAccentPB75()
 print("core checks: \(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

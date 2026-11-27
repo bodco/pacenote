@@ -106,13 +106,21 @@ def header_text(req: dict) -> str:
     return "\n".join(lines)
 
 
-def contract(lang: str, call_langs: List[str]) -> str:
-    return CONTRACT.format(LANG=lang_name(lang), CALL_LANGS=", ".join(lang_name(c) for c in call_langs or [lang]))
+EVIDENCE_SENTENCE = ("Sources of type evidence_item are quotes from the project memory, chosen because of their first "
+                     "line (the reason); cite them by their source id like any source; an AI summary is never a "
+                     "confirmation.")
 
 
-def system(lang: str, call_langs: List[str], store: Optional[dict] = None) -> str:
-    """The packed routes' system prompt; PB-8: the PM's additions at its end, after every rule."""
-    return PA.append(contract(lang, call_langs), "sheet", store)
+def contract(lang: str, call_langs: List[str], evidence: bool = False) -> str:
+    """evidence (PB-53 G3, spec 6.2): true only when related evidence items are packed on this route."""
+    out = CONTRACT.format(LANG=lang_name(lang), CALL_LANGS=", ".join(lang_name(c) for c in call_langs or [lang]))
+    return out + "\n" + EVIDENCE_SENTENCE if evidence else out
+
+
+def system(lang: str, call_langs: List[str], store: Optional[dict] = None, evidence: bool = False) -> str:
+    """The packed routes' system prompt; PB-8: the PM's additions at its end, after every rule (and after the
+    PB-53 evidence sentence)."""
+    return PA.append(contract(lang, call_langs, evidence), "sheet", store)
 
 
 def source_block(s: dict, text: str) -> str:
@@ -162,7 +170,7 @@ under. Drop repetition and boilerplate. Write in the source's own language. At m
 
 
 def agent_prompt(req: dict, blocks_text: str, sources: List[dict], files: Dict[str, str], texts: Dict[str, str],
-                 lang: str, call_langs: List[str], store: Optional[dict] = None) -> str:
+                 lang: str, call_langs: List[str], store: Optional[dict] = None, evidence: bool = False) -> str:
     """The Claude routes: the same contract; Claude opens the files itself. files: id -> path to Read."""
     lines = []
     for s in sources:
@@ -174,7 +182,7 @@ def agent_prompt(req: dict, blocks_text: str, sources: List[dict], files: Dict[s
         elif s.get("fetch") and s.get("uri"):
             lines.append(f"- {s['id']} (web page, {s.get('title', '')}): WebFetch {s['uri']} (this page only)")
     inline = [source_block(s, texts[s["id"]]) for s in sources if s["id"] not in files and texts.get(s["id"])]
-    return (contract(lang, call_langs) + "\n\n## The meeting\n" + header_text(req) + "\n\n## Blocks to fill\n" + blocks_text
+    return (contract(lang, call_langs, evidence) + "\n\n## The meeting\n" + header_text(req) + "\n\n## Blocks to fill\n" + blocks_text
             + ("\n\n## The user's note for this meeting\n" + req["instructions"] if req.get("instructions") else "")
             + ("\n\n" + req["_previous_labels"] if req.get("_previous_labels") else "")
             + "\n\n## Sources to open (read each one fully; read nothing else)\n" + ("\n".join(lines) or "(none)")
