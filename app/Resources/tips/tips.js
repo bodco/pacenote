@@ -679,7 +679,7 @@
     S.ui.cardHeld = !!pg.held;
     if (pg.card && pg.card.id !== sh.id) S.ui.cardShown = { id: pg.card.id, at: nowMs };
     clearTimeout(S.ui.cardHoldTimer);
-    if (pg.held && sh.at) S.ui.cardHoldTimer = setTimeout(render, Math.max(50, sh.at + 6000 - nowMs + 20));
+    if (pg.wakeIn != null) S.ui.cardHoldTimer = setTimeout(render, pg.wakeIn + 20);   // once, at the 6 s mark; after it only mouseleave
     if (S.ui.cardPin && (!pg.card || pg.card.id !== S.ui.cardPin)) { S.ui.cardPin = null; S.ui.cardSeen = null; }   // that tip was hidden
     S.ui.cardPage = pg;
     // 0.26.0 (E): End call is on the card in Ready too (a standby call can be ended before it starts)
@@ -1862,8 +1862,11 @@
       case 'card-pause': togglePause(); return;
       case 'card-help': post('help'); return;
       case 'card-expand': post('expand'); return;
-      case 'card-prev': { const p = S.ui.cardPage; if (p && p.prevId) { if (!S.ui.cardPin) S.ui.cardSeen = p.latestId; S.ui.cardPin = p.prevId; } render(); return; }
-      case 'card-latest': S.ui.cardPin = null; S.ui.cardSeen = null; render(); return;
+      case 'card-prev': case 'card-latest': {   // PB-120: feed.js cardNav; "Latest tip" goes past a hold
+        const nav = window.PacenoteCardNav;
+        if (nav) { const u = nav(act === 'card-prev' ? 'prev' : 'latest', S.ui.cardPage, { pin: S.ui.cardPin, seen: S.ui.cardSeen, shown: S.ui.cardShown }); S.ui.cardPin = u.pin; S.ui.cardSeen = u.seen; S.ui.cardShown = u.shown; }
+        render(); return;
+      }
       case 'project-change': post('menu', { item: 'project' }); return;   // 0.10.1 (A3)
       case 'hero-min': S.ui.heroMin[id] = !S.ui.heroMin[id]; break;   // 2026-11-02: the speech card folds to its first line
       case 'agenda': {

@@ -781,7 +781,23 @@
     }
     const newest = tips[0], latest = i === 0;
     const fresh = held ? true : latest ? t - newest.at < 60000 : newest.id !== v.seen;
-    return { card: tips[i], index: total - i, total, latest, fresh, held, prevId: i + 1 < total ? tips[i + 1].id : null, latestId: newest.id };
+    // wakeIn: ms until the 6 s hold ends (one timer); null once only the pointer holds the card (mouseleave releases it)
+    const left = held ? (v.shownAt || 0) + HOLD_MS - t : 0;
+    const wakeIn = left > 0 ? left : null;
+    return { card: tips[i], index: total - i, total, latest, fresh, held, wakeIn, prevId: i + 1 < total ? tips[i + 1].id : null, latestId: newest.id };
+  }
+
+  /** PB-120: the card's "Previous tip" / "Latest tip" buttons. page: the last cardPage result; ui: {pin, seen, shown}.
+   *  Returns the new {pin, seen, shown}. "Latest tip" opens the newest tip at once, past any hold, and starts its 6 s.
+   *  "Previous tip" during a hold keeps the waiting tip marked "new" (the PM has not seen it). */
+  function cardNav(act, page, ui, now) {
+    const p = page || {}, u = ui || {}, t = now == null ? Date.now() : now;
+    if (act === 'latest') return { pin: null, seen: null, shown: p.latestId ? { id: p.latestId, at: t } : u.shown };
+    if (act === 'prev' && p.prevId) {
+      const seen = u.pin ? u.seen : p.held && p.card ? p.card.id : p.latestId;
+      return { pin: p.prevId, seen, shown: u.shown };
+    }
+    return { pin: u.pin, seen: u.seen, shown: u.shown };
   }
 
   /** PB-102: a Verbatim block's Markdown as HTML for the tips window: headings, lists, quotes, code, bold, italic,
@@ -840,6 +856,6 @@
     return out.join('');
   }
 
-  if (typeof module !== 'undefined' && module.exports) module.exports = { Feed, clean, hmsToMs, cardPage, HOLD_MS, verbatimHtml };
-  else { root.PacenoteFeed = Feed; root.PacenoteCardPage = cardPage; root.PacenoteVerbatimHtml = verbatimHtml; }
+  if (typeof module !== 'undefined' && module.exports) module.exports = { Feed, clean, hmsToMs, cardPage, cardNav, HOLD_MS, verbatimHtml };
+  else { root.PacenoteFeed = Feed; root.PacenoteCardPage = cardPage; root.PacenoteCardNav = cardNav; root.PacenoteVerbatimHtml = verbatimHtml; }
 })(this);

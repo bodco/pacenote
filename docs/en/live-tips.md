@@ -3675,8 +3675,8 @@ The model is WeSpeaker ResNet34-LM trained on VoxCeleb, CC BY 4.0.
   Expand and End call. Under it one tip: the question, the key line, the detail and the source. With more than one tip,
   "‹ Previous tip" and "Latest tip ›" page through them ("Tip 2 of 5"); a tip that arrives while you read an older one
   does not replace it, the card marks it "new". The same holds for the tip you are looking at: a new tip does not
-  replace one under the pointer or one shown less than 6 seconds ago, it waits and takes the card when the pointer
-  leaves or the 6 seconds pass (PB-120). A new tip slides in unless Reduce motion is on. Before the first tip the
+  replace one under the pointer or one shown less than 6 seconds ago. It waits and takes the card once 6 seconds have
+  passed and the pointer is off the card; "Latest tip" opens it at once (PB-120). A new tip slides in unless Reduce motion is on. Before the first tip the
   card says it is listening and reminds you of Help now (Control-Option-H). A recording problem shows one line with
   "Open the window". A risk and "Decided earlier" come to the card like a tip.
 - **Expand and the end of the call.** Expand opens the full tips window for the rest of the call (agenda, transcript,

@@ -6,8 +6,9 @@ Pacenote. Earlier versions are described in the commit messages and in
 ## Unreleased
 
 - **A card stays while it is being read (PB-120).** In the compact tips card a new tip no longer replaces the tip
-  under the pointer or one shown less than 6 seconds ago. It waits (the card marks it "new", "Latest tip" opens it)
-  and takes the card when the pointer leaves or the 6 seconds pass. Docs: live-tips.md, the compact card.
+  under the pointer or one shown less than 6 seconds ago. It waits (the card marks it "new", "Latest tip" opens it
+  at once) and takes the card once 6 seconds have passed and the pointer is off the card. Docs: live-tips.md, the
+  compact card.
 
 - **Tips stop repeating the same answer (PB-105).** When the other side kept asking about one subject, a card with
   the same answer came every 10 to 30 seconds (on one client call 64 tips and answers, up to 18 on one subject). Now
