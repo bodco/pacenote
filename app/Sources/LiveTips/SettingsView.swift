@@ -1012,6 +1012,7 @@ struct SettingsView: View {
     var aiForm: some View {
         Form {
             KeyRejectedSection()          // PB-97: a rejected API key, on top, with Fix
+            NoCreditSection()             // PB-132: an AI with no credit or quota, with its billing page
             AIUsesSection(model: model)
             AIProviderCard(provider: "claude", model: model)
             AIProviderCard(provider: "chatgpt", model: model)

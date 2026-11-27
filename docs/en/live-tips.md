@@ -208,7 +208,7 @@ action items), `<title>.polls.jsonl` (every poll), `<title>.tips.jsonl` and
 Since 0.26.2 every call has a folder, `<project>/live/<YYYY-MM-DD>-<title>/`; calls with the same title on the same day
 share it. On top: the transcript (`.md`, `.app.md`), the meeting notes (`.notes.md`), the brief (`.brief.md`) and the
 preparation sheet (`prep-*.sheet.md`). Every working file named above (`.state.json`, `.cards.json`, `.facts.json`,
-`.tips.jsonl`, `.inbox.jsonl`, `.speakers.json`, `.semantic.*`, sheet data, `.judge`) is in the hidden `.work/` inside
+`.tips.jsonl`, `.inbox.jsonl`, `.actions.jsonl`, `.quality.json`, `.speakers.json`, `.semantic.*`, sheet data, `.judge`) is in the hidden `.work/` inside
 it. `commitments.jsonl`, `lessons.md` and `sources/` stay in `live/`. In this guide `<title>.<x>` means that file
 wherever it is. Calls made before 0.26.2 are moved at launch (move only: nothing is deleted or overwritten; a call
 written in the last minutes waits for the next launch; a clashing file stays where it was; the result is counted in
@@ -2886,6 +2886,49 @@ opens the key in Settings > AI. A timeout or a lost connection does not clear th
 key again (or a new one): once it passes its check, or a job on it answers again, the mark and the alerts go. The jobs
 stay on the AI they moved to; choose the key's AI again in Settings > AI if you want it back.
 
+**No credit or quota (PB-132).** A key can be valid while its account has no money left (a negative balance in Google
+AI Studio, an empty Claude or OpenAI balance), a Gemini quota can be used up, and an account can reach its plan's
+usage limit. Pacenote shows these as their own states, "no credit or quota" and, for a used-up Gemini quota, "quota
+reached", apart from "key rejected" and "not answering":
+
+- **The check.** 60 s after launch, when Get ready opens, when a preparation starts or joins the line and when a call
+  starts, Pacenote sends the smallest possible request (a one-word answer, the job's own model on an OpenAI or Gemini
+  key) to each AI the preparation, the tips and the notes use, at most once per 30 minutes per AI. It costs a fraction
+  of a cent. A real request is needed: the providers' free model lists still answer with no credit, so the key check
+  in Settings cannot see it. A lost connection, a timeout or a short rate limit changes nothing. A check that got no
+  answer, or that found the AI out (also a backup AI that no job uses now), runs again at the next of these moments,
+  so a top-up is seen there without **Check now**.
+- **Before the call.** When the AI of the notes or the tips has no credit or quota, Get ready and the menu bar panel
+  say so and name the AI that takes over (never one past its monthly spending limit in Settings > AI, which Pacenote
+  skips), preferring one that answers now ("Notes: Gemini API has no credit or quota. Claude account will make the
+  notes."), or say "Notes will not be made" when no other AI can. The menu bar icon gets a dot (red when nothing can
+  take over).
+- **During and after the call.** An AI that runs out moves the job to the next AI of the chain, the same way as a
+  rejected key, and the switch is listed like any other. The call page says which AI made the notes ("Notes made by
+  Claude account"). A 429 on an OpenAI or Gemini key that is neither a known no-credit or quota error nor a short rate
+  limit is an unknown error: that one request still goes to the next AI when one is on, so the notes are made, and
+  the key is not marked out, so no warning shows.
+- **Where to fix it.** Settings > AI (on top) and the AI status icon show the state with **Open billing page**: Claude
+  API console.anthropic.com/settings/billing, OpenAI platform.openai.com/settings/organization/billing/overview,
+  Gemini ai.studio/projects, Claude account claude.ai/settings/usage, ChatGPT account chatgpt.com/settings/usage. Once
+  you top up, the next check or request that passes clears the state.
+- **What counts** (checked against the providers' own sources on 26.11, except the Gemini billing-off and "limit: 0"
+  rules, kept from 0.9.3 and from Google's own Gemini CLI):
+  - Claude API: HTTP 400 "Your credit balance is too low to access the Anthropic API." or HTTP 402 billing_error
+    (platform.claude.com/docs/en/api/errors, code.claude.com/docs/en/errors). A 400 without that phrase is a request
+    error.
+  - OpenAI API: HTTP 429 of type insufficient_quota, whatever its code (insufficient_quota, credit_balance_exhausted,
+    organization_usage_limit_exceeded; developers.openai.com/api/docs/guides/error-codes). A plain 429
+    rate_limit_exceeded is not.
+  - Gemini API: no credit is "Your prepayment credits are depleted" (HTTP 429 RESOURCE_EXHAUSTED, on some accounts
+    HTTP 402), or billing off (FAILED_PRECONDITION). Quota reached is a 429 RESOURCE_EXHAUSTED that names a daily
+    quota or says "limit: 0" (even next to a per-minute limit), or says "exceeded your current quota" without a
+    per-minute limit. A per-minute limit alone is a short rate limit.
+  - Claude account: the plan's usage limit in its own words (usage limit, 5-hour, session or weekly limit, out of
+    usage), and "Credit balance is too low"; any other limit (a rate, context, output or file size limit) is not.
+    ChatGPT account: its own words (usage limit, hit your limit, purchase more credits).
+  - Logs and analytics name only the AI and the state, never a key, a balance or the text of a request.
+
 **The status icon.** On Home (top bar, next to the setup pill) and in the tips window header:
 
 | Icon | When |
@@ -3600,6 +3643,27 @@ python -m livetips_m0.judge --config <cfg.json> --md <project folder>/live/<call
 
 `report` gives the tip count, latency and cost of each side; `judge` is a blind quality judge
 that scores every tip of both sides 1 to 5 without knowing which side wrote it.
+
+**Quality numbers of every call (PB-91).** After every call the app writes `<call>.app.quality.json` (in `.work/`)
+from the call's own files, with no AI and no network, in the background once the tips engine has ended (the notes
+never wait for it). `local` holds: tips shown and by kind, retracted; lag from the trigger line to the moment the card
+first appeared (its short first line when the tip comes in two steps, not the full tip; p50, p90, late = over 20 s,
+capped at 600 s) for every card and, as `tip_lag_*`, for the tips the engine offered
+from a trigger line only (tips, 📌 fact cards and answers, not answers to your typed questions or to HELP NOW; the speech, the wrap-up and HELP NOW carry their own time as the trigger); topics and repeats over
+those tips (a tip whose topic the engine counts as the same as an earlier tip's, `repeats_per_topic`); your ratings (the last per card: used, partly, not useful), pinned and
+hidden cards, the questions you typed (not Shorter, which is counted apart as `shorter`, and not the app's own "refresh context"), HELP NOW; questions to you (`asks`, open at the end, and not heard because the mic
+was muted). `call` holds the lines, the other side's lines, the muted seconds, the minutes, the call type and the
+preparation. The file stays on this Mac (call sync does not send it) and moves with the call. Its numbers go with
+product analytics as `call_quality` (PB-93, above) only once the file is final, which needs the call's scoring
+decision from the judge step (CQ3); until then nothing from it is sent. To measure a saved or replayed call the same
+way:
+
+```bash
+python -m livetips_m0.quality --md <project folder>/live/<date>-<title>/<call>.app.md [--write]
+```
+
+A rerun with `--write` keeps the minutes, call type, brief and sheet the app wrote at the call's end. Thresholds:
+`rules/quality.yaml > local`. The scoring by an AI judge (CQ3) comes in a later step.
 
 ### 14.4 Shortcuts
 

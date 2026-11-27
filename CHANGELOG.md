@@ -60,6 +60,10 @@ Pacenote. Earlier versions are described in the commit messages and in
   one, in English or Ukrainian; a damaged invite link gets the same notice, never the one about calls. The emails
   themselves (invitation, security notices, inactive account warnings, plan requests, new device sign-in, 2FA
   recovery) are server work and are not in this release.
+- **Save and Cancel on a scheduled call respond (PB-134).** On the Setup tab of a call opened from the calendar, Up
+  next or Home, Save now stores the call and closes the page, and Cancel puts the saved values back and closes it.
+  Before, Save stored the call silently and Cancel reverted the fields but both left the page as it was, so clicks
+  looked dead. If the call cannot be written on this Mac, Save keeps the page open with the changes on it and says so.
 - **A link to a call page (PB-117).** The "..." menu of a past call page has Copy link, next to Open in Notion: it
   copies `pacenote://call/<id>` (the id is the transcript's name, so the link survives moving the call to another
   project). Paste it in Notion, Slack or a task; opening it on a Mac with Pacenote brings Pacenote forward on that call
@@ -82,6 +86,22 @@ Pacenote. Earlier versions are described in the commit messages and in
   with a server that does not have them nothing changes except the new Touch ID switch. The staff Reset 2FA, the
   organization policy, the email notice and the console sign-in are server and console work.
 
+- **An AI with no credit or quota left is caught before the call, and the notes go to another AI (PB-132).** A key
+  can be valid while its account has no money left (a negative balance in Google AI Studio, an empty Claude or
+  OpenAI balance), so the key check passed and the notes failed after the call. Now "no credit or quota" is its own
+  state, apart from "key rejected" and "not answering"; a used-up Gemini quota shows as "quota reached".
+  - **Check:** the smallest request (a one-word answer, a fraction of a cent) to each AI the preparation, the tips and
+    the notes use, 60 s after launch, when Get ready opens, when a preparation starts and when a call starts; at most
+    once per 30 minutes per AI. An AI found out is checked again at the next of these moments, so a top-up clears the
+    warning without Check now.
+  - **Before the call:** Get ready and the menu bar panel say which AI has no credit and name the one that takes
+    over, or say "Notes will not be made".
+  - **During and after the call:** an AI that runs out switches to the next one as a rejected key does, and the call
+    page says which AI made the notes ("Notes made by Claude account").
+  - **Settings > AI and the AI status icon** show the state with Open billing page.
+  - What counts follows the providers' own error descriptions (Anthropic, OpenAI, Google), listed with sources in the
+    docs; a short rate limit never counts. Logs and analytics name only the AI and the state, never a key, a balance
+    or request text. Out of scope: the balance amount, buying credit.
 - **A rejected API key is no longer offered as an AI, and you see it at once (PB-97).** Before, a Claude API, OpenAI
   API or Gemini API key that the provider rejected (HTTP 401 or 403) stayed in every AI picker, the automatic choice
   could still put a job on it, and the only sign was inside the key's details. Now a key that fails its check in
@@ -319,6 +339,20 @@ Pacenote. Earlier versions are described in the commit messages and in
   not been run on a real AI yet, so the estimates still use the assumed 500 output tokens and 2,000-token catalog.
   It replaces the recorded answers only when the whole run finished on the chosen AI, so a run stopped at a ceiling
   or by an error leaves the fixture as it was.
+- **Tip quality numbers on every call, on this Mac (PB-91, CQ2).** After each call Pacenote writes the call's quality
+  file (`<call>.app.quality.json` in the call folder's `.work/`): how late the tips came (lag from the line that
+  triggered them to the moment the card first appeared, its short first line included, p50 and p90, how many over
+  20 s, for every card and for the engine's own tips and fact cards alone, HELP NOW answers and the wrap-up not
+  counted), how often a topic came back (repeats per topic), what you did with the tips (ratings, pinned, hidden, the
+  questions you typed, Shorter presses, HELP NOW; the app's own context refresh is not a question) and the questions
+  to you (open at the end, not heard while muted). It is counted from the call's own files with no AI, no cost and no
+  network, in the background after the tips engine ends, so the notes do not wait for it. The file stays on this Mac
+  (call sync does not send it) and moves with the call. Its numbers go with product analytics as `call_quality`
+  (PB-93) only once the file is final, which needs the call's scoring decision from the judge step (CQ3); until then
+  nothing from it is sent. The tips window now keeps a per-call list of the cards you hide or pin (`.actions.jsonl`,
+  a short hash of each card's id and the time, never the text). These are the "before" numbers for the live tips
+  work; `python -m livetips_m0.quality --md <call>` measures a saved or replayed call the same way. Nothing changes on
+  screen.
 - **Project memory in the app, behind the same flag (GraphRAG G2 S5, PB-88).** Still off by default; with
   `"features": {"evidence_store": true}` in `config.json`, Settings > AI gets a Project memory row: one line saying
   that project text goes to the AI provider chosen for indexing and what the first index is estimated to cost (not
