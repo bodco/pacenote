@@ -40,5 +40,6 @@ _head_*
 # PB-8: per-call prompt stamps are runtime files next to transcripts, never committed
 *.prompts.json
 *.prompts.json.lock
-# PB-116: merge scratch folders (.pb<n>main/)
-.pb*/
+# PB-116: merge scratch folders (.pb<n>main/); main tracks the PB-116 check script, keep it visible
+**/.pb*/*
+!.pb116main/run_head.py

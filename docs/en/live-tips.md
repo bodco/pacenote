@@ -1702,6 +1702,19 @@ dot); the menu bar icon is the same in every style. Roadbook stays the default. 
 Volya's own screen layouts, panels and components come in the next ones, until then the screens keep today's layouts
 in Volya colours.
 
+**Volya components (PB-75, step 2 of 4).** The pieces Volya's screens are built from now exist in the code, with no screen
+using them yet, so nothing you see changes: title with up to two accent words, panel (a deep blue panel on Light, a glass
+card on Dark and inside another panel), card, chip and status chip (Ready, Needs you, Recording, Off, Information,
+Error; always with the word, never colour alone), button (primary, secondary, link, quiet, and the panel pair),
+segmented group, switch, checkbox, field (also for search, code and on a panel), tile, row, step bar, progress bar, banner
+(error, warning, information, and the Ask bar as a panel), Settings sidebar and numbered section head. Each has
+Light and Dark, the hover, pressed, disabled, keyboard focus, selected, error and running states, and works with
+VoiceOver (real buttons, switches and fields, a label on every icon-only button, decorative shapes hidden) and Reduce
+Motion. Colours, corners and fonts come from the style's tokens; the sizes of the handoff spec are one table in the
+code. The accent words of a title are listed per language in `app/Resources/i18n/accent.json`; a title without an entry has
+no accent (for now it holds only the gallery example, each screen step adds its titles). A gallery of all pieces in Light and Dark is in
+the code (`VolyaGallery`) for the Xcode canvas; the app does not show it.
+
 **Windows and navigation.** Pacenote windows never join a tab group. The call page, a series, a transcript and
 Statistics open inside Home; Back (or Command-[) returns. The follow-up email is a tab of the call page (0.25).
 

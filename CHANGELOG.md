@@ -64,6 +64,17 @@ Pacenote. Earlier versions are described in the commit messages and in
   row says "Saved for the call: no", and the live tips do not get this build's items.
   The copy is removed 30 days after the call; both go with "Delete this project's memory". The app does not send the flag,
   the project memory or the PM's choices to the build yet (a later step), so nothing changes in the app today.
+- **Volya components in the code, no screen changes yet (PB-75, step 2 of 4).** The 16 shared pieces of the Volya style
+  now exist, in Light and Dark: title with up to two accent words, panel (glass on Dark and inside a panel), card, chip
+  and status chip (Ready, Needs you, Recording, Off, Information, Error, always with the word), button (primary,
+  secondary, link, quiet, panel pair), segmented group, switch, checkbox, field (search, code, on a panel), tile, row,
+  step bar, progress bar, banner (error, warning, information, Ask bar), Settings sidebar and section head, with hover,
+  pressed, disabled, keyboard focus, selected, error and running states (a field shows its focus ring and its error
+  border together; field edges are at least 3:1 on Light, Dark and a panel), VoiceOver labels and Reduce Motion. Nothing on
+  screen changes: no screen uses them until steps 3 and 4. Colours, corners and fonts come from the style tokens, the
+  spec's sizes from one table. Title accent words come from the new `Resources/i18n/accent.json` (a title without an
+  entry has no accent; for now it holds only the gallery example and each screen step fills it). A gallery of all pieces in both modes is in
+  the code for the Xcode canvas (the app does not show it). Volya's font files are still the follow-up of PB-74.
 - **Company playbook: HELP NOW and tips answer from your company's own knowledge (PB-118, app side of PB-133).** Each
   team organization has one Company playbook on the Pacenote server (case studies, services, rates, standard answers,
   links to your site), managed by owners and admins in the console; Settings > AI > Company playbook shows, per
