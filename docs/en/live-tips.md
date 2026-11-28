@@ -1426,6 +1426,31 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   as prepared, with its date; the folder passages next to it carry the current text. With the flag off, or with no
   saved copy, HELP NOW and questions work exactly as before. The app's preparation saves the copy from a later G3
   step on; until then only the background lookup is used.
+- **Measuring project memory in preparation (GraphRAG G3 S4, PB-53; same flag).** For the first real index, every
+  Meeting Sheet build with the flag on adds one line to
+  `~/Library/Application Support/LiveTips/evidence/g3-measure/<id>.jsonl` (`<id>` is the project memory's id; folder
+  0700, file 0600, never synced, never sent). The line holds counts only: how ready
+  the memory was, the items per section and per way they were found, their characters and tokens on the AI used, the
+  selection time, items left out because preparation already had them (and how many of those the AI did not get on
+  that route after all), items from outside the usual window (another series, an older call of this series, an older
+  file), whether the block was left out for room, and how many sheet facts cite an item. No text, no names, no paths
+  and no reasons: the call is a short hash, and the writer refuses any other value. The engine also logs the usage
+  event `evidence_prep` (readiness, items per section, characters, milliseconds, vectors on or off) when it is given
+  the usage log folder; the app does not pass that folder to a sheet build yet, so for now the event is written only
+  in tests and in runs that set `LT_USAGE_DIR`. After the call, review the block on this Mac (the call is the file
+  name in `evidence/snapshots/<id>/` without `.evidence.json`, for example `2026-11-17-1000-acme-weekly-status`):
+  `python3 -m livetips_m0.evidence related --review <call> --project-uid <id>` (the flag on, or `--config` with
+  your `config.json`). It prints each item with its reason, quote and place and asks: u
+  useful, n not useful, c wrong client, f wrong fact, o outdated, s skip (`--answers u,n,s` gives them in order). It
+  reads only the saved copy of the block (hidden calls and lost access applied), opens no store, makes no network or AI
+  request, and adds one line with the answers counted per item kind; reviewing again replaces the earlier answers for
+  that call in the report. `python3 -m livetips_m0.evidence measure --report --project-uid <id>` sums the log: calls,
+  share of useful items, wrong items (wrong client must stay 0), share of items from outside the usual window, calls
+  where a sheet fact cites an item, prompt growth and selection time (p50, p95), and the bar for offering the flag
+  more widely (half the items useful, no wrong client, a cited item in 6 of 10 calls, p95 at most 3 s, growth at most
+  15,300 characters; items from hidden or revoked sources are checked by the G0 bench, not by this log). Deleting a
+  project's memory or turning the flag off keeps this file (counts only); delete it by hand when the measurement is
+  over.
 - **Brief freshness.** Home, Later and the call form compare when the brief was made with the files of the project
   folder (and the folders added in the form): "Brief is 2 days old · 3 changes since". Refresh updates only the
   sections the changed files touch and keeps your edits and the checklist. Nothing is refreshed by itself.

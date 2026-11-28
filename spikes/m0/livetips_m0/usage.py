@@ -9,7 +9,9 @@ import os
 from pathlib import Path
 
 EVENTS = {"tip_shown": ["kind"], "tip_action": ["kind", "action"], "help_now": [], "ask_typed": [], "hotkey": ["name"],
-          "slide_sync": ["variant"], "prepare_run": ["type", "source", "seconds"], "rehearsal_finished": ["score"]}
+          "slide_sync": ["variant"], "prepare_run": ["type", "source", "seconds"], "rehearsal_finished": ["score"],
+          # PB-53 G3 S4 (spec 10): one per Meeting Sheet build with the flag evidence_store on, counts only
+          "evidence_prep": ["readiness", "linked", "passages", "topics", "chars", "ms", "vectors"]}
 
 
 def line(event: str, params: dict | None = None, now: dt.datetime | None = None, events: dict = EVENTS) -> dict | None:

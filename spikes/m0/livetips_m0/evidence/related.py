@@ -619,7 +619,22 @@ def select(store: Optional[S.Store], *, meeting: dict, scope: Optional[dict], as
     ctx = SE.prepared(store, scope, as_of, sorted(excl_ids), topics=not tuple(parts or ()) == ("text",))
     block["counts"]["prepared"] = 1
     block["scope_stale"] = ctx["stale"]
-    keep = taken_test(taken_ids, set(taken.get("tasks") or ()), ctx["fold"])
+    keep0 = taken_test(taken_ids, set(taken.get("tasks") or ()), ctx["fold"])
+    dropped: Dict[str, List[int]] = {}
+
+    def keep(it):
+        # PB-53 G3 S4 (12.5 step 2): the same test; an item it drops (in the walk, the search or below) is recorded
+        # once with the taken store sources it rests on, so the measure log can count "taken but not packed"
+        ok = keep0(it)
+        if not ok:
+            try:
+                k = item_key(it, store)
+            except Exception:  # noqa: BLE001  a key that cannot be made: the item is still dropped, only not counted
+                return ok
+            dropped.setdefault(k, sorted({q.get("source_id") for q in _quotes(it) if q.get("source_id") in taken_ids}))
+        return ok
+    keep.quote_taken = keep0.quote_taken        # type: ignore[attr-defined]
+    block["_taken_src"] = dropped               # private: never in the counts the preview returns, never in a file
     cands: List[dict] = []
     names: Dict[str, str] = {}
     sd: List[dict] = []
