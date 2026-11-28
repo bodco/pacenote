@@ -82,9 +82,13 @@ nothing is joined; the section asks instead ("Maybe the same as ..., not linked:
 the Tasks tab. The join is `{"op": "same", "id": <this call's id>, "to": <earlier id>, "by": "app-auto", "source":
 "g5"}`; the PM undoes it with the existing G1 split (`commitments split`), which also keeps the pair apart for good.
 Like every G1 join it applies to the engine's register, preparation and the skill; the app's Tracker window does not
-read `same` yet (G1 known limit, `rules/commitments.yaml`) and still lists both tasks: a follow-up task. When
-this call names a due date and the earlier task's due date was not set by the PM by hand, an `op edit` with the new
-due follows (`source: g5`). G5 never writes `done`, `agree`, a supersede or a `pm_override` row.
+read `same` yet (G1 known limit, `rules/commitments.yaml`) and still lists both tasks: a follow-up task. The joined
+task's due is: the latest due the PM set by hand on either task (an edit with a due not from notes, a rewrite or G5,
+by time; a due the PM cleared counts), else this call's due when it names one, else the earlier task's due. The
+`same` alone can move a due (G1's fold brings the due of the task with the later text or owner edit, and gives a task
+without a due the other's), so G5 folds the register with the join and, when the due differs from that rule, writes
+one `op edit` with it (`source: g5`, review round 6). G5 never writes `done`, `agree`, a supersede or a `pm_override`
+row.
 
 `as_of` is the transcript's modified time; when the transcript cannot be read there is no section (a fold at "now"
 could see tasks of later calls).
@@ -96,7 +100,8 @@ this stays exactly as on main. With the flag on, before G5 runs, `callnotes._car
 events of that register (and of the call folder when the app passed the `.named.md` from `.work/`) into the
 project's register (`call_layout.live_folder`, `live/commitments.jsonl`), the one G5, the store and the Tracker read.
 So a task ticked done in the window stays done, a window item is compared like a notes item, and the call folder's
-register is left as it is. The copy is idempotent (an event already there is never written twice). A copied edit
+register is left as it is. The copy is idempotent (an event already there is never written twice). It also runs
+when the notes have no `## Meeting notes` section (review round 6); then G5 itself does not run: no join, no lines. A copied edit
 that comes from the notes (`source: notes`, a due) or from Rewrite notes (`source: rewrite`, an owner) is left out
 when the project's register already has a due on the item (also through a `same` alias) or the PM's own edit of
 that field (due or owner) there, so a rerun never replaces what the PM set on the call page (review round 4). This is

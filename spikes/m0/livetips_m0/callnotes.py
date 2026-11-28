@@ -546,24 +546,27 @@ def _what_changed(out: Path, md: Path, notes: str, lang: str, evidence: str) -> 
     evidence_store on. This call's tasks against the previous state of the project memory (read-only, no model, no
     network): a task that repeats one earlier open task joins it in the register, and ### What changed goes into the
     Meeting notes. Without --evidence nothing of the store is imported; any failure keeps the notes as they are."""
-    if not evidence or MEETING_HEAD not in notes:
+    if not evidence:
         return notes
     try:
         cfg = json.loads(evidence)
         from .evidence import after as G5
         if not G5.store_file(cfg) or not os.path.isfile(G5.store_file(cfg)):
             return notes                                    # no store: no section and no register write
+        call = md.name.replace(".named.md", ".md")
+        # the project's register (live/commitments.jsonl), the one the store, the Tracker and the call page read; a call
+        # in a call folder brings its own register there first (window items and ticks, the notes' tasks), also when
+        # the notes have no ## Meeting notes section (review PB-55 round 6); without the section no join and no lines
+        reg = call_layout.live_folder(md)
+        _carry_register(md, call, reg)
+        if MEETING_HEAD not in notes:
+            return notes
         from . import client_scope as CS
         from .sheet import aftercheck
         try:
             scope = CS.from_sheet(aftercheck.load(aftercheck.sheet_for(md)))
         except Exception:  # noqa: BLE001
             scope = None
-        call = md.name.replace(".named.md", ".md")
-        # the project's register (live/commitments.jsonl), the one the store, the Tracker and the call page read; a call
-        # in a call folder brings its own register there first (window items and ticks, the notes' tasks)
-        reg = call_layout.live_folder(md)
-        _carry_register(md, call, reg)
         res = G5.reconcile(reg, call, cfg=cfg, scope=scope, root=str(reg.parent),
                            md=call_layout.place(call, md.parent), lang=lang, replaces=decision_register(md))
         if not res.get("store"):

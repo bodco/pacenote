@@ -47,6 +47,8 @@ spikes/m0/bench/g0/results/C-2026-11-28-pb55r2.json
 spikes/m0/cmp_pb55r2.tmp.py
 # PB-55 round 4: the check rerun (totals equal to C-2026-11-28-pb55.json, latency only differs)
 spikes/m0/bench/g0/results/C-2026-11-28-r4check.json
+# PB-55 round 7: the reviewer step's G0 reruns (cited by no doc; the harness untracks ignored files, L55)
+spikes/m0/bench/g0/results/C-*-rvw*.json
 # PB-8: per-call prompt stamps are runtime files next to transcripts, never committed
 *.prompts.json
 *.prompts.json.lock

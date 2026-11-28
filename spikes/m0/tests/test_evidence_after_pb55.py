@@ -127,6 +127,53 @@ def test_a_due_date_the_pm_set_by_hand_is_never_moved(proj):
     assert open_with(proj, "invoice export mockup")[0]["due"] == "Friday"
 
 
+def _later_edit_on_this_calls_task(proj: Path, edit: dict) -> dict:
+    """The PM set the earlier task's due by hand (Monday), this call says Tuesday, and this call's task carries a later
+    text or owner edit (G1 fold: the later edit's text, owner and due go onto the joined task)."""
+    live = proj / "live"
+    CM.append(str(live), [{"op": "edit", "id": "c-20eb0d189a", "due": "Monday", "at": "2026-11-12T09:00:00+00:00"}])
+    notes = notes_of(GLOBEX).replace("send Sarah the updated invoice export mockup", "send Sarah the updated invoice export mockup (due: Tuesday)")
+    path = store_of(proj)
+    CM.record_notes(str(live), call=GLOBEX, notes=notes, aliases=["David"], people={}, client="globex")
+    here = [i for i in CM.load(str(live)) if CM.in_call(i, GLOBEX) and "invoice export mockup" in i["text"]][0]
+    CM.append(str(live), [dict({"op": "edit", "id": here["id"], "at": "2026-11-18T12:30:00+00:00"},
+                               **{k: (here[k] if v is None else v) for k, v in edit.items()})])
+    return G5.reconcile(live, GLOBEX, store_path=path, scope=scope_of(proj, GLOBEX), root=str(proj), people={})
+
+
+@pytest.mark.parametrize("edit", [{"owner": None, "source": "rewrite"}, {"text": "send Sarah the updated invoice export mockup v2"}],
+                         ids=["rewrite_owner", "hand_text"])
+def test_a_join_never_replaces_a_due_the_pm_set_on_the_earlier_task_when_this_calls_task_was_edited_later(proj, edit):
+    """Bug (review PB-55 round 6): the op same alone moved this call's due onto the earlier task when this call's
+    task had the later text or owner edit (a Rewrite notes owner move, a call-page text edit)."""
+    res = _later_edit_on_this_calls_task(proj, edit)
+    assert [e for e in res["events"] if e["op"] == "same" and e["to"] == "c-20eb0d189a"]
+    assert open_with(proj, "invoice export mockup")[0]["due"] == "Monday"
+    line = [l for l in res["lines"] if "invoice export mockup" in l][0]
+    assert "Due:" not in line
+    again = G5.reconcile(proj / "live", GLOBEX, store_path=store_of(proj, "p-g5b"), scope=scope_of(proj, GLOBEX),
+                         root=str(proj), people={})
+    assert again["events"] == [] and open_with(proj, "invoice export mockup")[0]["due"] == "Monday"
+
+
+def test_a_later_hand_due_on_this_calls_task_wins_over_the_earlier_tasks_hand_due(proj):
+    """The latest hand change wins (as in the round 5 carry rule): the PM set Monday on the earlier task, then
+    Thursday on this call's task, and the joined task keeps Thursday."""
+    res = _later_edit_on_this_calls_task(proj, {"due": "Thursday"})
+    assert [e for e in res["events"] if e["op"] == "same" and e["to"] == "c-20eb0d189a"]
+    assert open_with(proj, "invoice export mockup")[0]["due"] == "Thursday"
+
+
+def test_a_due_the_pm_cleared_by_hand_is_not_filled_by_the_join(proj):
+    """G1 fold gives an earlier task without a due this call's due; a due the PM cleared by hand stays clear."""
+    live = proj / "live"
+    CM.append(str(live), [{"op": "edit", "id": "c-dc077a5f21", "due": "", "at": "2026-11-12T09:00:00+00:00"}])
+    res = after(proj, GLOBEX)
+    assert [e for e in res["events"] if e["op"] == "same" and e["to"] == "c-dc077a5f21"]
+    assert open_with(proj, "sample invoice file")[0]["due"] == ""
+    assert not any("sample invoice file" in l and "Due:" in l for l in res["lines"])
+
+
 def test_a_rerun_writes_no_second_join_and_the_same_lines(proj):
     path = store_of(proj)
     first = after(proj, GLOBEX, path=path)
@@ -352,6 +399,67 @@ def test_the_calls_own_items_are_never_candidates(proj):
     res = after(proj, GLOBEX)
     calls = {e["id"]: e["call"] for e in CM.read_events(str(proj / "live")) if e.get("op") == "add"}
     assert all(calls.get(e["to"]) != GLOBEX for e in res["events"] if e["op"] == "same")
+
+
+def test_a_later_calls_task_is_never_a_candidate_even_without_a_cutoff(proj):
+    """The created filter on its own (review PB-55 round 6): no md and no as_of, so the store's fold sees the later
+    call's task too; only a task created before this call's task can be the earlier one. The later call's task was
+    recorded after this call's (as when this call's notes are rerun after the later call)."""
+    CM.append(str(proj / "live"), [{"op": "add", "id": "c-later0002", "text": "send Sarah the updated invoice export mockup",
+                                    "owner": "me", "project": "", "series": "|globexweekly",
+                                    "call": "2026-11-25-1100-globex-weekly.md", "t": "11:00:30",
+                                    "created": _later(1), "due": "", "by": "app", "source": "notes",
+                                    "client": "globex"}])
+    res = after(proj, GLOBEX)
+    joins = {e["to"] for e in res["events"] if e["op"] == "same"}
+    assert "c-later0002" not in joins and "c-20eb0d189a" in joins
+    assert not any("Maybe" in l and "mockup" in l for l in res["lines"])
+
+
+def test_the_calls_own_sources_are_excluded_before_ranking(proj, monkeypatch):
+    """Acceptance line 6, the exclusion half: the store is read without this call's own transcript and notes."""
+    seen = {}
+    real = G5.SE.prepared
+
+    def spy(st, scope, **kw):
+        seen["exclude"] = list(kw.get("exclude") or [])
+        return real(st, scope, **kw)
+
+    real_ids = G5.REL.source_ids
+
+    def ids(*a, **kw):
+        seen["own"] = real_ids(*a, **kw)[0]
+        return real_ids(*a, **kw)
+
+    md = _call_file(proj, GLOBEX)                                         # the store holds this call's transcript
+    out = proj / "live" / GLOBEX.replace(".md", ".notes.md")
+    notes = notes_of(GLOBEX)
+    out.write_text(notes, encoding="utf-8")
+    ev = json.dumps({"features": {"evidence_store": True}, "evidence": {"store": store_of(proj)}})
+    CN._register_tasks(md, notes, ["David"])
+    monkeypatch.setattr(G5.SE, "prepared", spy)
+    monkeypatch.setattr(G5.REL, "source_ids", ids)
+    assert "Updated, not new" in CN._what_changed(out, md, notes, "en", ev)
+    assert seen["own"] and set(seen["exclude"]) == set(seen["own"])
+
+
+def test_a_decision_quote_from_a_folder_file_gives_no_line(proj, monkeypatch):
+    """Spec section 5: G5 quotes the decision register or a call's files only, never a folder file."""
+    cards = {"folder": [{"uri": "docs/plan.md", "quote": "go-live on December 8", "locator": {"lines": [3]}}],
+             "both": [{"uri": "docs/plan.md", "quote": "go-live on December 8", "locator": {"lines": [3]}},
+                      {"uri": "pacenote/decisions.md", "quote": "Acme go-live stays on December 8",
+                       "locator": {"lines": [5]}}]}
+
+    class St:
+        def q(self, sql, args=()):
+            return [(args[0],)]
+
+    monkeypatch.setattr(G5.SE, "entity_card", lambda st, eid, ctx=None: {"claims": [{"quotes": cards[eid]}]})
+    monkeypatch.setattr(G5.S, "norm_alias", lambda t: t)
+    W = G5._words("en")
+    assert G5._decisions(St(), {}, [{"replaces": "folder"}], W) == []
+    got = G5._decisions(St(), {}, [{"replaces": "both"}], W)
+    assert len(got) == 1 and "pacenote/decisions.md, line 5" in got[0] and "docs/plan.md" not in got[0]
 
 
 def test_a_decision_line_comes_only_from_a_decision_this_scope_sees(proj):
@@ -593,6 +701,23 @@ def test_flag_on_window_items_and_notes_tasks_of_a_live_call_are_one_task_in_the
     assert len(CM.read_events(str(proj / "live"))) == n
 
 
+def test_flag_on_notes_without_a_meeting_section_still_bring_the_windows_ticks_to_the_projects_register(proj):
+    """Review PB-55 round 6: with no ## Meeting notes section the carry ran after the early return, so a task ticked
+    in the call window stayed open in the project's register. The notes stay as they are and nothing is joined."""
+    cf, md, out, notes = _in_call_folder(proj)
+    path = store_of(proj)
+    _window_of(cf)
+    bare = notes.replace(CN.meeting_text(notes), "", 1)
+    assert CN.MEETING_HEAD not in bare
+    out.write_text(bare, encoding="utf-8")
+    ev = json.dumps({"features": {"evidence_store": True}, "evidence": {"store": path}})
+    assert CN._what_changed(out, md, bare, "en", ev) == bare
+    assert out.read_text(encoding="utf-8") == bare
+    mock = [i for i in CM.load(str(proj / "live")) if CM.in_call(i, GLOBEX) and "mockup" in i["text"]]
+    assert len(mock) == 1 and mock[0]["status"] == "done"
+    assert not [e for e in CM.read_events(str(proj / "live")) if e.get("op") == "same"]
+
+
 def _flag_on_first_run(proj: Path):
     cf, md, out, notes = _in_call_folder(proj)
     _window_of(cf)
@@ -618,12 +743,14 @@ def test_a_notes_due_reaches_the_projects_register_when_nobody_set_one(proj):
     assert _demo(proj).get("due") == "Friday"
 
 
+# review PB-55 round 6: the PM's edit is an hour before the rerun (the order of a real Rewrite notes), so these
+# tests reach the notes and rewrite filter (kept_there) and not the time rule of round 5, which needs the later time
 def test_a_rerun_never_replaces_a_due_the_pm_set_by_hand(proj):
     """Bug (review PB-55 round 4): the PM set the due on the call page (project's register), the notes were written
     again with another due; the call folder's register had none, so its notes due edit was copied over the PM's."""
     md, out, notes, ev = _flag_on_first_run(proj)
     live = str(proj / "live")
-    CM.append(live, [{"op": "edit", "id": _demo(proj)["id"], "due": "Monday", "at": CM.now_iso()}])
+    CM.append(live, [{"op": "edit", "id": _demo(proj)["id"], "due": "Monday", "at": _later(-1)}])
     notes2 = notes.replace("### Action items", DEMO_DUE, 1)
     CN._register_tasks(md, notes2, ["David"], rewrite=True)
     CN._what_changed(out, md, notes2, "en", ev)
@@ -646,7 +773,7 @@ def test_a_rerun_never_replaces_a_due_the_pm_set_on_the_joined_earlier_task(proj
     CN._what_changed(out, md, notes, "en", ev)
     live = str(proj / "live")
     joined = [i for i in CM.load(live) if "item 13" in i["text"] and len(i.get("ids") or []) > 1][0]
-    CM.append(live, [{"op": "edit", "id": joined["ids"][0], "due": "Monday", "at": CM.now_iso()}])
+    CM.append(live, [{"op": "edit", "id": joined["ids"][0], "due": "Monday", "at": _later(-1)}])
     notes2 = notes.replace(bare, bare + " (due: Friday)", 1)
     CN._register_tasks(md, notes2, ["David"], rewrite=True)
     assert any(e.get("source") == "notes" and e.get("due") == "Friday" for e in CM.read_events(str(md.parent)))
@@ -661,7 +788,7 @@ def test_a_rerun_never_replaces_an_owner_the_pm_set_by_hand(proj):
     md, out, notes, ev = _flag_on_first_run(proj)
     live = str(proj / "live")
     item = [i for i in CM.load(live) if CM.in_call(i, GLOBEX) and i.get("owner") not in ("", "me")][0]
-    CM.append(live, [{"op": "edit", "id": item["id"], "owner": "Emily", "at": CM.now_iso()}])
+    CM.append(live, [{"op": "edit", "id": item["id"], "owner": "Emily", "at": _later(-1)}])
     owner = item["owner"]
     notes2 = notes.replace("**" + owner + "**", "**Mike**")
     assert notes2 != notes
@@ -673,7 +800,8 @@ def test_a_rerun_never_replaces_an_owner_the_pm_set_by_hand(proj):
 
 
 def _later(hours: float) -> str:
-    """A time after the first run's copy (its events carry now_iso), so the order of the two changes is explicit."""
+    """A time `hours` from now (negative: before); after the first run's copy (its events carry now_iso) when
+    positive, so the order of the two changes is explicit."""
     import datetime
     return (datetime.datetime.now().astimezone() + datetime.timedelta(hours=hours)).isoformat(timespec="seconds")
 

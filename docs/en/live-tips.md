@@ -1432,7 +1432,8 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   exactly one open task of an earlier call (the same person, the same client, a close text or the same reference such
   as "item 13", both agreed or both "we will try"; an earlier task with no client that only shares the meeting title,
   such as "Weekly sync", counts only when project memory puts it on this call's client) becomes that task instead of a new one, and takes the due date said
-  on this call (unless you set its due date by hand). When the call has no client (no client scope), tasks are joined
+  on this call (unless you set a due date by hand: the latest one you set on either task wins, also after a later
+  text or owner change of this call's task, and a due date you cleared stays clear). When the call has no client (no client scope), tasks are joined
   only in a project with at most one client folder (ordinary folders such as docs or src do not count) that project
   memory has already indexed. A "we will try" never becomes an agreement. The meeting notes get
   a **What changed** section (on the call page under What happened): updated tasks, new tasks, possible matches that
@@ -1446,7 +1447,8 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   `python -m livetips_m0.commitments split <live folder> <id>`, after which the pair is never joined again. A call
   kept in its own call folder has its tasks (the call window's tasks and ticks and the notes' action items) next to
   the transcript; with the flag on they are also copied into the project's register `live/commitments.jsonl`, so the
-  comparison sees them and a task ticked done in the window stays done; writing the notes again never replaces a
+  comparison sees them and a task ticked done in the window stays done (also when the notes have no Meeting notes
+  section); writing the notes again never replaces a
   due date or an owner you set by hand, and never brings back an older change from the call folder (a due date, a
   done, a reopen or a text edit) over one you made later in the project's register. "(was ...)" in a due line is
   the earlier task's due date just before this call. With the flag off, the notes, the register

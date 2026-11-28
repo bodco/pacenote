@@ -93,11 +93,38 @@ def _lines_of(folder) -> Dict[str, int]:
     return out
 
 
-def _pm_due(events: List[dict], ids) -> bool:
-    """The PM set the due date of one of these ids by hand (an edit with a due, not from notes, a rewrite or G5)."""
-    ids = set(ids)
-    return any(e.get("op") == "edit" and e.get("id") in ids and e.get("due") is not None
-               and e.get("source") not in ("notes", "rewrite", "g5") for e in events)
+def _seconds(at) -> float:
+    """An event's time as seconds (Python writes a local offset, Swift ISO 8601 with Z); -1 when missing."""
+    try:
+        d = _dt.datetime.fromisoformat(str(at).strip().replace("Z", "+00:00"))
+        return (d if d.tzinfo else d.astimezone()).timestamp()
+    except (TypeError, ValueError):
+        return -1.0
+
+
+def _hand_due(events: List[dict], ids) -> Optional[tuple]:
+    """The latest due the PM set by hand on one of these ids (an edit with a due, not from notes, a rewrite or G5):
+    (seconds, register index, due), None when the PM never set one; equal times go to the later event. An empty due
+    is a due the PM cleared (the call page writes only changed fields, a server pull an empty due only over one)."""
+    ids = {str(x) for x in ids}
+    got = [(_seconds(e.get("at")), n, str(e["due"])) for n, e in enumerate(events)
+           if e.get("op") == "edit" and str(e.get("id")) in ids and e.get("due") is not None
+           and e.get("source") not in ("notes", "rewrite", "g5")]
+    return max(got) if got else None
+
+
+def _due_after_join(events: List[dict], it: dict, o: dict) -> Optional[str]:
+    """The due the joined task must have (review PB-55 round 6, spec section 4): the latest hand due of either task
+    when the PM set one, else this call's due when it names one, else None (the earlier task's due stays)."""
+    hands = [h for h in (_hand_due(events, o.get("ids") or [o["id"]]), _hand_due(events, it.get("ids") or [it["id"]])) if h]
+    if hands:
+        return max(hands)[2]
+    due = str(it.get("due") or "").strip()
+    return due[:40] if due else None
+
+
+def _joined(items: List[dict], oid: str) -> dict:
+    return next((i for i in items if oid in (i.get("ids") or [i["id"]])), {})
 
 
 def _visible(item: dict, fold: Dict[str, dict]) -> bool:
@@ -215,9 +242,12 @@ def _reconcile(st: S.Store, folder, call: str, *, scope, root, md, as_of, lang, 
         else:
             o = same_mod[0]
             new_events.append({"op": "same", "id": it["id"], "to": o["id"], "by": "app-auto", "source": "g5", "at": now})
-            due = str(it.get("due") or "").strip()
-            if due and due != str(o.get("due") or "").strip() and o.get("due") and not _pm_due(events, o.get("ids") or [o["id"]]):
-                new_events.append({"op": "edit", "id": o["id"], "due": due[:40], "source": "g5", "by": "app-auto", "at": now,
+            # the op same alone can move a due (G1 fold: the later text or owner edit brings its due, an empty due
+            # takes the other's), so the due is checked on the folded result, and one G5 edit sets it when it differs
+            want = _due_after_join(events, it, o)
+            got = str(_joined(CM.fold(events + new_events), o["id"]).get("due") or "").strip()
+            if want is not None and want != got:
+                new_events.append({"op": "edit", "id": o["id"], "due": want, "source": "g5", "by": "app-auto", "at": now,
                                    "call": call})
             pool = [p for p in pool if p["id"] != o["id"]]      # one earlier task takes one mention of this call
     events = events + new_events

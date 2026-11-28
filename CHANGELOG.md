@@ -11,7 +11,9 @@ Pacenote. Earlier versions are described in the commit messages and in
   knew before it, on this Mac with no AI request and no network, only within the call's client and without the
   call's own files. A task that repeats exactly one open task of an earlier call (same person, same client, close text
   or the same reference such as "item 13", same "agreed" or "we will try") joins that task instead of becoming a new
-  one and takes this call's due date unless you set it by hand; a "we will try" never becomes an agreement. The
+  one and takes this call's due date unless you set one by hand (the latest due you set on either task wins, also
+  after a later text or owner change of this call's task, and a due you cleared stays clear); a "we will try" never
+  becomes an agreement. The
   meeting notes get a **What changed** section on the call page: updated tasks, new tasks, possible matches that were
   not joined and why, and decisions that may replace earlier ones, each with a quote and its source; a line that rests
   only on notes says "(from notes)". The follow-up email gets the same changes as short sentences. The app's Tracker
@@ -25,7 +27,8 @@ Pacenote. Earlier versions are described in the commit messages and in
   also copied into the project's task register, so What changed sees them, a task ticked done in the window stays
   done, and the Tracker lists them; writing the notes again never replaces a due date or an owner you set by hand
   there, and never brings back an older change from the call folder (a due date, a done, a reopen or a text edit) over one you
-  made later; with the flag off they stay next to the transcript as before. In What changed, "(was ...)" is the
+  made later; this copy runs also when the notes have no Meeting notes section; with the flag off they stay next to
+  the transcript as before. In What changed, "(was ...)" is the
   earlier task's due date just before this call, also when a later notes edit gave it.
 - **Project memory in call preparation: a fact goes with its removed source (GraphRAG G3 S5, PB-53).** Still behind
   the flag `evidence_store` (off by default); with it off nothing changes. With it on, when a call is hidden, a
