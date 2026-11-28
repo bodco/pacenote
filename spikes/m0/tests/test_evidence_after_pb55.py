@@ -257,6 +257,16 @@ def test_every_line_about_earlier_evidence_carries_a_quote_and_a_locator(proj):
                for l in upd)
 
 
+def test_a_line_whose_earlier_task_has_no_locator_is_left_out(proj, monkeypatch):
+    """Evidence always carries a locator: without the register line of the earlier task the line is not written
+    (the join itself stays in the register)."""
+    monkeypatch.setattr(G5, "_lines_of", lambda folder: {})
+    res = after(proj, GLOBEX)
+    assert [e for e in res["events"] if e["op"] == "same"]
+    assert not [l for l in res["lines"] if "Updated, not new" in l or "Maybe the same as" in l]
+    assert all("Source: " in l for l in res["lines"] if not l.split("] ", 1)[-1].startswith("New: "))
+
+
 def test_no_line_calls_anything_agreed_or_confirmed_and_joins_are_not_pm_edits(proj):
     res = after(proj, GLOBEX)
     assert not any(w in " ".join(res["lines"]).lower() for w in ("agreed", "confirmed", "домовлено", "підтверджено"))

@@ -90,11 +90,14 @@ words are in the notes language (EN or UK, like the muted-microphone lines of PB
 - `[HH:MM:SS] New: «text».`
 - `May replace the decision «title»: «quote» (from notes). Source: pacenote/decisions.md, line 3.`
 
+A line about earlier evidence without a locator (no register line of the earlier task, a decision quote without a
+file and line) is not written; a join stays in the register.
+
 "May replace" because `replaces` in the decision register is the model's reading (PB-127). Decisions are looked up
 by their title among the decisions the scoped store shows; one that is not visible gives no line.
 
-What travels: the section is part of the notes, which go where the notes go today (the call page, the server copy,
-Notion, export). Its quotes are earlier task texts of the same project's register and decision titles with their
+What travels: the section is part of the notes file, which goes where the notes file goes today (the call page, the
+server copy, export); the Notion meeting page renders only its own lists and does not show it. Its quotes are earlier task texts of the same project's register and decision titles with their
 store quote, which those places already receive through the register, the Tracker and the decisions snapshot. G5
 quotes no folder file, no hidden call and nothing of another client.
 

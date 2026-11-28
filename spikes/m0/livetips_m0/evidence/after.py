@@ -209,8 +209,9 @@ def _reconcile(st: S.Store, folder, call: str, *, scope, root, md, as_of, lang, 
             elif due and not was:
                 s += W["due_new"].format(due=_q(due, 40))
             n = lines_at.get(str(first.get("id")))
-            s += W["source"].format(where=W["register"].format(n=n)) if n else ""
-            out["lines"].append(pre + s)
+            if not n:
+                continue                                    # no locator for the earlier task: no line (evidence rule)
+            out["lines"].append(pre + s + W["source"].format(where=W["register"].format(n=n)))
         elif it["id"] in asks:
             if asks[it["id"]] is None:
                 continue
@@ -219,8 +220,9 @@ def _reconcile(st: S.Store, folder, call: str, *, scope, root, md, as_of, lang, 
             when = str(fa.get("created") or o.get("created") or "")[:10]
             s = W["maybe"].format(earlier=_q(o.get("text")), when=when, why=why)
             n = lines_at.get(str(o["id"]))
-            s += W["source"].format(where=W["register"].format(n=n)) if n else ""
-            out["lines"].append(pre + s)
+            if not n:
+                continue                                    # no locator for the earlier task: no line (evidence rule)
+            out["lines"].append(pre + s + W["source"].format(where=W["register"].format(n=n)))
         else:
             out["lines"].append(pre + W["new"].format(text=_q(it.get("text"))))
     if known:                                               # without a scope a decision of another client could pass
@@ -243,9 +245,11 @@ def _decisions(st: S.Store, ctx, replaces: List[dict], W: dict) -> List[str]:
             quotes = [q for c in (card or {}).get("claims") or [] for q in c.get("quotes") or []]
             if not quotes:
                 continue
-            q = quotes[0]
-            lines = (q.get("locator") or {}).get("lines") or []
-            where = W["file"].format(uri=q.get("uri") or "", n=lines[0]) if lines else str(q.get("uri") or "")
+            q = next((x for x in quotes if x.get("uri") and ((x.get("locator") or {}).get("lines") or [])
+                      and str(x.get("quote") or "").strip()), None)
+            if q is None:
+                continue                                    # a quote without a file and line is not evidence: no line
+            where = W["file"].format(uri=q["uri"], n=q["locator"]["lines"][0])
             derived = W["derived"] if q.get("origin") == "derived" else ""
             out.append(W["decision"].format(title=_q(title), quote=_q(q.get("quote")), derived=derived)
                        + W["source"].format(where=where))

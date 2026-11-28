@@ -638,8 +638,9 @@ call's own sources excluded). A and B are unchanged. Raw numbers: `results/C-202
 | acme-technical-sync-2026-11-19 | 0 | 0 | 0 | 0 | 2 | 2 |
 | **All (C)** | **5** | **2** | **4** | **1** | **8** | **5** |
 
-False agreed, false proposal and item 13 cross-client stay 0; every prep, live and gold v2 column is equal (only
-latency moves with the machine's load; the search path is not touched). The one wrong row left is the rollout
+False agreed, false proposal and item 13 cross-client stay 0; the live and gold v2 columns are equal (only latency
+moves with the machine's load). The preparation block differs from `pb53s2r12` (PB-53 S2B reached main after it)
+and is equal to `C-2026-11-28-pb53s2b.json` except for latency; G5 does not touch the search or preparation path. The one wrong row left is the rollout
 checklist of the Acme weekly status: the register already holds two open checklist tasks from Nov 3 and Nov 10, so the
 new mention has two candidates and is not joined; the notes ask instead ("Maybe the same as ..."), and G1's suggestion
 stays for the PM. The IdP metadata row is a "we will try" against an agreed task: not joined (modality differs), and
