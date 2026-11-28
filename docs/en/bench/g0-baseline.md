@@ -627,6 +627,38 @@ machine's load (A's lookup p95 was 2.45 ms in `A-2026-11-25-pb73r2.json`, 4.74 m
 the memory match is a fixed cost of about 0.1 ms, which also stays under 5% of the quieter 2.45 ms. Without `--g4`
 the result has no `g4` block and nothing else changes.
 
+## G5: after the call, against the previous state (PB-55, 2026-11-28)
+
+Variant C's after-call step now runs G5 (docs/specs/PB-55-g5-after-call.md): A's `record_notes`, then the strict join
+against a store of the target copy ingested before the call's notes reach the register (scope from the sheet, the
+call's own sources excluded). A and B are unchanged. Raw numbers: `results/C-2026-11-28-pb55.json`, compared with
+`C-2026-11-28-pb53s2r12.json`.
+
+| Target | Duplicates, before | After | Wrong identity, before | After | Suggested, before | After |
+|---|---:|---:|---:|---:|---:|---:|
+| acme-weekly-status-2026-11-17 | 3 | 2 | 2 | 1 | 3 | 2 |
+| globex-weekly-2026-11-18 | 2 | 0 | 2 | 0 | 3 | 1 |
+| acme-technical-sync-2026-11-19 | 0 | 0 | 0 | 0 | 2 | 2 |
+| **All (C)** | **5** | **2** | **4** | **1** | **8** | **5** |
+
+False agreed, false proposal and item 13 cross-client stay 0; the live and gold v2 columns are equal (only latency
+moves with the machine's load). The preparation block differs from `pb53s2r12` (PB-53 S2B reached main after it)
+and is equal to `C-2026-11-28-pb53s2b.json` except for latency; G5 does not touch the search or preparation path. The one wrong row left is the rollout
+checklist of the Acme weekly status: the register already holds two open checklist tasks from Nov 3 and Nov 10, so the
+new mention has two candidates and is not joined; the notes ask instead ("Maybe the same as ..."), and G1's suggestion
+stays for the PM. The IdP metadata row is a "we will try" against an agreed task: not joined (modality differs), and
+it was already right.
+
+Review round 1 rerun (same day, the result file replaced): an earlier task with no client that only shares the
+series title now joins only when the store puts it on the call's client. Every number above is unchanged, so the
+bench's joins all rest on a client the store knows (the fixture's series titles name the client, such as Globex
+weekly). The new rule is covered by the Weekly sync tests in `tests/test_evidence_after_pb55.py`, not by the bench.
+
+Review round 2 rerun (same day): "at most one client" now counts client folders (not every folder), and a store
+without a finished pass is not a one-client project. The result equals `C-2026-11-28-pb55.json` except for the
+commit, the label and latency: the fixture has two client folders, and the bench passes the scope kept in each
+call's Meeting Sheet. The rule is covered by three new tests in `tests/test_evidence_after_pb55.py`.
+
 ## What is measured
 
 Each target call is replayed on a clean copy of the fixture project, with every file dated by the date in its name

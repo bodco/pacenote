@@ -26,6 +26,8 @@ public enum MeetingNotes {
         public var topics: [Topic] = []
         public var unclear: [Item] = []
         public var risks: [Item] = []      // 0.12.2 (L1): "### Risks", written from notes schema 3 (L3)
+        /// PB-55 G5: "### What changed", written only with the flag evidence_store on (this call against the project memory)
+        public var changed: [Item] = []
         /// PB-132: the AI route that made the notes (madeVia), "" when they do not say
         public var madeVia = ""
         public init() {}
@@ -109,7 +111,7 @@ public enum MeetingNotes {
         n.madeVia = madeVia(notes) ?? ""
         var cur = ""
         let keys = ["tl;dr": "tldr", "recap": "recap", "decisions": "decisions", "action items": "actions", "open questions": "open",
-                    "topics": "topics", "unclear": "unclear", "risks": "risks", "ризики": "risks"]
+                    "topics": "topics", "unclear": "unclear", "risks": "risks", "ризики": "risks", "what changed": "changed"]
         for raw in lines {
             let l = raw.trimmingCharacters(in: .whitespaces)
             if l.isEmpty { continue }
@@ -149,6 +151,7 @@ public enum MeetingNotes {
             case "open": n.open.append(item(body))
             case "unclear": n.unclear.append(item(body))
             case "risks": n.risks.append(item(body))
+            case "changed": n.changed.append(item(body))
             default: continue
             }
         }
