@@ -1,0 +1,5 @@
+{
+ "request_sha256": "09402b754d187e8dc3cc799e123e10fba211b1caf65b1858ea7df5e38aa0b7ad",
+ "route": "authored",
+ "answer": "{\"sentences\": [{\"text\": \"2026-11-02: \\\"Counsel at both firms must countersign it.\\\"\", \"cites\": [\"f1\"]}, {\"text\": \"2026-11-05: \\\"Charts: monthly totals and overdue invoices.\\\"\", \"cites\": [\"f2\"]}, {\"text\": \"2026-11-05: \\\"The finance dashboard reads from the ledger feed.\\\"\", \"cites\": [\"f3\"]}, {\"text\": \"2026-11-09: \\\"The ledger feed is paused until the data agreement is signed.\\\"\", \"cites\": [\"f4\"]}, {\"text\": \"2026-11-09: \\\"until the data agreement is signed\\\"\", \"cites\": [\"f5\"]}, {\"text\": \"2026-11-09: \\\"The ledger feed is paused until the data agreement is signed.\\\"\", \"cites\": [\"f6\"]}]}"
+}
