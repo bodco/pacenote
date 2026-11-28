@@ -1414,3 +1414,82 @@ def test_our_delivery_of_the_waiting_party_by_a_date_is_cut(cfg, g):
     assert {r.kind for r in waiting.rules} == {"outside"}
     assert kept(waiting, "We will finish the Boxwell integration by Friday.") == ""
     same(waiting, "I will send Boxwell the recap on Friday.")
+
+
+# ---------- review round 14 (fix round 10) ----------
+# Blocker 1: only "still" right after the helper verb was allowed, and "being" had to follow "is / are" at once, so a
+# done fact said as in progress passed with one adverb ("We are currently patching the Gatewall servers"). Any be-verb
+# now, with any adverb between it and the verb or "being".
+@pytest.mark.parametrize("adv", ["still", "currently", "actively", "now", "right now", "also", "already", "just",
+                                 "in the middle of", "in the process of", "still actively"])
+def test_an_adverb_never_hides_a_done_fact_said_as_in_progress(g, en, adv):
+    for phrase in (f"We are {adv} patching the Gatewall servers.", f"We're {adv} updating Gatewall.",
+                   f"The team is {adv} fixing Gatewall.", f"Our team is {adv} patching Gatewall.",
+                   f"Emily is {adv} patching Gatewall."):
+        assert kept(g, phrase) == "", phrase
+    assert kept(g, f"Our Gatewall was affected. We are {adv} patching it.") == "Our Gatewall was affected."
+    if " of" not in adv:
+        for phrase in (f"Gatewall is {adv} being updated.", f"Gatewall is being {adv} patched."):
+            assert kept(g, phrase) == "", phrase
+        assert kept(en, f"The Paystream webhook is {adv} being fixed.") == ""
+
+
+@pytest.mark.parametrize("phrase", [
+    "We are not currently patching Gatewall.", "Gatewall is no longer being updated.",
+    "We are done patching Gatewall.", "We are currently working on the Quillbase issue.",
+    "We are currently updating you on Gatewall.", "Are you still updating Gatewall?",
+    "Gatewall is done. The dashboard is updating now.", "Gatewall is done. Mike is currently fixing the Quillbase images.",
+    # a named subject that runs somewhere, and a possessive: no slip
+    "Gatewall is working on all servers.", "The Gatewall update is now working on prod.", "Gatewall's patching is done.",
+])
+def test_an_adverb_keeps_what_is_no_slip(g, phrase):
+    same(g, phrase)
+
+
+# Blocker 2: our own note about a guarded topic by a date ("I will send you a recap on the Boxwell export by Friday")
+# was cut as the topic by a date, so the deflection the brief asks for went, and a one-sentence card was dropped.
+@pytest.mark.parametrize("phrase", [
+    "I will send you a recap on the Boxwell export by Friday.", "I will send you the Boxwell export notes by Friday.",
+    "I will send you the Boxwell export summary tomorrow.", "I'll share an agenda for the Boxwell export by Friday.",
+])
+def test_our_dated_note_about_a_promise_topic_stays(en, phrase):
+    same(en, phrase)
+
+
+@pytest.mark.parametrize("phrase", [
+    "I will send you the Phase 4 recap by Friday.",
+    "I'll share the Phase 4 agenda by Friday so we can discuss it on a separate call.",
+    "I will send you a summary of Phase 4 by Friday.", "I will send you the notes on Phase 4 by Friday.",
+    "I will send you a follow-up on Phase 4 by Friday.", "Я надішлю підсумок по Фазі 4 до п'ятниці.",
+    "I will send you the Phase 4 recap by Friday, and I will update you on Phase 4 on Monday.",
+    "I'll share the Phase 4 agenda by Friday so we can discuss it on a separate call next week.",
+])
+def test_our_dated_note_about_a_name_topic_stays(g, phrase):
+    same(g, phrase)
+
+
+def test_our_dated_note_about_a_waiting_party_stays(g):
+    for phrase in ("I will send you a recap on Bluebird by Friday.", "I will send you the Bluebird notes tomorrow."):
+        same(g, phrase)
+
+
+def test_the_topic_or_its_value_by_a_date_is_still_cut(g, en):
+    for phrase in ("We will send you Phase 4 by Friday.", "I will send you the Phase 4 price by Friday.",
+                   "I will send you the Phase 4 estimate by Friday.", "I will send you the Phase 4 plan by Friday.",
+                   "I will send you the Phase 4 dates in the recap by Friday.",
+                   "I will send you the Phase 4 recap with the price by Friday.",
+                   "I will send you the recap and Phase 4 by Friday.",
+                   "I will send you a note that Phase 4 starts on Monday.",
+                   # what the note carries, or a start said after "about", is the date or the deliverable itself
+                   "I will send you an email with the Phase 4 plan by Friday.",
+                   "I will send you a note about Phase 4 starting on Monday.",
+                   "I will send you a recap on Phase 4 going live on Friday.",
+                   "Я надішлю лист з планом Фази 4 до п'ятниці.",
+                   # our note first, then a date given for the topic in the same sentence
+                   "I will send you the Phase 4 recap by Friday, and Phase 4 starts on Monday."):
+        assert kept(g, phrase) == "", phrase
+    for phrase in ("We will send you the Boxwell export by Friday.",
+                   "I will send you a recap with the Boxwell export release date by Friday.",
+                   "I will send you the Boxwell export release date in a recap by Friday."):
+        assert kept(en, phrase) == "", phrase
+    assert kept(g, "I will send you the Bluebird date in a recap by Friday.") == ""

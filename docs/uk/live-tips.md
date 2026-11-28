@@ -3356,15 +3356,21 @@ python -m livetips_m0.topic_gate --md <project folder>/live/<date>-<title>/<call
   "(Stand Up)") такою назвою не є, тож "We are working on it" не ріжеться і "yesterday" не змінює дату через них.
   Речення, що запереченням підтверджує зроблений факт, лишається ("Gatewall is not in progress", "Nothing on
   Gatewall is in progress anymore", "Ми більше не оновлюємо Gatewall"), а "Gatewall is in progress" і "Gatewall is not in progress yet" (не почато,
-  отже й не зроблено) вирізаються.
+  отже й не зроблено) вирізаються. Прислівник чи інший підмет нічого не змінює: "We are currently patching the
+  Gatewall servers", "Our team is still fixing Gatewall", "We are in the middle of patching it" і "Gatewall is still
+  being updated" вирізаються, а "We are not currently patching Gatewall" і "We are done patching Gatewall"
+  лишаються.
 - **Без дати для того, що чекає на інших.** Для того, що за брифом чекає на когось іншого (вендор, що не відповідає,
   "чекаємо на їхню відповідь", "поза нашим контролем"), жодна фраза не обіцяє дату ("I will get you a date for it
   today"); ваш власний follow-up ("I will come back to you by Friday") лишається. Запит дати в них ("I'll ask
   Bluebird for a date tomorrow", "I will chase Bluebird today and share their date once they reply", "I'll follow up
   with Bluebird on the date", "We will push Bluebird for a date", "I'll get a date from Bluebird") і день вашого
   власного оновлення щодо теми ("I will update you on Phase 4 on Monday", "I will come back to you on the Boxwell
-  export by Friday") не обіцяна дата, як для цього рядка, так і для пунктів "не обіцяти дату" і "не називати дат";
-  "We will send you Phase 4 by Friday" (сама тема до дати) вирізається. Вендор як підмет майбутньої дати теж
+  export by Friday") не обіцяна дата, як для цього рядка, так і для пунктів "не обіцяти дату" і "не називати дат",
+  як і день вашої власної нотатки про неї ("I will send you a recap on the Boxwell export by Friday", "I'll share
+  the Phase 4 agenda by Friday", "Я надішлю підсумок по Фазі 4 до п'ятниці"); "We will send you Phase 4 by Friday"
+  (сама тема до дати), "the Phase 4 plan by Friday" і нотатка, що несе саме значення ("a recap with the release
+  date by Friday", "a note that Phase 4 starts on Monday"), вирізаються. Вендор як підмет майбутньої дати теж
   вирізається ("Boxwell will approve it by Friday", "The Boxwell export release date is March 20"), як і
   ваша власна доставка їхньої роботи до дати ("We will ship Bluebird by Friday", "We will finish the Boxwell
   integration by Friday"); контакт із ними чи ваше власне повідомлення лишається ("I will remind Bluebird tomorrow",

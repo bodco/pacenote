@@ -141,12 +141,18 @@ OUR_DOING = {"i", "we", "you", "they", "me", "us", "can", "let", "have", "has", 
 HOURS_VALUE = re.compile(r"\b\d+(?:[.,]\d+)?\s*(?:-\s*\d+\s*)?(?:hours?|hrs?|h|год\w*|годин\w*)\b", re.I | re.U)
 PRICE_VALUE = re.compile(r"\$\s?\d[\d,.]*|\b\d[\d,.\s]*\s?(?:usd|dollars?|долар\w*|грн|eur|євро)\b", re.I | re.U)
 # in progress: a verb with an object ("we are patching it") and a state with none ("not upgraded yet")
-INPROG_VERB = re.compile(r"\b(?:we are|we're|i am|i'm|the team is|they are|it is|it's|is being|are being)\s+(?:still\s+)?"
-                         r"(?:patching|fixing|working on|updating|upgrading|deploying|removing|resolving|closing|"
-                         r"finishing|rolling out)\b|"
+# review round 14: the be-verb of any subject, and any adverb between it and the verb or "being" ("We are currently
+# patching", "Gatewall is still being updated", "We are in the middle of patching"); "not" and "done" are no adverb
+BE = r"(?:\b(?:am|is|are)|['’](?:re|m|s))\s+"
+ADV = r"(?:(?:still|now|right now|also|already|again|just|busy|even|[a-z]+ly|in the (?:middle|process) of)\s+)*"
+INPROG_VERB = re.compile(BE + ADV + r"(?:patching|fixing|working on|updating|upgrading|deploying|removing|resolving|"
+                         r"closing|finishing|rolling out)\b|"
                          r"\b(?:will|going to) (?:patch|fix|update|upgrade|deploy|close)\b|"
                          r"\b(?:патчимо|виправляємо|оновлюємо|розгортаємо|закриваємо|працюємо над)\b", re.I | re.U)
-INPROG_STATE = re.compile(r"\b(?:is|are) being (?:patched|fixed|updated|upgraded)\b|\bin progress\b|\bunderway\b|"
+# the subject words of a verb with no object that say nothing of what is patched ("we are patching now")
+INPROG_WHO = {"we", "i", "they", "team", "us", "you", "ми", "я", "вони", "команда"}
+INPROG_STATE = re.compile(r"\b(?:is|are)\s+" + ADV + r"being\s+" + ADV +
+                          r"(?:patched|fixed|updated|upgraded|worked on|deployed|rolled out)\b|\bin progress\b|\bunderway\b|"
                           r"\bnot (?:yet )?(?:done|fixed|finished|closed|deployed|upgraded|updated|patched)\b|"
                           r"\bв роботі\b|\bу процесі\b|\bще не (?:оновлено|виправлено|закрито|зроблено)\b", re.I | re.U)
 # review round 13: a state or a verb negated in its own clause confirms the done fact ("Gatewall is not in progress",
@@ -232,6 +238,14 @@ ASK_DATE = re.compile(r"\b(?:ask|asking|chase|chasing|request|requesting|nudge|p
 THEIR_DATE = re.compile(r"\b(?:their|їхн\w*)\s+(?:\w+\s+)?$", re.I | re.U)
 ABOUT_AFTER = re.compile(r"^\s*(?:(?:to\s+)?(?:you|them|us)\s+|(?:до\s+)?(?:вас|вам|них)\s+)?"
                          r"(?:on|about|regarding|re|про|щодо)\b", re.I | re.U)
+# review round 14: the shape of our own note as a follow-up's object ("a recap on X", "the X notes"): its prepositions,
+# the deadline words before the date, and the words that make it a clause, not a noun ("a note that Phase 4 starts")
+OBJ_PREP = {"on", "of", "about", "regarding", "re", "for", "in", "from", "по", "щодо", "про", "для", "у", "в"}
+# what our note carries is a deliverable ("an email with the Phase 4 plan"), not a note about it
+OBJ_WITH = {"with", "containing", "including", "plus", "з", "із", "зі"}
+OBJ_TAIL = {"by", "on", "before", "until", "till", "at", "in", "the", "до", "не", "пізніше", "у", "в", "на"}
+OBJ_CLAUSE = {"that", "when", "once", "if", "which", "who", "because", "so", "will", "is", "are", "be", "starts",
+              "start", "що", "коли", "як", "якщо", "щоб", "буде", "почнеться"}
 TO_VERB = re.compile(r"\b(?:to\s+(?!you\b|them\b|us\b|me\b)\w+|щоб)\b", re.I | re.U)
 FIRST_PERSON = re.compile(r"\b(?:i|we|i'll|we'll|i'm|we're|let me|let's|let us|us|я|ми)\b", re.I | re.U)
 # review round 12: a date word taken from them is theirs ("I'll get a date from Boxwell and forward it", "дату від
@@ -947,7 +961,12 @@ class Guard:
                 if at is None and r.values & {"#price", "#budget"}:
                     at = self._new_value(PRICE_VALUE, sent, r)
                 if at is None and "#date" in r.values and dated and not question and not self._past(sent) and not own:
-                    at, date = dv.start(), True
+                    # review round 14: the first date that is not ours, never the day of our own note before it
+                    at, date = self._given_date(sent), True
+                    # and a date for a talk about the topic after it is none either ("... so we can discuss it on a
+                    # separate call next week")
+                    if at is not None and MEETING.search(re.split(r"[,;]", sent[:at])[-1]) and not STARTS.search(sent):
+                        at = None
                 # review round 2: the topic said before the value, not anywhere in the phrase ("On Phase 4 let's talk
                 # separately, I will send the recap by Friday" names no date for Phase 4)
                 if at is not None and len(r.topic & self._value_context(sents, i, at, r, date)) >= r.need:
@@ -1121,6 +1140,17 @@ class Guard:
         marks = self._date_marks(sent)
         if not marks:
             return False
+        sourced = self._sourced(sent)
+        return all(self._mark_ours(sent, at, value, sourced) for at, value in marks)
+
+    def _given_date(self, sent: str) -> Optional[int]:
+        """Review round 14: where the sentence names the first date value that is not ours ("I will send you the Phase 4
+        recap by Friday, and Phase 4 starts on Monday": Monday), None when every date value is ours."""
+        sourced = self._sourced(sent)
+        return next((at for at, value in self._date_marks(sent)
+                     if value and not self._mark_ours(sent, at, value, sourced)), None)
+
+    def _sourced(self, sent: str) -> Set[int]:
         sourced = set()                           # review round 12: "a date from Boxwell" is their date
         for key, rx in self.lex:
             if key == "date":
@@ -1130,25 +1160,46 @@ class Guard:
                     if f and not (f.group(1) and DATE_VALUE.match(f.group(1))) and \
                             not GIVE_YOU.search(sent[:m.start()]):
                         sourced.add(m.start())
-        for at, value in marks:
-            if not value and at in sourced:
-                continue
-            clause = CLAUSE_CUT.split(sent[:at])[-1]
-            ask = None
-            # the mark's own word too: "push Boxwell for a" + "date" (the clause ends where the mark starts)
-            for ask in ASK_DATE.finditer(clause + (sent[at:].split() or [""])[0]):
-                pass
-            # "We will ask Emily to start Phase 4 on Monday": the day of the work they are asked to do is not ours
-            if (ask is not None and not (value and TO_VERB.search(clause[ask.end():]))) or \
-                    (not value and THEIR_DATE.search(sent[:at])):
-                continue
-            cue = None
-            for cue in FOLLOWUP_DATE.finditer(clause):
-                pass
-            if value and cue is not None and ABOUT_AFTER.match(clause[cue.end():]):
-                continue
+        return sourced
+
+    def _mark_ours(self, sent: str, at: int, value: bool, sourced: Set[int]) -> bool:
+        if not value and at in sourced:
+            return True
+        clause = CLAUSE_CUT.split(sent[:at])[-1]
+        ask = None
+        # the mark's own word too: "push Boxwell for a" + "date" (the clause ends where the mark starts)
+        for ask in ASK_DATE.finditer(clause + (sent[at:].split() or [""])[0]):
+            pass
+        # "We will ask Emily to start Phase 4 on Monday": the day of the work they are asked to do is not ours
+        if (ask is not None and not (value and TO_VERB.search(clause[ask.end():]))) or \
+                (not value and THEIR_DATE.search(sent[:at])):
+            return True
+        cue = None
+        for cue in FOLLOWUP_DATE.finditer(clause):
+            pass
+        # review round 14: "send you a recap on the Boxwell export by Friday" is the day of our own note about it
+        return bool(value and cue is not None and (ABOUT_AFTER.match(clause[cue.end():]) or
+                                                   self._own_work_obj(clause[cue.end():])))
+
+    def _own_work_obj(self, obj: str) -> bool:
+        """Review round 14: the object between our follow-up verb and its date is our own note about the topic: a plain
+        noun phrase headed by a word of own_work ("you a recap on the Boxwell export", "the Phase 4 agenda", "підсумок
+        по Фазі 4"). Not the topic itself ("you Phase 4", "the Phase 4 plan"), a forbidden value in it ("a recap with
+        the release date", "the Phase 4 recap with the price", "40 hours"), or a clause ("a note that Phase 4 starts")."""
+        if not self.own_work or HOURS_VALUE.search(obj) or PRICE_VALUE.search(obj) or STARTS.search(obj) or \
+                self.terms(obj) & {"#date", "#price", "#hours", "#budget", "#free", "#estimate"}:
+            return False                          # "a note about Phase 4 starting on Monday" carries the date
+        words = TOKEN.findall(obj.lower())
+        if not words or set(words) & (OBJ_CLAUSE | OBJ_WITH):
             return False
-        return True
+        while words and (words[0] in OBJ_YOU or words[0] in {"to", "до"}):
+            words.pop(0)
+        while words and words[-1] in OBJ_TAIL:
+            words.pop()
+        head = words[:next((k for k, w in enumerate(words) if w in OBJ_PREP), len(words))]
+        if head and head[-1] == "up" and len(head) > 1:
+            head.pop()                             # "a follow-up on Phase 4"
+        return bool(head) and bool(self.own_work.fullmatch(head[-1]))
 
     def _they_date(self, sent: str, topic: Set[str]) -> bool:
         """Review round 9: the waiting party (or its work) is the subject of a future date in a clause with no "I" or
@@ -1240,8 +1291,14 @@ class Guard:
             chunk = OBJ_END.split(" " + rest + " ")[0]
             words = [w for w in TOKEN.findall(chunk) if w not in OBJ_FILL]
             if not words:
-                # "we are patching now": the subject is the sentence's own; "working on Monday on ..." names none
-                if not [w for w in TOKEN.findall(re.split(r"[,;:.!?]", rest)[0]) if w not in OBJ_FILL]:
+                # "we are patching now": the subject is the sentence's own; "working on Monday on ..." names none;
+                # review round 14: any be-verb counts now, so the subject must be "we" or the done fact itself ("The
+                # dashboard is updating now" is other work)
+                who = [w for w in TOKEN.findall(re.split(r"[,;:]", low[:m.start()])[-1])
+                       if w not in OBJ_FILL and w not in OBJ_PRON and w not in INPROG_WHO]
+                # "Gatewall is working on all servers" says it runs there: a named subject never "works on" a place
+                if not [w for w in TOKEN.findall(re.split(r"[,;:.!?]", rest)[0]) if w not in OBJ_FILL] and \
+                        (not who or (is_fact(who) and "working on" not in m.group())):
                     return True
                 continue
             if words[0] in OBJ_YOU and all(w in OBJ_YOU or w in OBJ_PRON for w in words):

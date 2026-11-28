@@ -19,7 +19,8 @@ Pacenote. Earlier versions are described in the commit messages and in
   `brief_rule` in the call's timing file); "today" and "yesterday" follow the date of the fact (otherwise the explicit
   date: "updated on March 12", and a version number such as "8.3" is never taken for a date); a fact done in the
   brief is never said as in progress (a negation that confirms it, "Gatewall is not in progress" or
-  "Nothing on Gatewall is in progress", stays), while a follow-up such as "I will update you on Monday" or "I will send the
+  "Nothing on Gatewall is in progress", stays, and an adverb or another subject hides nothing: "We are currently
+  patching the Gatewall servers", "Our team is still fixing it" and "Gatewall is still being updated" are cut), while a follow-up such as "I will update you on Monday" or "I will send the
   report once it is done" stays, and so does "If anything else comes up, we will fix it"; a date for other work next
   to a forbidden topic ("On Phase 4 let's talk separately, I will send the recap by Friday") is no slip, and neither
   is a value whose sentence names its own subject ("Phase 3 took 120 hours", "We spent 4 hours on Phase 2": a topic's
@@ -40,8 +41,9 @@ Pacenote. Earlier versions are described in the commit messages and in
   cut); a question in the brief ("Is the webhook fixed?") or a need ("must be
   fixed") is no done fact; a "do not mention" item keeps its short words ("UX-збої", "ключі на ML"), so a sentence
   about a key goal or a demo on the server is no longer cut for one shared stem; asking the vendor for a date ("I'll
-  ask Bluebird for a date tomorrow", "I'll follow up with Bluebird on the date", "I'll get a date from Bluebird") and the day of your own update about the topic ("I will update you on Phase 4
-  on Monday") are no promised date, while "Boxwell will approve it by Friday" now is, and so is our own delivery of the waiting party by a date ("We
+  ask Bluebird for a date tomorrow", "I'll follow up with Bluebird on the date", "I'll get a date from Bluebird") and the day of your own update or note about the topic ("I will update you on Phase 4
+  on Monday", "I will send you a recap on the Boxwell export by Friday") are no promised date ("We will send you
+  Phase 4 by Friday" and "a recap with the release date by Friday" still are), while "Boxwell will approve it by Friday" now is, and so is our own delivery of the waiting party by a date ("We
   will ship Bluebird by Friday"; "I will remind Bluebird tomorrow" and "I will send Bluebird the recap on Friday"
   stay); only a name the brief shows as
   one (inside a sentence, in capitals, in a Ukrainian sentence or right before "fixed") becomes a done, dated or

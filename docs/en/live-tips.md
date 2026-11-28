@@ -3336,7 +3336,10 @@ side) is checked against the brief before it is shown:
   longer label ("Client portal login fixed", "**Current state:**", "(Stand Up)") are none, so "We are working on it"
   is not cut and "yesterday" is not re-dated for them. A sentence that confirms the done fact by a negation stays
   ("Gatewall is not in progress", "Nothing on Gatewall is in progress anymore", "Ми більше не оновлюємо Gatewall"),
-  while "Gatewall is in progress" and "Gatewall is not in progress yet" (not started, so not done) are cut.
+  while "Gatewall is in progress" and "Gatewall is not in progress yet" (not started, so not done) are cut. An
+  adverb or another subject changes nothing: "We are currently patching the Gatewall servers", "Our team is still
+  fixing Gatewall", "We are in the middle of patching it" and "Gatewall is still being updated" are cut, while "We
+  are not currently patching Gatewall" and "We are done patching Gatewall" stay.
 - **No date for what waits on others.** For what the brief says is waiting on someone else (a vendor that does not
   answer, "waiting for their approval", "outside our control") no phrase promises a date ("I will get you a date for
   it today"); your own follow-up ("I will come back to you by Friday") stays. Asking them for a date ("I'll ask
@@ -3344,7 +3347,10 @@ side) is checked against the brief before it is shown:
   with Bluebird on the date", "We will push Bluebird for a date", "I'll get a date from Bluebird") and the day of
   your own update about the topic ("I will update you on Phase 4 on Monday", "I will come back to you on the Boxwell
   export by Friday") are no promised date, for this line and for "do not promise a date" and "do not name dates"
-  items alike; "We will send you Phase 4 by Friday" (the topic itself by a date) is cut. The vendor as the subject of
+  items alike, and so is the day of your own note about it ("I will send you a recap on the Boxwell export by
+  Friday", "I'll share the Phase 4 agenda by Friday", "Я надішлю підсумок по Фазі 4 до п'ятниці"); "We will send you
+  Phase 4 by Friday" (the topic itself by a date), "the Phase 4 plan by Friday" and a note that carries the value
+  ("a recap with the release date by Friday", "a note that Phase 4 starts on Monday") are cut. The vendor as the subject of
   a future date is cut too ("Boxwell will approve it by Friday", "The Boxwell export release date is March 20"), and so
   is your own delivery of them by a date ("We will ship Bluebird by Friday", "We will finish the Boxwell integration
   by Friday"), while a contact or your own message stays ("I will remind Bluebird tomorrow", "I will send Boxwell the
