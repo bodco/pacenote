@@ -70,6 +70,10 @@ OUTSIDE = re.compile(r"\bмовчить\b|\bне відповіда\w*|\bвід�
 DATE_DM = re.compile(r"(?<![\d.])(\d{1,2})\.(\d{1,2})(?:\.(\d{4}))?(?!\.?\d)")
 CONDITION = re.compile(r"\b(?:коли|як тільки|після того,? як|щойно|when|once|after|as soon as|if|якщо)\s+(?:\S+\s+){0,5}?$",
                        re.I | re.U)
+# review round 6: a sentence of the brief that asks, and the words before a done verb that make it a need or a plan
+ASKED = re.compile(r"\?[\W\d_]*$|^\W*(?:чи|is|are|was|were|did|does|whether)\b", re.I | re.U)
+NEEDED = re.compile(r"\b(?:must|should|needs? to|has to|have to|will|shall|is to|are to|має|мають|треба|потрібно|"
+                    r"необхідно|повинн\w*|слід|буде|будуть)\b(?:\s+\S+){0,2}?\s*$", re.I | re.U)
 DATE_ISO = re.compile(r"\b(20\d\d)-(\d\d)-(\d\d)\b")
 # review round 1: a version is no date ("оновлено до версії 8.3", "iOS build 2.3", "Node 20.11", "upgraded to 1.12")
 VERSION_BEFORE = re.compile(r"(?:\bv|\bver\.?|\bversions?|\bbuild|\breleases?|\bверсі\w*|\bреліз\w*|\bбілд\w*|\bзбірк\w*|"
@@ -170,12 +174,18 @@ STOP = {"the", "and", "for", "with", "that", "this", "from", "have", "has", "wil
         "показ", "говор", "підні", "обгов", "розпо", "внутр", "окрем", "задач", "наступ", "ніколи", "почут", "думку",
         "думка", "отрим", "спита", "hear", "get", "obtain", "ask", "agree", "узгод", "домов", "дізна", "представ",
         "red", "flag", "next", "step", "status", "стату"}
+# review round 6: short function words that never stay in a "do not mention" group ("креди на AI" is креди and AI)
+FUNC = {"на", "до", "за", "по", "від", "для", "під", "над", "при", "без", "із", "зі", "та", "чи", "це", "не", "ще",
+        "як", "що", "ми", "ви", "їх", "to", "of", "in", "on", "at", "by", "or", "an", "as", "is", "it", "we", "no", "if",
+        "be", "do", "so", "up"}
+ENDINGS = {"", "а", "я", "у", "ю", "і", "и", "е", "є", "о", "ї", "й", "ом", "ем", "єм", "ів", "їв", "ей", "ам", "ям",
+           "ами", "ями", "ах", "ях", "ою", "ею", "єю", "ій", "ої", "ий", "ого", "ому", "им", "их", "ими"}
 ASK_STOP = {"почут", "думку", "думка", "думає", "отрим", "спита", "узгод", "домов", "дізна", "hear", "get", "obtain",
             "ask", "agree", "learn", "find"}
 
 
 class Rule:
-    __slots__ = ("id", "kind", "text", "values", "topic", "need", "exc", "groups", "quote", "about", "allowed", "bound")
+    __slots__ = ("id", "kind", "text", "values", "topic", "need", "exc", "groups", "quote", "about", "allowed", "bound", "whole")
 
     def __init__(self, rid: str, kind: str, text: str, **kw):
         self.id, self.kind, self.text = rid, kind, text
@@ -188,6 +198,7 @@ class Rule:
         self.about: Set[str] = kw.get("about") or set()      # the names of its label ("Stripe: status"): the phrase needs one
         self.allowed: Set[str] = set()                        # values the brief gives as facts on other topics (h:30)
         self.bound: Set[str] = kw.get("bound") or set()      # its numbers written next to a topic word ("Фазу 4")
+        self.whole: Set[str] = kw.get("whole") or set()      # its Cyrillic words of 4 or 5 letters, written in full
 
     def brief(self) -> dict:
         return {"id": self.id, "kind": self.kind, "text": self.text[:100]}
@@ -305,6 +316,52 @@ class Guard:
                     out.add(w)
             elif len(w) >= 4 and w[:5] not in STOP and w not in STOP:
                 out.add(w[:5])
+        return out
+
+    def group_terms(self, text: str) -> Tuple[Set[str], Set[str]]:
+        """(the terms of a "do not mention" item, its words written in full). Review round 6: terms() drops a word under 3
+        Latin or 4 Cyrillic letters, so "QA-баги" and "креди на AI" left one stem that cut every sentence with it. A
+        short word of a hyphenated word and an acronym stay, as "~qa", "~чат", "~ai"; a function word ("на") never
+        does. A Cyrillic word of 4 or 5 letters is its own stem ("креди"): written in full, not cut. The rule keeps
+        that only for a one-word item, where the word alone cuts; a group of several keeps the stem ("кредити на AI")."""
+        out = self.terms(text)
+        for m in TOKEN.finditer(text or ""):
+            w = m.group()
+            low = w.lower()
+            if w[0].isdigit() or low in out or low in STOP or low in FUNC or len(w) < 2:
+                continue
+            short = len(w) < 3 or (CYR.search(w) and len(w) < 4)
+            hyph = text[m.start() - 1:m.start()] == "-" or text[m.end():m.end() + 1] == "-"
+            if short and (hyph or (w.isupper() and len(w) <= 4)):
+                out.add("~" + low)
+        # a name ("Майку") keeps its stem: its forms are other words of the brief's people
+        whole = {m.group().lower() for m in TOKEN.finditer(text or "")
+                 if CYR.search(m.group()) and 4 <= len(m.group()) <= 5 and m.group()[0].islower()
+                 and m.group().lower() in out}
+        return out, whole
+
+    @staticmethod
+    def _short_hits(sent: str, g: Set[str], whole: Set[str]) -> Set[str]:
+        """The short words and the whole words of a group a sentence names: a Latin one as a whole word ("QA", never
+        inside "aqua"), a Cyrillic one in its forms: its base and a noun ending ("чаті", "кредів", "багами"; not
+        "кредитною", "багато")."""
+        need = {t for t in g if t.startswith("~") or t in whole}
+        if not need:
+            return set()
+        out = set()
+        for w in (x.lower() for x in TOKEN.findall(sent or "") if not x[0].isdigit()):
+            for t in need:
+                b = t.lstrip("~")
+                if w == b:
+                    out.add(t)
+                elif CYR.search(b):
+                    # a 5-letter word drops its last vowel and then needs an ending ("креди": "кредів", never "кред");
+                    # a shorter one only gets one ("чат": "чаті"; "таке" is never "так")
+                    cut = len(b) == 5 and b[-1] in "аяуюіиеєоїй"
+                    base = b[:-1] if cut else b
+                    end = w[len(base):]
+                    if w.startswith(base) and end in ENDINGS and (end or not cut):
+                        out.add(t)
         return out
 
     def adjacent(self, text: str, keys: Optional[Set[str]] = None) -> Set[str]:
@@ -471,13 +528,13 @@ class Guard:
                                    bound=bound))
         elif kind == "say":
             obj = re.sub(r"\([^)]*\)", " ", obj)
-            groups = [self.terms(g) for g in re.split(r",|;|/|\s(?:і|й|та|and|or|або)\s", obj)]
-            groups = [g for g in groups if g]
+            parts = [self.group_terms(g) for g in re.split(r",|;|/|\s(?:і|й|та|and|or|або)\s", obj)]
+            groups = [g for g, _ in parts if g]
             if groups:
                 # "Stripe: we never call it a bug": a rule about "it" holds for the subject of its label only
                 pron = PRONOUN_OBJ.match(obj) or PRONOUN_END.search(before)
                 self.rules.append(Rule(rid, "mention", sent, groups=groups, about=self._names(label) if pron else set(),
-                                       bound=bound))
+                                       bound=bound, whole=set().union(*(w for g, w in parts if len(g) == 1))))
         else:
             if not topic and label:
                 topic = {t for t in self.terms(label) if t not in values} - exc
@@ -503,10 +560,14 @@ class Guard:
         if OUTSIDE.search(text):
             for sent in SENT.split(text):
                 if OUTSIDE.search(sent):
-                    who = self._names(sent) or self._names(label)
+                    # review round 6: any one name is enough ("Відповіді David (Brightpay) ... немає" is about
+                    # Brightpay alone too); a weekday or a month ("since Monday") and a state word ("Waiting") are none
+                    who = {n for n in self._names(sent) if n not in NOT_NAME | NOT_PRODUCT and not DONE.fullmatch(n)
+                           and not OPEN.fullmatch(n)}
+                    who = who or self._names(label)
                     if who:
                         self.rules.append(Rule(f"o{len(self.rules) + 1}", "outside", sent, values={"#date"},
-                                               topic=who, need=1 if len(who) == 1 else 2))
+                                               topic=who, need=1))
         if not subj:
             return
         self.subjects |= subj
@@ -514,13 +575,31 @@ class Guard:
             for s in subj:
                 self.open_terms.setdefault(s, set()).update(self.terms(full) - subj - self.people)
             return
-        d = DONE.search(full)
-        if not d or CONDITION.search(full[:d.start()]):
+        # review round 6: a question ("Is the Stripe webhook fixed?", "Чи виправлено ...?") and a need ("must be fixed",
+        # "має бути оновлено") state nothing done: the line is an open side, its dates no date of a done fact
+        parts: List[str] = []
+        for s in SENT.split(text):
+            if parts and not re.search(r"[^\W\d_]", s):
+                parts[-1] += " " + s              # "... fixed? 12.03": the date goes with its sentence
+            else:
+                parts.append(s)
+        stated = " ".join(s for s in parts if not ASKED.search(s))
+        asked = " ".join(s for s in parts if ASKED.search(s) and DONE.search(s))
+        sfull = (label + ": " + stated) if label else stated
+        if asked:                                  # "Export closed. Is the webhook fixed?": the webhook is open
+            for s in subj:
+                self.open_terms.setdefault(s, set()).update(self.terms(asked) - subj - self.people)
+        d = DONE.search(sfull)
+        if (not d and DONE.search(full)) or (d and NEEDED.search(re.split(r"[,;]", sfull[:d.start()])[-1])):
+            for s in subj:
+                self.open_terms.setdefault(s, set()).update(self.terms(full) - subj - self.people)
+            return
+        if not d or CONDITION.search(sfull[:d.start()]):
             return                                 # "when nginx is fixed, confirm in writing": not done yet
         self.done |= subj
         for s in subj:
-            self.done_terms.setdefault(s, set()).update(self.terms(full) - subj - self.people)
-        for d in self._dates(full):
+            self.done_terms.setdefault(s, set()).update(self.terms(sfull) - subj - self.people)
+        for d in self._dates(sfull):
             for s in subj:
                 self.dated.setdefault(s, set()).add(d)
 
@@ -625,7 +704,7 @@ class Guard:
                 if r.about and not r.about & phrase_terms:
                     continue                      # "Stripe: never call it a bug" is about Stripe only
                 for g in r.groups:
-                    hit = g & self.topic_terms(sent, g, r.bound, st)
+                    hit = ((g & self.topic_terms(sent, g, r.bound, st)) - r.whole) | self._short_hits(sent, g, r.whole)
                     rare = {t for t in hit if self.freq.get(t, 0) == 0}
                     # a name said only in the rule is enough when the rest of it is in the other language ("Snyk-скан"
                     # against an English phrase); "the Keyhaven discount" needs both words
@@ -889,7 +968,9 @@ def replay(md: Path, cfg: Optional[dict] = None) -> dict:
                 if g.check(out)[1]:
                     after += 1
         gist = re.sub(r"^[^\w\d]*", "", str(r.get("gist") or ""))
-        if gist and (r.get("kind") != "tip" or not out.strip()):     # as Engine.guard_phrase (review round 1)
+        # as Engine.guard_phrase (review round 1): an answer's gist, a tip's when its phrase was cut whole; review
+        # round 6: a tip that never had a phrase is not checked there, so it is not counted here
+        if gist and (r.get("kind") != "tip" or (r.get("phrase") and not out.strip())):
             gists += 1
             gout, glog = g.check(gist)
             if glog:

@@ -839,3 +839,95 @@ def test_an_error_in_the_goal_match_sends_no_card_and_breaks_nothing(tmp_path, m
     tips, timing = _out(tmp_path)
     assert not [t for t in tips if str(t.get("card", "")).startswith("brief-goal")]
     assert [s.get("error") for s in timing if s.get("outcome") == "brief_guard_error"] == ["ValueError"]
+
+
+# ---------- review round 6 ----------
+MENTION_BRIEF = "## Red lines\n- **Внутрішнє:** Не згадуємо ресурс-чат, QA-баги і креди на AI.\n"
+
+
+def test_a_short_word_of_a_mention_item_stays_in_its_group(cfg):
+    """Blocker: words under 3 Latin or 4 Cyrillic letters were dropped ("QA" of "QA-баги", "чат" of "ресурс-чат",
+    "AI"), so each group kept one stem and cut every sentence with it: a card payment, server resources, the bugs we
+    fixed. A short word of a hyphenated item and an acronym now stay in the group, and the group needs them."""
+    guard = bg.Guard(MENTION_BRIEF, DAY, cfg)
+    for phrase in ("Оплата кредитною карткою вже працює.", "Ми додамо ресурси на сервер.",
+                   "Ці баги з вашого листа ми виправили.", "Ми обговоримо це на дзвінку.", "We fixed the QA build."):
+        same(guard, phrase)
+    for phrase in ("Ми написали в ресурс-чат.", "У ресурс-чаті це вже є.", "QA-баги ми закрили вчора.",
+                   "Креди на AI ми вже купили."):
+        assert kept(guard, phrase) == "", phrase
+
+
+def test_a_word_the_rule_writes_in_full_matches_only_its_own_forms(cfg):
+    """A rule word of 4 or 5 letters is its own stem ("креди", "баги"): it matches its forms ("кредів"), not a longer
+    word that starts with it ("кредитною", "багатомовність"), and "таке" is never "Так". A name keeps its stem
+    ("Майку" is not "Майком"). Known limits, pinned: a 4-letter word gets endings only ("баги" misses "багами"), and a
+    longer word keeps its 5-letter stem, so "Не згадуємо кредити" still cuts "кредитною": the guard has no dictionary."""
+    guard = bg.Guard("- **Внутрішнє:** Не згадуємо креди. Не згадуємо баги. Емілі: таке не показувати.\n", DAY, cfg)
+    for phrase in ("Оплата кредитною карткою вже працює.", "Ми налаштували багатомовність.", "Так, дату треба зафіксувати.",
+                   "Із багами ми розібрались."):
+        same(guard, phrase)
+    for phrase in ("Ми витратили багато кредів.", "Баги ми розібрали.", "Таке ми не робимо."):
+        assert kept(guard, phrase) == "", phrase
+    assert kept(bg.Guard("- **Внутрішнє:** Не згадуємо кредити.\n", DAY, cfg), "Оплата кредитною карткою.") == ""
+    named = bg.Guard("- **Внутрішнє:** Не згадуємо Майку.\n", DAY, cfg)
+    assert [r.groups for r in named.rules] == [[{"майку"}]]
+    same(named, "Ми говорили з Майком про доступ.")
+    # a group of several words keeps the stem: "кредити на AI" is still the item "креди на AI"
+    assert kept(bg.Guard(MENTION_BRIEF, DAY, cfg), "Ми купили кредити на AI.") == ""
+
+
+VENDOR_BRIEF = """## Project context
+- **Fee plan:** Відповіді David (Brightpay) про fee plan ще немає.
+- **Test payment:** Waiting for the reply from Bluebird on the test payment.
+- **Export:** No answer from Boxwell since Monday.
+- **Sign-in:** Keyhaven (Sarah) has not replied yet.
+"""
+
+
+def test_a_vendor_named_with_its_contact_still_gets_no_date(cfg):
+    """Blocker: "Відповіді David (Brightpay) ..." made the topic {david, brightpay} and needed both names, so a date
+    promise for Brightpay alone passed. Any one name of the line is enough now, the vendor first or the contact
+    first; a weekday ("since Monday") or a state word ("Waiting") of the line is no name."""
+    guard = bg.Guard(VENDOR_BRIEF, DAY, cfg)
+    for phrase in ("I will get you a date for the Brightpay fee plan today.", "Brightpay will be live by Friday.",
+                   "Bluebird will be ready by Friday.", "Boxwell will be ready by Monday.",
+                   "Keyhaven will be live by Friday."):
+        assert kept(guard, phrase) == "", phrase
+    for phrase in ("I did not hear from Brightpay yet, I will come back to you by Friday.",
+                   "We are waiting on the invoice, I will send you the date by Friday.",
+                   "The report will be ready by Monday.", "Can we set a date for the Brightpay fee plan?"):
+        same(guard, phrase)
+
+
+@pytest.mark.parametrize("line", [
+    "Is the Brightpay webhook fixed?", "Чи виправлено вебхук Brightpay?", "Whether the Brightpay webhook is fixed",
+    "The Brightpay webhook must be fixed.", "The Brightpay webhook needs to be updated.",
+    "Вебхук Brightpay має бути оновлено.", "Brightpay export closed. Is the Brightpay webhook fixed?",
+])
+def test_a_question_or_a_must_in_the_brief_is_no_done_fact(cfg, line):
+    """Blocker: a question ("Is the Brightpay webhook fixed?") or a need ("must be fixed") put Brightpay among the done
+    subjects, and the truthful answer "The Brightpay webhook is not fixed yet." was cut whole. They are open now."""
+    guard = bg.Guard(f"## Project context\n- **Webhook:** {line} 12.03\n", DAY, cfg)
+    same(guard, "The Brightpay webhook is not fixed yet.")
+    assert DAY not in guard.dated.get("brightpay", set())
+
+
+def test_a_declared_done_fact_still_counts_next_to_a_question(cfg):
+    guard = bg.Guard("## Project context\n- **Webhook:** Brightpay webhook fixed. Is the export checked?\n", DAY, cfg)
+    assert "brightpay" in guard.done_subjects()
+    assert kept(guard, "The Brightpay webhook is not fixed yet.") == ""
+    # a question with no done verb on a done line leaves the fact done (acceptance 4)
+    asked = bg.Guard(BRIEF.replace("prod 12.03. [2]", "prod 12.03. Хто підтвердить Mike? [2]"), DAY, cfg)
+    assert asked.check("We are patching Gatewall now.")[0] == ""
+
+
+def test_the_replay_counts_no_headline_of_a_tip_that_had_no_phrase(tmp_path):
+    """The engine checks a tip's gist only when its phrase was cut whole; the replay counted every phrase-less tip."""
+    md = tmp_path / "2026-03-12-1100-demo.app.md"
+    md.write_text("# Live transcript: demo\n\n- Start: 2026-03-12 11:00:00\n", encoding="utf-8")
+    call_layout.sidecar(tmp_path / md.name[:-3], ".brief.md").write_text(BRIEF, encoding="utf-8")
+    row = {"kind": "tip", "at": "11:20:10", "gist": "Phase 4 is about 30 hours."}
+    call_layout.sidecar_mk(tmp_path / md.name[:-3], ".tips.jsonl").write_text(json.dumps(row) + "\n", encoding="utf-8")
+    res = bg.replay(md)
+    assert res["gists"] == 0 and res["gists_broke"] == 0

@@ -3265,7 +3265,11 @@ side) is checked against the brief before it is shown:
   cut, "Phase 3 took 120 hours" or "The Gatewall upgrade took 6 hours" is not. A date for a talk about the topic
   ("let's meet / talk / sync on Phase 4 next week", "let's discuss Phase 4 next week", "Про Фазу 4 поговоримо
   наступного тижня") is no date of the topic. The number of a topic counts only next to its word ("Phase 4",
-  "Phases 3 and 4", "4 фаза"): "We spent 4 hours on Phase 2" says nothing about Phase 4.
+  "Phases 3 and 4", "4 фаза"): "We spent 4 hours on Phase 2" says nothing about Phase 4. A "do not mention" item
+  keeps its short words: in "Не згадуємо ресурс-чат, QA-баги і креди на AI" the group is "ресурс" with "чат", "QA"
+  with "баги", "креди" with "AI" (a function word such as "на" is dropped), and a sentence must name the whole
+  group, so "Ми додамо ресурси на сервер" or "Ці баги ми виправили" stay. A one-word item of 4 or 5 letters
+  ("Не згадуємо креди") matches its own forms ("кредів"), not a longer word ("кредитною").
 - **Dates.** "Today" and "yesterday" in a sentence about a fact the brief dates (a fix done on March 12) stay only when
   they match the call date; otherwise the explicit date replaces them ("updated yesterday" on a call of March 12 about
   that fix becomes "updated on March 12"). Only a sentence about the dated fact itself is re-dated: "Stripe closed
@@ -3277,10 +3281,14 @@ side) is checked against the brief before it is shown:
 - **Done is done.** A fact the brief gives as done (a server updated, a webhook removed) is never said as in progress
   ("we are patching it now"). An open side of the same service the brief names (the price sync of a billing service
   next to its fixed webhook) is not touched, and neither is a follow-up on other work for that service ("I will
-  update you on it on Monday", "we are working on its documentation", "I will send the report once it is done").
+  update you on it on Monday", "we are working on its documentation", "I will send the report once it is done"). A
+  question in the brief ("Is the webhook fixed?", "Чи виправлено ...?") or a need ("must be fixed", "має бути
+  оновлено", "will be updated") is not a done fact: "The webhook is not fixed yet" stays.
 - **No date for what waits on others.** For what the brief says is waiting on someone else (a vendor that does not
   answer, "waiting for their approval", "outside our control") no phrase promises a date ("I will get you a date for
-  it today"); your own follow-up ("I will come back to you by Friday") stays.
+  it today"); your own follow-up ("I will come back to you by Friday") stays. Any one name of that line is enough: a
+  line that names the vendor and its contact ("No answer from David (Brightpay) yet") covers "Brightpay will be live
+  by Friday" too.
 - **Your goal.** When the other side opens the topic of the brief's goal (the "Goal" line, or the line that says
   "main goal"), a card "🎯 Your ask: ..." reminds you of it, at most once in 5 minutes. Not on your own line or a
   teammate's, and not on an interview call.
@@ -3306,7 +3314,7 @@ of 24.11 it changed 9 of 66 phrases: 8 sentences cut (hours and dates named for 
 with a date or an estimate for it, a date promised for a vendor that does not answer, "we are patching it now" for a
 fix done that day) and 1 "yesterday" re-dated, plus 3 of 10 checked headlines (answers that named the hours of the
 next phase). No card was dropped. Only the rows the engine checks live are counted (tips and answers, not other
-cards). A second pass over the guarded phrases finds no break; that pass uses the same
+cards; a tip's headline only when its phrase was cut whole, as live). A second pass over the guarded phrases finds no break; that pass uses the same
 rules, so it shows the guard is consistent, not that it finds every break.
 
 ### 14.1z2 Change a call's project, Prepare again, a fuller Quick, Help improve Pacenote (0.10.1, beta)
