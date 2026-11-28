@@ -467,6 +467,112 @@ row's text, not the items. The `fb-links-only` case is that store with its extra
 copies of the store, so a hide or a store change never reaches the other measures. Run time with both sets (the
 results' `seconds`): A 16 s (the `prep` block 9 s, no build-level runs), B 92 s (80 s), C 119 s (92 s).
 
+## G3 S2B: walk roots and the linked limit tuned on the 12.4 gate (2026-11-28)
+
+PB-53-S2B tunes the selection on the measured 12.4 gate, one change at a time. Two product settings change in
+`rules/evidence.yaml` `prep:` (and `related.PREP_DEFAULTS`): `roots` 6 to 12 (every seed is a walk root) and `linked`
+10 to 12 (the "Linked facts" section). One order changes in `related.select`: the walk starts from the people on the
+invite, then the other seeds in seed order. The seeds themselves, their claims and the topic query keep the order of
+spec 5.2 step 2. The bench's own walk arguments (6, 6, k) are unchanged, so every gold v2 column stays. The gate is
+unchanged. Fix round 1 (below) adds three changes: a row that renders the same text as a kept row of its source is
+dropped, `per_source` 2 to 3, `linked` 12 to 14, and the prep gold's ledger row moves to version 2.
+
+**Starting point.** The "C 3 of 9" in the S2B brief is the selection without the taken list (`prep.selection`). The
+gate is measured through the build, and there C already found 7 of 9 hop facts (B 0 of 9), so the hop line passed
+before this step. Four other lines failed: v1 coverage, reason validity, PM choices and the ledger case.
+
+Variants (prep gold, through the build; small and scale gave the same counts wherever both were run):
+
+| Variant | Sets | C hop facts | Reason valid | PM rows | Failing 12.4 lines per set |
+|---|---|---:|---:|---:|---|
+| main (`-pb53s2r12`): roots 6, linked 10, seed order | both | 7/9 | 6/7 | 0/3 | 4: v1, reason, PM, ledger |
+| roots 12 only | small | 7/9 | 6/7 | 0/3 | 4 (Mike is walked; his 3 one-hop items fill the linked places and the two hop facts rank 11th and 12th) |
+| linked 12 only | both | 7/9 | 6/7 | 0/3 | 4 (Mike is still the 8th seed, never walked) |
+| roots 12 and linked 12 | both | 9/9 | 8/9 | 3/3 | 3: v1, reason, ledger |
+| people first (seed list reordered), roots 6, linked 12 | both | 9/9 | 9/9 | 3/3 | 2: v1, ledger |
+| people first in the walk only, roots 6, linked 12 | both | 9/9 | 9/9 | 3/3 | 2: v1, ledger |
+| **kept: roots 12, people first in the walk only, linked 12** | both | **9/9** | **9/9** | **3/3** | **2: v1, ledger** |
+
+Roots 12 and roots 6 give the same numbers once the people on the invite walk first. Roots 12 stays because spec 5.2
+step 3 walks "from each seed": with 6 roots, a series with 2 people on the invite and 4 open tasks would never walk
+its decisions or the entities its note names (those seeds come last), and the walk is still capped by `nodes` (40
+cards; the most any target used here is 20).
+
+B-prep is 0 of 9 in every variant (B has no seeds and no walk), so the hop line reads C 9 of 9 against B + 4 = 4:
+**PASS on both sets**. Why the walk order also fixes the reason line: with the series' task first, `pg-tax-rates` is
+reached from the task "send a sample invoice file for item 13", whose long name the path repeats, and the 160
+character cut removed the path's end ("Globex tax engine"). Walking Sarah (on the invite) first reaches Globex item
+13 from her: "Linked to Sarah (Sarah is on the invite) through: Sarah -> owns -> Globex item 13 -> depends_on ->
+Globex tax engine". The reason format and its limit are unchanged, so a hop reached first from a seed with a long name
+can still lose its path's end to the cut; on this gold no hop fact does, and the format is a follow-up, not part of
+this step. A second side effect: the section limits now add up to 22 (12 linked, 4 passages, 6 topic sentences)
+against the 20-item cap, so with every section full up to 2 topic sentences lose their place (facts come first). No
+target came near it (C at most 16 items).
+
+With the kept variant above (first round), A, B and C were unchanged and the 12.4 gate still failed on 2 lines per
+set, the same 2 on both sets (C's block at most 16 items then):
+
+- **Prep coverage v1, C 18 of 20** (A 16, B 19, scale B 17). C missed `w-freeze` (Acme weekly) and
+  `t-item13-waiting` (Acme technical sync). Both are text hits cut by the per-source limit (2 items per store source,
+  spec 5.3), not by the walk: in the v1 Acme weekly build `w-freeze` ("Acme has a change freeze from December 15",
+  rank 1.96) came after its source's 2 items; in the v1 Acme technical sync build "So item 13 is waiting for client
+  confirmation." (rank 1.35) came after its source's 2 items (3.5 and 2.35).
+- **Snapshot after revoke, ledger case (rv-ledger)**: its X, "Will do, every Monday.", is said only in the Oct 27
+  Acme weekly call, whose notes and transcript are series sources A already reads. So the build drops X as taken
+  ("drop what preparation already has", spec 5.2 step 6) and the row's `present_before` could not hold through the
+  build. The state-only and log-then-compact cases passed.
+
+### Fix round 1: one row per text, 3 items per source, 14 linked facts, prep gold version 2
+
+**Ledger case: prep gold version 2.** The gold file says a change after S2 is a new version, so `gold_prep.yaml` is
+now `version: 2` (`gold_sha256` 729e1dade608..., was 8dc486f823ef...). Only row 4's `rv-ledger` changes. Its X is
+now "I will send the IdP metadata file for item 13.", said only in the Nov 12 Acme technical sync transcript. That is
+another series, not a source A reads for Acme weekly. The call's notes and the register word the task without "I
+will" (checked by `test_rv_ledger_x_rests_on_the_one_call_it_hides`). The sequence, the tombstone check, the drop of
+taken items and `present_before` are unchanged. The old X was not wrong for the store; it could never be selected by
+a build that, rightly, does not repeat A. No hop chain changes, and no gate changes.
+
+**v1 coverage: the per-source cut.** A dump of C's blocks showed exact copies: two rows of one source that render the
+same text. On Acme weekly, "I will send the pilot timeline by Thursday." took both places of the Oct 20 transcript (two
+claims of one task, its due date and its owner, quoted from the same line with the same reason); on Acme technical
+sync, "I will rotate the API signing key this week." did the same in its source (due date and owner again); on Globex
+weekly a claim and an edge on one line were a third pair. `related.cut` now drops such a copy before it takes any
+place. The same words from another source, or with another reason line, stay. An item the PM unticked counts as
+shown from the start, so its copy under another `item_id` does not bring it back (PM edits win), and it is left out of
+the text score scale, so the other items keep their ranks. Variants, measured one at a time (small set first, the kept
+one on both sets; "fail" in the PM column is the failed row 3 line):
+
+| Variant | Sets | Gold prep | C v1 | C hop facts | Reason valid | PM rows | Failing 12.4 lines per set |
+|---|---|---|---:|---:|---:|---|---|
+| per_source 3 only (no dedup, linked 12) | small | v1 | 18/20 | 7/9 | 7/7 | fail | 3: v1, PM, ledger |
+| dedup only (per_source 2, linked 12) | small | v2 | 18/20 | 9/9 | 9/9 | 3/3 | 1: v1 (the Oct 20 transcript's next items, ranked 2.28, still come before `w-freeze`); the ledger passes |
+| dedup, per_source 3 | small | v2 | 19/20 | 7/9 | 7/7 | fail | 1: PM (third items of a source push hop facts out of the 12 linked places) |
+| dedup, per_source 3, linked 13 | small | v2 | 19/20 | 8/9 | 8/8 | fail | 1: PM |
+| **kept: dedup, per_source 3, linked 14** | both | v2 | **19/20** | **9/9** | **9/9** | **3/3** | **0: PASS** |
+
+The 19th v1 fact is `t-item13-waiting` (a third item of the Nov 10 Acme weekly transcript). C still misses
+`w-freeze`: the Oct 20 transcript holds 3 items ranked above it. C is not below A on any v1 target (Acme weekly
+7 and 6, Globex 5 and 4, Acme technical sync 7 and 6).
+
+Results: `results/{A,B,C}-2026-11-28-pb53s2b.json` (both sets, gold prep version 2). A deep diff of each against
+`-pb53s2r12`, leaving out the `prep` block, the label and the timing fields, is empty: **A, B and C unchanged**. The
+12.4 gate **PASSES on the small and the scale set** (17 and 18 lines). Through the build: hop facts C 9 of 9, B 0
+(B + 4 = 4); reason valid 9/9; v1 A/B/C 16/19/19 of 20 (scale 16/17/19); quotes valid B 48/48 (60/60), C 61/61
+(71/71); ledger, state-only and log-then-compact cases pass; PM rows 3/3; fallback 4/4. Prep block, small set (scale
+in brackets): selection without the taken list C 4 of 9, B 0 of 9; C's block at most 18 items, 4,486 chars (4,484),
+6,949 with headers (6,972); B's at most 20 items, 5,549 chars (6,063); most prompt growth 7,167 (7,190) of the
+allowed 15,300; scale selection p95 B 77.8 ms, C 92.7 ms; code sha `e4e9561b18f221a9`. The section limits now add up to 24 (14 + 4 + 6) against
+the 20-item cap, so with every section full up to 4 topic sentences give way; no target reached 20 items.
+
+One reported (not gated) number differs from main: "repeated from A (b)", items whose every quote is also somewhere in
+A's pack, is 2 on the small set and 1 on the scale set (main's `-pb53s2r12`: 0). It came with the first round (the
+first-round results already had 2 and 1), not with this fix round. Each is "Northpoint owner: David." of
+`item-13-sso-user-mapping.md`, a short line whose words also appear in A's pack. The gated line (the gold's `in_a`
+facts in the block) stays 0.
+
+No hop chain was reworked: every chain starts at a person on the invite or at an entity the call's note names, which
+a real request would rank as a seed.
+
 ## PB-73: client scope after the call (variant A, 2026-11-25)
 
 The register written from the after-call notes now takes the call's client from the client scope its Meeting Sheet

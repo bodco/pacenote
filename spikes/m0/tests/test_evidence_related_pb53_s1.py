@@ -396,7 +396,7 @@ def test_budget_section_limits_hold(env):
     assert sum(len(k["text"]) for k in kids) <= 12000
     assert sum(len(PR.source_block(k, k["text"])) for k in kids) <= 15000
     assert sum(1 for i in b["items"] if i["section"] == "passages") <= 4
-    assert sum(1 for i in b["items"] if i["section"] == "linked") <= 10
+    assert sum(1 for i in b["items"] if i["section"] == "linked") <= REL.load_prep()["linked"] == 14   # 10 until S2B
 
 
 @pytest.mark.parametrize("route", ["codex", "code"])

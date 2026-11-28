@@ -100,18 +100,18 @@ prep:
   chars: 12000              # rendered item texts of the whole block
   chars_with_headers: 15000 # the block measured through source_block() (the route's header per item)
   items: 20
-  linked: 10                # seed claims and hops
+  linked: 14                # seed claims and hops (10 until PB-53-S2B)
   passages: 4               # text search snippets
   topic_sentences: 6
   topics: 2
   seeds: 12
   hops: 2                   # the walk's depth (Budget.hops)
   nodes: 40                 # entity cards per selection
-  roots: 6                  # walk roots and frontier per hop
+  roots: 12                 # walk roots: every seed, invite people first (6 until PB-53-S2B)
   frontier: 6
   k: 40                     # text search candidate bound (B and C alike)
   ms: 3000
-  per_source: 2             # items per store source across the block
+  per_source: 3             # items per store source across the block (2 until PB-53-S2B)
   reason_chars: 160
   quote_chars: 300
   passage_chars: 900

@@ -5,6 +5,13 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Project memory in call preparation: better picks for the related evidence (GraphRAG G3 S2B, PB-53).** Still
+  behind the flag `evidence_store` (off by default); with it off nothing changes. With it on, the links are followed
+  from the people on the invite first and from every starting point of the call (before: the first 6), the block holds
+  up to 14 linked facts (was 10) and up to 3 items from one file or call (was 2), and the same quote with the same
+  reason from one source is shown once, not twice. On the G0 benchmark this finds all 9 linked facts (9 of 9, B 0)
+  and 19 of the 20 facts preparation needs (was 18), on the small and the scale project; the block stays inside its
+  12,000-character and 20-item limits.
 - **Volya layouts for group 1: Home, the menu bar and the screens opened from Home (PB-77, step 4 of 4).** With Volya on,
   the header of Home rebuilds itself in a narrow window (down to its 680 pt minimum): first the buttons become icons and
   the problems a count, then the header takes two rows, so New call, Settings and the other actions always stay on screen,
