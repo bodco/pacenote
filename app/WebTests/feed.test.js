@@ -966,5 +966,18 @@ test('PB-101: custom blocks travel with the verbatim ones and keep their custom 
   assert.ok(verbatimHtml(v[1].text).includes('☐ SSO: Confirm Okta'));
 });
 
+// PB-107 review round 2: the window holds the same "card" name back for 10 minutes, so the engine names each goal
+// card by its line; a second goal card 6 minutes later is shown, a repeat of one name is not.
+test('PB-107: each goal card has its own name and passes', () => {
+  let t = NOW;
+  const f = new Feed({ setState: () => {}, tr, now: () => t });
+  const goal = (stamp) => ({ kind: 'card', card: 'brief-goal-' + stamp, uid: 'goal' + stamp, level: 'orange',
+    gist: '\u{1F3AF} Your ask: the support contract', t: '10:00:10', at: '10:00:10' });
+  assert.strictEqual(f.cardPasses(goal('100010')), true);
+  t += 6 * 60 * 1000;
+  assert.strictEqual(f.cardPasses(goal('100610')), true);
+  assert.strictEqual(f.cardPasses(goal('100610')), false);
+});
+
 console.log(`feed tests: ${passed} passed, ${failures} failed`);
 process.exit(failures ? 1 : 0);
