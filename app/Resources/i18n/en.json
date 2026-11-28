@@ -22,6 +22,7 @@
  "continue.failed": "Could not continue the call: {why}",
  "continue.gone": "The call's transcript was moved or deleted, so it cannot be continued.",
  "continue.unknown": "the recorder did not start",
+ "continue.refused": "the recorder could not use this call's transcript",
  "menubar.planCall": "Plan an upcoming call…",
  "menubar.showTips": "Show tips",
  "menubar.pause": "Pause or resume tips",

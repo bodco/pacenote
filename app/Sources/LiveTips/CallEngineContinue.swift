@@ -108,7 +108,8 @@ extension CallEngine {
             runRebuild(file: r.file)
         }
         AppLog.app("continue: failed call=\(AppLog.stem(r.file)) \(why.prefix(200))")
-        let text = why.isEmpty ? L("continue.unknown") : String(why.prefix(200))
+        // the recorder's refusal is an English service line (the log keeps it): the PM reads it in the window language
+        let text = why.isEmpty ? L("continue.unknown") : why.hasPrefix("resume refused") ? L("continue.refused") : String(why.prefix(200))
         notify(L("continue.failed", ["why": text]), level: .error)
     }
 

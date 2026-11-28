@@ -392,6 +392,14 @@ Then:
   run's rows), matched by row text and occurrence. A part 2 row cannot be byte-identical to a part 1 row: every row
   starts with its wall-clock second and part 2 starts after part 1 ended. No change needed.
 - Everything else (standby, mute, pause, prompter) behaves as a normal start.
+- **Inbox from its size (fix round 2).** `.inbox.jsonl` continues too and keeps everything part 1's window wrote. A
+  normal start reads it from byte 0; on resume `begin_resume` takes its size before the first status (and before the
+  window is launched), and the recorder's inbox poll (`read_inbox`) starts there. Without it part 1's pause and resume,
+  language and mic switches, SOS and Start were applied again in part 2 (service lines after the marker, a part 1 that
+  ended paused started part 2 paused). Part 1's line edits were applied at part 1's close, so nothing is lost. A
+  language or mic switch made in part 1 does not carry into part 2: part 2 starts from the call's start request, as a
+  normal start does, and the PM switches again in the window if needed (a choice, kept simple on purpose). The app
+  writes nothing to the inbox before it spawns the recorder. T25 checks it.
 
 App side (`CallEngine.start`, `:209-214`): `req["resume_file"] = file` only on Continue.
 
@@ -874,6 +882,7 @@ CoreChecks functions in `app/Sources/CoreChecks/` against `LiveTipsCore`.
 | AC15 | `test_normal_call_keeps_two_similar_but_different_items` | pytest | (fix round 1) the real `--from-call` runs of `decision_notion` and `risk_notion` on a call with no resume marker: three pairs that `commitments.similar` matches ("Use Stripe for EU payments" / "... US payments" and two more) give one page each; `test_continued_call_from_call_keeps_new_similar_items_apart`: on a continued call a reworded part 1 item gets no page, two new similar part 2 items get one each |
 | AC10 | `test_resumed_run_converges_after_a_failed_subpage_add` | pytest | (fix round 1) a 130-block transcript: the second add to the new sub-page fails; the partial sub-page is already listed in `transcript_pages`, and the next `--resumed` run leaves exactly one live sub-page of this call |
 | 2.9 | feed test "the call timer of a continued call counts from resumed_at" | node | (fix round 1) a status with `resumed_at` gives `startedAt` from it; without it, from `started_at` |
+| AC6, 2.3 | T25 `test_resume_never_replays_part1_window_commands` | pytest | (fix round 2) a part 1 inbox with pause on and off, a language and a mic switch, SOS, Start and a final pause: `begin_resume` gives its size and `read_inbox` from there gives nothing; a line the window appends in part 2 is read, a half-written one waits; a normal start reads all seven lines from 0; `main()` on resume takes the offset of this call's inbox before the first status |
 | AC16 | T23 i18n and docs | gate | the i18n check (keys in en and uk), `em_dash_lines` lint on added lines, docs EN/UK both changed (manual review in the Review step) |
 
 ## 3.2 Proof that the tests fail on the old code

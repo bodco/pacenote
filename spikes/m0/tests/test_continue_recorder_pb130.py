@@ -195,3 +195,65 @@ def test_resume_keeps_the_earlier_parts_languages(T, call, monkeypatch):
     share.call_t0 = 0.0
     assert T.save_call_languages(md, share, 1000.0, T.prior_languages(md))
     assert saved == {"secs": {"uk": 600.0, "en": 100.0}, "dom": "uk"}
+
+
+def _part1_inbox(T, md):
+    """What the tips window wrote in part 1 (tips.js post('setting', ...) and the text lines): pause on and off, a
+    language and a microphone switch, SOS and Start; part 1 ended paused."""
+    inbox = T.call_layout.sidecar_of(md, ".inbox.jsonl")
+    inbox.parent.mkdir(parents=True, exist_ok=True)
+    rows = [{"t": "14:31:00", "kind": "setting", "key": "tips_paused", "value": "on"},
+            {"t": "14:32:00", "kind": "setting", "key": "tips_paused", "value": "off"},
+            {"t": "14:33:00", "kind": "setting", "key": "call_lang", "value": "uk"},
+            {"t": "14:34:00", "kind": "setting", "key": "mic_device", "value": "builtin"},
+            {"t": "14:35:00", "text": "sos"},
+            {"t": "14:36:00", "kind": "setting", "key": "go", "value": "on"},
+            {"t": "14:39:00", "kind": "setting", "key": "tips_paused", "value": "on"}]
+    inbox.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    return inbox
+
+
+def test_resume_never_replays_part1_window_commands(T, call):
+    """Review r1 blocker (AC6, spec 2.3, R4): the recorder reads the inbox from the size part 1 left, so a part 1 pause,
+    language or mic switch, SOS or Start is not applied again in part 2 (no service lines after the marker, part 2 does
+    not start paused). A command the window writes in part 2 is still read."""
+    proj, md, timing = call
+    inbox = _part1_inbox(T, md)
+    r = T.begin_resume(md, timing, 0.0)
+    assert r["inbox_from"] == inbox.stat().st_size
+    assert T.read_inbox(inbox, r["inbox_from"]) == ([], r["inbox_from"])
+    with open(inbox, "a", encoding="utf-8") as f:
+        f.write(json.dumps({"t": "14:50:00", "kind": "setting", "key": "tips_paused", "value": "on"}) + "\n")
+        f.write('{"t": "14:50:01", "text": "half')      # half-written: waits for the next poll
+    lines, pos = T.read_inbox(inbox, r["inbox_from"])
+    assert len(lines) == 1 and json.loads(lines[0])["t"] == "14:50:00"
+    assert T.read_inbox(inbox, pos) == ([], pos)
+
+
+def test_a_normal_start_still_reads_the_inbox_from_the_start(T, call, tmp_path):
+    """AC15: a normal call reads every window command (offset 0), as before; a resume without an inbox starts at 0."""
+    proj, md, timing = call
+    inbox = _part1_inbox(T, md)
+    lines, pos = T.read_inbox(inbox, 0)
+    assert len(lines) == 7 and pos == inbox.stat().st_size
+    assert T.read_inbox(tmp_path / "missing.inbox.jsonl", 0) == ([], 0)
+    inbox.unlink()
+    assert T.begin_resume(md, timing, 0.0)["inbox_from"] == 0
+
+
+def test_main_takes_the_inbox_offset_before_the_first_status(T, call, tmp_path, monkeypatch):
+    """main() on resume takes the offset of this call's inbox sidecar before the first status (and the window)."""
+    proj, md, timing = call
+    inbox = _part1_inbox(T, md)
+    seen = []
+    real = T.begin_resume
+
+    def spy(*a):
+        seen.append(real(*a))
+        return seen[-1]
+    monkeypatch.setattr(T, "begin_resume", spy)
+    st, _, rc = _run_main_to_first_status(T, tmp_path, monkeypatch, {
+        "project_dir": str(proj), "title": "Weekly sync with Northwind", "stem_suffix": ".app", "ui_lang": "en",
+        "resume_file": str(md)})
+    assert rc is None and st["inbox_file"] == str(inbox)
+    assert seen and seen[0]["inbox_from"] == inbox.stat().st_size

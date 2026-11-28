@@ -1153,6 +1153,10 @@ def begin_resume(out: Path, timing: Path, at: float) -> dict:
     n = the `resumed` events already there + 1. Returns {"n", "last_seq", "started"}."""
     last, done = timing_state(timing)
     n = done + 1
+    try:    # part 1's window commands (pause, language, mic, SOS, go) were applied in part 1: part 2 reads after them
+        inbox_from = call_layout.sidecar_of(out, ".inbox.jsonl").stat().st_size
+    except OSError:
+        inbox_from = 0
     text = out.read_text(encoding="utf-8", errors="replace")
     started = header_start(text)
     sep = "" if text.endswith("\n\n") else ("\n" if text.endswith("\n") else "\n\n")
@@ -1163,7 +1167,25 @@ def begin_resume(out: Path, timing: Path, at: float) -> dict:
     timing.parent.mkdir(parents=True, exist_ok=True)
     with open(timing, "a", encoding="utf-8") as f:
         f.write(json.dumps({"event": "resumed", "n": n, "after_seq": last, "t": hhmmss(at)}) + "\n")
-    return {"n": n, "last_seq": last, "started": started}
+    return {"n": n, "last_seq": last, "started": started, "inbox_from": inbox_from}
+
+
+def read_inbox(inbox: Path, pos: int) -> tuple[list[str], int]:
+    """The complete lines the tips window appended to the inbox after byte `pos`, and the offset after them; a
+    half-written last line waits for the next poll. ([], pos) when there is nothing new or no file."""
+    try:
+        size = inbox.stat().st_size
+    except OSError:
+        return [], pos
+    if size <= pos:
+        return [], pos
+    with open(inbox, "rb") as f:
+        f.seek(pos)
+        chunk = f.read()
+    cut = chunk.rfind(b"\n")
+    if cut < 0:
+        return [], pos
+    return chunk[:cut].decode("utf-8", errors="replace").splitlines(), pos + cut + 1
 
 
 def resumed_rows(publish, named: Path):
@@ -5960,7 +5982,7 @@ def main() -> int:
     # Ukrainian mid-call let English in: "I'll hold that.", Polish lines); "mix" is Ukrainian with English.
     LANG_SETS = {"uk": ("uk", [], ["uk"]), "en": ("en", [], ["en"]),
                  "mix": ("uk", ["uk", "en"], ["uk", "en"])}
-    inbox_pos = [0]
+    inbox_pos = [resume["inbox_from"] if resume else 0]     # PB-130: a continued part never replays part 1's commands
 
     def speaker_status() -> None:
         if tracker is None:
@@ -5972,21 +5994,11 @@ def main() -> int:
         status.update(f)
 
     def apply_window_settings() -> None:
-        try:
-            size = inbox_file.stat().st_size
-        except OSError:
+        lines, inbox_pos[0] = read_inbox(inbox_file, inbox_pos[0])
+        if not lines:
             return
-        if size <= inbox_pos[0]:
-            return
-        with open(inbox_file, "rb") as f:
-            f.seek(inbox_pos[0])
-            chunk = f.read()
-        cut = chunk.rfind(b"\n")
-        if cut < 0:
-            return
-        inbox_pos[0] += cut + 1
         changed = False
-        for raw in chunk[:cut].decode("utf-8", errors="replace").splitlines():
+        for raw in lines:
             try:
                 d = json.loads(raw)
             except Exception:  # noqa: BLE001
