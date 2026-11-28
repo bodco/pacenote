@@ -2553,10 +2553,53 @@ def prep_pm_choices(ctx: dict, gp: dict, gold: dict, store: str) -> dict:
     return {"rows": rows, "exclude_unmatched": unmatched}
 
 
+SHEET_FILE_SUFFIXES = (".sheet.md", ".brief.md", ".cards.json", ".facts.json", ".agenda.json", ".sheet.sources.json")
+
+
+def sheet_fact_build(req: dict, route: str, path: str, kids: List[dict], phrases: List[str],
+                     exclude: List[str]) -> List[str]:
+    """PB-53 G3 S5: a build whose answer states one fact per child row holding a phrase, each citing that row alone
+    (a fact resting only on the item). Returns the facts' texts."""
+    rows = [c for c in kids if has_phrase(c["text"], phrases)]
+    facts = [{"label": "Revoke check", "text": "Revoke check fact {} rests on one item only.".format(i + 1),
+              "source_ids": [c["id"]], "locator": {"quote": "rests"}, "status": "found"} for i, c in enumerate(rows)]
+    if facts:
+        prep_build(req, route, path, exclude=exclude,
+                   responder_answer=json.dumps({"goal": "", "blocks": {"overview": facts}}))
+    return [f["text"] for f in facts]
+
+
+def sheet_facts_left(base: str, texts: List[str]) -> int:
+    """How many of these facts any sheet file of the stem still holds: the facts of .sheet.json and every
+    .sheet.v{n}.json, and a line of the Markdown, brief, cards, facts, agenda or report file."""
+    if not texts:
+        return 0
+    stem = os.path.basename(base)
+    n = 0
+    for d in REL._sheet_dirs(base):
+        try:
+            names = sorted(os.listdir(d))
+        except OSError:
+            continue
+        for name in names:
+            if not name.startswith(stem + "."):
+                continue
+            p = Path(d) / name
+            if name == stem + ".sheet.json" or re.match(re.escape(stem) + r"\.sheet\.v\d+\.json$", name):
+                sh = json.loads(p.read_text(encoding="utf-8"))
+                n += sum(1 for b in sh.get("blocks") or [] for f in b.get("facts") or [] if f.get("text") in texts)
+            elif name[len(stem):] in SHEET_FILE_SUFFIXES:
+                txt = p.read_text(encoding="utf-8")
+                n += sum(1 for t in texts if t in txt)
+    return n
+
+
 def prep_revoke(ctx: dict, gp: dict, gold: dict, work: Path) -> List[dict]:
     """Row 4: each case on its own copy of the store. Build (the snapshot is written), check the fact is in the
     snapshot (present_before), hide the call (state-only pass; or queued in the log under the project lock and applied
-    by an index pass that compacts the log; or the ledger sequence of 7.5), then read the files again."""
+    by an index pass that compacts the log; or the ledger sequence of 7.5), then read the files again. S5: also the
+    sheet files of the stem, every version: 0 facts resting only on the hidden call's items (`sheet_left`), after a
+    build that stated such facts (`sheet_before`)."""
     by_id = {t["id"]: t for t in gp["targets"]}
     route0 = gold.get("route", "codex")
     out = []
@@ -2579,6 +2622,9 @@ def prep_revoke(ctx: dict, gp: dict, gold: dict, work: Path) -> List[dict]:
             if r.get("sequence"):
                 row.update(ledger_case(r, req, route0, path, kids, k, ctx["pm_excluded"]))
             else:
+                texts = sheet_fact_build(req, route0, path, kids, r["gone"], ctx["pm_excluded"])
+                base = B.base_of(got["req"])
+                row["sheet_before"] = sheet_facts_left(base, texts)
                 st = ES.Store.open(path=path)
                 try:
                     if r["how"] == "state_only_pass":
@@ -2598,7 +2644,9 @@ def prep_revoke(ctx: dict, gp: dict, gold: dict, work: Path) -> List[dict]:
                 doc = json.loads(snap) if snap else {}
                 row["left"] = [p for p in r["gone"] if has_phrase(snap, [p])] + ([k] if k in snap else [])
                 row["removed"] = len(doc.get("removed") or [])
+                row["sheet_left"] = sheet_facts_left(base, texts)
                 row["pass"] = bool(snap) and not row["left"] and row["removed"] > 0 and \
+                    row["sheet_before"] > 0 and row["sheet_left"] == 0 and \
                     (r["how"] == "state_only_pass" or (row.get("queued") == "queued" and row["ingest_ok"]
                                                        and row["log_compacted"]))
         out.append(row)
@@ -2615,13 +2663,16 @@ def ledger_case(r: dict, req: dict, route: str, path: str, kids: List[dict], k: 
     fact = {"label": "X", "text": r["x"][0], "source_ids": [x["id"]], "locator": {"quote": r["x"][0]}, "status": "found"}
     prep_build(req, route, path, exclude=exclude, responder_answer=json.dumps({"goal": "", "blocks": {"overview": [fact]}}))
     refresh = dict(req, options={"blocks": ["agenda"]})
-    prep_build(refresh, route, path, exclude=exclude, evidence={"exclude_items": [iid]}, refresh=True,
-               responder_answer=json.dumps({"blocks": {}}))
+    kept = prep_build(refresh, route, path, exclude=exclude, evidence={"exclude_items": [iid]}, refresh=True,
+                      responder_answer=json.dumps({"blocks": {}}))
+    base = B.base_of(kept["req"])
+    before = sheet_facts_left(base, [fact["text"]])
     st = ES.Store.open(path=path)
     try:
         IG.apply_state(st, hidden_calls=[k])
     finally:
         st.close()
+    after = sheet_facts_left(base, [fact["text"]])          # S5: the reconcile cleaned every version, X unselected
     got = prep_build(refresh, route, path, exclude=exclude, evidence={"exclude_items": [iid]}, refresh=True,
                      responder_answer=json.dumps({"blocks": {}}))
     rows = [s for s in (got["sheet"] or {}).get("sources") or [] if str(s.get("id") or "").startswith(REL.CHILD_PREFIX)]
@@ -2632,7 +2683,9 @@ def ledger_case(r: dict, req: dict, route: str, path: str, kids: List[dict], k: 
     except (OSError, ValueError):
         led = {}
     tomb = bool(((led.get("items") or {}).get(iid) or {}).get("removed"))
-    return {"left": left, "tombstone": tomb, "pass": bool(rows) and not left and tomb}
+    after = max(after, sheet_facts_left(base, [fact["text"]]))
+    return {"left": left, "tombstone": tomb, "sheet_before": before, "sheet_left": after,
+            "pass": bool(rows) and not left and tomb and before > 0 and after == 0}
 
 
 def prep_build_set(ctx: dict, gp: dict, gold: dict, gold2: dict, site: str, work: Path) -> dict:

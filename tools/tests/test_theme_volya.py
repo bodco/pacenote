@@ -14,13 +14,14 @@ import pytest
 ROOT = Path(__file__).absolute().parents[2]
 APP = ROOT / "app"
 SRC = APP / "Sources" / "LiveTips"
-THEME = SRC / "PNTheme.swift"
-TOKENS = SRC / "PNTheme+Tokens.swift"
+PKG = ROOT / "Packages" / "PacenoteDesign" / "Sources" / "PacenoteDesign"   # PB-144: themes and shared components
+THEME = PKG / "PNTheme.swift"
+TOKENS = PKG / "PNTheme+Tokens.swift"
 CSS = APP / "Resources" / "tips" / "tokens.css"
 TIPS_CSS = APP / "Resources" / "tips" / "tips.css"
 TIPS_JS = APP / "Resources" / "tips" / "tips.js"
 FONTS = APP / "Resources" / "Fonts"
-VOLYA_SRC = ROOT / "design" / "volya" / "themes.volya.js"
+VOLYA_SRC = ROOT / "design" / "themes" / "themes.volya.js"
 
 
 def swift_theme(name):
@@ -275,7 +276,7 @@ def test_every_big_literal_display_size_is_capped_in_volya():
     through PNTheme.numSize (title-sized in Volya). Titles (titleWeight or listed in BIG_TITLES) are not numbers.
     Limit: only literal sizes inside homeDisplay( are seen; a size passed in a variable or parameter is not."""
     bad, calls = [], []
-    for f in sorted(SRC.glob("*.swift")):
+    for f in sorted(SRC.glob("*.swift")) + sorted(PKG.glob("*.swift")):   # PB-144: the package holds moved views
         for arg, line in display_size_args(f.read_text()):
             calls.append(arg)
             if "numSize(" in arg or not any(int(n) > 36 for n in re.findall(r"\b\d+\b", arg)):
@@ -366,18 +367,9 @@ def test_ukrainian_screenshot_pass_stays_classic_and_roadbook():
     assert "uk" in cond and ".broadsheet" in cond and ".volya" in cond, cond
 
 
-# --- the generator: the Volya source is in the repo; --check passes where the Roadbook/Broadsheet source is present ---
+# --- the generator: every theme source is in the repo (PB-144: design/themes), so --check always runs ---
 
 def test_generator_is_up_to_date():
-    themes = Path(os.environ.get("PACENOTE_THEMES_JS", ROOT.parent / "research" / "redesign-src" / "_themes.js"))
-    if not themes.exists():
-        for parent in ROOT.parents:      # a worktree under private/wt: the workspace's research folder
-            cand = parent / "research" / "redesign-src" / "_themes.js"
-            if cand.exists():
-                themes = cand
-                break
-    if not themes.exists():
-        pytest.skip("research/redesign-src/_themes.js is not on this machine")
     assert VOLYA_SRC.exists()
-    r = subprocess.run([sys.executable, str(ROOT / "scripts" / "gen-theme.py"), str(themes), "--check"], capture_output=True, text=True)
+    r = subprocess.run([sys.executable, str(ROOT / "scripts" / "gen-theme.py"), "--check"], capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr

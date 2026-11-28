@@ -298,7 +298,10 @@ technical sync (Nov 19) and the late client's Initech kickoff (Nov 20). Each has
 `in_a` facts A already carries (never repeated in the block), `future` facts, and the leak lists of gold v2. The
 file also holds the rows for the PM's choices (an unticked file in five path forms, a file whose fact another source
 also states, an unticked item), the revoke after build (state-only pass, log then index pass and compact, the ledger
-case) and the four readiness cases.
+case) and the four readiness cases. Since G3 S5 the revoke rows also read the sheet files of the stem: a build states
+one fact per item of the hidden call, citing that item alone (`sheet_before`, more than 0), and after the hide no
+`.sheet.json`, `.sheet.v{n}.json`, Markdown, brief, cards, facts, agenda or report file holds one (`sheet_left`, 0;
+the gold file is unchanged). On 28.11: 6 and 0 for each row of the small set; 12, 12 and 6, and 0, on the scale set.
 
 **Why an overlay.** On the frozen fixture the decisions, the risk and all register tasks but one carry no graph
 edge; extraction entities and people do (the one task with edges is Globex's "send a sample invoice file for item

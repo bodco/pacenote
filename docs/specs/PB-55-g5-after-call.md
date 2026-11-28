@@ -96,7 +96,12 @@ this stays exactly as on main. With the flag on, before G5 runs, `callnotes._car
 events of that register (and of the call folder when the app passed the `.named.md` from `.work/`) into the
 project's register (`call_layout.live_folder`, `live/commitments.jsonl`), the one G5, the store and the Tracker read.
 So a task ticked done in the window stays done, a window item is compared like a notes item, and the call folder's
-register is left as it is. The copy is idempotent (an event already there is never written twice). Review round 1
+register is left as it is. The copy is idempotent (an event already there is never written twice). A copied edit
+that comes from the notes (`source: notes`, a due) or from Rewrite notes (`source: rewrite`, an owner) is left out
+when the project's register already has a due on the item (also through a `same` alias) or the PM's own edit of
+that field (due or owner) there, so a rerun never replaces what the PM set on the call page (review round 4). This is
+narrower than `migrate_owners`' "touched" (any hand edit, drop, done or reopen), which is enough for the hand-set
+owner case. Review round 1
 had moved `_register_tasks` itself to the project's register for every call; review round 3 found this split the
 window's items from the notes' tasks and changed the flag-off register, so it was reverted. The engine keeps its
 `register_dir`: pointed at the project's register it would feed the live agenda (`open_items`, not client-scoped)

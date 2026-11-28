@@ -24,7 +24,7 @@ from pathlib import Path
 
 from . import call_language, call_layout, prompt_additions as PA
 from .transcript import hms_to_s, muted_spans
-from typing import List
+from typing import Dict, List
 
 PART_CHARS = 25_000
 LANGS = call_language.NAMES
@@ -584,14 +584,34 @@ def _carry_register(md: Path, call: str, reg: Path) -> int:
     call's events of that register (and of the call folder when the app passed the .named.md from .work/) are copied
     into the project's register, the one G5, the store and the Tracker read, so the window's items and ticks and the
     notes' tasks are one task there. Idempotent: an event already in the project's register is never written twice;
-    the call folder's register is left as it is. Returns the number of events copied."""
+    the call folder's register is left as it is. A notes due edit is left out when the item there already has a due
+    or the PM edited its due, a Rewrite notes owner edit when the PM edited its owner there (call page), so a rerun
+    never replaces what the PM set by hand (review PB-55 round 4). Returns the number of events copied."""
     from . import commitments as CM
     dirs = [md.parent] + ([md.parent.parent] if md.parent.name == call_layout.WORK_DIR else [])
 
     def key(e: dict) -> str:
         return json.dumps(dict({"v": 1}, **e), ensure_ascii=False, sort_keys=True)
 
-    have = {key(e) for e in CM.read_events(reg)}
+    before = CM.read_events(reg)
+    have = {key(e) for e in before}
+    items = {str(x): it for it in CM.fold(before) for x in (it.get("ids") or [it.get("id")])}
+    hand: Dict[str, set] = {}               # id -> fields the PM edited by hand in the project's register
+    for e in before:
+        if e.get("op") == "edit" and e.get("source") not in ("notes", "rewrite", "g5"):
+            hand.setdefault(str(e.get("id")), set()).update(f for f in ("due", "owner") if e.get(f) is not None)
+
+    def kept_there(e: dict) -> bool:
+        if e.get("op") != "edit" or e.get("source") not in ("notes", "rewrite"):
+            return False
+        it = items.get(str(e.get("id")))
+        if not it:
+            return False                     # first run: the item is new there, the call folder's value goes in
+        ids = [str(x) for x in (it.get("ids") or [it.get("id")])]
+        set_by_hand = set().union(*(hand.get(x, set()) for x in ids))
+        return ((e.get("due") is not None and (bool(it.get("due")) or "due" in set_by_hand))
+                or (e.get("owner") is not None and "owner" in set_by_hand))
+
     new: List[dict] = []
     for d in dirs:
         if CM.path_for(d).resolve() == CM.path_for(reg).resolve():
@@ -599,7 +619,7 @@ def _carry_register(md: Path, call: str, reg: Path) -> int:
         evs = CM.read_events(d)
         ids = {str(e.get("id")) for e in evs if e.get("op") == "add" and CM.call_key(e.get("call")) == CM.call_key(call)}
         for e in evs:
-            if (str(e.get("id")) in ids or str(e.get("to") or "") in ids) and key(e) not in have:
+            if (str(e.get("id")) in ids or str(e.get("to") or "") in ids) and key(e) not in have and not kept_there(e):
                 have.add(key(e))
                 new.append(e)
     CM.append(reg, new)

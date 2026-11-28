@@ -361,10 +361,12 @@ public struct SheetSource: Codable, Equatable, Identifiable {
     public var itemKind: String?
     public var saidAt: String?
     public var readiness: String?
+    // PB-53 G3 (S5): on the parent row, how many facts were removed from this sheet with their source (a revoke)
+    public var removedFacts: Int?
     enum CodingKeys: String, CodingKey, CaseIterable {
         case id, n, type, uri, path, title, chars, access, used, reason, pass, auto, why, deck, parent, days, folder, block, read, readiness
         case sizeTokens = "size_tokens", accessReason = "access_reason", fixAction = "fix_action", modifiedAt = "modified_at"
-        case itemID = "item_id", itemKind = "item_kind", saidAt = "said_at"
+        case itemID = "item_id", itemKind = "item_kind", saidAt = "said_at", removedFacts = "removed_facts"
     }
 }
 

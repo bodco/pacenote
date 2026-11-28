@@ -1015,10 +1015,7 @@ def _ev_rows(sheet: dict, ev: dict, ev_kids: set, notes: List[str], scope, gone:
         if not sid.startswith(REL.CHILD_PREFIX):
             continue
         if sid in gone:
-            for k in ("title", "reason", "modified_at", "said_at", "path", "uri", "text", "left_out"):
-                s.pop(k, None)
-            s.update(title="", reason=REL.LINES["gone"], used="skipped", why=[], type="evidence_item",
-                     parent=REL.PARENT_ID)
+            REL.blank_row(s)
         elif sid not in ev_kids:
             continue                    # a row of an earlier build the ledger still vouches for: kept as it was
         elif s.pop("left_out", None):
@@ -1672,6 +1669,11 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
         REL.drop_items(ev.get("snapshot"), {i[len(REL.CHILD_PREFIX):] for i in ev_held})
         gone = REL.write_snapshot(ev, sheet, base, (req.get("project") or {}).get("root") or req.get("root") or "")
         _ev_rows(sheet, ev, ev_kids, notes, req.get("_client_scope"), gone)
+        # S5 (owner answer (a), 25.11): a fact kept from the previous sheet that rests only on removed items goes
+        dropped = REL.drop_facts(sheet, ev.get("tombstones") or set())
+        if dropped:
+            REL.drop_traces(sheet, set(dropped), {t for _i, t in dropped if t})
+            notes[-1] = next(s["reason"] for s in sheet["sources"] if s.get("id") == REL.PARENT_ID)
     n = next_version(base)
     sheet.setdefault("versions", []).append({"n": n, "built_at": checked, "route": asker.route, "model": asker.model or "",
                                              "note": "refresh" if old else ("first build" if n == 1 else "rebuild")})

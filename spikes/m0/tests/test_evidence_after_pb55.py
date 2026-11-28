@@ -580,6 +580,85 @@ def test_flag_on_window_items_and_notes_tasks_of_a_live_call_are_one_task_in_the
     assert len(CM.read_events(str(proj / "live"))) == n
 
 
+def _flag_on_first_run(proj: Path):
+    cf, md, out, notes = _in_call_folder(proj)
+    _window_of(cf)
+    CN._register_tasks(md, notes, ["David"])
+    ev = json.dumps({"features": {"evidence_store": True}, "evidence": {"store": store_of(proj)}})
+    CN._what_changed(out, md, notes, "en", ev)
+    return md, out, notes, ev
+
+
+def _demo(proj: Path) -> dict:
+    return [i for i in CM.load(str(proj / "live")) if "demo room" in i["text"]][0]
+
+
+DEMO_DUE = "### Action items\n- [11:03:05] **David**: book the demo room for the January review (due: Friday)"
+
+
+def test_a_notes_due_reaches_the_projects_register_when_nobody_set_one(proj):
+    """Control for the rerun rule below: a window task with no due gets the notes' due in the project's register."""
+    md, out, notes, ev = _flag_on_first_run(proj)
+    notes2 = notes.replace("### Action items", DEMO_DUE, 1)
+    CN._register_tasks(md, notes2, ["David"], rewrite=True)
+    CN._what_changed(out, md, notes2, "en", ev)
+    assert _demo(proj).get("due") == "Friday"
+
+
+def test_a_rerun_never_replaces_a_due_the_pm_set_by_hand(proj):
+    """Bug (review PB-55 round 4): the PM set the due on the call page (project's register), the notes were written
+    again with another due; the call folder's register had none, so its notes due edit was copied over the PM's."""
+    md, out, notes, ev = _flag_on_first_run(proj)
+    live = str(proj / "live")
+    CM.append(live, [{"op": "edit", "id": _demo(proj)["id"], "due": "Monday", "at": CM.now_iso()}])
+    notes2 = notes.replace("### Action items", DEMO_DUE, 1)
+    CN._register_tasks(md, notes2, ["David"], rewrite=True)
+    CN._what_changed(out, md, notes2, "en", ev)
+    assert _demo(proj).get("due") == "Monday"
+    n = len(CM.read_events(live))
+    CN._what_changed(out, md, notes2, "en", ev)
+    assert len(CM.read_events(live)) == n                                  # a second rerun copies nothing
+
+
+def test_a_rerun_never_replaces_a_due_the_pm_set_on_the_joined_earlier_task(proj):
+    """The PM's due sits on the earlier task G5 joined this call's task to; a notes due on this call's id (an alias
+    there) does not replace it either."""
+    cf, md, out, notes = _in_call_folder(proj)
+    line = [ln for ln in notes.splitlines() if "item 13" in ln and ln.startswith("- [")][0]
+    bare = line.split(" (due:")[0]
+    notes = notes.replace(line, bare, 1)                                  # this call's task first comes with no due
+    out.write_text(notes, encoding="utf-8")
+    CN._register_tasks(md, notes, ["David"])
+    ev = json.dumps({"features": {"evidence_store": True}, "evidence": {"store": store_of(proj)}})
+    CN._what_changed(out, md, notes, "en", ev)
+    live = str(proj / "live")
+    joined = [i for i in CM.load(live) if "item 13" in i["text"] and len(i.get("ids") or []) > 1][0]
+    CM.append(live, [{"op": "edit", "id": joined["ids"][0], "due": "Monday", "at": CM.now_iso()}])
+    notes2 = notes.replace(bare, bare + " (due: Friday)", 1)
+    CN._register_tasks(md, notes2, ["David"], rewrite=True)
+    assert any(e.get("source") == "notes" and e.get("due") == "Friday" for e in CM.read_events(str(md.parent)))
+    CN._what_changed(out, md, notes2, "en", ev)
+    got = [i for i in CM.load(live) if joined["ids"][0] in (i.get("ids") or [i["id"]])][0]
+    assert got.get("due") == "Monday"
+
+
+def test_a_rerun_never_replaces_an_owner_the_pm_set_by_hand(proj):
+    """Same path for the owner: Rewrite notes moves an untouched task to the new speaker name (migrate_owners) in the
+    call folder's register, which does not know the PM's owner edit made on the call page."""
+    md, out, notes, ev = _flag_on_first_run(proj)
+    live = str(proj / "live")
+    item = [i for i in CM.load(live) if CM.in_call(i, GLOBEX) and i.get("owner") not in ("", "me")][0]
+    CM.append(live, [{"op": "edit", "id": item["id"], "owner": "Emily", "at": CM.now_iso()}])
+    owner = item["owner"]
+    notes2 = notes.replace("**" + owner + "**", "**Mike**")
+    assert notes2 != notes
+    CN._register_tasks(md, notes2, ["David"], rewrite=True)
+    assert any(e.get("source") == "rewrite" for e in CM.read_events(str(md.parent)))   # the call folder moved it
+    CN._what_changed(out, md, notes2, "en", ev)
+    got = [i for i in CM.load(live) if item["id"] in (i.get("ids") or [i["id"]])][0]
+    assert got.get("owner") == "Emily"
+
+
 def test_flag_on_a_named_transcript_meets_the_windows_tick_under_other_words(proj):
     """With the .named.md from .work/ the notes' tasks land in .work/, the window's in the call folder: the notes'
     wording of a task ticked done in the window is still one task, done, in the project's register."""

@@ -1,13 +1,23 @@
 #!/usr/bin/env python3
-"""Pacenote theme token generator (redesign, block 1).
+"""Pacenote theme generator: the one place the themes are built from (PB-144).
 
-Reads the design source `research/redesign-src/_themes.js` (the Roadbook and Broadsheet palettes and style
-parameters, the same file the canvas boards are built from) and the Volya source in this repo,
-`design/volya/themes.volya.js` (PB-74, from the Volya handoff spec), and writes:
+Source (in git, the only copy): design/themes/
+  _themes.js        Roadbook and Broadsheet palettes and style parameters (the canvas boards embed this file)
+  themes.volya.js   Volya Light and Dark (PB-74, from the Volya handoff spec)
+  _web.js           Classic on the web and the web-only tokens (radii, borders, hero type)
 
-  app/Sources/LiveTips/PNTheme+Tokens.swift   PNTheme.roadbookDark / roadbookLight / broadsheetLight / broadsheetDark /
-                                              volyaLight / volyaDark
+Writes:
+  Packages/PacenoteDesign/Sources/PacenoteDesign/PNTheme+Tokens.swift   PNTheme.roadbookDark / roadbookLight /
+                                              broadsheetLight / broadsheetDark / volyaLight / volyaDark
   app/Resources/tips/tokens.css               the block between the GENERATED markers (data-style x data-theme)
+  design/themes/web/theme.css                 the web console theme (scripts/gen_web_theme.py)
+  design/themes/web/webtheme_tokens.py        the same palettes as a dict, plus the email skin
+  Packages/PacenoteDesign/themes.lock         the package version and the hash of the source it was built from
+
+A changed source needs a new package version: the generator stops when the source hash differs from themes.lock while
+Packages/PacenoteDesign/VERSION is still the version in the lock (bump VERSION and add a CHANGELOG section first). It
+also stops when a bumped VERSION has no "## VERSION" section in Packages/PacenoteDesign/CHANGELOG.md, and when
+themes.lock is missing or unreadable (restore it from git).
 
 The tokens added with Volya (panel, glass, tile, shadows, the radii of spec 3.4) exist for every style; Roadbook and
 Broadsheet take the defaults of tok() below, which keep them as they were (square, no shadow).
@@ -15,20 +25,26 @@ Broadsheet take the defaults of tok() below, which keep them as they were (squar
 Classic is not generated: it is the look the app had (PNTheme.classic in PNTheme.swift and the :root block of
 tokens.css), so "Classic without regressions" stays true by construction.
 
-Usage:  python3 scripts/gen-theme.py [path/to/_themes.js] [--check]
-  --check  exit 1 when the generated files differ from what is on disk (for CI and for the ship checklist)
-Default source: <repo>/../research/redesign-src/_themes.js (the Bodco/Pacenote workspace layout), or
-$PACENOTE_THEMES_JS. The Volya source: <repo>/design/volya/themes.volya.js, or $PACENOTE_VOLYA_THEMES_JS.
+Usage:  python3 scripts/gen-theme.py [--check]
+  --check  exit 1 when a generated file differs from what is on disk (CI, the ship checklist, tools/tests)
 """
-import os
+import hashlib
 import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gen_web_theme  # noqa: E402
+
 REPO = Path(__file__).resolve().parents[1]
-SWIFT_OUT = REPO / "app" / "Sources" / "LiveTips" / "PNTheme+Tokens.swift"
+THEMES_DIR = REPO / "design" / "themes"
+THEMES_SRC = THEMES_DIR / "_themes.js"
+VOLYA_SRC = THEMES_DIR / "themes.volya.js"
+WEB_SRC = THEMES_DIR / "_web.js"
+PACKAGE = REPO / "Packages" / "PacenoteDesign"
+SWIFT_OUT = PACKAGE / "Sources" / "PacenoteDesign" / "PNTheme+Tokens.swift"
+LOCK = PACKAGE / "themes.lock"
 CSS_OUT = REPO / "app" / "Resources" / "tips" / "tokens.css"
-VOLYA_SRC = REPO / "design" / "volya" / "themes.volya.js"
 BEGIN, END = "/* BEGIN GENERATED THEMES (scripts/gen-theme.py, do not edit) */", "/* END GENERATED THEMES */"
 
 
@@ -148,7 +164,7 @@ def swift_theme(name, style, dark, t):
     # PN.C.danger is error TEXT in today's screens and Volya's #D92D20 is 4.47:1 on its page; the spec's danger for
     # borders and icons is --pn-danger in tokens.css)
     lines = [
-        f"    static let {name} = PNTheme(",
+        f"    public static let {name} = PNTheme(",
         f"        style: .{style}, dark: {'true' if dark else 'false'},",
         f"        bg: {req(t,'bg')}, surface: {req(t,'surface')}, surface2: {req(t,'surface2')}, frame: {req(t,'frame')},",
         f"        ink: {req(t,'ink')}, ink2: {req(t,'ink2')}, ink3: {req(t,'ink3')},",
@@ -247,19 +263,46 @@ def css_block(style, mode, t):
     return f'[data-style="{style}"][data-theme="{mode}"]{{\n' + "\n".join(v) + "\n}"
 
 
+def source_hash(paths) -> str:
+    """sha256 over the theme source files, in a fixed order (names included, so a renamed file counts)."""
+    h = hashlib.sha256()
+    for p in paths:
+        h.update(p.name.encode() + b"\0" + p.read_bytes() + b"\0")
+    return h.hexdigest()
+
+
+def lock_text(version: str, sha: str) -> str:
+    return f"version {version}\nsource-sha256 {sha}\n"
+
+
+def lock_problem(version: str, sha: str, lock: str, changelog: str = ""):
+    """None when the lock may be (re)written for this version and source hash, else the reason it may not.
+    A missing or unreadable lock (for example with merge conflict markers) stops the generator too: the lock is in
+    git, and writing a new one over it would turn the version guard off."""
+    m = re.fullmatch(r"version (\S+)\nsource-sha256 ([0-9a-f]{64})\n", lock or "")
+    if not m:
+        return ("Packages/PacenoteDesign/themes.lock is missing or unreadable: restore it from git (git checkout -- "
+                "Packages/PacenoteDesign/themes.lock), then run the generator again")
+    if m.group(1) == version and m.group(2) != sha:
+        return (f"the theme source changed but Packages/PacenoteDesign/VERSION is still {version}: bump it and add a "
+                "CHANGELOG section, then run the generator again")
+    if m.group(1) != version and not re.search(r"^## " + re.escape(version) + r"$", changelog, re.M):
+        return (f"Packages/PacenoteDesign/VERSION is {version} but Packages/PacenoteDesign/CHANGELOG.md has no "
+                f"'## {version}' section: add it, then run the generator again")
+    return None
+
+
 def main():
-    args = [a for a in sys.argv[1:] if not a.startswith("--")]
     check = "--check" in sys.argv
-    src_path = Path(args[0]) if args else Path(os.environ.get("PACENOTE_THEMES_JS", REPO.parent / "research" / "redesign-src" / "_themes.js"))
-    c = parse_js(src_path.read_text())
-    c.update(parse_js(Path(os.environ.get("PACENOTE_VOLYA_THEMES_JS", VOLYA_SRC)).read_text()))
+    c = parse_js(THEMES_SRC.read_text())
+    c.update(parse_js(VOLYA_SRC.read_text()))
     sets = [("roadbookDark", "roadbook", True, "rbD"), ("roadbookLight", "roadbook", False, "rbL"),
             ("broadsheetLight", "broadsheet", False, "bsL"), ("broadsheetDark", "broadsheet", True, "bsD"),
             ("volyaLight", "volya", False, "vlL"), ("volyaDark", "volya", True, "vlD")]
     for _, _, _, k in sets:
-        assert k in c, f"{k} not found in {src_path}"
+        assert k in c, f"{k} not found in {THEMES_DIR}"
 
-    swift = ["// GENERATED by scripts/gen-theme.py from research/redesign-src/_themes.js and design/volya/themes.volya.js.",
+    swift = ["// GENERATED by scripts/gen-theme.py from design/themes/_themes.js and design/themes/themes.volya.js.",
              "// Do not edit by hand: change the design source and run the script again (python3 scripts/gen-theme.py).",
              "", "import SwiftUI", "", "extension PNTheme {"]
     swift += [swift_theme(n, s, d, c[k]) + "\n" for n, s, d, k in sets]
@@ -278,16 +321,28 @@ def main():
     else:
         css_new = css.rstrip("\n") + "\n\n" + css_gen + "\n"
 
-    cur_swift = SWIFT_OUT.read_text() if SWIFT_OUT.exists() else ""
+    web = gen_web_theme.outputs(THEMES_SRC.read_text(), WEB_SRC.read_text())
+    version = (PACKAGE / "VERSION").read_text().strip()
+    sha = source_hash([THEMES_SRC, VOLYA_SRC, WEB_SRC])
+    lock_cur = LOCK.read_text() if LOCK.exists() else ""
+    files = [(SWIFT_OUT, swift_text), (CSS_OUT, css_new), (LOCK, lock_text(version, sha))] + list(web.items())
+
     if check:
-        if cur_swift != swift_text or css != css_new:
-            print("generated theme files are out of date: run python3 scripts/gen-theme.py")
+        stale = [str(p.relative_to(REPO)) for p, new in files if not p.exists() or p.read_text() != new]
+        if stale:
+            print("generated theme files are out of date (" + ", ".join(stale) + "): run python3 scripts/gen-theme.py")
             sys.exit(1)
         print("theme files are up to date")
         return
-    SWIFT_OUT.write_text(swift_text)
-    CSS_OUT.write_text(css_new)
-    print(f"wrote {SWIFT_OUT.relative_to(REPO)} and {CSS_OUT.relative_to(REPO)} from {src_path}")
+    changelog = (PACKAGE / "CHANGELOG.md").read_text() if (PACKAGE / "CHANGELOG.md").exists() else ""
+    problem = lock_problem(version, sha, lock_cur, changelog)
+    if problem:
+        print(problem)
+        sys.exit(2)
+    for p, new in files:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(new)
+    print("wrote " + ", ".join(str(p.relative_to(REPO)) for p, _ in files) + f" from {THEMES_DIR.relative_to(REPO)}")
 
 
 if __name__ == "__main__":
