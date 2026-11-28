@@ -33,9 +33,9 @@ from . import search as SE
 from . import store as S
 
 RULES_DIR = Path(__file__).resolve().parents[4] / "rules"
-PREP_DEFAULTS = {"chars": 12000, "chars_with_headers": 15000, "items": 20, "linked": 12, "passages": 4,
+PREP_DEFAULTS = {"chars": 12000, "chars_with_headers": 15000, "items": 20, "linked": 14, "passages": 4,
                  "topic_sentences": 6, "topics": 2, "seeds": 12, "hops": 2, "nodes": 40, "roots": 12, "frontier": 6,
-                 "k": 40, "ms": 3000, "per_source": 2, "reason_chars": 160, "quote_chars": 300, "passage_chars": 900,
+                 "k": 40, "ms": 3000, "per_source": 3, "reason_chars": 160, "quote_chars": 300, "passage_chars": 900,
                  "source_chars": 100, "sentence_chars": 400, "stale_days": 3, "embed_timeout_s": 2}
 PARENT_ID = "s-evidence"
 CHILD_PREFIX = "s-ev-"
@@ -701,7 +701,7 @@ def select(store: Optional[S.Store], *, meeting: dict, scope: Optional[dict], as
             continue
         it = dict(it, item_key=key, item_id=item_id(key))
         if it["item_id"] in xitems:
-            continue
+            it["unticked"] = True       # never shown; cut still counts its text, so a same-text copy does not come back
         if it.get("kind") in ("claim", "edge"):
             # a kept fact never shows a quote preparation already carries: the taken quotes go, so the source line,
             # the per-source count and the snapshot follow the first untaken one (5.2 step 6)
@@ -719,7 +719,7 @@ def select(store: Optional[S.Store], *, meeting: dict, scope: Optional[dict], as
         if it.get("kind") == "claim" and it.get("predicate") == "status" and str(it.get("value")).lower() == "open":
             it["open"] = True
         items.append(it)
-    tmax = max([float(i.get("score") or 0) for i in items if i["via"] == "text"] + [0.0])
+    tmax = max([float(i.get("score") or 0) for i in items if i["via"] == "text" and not i.get("unticked")] + [0.0])
     for it in items:
         it["section"] = "topics" if it["via"] == "topic" else "passages" if it["kind"] == "snippet" else "linked"
         it["rank"] = _score(it, as_of, tmax)
@@ -743,17 +743,27 @@ def cut(items: List[dict], P: dict, text_only: bool = False) -> List[dict]:
     used = {k: 0 for k in SECTIONS}
     per_src: Dict = {}
     topics_seen: set = set()
+    # PB-53-S2B: rows of one source that render to the same text (two claims of one task, its due date and its owner,
+    # on one quoted line with the same reason; or a claim and an edge on one line) are one item for the PM: the first
+    # in rank order stays, a copy takes no place in any limit. An item the PM unticked is never shown, and its text
+    # counts as shown from the start, so a same-text copy under another item_id does not bring it back (PM edits win).
+    shown: set = {(it["source_id"], render(it, "E99", P)) for it in items
+                  if it.get("unticked") and it.get("source_id") is not None}
     chars = hchars = 0
     out = []
     for it in sorted(items, key=lambda i: (i["section"] == "topics",)):     # stable: facts before topic sentences
+        if it.get("unticked"):
+            continue
         sec = it["section"]
         if used.get(sec, 0) >= lim.get(sec, 0) or len(out) >= int(P["items"]):
             continue
         if sec == "topics" and it.get("topic") not in topics_seen and len(topics_seen) >= int(P["topics"]):
             continue
+        text = render(it, "E99", P)
+        if it.get("source_id") is not None and (it["source_id"], text) in shown:
+            continue
         if it.get("source_id") is not None and per_src.get(it["source_id"], 0) >= int(P["per_source"]):
             continue
-        text = render(it, "E99", P)
         row = child_row(it, text)
         h = len(PR.source_block(row, text))
         if (int(P["chars"]) > 0 and chars + len(text) > int(P["chars"])) or (
@@ -764,6 +774,7 @@ def cut(items: List[dict], P: dict, text_only: bool = False) -> List[dict]:
         used[sec] = used.get(sec, 0) + 1
         if it.get("source_id") is not None:
             per_src[it["source_id"]] = per_src.get(it["source_id"], 0) + 1
+            shown.add((it["source_id"], text))
         if sec == "topics":
             topics_seen.add(it.get("topic"))
         out.append(it)

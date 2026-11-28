@@ -590,7 +590,7 @@ def test_the_seed_check_runs_inside_the_load_without_related(bench, prep):
     project (related.seeds where importable, always the bench's superset of 5.2 step 2) and fails the load, so the
     check neither waits for S1 nor skips. Old code: load_prep_gold took no ctx."""
     gp = bench.load_prep_gold(ctx=prep["ctx"])            # the real gold passes with the seed words
-    assert gp["version"] == 1
+    assert gp["version"] == 2                             # version 2 since PB-53-S2B (rv-ledger's X)
     with pytest.raises(SystemExit, match="G0 prep gold is broken") as e:
         bench.load_prep_gold(ctx=prep["ctx"], seeds={"prep-acme-weekly-2026-11-17": ["cutover"]})
     assert "pw-cutover-window" in str(e.value) and "cutover" in str(e.value)
@@ -771,11 +771,16 @@ def built(bench, prep):
 
 
 def test_the_build_measures_every_line_on_the_prep_project(bench, built):
-    """Every 12.4 line comes out True or False from the real build; the lines this branch fixed hold."""
+    """Every 12.4 line comes out True or False from the real build, and since PB-53-S2B every line holds on the small
+    set: v1 coverage (C 19 of 20, was 18), the hop line (C 9 of 9, B 0), reason validity 9 of 9, PM rows and the
+    ledger case (gold prep version 2). Old code: v1 and the ledger line were False."""
     lines = bench.build_lines(built)
     assert sorted(lines) == sorted(bench.PREP_LINES) and all(type(v) is bool for v in lines.values())
-    for i in (3, 4, 5, 6, 7, 9, 11, 12, 13, 14, 15, 16):
-        assert lines[bench.PREP_LINES[i]] is True, bench.PREP_LINES[i]
+    assert [k for k, v in lines.items() if v is not True] == []
+    c = [t["C"] for t in built["targets"]]
+    assert sum(len(x["hop_found"]) for x in c) == 9 == sum(len(x["reason_valid"]) for x in c)
+    assert sum(len(t["B"]["hop_found"]) for t in built["targets"]) == 0
+    assert built["v1"]["C"] >= 19 and all(r["C"] >= r["A"] for r in built["v1"]["targets"])
 
 
 def test_the_pm_excluded_file_never_reaches_the_block_or_the_snapshot(bench, built):
@@ -808,9 +813,9 @@ def test_fallback_and_revoke_rows_run_on_copies_of_the_store(bench, built):
     rv = {r["id"]: r for r in built["revoke"]}
     assert rv["rv-state-only"]["pass"] and rv["rv-state-only"]["removed"] > 0
     assert rv["rv-log-compact"]["pass"] and rv["rv-log-compact"]["log_compacted"]
-    assert rv["rv-ledger"]["pass"] in (True, False)
-    if not rv["rv-ledger"]["present_before"]:
-        assert rv["rv-ledger"]["pass"] is False and rv["rv-ledger"]["why"]
+    # gold prep version 2 (PB-53-S2B): X rests on a call outside A's sources, so the ledger case runs and passes
+    assert rv["rv-ledger"]["present_before"] is True
+    assert rv["rv-ledger"]["pass"] is True and rv["rv-ledger"]["tombstone"] and not rv["rv-ledger"]["left"]
     pm = built["pm_choices"]
     assert pm["exclude_unmatched"] == 0 and len(pm["rows"][0]["forms"]) == len(bench.PATH_FORMS)
     assert all(r["pass"] is (r["present_before"] and all(f["ok"] for f in r["forms"])) for r in pm["rows"])
