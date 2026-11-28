@@ -5,6 +5,15 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **The themes have one source in git and ship as a versioned Swift package (PB-144).** The theme source (Roadbook,
+  Broadsheet, Volya and the web Classic, each Light and Dark) now lives in the repo in `design/themes/`; before, two of
+  its files were only in a working folder outside git. One script, `scripts/gen-theme.py`, builds from it the app's
+  tokens, the tips window's CSS and the web console theme (`design/themes/web/`); a test fails when any generated file
+  is out of date, and the script refuses a changed source until the package version goes up. The themes and the
+  shared SwiftUI pieces (cards, badges, buttons, section heads, the mark) moved into the package
+  `Packages/PacenoteDesign` (version 1.0.0, its own CHANGELOG), which the app uses by path and another Mac app can use
+  at a tagged version. The canvas board generator is in the repo too (`design/boards/build.py`) and reads the same
+  source. Nothing changes on screen.
 - **Project memory in call preparation: better picks for the related evidence (GraphRAG G3 S2B, PB-53).** Still
   behind the flag `evidence_store` (off by default); with it off nothing changes. With it on, the links are followed
   from the people on the invite first and from every starting point of the call (before: the first 6), the block holds

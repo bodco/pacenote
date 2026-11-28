@@ -13,6 +13,7 @@ import pytest
 ROOT = Path(__file__).absolute().parents[2]
 APP = ROOT / "app"
 SRC = APP / "Sources" / "LiveTips"
+PKG = ROOT / "Packages" / "PacenoteDesign" / "Sources" / "PacenoteDesign"   # PB-144: themes and shared components
 VOLYA = SRC / "Volya"
 COMPONENTS = VOLYA / "VolyaComponents.swift"
 METRICS = VOLYA / "VolyaMetrics.swift"
@@ -345,7 +346,7 @@ def test_vfield_draws_the_focus_ring_outside_and_with_an_error():
 
 
 def _theme(name):
-    src = (SRC / "PNTheme+Tokens.swift").read_text()
+    src = (PKG / "PNTheme+Tokens.swift").read_text()
     m = re.search(r"static let " + name + r" = PNTheme\((.*?hairline: \d+)\)", src, re.S)
     assert m, name
     body = m.group(1)
