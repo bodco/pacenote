@@ -119,3 +119,7 @@ prep:
   sentence_chars: 400
   stale_days: 3
   embed_timeout_s: 2
+  # PB-150: rerank the candidates by the call's query vector before the cut (local, preparation only; no query vector
+  # or no stored vectors: the order stays). A request's features.evidence_rerank (true or false) wins over this default.
+  rerank: false
+  rerank_weight: 0.9        # the band a cosine moves an item in (below the 1.0 step between seed, hop1 and hop2)

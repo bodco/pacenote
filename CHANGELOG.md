@@ -5,6 +5,14 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Project memory in call preparation: an optional rerank, off by default (PB-150).** Behind the flag
+  `evidence_store`. With the team setting `rules/evidence.yaml` `prep.rerank: true` (a preparation request's
+  `features.evidence_rerank`, true or false, wins over it; the app does not send that key yet) the related evidence
+  is ordered by how close each item is to the call before the block is cut to its size, on your Mac with the bundled
+  embedding model and the vectors already stored, with no AI request and never during a call. Without the model or
+  the vectors the order stays as before. On the G0/G3 benchmark with vectors it did not help (hop facts 9 of 9
+  became 8 of 9, v1 stayed 19 of 20, about 6 ms more), so it is off by default and nothing changes for you. The
+  benchmark has `--prep-vectors` and `--rerank on|off` to measure it.
 - **Calls package, first slice: one call per meeting also across apps (PB-145 stage 1).** A new versioned Swift
   package, `Packages/PacenoteCalls` (version 0.1.0, its own CHANGELOG, README in English and Ukrainian), holds the
   call parts another Mac app uses with the same implementation: what a host app provides (storage root, user, org,

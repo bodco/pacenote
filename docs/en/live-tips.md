@@ -2840,7 +2840,12 @@ suggestions come last. What can go in:
   files and from calls of other series that the usual 7-day and last-3-calls window would not have sent for this
   call (files and calls preparation sends on other days, which the indexing AI has already read); hidden calls, documents that lost access, other clients' files and
   everything you unticked never go. Turning project memory off in Settings removes these copies of the items
-  (`evidence/snapshots/`); the list of which files each sheet row rests on (`evidence/ledger/`, no text) stays;
+  (`evidence/snapshots/`); the list of which files each sheet row rests on (`evidence/ledger/`, no text) stays.
+  An optional rerank (PB-150, off by default) orders the found items by how close they are to the call, on your Mac
+  with the bundled embedding model and no AI request, before the block is cut to its size. It is a team setting,
+  `prep.rerank` in `rules/evidence.yaml` (a preparation request's `features.evidence_rerank`, true or false, wins;
+  the app does not send that key yet). Without the embedding model it does nothing. On the
+  benchmark it did not help (docs/en/bench/g0-baseline.md, PB-150), so it stays off;
 - one project folder with several clients (PB-70): the call's client is decided first, from the other side's company,
   else the call's title, matched to the client folders of the project (sibling folders such as `docs/acme` and
   `docs/globex` whose names are also a client company or the first word of a meeting series). The call's own folder
