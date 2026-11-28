@@ -7,6 +7,7 @@
     for_build(req, raw, tracker)                                                 the build's entry (4.2)
     write_snapshot(ev, sheet, base, root)                                        snapshot, ledger, write-time check (7)
     reconcile_snapshots(store)                                                   the store's writers call it (7.2)
+    clean_sheet_files(base, tomb)                                                S5: facts after a revoke (16 S5)
     load_snapshot(uid, stem)                                                     G4's loader, no store open (7.3)
 
 Behind the flag `evidence_store`: the build always imports this module (to drop the block rows a request carries)
@@ -53,6 +54,8 @@ LINES = {
     "truncated": "Project memory stopped at its time limit; the items found so far are used.",
     "gone": "its source is no longer available",
     "not_saved": "Saved for the call: no.",
+    "facts_removed": "{n} facts were removed with their source.",
+    "facts_removed_one": "1 fact was removed with its source.",
 }
 SECTIONS = ("linked", "passages", "topics")
 MON = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
@@ -1564,6 +1567,238 @@ def _has_sheet(base: str) -> Optional[bool]:
     return False
 
 
+# -- S5: the built sheet files after a revoke (owner answer (a) to question 1, 25.11)
+#
+# Every fact whose source_ids are all tombstoned s-ev items is removed from every sheet file of the stem (.sheet.json,
+# each .sheet.v{n}.json, .sheet.sources.json, .sheet.md and the derived brief, cards, facts, agenda); the tombstoned
+# rows keep only their id, item_id and the keys the app needs to decode them. Local, no model call, temp file and
+# rename. A fact with another source stays as it was. The parent row counts the removed facts ("removed_facts").
+
+GONE_ROW_KEYS = ("title", "reason", "modified_at", "said_at", "path", "uri", "text", "left_out")
+
+
+def blank_row(s: dict) -> None:
+    """A tombstoned s-ev row: id, n, item_id and access stay; the title and the reason are blank (spec 7.5)."""
+    for k in GONE_ROW_KEYS:
+        s.pop(k, None)
+    s.update(title="", reason=LINES["gone"], used="skipped", why=[], type="evidence_item", parent=PARENT_ID)
+
+
+def facts_line(n: int) -> str:
+    return LINES["facts_removed_one"] if n == 1 else LINES["facts_removed"].format(n=n)
+
+
+_FACTS_LINE = re.compile(r"\s*(?:1 fact was removed with its source\.|\d+ facts were removed with their source\.)")
+
+
+def _count_removed(sheet: dict, n: int) -> None:
+    """Adds n to the parent row's removed_facts and keeps one line for it at the end of its reason."""
+    p = next((s for s in sheet.get("sources") or [] if s.get("id") == PARENT_ID), None)
+    if p is None or n <= 0:
+        return
+    p["removed_facts"] = int(p.get("removed_facts") or 0) + n
+    p["reason"] = (_FACTS_LINE.sub("", p.get("reason") or "").strip() + " " + facts_line(p["removed_facts"])).strip()
+
+
+def drop_facts(sheet: dict, tomb: set) -> List[Tuple[str, str]]:
+    """Removes every fact whose source_ids are all in `tomb` (s-ev ids) and blanks those rows; a fact with no
+    source_ids or with another source is left as it is. Returns the (id, text) of the removed facts."""
+    removed: List[Tuple[str, str]] = []
+    if not tomb:
+        return removed
+    for b in sheet.get("blocks") or []:
+        keep = []
+        for f in b.get("facts") or []:
+            ids = f.get("source_ids") or []
+            if ids and all(i in tomb for i in ids):
+                removed.append((str(f.get("id") or ""), str(f.get("text") or "")))
+            else:
+                keep.append(f)
+        if len(keep) != len(b.get("facts") or []):
+            b["facts"] = keep
+    for s in sheet.get("sources") or []:
+        if s.get("id") in tomb and (s.get("title") or s.get("reason") != LINES["gone"] or
+                                    any(k in s for k in GONE_ROW_KEYS if k not in ("title", "reason"))):
+            blank_row(s)
+    _count_removed(sheet, len(removed))
+    return removed
+
+
+def drop_traces(sheet: dict, removed: set, texts: set) -> bool:
+    """The other places a removed fact's text can sit in a sheet: the refresh's gone_facts and diff ids, and the
+    `was` of a fact that replaced it."""
+    ch = False
+    ids = {i for i, _t in removed}
+    gf = sheet.get("gone_facts")
+    if isinstance(gf, list):
+        keep = [g for g in gf if (str(g.get("id") or ""), str(g.get("text") or "")) not in removed
+                and str(g.get("text") or "") not in texts]
+        if len(keep) != len(gf):
+            gone_ids = {g.get("id") for g in gf} - {g.get("id") for g in keep}
+            sheet["gone_facts"], ch = keep, True
+            d = sheet.get("diff")
+            if isinstance(d, dict) and isinstance(d.get("gone"), list):
+                d["gone"] = [i for i in d["gone"] if i not in gone_ids]
+    have = {f.get("id") for b in sheet.get("blocks") or [] for f in b.get("facts") or []}
+    d = sheet.get("diff")
+    if isinstance(d, dict):
+        for k in ("new", "changed"):
+            if isinstance(d.get(k), list) and any(i in ids and i not in have for i in d[k]):
+                d[k] = [i for i in d[k] if not (i in ids and i not in have)]
+                ch = True
+    for b in sheet.get("blocks") or []:
+        for f in b.get("facts") or []:
+            if f.get("was") is not None and str(f["was"]) in texts:
+                f.pop("was")
+                ch = True
+    return ch
+
+
+def _write_text(path: Path, text: str) -> None:
+    """Temp file in the same folder and rename (the files keep the mode the build gave them)."""
+    tmp = path.with_name(path.name + ".s5tmp")
+    tmp.write_text(text, encoding="utf-8")
+    try:
+        os.chmod(tmp, path.stat().st_mode & 0o777)
+    except OSError:
+        pass
+    os.replace(tmp, path)
+
+
+def _sheet_files(base: str) -> Optional[List[Path]]:
+    """The stem's .sheet.json and every .sheet.v{n}.json; None when no folder of the stem can be read."""
+    stem = os.path.basename(base)
+    out, seen = [], False
+    for d in _sheet_dirs(base):
+        try:
+            names = sorted(os.listdir(d))
+        except OSError:
+            continue
+        seen = True
+        out += [Path(d) / n for n in names
+                if n == stem + ".sheet.json" or re.match(re.escape(stem) + r"\.sheet\.v\d+\.json$", n)]
+    return out if seen else None
+
+
+def _patch_report(rep: dict, sheet: dict, tomb: set) -> bool:
+    """.sheet.sources.json: the tombstoned rows blanked, the parent's reason and every row's fact count from the
+    cleaned sheet (the report is not built again: it holds the build's passes and failures)."""
+    cites: Dict[str, int] = {}
+    for b in sheet.get("blocks") or []:
+        for f in b.get("facts") or []:
+            for i in f.get("source_ids") or []:
+                cites[i] = cites.get(i, 0) + 1
+    parent = next((s for s in sheet.get("sources") or [] if s.get("id") == PARENT_ID), None)
+    before = json.dumps(rep, sort_keys=True)
+    old_reason = None
+    for r in rep.get("sources") or []:
+        if r.get("id") in tomb:
+            for k in GONE_ROW_KEYS:
+                r.pop(k, None)
+            r.update(title="", reason=LINES["gone"], used="skipped")
+        elif r.get("id") == PARENT_ID and parent is not None:
+            old_reason = r.get("reason")
+            r["reason"] = parent.get("reason")
+        if "facts" in r:
+            r["facts"] = cites.get(r.get("id"), 0)
+    if old_reason is not None and isinstance(rep.get("notes"), list):
+        rep["notes"] = [parent.get("reason") if n == old_reason else n for n in rep["notes"]]
+    if isinstance(rep.get("counts"), dict):
+        st: Dict[str, int] = {}
+        for r in rep.get("sources") or []:
+            st[r.get("used", "")] = st.get(r.get("used", ""), 0) + 1
+        rep["counts"] = st
+    return json.dumps(rep, sort_keys=True) != before
+
+
+def clean_sheet_files(base: str, tomb: set) -> Optional[int]:
+    """Every sheet file of the stem without the facts resting only on `tomb` (s-ev ids). Idempotent: a file is
+    written only when it changes. The derived files and .sheet.md are written from the cleaned .sheet.json before
+    it, so an interrupted run is finished by the next one. None when the stem's folder cannot be reached or a sheet
+    file changed between the read and the write (the next reconcile tries again)."""
+    files = _sheet_files(base)
+    if files is None:
+        return None
+    from ..sheet import build as B
+    from ..sheet import derive as D
+    from .. import call_layout as CL
+    docs = []
+    removed: set = set()
+    for p in files:
+        sh = _read_json(p)
+        if not isinstance(sh, dict):
+            continue
+        was = json.dumps(sh, sort_keys=True)
+        removed |= set(drop_facts(sh, tomb))
+        docs.append([p, sh, was, _mtime(p)])
+    texts = {t for _i, t in removed if t}
+    for d in docs:
+        drop_traces(d[1], removed, texts)
+        d[2] = json.dumps(d[1], sort_keys=True) != d[2]
+    latest = next((d for d in docs if d[0].name == os.path.basename(base) + ".sheet.json"), None)
+    if latest is not None and latest[2]:
+        sh = latest[1]
+        p_rep = CL.sidecar(base, ".sheet.sources.json")
+        rep = _read_json(p_rep)
+        if isinstance(rep, dict) and _patch_report(rep, sh, tomb):
+            _write_text(p_rep, json.dumps(rep, ensure_ascii=False, indent=1) + "\n")
+        p_md = CL.sidecar(base, ".sheet.md")
+        if p_md.exists():
+            _write_text(p_md, D.render_md(sh))
+        D.rewrite(sh, base, _write_text)
+    raced = False
+    for p, sh, ch, mt in sorted(docs, key=lambda d: d[0].name.endswith(".sheet.json") and ".sheet.v" not in d[0].name):
+        if not ch:
+            continue
+        if _mtime(p) != mt:             # a build or the app wrote it since the read: not overwritten, tried again
+            raced = True
+            continue
+        B._write_json(str(p), sh)       # the build's writer: temp file and rename; .sheet.json last
+    return None if raced else len(removed)
+
+
+def _mtime(p: Path) -> Optional[int]:
+    try:
+        return p.stat().st_mtime_ns
+    except OSError:
+        return None
+
+
+def _sheet_sig(base: str, tomb: set) -> Optional[str]:
+    """What the last clean saw: the tombstones and every sheet file's size and mtime (a build writes a new version
+    after the clean, so the next reconcile looks again)."""
+    files = _sheet_files(base)
+    if files is None:
+        return None
+    parts = sorted(tomb)
+    for p in files:
+        try:
+            s = p.stat()
+            parts.append("{}:{}:{}".format(p.name, s.st_size, s.st_mtime_ns))
+        except OSError:
+            continue
+    return sha16("\n".join(parts))
+
+
+def clean_ledger_sheets(led: dict, root: str) -> Optional[int]:
+    """S5 for one ledger: when it holds a tombstone and the stem's sheet files changed since the last clean (or a
+    tombstone is new), clean them and remember what was seen (`sheets_sig`, no name). None: nothing to do or the
+    stem's folder cannot be reached (the next reconcile tries again)."""
+    tomb = {CHILD_PREFIX + iid for iid, e in (led.get("items") or {}).items() if "removed" in e}
+    sb = led.get("sheet_base") or ""
+    if not tomb or not sb or (not root and not os.path.isabs(sb)):
+        return None
+    base = sb if os.path.isabs(sb) else os.path.join(root, sb)
+    sig = _sheet_sig(base, tomb)
+    if sig is None or sig == led.get("sheets_sig"):
+        return None
+    n = clean_sheet_files(base, tomb)
+    if n is None:
+        return None
+    led["sheets_sig"] = _sheet_sig(base, tomb)
+    return n
+
+
 # -- write (the build), reconcile (the store's writers), load (G4), vacuum
 
 def write_snapshot(ev: dict, sheet: dict, base: str, root: str, now: Optional[str] = None) -> set:
@@ -1642,6 +1877,9 @@ def write_snapshot(ev: dict, sheet: dict, base: str, root: str, now: Optional[st
         keep = (_sheet_ids(base) or set()) | {s["id"][len(CHILD_PREFIX):] for s in rows_ev}
         led["items"] = {k: v for k, v in sorted(led["items"].items()) if k in keep}
         kept = {it["sheet_source_id"] for it in doc.get("items") or []}
+        # S5: the facts of this sheet resting only on these rows are removed before it is written (the build kept
+        # them from the previous sheet); only real tombstones, never rows blanked because the store is unreadable
+        ev["tombstones"] = {s["id"] for s in rows_ev if "removed" in (led["items"].get(s["id"][len(CHILD_PREFIX):]) or {})}
         gone = set()
         for s in rows_ev:
             e = led["items"].get(s["id"][len(CHILD_PREFIX):])
@@ -1680,10 +1918,12 @@ def write_snapshot(ev: dict, sheet: dict, base: str, root: str, now: Optional[st
 
 def reconcile_snapshots(store: S.Store, now: Optional[str] = None) -> dict:
     """Idempotent: every snapshot and ledger of this store against its current state (7.2): removes, never adds;
-    a moved source's uri and call_key follow. A local file rewrite under the snapshot folder's lock."""
+    a moved source's uri and call_key follow. A local file rewrite under the snapshot folder's lock. S5: then, for
+    each ledger holding a tombstone, the stem's sheet files lose every fact resting only on tombstoned items
+    (clean_ledger_sheets); a failure there is counted and retried, never stops the other ledgers."""
     now = now or S.now_utc()
     sd, ld = snap_dir(store.path), ledger_dir(store.path)
-    rep = {"snapshots": 0, "ledgers": 0, "removed": 0}
+    rep = {"snapshots": 0, "ledgers": 0, "removed": 0, "sheet_facts": 0}
     if not sd.is_dir() and not ld.is_dir():
         return rep
     lk = snap_lock(store.path)
@@ -1709,7 +1949,19 @@ def reconcile_snapshots(store: S.Store, now: Optional[str] = None) -> dict:
             if not led or led.get("schema") != LEDGER_SCHEMA:
                 continue
             created = led.get("store_created_at") or None
-            if ledger_rules(led, lambda s, c=created: sj(s, c), {_ohash(t, k) for t, k in rej}, rows, now):
+            ch = ledger_rules(led, lambda s, c=created: sj(s, c), {_ohash(t, k) for t, k in rej}, rows, now)
+            try:
+                n = clean_ledger_sheets(led, store.meta("root_hint") or "")
+            except Exception as e:  # noqa: BLE001  one stem's sheet files never stop the ledgers (its tombstone is
+                #                     still written; no sheets_sig, so the next reconcile tries the files again)
+                n = None
+                rep["sheet_failures"] = rep.get("sheet_failures", 0) + 1
+                sys.stderr.write("evidence: sheet files of 1 stem not cleaned ({}); the next reconcile tries again\n"
+                                 .format(type(e).__name__))
+            if n is not None:
+                rep["sheet_facts"] += n
+                ch = True
+            if ch:
                 _write_private(f, led)
                 rep["ledgers"] += 1
     finally:

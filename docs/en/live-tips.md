@@ -2822,7 +2822,12 @@ suggestions come last. What can go in:
   same row with its readiness line, "9 items, about 3,700 tokens", "Project memory left out: no room on this model."
   when the block did not fit the chosen AI, "2 items changed in their files since this preparation." and "1 item was
   removed: its call was hidden." (or its document is no longer shared, its file was deleted, you rejected it) when
-  that happened after the build; Show items lists the items with their reason, title and date, and a click on an
+  that happened after the build. When a call is hidden, a document loses access, a file is deleted or you reject
+  an item after the build, every fact of the sheet that rests only on removed items is taken out of the sheet at
+  once, in every saved version and in the files made from it (the sheet's Markdown copy, the live brief, cards,
+  facts and agenda), locally with no AI and no network; the removed items keep a blank title and reason, a fact
+  that also cites another source stays as it was, and the row says "1 fact was removed with its source." (G3 S5,
+  owner's choice of 25.11). The copy a call takes next to its transcript when it starts (also a call in progress) is not changed yet. Show items lists the items with their reason, title and date, and a click on an
   item shows its quote and where it is, read from the copy in Application Support, never from the sheet. An item
   the build found that you did not see before arrives ticked: untick it and refresh. **Privacy:** the block goes only
   to the AI you already chose for preparation and holds only quotes from this project's own files, calls, notes,

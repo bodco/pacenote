@@ -583,8 +583,11 @@ def test_ledger_a_row_kept_by_a_fact_loses_its_title_after_the_call_is_hidden(en
     e = ledger(path)["items"][iid]
     assert e.get("removed") and "refs" not in e and K not in json.dumps(ledger(path)["items"])
     sh, res = _refresh(req, path, exclude_items=[iid])
-    row = next(s for s in sh["sources"] if s["id"] == x["id"])
-    assert row["title"] == "" and row["reason"] == REL.LINES["gone"] and row["used"] == "skipped"
+    # S5: the reconcile removed the fact resting only on X from the sheet files, so the refresh no longer keeps X's
+    # row; a row still listed is blank
+    row = next((s for s in sh["sources"] if s["id"] == x["id"]), None)
+    assert row is None or (row["title"] == "" and row["reason"] == REL.LINES["gone"] and row["used"] == "skipped")
+    assert not any(x["id"] in (f.get("source_ids") or []) for b in sh["blocks"] for f in b.get("facts") or [])
     for s in sh["sources"]:
         if s["id"].startswith("s-ev-"):
             assert K not in json.dumps(s) and "technical sync" not in json.dumps(s).lower()
