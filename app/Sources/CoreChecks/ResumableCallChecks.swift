@@ -2,7 +2,7 @@ import Foundation
 import LiveTipsCore
 
 /// PB-130 (Calls > Continue an ended call with live tips): the test plan's CoreChecks (T1 to T5, T13, T13c, T19, T20,
-/// T20b, T21, T24), one group per acceptance line, against the pure rules in ResumableCallCore.
+/// T20b, T21, T24, T26), one group per acceptance line, against the pure rules in ResumableCallCore.
 func continueCallPB130() {
     typealias R = ResumableCall
     let t0 = Date(timeIntervalSince1970: 1_795_000_000)          // a fixed clock
@@ -79,6 +79,14 @@ func continueCallPB130() {
     checkRequest(ended, "in memory")
     expect(ended.save(path: path), "PB-130 T24: written")
     if let restored = R.load(path: path) { checkRequest(restored, "after a restart") } else { expect(false, "PB-130 T24: restored") }
+
+    // T26 (F4.1): Continue passes the start gates of a normal start, in launch's order
+    var asked = 0
+    expect(R.startGate(liveTipsAllowed: false, signInRequired: { asked += 1; return true }) == "lock.callClosed" && asked == 0,
+           "PB-130 T26: module closed: refused, the sign-in check (it opens a window) is not run")
+    expect(R.startGate(liveTipsAllowed: true, signInRequired: { asked += 1; return true }) == "gate.title" && asked == 1,
+           "PB-130 T26: signed out or two-factor setup required: refused with the sign-in reason")
+    expect(R.startGate(liveTipsAllowed: true, signInRequired: { false }) == nil, "PB-130 T26: both open: Continue goes on")
 
     // T13 (AC9, AC10): the planner of a part's end
     expect(R.afterEndSteps(continued: false, refused: false, partLines: 40, held: false, page: nil) == [.normal],

@@ -11,10 +11,14 @@ extension CallEngine {
 
     func loadResumable() -> ResumableCall? { ResumableCall.load(path: resumablePath) }
     func saveResumable(_ s: ResumableCall?) {
-        if let s { s.save(path: resumablePath) } else { try? FileManager.default.removeItem(atPath: resumablePath) }
+        if let s {
+            if !s.save(path: resumablePath) { AppLog.app("continue: state not saved call=\(AppLog.stem(s.file))") }
+        } else { try? FileManager.default.removeItem(atPath: resumablePath) }
     }
     func loadRebuilds() -> [String: ResumedRebuild] { ResumedRebuild.load(path: rebuildsPath) }
-    func saveRebuilds(_ e: [String: ResumedRebuild]) { ResumedRebuild.save(e, path: rebuildsPath) }
+    func saveRebuilds(_ e: [String: ResumedRebuild]) {
+        if !ResumedRebuild.save(e, path: rebuildsPath) { AppLog.app("continue: rebuild entries not saved (\(e.count))") }
+    }
 
     /// The offer ends (another start, the window passed, the launch cleanup, the call hidden or deleted). A part 1 add
     /// still held in the state runs once now (never for a hidden or deleted call), through the one test-and-clear step.
@@ -59,21 +63,31 @@ extension CallEngine {
     // MARK: Continue
 
     /// Continue call was pressed. Returns an error line for the place that asked (nil: started, or nothing to do).
-    @MainActor func continueCall(onReady: @escaping (EngineStatus) -> Void) -> String? {
+    /// `signInRequired` is the account gate of `launch` (AppDelegate.gatedToSignIn, it opens the sign-in window when closed).
+    @MainActor func continueCall(signInRequired: () -> Bool, onReady: @escaping (EngineStatus) -> Void) -> String? {
         guard var s = loadResumable(), !s.expired(now: Date()) else { return nil }
         guard FileManager.default.fileExists(atPath: s.file) else {
             offerEnds(.hiddenOrDeleted)
             return L("continue.gone")
         }
         guard !isRunning, sidecar?.isRunning != true, loadRebuilds()[s.file] == nil else { return nil }
+        // F4.1: the module and account gates of a normal start, before anything is held or changed
+        if let key = ResumableCall.startGate(liveTipsAllowed: ModuleGate.allow("live_tips"), signInRequired: signInRequired) {
+            AppLog.app("continue: not started, gate \(key)")
+            return L(key)
+        }
         // the readiness check of a normal start; a transcript-only answer records the part without the tips engine
         var tips = s.apiAllowed
         switch readiness() {
         case .blocked(let missing):
             AppLog.app("continue: not started, missing " + missing.joined(separator: ","))
+            AnalyticsTracker.shared.track("call_blocked", ["reason": "base_missing"])
             SetupWindow.show()
             return L("continue.failed", ["why": L("ready.blocked", ["parts": missing.compactMap { SetupWindow.model.step($0)?.title }.joined(separator: ", ")])])
-        case .transcriptOnly: startReady = false; tips = false
+        case .transcriptOnly(let why):
+            AppLog.app("continue: transcript only (\(why))")
+            AnalyticsTracker.shared.track("call_blocked", ["reason": why])
+            startReady = false; tips = false
         case .ready: startReady = true
         }
         // F4.7: the part 1 add is held (written first), then its 40 s timer is cancelled and its decisions stop waiting
@@ -261,6 +275,7 @@ extension CallEngine {
                 }
             }
         case .judge:
+            if judgeRunning?.isRunning == true { AppLog.app("continue: whole-call judge skipped, a judge is still running call=\(AppLog.stem(file))") }
             runJudge(file: file, request: ctx.request, tips: CallPageEdit.tipsFile(file))
             next()
         }

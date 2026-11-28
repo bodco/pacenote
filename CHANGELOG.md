@@ -16,7 +16,9 @@ Pacenote. Earlier versions are described in the commit messages and in
   a part 1 one still gets its own page), one server call with the recorded time
   of both parts, analytics with `call_resumed`. A part 2 recording is a separate "(part 2)" file in Drive. No notice
   after any end, only the button; after an app restart within the hour it is offered when the call's state could be
-  restored. A call that is never continued works as before.
+  restored. Continue asks for the same as a new call: signed in (with two-factor setup when the organization
+  requires it) and the live tips plan open; otherwise it is refused with the same reason. A call that is never
+  continued works as before.
 
 - **A link to a call page (PB-117).** The "..." menu of a past call page has Copy link, next to Open in Notion: it
   copies `pacenote://call/<id>` (the id is the transcript's name, so the link survives moving the call to another

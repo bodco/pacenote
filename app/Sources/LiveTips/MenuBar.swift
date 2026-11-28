@@ -1161,7 +1161,7 @@ extension AppDelegate {
     /// PB-130: Continue call (menu bar panel, call page): the same call goes on in the same tips window files.
     @MainActor
     func continueCall() {
-        if let e = CallEngine.shared.continueCall(onReady: { [weak self] st in
+        if let e = CallEngine.shared.continueCall(signInRequired: { self.gatedToSignIn() }, onReady: { [weak self] st in
             self?.openTips(for: CallFiles(tips: st.tipsFile ?? "", inbox: st.inboxFile ?? "",
                                           status: CallEngine.shared.statusPath,
                                           control: (CallEngine.shared.appRoot as NSString).appendingPathComponent("control")))

@@ -873,7 +873,9 @@ to Up next did not start the next call)? **Continue call** goes on with the same
   tooltip says until when. It is offered for 60 minutes after the end and only while no other call has started; any
   other start (Start call, Up next, a calendar start, End and restart) ends the offer. After an app restart within
   the 60 minutes it is there only when the call's state could be restored; otherwise it is hidden. No notice, banner
-  or sound comes from it after any end, also after an automatic stop: only the button.
+  or sound comes from it after any end, also after an automatic stop: only the button. Continue needs the same as a
+  new call: you are signed in (with two-factor setup done when your organization requires it), live tips are in
+  your plan and the Setup parts a call needs are there.
 - **"Finishing the call…"** (disabled) while the ended part's tips engine finishes (at most 25 s) or while the
   rebuild of an earlier continue still runs. **"Continuing…"** after the click, until the recorder answers.
 - **One transcript.** Part 2 goes into the same transcript file after one line `--- call continued 14:52:07 ---`

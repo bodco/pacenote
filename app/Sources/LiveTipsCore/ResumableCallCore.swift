@@ -77,6 +77,14 @@ public struct ResumableCall {
                              renamed: renamed ?? previous?.renamed)
     }
 
+    /// F4.1: the start gates of a normal start (`launch`), in its order: the live tips module, then the account (sign-in
+    /// or the required two-factor setup). Returns the i18n key of the first closed gate, or nil. The sign-in check opens
+    /// the sign-in window, so it runs only when the module is open.
+    public static func startGate(liveTipsAllowed: Bool, signInRequired: () -> Bool) -> String? {
+        guard liveTipsAllowed else { return "lock.callClosed" }
+        return signInRequired() ? "gate.title" : nil
+    }
+
     /// F4.7: Continue holds the part 1 automatic add when its 40 s timer has not fired yet or its decisions still wait
     /// for the notes. The returned state (held) is written BEFORE the timer is cancelled, so the hold is never lost.
     public static func holdOnContinue(_ s: ResumableCall, timerPending: Bool, waitingForNotes: Bool) -> (state: ResumableCall, cancelTimer: Bool) {

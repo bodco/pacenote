@@ -97,8 +97,10 @@ next call did not start: the switch failed (`notifySwitchFailed`) or got stuck (
 the earlier call is not offered again; the next call is the resumable one.
 
 **F4. Continue.** The PM presses Continue call (menu bar panel or call page).
-1. The app checks the rules (R1, the transcript file still exists, no recorder running, the readiness check of a
-   normal start). If any fails, the button is gone or shows the reason (1.7).
+1. The app checks the rules (R1, the transcript file still exists, no recorder running, then the start gates of a
+   normal start in `launch`'s order: the live tips module, the account (signed in, the required two-factor setup
+   done) and the readiness check). If any fails, the button is gone or shows the reason (1.7); a closed module or
+   account gate refuses before anything is held or changed (fix round 4: Continue skipped the first two).
 2. The button is offered only once the part 1 tips engine has exited (it exits about 5 s after the recorder wrote
    "stopped", and is stopped at 25 s at the latest, as today). Until then the panel shows the disabled state
    "Finishing the call…". Reason: the part 1 engine ends only when it reads "stopped" in `state/status.json`; a new
@@ -170,6 +172,7 @@ The language follows `ui_lang` of the start request, as every service line does.
 | Notion page of part 1 never written (off, too short, no token) | Second end writes the page as for a normal call, over the whole call; the too-short rule counts part 1 + part 2 lines. |
 | Offline at the second end | As today: Notion, server copy and Drive fail with their usual notices and retry paths (fill queue, sync sweep, Drive queue). The transcript and notes are local and complete. The rebuild entry ends when the runs return, failed or not, so Continue is not held back by being offline (2.5). |
 | Recorder already running (a call is live) | No button (R1). |
+| Signed out, two-factor setup required, or live tips closed by the plan | Continue is refused before anything is held, as a new call: the sign-in window with the `gate.title` reason, or `lock.callClosed` (F4.1). The call stays resumable until its window ends. |
 | Previous tips engine still running | Button disabled ("Finishing the call…") until it exits (at most 25 s, then it is stopped). |
 | Second end while part 1 notes or the part 1 Notion page write still run | The second-end chain waits for both (notes process ended, page write returned) and then rebuilds; it never runs the "no page" path while a part 1 page write is in flight. |
 | Part 2 recorded 0 lines | No rebuild: part 1 notes and page stay; the held part 1 auto-add (tasks, HubSpot, risks, decisions) runs once from the call's `state/resumed-rebuilds.json` entry after 40 s (the part 2 engine writes the register at its end first; today's separate 40 s timer is not scheduled for this end); the marker stays in the file; part 1 `.named.md` stays (it is removed only at the first part 2 row, 2.3); the call stays resumable. An Up next start 0.4 s later removes `state/resumable-call.json`, which no longer holds the hold, so nothing runs twice. |
@@ -318,7 +321,7 @@ so CoreChecks can test them.
 | `call_id`, `live_event_id` | `currentCallID`, `liveEventID` | Up next and Home do not show the call twice |
 | `parts` | list of `{started, ended, lines}` | cumulative lines (NotionGate, Home, nothing-recorded) and the recorded duration (copied to `CallHistory`, see below) |
 | `tips_usd`, `tips` | `liveSpent`, `liveTips` | cumulative cost line (`lastCall`) |
-| `resumed` | count of continues | analytics and server meta |
+| `resumed` | count of continues | analytics only (2.8: the server gets one call, no count) |
 | `held_after_call` | true when Continue cancelled the part 1 auto-add timer or removed the call from `waitingForNotes`; written to this file **before** the timer is cancelled | lives here only from Continue to the continued part's recorder exit; at that exit it moves into the call's `state/resumed-rebuilds.json` entry and this file is rewritten with `false` (2.7) |
 | `resumed_n` | the recorder's `status.resumed_n` (2.3) | the continue count the recorder accepted; `resumed`, the engine's `--context-until-marker` and the recording `callPart` all use it |
 
@@ -730,7 +733,9 @@ New entry `CallEngine.resume(_ r: ResumableCall, onReady:)` that calls a shared 
 | MeetingEndWatch | keyed by the tips file | no change: `tick` sets `callKey = ""` whenever no call is live (`MeetingEndWatch.swift:51`), so part 2 gets a fresh key and `done` resets (`:53`) |
 | tips window | opened by `launch` | opened by `resume` with the same `CallFiles` |
 
-The readiness check of `launch` (`MenuBar.swift:1042-1056`) runs on Continue too; `transcriptOnly` continues as a
+The gates of `launch` (`MenuBar.swift:1042-1056`: `ModuleGate.allow("live_tips")`, `gatedToSignIn()`, then the
+readiness check) run on Continue too, through the pure `ResumableCall.startGate` and the same `call_blocked` events;
+`transcriptOnly` continues as a
 transcript-only part.
 
 **Start request (AC17).** A pure `ResumableCall.startRequest()` in `LiveTipsCore` builds the Continue request: the
@@ -887,6 +892,7 @@ CoreChecks functions in `app/Sources/CoreChecks/` against `LiveTipsCore`.
 | AC10 | `test_resumed_run_converges_after_a_failed_subpage_add` | pytest | (fix round 1) a 130-block transcript: the second add to the new sub-page fails; the partial sub-page is already listed in `transcript_pages`, and the next `--resumed` run leaves exactly one live sub-page of this call |
 | 2.9 | feed test "the call timer of a continued call counts from resumed_at" | node | (fix round 1) a status with `resumed_at` gives `startedAt` from it; without it, from `started_at` |
 | AC6, 2.3 | T25 `test_resume_never_replays_part1_window_commands` | pytest | (fix round 2) a part 1 inbox with pause on and off, a language and a mic switch, SOS, Start and a final pause: `begin_resume` gives its size and `read_inbox` from there gives nothing; a line the window appends in part 2 is read, a half-written one waits; a normal start reads all seven lines from 0; `main()` on resume takes the offset of this call's inbox before the first status |
+| F4.1 | T26 `startGate` | CoreChecks | (fix round 4) a closed live tips module refuses with `lock.callClosed` and never runs the sign-in check (it opens a window); a required sign-in or two-factor setup refuses with `gate.title`; both open gives nil |
 | AC16 | T23 i18n and docs | gate | the i18n check (keys in en and uk), `em_dash_lines` lint on added lines, docs EN/UK both changed (manual review in the Review step) |
 
 ## 3.2 Proof that the tests fail on the old code
