@@ -253,8 +253,43 @@ FIRST_PERSON = re.compile(r"\b(?:i|we|i'll|we'll|i'm|we're|let me|let's|let us|u
 DATE_FROM = re.compile(r"^\s+(?:from|від)\s+(?:them\b|них\b|(?:the\s+)?([A-Z][\w-]+))", re.U)
 GIVE_YOU = re.compile(r"\b(?:get|give|send|bring)\s+(?:you|u)\b|\b(?:дам|дамо|надішлю|надішлемо)\s+(?:вам|тобі)\b",
                       re.I | re.U)
-WE_GET = re.compile(r"\b(?:we|i)(?:'ll|\s+will|\s+should)\s+(?:have|get|receive)\b|\b(?:матимемо|отримаємо|отримаю)\b",
-                    re.I | re.U)
+# review round 10 (fix 11): our commitment to the listener, the frame a date for the waiting item is promised in
+# ("I will get you ...", "You will have ...", "I expect ...", "Я дам вам ...", "Ви матимете ...")
+WE_COMMIT = re.compile(r"\b(?:i|we|you)(?:['’]ll|\s+will|\s+shall|\s+should|\s+can(?!['’]t|not)|\s+are going to|"
+                       r"['’]re going to|['’]m going to|\s+am going to)\b|\blet me\b|\b(?:get|give|send|bring)\s+you\b|"
+                       r"\b(?:i|we)\s+(?:expect|am expecting|are expecting)\b|\b(?:i['’]m|we['’]re)\s+expecting\b|"
+                       r"(?<!\w)(?:дам|дамо|надішлю|надішлемо|передам|передамо|назву|назвемо|повідомлю|повідомимо|"
+                       r"матимемо|матиму|матимете|отримаємо|отримаю|отримаєте|очікую|очікуємо)(?!\w)", re.I | re.U)
+WE_NEG = re.compile(r"\b(?:not|never|no longer)\b|n['’]t\b|(?<!\w)(?:не|ні)(?!\w)", re.I | re.U)
+# what we will have or get from them ("We will have the Boxwell export", "We will get Bluebird on board")
+RECEIVE = re.compile(r"\s+(?:(?:also|then|still|finally)\s+)?(?:have|get|receive|obtain)\b", re.I | re.U)
+RECEIVE_UK = {"матимемо", "отримаємо", "отримаю", "матимете", "отримаєте", "матиму"}
+# our own step toward them ("get in touch with Bluebird", "reply to Bluebird", "email Bluebird"): its date is ours
+CONTACT = re.compile(r"\b(?:get in touch|touch base|reach out|contact|e-?mail|write to|reply to|respond to|call|ping|"
+                     r"chase|nudge|remind|follow up with|speak|talk|meet)\b|(?<!\w)(?:зв['’]яжусь|зв['’]яжуся|"
+                     r"зв['’]яжемось|зв['’]яжемося|подзвоню|подзвонимо|напишу|напишемо|нагадаю|нагадаємо)(?!\w)",
+                     re.I | re.U)
+# the head of our own note about the topic, beside own_work ("send you an update on the fee plan by Friday")
+NOTE_HEAD = {"update", "status", "оновлення", "статус"}
+# the party's answer: "the Brightpay answer", "a reply from Bluebird", "відповідь Brightpay"
+ANSWER_T = {"answer", "answers", "reply", "replies", "response", "responses", "feedback", "decision", "approval",
+            "approve", "approves", "respond", "responds", "decide", "decides", "відпо", "рішен", "погод"}
+# the words of a waiting line that name no item: its state, its answer, the time it has waited
+WAIT_NOISE = ANSWER_T | {"waiting", "wait", "replied", "answered", "responded", "yet", "since", "still", "back", "heard",
+                         "hear", "немає", "нема", "мовчи", "чекає", "чекаємо", "досі",
+                         # how long it has waited ("for 3 months", "for a few weeks")
+                         "day", "days", "week", "weeks", "month", "months", "year", "years", "while", "ages", "long",
+                         "two", "three", "four", "five", "six", "several", "few", "couple", "over", "almost", "nearly",
+                         "more", "than", "днів", "тижні", "тижня", "тижде", "місяц", "років", "кільк", "близь", "досі"}
+# "it" or "their" in a clause points back at the party named before it ("Bluebird is open, I will get you a date for it")
+PARTY_REF = re.compile(r"\b(?:it|them|their|they)\b|(?<!\w)(?:це|цього|його|її|їх|їхн\w*)(?!\w)", re.I | re.U)
+WAIT_PREP = re.compile(r"\b(?:on|about|regarding|for|про|щодо|стосовно)\s+(.+?)(?=[,;.!?(]|$)", re.I | re.U)
+# a label that sorts a line, not the item we wait for ("**Vendor:** Waiting for Brightpay")
+WAIT_LABEL = {"vendor", "vendors", "partner", "partners", "client", "status", "risk", "risks", "blocker", "blockers",
+              "open", "question", "questions", "waiting", "dependency", "dependencies", "external", "outside",
+              "context", "note", "notes",
+              # Cyrillic as the 5-letter stems terms() gives
+              "вендо", "партн", "ризик", "блоке", "залеж", "відкр", "стату", "конте"}
 SUBJECT_VERB = re.compile(r"\b(?:will|shall|is|are|'ll|буде|будуть)\b|'ll\b", re.I | re.U)
 MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
           "November", "December"]
@@ -282,7 +317,7 @@ ASK_STOP = {"почут", "думку", "думка", "думає", "отрим"
 
 
 class Rule:
-    __slots__ = ("id", "kind", "text", "values", "topic", "need", "exc", "groups", "quote", "about", "allowed", "bound", "whole")
+    __slots__ = ("id", "kind", "text", "values", "topic", "need", "exc", "groups", "quote", "about", "allowed", "bound", "whole", "item", "lone")
 
     def __init__(self, rid: str, kind: str, text: str, **kw):
         self.id, self.kind, self.text = rid, kind, text
@@ -296,6 +331,8 @@ class Rule:
         self.allowed: Set[str] = set()                        # values the brief gives as facts on other topics (h:30)
         self.bound: Set[str] = kw.get("bound") or set()      # its numbers written next to a topic word ("Фазу 4")
         self.whole: Set[str] = kw.get("whole") or set()      # its Cyrillic words of 4 or 5 letters, written in full
+        self.item: Set[str] = kw.get("item") or set()        # what an "outside" rule waits for ("the fee plan")
+        self.lone: bool = kw.get("lone", False)              # the item names the wait without the party
 
     def brief(self) -> dict:
         return {"id": self.id, "kind": self.kind, "text": self.text[:100]}
@@ -386,6 +423,7 @@ class Guard:
         ow = cfg.get("own_work") or []
         self.own_work = re.compile("|".join(f"(?:{w})" for w in ow), re.I | re.U) if ow else None
         self.rules: List[Rule] = []
+        self._waits: Set[Tuple[frozenset, frozenset]] = set()   # the (party, item) of every "outside" rule made
         self.done: Set[str] = set()                   # subjects the brief gives as done (Latin names)
         self.dated: Dict[str, Set[dt.date]] = {}      # subject -> the dates of its done facts
         self.subjects: Set[str] = set()               # every subject a done or open fact speaks about
@@ -556,6 +594,87 @@ class Guard:
         if fallback and out:
             return out
         return out | {n for n in lab if n in self._strong or (words == [n] and (n in txt or not txt))}
+
+    def _wait_item(self, label: str, sent: str, who: Set[str]) -> Tuple[Set[str], bool]:
+        """Review round 10 (fix 11): what a waiting line waits for, and whether it names the wait on its own: the words
+        after its "on / about / for / про" ("on the fee plan", "про fee plan") do; its label ("**Export:**", when the
+        label sorts nothing, as "Vendor" does) counts only next to the party ("the Boxwell export", never "the CSV
+        export"). Never the party, its contact, a name, a date or the waiting itself ("for the reply from Bluebird")."""
+        # the names the brief shows as names, in the label too ("**Red flag: Boxwell і Bluebird:**" names no item of Bluebird;
+        # the capital of "**Fee plan:**" is no name)
+        drop = who | self.people | self._names(sent) | (self._names(label) & self._strong)
+
+        def keep(text: str) -> Set[str]:
+            return {t for t in self.terms(text) if t not in drop and t not in WAIT_NOISE and not t.startswith("#date")
+                    and not t[0].isdigit() and not DATE_VALUE.fullmatch(t)}
+        item: Set[str] = set()
+        for m in WAIT_PREP.finditer(sent):
+            item |= keep(m.group(1))
+        if item:
+            return item, True
+        if self.terms(label) & WAIT_LABEL:
+            return set(), False
+        return keep(label), False
+
+    def _wait_named(self, text: str, r: Rule) -> bool:
+        """The text names what rule r waits for. A rule with no item: its party. An item the line names in its text
+        ("on the fee plan"): the item (all of it), or the party with its answer ("the Brightpay answer"). An item of the
+        label only: the party, with the item or its answer ("the Boxwell export", never "the CSV export")."""
+        t = self.terms(text)
+        party = bool(r.topic & t)
+        if not r.item:
+            return party
+        item = len(r.item & t) >= need_of(len(r.item))
+        if r.lone:
+            return item or (party and bool(t & ANSWER_T))
+        return party and (item or bool(t & ANSWER_T))
+
+    def _committed_date(self, sent: str, r: Rule) -> bool:
+        """Review round 10 (fix 11): one structural rule for a date we promise for what rule r waits on. A date mark
+        that is not ours, with our commitment before it in its clause ("I will get you", "You will have", "I expect",
+        "I promise", "можемо"), no negation between them, and the clause naming what we wait for: the item or the
+        party's answer ("I will get you the Brightpay answer by Friday", "You will have the Brightpay fee plan by
+        Friday"), the date word for the party ("I will get you a date today, as soon as Bluebird replies"), or (for a
+        line with no item) the party as what we will have or get ("We will have the Boxwell export by Friday"). Our
+        own step toward them (a contact, a reminder, a call, our message about it) keeps its date."""
+        sourced = self._sourced(sent)
+        for at, value in self._date_marks(sent):
+            if self._mark_ours(sent, at, value, sourced):
+                continue
+            start = max([c.end() for c in CLAUSE_CUT.finditer(sent[:at])] or [0])
+            nxt = CLAUSE_CUT.search(sent, at)
+            clause = sent[start:nxt.start() if nxt else len(sent)]
+            if MEETING.search(clause):
+                continue
+            commit = max(list(WE_COMMIT.finditer(sent, start, at)) + list(COMMIT.finditer(sent, start, at)),
+                         key=lambda c: c.start(), default=None)
+            # a contact verb is no answer and names nothing ("I will reply to Bluebird by Friday")
+            plain = CONTACT.sub(" ", clause)
+            t = self.terms(plain)
+            item = bool(r.item) and len(r.item & t) >= need_of(len(r.item))
+            # the party in the clause, or named elsewhere in the sentence for "it" or the date word ("I will ask
+            # Bluebird and give you a date on Friday")
+            party = bool(r.topic & t) or bool((PARTY_REF.search(clause) or not value) and
+                                              r.topic & self.terms(CONTACT.sub(" ", sent)))
+            answer = party and bool(t & ANSWER_T)
+            if r.item:
+                named = (item and (r.lone or party)) or answer or (not value and party)
+            else:
+                received = bool(commit and (RECEIVE.match(sent[commit.end():at]) or
+                                            commit.group().lower() in RECEIVE_UK))
+                named = party and (answer or not value or received)
+            if not named:
+                continue
+            # for an item the line names, anyone's future too ("Emily will get back to us with the fee plan by Friday")
+            if commit is None and item and r.lone:
+                commit = max(FUTURE_FRAME.finditer(sent, start, at), key=lambda c: c.start(), default=None)
+            if commit is None or WE_NEG.search(sent[commit.start():at]):
+                continue
+            obj = sent[commit.end():at]
+            if (CONTACT.search(obj) or self._own_work_in(obj)) and not (item or answer or not value):
+                continue                          # "We will get in touch with Bluebird", "the Bluebird reminder"
+            return True
+        return False
 
     def _party_before(self, sent: str, m) -> Set[str]:
         """Review round 10: the name right before a "has not replied" cue is the party we wait for, its contact in
@@ -798,8 +917,14 @@ class Guard:
                     who = self._subject_names(label, sent, fallback=True) or \
                         self._party_before(sent, OUTSIDE.search(sent))
                     if who:
-                        self.rules.append(Rule(f"o{len(self.rules) + 1}", "outside", sent, values={"#date"},
-                                               topic=who, need=1))
+                        # review round 10 (fix 11): what we wait for, when the line names it ("on the fee plan", the
+                        # label "Export"); one rule per party and item, however often the brief repeats the line
+                        item, lone = self._wait_item(label, sent, who)
+                        key = (frozenset(who), frozenset(item))
+                        if key not in self._waits:
+                            self._waits.add(key)
+                            self.rules.append(Rule(f"o{len(self.rules) + 1}", "outside", sent, values={"#date"},
+                                                   topic=who, need=1, item=item, lone=lone))
         if not subj:
             return
         self.subjects |= subj
@@ -981,18 +1106,19 @@ class Guard:
                 if self._promised_value(sent, st, r, dated, own, sents, i):
                     out.append(r)
             elif r.kind == "outside":
-                if question or NEGATED.search(sent) or len(r.topic & st) < r.need:
+                if question or NEGATED.search(sent) or not self._wait_named(sent, r):
                     continue
                 # "I will get you a date for it", "it will be live by Friday"; "I will come back to you by Friday" is ours
                 # review round 7: the ready word counts only when it is said of them or of "it", never of our own
                 # message ("I can prepare a ready text for Bluebird by Friday" is our follow-up)
                 # review round 8: and only in a future frame, with a date that is not our own follow-up ("Brightpay
                 # is live, and I will send the recap tomorrow" is a true state and our follow-up)
-                theirs = self._their_date(sent) and self._theirs_complete(sent, r.topic)
+                theirs = self._their_date(sent) and self._theirs_complete(sent, r.topic | r.item)
                 # review round 13: our delivery of their work by a date is a date for it too ("We will ship Bluebird
                 # by Friday"); a contact or our own message ("remind Bluebird", "send Bluebird the recap") is not
-                if (promised and "#date" in st and not own) or theirs or \
-                        (dated and not own and (self._they_date(sent, r.topic) or self._we_deliver(sent, r.topic))):
+                # review round 10 (fix 11): our commitment to a date for the item or its answer, one structural rule
+                if self._committed_date(sent, r) or theirs or \
+                        (dated and not own and (self._they_date(sent, r) or self._we_deliver(sent, r))):
                     out.append(r)
         done = self.done_subjects()
         if done and not question and self._in_progress(low, sents, i, done):
@@ -1199,42 +1325,37 @@ class Guard:
         head = words[:next((k for k, w in enumerate(words) if w in OBJ_PREP), len(words))]
         if head and head[-1] == "up" and len(head) > 1:
             head.pop()                             # "a follow-up on Phase 4"
-        return bool(head) and bool(self.own_work.fullmatch(head[-1]))
+        # review round 10 (fix 11): "an update on the fee plan" is our note too, as "a recap on" is
+        return bool(head) and (bool(self.own_work.fullmatch(head[-1])) or head[-1] in NOTE_HEAD)
 
-    def _they_date(self, sent: str, topic: Set[str]) -> bool:
-        """Review round 9: the waiting party (or its work) is the subject of a future date in a clause with no "I" or
-        "we": "Boxwell will approve it by Friday", "The Boxwell export release date is March 20". A past state
-        ("Bluebird went quiet on Monday") and our own follow-up next to it are not."""
+    def _they_date(self, sent: str, r: Rule) -> bool:
+        """Review round 9: the waiting party (or its work) is the subject of a future date in a clause whose subject has
+        no "I" or "we": "Boxwell will approve it by Friday", "The Boxwell export release date is March 20", "David will
+        get back to us with the fee plan by Friday" (review round 10: "us" after the verb is no subject). A past state
+        ("Bluebird went quiet on Monday") and our own follow-up next to it are not. Our own commitment ("we will have
+        the Boxwell approval by Friday") is _committed_date's."""
         if self._past(sent):
             return False
+        topic = r.topic | r.item
         for at, value in self._date_marks(sent):
             if not value:
                 continue
             start = max([c.end() for c in CLAUSE_CUT.finditer(sent[:at])] or [0])
             nxt = CLAUSE_CUT.search(sent, at)
             clause = sent[start:nxt.start() if nxt else len(sent)]
-            got = WE_GET.search(clause[:at - start])
-            if got:                               # "we will have the Boxwell approval by Friday": theirs, got by us
-                # the topic as the verb's own object, never "get in touch with Bluebird", "have a call with Bluebird"
-                words = TOKEN.findall(clause[got.end():at - start].lower())
-                while words and words[0] in DETERMINER | {"their"}:
-                    words.pop(0)
-                if words and not self._own_work_in(" ".join(words)) and self.terms(words[0]) & topic:
-                    return True
-                continue
             v = SUBJECT_VERB.search(clause)
-            if not v or v.start() > at - start or FIRST_PERSON.search(clause):
+            if not v or v.start() > at - start:
                 continue
             subj = clause[:v.start()]
-            if self._own_work_in(subj):
+            if FIRST_PERSON.search(subj) or WE_COMMIT.search(subj) or self._own_work_in(subj):
                 continue                          # "The email to Bluebird will be ready by Friday" is our message
             dateword = any(k == "date" and rx.search(subj.lower()) for k, rx in self.lex)
             future = bool(FUTURE_FRAME.search(clause))
-            if (future or dateword) and self.terms(subj) & topic:
+            if (future or dateword) and self.terms(subj) & topic and self._wait_named(clause, r):
                 return True
         return False
 
-    def _we_deliver(self, sent: str, topic: Set[str]) -> bool:
+    def _we_deliver(self, sent: str, r: Rule) -> bool:
         """Review round 13: a delivery verb whose own object is the waiting party or its work, with a date after it in
         the same clause: "We will ship Bluebird by Friday", "We will finish the Boxwell integration by Friday". "We
         will ship the report to Bluebird", "finish the Bluebird email" (our own message) and "will not ship" are not."""
@@ -1250,7 +1371,8 @@ class Guard:
             if not any(m.end() <= at < end for at in marks):
                 continue
             obj = OBJ_END.split(" " + sent[m.end():end] + " ")[0]
-            if self.terms(obj) & topic and not self._own_work_in(obj):
+            if self.terms(obj) & (r.topic | r.item) and self._wait_named(sent[start:end], r) and \
+                    not self._own_work_in(obj):
                 return True
         return False
 

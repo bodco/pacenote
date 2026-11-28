@@ -33,7 +33,11 @@ Pacenote. Earlier versions are described in the commit messages and in
   "29 hours", the numbers of a date or a clock time allow nothing), and a date is found as "15.12.2026" and
   "2026-12-15" too, a yearless one taken nearest the call ("15.01" on a November call is next January); no date is
   promised for what the brief marks as waiting on others, also when its line names the vendor and its contact
-  ("No answer from David (Brightpay) yet"), and "ready" or "live" counts only when said of the vendor or of "it", of
+  ("No answer from David (Brightpay) yet"), a line that names what you wait for ("on the fee plan") bans a date for
+  that item only ("We will set up the Brightpay vendor with you on Thursday" stays), your commitment to a date for
+  the item or the vendor's answer is cut however it is worded ("I will get you the Brightpay answer by Friday", "You
+  will have the fee plan by Friday", "David will get back to us with the fee plan by Friday") while your own step
+  toward them stays ("I will reply to Bluebird by Friday"), one waiting line written twice is one rule, and "ready" or "live" counts only when said of the vendor or of "it", of
   the future and with a date that is not your own follow-up, so your own message stays ("I can prepare a ready text
   for Brightpay by Friday") and so does a true state next to it ("Brightpay is live, and I will send the recap
   tomorrow"); the one free item of "nothing free

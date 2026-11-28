@@ -3376,7 +3376,17 @@ python -m livetips_m0.topic_gate --md <project folder>/live/<date>-<title>/<call
   integration by Friday"); контакт із ними чи ваше власне повідомлення лишається ("I will remind Bluebird tomorrow",
   "I will send Boxwell the recap on Friday", "We will ship the report to Bluebird by Friday"). Досить будь-якого одного імені
   з цього рядка: рядок, що називає вендора і його контакт ("Відповіді David (Brightpay) ще немає"), покриває і
-  "Brightpay will be live by Friday". "Ready", "done" чи "live" рахується, лише коли сказано про них чи про "it",
+  "Brightpay will be live by Friday". Рядок, що називає, на що ви чекаєте ("Відповіді David (Brightpay) про fee plan
+  ще немає" чи мітка "**Export:**"), забороняє дату лише для цього пункту: "We will set up the Brightpay vendor with
+  you on Thursday" лишається, "You will have the Brightpay fee plan by Friday" вирізається. Пункт, що є лише міткою,
+  рахується поруч із вендором ("I will get you the Boxwell export by Friday" вирізається, "I will send you the CSV
+  export by Friday" лишається). Ваше зобов'язання дати
+  дату для пункту чи для відповіді вендора вирізається, хоч як його сформулювати: "I will get you the Brightpay
+  answer by Friday", "We will have an answer from Bluebird by Friday", "I expect the fee plan by Friday", "David will
+  get back to us with the fee plan by Friday", "Ви матимете fee plan до п'ятниці". Ваш власний крок до них зберігає
+  свою дату ("I will get in touch with Brightpay by Friday", "I will reply to Bluebird by Friday", "I will send you
+  an update on the fee plan by Friday", "We will not have the Brightpay answer by Friday"). Один рядок очікування,
+  записаний у брифі двічі, дає одне правило. "Ready", "done" чи "live" рахується, лише коли сказано про них чи про "it",
   про майбутнє і з датою, що не є вашим власним follow-up ("Brightpay will be live by Friday", "we will have
   Brightpay live by Friday", "Brightpay is ready by Friday"); правдивий стан поруч із вашим власним датованим
   follow-up лишається ("Brightpay is live, and I will send the recap tomorrow"), як і ваше власне повідомлення

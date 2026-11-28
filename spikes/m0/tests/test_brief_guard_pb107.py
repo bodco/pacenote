@@ -893,16 +893,109 @@ VENDOR_BRIEF = """## Project context
 def test_a_vendor_named_with_its_contact_still_gets_no_date(cfg):
     """Blocker: "Відповіді David (Brightpay) ..." made the topic {david, brightpay} and needed both names, so a date
     promise for Brightpay alone passed. Any one name of the line is enough now, the vendor first or the contact
-    first; a weekday ("since Monday") or a state word ("Waiting") of the line is no name."""
+    first; a weekday ("since Monday") or a state word ("Waiting") of the line is no name. Review round 10 (fix 11):
+    a line that names what we wait for (the fee plan, the export) bans a date for that item only."""
     guard = bg.Guard(VENDOR_BRIEF, DAY, cfg)
-    for phrase in ("I will get you a date for the Brightpay fee plan today.", "Brightpay will be live by Friday.",
-                   "Bluebird will be ready by Friday.", "Boxwell will be ready by Monday.",
-                   "Keyhaven will be live by Friday."):
+    for phrase in ("I will get you a date for the Brightpay fee plan today.", "David will have the fee plan by Friday.",
+                   "The Bluebird test payment will be ready by Friday.", "Boxwell will have the export ready by Monday.",
+                   "Keyhaven will fix the sign-in by Friday."):
         assert kept(guard, phrase) == "", phrase
     for phrase in ("I did not hear from Brightpay yet, I will come back to you by Friday.",
                    "We are waiting on the invoice, I will send you the date by Friday.",
                    "The report will be ready by Monday.", "Can we set a date for the Brightpay fee plan?"):
         same(guard, phrase)
+
+
+ITEM_BRIEF = """## Project context
+- **Fee plan:** No answer from David (Brightpay) on the fee plan yet.
+- **Bluebird:** Bluebird has not replied for 3 months.
+
+## 1. Checklist
+- [ ] **Vendor setup:** Set up the Brightpay vendor together.
+"""
+
+
+def test_a_waiting_item_bans_a_date_for_that_item_only(cfg):
+    """Review round 10, blocker 1: the waiting rule's topic was only the party's name, so every date for Brightpay was
+    cut while the brief waits only on the fee plan, and a one-sentence tip was dropped whole. A line that names what
+    we wait for keeps a date for other Brightpay work; a date for the item, or for the party's answer, is still cut."""
+    guard = bg.Guard(ITEM_BRIEF, DAY, cfg)
+    fee = [r for r in guard.rules if r.kind == "outside" and "brightpay" in r.topic]
+    assert len(fee) == 1 and fee[0].item == {"fee", "plan"}, [(r.topic, r.item) for r in fee]
+    for phrase in ("We will set up the Brightpay vendor with you on Thursday.",
+                   "I will send you a date for the Brightpay test payment session today.",
+                   "We will connect Brightpay for real payments by next week.",
+                   "Brightpay will be live by Friday."):
+        same(guard, phrase)
+    assert kept(guard, "I will get you a date for the Brightpay fee plan today.") == ""
+    # a line without an item still bans every date for its party
+    assert kept(guard, "Bluebird will be live by Friday.") == ""
+
+
+@pytest.mark.parametrize("phrase", [
+    "I will get you the Brightpay answer by Friday.", "I will get you the Bluebird answer by Friday.",
+    "You will have the Brightpay fee plan by Friday.", "I will get you the Brightpay fee plan by Friday.",
+    "We will get you the answer from Brightpay by Friday.", "I will get you Brightpay's reply by Friday.",
+    "We will have an answer from Bluebird by Friday.", "You will have the response from Bluebird by Monday.",
+    "We will have the fee plan for you by Friday.", "I expect the fee plan from Brightpay by Friday.",
+    "David will get back to us with the fee plan by Friday.", "Emily will get back to us with the fee plan by Friday.",
+    "Bluebird has not replied, I will get you their answer by Friday.",
+    "Я дам вам відповідь Brightpay до п'ятниці.", "Ви матимете fee plan до п'ятниці.",
+    "Ми отримаємо відповідь від Bluebird до п'ятниці.",
+])
+def test_our_commitment_to_a_date_for_the_waiting_item_is_cut(cfg, phrase):
+    """Review round 10, blocker 2: the "we get" branch looked only at the first word after "get" ("you") and the
+    commit branch needed the literal word "date", so a date promised for the party's answer passed. One structural
+    rule now: our commitment (I / we / you will, get you, I expect, дам, матимете) and a date value in one clause that
+    names the waiting item, or the party with its answer, is a promised date."""
+    assert kept(bg.Guard(ITEM_BRIEF, DAY, cfg), phrase) == "", phrase
+
+
+@pytest.mark.parametrize("phrase", [
+    "I will get in touch with Brightpay by Friday.", "I will reply to Bluebird by Friday.",
+    "I will email Bluebird by Friday.", "I will send you the recap on the fee plan by Friday.",
+    "We will have a call with Bluebird on Friday.", "I will remind Bluebird by Friday.",
+    "We will not have the Brightpay answer by Friday.", "I did not hear from Bluebird yet, I will come back to you by Friday.",
+    "We will have the Bluebird reminder ready by Friday.", "I will ask David for the fee plan date tomorrow.",
+    "Я нагадаю Bluebird до п'ятниці.", "Я відповім Bluebird до п'ятниці.",
+    "I will send you an update on the fee plan by Friday.", "We will review the Brightpay contract by Friday.",
+    "Emily won't have the fee plan by Friday.",
+])
+def test_our_own_step_toward_the_waiting_party_keeps_its_date(cfg, phrase):
+    """The structural rule leaves our own steps: a contact, a reminder, a call, our recap, a negation."""
+    same(bg.Guard(ITEM_BRIEF, DAY, cfg), phrase)
+
+
+def test_a_label_item_needs_the_party_and_a_bare_line_keeps_its_cuts(cfg):
+    """An item taken only from the label ("**Export:**", "**Sign-in:**") names the wait next to the party only, so
+    other work of the same word stays; a line with no item keeps every cut it had before the structural rule (what we
+    will have or get of the party, "I promise a date", the date word with the party later in the sentence)."""
+    vendor = bg.Guard(VENDOR_BRIEF, DAY, cfg)
+    for phrase in ("Mike will sign the contract by Friday.", "We will sign the agreement with you on Thursday.",
+                   "I will send you the CSV export by Friday.", "We will have the export by Friday."):
+        same(vendor, phrase)
+    assert kept(vendor, "I will get you the Boxwell export by Friday.") == ""
+    same(bg.Guard("- **Invoice:** Waiting for the reply from Bluebird.\n", DAY, cfg),
+         "I will send you the invoice by Friday.")
+    bare = bg.Guard("- **Boxwell:** Boxwell has not replied in two months.\n"
+                    "- **Bluebird:** Bluebird has not replied for 3 months.\n", DAY, cfg)
+    for phrase in ("We will have the Boxwell export by Friday.", "We will get Bluebird's numbers by Friday.",
+                   "I promise you a date for Bluebird by Friday.", "I guarantee a date for Boxwell this week.",
+                   "Можемо дати вам дату по Bluebird завтра.",
+                   "I will get you a date today, as soon as Bluebird replies.",
+                   "We will get Bluebird on board by Friday."):
+        assert kept(bare, phrase) == "", phrase
+    for phrase in ("We will have a call with Bluebird on Friday.", "We will get in touch with Bluebird by Friday.",
+                   "We will have the Bluebird reminder ready by Friday."):
+        same(bare, phrase)
+
+
+def test_one_waiting_line_makes_one_rule(cfg):
+    """Review round 10 (non-blocking): one waiting line seen twice (a fact and its checklist echo) made two equal rules
+    and the timing log counted both."""
+    brief = ITEM_BRIEF + "\n## Live essentials\n- **Fee plan:** No answer from David (Brightpay) on the fee plan yet.\n"
+    rules = [r for r in bg.Guard(brief, DAY, cfg).rules if r.kind == "outside"]
+    assert len(rules) == 2, [(r.id, r.topic, r.item) for r in rules]
 
 
 @pytest.mark.parametrize("line", [
@@ -1014,7 +1107,7 @@ def test_a_promised_date_word_still_counts(g, en):
 
 LIVE_BRIEF = """## Project context
 - **Brightpay:** Brightpay onboarding завершено 23.11.
-- **Fee plan:** Waiting for the reply from Brightpay on the fee plan.
+- **Vendor:** Waiting for the reply from Brightpay.
 """
 
 

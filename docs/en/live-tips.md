@@ -3357,7 +3357,17 @@ side) is checked against the brief before it is shown:
   recap on Friday", "We will ship the report to Bluebird by Friday"). Any
   one name of that line is enough: a
   line that names the vendor and its contact ("No answer from David (Brightpay) yet") covers "Brightpay will be live
-  by Friday" too. "Ready", "done" or "live" counts only when it is said of them or of "it", of the future and with
+  by Friday" too. A line that names what you wait for ("No answer from David (Brightpay) on the fee plan yet", or the
+  label "**Export:**") bans a date for that item only: "We will set up the Brightpay vendor with you on Thursday"
+  stays, "You will have the Brightpay fee plan by Friday" is cut. An item that is only the label counts next to the
+  vendor ("I will get you the Boxwell export by Friday" is cut, "I will send you the CSV export by Friday" stays).
+  Your commitment to a date for the item or for the
+  vendor's answer is cut however it is worded: "I will get you the Brightpay answer by Friday", "We will have an
+  answer from Bluebird by Friday", "I expect the fee plan by Friday", "David will get back to us with the fee plan
+  by Friday", "Ви матимете fee plan до п'ятниці". Your own step toward them keeps its date ("I will get in touch with
+  Brightpay by Friday", "I will reply to Bluebird by Friday", "I will send you an update on the fee plan by
+  Friday", "We will not have the Brightpay answer by Friday"). One waiting line written twice in the brief is one
+  rule. "Ready", "done" or "live" counts only when it is said of them or of "it", of the future and with
   a date that is not your own follow-up ("Brightpay will be live by Friday", "we will have Brightpay live by
   Friday", "Brightpay is ready by Friday"); a true state next to your own dated follow-up stays ("Brightpay is live,
   and I will send the recap tomorrow"), and so does your own message ("I can prepare a ready text for
