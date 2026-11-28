@@ -1,0 +1,376 @@
+"""PB-149: a quiet card when the other side contradicts an earlier agreement (rules/commitments.yaml > agreement_check).
+
+Acceptance lines: 1) the register keeps the kind and the condition (older lines stay readable); 2) a line that holds us
+to an agreement or a date is looked up without a model call and a mismatch gives one card with the agreed wording, the
+condition and its state, a ready reply in the call's output language and the sources; 3) no card when it matches or
+nothing is found, never an invented condition, the brief's rules and the tip frequency hold, once per item a call;
+4) EN and UK copy, the analytics event; 5) golden transcripts and the live path budget. Fakes only."""
+import json
+import time
+from pathlib import Path
+
+import yaml
+
+from livetips_m0 import agreement as A
+from livetips_m0 import commitments as R
+from test_engine import _feed, _meeting_engine, _out
+
+ROOT = Path(__file__).resolve().parents[3]
+CALL1 = "2026-11-20-1000-weekly-sync.md"
+
+
+def _quiet(model, user):
+    if "ROLE classify" in user:
+        return json.dumps({"need_tip": False, "level": "none", "trigger": "none", "topic": "x"})
+    return json.dumps({"skip": True, "reason": "nothing"})
+
+
+def _register(tmp_path, extra=()):
+    """A project register written by an earlier call: a conditional agreement, a plain one with a day, a target."""
+    live = tmp_path / "live"
+    R.record_call(live, call=CALL1, project="orbit", title="Weekly sync", people={}, actions=[
+        {"what": "send the API docs by Friday", "due": "Friday",
+         "condition": "if we get the API credentials", "kind": "decision"},
+        {"what": "share the pilot schedule with Emily", "due": "Monday"},
+        {"what": "aim for the beta release on Wednesday", "due": "Wednesday"}] + list(extra), theirs=[])
+    return live
+
+
+def _engine(tmp_path, live, **extra):
+    return _meeting_engine(tmp_path, extra.pop("resp", _quiet), situation=False, proactive=False,
+                           register_dir=str(live), **extra)
+
+
+def _cards(tmp_path):
+    tips, timing = _out(tmp_path)
+    return [t for t in tips if t.get("kind") == "agreement_mismatch"], timing
+
+
+# ---------- 1) the register keeps the kind and the condition; older lines stay readable ----------
+
+def test_register_keeps_kind_and_condition_and_old_lines_fold(tmp_path):
+    live = _register(tmp_path)
+    items = {i["text"]: i for i in R.load(live)}
+    docs = items["send the API docs by Friday"]
+    assert docs["kind"] == "decision" and docs["condition"] == "if we get the API credentials"
+    # the item's own words are read when the register is read, never frozen into the file
+    aim = items["aim for the beta release on Wednesday"]
+    assert aim["kind"] == "" and A.Index([aim]).items[0]["kind"] == "target"
+    assert items["share the pilot schedule with Emily"]["kind"] == "" and items["share the pilot schedule with Emily"]["condition"] == ""
+    raw = [json.loads(x) for x in (live / "commitments.jsonl").read_text().splitlines()]
+    assert sum(1 for e in raw if "kind" in e or "condition" in e) == 1          # only the call picture's values
+    # an add of an older version has neither key: it folds as before, with ""
+    old = tmp_path / "old"
+    R.append(old, [{"op": "add", "id": "c-old", "text": "send the SOW", "owner": "me", "call": CALL1, "created": "2026-11-01"}])
+    it = R.load(old)[0]
+    assert it["status"] == "open" and it["kind"] == "" and it["condition"] == ""
+
+
+def test_condition_from_the_items_own_words_and_a_hedge_is_none():
+    assert A.split_condition("send the budget by Friday if Mike approves the scope") == "if Mike approves the scope"
+    assert A.split_condition("надіслати кошторис до п'ятниці, якщо отримаємо доступи") == "якщо отримаємо доступи"
+    assert A.split_condition("send the deck if possible") == ""
+    assert A.split_condition("send the deck by Friday") == ""
+    assert A.split_condition("send the docs once we get the API credentials") == "once we get the API credentials"
+    # a question or a frequency is no condition; a plain noun is no target
+    assert A.split_condition("check if the export works") == ""
+    assert A.split_condition("find out if Mike can join") == ""
+    assert A.split_condition("send the invoice once a quarter") == ""
+    assert A.kind_of("send the target list") == "" and A.kind_of("agree the project goal") == ""
+    assert A.kind_of("ship the beta, the target date is Wednesday") == "target"
+    assert A.kind_of("send the deck", "guess") == "" and A.kind_of("send the deck", "Assumption") == "assumption"
+
+
+def test_a_condition_nobody_said_is_not_written(tmp_path):
+    """Never invents: the call picture's condition goes to the register only when a line of the call says it."""
+    from livetips_m0.engine import Engine
+    said = ["Mike: we can send the API docs by Friday if we get the API credentials."]
+    kept = Engine._grounded([{"what": "send the API docs", "condition": "if we get the API credentials"}], said)
+    gone = Engine._grounded([{"what": "send the API docs", "condition": "if the legal team signs the NDA"}], said)
+    assert kept[0]["condition"] == "if we get the API credentials" and "condition" not in gone[0]
+
+
+def test_extraction_end_to_end_keeps_a_said_condition_and_drops_an_unsaid_one(tmp_path):
+    """The call picture's kind and condition survive the situation step and reach the register at the end."""
+    live = tmp_path / "live"
+
+    def resp(model, user):
+        if "PREVIOUS STATE" in user:
+            return json.dumps({"topic": "API docs", "owner": "Mike", "mine": True, "floor": "Mike", "asks": [], "decisions": [],
+                               "speech_done": [], "risks": [], "actions": [
+                                   {"id": "m1", "what": "send the API docs by Friday", "due": "Friday", "from": "Mike",
+                                    "kind": "decision", "condition": "if we get the API credentials"},
+                                   {"id": "m2", "what": "share the pilot schedule", "due": "Monday", "from": "Mike",
+                                    "kind": "target", "condition": "if the legal team signs the NDA"}],
+                               "theirs": [{"who": "Emily", "what": "send the API credentials", "t": "10:00:20",
+                                           "kind": "nonsense", "condition": ""}]})
+        return _quiet(model, user)
+    eng, clock = _meeting_engine(tmp_path, resp, situation=True, proactive=False, register_dir=str(live),
+                                 call_file=CALL1)
+    assert "never a condition nobody said" in eng._situation_extra_rules()
+    _feed(eng, clock, "[10:00:05] Me (en): I can send the API docs by Friday if we get the API credentials.", 1, 36005.0)
+    _feed(eng, clock, "[10:00:20] Other (en): Sure, I will send the API credentials and you share the schedule.", 2, 36020.0)
+    eng.write_register()
+    items = {i["text"]: i for i in R.load(live)}
+    assert items["send the API docs by Friday"]["condition"] == "if we get the API credentials"
+    assert items["send the API docs by Friday"]["kind"] == "decision"
+    assert items["share the pilot schedule"]["condition"] == "" and items["share the pilot schedule"]["kind"] == "target"
+    assert items["send the API credentials"]["kind"] == ""
+
+
+def test_notes_items_get_the_call_notes_source(tmp_path):
+    live = tmp_path / "live"
+    R.record_notes(live, call=CALL1, people={}, notes="## Meeting notes\n### Action items\n"
+                   "- **Me**: send the API docs by Friday if we get the API credentials (due: Friday)\n")
+    it = R.load(live)[0]
+    assert it["source"] == "notes" and it["condition"] == ""     # nothing frozen; read from its words below
+    hit = A.Index([it]).check("We agreed the API docs would be ready by Friday.")
+    assert hit["condition"] == "if we get the API credentials"
+    c = A.card(hit, t="t", src="t", who="Mike", ui_lang="en", call_lang="en", uid="u")
+    assert c["items"][-1] == "Source: call 20.11 weekly sync, call notes"
+
+
+def test_never_another_clients_agreement():
+    acme = {"id": "a", "text": "send the API docs by Friday if we get the API credentials", "status": "open",
+            "call": CALL1, "client": "Acme"}
+    glob = {"id": "g", "text": "share the pilot schedule by Monday if Emily approves", "status": "open",
+            "call": CALL1, "client": "Globex"}
+    said = "We agreed the API docs would be ready by Friday."
+    ix = A.Index([acme, glob])
+    assert ix.check(said, client="acme")["item"]["id"] == "a"
+    assert ix.check(said, client="globex") is None
+    assert ix.check(said, client="") is None                   # two clients known, the call's unknown: none
+    assert A.Index([acme]).check(said, client="")["item"]["id"] == "a"
+
+
+def test_rules_and_skill_name_the_new_keys():
+    cm = yaml.safe_load((ROOT / "rules/commitments.yaml").read_text(encoding="utf-8"))
+    assert '"kind":"decision|assumption|target, optional"' in cm["events"]["add"]
+    assert "agreement_check" in cm and "model_rule_kind" in cm
+    assert "Agreement check: PB-149" in (ROOT / "skill/SKILL.md").read_text(encoding="utf-8")
+
+
+# ---------- 5) golden transcripts: conditional (card), matching (none), unknown (none) ----------
+
+def test_golden_conditional_agreement_gives_one_card(tmp_path):
+    live = _register(tmp_path)
+    eng, clock = _engine(tmp_path, live)
+    _feed(eng, clock, "[10:00:05] Other (en): We agreed the API docs would be ready by Friday.", 1, 36005.0)
+    _feed(eng, clock, "[10:03:05] Other (en): Again, we agreed the API docs by Friday.", 2, 36185.0)
+    cards, timing = _cards(tmp_path)
+    assert len(cards) == 1, cards                      # at most one per item a call
+    c = cards[0]
+    assert c["gist"] == "Possible mismatch with what was agreed" and c["level"] == "info" and c["reason"] == "condition"
+    assert c["items"][0] == "Agreed 20.11: send the API docs by Friday"
+    assert c["items"][1] == "Condition: if we get the API credentials (not confirmed)"
+    assert c["items"][-1] == "Source: call 20.11 weekly sync"
+    assert c["phrase"].startswith('Just to be precise: on 20.11 we agreed "send the API docs by Friday" on the condition '
+                                  "if we get the API credentials.")
+    assert any(t.get("outcome") == "agreement_card" for t in timing)
+
+
+def test_golden_matching_agreement_gives_no_card(tmp_path):
+    live = _register(tmp_path)
+    eng, clock = _engine(tmp_path, live)
+    _feed(eng, clock, "[10:00:05] Other (en): You promised the pilot schedule by Monday.", 1, 36005.0)
+    _feed(eng, clock, "[10:01:05] Other (en): We agreed the API docs by Friday once you get the API credentials.", 2, 36065.0)
+    assert _cards(tmp_path)[0] == []
+
+
+def test_golden_unknown_agreement_gives_no_card(tmp_path):
+    live = _register(tmp_path)
+    eng, clock = _engine(tmp_path, live)
+    _feed(eng, clock, "[10:00:05] Other (en): You promised the security review by Thursday.", 1, 36005.0)
+    _feed(eng, clock, "[10:01:05] Other (en): We agreed on the budget last time.", 2, 36065.0)
+    assert _cards(tmp_path)[0] == []
+
+
+def test_a_target_and_another_day_are_mismatches_and_two_close_items_none():
+    ix = A.Index(R.fold([{"op": "add", "id": "c-1", "text": "aim for the beta release on Wednesday", "owner": "me",
+                          "call": CALL1, "due": "Wednesday", "kind": "target"},
+                         {"op": "add", "id": "c-2", "text": "share the pilot schedule with Emily", "owner": "me",
+                          "call": CALL1, "due": "Monday"}]))
+    assert ix.check("We agreed the beta release is on Wednesday.")["reason"] == "target"
+    assert ix.check("You promised the pilot schedule by Tuesday.")["reason"] == "date"
+    assert ix.check("You promised the pilot schedule by 12.12.") is None       # a weekday against a date: no verdict
+    assert ix.check("We agreed on Tuesday that the pilot schedule comes first.") is None   # the day of the talk, not a due
+    assert A.reply(ix.check("You promised the pilot schedule by Tuesday."), "en") == \
+        'My notes from 20.11 say "share the pilot schedule with Emily (Monday)". Let\'s check which date we both have.'
+    assert ix.check("Is the pilot schedule ready?") is None                     # no agreement, no date: no lookup
+    twins = A.Index([{"id": "a", "text": "send the pilot plan", "status": "open"},
+                     {"id": "b", "text": "review the pilot plan", "status": "open"}])
+    assert twins.check("You promised the pilot plan by Friday.") is None
+
+
+def test_condition_state_met_open_unknown():
+    base = [{"id": "c-1", "text": "send the API docs by Friday", "condition": "if we get the API credentials",
+             "status": "open", "call": CALL1, "due": "Friday"}]
+    said = "We agreed the API docs would be ready by Friday."
+    met = A.Index(base + [{"id": "c-2", "text": "Emily: share the API credentials", "status": "done", "call": CALL1}])
+    assert met.check(said) is None                       # the condition was met and the day agrees: a match
+    open_ = A.Index(base + [{"id": "c-2", "text": "Emily: share the API credentials", "status": "open", "call": CALL1}])
+    hit = open_.check(said)
+    assert hit["state"] == "open"
+    c = A.card(hit, t="t", src="t", who="Mike", ui_lang="en", call_lang="en", uid="u")
+    assert c["items"][1] == 'Condition: if we get the API credentials (not met yet: "Emily: share the API credentials" is still open)'
+    assert c["phrase"].endswith("That condition is still open, so the date depends on it.")
+    assert A.Index(base).check(said)["state"] == "unknown"
+    done = A.Index([dict(base[0], status="done")])
+    assert done.check(said) is None                      # a done item is no mismatch
+
+
+# ---------- 4) EN and UK copy; the reply follows the call's output language ----------
+
+def test_uk_window_and_uk_call(tmp_path):
+    live = _register(tmp_path)
+    eng, clock = _engine(tmp_path, live, tips_lang="uk")
+    _feed(eng, clock, "[10:00:05] Other (uk): Ви обіцяли API docs до пятниці.", 1, 36005.0)
+    cards, _ = _cards(tmp_path)
+    assert len(cards) == 1
+    assert cards[0]["gist"] == "Можлива розбіжність з домовленістю"
+    assert cards[0]["items"][1] == "Умова: if we get the API credentials (не підтверджено)"
+    assert cards[0]["phrase"].startswith("Уточню: 20.11 ми домовились")
+
+
+def test_output_language_setting_wins_over_the_line(tmp_path):
+    live = _register(tmp_path)
+    eng, clock = _engine(tmp_path, live, output_language="uk")
+    _feed(eng, clock, "[10:00:05] Other (en): We agreed the API docs would be ready by Friday.", 1, 36005.0)
+    cards, _ = _cards(tmp_path)
+    assert cards[0]["gist"] == "Possible mismatch with what was agreed" and cards[0]["phrase"].startswith("Уточню:")
+
+
+def test_shown_event_and_window_kinds(tmp_path, monkeypatch):
+    monkeypatch.setenv("LT_USAGE_DIR", str(tmp_path / "usage"))
+    live = _register(tmp_path)
+    eng, clock = _engine(tmp_path, live)
+    _feed(eng, clock, "[10:00:05] Other (en): We agreed the API docs would be ready by Friday.", 1, 36005.0)
+    lines = [json.loads(x) for f in (tmp_path / "usage").glob("*.jsonl") for x in f.read_text().splitlines()]
+    assert {"e": "tip_shown", "p": {"kind": "agreement_mismatch"}}.items() <= {k: v for k, v in lines[-1].items()}.items()
+    an = yaml.safe_load((ROOT / "rules/analytics.yaml").read_text(encoding="utf-8"))["values"]
+    for k in ("tip_shown.kind", "tip_action.kind", "tip_rated.kind"):     # shown, Said it, rated used
+        assert "agreement_mismatch" in an[k]
+    assert "agreement_mismatch" in (ROOT / "app/Sources/LiveTipsCore/AnalyticsCatalog.swift").read_text(encoding="utf-8")
+
+
+# ---------- 3) the brief's rules, the tip frequency, the PM's own lines, the switch ----------
+
+def test_brief_rule_drops_the_reply_not_the_facts(tmp_path, monkeypatch):
+    live = _register(tmp_path)
+    eng, clock = _engine(tmp_path, live)
+    seen = []
+
+    def guard(obj, span=None, drop=False):
+        seen.append(drop)
+        obj.pop("phrase", None)                      # the brief cut the whole reply
+        return None
+    monkeypatch.setattr(eng, "guard_phrase", guard)
+    _feed(eng, clock, "[10:00:05] Other (en): We agreed the API docs would be ready by Friday.", 1, 36005.0)
+    cards, _ = _cards(tmp_path)
+    assert seen == [True] and len(cards) == 1 and "phrase" not in cards[0] and cards[0]["items"]
+
+
+def test_a_real_brief_rule_cuts_the_reply(tmp_path):
+    """The brief says not to mention the Keyhaven discount: the reply that names it goes whole (no orphan sentence), the
+    facts for the PM stay. A plain recap of a past agreement is no new promise, so a "do not promise a date" rule
+    keeps it (brief_guard decides that, PB-107)."""
+    import shutil
+    from conftest import FIX
+    from livetips_m0 import call_layout
+    from livetips_m0.replay import build_engine
+    from livetips_m0.providers import FakeProvider
+    from test_engine import CFG
+    live = tmp_path / "live"
+    R.record_call(live, call=CALL1, project="orbit", title="Weekly sync", people={}, theirs=[], actions=[
+        {"what": "send the Keyhaven discount offer by Friday", "due": "Friday", "condition": "if we get the API credentials"}])
+    md = tmp_path / "2026-03-12-1500-demo.md"
+    shutil.copy(FIX / "demo-call.md", md)
+    call_layout.sidecar(tmp_path / md.name[:-3], ".brief.md").write_text(
+        "**Goal:** Agree the next demo.\n\n## Red lines\n- **Pricing:** Do not mention the Keyhaven discount.\n",
+        encoding="utf-8")
+    cfg = dict(CFG, budget=dict(CFG["budget"], ledger=str(tmp_path / "s.json")), register_dir=str(live))
+    clock = {"t": 36000.0}
+    eng, _ = build_engine(cfg, md, tmp_path / "o", lambda: clock["t"], FakeProvider(_quiet, 0.0, 0.0))
+    assert eng.brief_guard() is not None and eng.brief_guard().active
+    _feed(eng, clock, "[10:00:05] Other (en): We agreed the Keyhaven discount offer comes by Friday.", 1, 36005.0)
+    tips = [json.loads(x) for x in (tmp_path / "o" / "2026-03-12-1500-demo.app.tips.jsonl").read_text().splitlines()]
+    cards = [t for t in tips if t.get("kind") == "agreement_mismatch"]
+    assert len(cards) == 1 and "phrase" not in cards[0]
+    assert cards[0]["items"][0] == "Agreed 20.11: send the Keyhaven discount offer by Friday"
+
+
+def test_brief_rule_that_drops_the_card(tmp_path, monkeypatch):
+    live = _register(tmp_path)
+    eng, clock = _engine(tmp_path, live)
+    monkeypatch.setattr(eng, "guard_phrase", lambda obj, span=None, drop=False: "brief_rule")
+    _feed(eng, clock, "[10:00:05] Other (en): We agreed the API docs would be ready by Friday.", 1, 36005.0)
+    cards, timing = _cards(tmp_path)
+    assert cards == [] and any(t.get("outcome") == "agreement_brief_rule" for t in timing)
+
+
+def test_tip_frequency_rate_and_off(tmp_path):
+    live = _register(tmp_path)
+    eng, clock = _engine(tmp_path, live)
+    eng.last_nonred_emit = 36000.0                   # a tip was shown 5 s ago: the gap holds the card
+    _feed(eng, clock, "[10:00:05] Other (en): We agreed the API docs would be ready by Friday.", 1, 36005.0)
+    cards, timing = _cards(tmp_path)
+    assert cards == [] and any(t.get("outcome") == "agreement_held" and t.get("diet") == "rate" for t in timing)
+    _feed(eng, clock, "[10:02:05] Other (en): We agreed the API docs would be ready by Friday.", 2, 36125.0)
+    assert len(_cards(tmp_path)[0]) == 1             # held is not shown: a later line may still bring it
+    off = tmp_path / "off"
+    off.mkdir()
+    eng2, clock2 = _engine(off, _register(off), tip_frequency="off")
+    _feed(eng2, clock2, "[10:00:05] Other (en): We agreed the API docs would be ready by Friday.", 1, 36005.0)
+    assert _cards(off)[0] == []
+
+
+def test_the_pms_own_line_and_the_switch(tmp_path):
+    live = _register(tmp_path)
+    eng, clock = _engine(tmp_path, live)
+    _feed(eng, clock, "[10:00:05] Me (en): We agreed the API docs would be ready by Friday.", 1, 36005.0)
+    assert _cards(tmp_path)[0] == []
+    off = tmp_path / "sw"
+    off.mkdir()
+    eng2, clock2 = _engine(off, _register(off), agreement_check=False)
+    assert eng2.agreement_index is None
+    _feed(eng2, clock2, "[10:00:05] Other (en): We agreed the API docs would be ready by Friday.", 1, 36005.0)
+    assert _cards(off)[0] == []
+
+
+# ---------- 2) and 5) no model call for the lookup, no register read per line, the live budget ----------
+
+def test_no_model_call_and_no_register_read_per_line(tmp_path, monkeypatch):
+    lines = ["[10:00:05] Other (en): We agreed the API docs would be ready by Friday.",
+             "[10:01:05] Other (en): You promised the pilot schedule by Monday.",
+             "[10:02:05] Other (en): You promised the security review by Thursday."]
+    calls = {}
+    for name, on in (("on", True), ("off", False)):
+        d = tmp_path / name
+        d.mkdir()
+        n = {"i": 0}
+
+        def resp(model, user, n=n):
+            n["i"] += 1
+            return _quiet(model, user)
+        eng, clock = _engine(d, _register(d), resp=resp, agreement_check=on)
+        reads = {"n": 0}
+        real = R.load
+        monkeypatch.setattr(R, "load", lambda *a, **k: (reads.__setitem__("n", reads["n"] + 1), real(*a, **k))[1])
+        for i, raw in enumerate(lines):
+            _feed(eng, clock, raw, i + 1, 36005.0 + 60 * i)
+        monkeypatch.setattr(R, "load", real)
+        assert reads["n"] == 0                       # the index of the call start, never a fold per line
+        calls[name] = n["i"]
+    assert calls["on"] == calls["off"]               # the check adds no model call
+
+
+def test_check_stays_cheap_on_a_large_register():
+    items = [{"id": "c-%d" % i, "text": "deliver module %d report to client team %d" % (i, i), "status": "open",
+              "due": "Friday", "call": CALL1} for i in range(2000)]
+    ix = A.Index(items)
+    t0 = time.perf_counter()
+    for _ in range(20):
+        ix.check("We agreed the module 7 report would be ready by Friday.")
+        A.asserts("Thanks, that works for us.")
+    per = (time.perf_counter() - t0) / 20
+    assert per < 0.05, per                           # well under the live path's budget even on a busy Mac

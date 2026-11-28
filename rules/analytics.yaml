@@ -287,13 +287,17 @@ values:
   transcribe_run.source: [file, link]
   auto_added.kind: [risks, decisions]
   call_page_edited.section: [sales, agenda, open, risks, decisions, on_you, on_them]
+  # PB-149: agreement_mismatch, the "Possible mismatch with what was agreed" card (shown, Said it, rated used)
   tip_shown.kind: [tip, answer, agenda, coach_money, coach_question, commitment_done, context_reset, decision_conflict,
-                    interviewer_clarify, notice, observer_question, presentation_qa, retract, risk, speech, wrapup]
+                    interviewer_clarify, notice, observer_question, presentation_qa, retract, risk, speech, wrapup,
+                    agreement_mismatch]
   tip_action.kind: [tip, answer, agenda, coach_money, coach_question, commitment_done, context_reset, decision_conflict,
-                    interviewer_clarify, notice, observer_question, presentation_qa, retract, risk, speech, wrapup]
+                    interviewer_clarify, notice, observer_question, presentation_qa, retract, risk, speech, wrapup,
+                    agreement_mismatch]
   tip_action.action: [say, hide, pin]
   tip_rated.kind: [tip, answer, agenda, coach_money, coach_question, commitment_done, context_reset, decision_conflict,
-                    interviewer_clarify, notice, observer_question, presentation_qa, retract, risk, speech, wrapup]
+                    interviewer_clarify, notice, observer_question, presentation_qa, retract, risk, speech, wrapup,
+                    agreement_mismatch]
   tip_rated.verdict: [used, partly, not_useful]
   tip_rated.reason: [off_topic, late, wrong_fact, too_long, not_now]
   hotkey.name: [help, pause, mute, proactive, presentation, prev_slide, next_slide, add30, other]

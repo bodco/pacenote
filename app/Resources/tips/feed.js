@@ -321,6 +321,22 @@
         });
         return true;
       }
+      case 'agreement_mismatch': {
+        // PB-149 (rules/commitments.yaml > agreement_check): the other side holds us to an agreement the register keeps
+        // otherwise. A quiet card like a decision conflict: the gist, the ready reply to say, the agreed wording, the
+        // condition and its state, the sources; each register item once.
+        const id = 'm:' + (it.commitment || clean(it.gist).toLowerCase().slice(0, 60));
+        if (this.byId[id]) return false;
+        const items = (it.items || []).map(clean).filter(Boolean).slice(0, 4);
+        this.put({
+          id, kind: 'agreement_mismatch', quiet: true, who: clean(it.who), question: clean(it.gist), say: clean(it.phrase || ''),
+          source: '', meta: '', unverified: false, items,
+          at: hmsToMs(it.at || it.t, this.now()), state: 'active', pinned: false,
+          partial: false, late: false, card: '', t: it.t || '',
+          raw: { kind: 'agreement_mismatch', gist: it.gist || '', phrase: it.phrase || '', items: it.items || [] }
+        });
+        return true;
+      }
       case 'checklist':
         if (!this.agendaEngine) this.agendaBrief = (it.items || []).map((x, i) => ({ id: 'b' + i, title: clean(itemText(x)), done: false, cur: false }));
         return true;
@@ -768,7 +784,7 @@
   const HOLD_MS = 6000;
   function cardPage(list, view, now) {
     // 0.25 (owner, 19.11): a risk and "Decided earlier" reach the card too; "Done?" stays in the full window
-    const tips = (list || []).filter((c) => c && c.kind !== 'finish' && (!c.quiet || c.pinned || c.kind === 'risk' || c.kind === 'decision_conflict'));
+    const tips = (list || []).filter((c) => c && c.kind !== 'finish' && (!c.quiet || c.pinned || c.kind === 'risk' || c.kind === 'decision_conflict' || c.kind === 'agreement_mismatch'));
     const total = tips.length;
     if (!total) return { card: null, index: 0, total: 0, latest: true, fresh: false, prevId: null, latestId: null };
     const v = view || {}, t = now == null ? Date.now() : now;

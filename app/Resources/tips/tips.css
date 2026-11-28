@@ -104,7 +104,7 @@ button{font:inherit;color:inherit;cursor:pointer}
 .hero[hidden]{display:none}
 @keyframes in{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
 .kind{font-size:var(--fs-label);font-weight:600;letter-spacing:.06em;text-transform:uppercase}
-.k-risk,.k-decision_conflict{color:var(--k-onme)}
+.k-risk,.k-decision_conflict,.k-agreement_mismatch{color:var(--k-onme)}
 .after{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 12px 12px;padding:0 4px}
 .after .meta{flex:1 1 100%}
 .k-answer{color:var(--k-answer)} .k-turn{color:var(--k-turn)} .k-onme{color:var(--k-onme)} .k-docs{color:var(--k-docs)} .k-neutral{color:var(--k-neutral)}

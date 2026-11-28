@@ -79,7 +79,7 @@ def load_rules(root: Path = RULES) -> dict:
 JUDGED_KINDS = ("tip", "fact", "answer")                 # judge.shown_tip: the kinds rubric v2 scores
 _CARD_KINDS_FALLBACK = ("tip", "answer", "agenda", "coach_money", "coach_question", "commitment_done",
                         "decision_conflict", "interviewer_clarify", "observer_question", "presentation_qa", "risk",
-                        "speech", "wrapup")
+                        "speech", "wrapup", "agreement_mismatch")
 
 
 def _snake(s: str) -> str:

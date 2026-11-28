@@ -1,0 +1,304 @@
+"""PB-149: a quiet card when the other side contradicts an earlier agreement (rules/commitments.yaml > agreement_check).
+
+The commitments register keeps the kind of an agreement (decision, assumption, target) and its condition ("if we get
+the API credentials"). During the call a line of the other side that asserts an agreement or a date ("we agreed",
+"you promised", "by Friday") is looked up in the register items the engine read at the call start: regular
+expressions and set arithmetic only, no model call, no file read. A card only on positive evidence: one register item
+clearly about the same thing (two candidates as close: no card) whose condition was not said and is not known as met,
+that was a target or a proposal while the line says it was agreed, or whose day differs from the day the line names.
+Nothing here invents a condition: it is the one the register holds, or the "if ..." clause of the item's own text.
+
+    Index(items)                    once per call start (the register's items, folded)
+    asserts(text) -> bool           the cheap pre-filter on every line
+    Index.check(text) -> dict|None  {"item", "reason", "condition", "state", "said_day"} or None
+    card(hit, ...) -> dict          the window item (kind agreement_mismatch)
+"""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from typing import Dict, List, Optional
+
+KINDS = ("decision", "assumption", "target")
+
+# what the other side says when it holds us to an agreement
+ASSERT_RX = re.compile(
+    r"(?<!\w)(?:(?:we|you|they|i)\s+(?:had\s+|have\s+|all\s+)?agreed|agreed\s+(?:that|on|to)|as\s+(?:we\s+)?agreed|"
+    r"you\s+(?:promised|said|told\s+us|committed)|(?:we\s+were|it\s+was|that\s+was)\s+promised|the\s+deal\s+was|"
+    r"per\s+our\s+agreement|домовил\w*|домовля\w*|за\s+домовленіст\w*|обіця\w*|пообіця\w*|ви\s+(?:казали|сказали)|"
+    r"погодил\w*)", re.I)
+WEEKDAYS = {"monday": 0, "tuesday": 1, "wednesday": 2, "thursday": 3, "friday": 4, "saturday": 5, "sunday": 6,
+            "понеділ": 0, "вівтор": 1, "серед": 2, "серу": 2, "четвер": 3, "п'ятниц": 4, "пʼятниц": 4, "п’ятниц": 4, "пятниц": 4,
+            "субот": 5, "неділ": 6}
+_WD = r"(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|понеділ\w*|вівтор\w*|серед\w*|серу|четвер\w*|" \
+      r"п['ʼ’]?ятниц\w*|субот\w*|неділ\w*)"
+MONTHS = {m: i + 1 for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov",
+                                          "dec"))}
+_DM = r"(?:\d{1,2}[./]\d{1,2}(?:[./]\d{2,4})?|\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w*|" \
+      r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w*\s+\d{1,2}(?:st|nd|rd|th)?)"
+DAY_RX = re.compile(r"(?<!\w)(?:{}|{})(?!\w)".format(_WD, _DM), re.I)
+# "by Friday", "до п'ятниці", "until 12.12": a date the other side holds us to
+DATE_ASSERT_RX = re.compile(r"(?<!\w)(?:by|until|till|до|на)\s+(?:the\s+|this\s+|next\s+|цієї\s+|наступн\w+\s+)?"
+                            r"(?:{}|{}|tomorrow|end\s+of\s+(?:the\s+)?(?:day|week|month)|завтра|кінця\s+\w+)(?!\w)"
+                            .format(_WD, _DM), re.I)
+# a condition clause of an item's text; a hedge ("if possible", "якщо вийде") is no condition (identity.is_tentative)
+COND_RX = re.compile(r"(?<!\w)(?:if|provided(?:\s+that)?|as\s+long\s+as|on\s+condition\s+that|assuming|"
+                     r"as\s+soon\s+as|once\s+(?:we|you|they|he|she|the|our|your|their)|якщо|за\s+умови(?:,?\s+що)?|"
+                     r"при\s+умові(?:,?\s+що)?|як\s+тільки|щойно|після\s+того,?\s+як)\s+"
+                     r"(?!possible\b|needed\b|necessary\b|вийде\b|можливо\b|треба\b)([^.;!?]{3,120})", re.I)
+# "check if the export works" is a question, not a condition: no "if" right after these verbs
+ASK_WORDS = {"check", "see", "ask", "know", "confirm", "out", "whether", "test", "verify", "find", "wonder", "sure"}
+TARGET_RX = re.compile(r"(?<!\w)(?:aim(?:ing)?\s+(?:for|at|to)|target(?:ing)?\s+(?:date|is|for)|our\s+target\s+is|"
+                       r"the\s+goal\s+is|ideally|hopefully|tentatively|орієнтовно|в\s+ідеалі|сподіва\w*)(?!\w)", re.I)
+STOP = {"the", "and", "for", "with", "from", "about", "this", "that", "our", "their", "them", "his", "her", "your",
+        "you", "we", "was", "were", "would", "will", "be", "been", "is", "are", "it", "its", "of", "to", "on", "in",
+        "by", "at", "as", "if", "an", "a", "all", "can", "need", "get", "got", "make", "ready", "done", "send", "have",
+        "had", "has", "said", "agreed", "agree", "promised", "promise", "told", "us", "deal", "per", "so", "then",
+        "yes", "no", "not", "but", "just", "also", "still", "already", "would", "should", "could", "there", "here",
+        "until", "till", "end", "week", "day", "month", "next", "tomorrow", "once", "provided", "assuming", "long",
+        "soon", "condition", "які", "що", "це", "ми", "ви", "вони", "нам", "вам", "для", "про", "щодо", "буде", "було",
+        "мали", "має", "має", "до", "на", "та", "і", "й", "як", "якщо", "тільки", "умови", "після", "того", "щойно",
+        "домовились", "домовилися", "обіцяли", "казали", "сказали", "готово", "готова", "готовий", "надіслати"}
+WORD_RX = re.compile(r"[^\W\d_][\w'ʼ’]*", re.U)
+
+
+def stems(text: str) -> set:
+    """Content words cut to 5 letters (so "документацію" and "документація" are one), no stop words, no day names."""
+    out = set()
+    for w in WORD_RX.findall((text or "").lower()):
+        if len(w) < 3 or w in STOP or DAY_RX.fullmatch(w) or w[:5] in STOP:
+            continue
+        out.add(w[:5])
+    return out
+
+
+def asserts(text: str) -> bool:
+    """The pre-filter on every line: the other side holds us to an agreement or a date."""
+    t = text or ""
+    return bool(ASSERT_RX.search(t) or DATE_ASSERT_RX.search(t))
+
+
+def split_condition(text: str) -> str:
+    """The "if ..." clause of an item's own words, "" when it has none (a hedge is none)."""
+    t = text or ""
+    for m in COND_RX.finditer(t):
+        before = WORD_RX.findall(t[:m.start()].lower())
+        if before and before[-1] in ASK_WORDS:
+            continue
+        cond = re.sub(r"\s+", " ", m.group(0)).strip(" ,.")
+        if stems(cond):
+            return cond
+    return ""
+
+
+def kind_of(text: str, given: str = "") -> str:
+    """The model's kind when it is one of KINDS, else "target" from the item's own words ("we aim for Friday"), else ""."""
+    g = str(given or "").strip().lower()
+    if g in KINDS:
+        return g
+    return "target" if TARGET_RX.search(text or "") else ""
+
+
+def grounded(condition: str, lines: List[str], share: float = 0.6) -> bool:
+    """A condition the call picture gave is kept only when one line of the call says most of its words."""
+    want = stems(condition)
+    if not want:
+        return False
+    return any(len(want & stems(t)) >= max(1, round(share * len(want))) for t in lines)
+
+
+def day_of(text: str) -> Optional[tuple]:
+    """("wd", 0..6) for a weekday, ("dm", day, month) for a date, None when the text names neither or several."""
+    found = set()
+    for m in DAY_RX.finditer(text or ""):
+        d = _norm_day(m.group(0))
+        if d:
+            found.add(d)
+    return next(iter(found)) if len(found) == 1 else None
+
+
+def _norm_day(s: str) -> Optional[tuple]:
+    s = s.lower().strip()
+    for k, v in WEEKDAYS.items():
+        if s.startswith(k):
+            return ("wd", v)
+    m = re.match(r"(\d{1,2})[./](\d{1,2})", s)
+    if m:
+        return ("dm", int(m.group(1)), int(m.group(2)))
+    m = re.match(r"(\d{1,2})\s+([a-z]{3})", s) or re.match(r"([a-z]{3})\w*\s+(\d{1,2})", s)
+    if m:
+        a, b = m.groups()
+        day, mon = (a, b) if a.isdigit() else (b, a)
+        if mon[:3] in MONTHS:
+            return ("dm", int(day), MONTHS[mon[:3]])
+    return None
+
+
+def _call_label(item: dict) -> tuple:
+    """(DD.MM, title) of the call the item was said on, from its transcript name (YYYY-MM-DD-HHMM-<slug>)."""
+    name = Path(str(item.get("call") or "")).name
+    m = re.match(r"^(\d{4})-(\d\d)-(\d\d)(?:-\d{4})?-?([^.]*)", name)
+    if m:
+        return "{}.{}".format(m.group(3), m.group(2)), m.group(4).replace("-", " ").strip()
+    c = str(item.get("created") or "")
+    return ("{}.{}".format(c[8:10], c[5:7]) if len(c) >= 10 else ""), ""
+
+
+class Index:
+    """The register's items of the project, read once when the call starts. check() is set arithmetic only."""
+
+    def __init__(self, items: List[dict]):
+        self.items = []
+        for it in items or []:
+            if not isinstance(it, dict) or it.get("status") == "dropped" or not it.get("text"):
+                continue
+            text = str(it.get("text") or "")
+            cond = str(it.get("condition") or "") or split_condition(text)
+            # the words that are the condition's own (not the item's: "API" in "send the API docs if we get the API
+            # credentials"), so a line that names the item does not count as naming its condition
+            own = stems(cond) - stems(text.replace(cond, " ")) if cond else set()
+            clients = {str(x.get("client") or "").strip().lower() for x in [it] + list(it.get("history") or [])} - {""}
+            self.items.append({"item": it, "stems": stems(text), "cond": cond, "cond_stems": stems(cond),
+                               "cond_own": own or stems(cond), "clients": clients,
+                               "kind": kind_of(text, it.get("kind", "")), "day": day_of(str(it.get("due") or "")) or day_of(text)})
+
+        self.clients = set().union(*(e["clients"] for e in self.items)) if self.items else set()
+
+    def __len__(self) -> int:
+        return len(self.items)
+
+    def visible(self, e: dict, client: str) -> bool:
+        """Never another client's agreement (PB-70): an item of a known client counts only on that client's call; with
+        the call's client unknown, only while the project's register knows at most one client."""
+        if not e["clients"]:
+            return True
+        return client in e["clients"] if client else len(self.clients) <= 1
+
+    def _best(self, said: set, client: str = "") -> Optional[dict]:
+        """The one item clearly about what the line says: 2+ common content words and half of the item's. Two items as
+        close: None (a card only on positive evidence)."""
+        scored = []
+        for e in self.items:
+            if not self.visible(e, client):
+                continue
+            common = len(said & e["stems"])
+            if common >= 2 and common / max(1, len(e["stems"])) >= 0.5:
+                scored.append((common / max(1, len(e["stems"])) + common / 100.0, e))
+        if not scored:
+            return None
+        scored.sort(key=lambda x: -x[0])
+        if len(scored) > 1 and abs(scored[0][0] - scored[1][0]) < 1e-9:
+            return None
+        return scored[0][1]
+
+    def condition_state(self, e: dict, client: str = "") -> tuple:
+        """("met" | "open" | "unknown", the register item that says so). Met only when one done item clearly is the
+        condition (2+ of its content words); an open item is "open"; anything else "unknown", never a guess."""
+        want = e["cond_stems"]
+        if len(want) < 2:
+            return "unknown", None
+        best = None
+        for o in self.items:
+            if o is e or not self.visible(o, client):
+                continue
+            common = len(want & o["stems"])
+            if common >= 2 and (best is None or common > best[0]):
+                best = (common, o)
+        if not best:
+            return "unknown", None
+        st = best[1]["item"].get("status")
+        return ("met" if st == "done" else "open" if st in ("open", "proposal") else "unknown"), best[1]["item"]
+
+    def check(self, text: str, client: str = "") -> Optional[dict]:
+        """client: the call's known client in lower case ("" = not known)."""
+        if not self.items or not asserts(text):
+            return None
+        said = stems(text)
+        e = self._best(said, client)
+        if e is None or e["item"].get("status") == "done":
+            return None
+        it = e["item"]
+        agreed = bool(ASSERT_RX.search(text))
+        by_day = DATE_ASSERT_RX.search(text)     # the day they hold us to: "by Friday", not "we agreed on Monday that"
+        said_day = day_of(by_day.group(0)) if by_day else None
+        state, by = self.condition_state(e, client) if e["cond"] else ("", None)
+        reason = ""
+        if e["cond"] and not (e["cond_own"] & said) and state != "met":
+            reason = "condition"
+        elif agreed and (e["kind"] == "target" or it.get("modality") == "tentative" or it.get("status") == "proposal"):
+            reason = "target"
+        elif said_day and e["day"] and said_day[0] == e["day"][0] and said_day != e["day"]:
+            reason = "date"
+        if not reason:
+            return None
+        return {"item": it, "reason": reason, "condition": e["cond"], "state": state, "state_item": by,
+                "said_day": said_day, "kind": e["kind"]}
+
+
+TEXT = {
+    "en": {"gist": "Possible mismatch with what was agreed", "agreed": "Agreed", "said": "Said", "condition": "Condition",
+           "met": "met", "open": "not met yet: {} is still open", "unknown": "not confirmed",
+           "kind_target": "a target, not a promise", "kind_proposal": "a proposal, not a promise",
+           "source": "Source", "call": "call", "notes": "call notes", "note": "from the commitments register",
+           "say_condition": "Just to be precise: on {dm} we agreed \"{text}\" on the condition {cond}.",
+           "say_open": " That condition is still open, so the date depends on it.",
+           "say_unknown": " Can we check together whether that is in place?",
+           "say_target": "Just to be precise: on {dm} we set \"{text}\" as a target, not a firm promise. "
+                         "Let's agree on the date now.",
+           "say_date": "My notes from {dm} say \"{text}\". Let's check which date we both have."},
+    "uk": {"gist": "Можлива розбіжність з домовленістю", "agreed": "Домовились", "said": "Казали", "condition": "Умова",
+           "met": "виконана", "open": "ще не виконана: {} ще відкрито", "unknown": "не підтверджено",
+           "kind_target": "орієнтир, не обіцянка", "kind_proposal": "пропозиція, не обіцянка",
+           "source": "Джерело", "call": "дзвінок", "notes": "нотатки дзвінка", "note": "з реєстру домовленостей",
+           "say_condition": "Уточню: {dm} ми домовились \"{text}\" за умови: {cond}.",
+           "say_open": " Ця умова ще не виконана, тож строк залежить від неї.",
+           "say_unknown": " Давайте разом перевіримо, чи вона вже виконана?",
+           "say_target": "Уточню: {dm} ми поставили \"{text}\" як орієнтир, а не тверду обіцянку. "
+                         "Давайте зараз узгодимо дату.",
+           "say_date": "У моїх нотатках від {dm}: \"{text}\". Давайте звіримо, яка дата у нас обох."},
+}
+
+
+def reply(hit: dict, lang: str) -> str:
+    """The ready reply in the call's output language (en or uk; another language gets the English one)."""
+    tx = TEXT["uk" if lang == "uk" else "en"]
+    dm, _title = _call_label(hit["item"])
+    dm = dm or ("раніше" if lang == "uk" else "earlier")
+    text = str(hit["item"].get("text") or "").strip().rstrip(".")
+    if hit["reason"] == "condition":
+        out = tx["say_condition"].format(dm=dm, text=text, cond=hit["condition"])
+        return out + (tx["say_open"] if hit["state"] == "open" else tx["say_unknown"])
+    if hit["reason"] == "target":
+        return tx["say_target"].format(dm=dm, text=text)
+    due = str(hit["item"].get("due") or "").strip()
+    if due and due.lower() not in text.lower():
+        text = "{} ({})".format(text, due)
+    return tx["say_date"].format(dm=dm, text=text)
+
+
+def card(hit: dict, *, t: str, src: str, who: str, ui_lang: str, call_lang: str, uid: str) -> dict:
+    """The window item: the gist and labels in the window language, the reply in the call's output language, the
+    agreed wording, the condition and its known state, the sources (call and date, call notes)."""
+    tx = TEXT["uk" if ui_lang == "uk" else "en"]
+    it = hit["item"]
+    dm, title = _call_label(it)
+    head = tx["said"] if hit["reason"] == "target" else tx["agreed"]      # a target was said, not agreed
+    agreed = "{}{}: {}".format(head, (" " + dm) if dm else "", str(it.get("text") or "").strip())
+    if it.get("due") and str(it["due"]).lower() not in agreed.lower():
+        agreed += " ({})".format(it["due"])
+    items = [agreed]
+    if hit["reason"] == "target":
+        items.append(tx["kind_proposal"] if hit["kind"] != "target" else tx["kind_target"])
+    if hit["condition"]:
+        st = hit["state"] or "unknown"
+        state = tx["open"].format('"' + str((hit.get("state_item") or {}).get("text") or "") + '"') if st == "open" \
+            else tx[st]
+        items.append("{}: {} ({})".format(tx["condition"], hit["condition"], state))
+    srcs = [" ".join(x for x in (tx["call"], dm, title) if x)]
+    if it.get("source") == "notes":
+        srcs.append(tx["notes"])
+    items.append("{}: {}".format(tx["source"], ", ".join(s for s in srcs if s)))
+    return {"schema_version": 1, "engine": "app", "kind": "agreement_mismatch", "level": "info", "uid": uid,
+            "t": t, "at": t, "src": src, "who": who, "gist": tx["gist"], "phrase": reply(hit, call_lang),
+            "items": items, "topic": str(it.get("text") or "")[:80], "reason": hit["reason"], "commitment": it.get("id", ""),
+            "note": tx["note"]}

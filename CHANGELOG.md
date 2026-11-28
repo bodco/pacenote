@@ -5,6 +5,17 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **A quiet card when the other side contradicts an earlier agreement (PB-149).** The commitments register now keeps
+  the kind of an agreement (a decision, an assumption or a target) and its condition when one was said ("if we get
+  the API credentials"); older items read as before. When the other side says "we agreed this would be ready by
+  Friday", "you promised" or "by Friday" (also in Ukrainian) and the register says otherwise, the tips window shows
+  one card "Possible mismatch with what was agreed" ("Можлива розбіжність з домовленістю"): the agreed wording, the
+  condition and whether it is known as met, a ready reply in the call's output language and the sources (the call
+  and its date, the call notes). It comes for an unsaid condition, a target or "we will try" taken as a promise, or
+  another weekday or date; no card when it matches or nothing is found, never an invented condition. The lookup is
+  on your Mac with no AI request; the card keeps the brief's rules and Tip frequency and comes once per item a call.
+  Analytics counts it as `agreement_mismatch` (shown, Said it, rated). Not yet: project memory documents as a source
+  and the condition in the evidence store.
 - **Calls package, first slice: one call per meeting also across apps (PB-145 stage 1).** A new versioned Swift
   package, `Packages/PacenoteCalls` (version 0.1.0, its own CHANGELOG, README in English and Ukrainian), holds the
   call parts another Mac app uses with the same implementation: what a host app provides (storage root, user, org,

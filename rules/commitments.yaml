@@ -6,7 +6,7 @@ format: >-
   JSON lines, append only. Each line is an event; the register is the events folded by id.
   Never rewrite or delete lines: a later event wins.
 events:
-  add: '{"v":1,"op":"add","id":"<id>","text":"<what, max 120 chars>","owner":"me|<name>","project":"<slug>","series":"<series key>","call":"<transcript file name>","t":"HH:MM:SS","created":"<ISO time>","due":"<day or date, or empty>","by":"app|skill|page","from":"<id of the item this one replaces, optional>","client":"<client, optional>","modality":"tentative, optional"}'
+  add: '{"v":1,"op":"add","id":"<id>","text":"<what, max 120 chars>","owner":"me|<name>","project":"<slug>","series":"<series key>","call":"<transcript file name>","t":"HH:MM:SS","created":"<ISO time>","due":"<day or date, or empty>","by":"app|skill|page","from":"<id of the item this one replaces, optional>","client":"<client, optional>","modality":"tentative, optional","kind":"decision|assumption|target, optional","condition":"<the condition said, optional>"}'
   done: '{"v":1,"op":"done","id":"<id>","at":"<ISO time>","source":"manual|detected|notion","call":"<transcript file name, when closed on a call>"}'
   reopen: '{"v":1,"op":"reopen","id":"<id>","at":"<ISO time>"}'
   drop: '{"v":1,"op":"drop","id":"<id>","at":"<ISO time>"}'
@@ -89,9 +89,37 @@ model_rule_not_commitments: >-
   "I sent the list", "передав доступи", "did the release" are not actions or theirs; when such a report is about an
   OPEN COMMITMENT, it goes to done_commitments instead. "I will finish it on prod tomorrow" / "Завтра закінчу на проді"
   is a commitment with its due date.
+model_rule_kind: >-
+  PB-149: an item of actions or theirs may also carry "kind": "decision" (agreed aloud as decided), "assumption" (what
+  both sides take as given) or "target" (a date or a goal we aim for, not promised), and "condition": the condition
+  said aloud for it, in the speaker's words ("if we get the API credentials", "якщо отримаємо доступи"). Only what was
+  said: no kind when unsure, never a condition nobody said.
 model_rule_done: >-
   done_commitments = ids of OPEN COMMITMENTS that someone said on this call are done, sent or finished
   ("done", "sent", "зроблено", "надіслав"), about that same item.
+kind_and_condition: >-
+  PB-149: the register keeps the kind and the condition of an agreement on its add, only when there is one (older lines
+  without them fold as before, an older app ignores the keys). The add carries the call picture's kind, and its
+  condition only when a line of the call says most of its words. When the register is read, an item without them
+  takes "target" from its own words when they aim ("we aim for Friday", "the target date is", "орієнтовно") and its
+  condition from its own "if ..." clause ("if", "provided", "as soon as", "once we", "якщо", "за умови",
+  "як тільки"); that reading is never written into the file. A hedge such as "if possible" or "якщо вийде", a
+  question ("check if the export works") and a frequency ("once a quarter") are no condition.
+agreement_check: >-
+  PB-149: during the call, a line of the other side that holds us to an agreement or a date ("we agreed", "you
+  promised", "you said", "by Friday", "домовились", "обіцяли", "до п'ятниці") is looked up in the register items
+  read at the call start (open, proposals and done; no model call, no file read per line). One quiet card "Possible
+  mismatch with what was agreed" only when one item is clearly about it (two content words in common and half of the
+  item's; two items as close give no card) and the register says otherwise: its condition was not said and is not
+  known as met, it was a target or a proposal while the line says it was agreed, or it names another day of the same
+  kind (a weekday against a weekday, a date against a date). The card has the agreed wording, the condition and its
+  known state (met only when a done item clearly is the condition, open when an open item is, else not confirmed),
+  a ready reply in the call's output language and the sources (the call and its date, the call notes). No card when it
+  matches, when nothing is found or the item is done; never a condition the register does not hold. Never another
+  client's agreement: an item of a known client counts only on that client's call, and with the call's client not
+  known only while the register knows at most one client. It keeps the brief's rules (a reply with a part the brief
+  cuts is left out whole, the facts stay) and the tip frequency (Off: no card), and comes at most once per item a
+  call. Setting agreement_check false turns it off.
 closing: >-
   A detected close is only a proposal: the window shows a quiet card "Done? <item>" with Mark done;
   only the PM's click closes it (done, source detected). Nothing closes by itself.

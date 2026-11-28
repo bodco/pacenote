@@ -1332,6 +1332,20 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   what is still open in this series ("On you, still open", "Waiting on Dana: ..."). On a later call of the series,
   when someone says an item is done, the tips window shows a quiet "Done?" card: only your Mark done closes it.
   There is no tracker integration: Copy is the export.
+- **What was really agreed (PB-149).** The register also keeps the kind of an agreement (a decision, an assumption
+  or a target, "we aim for Friday") and its condition when one was said ("if we get the API credentials"); older
+  items stay as they were. When the other side holds you to an agreement or a date on a later call ("we agreed this
+  would be ready by Friday", "you promised", "by Friday", "домовились", "до п'ятниці") and the register says
+  otherwise, the tips window shows one quiet card "Possible mismatch with what was agreed" ("Agreed earlier"): the
+  agreed wording, the condition and what is known about it (met, not met yet when its item is still open, or not
+  confirmed), a ready reply in the call's output language and the sources (the call and its date, the call notes).
+  It comes when the condition was not said and is not known as met, when the item was only a target or a "we will
+  try" while they say it was agreed, or when they name another weekday or date than the register. No card when it
+  matches, when nothing is found or the item is done, and never a condition the register does not hold. The lookup
+  runs on your Mac in the items read when the call starts, with no AI request. Another client's agreement never
+  shows: an item of a known client counts only on that client's call. The card keeps the brief's rules (a reply the
+  brief would cut in part is left out whole) and Tip frequency (Off: no card) and comes at most once per item a call. Setting `agreement_check: false` in the
+  engine config turns it off.
 - **One task across calls (GraphRAG G1, PB-51).** When the notes of a later call name a task the register already
   holds, the engine joins it to the older item instead of adding a new one, in this order: the same Notion page or
   HubSpot task in the same project, never for two different known clients (for now only when the register is

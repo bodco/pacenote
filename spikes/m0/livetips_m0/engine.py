@@ -22,6 +22,7 @@ from . import codriver
 from . import topic_gate
 from . import brief_guard
 from . import agenda as agenda_mod
+from . import agreement
 from . import commitments as register
 from .cost import cost_usd
 from .prompt import disabled_triggers
@@ -897,6 +898,9 @@ class Engine:
         # 0.8.8 (rules/decisions.yaml): the project's active decisions from the local snapshot, never from Notion live
         self.active_decisions = load_active_decisions(cfg.get("project_dir") or "")
         self.conflicts_shown: set = set()
+        # PB-149: the register's items for the agreement check, read once here (never per line); None = off
+        self.agreement_index = self._load_agreements(cfg)
+        self.agreements_shown: set = set()
         if self.context_correction:
             self._apply_correction_to_prompt()      # a restarted engine keeps the PM's correction of this call
         raise_tip_tokens(cfg)
@@ -952,6 +956,74 @@ class Engine:
         except Exception:  # noqa: BLE001  (the register is a helper; tips go on without it)
             return []
 
+    def _load_agreements(self, cfg: dict) -> Optional[agreement.Index]:
+        """PB-149 (rules/commitments.yaml > agreement_check): every item of the project's register (open, proposal and
+        done, no cap), folded once at the call start. Off with cfg agreement_check false or without the register."""
+        if not (cfg.get("agreement_check", True) and cfg.get("commitments", True) and self.register_dir):
+            return None
+        try:
+            return agreement.Index(register.load(self.register_dir))
+        except Exception:  # noqa: BLE001  (a helper like the register: tips go on without it)
+            return None
+
+    def _agreement_client(self) -> str:
+        """The call's client (PB-70 client scope) for the agreement check, read once a call and only when the
+        project's register knows a client at all; "" when not sure."""
+        if getattr(self, "_agree_client", None) is None:
+            try:
+                self._agree_client = str((self._client_scope() or {}).get("client") or "").strip().lower()
+            except Exception:  # noqa: BLE001
+                self._agree_client = ""
+        return self._agree_client
+
+    def _reply_lang(self, line: Line) -> str:
+        """The language of a phrase to say: the call's output language when set, else the line's own language."""
+        lang = str(self.cfg.get("output_language") or self.meta().get("output_language") or line.lang or "").lower()
+        return "uk" if lang.startswith("uk") else "en"
+
+    def _agreement_card(self, line: Line, now: float) -> None:
+        """PB-149: the other side holds us to an agreement or a date and the register says otherwise (a condition, a
+        target, another day): one quiet card, at most once per register item a call. No model call: the index of the
+        call start and set arithmetic. Keeps the brief's rules (guard_phrase) and the tip frequency (the diet)."""
+        idx = self.agreement_index
+        if not idx or line.speaker == "me" or meeting_role(self.meta()) or not agreement.asserts(line.text):
+            return
+        if self.speakers.side(line) == "team":
+            return
+        try:
+            hit = idx.check(line.text, self._agreement_client() if idx.clients else "")
+        except Exception:  # noqa: BLE001  (no card, the line goes on)
+            return
+        if not hit:
+            return
+        key = str(hit["item"].get("id") or hit["item"].get("text"))
+        with self.lock:
+            if key in self.agreements_shown:
+                return
+        stamp = str(line.t).replace(":", "")
+        obj = agreement.card(hit, t=s_to_hms(now), src=line.t, who=self.speakers.who(line),
+                             ui_lang="uk" if self._ui_uk() else "en", call_lang=self._reply_lang(line),
+                             uid="agree" + stamp)
+        rec = {"line_id": line.line_id, "src": line.t, "reason": hit["reason"], "emit_at": now}
+        reply = obj.get("phrase")
+        if self.guard_phrase(obj, drop=True):
+            self.out_timing.write(dict(rec, outcome="agreement_brief_rule"))
+            return
+        if obj.get("phrase") != reply:          # the reply is one thought: a cut part leaves none of it, the facts stay
+            obj.pop("phrase", None)
+        with self.diet_lock:
+            why = self._diet(obj, now)
+            if why:
+                self.out_timing.write(dict(rec, outcome="agreement_held", diet=why))
+                return
+            with self.lock:
+                self.agreements_shown.add(key)
+                self.last_nonred_emit = now
+                self.tips.append(dict(obj, _at=now))
+        self.out_tips.write(obj)
+        usage.log("tip_shown", {"kind": "agreement_mismatch"})
+        self.out_timing.write(dict(rec, outcome="agreement_card"))
+
     # ---------- input ----------
     def on_line(self, line: Line) -> None:
         now = self.clock()
@@ -976,6 +1048,7 @@ class Engine:
             self.out_timing.write({"line_id": line.line_id, "src": line.t, "outcome": "historical_line"})
             return
         self._goal_card(line, now)
+        self._agreement_card(line, now)
         if self._meeting_route(line, sig, span, now):
             return
         if meeting_role(self.meta()) == "observer":
@@ -3191,6 +3264,8 @@ class Engine:
         if self.agenda_items:
             keys += ['"agenda_now": <number or -1>', '"agenda_done": [<numbers>]']
             rules.append("- " + ag.get("model_rule", "agenda_now = the AGENDA item discussed now; agenda_done = items discussed."))
+        if cm.get("model_rule_kind"):                  # PB-149: the kind and the condition of an agreement
+            rules.append("- " + " ".join(str(cm["model_rule_kind"]).split()))
         if self.open_commitments:
             keys.append('"done_commitments": ["<id>"]')
             rules.append("- " + cm.get("model_rule_done", "done_commitments = ids of OPEN COMMITMENTS said to be done."))
@@ -3417,11 +3492,23 @@ class Engine:
             client = str((self._client_scope() or {}).get("client") or "")
         except Exception:  # noqa: BLE001
             client = ""
+        said = [h.text for h in list(getattr(self, "history", None) or [])]    # the call is over: a plain copy
+        actions, theirs = (self._grounded(sit.get(k) or [], said) for k in ("actions", "theirs"))
         return register.record_call(self.register_dir, call=self.cfg["call_file"], project=m.get("project", ""),
-                                    title=self.cfg.get("title") or m.get("title", ""), actions=sit.get("actions") or [],
-                                    theirs=sit.get("theirs") or [], ticked=self.onme_ticked, by="app",
+                                    title=self.cfg.get("title") or m.get("title", ""), actions=actions,
+                                    theirs=theirs, ticked=self.onme_ticked, by="app",
                                     replaces={"mine{}".format(m["n"]): m["from_id"] for m in getattr(self, "onme_mine", []) if m.get("from_id")},
                                     client=client)
+
+    @staticmethod
+    def _grounded(items: List[dict], said: List[str]) -> List[dict]:
+        """PB-149: a condition of the call picture goes to the register only when a line of the call says it."""
+        out = []
+        for a in items:
+            if isinstance(a, dict) and a.get("condition") and not agreement.grounded(str(a["condition"]), said):
+                a = {k: v for k, v in a.items() if k != "condition"}
+            out.append(a)
+        return out
 
     def final_wrapup(self) -> Optional[dict]:
         """P2 (26.10): at the end, the window gets what the call picture holds: decisions, what is on the PM,
