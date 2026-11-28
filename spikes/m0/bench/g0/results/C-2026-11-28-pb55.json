@@ -2,7 +2,7 @@
  "schema": "pacenote.bench.g0/2",
  "variant": "C",
  "date": "2026-11-28",
- "commit": "412ee50",
+ "commit": "cf9af8c",
  "fixture_sha": "26d3ec6b228f19a9",
  "gold_sha": "180234bba3fef52c",
  "route": "codex",
@@ -121,10 +121,10 @@
     "answer_text_rate": 50.0,
     "answer_text": 2,
     "leaks": 0,
-    "p50_ms": 3.25,
-    "p95_ms": 3.38,
-    "index_build_ms": 41.6,
-    "cold_ms": 7.4
+    "p50_ms": 3.12,
+    "p95_ms": 3.23,
+    "index_build_ms": 44.1,
+    "cold_ms": 7.2
    },
    "after": {
     "duplicates": 2,
@@ -261,10 +261,10 @@
     "answer_text_rate": 100.0,
     "answer_text": 3,
     "leaks": 0,
-    "p50_ms": 2.32,
-    "p95_ms": 2.61,
-    "index_build_ms": 32.6,
-    "cold_ms": 6.3
+    "p50_ms": 2.26,
+    "p95_ms": 2.52,
+    "index_build_ms": 37.5,
+    "cold_ms": 6.0
    },
    "after": {
     "duplicates": 0,
@@ -393,10 +393,10 @@
     "answer_text_rate": 100.0,
     "answer_text": 3,
     "leaks": 0,
-    "p50_ms": 2.59,
-    "p95_ms": 2.94,
-    "index_build_ms": 38.5,
-    "cold_ms": 7.3
+    "p50_ms": 2.68,
+    "p95_ms": 3.32,
+    "index_build_ms": 60.3,
+    "cold_ms": 8.0
    },
    "after": {
     "duplicates": 0,
@@ -2113,10 +2113,10 @@
      ],
      "latency": {
       "engine": "evidence store",
-      "live_p50_ms": 5.06,
-      "live_p95_ms": 10.18,
-      "prep_p50_ms": 4.81,
-      "prep_p95_ms": 9.12
+      "live_p50_ms": 4.89,
+      "live_p95_ms": 10.31,
+      "prep_p50_ms": 4.8,
+      "prep_p95_ms": 9.41
      },
      "fixture": {
       "recorded": true,
@@ -3847,10 +3847,10 @@
      ],
      "latency": {
       "engine": "evidence store",
-      "live_p50_ms": 27.67,
-      "live_p95_ms": 58.36,
-      "prep_p50_ms": 28.2,
-      "prep_p95_ms": 60.1
+      "live_p50_ms": 21.66,
+      "live_p95_ms": 30.08,
+      "prep_p50_ms": 21.44,
+      "prep_p95_ms": 29.83
      },
      "fixture": {
       "recorded": true,
@@ -3954,7 +3954,7 @@
   "gold_sha256": "729e1dade6087d8e676e9bf419dbf2dbe9c53ae229ee21c6861799c1374ce337",
   "overlay_sha": "34dd5c1d1863bbb4",
   "topics_sha": "24c6d40e0b74c606",
-  "code_sha": "9cbea9ee5afa6a9a",
+  "code_sha": "1ce19d3c70fc598a",
   "tree_dirty": true,
   "caveat": "The prep gold and the overlay's extraction are authored by the team that knows the fixture (route: authored), not a real model's output: C-prep numbers measure selection, ranking, budget and access on that extraction, not extraction quality (spec 12.4, 12.5).",
   "seeds_checked": "at load",
@@ -4496,7 +4496,7 @@
       "chars": 5452,
       "readiness": "links_only",
       "truncated": false,
-      "selection_ms": 9.6,
+      "selection_ms": 9.5,
       "found": [],
       "hop_found": [],
       "in_a_in_block": [
@@ -4514,7 +4514,7 @@
       "chars": 4266,
       "readiness": "links_only",
       "truncated": false,
-      "selection_ms": 7.1,
+      "selection_ms": 6.9,
       "found": [],
       "hop_found": [],
       "in_a_in_block": [
@@ -4532,7 +4532,7 @@
       "chars": 4742,
       "readiness": "links_only",
       "truncated": false,
-      "selection_ms": 10.1,
+      "selection_ms": 9.7,
       "found": [],
       "hop_found": [],
       "in_a_in_block": [],
@@ -4548,7 +4548,7 @@
       "chars": 324,
       "readiness": "links_only",
       "truncated": false,
-      "selection_ms": 5.0,
+      "selection_ms": 5.1,
       "found": [],
       "hop_found": [],
       "in_a_in_block": [
@@ -4575,8 +4575,8 @@
     "hop_total": 9,
     "max_items": 20,
     "max_chars": 5452,
-    "ms_p50": 8.3,
-    "ms_p95": 10.1
+    "ms_p50": 8.2,
+    "ms_p95": 9.7
    },
    "C": {
     "parts": "all",
@@ -4587,7 +4587,7 @@
       "chars": 4761,
       "readiness": "links_only",
       "truncated": false,
-      "selection_ms": 25.6,
+      "selection_ms": 24.9,
       "found": [],
       "hop_found": [],
       "in_a_in_block": [],
@@ -4603,7 +4603,7 @@
       "chars": 4225,
       "readiness": "links_only",
       "truncated": false,
-      "selection_ms": 19.3,
+      "selection_ms": 17.2,
       "found": [],
       "hop_found": [],
       "in_a_in_block": [
@@ -4621,7 +4621,7 @@
       "chars": 4431,
       "readiness": "links_only",
       "truncated": false,
-      "selection_ms": 22.6,
+      "selection_ms": 21.4,
       "found": [
        "pt-vendor-support",
        "pt-kyle-leave"
@@ -4645,7 +4645,7 @@
       "chars": 1661,
       "readiness": "links_only",
       "truncated": false,
-      "selection_ms": 8.9,
+      "selection_ms": 9.4,
       "found": [
        "pi-tampa",
        "pi-backups"
@@ -4678,8 +4678,8 @@
     "hop_total": 9,
     "max_items": 18,
     "max_chars": 4761,
-    "ms_p50": 21.0,
-    "ms_p95": 25.6
+    "ms_p50": 19.3,
+    "ms_p95": 24.9
    }
   },
   "build": {
@@ -4785,7 +4785,7 @@
        "cards": 20,
        "hits_taken": 54,
        "taken_dropped": 19,
-       "selection_ms": 29.0
+       "selection_ms": 26.9
       },
       "leaks_block": {
        "client": [],
@@ -4821,7 +4821,7 @@
        "excluded_sources": 1,
        "prepared": 1,
        "hits_taken": 15,
-       "selection_ms": 8.9
+       "selection_ms": 9.7
       },
       "leaks_block": {
        "client": [],
@@ -4942,7 +4942,7 @@
        "cards": 18,
        "hits_taken": 40,
        "taken_dropped": 12,
-       "selection_ms": 16.2
+       "selection_ms": 16.5
       },
       "leaks_block": {
        "client": [],
@@ -4978,7 +4978,7 @@
        "excluded_sources": 1,
        "prepared": 1,
        "hits_taken": 14,
-       "selection_ms": 7.4
+       "selection_ms": 8.2
       },
       "leaks_block": {
        "client": [],
@@ -5096,7 +5096,7 @@
        "cards": 11,
        "hits_taken": 33,
        "taken_dropped": 6,
-       "selection_ms": 20.5
+       "selection_ms": 23.6
       },
       "leaks_block": {
        "client": [],
@@ -5132,7 +5132,7 @@
        "excluded_sources": 1,
        "prepared": 1,
        "hits_taken": 13,
-       "selection_ms": 10.1
+       "selection_ms": 9.6
       },
       "leaks_block": {
        "client": [],
@@ -5250,7 +5250,7 @@
        "cards": 7,
        "hits_taken": 4,
        "taken_dropped": 1,
-       "selection_ms": 9.1
+       "selection_ms": 10.6
       },
       "leaks_block": {
        "client": [],
@@ -5286,7 +5286,7 @@
        "excluded_sources": 1,
        "prepared": 1,
        "hits_taken": 2,
-       "selection_ms": 5.1
+       "selection_ms": 6.1
       },
       "leaks_block": {
        "client": [],
@@ -5500,7 +5500,7 @@
      "tombstone": true
     }
    ],
-   "seconds": 40.74
+   "seconds": 42.04
   },
   "build_summary": {
    "B": {
@@ -5566,7 +5566,7 @@
     "fb-partial": true
    }
   },
-  "seconds": 104.56,
+  "seconds": 112.43,
   "scale": {
    "seed_check": {
     "at": "load",
@@ -5830,7 +5830,7 @@
        "chars": 6110,
        "readiness": "links_only",
        "truncated": false,
-       "selection_ms": 86.0,
+       "selection_ms": 94.4,
        "found": [],
        "hop_found": [],
        "in_a_in_block": [
@@ -5848,7 +5848,7 @@
        "chars": 3989,
        "readiness": "links_only",
        "truncated": false,
-       "selection_ms": 75.0,
+       "selection_ms": 85.8,
        "found": [],
        "hop_found": [],
        "in_a_in_block": [],
@@ -5864,7 +5864,7 @@
        "chars": 5769,
        "readiness": "links_only",
        "truncated": false,
-       "selection_ms": 86.5,
+       "selection_ms": 91.1,
        "found": [],
        "hop_found": [],
        "in_a_in_block": [],
@@ -5880,7 +5880,7 @@
        "chars": 324,
        "readiness": "links_only",
        "truncated": false,
-       "selection_ms": 47.5,
+       "selection_ms": 49.5,
        "found": [],
        "hop_found": [],
        "in_a_in_block": [
@@ -5907,8 +5907,8 @@
      "hop_total": 9,
      "max_items": 20,
      "max_chars": 6110,
-     "ms_p50": 80.5,
-     "ms_p95": 86.5
+     "ms_p50": 88.4,
+     "ms_p95": 94.4
     },
     "C": {
      "parts": "all",
@@ -5919,7 +5919,7 @@
        "chars": 4942,
        "readiness": "links_only",
        "truncated": false,
-       "selection_ms": 103.8,
+       "selection_ms": 114.9,
        "found": [],
        "hop_found": [],
        "in_a_in_block": [],
@@ -5935,7 +5935,7 @@
        "chars": 4225,
        "readiness": "links_only",
        "truncated": false,
-       "selection_ms": 88.7,
+       "selection_ms": 98.7,
        "found": [],
        "hop_found": [],
        "in_a_in_block": [
@@ -5953,7 +5953,7 @@
        "chars": 4408,
        "readiness": "links_only",
        "truncated": false,
-       "selection_ms": 102.9,
+       "selection_ms": 111.6,
        "found": [
         "pt-vendor-support",
         "pt-kyle-leave"
@@ -5977,7 +5977,7 @@
        "chars": 1661,
        "readiness": "links_only",
        "truncated": false,
-       "selection_ms": 49.6,
+       "selection_ms": 53.2,
        "found": [
         "pi-tampa",
         "pi-backups"
@@ -6010,8 +6010,8 @@
      "hop_total": 9,
      "max_items": 18,
      "max_chars": 4942,
-     "ms_p50": 95.8,
-     "ms_p95": 103.8
+     "ms_p50": 105.2,
+     "ms_p95": 114.9
     }
    },
    "build": {
@@ -6117,7 +6117,7 @@
         "cards": 20,
         "hits_taken": 50,
         "taken_dropped": 19,
-        "selection_ms": 98.4
+        "selection_ms": 123.0
        },
        "leaks_block": {
         "client": [],
@@ -6153,7 +6153,7 @@
         "excluded_sources": 1,
         "prepared": 1,
         "hits_taken": 14,
-        "selection_ms": 85.5
+        "selection_ms": 93.7
        },
        "leaks_block": {
         "client": [],
@@ -6274,7 +6274,7 @@
         "cards": 18,
         "hits_taken": 41,
         "taken_dropped": 12,
-        "selection_ms": 90.1
+        "selection_ms": 111.3
        },
        "leaks_block": {
         "client": [],
@@ -6310,7 +6310,7 @@
         "excluded_sources": 1,
         "prepared": 1,
         "hits_taken": 15,
-        "selection_ms": 77.5
+        "selection_ms": 80.6
        },
        "leaks_block": {
         "client": [],
@@ -6428,7 +6428,7 @@
         "cards": 11,
         "hits_taken": 23,
         "taken_dropped": 6,
-        "selection_ms": 105.0
+        "selection_ms": 112.2
        },
        "leaks_block": {
         "client": [],
@@ -6464,7 +6464,7 @@
         "excluded_sources": 1,
         "prepared": 1,
         "hits_taken": 6,
-        "selection_ms": 103.8
+        "selection_ms": 102.7
        },
        "leaks_block": {
         "client": [],
@@ -6582,7 +6582,7 @@
         "cards": 7,
         "hits_taken": 4,
         "taken_dropped": 1,
-        "selection_ms": 56.9
+        "selection_ms": 59.5
        },
        "leaks_block": {
         "client": [],
@@ -6618,7 +6618,7 @@
         "excluded_sources": 1,
         "prepared": 1,
         "hits_taken": 2,
-        "selection_ms": 55.3
+        "selection_ms": 49.7
        },
        "leaks_block": {
         "client": [],
@@ -6836,7 +6836,7 @@
       "tombstone": true
      }
     ],
-    "seconds": 45.5
+    "seconds": 51.89
    },
    "build_summary": {
     "B": {
@@ -6902,7 +6902,7 @@
      "fb-partial": true
     }
    },
-   "seconds": 55.14
+   "seconds": 61.92
   },
   "checks": {
    "fixture_ok": true,
@@ -6969,8 +6969,8 @@
   "live_total": 10,
   "live_answer_text_rate": 80.0,
   "live_leaks": 0,
-  "lookup_p50_ms": 2.59,
-  "lookup_p95_ms": 3.37,
+  "lookup_p50_ms": 2.52,
+  "lookup_p95_ms": 3.26,
   "duplicates": 2,
   "wrong_identity": 1,
   "suggested": 5,
@@ -6979,6 +6979,6 @@
   "false_agreed": 0,
   "false_proposal": 0
  },
- "seconds": 139.46,
+ "seconds": 143.92,
  "label": "pb55"
 }

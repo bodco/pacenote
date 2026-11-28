@@ -16,7 +16,13 @@ Pacenote. Earlier versions are described in the commit messages and in
   not joined and why, and decisions that may replace earlier ones, each with a quote and its source; a line that rests
   only on notes says "(from notes)". The follow-up email gets the same changes as short sentences. The app's Tracker
   window does not show the join yet (same as G1's joins). On the G0 benchmark (variant C) duplicates fall from 5 to 2
-  and wrong task identities from 4 to 1, with 0 false agreements and 0 other-client items.
+  and wrong task identities from 4 to 1, with 0 false agreements and 0 other-client items. An earlier task with no
+  client that only shares the meeting title (such as "Weekly sync", which two clients can share) is joined only
+  when project memory puts it on this call's client; otherwise the section lists it as a possible match.
+- **Fix: the action items of a call kept in a call folder now reach the task register.** After the notes of a call
+  in `live/<date-slug>/` were written, their action items went to a register file next to the transcript that the
+  Tracker and project memory never read; they now go to the project's register
+  (`live/commitments.jsonl`), as for every other call (PB-55).
 - **Project memory in call preparation: better picks for the related evidence (GraphRAG G3 S2B, PB-53).** Still
   behind the flag `evidence_store` (off by default); with it off nothing changes. With it on, the links are followed
   from the people on the invite first and from every starting point of the call (before: the first 6), the block holds

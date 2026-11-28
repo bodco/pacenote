@@ -60,13 +60,18 @@ and the call window's items alike), the candidates are the earlier tasks that:
 - are open or a proposal in the register and visible in the store's scoped fold at `as_of` (`prepared(scope,
   exclude=own sources)`, the events of other clients never pass);
 - were created before it, on another call;
-- have the same person (`identity.same_person`, strict) and a non-empty `identity.scope_match`;
+- have the same person (`identity.same_person`, strict) and a non-empty `identity.scope_match`; on `suggest` (a
+  client unknown, only the series title in common, which two clients can share, such as "Weekly sync") the earlier
+  task is a candidate only when the store puts it on this scope's client (side `own` of `search.prepare`: its written
+  client, a series, call or text mark naming the client) or the project has at most one client; otherwise the
+  section asks ("Maybe the same as ..., not linked: the earlier task has no client, only the meeting title matches");
 - have a close text (`commitments.close_text`) or the same explicit reference ("item 13");
 - were never rejected or split from it by the PM;
 - have the same modality (both proposals or both agreed).
 
 The join is written only when the call's client is known (a scope from the Meeting Sheet) or the project has at most
-one client, and there is exactly one candidate. With two or more candidates, a modality mismatch, or no known client,
+one client, and there is exactly one candidate. With two or more candidates (an unlabelled look-alike under the
+same title counts), a modality mismatch, or no known client,
 nothing is joined; the section asks instead ("Maybe the same as ..., not linked: ..."), and G1's suggestion stays on
 the Tasks tab. The join is `{"op": "same", "id": <this call's id>, "to": <earlier id>, "by": "app-auto", "source":
 "g5"}`; the PM undoes it with the existing G1 split (`commitments split`), which also keeps the pair apart for good.
@@ -74,6 +79,13 @@ Like every G1 join it applies to the engine's register, preparation and the skil
 read `same` yet (G1 known limit, `rules/commitments.yaml`) and still lists both tasks: a follow-up task. When
 this call names a due date and the earlier task's due date was not set by the PM by hand, an `op edit` with the new
 due follows (`source: g5`). G5 never writes `done`, `agree`, a supersede or a `pm_override` row.
+
+`as_of` is the transcript's modified time; when the transcript cannot be read there is no section (a fold at "now"
+could see tasks of later calls).
+
+The notes' tasks reach the project's register (`call_layout.live_folder`, `live/commitments.jsonl`) also for a call
+kept in a call folder `live/<date-slug>/` (review round 1: `_register_tasks` wrote them next to the transcript, a
+file the Tracker and the store do not read; fixed for every call, flag on or off).
 
 Reruns (`--meeting`, `--rewrite`) are idempotent: a joined task is not a candidate again, and the section is derived
 from the register after the write.
@@ -99,7 +111,7 @@ by their title among the decisions the scoped store shows; one that is not visib
 What travels: the section is part of the notes file, which goes where the notes file goes today (the call page, the
 server copy, export); the Notion meeting page renders only its own lists and does not show it. Its quotes are earlier task texts of the same project's register and decision titles with their
 store quote, which those places already receive through the register, the Tracker and the decisions snapshot. G5
-quotes no folder file, no hidden call and nothing of another client.
+quotes no folder file (a decision line takes only a quote from `pacenote/` or `live/`), no hidden call and nothing of another client.
 
 ## 6. App
 

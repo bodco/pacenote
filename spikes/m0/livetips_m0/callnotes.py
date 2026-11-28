@@ -530,13 +530,17 @@ def _register_tasks(md: Path, notes: str, aliases: List[str], rewrite: bool = Fa
     """0.12.2 (L4): the notes' Action items complete the call's commitments register (<live folder>/commitments.jsonl,
     commitments.record_notes); the notes are kept whatever happens. 0.26.2: on Rewrite notes the owners of this call's
     untouched items follow the new names first (commitments.migrate_owners). PB-73: the new items take the call's client
-    from the client scope its Meeting Sheet keeps (PB-70), "" when there is no sheet or it hid nothing."""
+    from the client scope its Meeting Sheet keeps (PB-70), "" when there is no sheet or it hid nothing. PB-55: the
+    project's register (call_layout.live_folder), also for a call kept in a call folder live/<date-slug>/, the file
+    the Tracker and the project memory read (before, those calls wrote a register next to the transcript that
+    neither reads)."""
     try:
         from . import commitments
         call = md.name.replace(".named.md", ".md")
+        reg = call_layout.live_folder(md)
         if rewrite:
-            commitments.migrate_owners(md.parent, call=call, notes=notes, aliases=aliases or [])
-        commitments.record_notes(md.parent, call=call, notes=notes, aliases=aliases or [], client=_sheet_client(md))
+            commitments.migrate_owners(reg, call=call, notes=notes, aliases=aliases or [])
+        commitments.record_notes(reg, call=call, notes=notes, aliases=aliases or [], client=_sheet_client(md))
     except Exception as e:  # noqa: BLE001
         print("register from notes: " + str(e)[:200], file=sys.stderr)
 
@@ -562,7 +566,7 @@ def _what_changed(out: Path, md: Path, notes: str, lang: str, evidence: str) -> 
         call = md.name.replace(".named.md", ".md")
         # the project's register (live/commitments.jsonl), the one the store and the app read
         res = G5.reconcile(call_layout.live_folder(md), call, cfg=cfg, scope=scope, root=str(call_layout.live_folder(md).parent),
-                           md=md.parent / call, lang=lang, replaces=decision_register(md))
+                           md=call_layout.place(call, md.parent), lang=lang, replaces=decision_register(md))
         if not res.get("store"):
             return notes
         sec = meeting_text(notes)

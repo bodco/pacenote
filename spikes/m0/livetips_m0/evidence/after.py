@@ -33,7 +33,8 @@ WORDS = {
            "decision": "May replace the decision «{title}»: «{quote}»{derived}.",
            "derived": " (from notes)", "source": " Source: {where}.",
            "register": "commitments register, line {n}", "file": "{uri}, line {n}",
-           "why_many": "several earlier tasks look alike", "why_modality": "one of them is said as \"we will try\""},
+           "why_many": "several earlier tasks look alike", "why_modality": "one of them is said as \"we will try\"",
+           "why_client": "the earlier task has no client, only the meeting title matches"},
     "uk": {"updated": "Оновлено, не нове: «{text}» це задача «{earlier}» від {when}.",
            "due": " Термін: {due} (було {was}).", "due_new": " Термін: {due}.",
            "maybe": "Можливо, те саме, що «{earlier}» від {when}, не пов'язано: {why}.",
@@ -41,7 +42,8 @@ WORDS = {
            "decision": "Може замінити рішення «{title}»: «{quote}»{derived}.",
            "derived": " (з нотаток)", "source": " Джерело: {where}.",
            "register": "реєстр задач, рядок {n}", "file": "{uri}, рядок {n}",
-           "why_many": "кілька попередніх задач схожі", "why_modality": "одну з них сказано як \"спробуємо\""},
+           "why_many": "кілька попередніх задач схожі", "why_modality": "одну з них сказано як \"спробуємо\"",
+           "why_client": "у попередньої задачі немає клієнта, збігається лише назва зустрічі"},
 }
 
 
@@ -102,6 +104,18 @@ def _visible(item: dict, fold: Dict[str, dict]) -> bool:
     return any((fold.get(x) or {}).get("status") in LIVE for x in item.get("ids") or [item["id"]])
 
 
+def _own_ids(st: S.Store) -> set:
+    """The task ids (entity ids and their aliases) the scoped store puts on this scope's client (side own of
+    search.prepare: the written client, a series, call or text mark naming it). Read right after SE.prepared."""
+    out = {r[0] for r in st.q("SELECT id FROM _eside WHERE side='own'")}
+    out |= {r[0] for r in st.q("SELECT a.alias_norm FROM alias a JOIN _eside e ON e.id=a.entity_id WHERE e.side='own'")}
+    return out
+
+
+def _on_client(o: dict, own: set) -> bool:
+    return any(x in own or S.norm_alias(x) in own for x in (o.get("ids") or [o["id"]]))
+
+
 def _close(a: dict, b: dict, names: set) -> bool:
     ra, rb = CM._ref(a), CM._ref(b)
     if ra and ra == rb:
@@ -126,12 +140,15 @@ def reconcile(folder, call: str, *, cfg=None, store_path: str = "", scope: Optio
     sp = store_path or store_file(cfg)
     if not sp:
         return out
+    as_of = as_of or _call_end(md)
+    if md is not None and not as_of:
+        return out                                          # no call end: a fold at "now" could see later calls
     try:
         st = S.Store.open(path=sp, readonly=True)
     except Exception:  # noqa: BLE001  a missing, damaged or newer store: the notes stay as today
         return out
     try:
-        return _reconcile(st, folder, call, scope=scope, root=root, md=md, as_of=as_of or _call_end(md), lang=lang,
+        return _reconcile(st, folder, call, scope=scope, root=root, md=md, as_of=as_of, lang=lang,
                           people=people, replaces=replaces or [], write=write)
     finally:
         st.close()
@@ -144,7 +161,11 @@ def _reconcile(st: S.Store, folder, call: str, *, scope, root, md, as_of, lang, 
     own, _unmatched, _moved = REL.source_ids(st, [], root=root, stems=[stem, CM.call_key(call)])
     ctx = SE.prepared(st, scope, as_of=as_of, exclude=sorted(own))
     fold = ctx["fold"]
-    known = bool(scope and scope.get("client")) or len(st.meta_json("label_universe", []) or []) <= 1
+    one_client = len(st.meta_json("label_universe", []) or []) <= 1
+    known = bool(scope and scope.get("client")) or one_client
+    # "suggest" (a client unknown, the same series title) joins only when the store puts the earlier task on this
+    # scope's client, or the project has one client: two clients can share a title such as "Weekly sync"
+    on_client = _own_ids(st) if (scope and scope.get("client")) and not one_client else None
     events = CM.read_events(folder)
     items = CM.fold(events)
     rej = CM._rejected(events)
@@ -157,18 +178,23 @@ def _reconcile(st: S.Store, folder, call: str, *, scope, root, md, as_of, lang, 
     asks: Dict[str, Optional[tuple]] = {}
     now = CM.now_iso()
     for it in mine:
-        cands = [o for o in pool if o.get("created", "") < it.get("created", "")
-                 and ID.same_person(it.get("owner") or "me", o.get("owner") or "me", people, strict=True)
-                 and ID.scope_match(CM._scoped(it), CM._scoped(o)) and _close(it, o, names)
-                 and not CM._is_rejected(rej, it, o)]
+        near = [o for o in pool if o.get("created", "") < it.get("created", "")
+                and ID.same_person(it.get("owner") or "me", o.get("owner") or "me", people, strict=True)
+                and ID.scope_match(CM._scoped(it), CM._scoped(o)) and _close(it, o, names)
+                and not CM._is_rejected(rej, it, o)]
+        cands = [o for o in near if on_client is None or ID.scope_match(CM._scoped(it), CM._scoped(o)) == "link"
+                 or _on_client(o, on_client)]
         if not cands:
+            if near and known:                              # only the title matches: the PM decides, never a join
+                asks[it["id"]] = (sorted(near, key=lambda o: (-CM._overlap(it, o), o.get("created", "")))[0],
+                                  W["why_client"])
             continue
         same_mod = [o for o in cands if (o["status"] == "proposal") == (it["status"] == "proposal")]
         best = sorted(cands, key=lambda o: (-CM._overlap(it, o), o.get("created", "")))[0]
         if not known:
             # the store passes every client without a scope: no join and no line, so no other client's task is quoted
             asks[it["id"]] = None
-        elif len(cands) > 1:
+        elif len(near) > 1:                                 # an unlabelled look-alike still makes it a question
             asks[it["id"]] = (best, W["why_many"])
         elif not same_mod:
             asks[it["id"]] = (best, W["why_modality"])
@@ -245,7 +271,9 @@ def _decisions(st: S.Store, ctx, replaces: List[dict], W: dict) -> List[str]:
             quotes = [q for c in (card or {}).get("claims") or [] for q in c.get("quotes") or []]
             if not quotes:
                 continue
-            q = next((x for x in quotes if x.get("uri") and ((x.get("locator") or {}).get("lines") or [])
+            # the decision register or a call's files only: G5 quotes no folder file (spec section 5)
+            q = next((x for x in quotes if str(x.get("uri") or "").startswith(("pacenote/", "live/"))
+                      and ((x.get("locator") or {}).get("lines") or [])
                       and str(x.get("quote") or "").strip()), None)
             if q is None:
                 continue                                    # a quote without a file and line is not evidence: no line

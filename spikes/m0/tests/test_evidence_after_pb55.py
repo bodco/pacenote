@@ -182,6 +182,75 @@ def test_another_clients_task_is_never_a_candidate(proj):
     assert "acmetwin" not in json.dumps(res) and not any("2026-11-10" in l for l in res["lines"])
 
 
+WEEKLY = "2026-11-18-1100-weekly-sync.md"
+
+
+def _weekly_sync(root: Path, call: str) -> None:
+    """An earlier task with no client label under the shared title "Weekly sync" (two clients can share it)."""
+    CM.append(str(root / "live"), [{"op": "add", "id": "c-weekly0001", "text": "send Sarah the invoice export mockup",
+                                    "owner": "me", "project": "", "series": "|weeklysync", "call": call, "t": "10:02:00",
+                                    "created": "2026-11-10T10:00:00+00:00", "due": "", "by": "app", "source": "notes"}])
+
+
+def _weekly_after(root: Path):
+    path = store_of(root)
+    live = root / "live"
+    CM.record_notes(str(live), call=WEEKLY, notes=notes_of(GLOBEX), aliases=["David"], people={}, client="globex")
+    res = G5.reconcile(live, WEEKLY, store_path=path, scope=scope_of(root, GLOBEX), root=str(root), people={})
+    return live, res
+
+
+def test_an_unlabelled_task_under_a_shared_title_is_asked_never_joined(proj):
+    """Review PB-55 round 1: a task with no client and only the series title in common ("suggest") is joined only
+    when the store puts it on this call's client; here nothing names Globex, so a Maybe line and no join."""
+    _weekly_sync(proj, "2026-11-10-1000-weekly-sync.md")
+    live, res = _weekly_after(proj)
+    assert not [e for e in res["events"] if e.get("to") == "c-weekly0001"]
+    assert not [e for e in CM.read_events(str(live)) if e.get("op") == "same" and e.get("to") == "c-weekly0001"]
+    maybe = [l for l in res["lines"] if "Maybe the same as «send Sarah the invoice export mockup»" in l]
+    assert len(maybe) == 1 and "only the meeting title matches" in maybe[0]
+    assert not any("Updated, not new" in l and "of 2026-11-10" in l for l in res["lines"])
+
+
+def test_an_unlabelled_task_the_store_puts_on_this_client_is_joined(proj):
+    """The control: the same task from a call named for Globex (its call mark) is this client's, so it joins."""
+    _weekly_sync(proj, "2026-11-10-1000-globex-weekly-sync.md")
+    live, res = _weekly_after(proj)
+    assert [e for e in res["events"] if e.get("op") == "same" and e.get("to") == "c-weekly0001"]
+
+
+def test_an_unlabelled_look_alike_next_to_this_clients_task_still_asks(proj):
+    """The client check only takes joins away: one candidate on this client plus an unlabelled look-alike under the
+    shared title stays a question ("several earlier tasks look alike"), as before the check."""
+    _weekly_sync(proj, "2026-11-10-1000-weekly-sync.md")
+    CM.append(str(proj / "live"), [{"op": "add", "id": "c-weekly0002", "text": "send Sarah the invoice export mockup",
+                                    "owner": "me", "project": "", "series": "|weeklysync",
+                                    "call": "2026-11-11-1000-globex-weekly-sync.md", "t": "10:03:00",
+                                    "created": "2026-11-11T10:00:00+00:00", "due": "", "by": "app", "source": "notes"}])
+    live, res = _weekly_after(proj)
+    assert not [e for e in res["events"] if e.get("to") in ("c-weekly0001", "c-weekly0002")]
+    assert any("Maybe the same as" in l and "several earlier tasks look alike" in l for l in res["lines"])
+
+
+def test_a_shared_title_maybe_line_never_reaches_the_email(proj):
+    _weekly_sync(proj, "2026-11-10-1000-weekly-sync.md")
+    cf = proj / "live"
+    md = cf / WEEKLY
+    shutil.copy(FIX / "targets" / TARGET[GLOBEX] / GLOBEX, md)
+    from livetips_m0 import call_layout as CL
+    CL.place(WEEKLY.replace(".md", ".sheet.json"), cf).write_text(
+        json.dumps({"schema": "pacenote.sheet/1", "client_scope": scope_of(proj, GLOBEX)}), encoding="utf-8")
+    out = cf / WEEKLY.replace(".md", ".notes.md")
+    notes = notes_of(GLOBEX)
+    out.write_text(notes, encoding="utf-8")
+    ev = json.dumps({"features": {"evidence_store": True}, "evidence": {"store": store_of(proj)}})
+    CN._register_tasks(md, notes, ["David"])
+    got = CN._what_changed(out, md, notes, "en", ev)
+    assert "only the meeting title matches" in got
+    user = FU.build_user(md)
+    assert "Maybe the same as" not in user and "invoice export mockup» of 2026-11-10" not in user
+
+
 def test_without_a_known_client_nothing_is_joined_and_no_earlier_task_is_quoted(proj):
     """No scope in a two-client project: the store passes every client, so G5 joins nothing and quotes nothing earlier
     (an Acme task with the Globex words would otherwise reach the Globex notes)."""
@@ -268,12 +337,20 @@ def test_a_line_whose_earlier_task_has_no_locator_is_left_out(proj, monkeypatch)
 
 
 def test_no_line_calls_anything_agreed_or_confirmed_and_joins_are_not_pm_edits(proj):
-    res = after(proj, GLOBEX)
+    live = proj / "live"
+    CM.append(str(live), [{"op": "edit", "id": "c-20eb0d189a", "due": "Friday", "source": "notes", "by": "app",
+                           "at": "2026-11-11T12:00:00+00:00"}])
+    notes = notes_of(GLOBEX).replace("send Sarah the updated invoice export mockup", "send Sarah the updated invoice export mockup (due: Tuesday)")
+    path = store_of(proj)
+    CM.record_notes(str(live), call=GLOBEX, notes=notes, aliases=["David"], people={}, client="globex")
+    res = G5.reconcile(live, GLOBEX, store_path=path, scope=scope_of(proj, GLOBEX), root=str(proj), people={})
+    assert [e for e in res["events"] if e["op"] == "edit"] and [e for e in res["events"] if e["op"] == "same"]
     assert not any(w in " ".join(res["lines"]).lower() for w in ("agreed", "confirmed", "домовлено", "підтверджено"))
     path = store_of(proj, uid="p-g5-after")
     st = S.Store.open(path=path, readonly=True)
-    try:   # the next pass ingests the joins: app-auto, so no pm_override row (PM edits win, a G5 join is not one)
+    try:   # the next pass ingests the joins and the due edit: app-auto, so no pm_override row (PM edits win)
         assert not st.q("SELECT 1 FROM pm_override WHERE field='same' AND value LIKE '%c-20eb0d189a%'")
+        assert not st.q("SELECT 1 FROM pm_override WHERE field='edit' AND value LIKE '%Tuesday%'")
     finally:
         st.close()
 
@@ -395,11 +472,8 @@ def test_a_possible_match_never_reaches_the_email(proj):
     assert "Maybe the same as" not in user and "- Updated, not new: «confirm the SSO user mapping for item 13»" in user
 
 
-def test_a_call_folder_reads_the_projects_register_and_claims_nothing_it_did_not_see(proj):
-    """The app keeps a new call in live/<date-slug>/ (call_layout). callnotes writes the notes' tasks next to the
-    transcript (md.parent, as before PB-55), so the project's register live/commitments.jsonl does not hold them: G5
-    compares only against the project's register, writes no join into either file and adds no line (no "New" for a
-    task it never saw). Once the project's register holds the call's tasks, the same call gets its section."""
+def _in_call_folder(proj: Path):
+    """The app keeps an imported call in live/<date-slug>/ (call_layout), its sheet and notes in .work/."""
     cf = proj / "live" / "2026-11-18-globex-weekly"
     cf.mkdir()
     md = cf / GLOBEX
@@ -411,16 +485,52 @@ def test_a_call_folder_reads_the_projects_register_and_claims_nothing_it_did_not
     out = CL.place(GLOBEX.replace(".md", ".notes.md"), cf)
     notes = notes_of(GLOBEX)
     out.write_text(notes, encoding="utf-8")
-    path = store_of(proj)
+    return cf, md, out, notes
+
+
+def test_a_call_in_a_call_folder_writes_its_tasks_to_the_projects_register(proj):
+    """Bug (review PB-55 round 1): callnotes wrote the notes' tasks of a call in live/<date-slug>/ next to the
+    transcript, a register neither the Tracker nor the store reads (both read live/commitments.jsonl)."""
+    cf, md, out, notes = _in_call_folder(proj)
+    before = len(CM.read_events(str(proj / "live")))
     CN._register_tasks(md, notes, ["David"])
-    project_reg = (proj / "live" / "commitments.jsonl").read_bytes()
-    local_reg = (cf / "commitments.jsonl").read_bytes()
-    ev = json.dumps({"features": {"evidence_store": True}, "evidence": {"store": path}})
-    assert CN._what_changed(out, md, notes, "en", ev) == notes and out.read_text(encoding="utf-8") == notes
-    assert (proj / "live" / "commitments.jsonl").read_bytes() == project_reg and (cf / "commitments.jsonl").read_bytes() == local_reg
-    CM.record_notes(str(proj / "live"), call=GLOBEX, notes=notes, aliases=["David"], people={}, client="globex")
+    assert not (cf / "commitments.jsonl").exists()
+    added = [e for e in CM.read_events(str(proj / "live"))[before:] if e.get("op") == "add"]
+    assert added and all(CM.call_key(e["call"]) == CM.call_key(GLOBEX) for e in added)
+    assert {e.get("client") for e in added} == {"globex"}                  # the sheet's client, as for a flat call
+
+
+def test_a_call_in_a_call_folder_gets_its_section_through_the_real_path(proj):
+    cf, md, out, notes = _in_call_folder(proj)
+    ev = json.dumps({"features": {"evidence_store": True}, "evidence": {"store": store_of(proj)}})
+    CN._register_tasks(md, notes, ["David"])
     got = CN._what_changed(out, md, notes, "en", ev)
     assert len(CN.parse_meeting(got)["changed"]) == 2 and "Updated, not new" in got
+    assert out.read_text(encoding="utf-8") == got
+    assert len([e for e in CM.read_events(str(proj / "live")) if e.get("op") == "same" and e.get("source") == "g5"]) == 2
+
+
+def test_a_named_transcript_in_a_call_folder_gets_its_section(proj):
+    """The app passes the .named.md, which a call folder keeps in .work/: the call end is read from the transcript
+    next to it (call_layout.place), so the section is not lost for want of a time."""
+    cf, md, out, notes = _in_call_folder(proj)
+    from livetips_m0 import call_layout as CL
+    named = CL.place(GLOBEX.replace(".md", ".named.md"), cf)
+    assert named.parent.name == CL.WORK_DIR
+    shutil.copy(md, named)
+    ev = json.dumps({"features": {"evidence_store": True}, "evidence": {"store": store_of(proj)}})
+    CN._register_tasks(named, notes, ["David"])
+    got = CN._what_changed(out, named, notes, "en", ev)
+    assert len(CN.parse_meeting(got)["changed"]) == 2 and "Updated, not new" in got
+
+
+def test_no_call_end_time_gives_no_section(proj):
+    """as_of comes from the transcript's time: without it a fold at "now" could see tasks of later calls."""
+    path = store_of(proj)
+    CM.record_notes(str(proj / "live"), call=GLOBEX, notes=notes_of(GLOBEX), aliases=["David"], people={}, client="globex")
+    res = G5.reconcile(proj / "live", GLOBEX, store_path=path, scope=scope_of(proj, GLOBEX), root=str(proj), people={},
+                       md=proj / "live" / "missing.md")
+    assert res == {"lines": [], "events": [], "store": False}
 
 
 # ---------------------------------------------------------------- flag off: no behaviour change

@@ -1430,10 +1430,12 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   compares the call's tasks and decisions with what project memory knew before the call (on this Mac, with no AI
   request and no network, only what the call's client may see, the call's own files left out). A task that repeats
   exactly one open task of an earlier call (the same person, the same client, a close text or the same reference such
-  as "item 13", both agreed or both "we will try") becomes that task instead of a new one, and takes the due date said
+  as "item 13", both agreed or both "we will try"; an earlier task with no client that only shares the meeting title,
+  such as "Weekly sync", counts only when project memory puts it on this call's client) becomes that task instead of a new one, and takes the due date said
   on this call (unless you set its due date by hand). A "we will try" never becomes an agreement. The meeting notes get
   a **What changed** section (on the call page under What happened): updated tasks, new tasks, possible matches that
-  were not joined (several similar tasks, a different modality, or an unknown client), and decisions that may replace
+  were not joined (several similar tasks, a different modality, an unknown client, or only the meeting title in
+  common), and decisions that may replace
   earlier ones, each line with a quote and its source (a line of the task register, or a file and line). A line that
   rests only on notes is marked "(from notes)": generated notes never count as a confirmation. The follow-up email gets
   the same changes as short sentences, without sources. The join is written to the register as a G1 `same` event

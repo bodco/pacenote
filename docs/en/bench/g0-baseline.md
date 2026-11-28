@@ -646,6 +646,11 @@ new mention has two candidates and is not joined; the notes ask instead ("Maybe 
 stays for the PM. The IdP metadata row is a "we will try" against an agreed task: not joined (modality differs), and
 it was already right.
 
+Review round 1 rerun (same day, the result file replaced): an earlier task with no client that only shares the
+series title now joins only when the store puts it on the call's client. Every number above is unchanged, so the
+bench's joins all rest on a client the store knows (the fixture's series titles name the client, such as Globex
+weekly). The new rule is covered by the Weekly sync tests in `tests/test_evidence_after_pb55.py`, not by the bench.
+
 ## What is measured
 
 Each target call is replayed on a clean copy of the fixture project, with every file dated by the date in its name
