@@ -105,6 +105,15 @@ Pacenote. Earlier versions are described in the commit messages and in
   items from the call client's own folders are used. Measured on the G0 benchmark (variants A, B and C): the match adds about 0.1 ms to a question
   (0.07 to 0.12 ms at p95), 1.5% to 1.6% of the lookup's p95 on this run, inside the 5% limit. Note: the app's preparation does not save that copy yet (a
   later G3 step), so until then only the background lookup works in the app.
+- **Project memory in call preparation, step 3: measuring it on your own calls (GraphRAG G3 S4, PB-53).** Still
+  behind the flag `evidence_store` (off by default); with it off nothing is written. With it on, every Meeting Sheet
+  build adds one line of counts to `evidence/g3-measure/<id>.jsonl` in Application Support (how ready the memory was,
+  items per section, characters and tokens, selection time, items from outside the usual window, sheet facts citing
+  an item; never text, names, paths or reasons). The engine can also log the usage event `evidence_prep` (counts
+  only), but the app does not pass the usage log folder to sheet builds yet, so it is not written in the app. After a
+  call, `evidence related --review <call>` shows the block on this Mac and records per item useful, not useful or
+  wrong (wrong client, wrong fact, outdated), with no network and no AI request; `evidence measure --report` sums the
+  log into the numbers that decide whether the flag is offered beyond the owner. Docs: live-tips.md, section 14.1d.
 - **Project memory in call preparation, step 2: you see and choose the related evidence (GraphRAG G3 S3, PB-53).**
   Still behind the flag `evidence_store` (off by default); with it off no row appears, no project memory command runs
   and the preparation request is the same as before. With it on, Expert step 3 has a row "Related evidence (project

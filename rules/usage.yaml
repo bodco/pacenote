@@ -89,6 +89,7 @@ events:
   org_change_restored: [entity]            # an earlier version restored from project history
   org_setup_invites: [n]                   # invites sent from the organization wizard
   org_setup_done: [org_teams]              # the organization wizard finished
+  evidence_prep: [readiness, linked, passages, topics, chars, ms, vectors]  # PB-53 G3 S4: a Meeting Sheet build with project memory on (counts only)
 telemetry:                               # 0.9.4 (owner): Help improve Pacenote
   setting: shareUsage                    # Settings > General > Privacy, on by default since 0.10.1 (D15), also once for updates
                                          # (said at the next launch); needs usageLog on, a usage log turned off keeps it off
