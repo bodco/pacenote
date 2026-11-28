@@ -966,6 +966,52 @@ test('PB-101: custom blocks travel with the verbatim ones and keep their custom 
   assert.ok(verbatimHtml(v[1].text).includes('☐ SSO: Confirm Okta'));
 });
 
+// PB-119 r6 (owner 28.11): HELP NOW showed an answer card, then the model's answer takes its place, marked updated
+test('PB-119: the model answer replaces the HELP NOW card in place and is marked updated', () => {
+  const { f, get } = make();
+  f.addItems([{ t: '10:40:00', kind: 'tip', level: 'red', uid: 'h7-123', gist: '\u{1F198} Price is too high', phrase: 'Orbit pays back in 4 months.', source: 'Answer card: Price is too high' },
+    { t: '10:41:00', kind: 'tip', level: 'orange', gist: '\u{1F7E0} Room question: who tests the pilot?', phrase: 'Our QA.' }]);
+  const before = get().cards.map((c) => c.id);
+  assert.strictEqual(get().cards.find((c) => c.id === 'u:h7-123').updated, false);
+  f.addItems([{ t: '10:40:02', kind: 'tip', level: 'red', uid: 'h7-123', updated: true, gist: '\u{1F198} The pricing page is in English', phrase: 'Yes, in English and Ukrainian.' }]);
+  const cards = get().cards, c = cards.find((x) => x.id === 'u:h7-123');
+  assert.deepStrictEqual(cards.map((x) => x.id), before, 'same place, no new card');
+  assert.strictEqual(c.updated, true);
+  assert.strictEqual(c.say, 'Yes, in English and Ukrainian.');
+  assert.strictEqual(c.source, '');
+});
+
+// PB-119 r7: what the PM did to the card before the model's answer came wins: a hidden card stays hidden, an edit stays
+test('PB-119: an update keeps the PM hide and the PM edit of the HELP NOW card', () => {
+  const { f, get } = make();
+  const card = (uid) => ({ t: '10:40:00', kind: 'tip', level: 'red', uid, gist: '\u{1F198} Price is too high', phrase: 'Orbit pays back in 4 months.', source: 'Answer card: Price is too high' });
+  const upd = (uid) => ({ t: '10:40:02', kind: 'tip', level: 'red', uid, updated: true, gist: '\u{1F198} The pricing page is in English', phrase: 'Yes, in English.' });
+  f.addItems([card('h1-1'), card('h2-2')]);
+  f.mark('u:h1-1', { state: 'hidden' });
+  f.edit('u:h2-2', 'Mike will send the price sheet.');
+  f.addItems([upd('h1-1'), upd('h2-2')]);
+  const a = get().cards.find((x) => x.id === 'u:h1-1'), b = get().cards.find((x) => x.id === 'u:h2-2');
+  assert.strictEqual(a.state, 'hidden');
+  assert.strictEqual(a.updated, true);
+  assert.strictEqual(b.say, 'Mike will send the price sheet.');
+  assert.strictEqual(b.edited, true);
+});
+
+// PB-119 r10: a rating of the answer card is not carried over to the model answer that takes its place; a rating of
+// the update itself survives the next update of that row
+test('PB-119: a rating of the HELP NOW card does not carry over to its update', () => {
+  const { f, get } = make();
+  f.addItems([{ t: '10:40:00', kind: 'tip', level: 'red', uid: 'sos1-1', gist: '\u{1F198} Price is too high', phrase: 'Orbit pays back in 4 months.', source: 'Answer card: Price is too high' }]);
+  f.mark('u:sos1-1', { rating: { v: 'not_useful', reasons: ['off_topic'], comment: '' } });
+  const upd = { t: '10:40:02', kind: 'tip', level: 'red', uid: 'sos1-1', updated: true, gist: '\u{1F198} The pricing page is in English', phrase: 'Yes, in English.' };
+  f.addItems([upd]);
+  assert.strictEqual(get().cards[0].updated, true);
+  assert.strictEqual(get().cards[0].rating, undefined);
+  f.mark('u:sos1-1', { rating: { v: 'used', reasons: [], comment: '' } });
+  f.addItems([upd]);
+  assert.strictEqual(get().cards[0].rating.v, 'used');
+});
+
 // PB-107 review round 2: the window holds the same "card" name back for 10 minutes, so the engine names each goal
 // card by its line; a second goal card 6 minutes later is shown, a repeat of one name is not.
 test('PB-107: each goal card has its own name and passes', () => {

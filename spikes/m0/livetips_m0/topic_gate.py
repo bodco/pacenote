@@ -710,8 +710,9 @@ def is_gated(r: dict) -> Optional[str]:
     answer to the PM's own question: never held, remembered)."""
     kind = r.get("kind")
     if kind == "tip":
-        if not r.get("uid") or str(r.get("uid")).startswith("wrap"):
-            return None                         # HELP NOW, the wrap-up
+        # HELP NOW (no uid; PB-119: "sos..." for an answer card and the model's update in its place), the wrap-up
+        if not r.get("uid") or str(r.get("uid")).startswith(("wrap", "sos")):
+            return None
         return "tip"
     if kind == "answer":
         if r.get("trigger") in ("heard", "heard_answer"):

@@ -3144,9 +3144,11 @@
 "available_at": 36156.0,
 "emit_at": 36156.0,
 "error": null,
+"first_text_at": 36156.0,
 "line_id": 14,
 "outcome": "emitted",
 "request": "sos",
+"route": "model",
 "src": "10:02:36",
 "tip_start": 36156.0
 },

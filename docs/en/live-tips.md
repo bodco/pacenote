@@ -4647,6 +4647,50 @@ other side asks them something; only an automatic statement that would answer fo
 A late red warning is still shown (up to 40 s after the speech, marked late). The same non-red tip within 5 minutes
 is shown once.
 
+**HELP NOW speed (PB-119).** In Sales mode, when the latest line of the other side is a question (a dropped "?"
+still counts) and an answer card clearly matches it (the question has one of its subject tags, not a tag naming a
+kind of card such as "competitor" or "objection", its whole title of at least 2 content words, or for a competitor
+card the competitor's name, the first word of a card title of up to 3 words, said with a capital letter (a card with the tag "конкурент" counts as a competitor card here); "Use when"
+only ranks the matches; words match whole, an English ending dropped ("price", "pricing") and forms of a
+Ukrainian word that differ only in the ending count as the same word ("ціна", "ціну"; "плата" is not "план"); some words of the title alone do not match,
+`rules/sales.yaml > help_now_card`), HELP NOW shows that card at once: 🆘 with the card's title, its answer as the sentence to say, its
+"We win", "They win", "Ask" or "Limit" lines, and "Answer card: <title>" as the source. No model and no folder search
+run for it, so it comes in milliseconds, well under the 2 second target. A card can still miss what was asked, even
+on its whole title ("pricing" in "Is your pricing page in English?", "Northwind Analytics" in "We use Northwind
+Analytics today, can you import our dashboards?"), so the model still answers as before HELP NOW had cards, with the
+same passages, Company playbook and Help now additions in Settings: its answer takes the card's place, marked
+"updated" next to the card's kind, with no sound and no move of the window. A model with no answer, or one that gives
+the card's own sentence back, or whose whole answer the brief check cuts, leaves the card as it is with no mark; with the app's API limit reached the card alone
+stays. A card you hid or edited before the answer came stays hidden or keeps your edit. In Coach mode its title
+starts with "Seller:". Without such a card, when you or a teammate spoke last, on a second press on the same
+question, or with Sales mode off, HELP NOW works as before. The card itself costs nothing, so it comes even when the
+app's API limit is reached. As every HELP NOW answer before, the card and its update are never taken away by a later
+answer that says otherwise, are not counted as shown tips in the usage analytics, and the saved-call topic-gate audit
+(`python -m livetips_m0.topic_gate --md <call>.app.md`) keeps both as written. The card goes through the brief check
+as every answer: a sentence of it that breaks a "do not" rule of the brief is cut, and a card whose whole answer
+breaks one is not shown (the model answers). A card that could not be written to the tips file is not counted as
+shown: HELP NOW goes to the model as before and the next press can show the card. A rating you gave the card is not
+carried over to the answer that takes its place.
+
+A second rule drops a late tip when the talk has already moved on from its topic. It is off by default, and turned
+on with `enabled: true` in `rules/diet.yaml > moved_on`: a tip that would be shown late
+(more than `late_after_s` after its line, 20 s and never less than `stale_after_s`: so only a red answer or a
+co-driver card, the tips still shown late) is not shown when the talk has moved on: at least 2 real lines of the other
+side came after its line, one of them opens a new subject in so many words (a `shift` phrase such as "Let us talk
+about", "Moving on", "Перейдемо до"; without one the tip is shown as before, since other words on the same
+subject, "What does a seat cost?" after a price tip, do not mean the talk moved on), one of them is a new question (not a follow-up such as "And does it handle..." or "those",
+the `follow_up` words), and no real line after it, yours and your teammates' included, touches its topic
+(`rules/diet.yaml > moved_on`; other forms of a Ukrainian word count as the same word: "ціна", "ціну"). Only the
+other side's lines count toward the 2 lines, the phrase and the new question. A tip within 20 s, a first line already on screen,
+warnings and tips on your own line are never dropped this way. A phrase right after a negation such as "not", "never" or "не" ("We are
+not moving on yet") does not count. The rule compares words, so the same subject in other words ("Let us talk about
+money" after a pricing tip) still counts as a new one; that is why it is off. `latency_audit` reports HELP NOW from the moment the engine reads the press to the
+answer written for the window, as p50 and p95, per route (card, model), with the 2 s target for card answers; the
+model's answer that replaces a card is reported apart (update, without the presses where the model kept the card)
+and is not counted as a second press. The time
+from the click to the engine reading it (the engine checks for new presses every 0.15 s) and the window's paint are
+not in it.
+
 ### Agenda continuity and diagnostic audits
 
 Prepare again during the current call passes stable agenda identities to preparation. Rewording and reordering

@@ -456,6 +456,133 @@ BACKCHANNEL = set("""мхм мг ага ахам угу ну да так та о
 ясно добре норм нормально класно супер цікаво interesting cool nice great т е тобто 100 точно звісно ясне ага-ага""".split())
 
 
+# PB-119: words that tie a question to what was just said (rules/diet.yaml > moved_on): pronouns anywhere in it,
+# linking words only as its first word ("And does it...", "А скільки...")
+MOVED_ON_FOLLOW_UP = tuple("""it its that those these this them they same це цього цим цієї воно його її їх ці цей ця
+той ті""".split())
+MOVED_ON_FOLLOW_UP_OPEN = tuple("""and also plus а і й та також ще""".split())
+# PB-119 review r4: phrases with which the other side opens a new subject (rules/diet.yaml > moved_on > shift). Word
+# overlap cannot tell "What does a seat cost?" (still the price) from a new subject, so only these say "moved on".
+# "Another question" or "наступне питання" often opens a follow-up on the same subject, so they are not in it.
+MOVED_ON_SHIFT = ("let us talk about", "let's talk about", "let us move on", "let's move on", "moving on",
+                  "next topic", "another topic", "a different topic", "change the subject", "on another note",
+                  "давайте поговоримо про", "давайте про інше", "давайте перейдемо", "перейдемо до", "інша тема",
+                  "наступна тема", "змінимо тему")
+# PB-119 review r5: a shift phrase right after one of these words is negated ("We are not moving on yet"). "No" and
+# "ні" are left out: "No, let's move on" is a real shift.
+MOVED_ON_NEGATION = frozenset("""not never don't aren't isn't won't не""".split())
+
+
+def _on_topic(key: set, words: set) -> bool:
+    """PB-119 review r2: a later line touches a tip's topic. Whole content words (topic_gate.stems with no cut) match
+    by their 5-letter stem, as the topic gate does; two Cyrillic words also by a shared start of max(3, shorter - 2)
+    letters, since topic_gate.stems strips endings of Latin words only ("ціна", "ціну", "ціною"; "бюджет",
+    "бюджету"). A false match keeps the tip, as before PB-119."""
+    cut = {w[:5] for w in key}
+    for w in words:
+        if w[:5] in cut:
+            return True
+        if CYRILLIC.match(w):
+            for k in key:
+                n = max(3, min(len(w), len(k)) - 2)
+                if CYRILLIC.match(k) and len(k) >= n and len(w) >= n and w[:n] == k[:n]:
+                    return True
+    return False
+
+
+CYRILLIC = re.compile(r"^[а-щьюяєіїґ'ʼ’]+$")
+# PB-119 review r3: tags that name a kind of card, not its subject (rules/sales.yaml > help_now_card > generic_tags)
+CARD_GENERIC_TAGS = ("competitor", "competitors", "objection", "objections", "answer", "faq", "general", "конкурент",
+                     "конкуренти", "заперечення", "відповідь")
+
+
+def help_now_card(question: str, cards: List[dict], rule: Optional[dict] = None) -> Optional[dict]:
+    """PB-119 (rules/sales.yaml > help_now_card): the answer card HELP NOW shows at once for the other side's question,
+    or None. A card matches when the question has 1) one of its subject tags (not a kind of card such as
+    "competitor"; every word of a tag of several words), 2) its whole title of at least stems_min content words, or
+    3) for a competitor card, the competitor's name said as a name (_rival_named). "Use when" only ranks the matches.
+    Words match whole (_card_word: an English ending is dropped, so "price", "pricing" are one word, but "north" is not
+    "Northwind"; Ukrainian forms of one word too: "ціна", "ціну"). One subject tag is enough ("What is your pricing?"
+    gets the price card). Title words alone never match ("too high a risk" is no hit for "Price is too high"), nor does
+    one word of a one-word title ("security" for "Security"). Among matches the card with the most shared words of its
+    title, tags and use-when wins, the first one on a tie. Review r7 (owner 28.11, option b): no match is sure enough
+    to skip the model (a whole name may still miss the question: "We use Northwind Analytics today, can you import our
+    dashboards?"), so the model always follows the card (Engine.on_request)."""
+    rule = rule or {}
+    q = topic_gate.stems(question, 99)
+    if not q:
+        return None
+    generic = {str(t).lower() for t in rule.get("generic_tags", CARD_GENERIC_TAGS)}
+    need = int(rule.get("stems_min", 2))
+
+    def hit(s: str) -> bool:
+        return any(_card_word(s, w) for w in q)
+    best, score = None, 0
+    for c in cards or []:
+        title = topic_gate.stems(c["title"], 99)
+        tag = any(all(hit(s) for s in st) for st in
+                  (topic_gate.stems(t, 99) if t.lower() not in generic else set() for t in c["tags"]) if st)
+        whole_title = len(title) >= need and all(hit(s) for s in title)
+        rival = (_rival_named(c["title"], question, generic)
+                 if c.get("type") == "competitor" or "конкурент" in c["tags"] else "")
+        if not (tag or whole_title or rival):
+            continue
+        head = topic_gate.stems(c["title"] + " " + " ".join(c["tags"]) + " " + c["use_when"], 99)
+        sc = sum(1 for s in head if hit(s))
+        if sc > score:
+            best, score = c, sc
+    return best
+
+
+def _same_text(a: str, b: str) -> bool:
+    """PB-119 review r7: the same sentence apart from case, spaces and punctuation."""
+    def norm(x: str) -> str:
+        return " ".join(re.sub(r"[^\w]+", " ", str(x or "").lower()).split())
+    return bool(norm(a)) and norm(a) == norm(b)
+
+
+def _rival_named(title: str, question: str, generic: set) -> str:
+    """PB-119 review r3: a competitor card's name (the first word of a title of up to 3 words, not a kind of card word)
+    said in the question as a name: with a capital letter and not as its first word ("Is Acme cheaper?", "Чим ви
+    кращі за Акме?"), so a phrase title ("Old competitor card", "Cheaper alternatives") is no hit for "Is it old?".
+    Returns the name in lower case, or "" when it is not said."""
+    parts = re.findall(r"[\w'ʼ’-]+", title)
+    if not parts or len(parts) > 3 or not parts[0][:1].isupper():
+        return ""
+    first = parts[0].lower()
+    if first in generic or first.rstrip("s") in generic:
+        return ""
+    # the first word of every sentence has its capital anyway ("Thanks. Old setups...")
+    said = [w for part in re.split(r"[.!?…]+", question) for w in re.findall(r"[\w'ʼ’-]+", part)[1:]]
+    return first if any(w[:1].isupper() and _card_word(first, w.lower()) for w in said) else ""
+
+
+# PB-119 review r4: Ukrainian noun and adjective endings, longest first (_uk_stem)
+UK_ENDINGS = tuple(sorted("""ами ями ого ому ими ою ею єю ах ях ові еві єві ом ем ям ів їв ій ий ая яя их ім а я у ю е
+є і ї и о ь""".split(), key=len, reverse=True))
+
+
+def _uk_stem(w: str) -> str:
+    """A Ukrainian word without its ending (the longest of UK_ENDINGS that leaves at least 3 letters): "ціна", "ціну",
+    "ціною" -> "цін"; "плата" -> "плат", "план" stays "план"; "цінний" -> "цінн"."""
+    for e in UK_ENDINGS:
+        if w.endswith(e) and len(w) - len(e) >= 3:
+            return w[:-len(e)]
+    return w
+
+
+def _card_word(a: str, b: str) -> bool:
+    """PB-119 review r3, r4: two whole content words (topic_gate.stems(..., 99)) are one word for a card match: equal
+    (an English word has lost its ending there), or two Cyrillic words equal once their Ukrainian ending is removed
+    (_uk_stem: "ціна", "ціну", "ціною"; "безпека", "безпеки"; not "план" and "плата", "кошти" and "кошик", "ціна" and
+    "цінний" or "цінуємо"). A form that also changes its stem ("безпеці") is no match: the model answers."""
+    if a == b:
+        return True
+    if not (CYRILLIC.match(a) and CYRILLIC.match(b)):
+        return False
+    return _uk_stem(a) == _uk_stem(b)
+
+
 def is_backchannel(text: str) -> bool:
     t = (text or "").strip()
     if "?" in t:
@@ -805,6 +932,9 @@ class Engine:
         self.pm_window = d["pm_speaking_window_s"]
         self.topic_sim = d["topic_similarity_min"]
         self.stale_s = d["stale_after_s"]
+        self.moved_on = dict({"enabled": False,"late_after_s": self.stale_s, "lines_min": 2, "follow_up": MOVED_ON_FOLLOW_UP,
+                              "follow_up_open": MOVED_ON_FOLLOW_UP_OPEN, "shift": MOVED_ON_SHIFT},
+                             **(d.get("moved_on") or {}))
         self.history: List[Line] = []
         # Result application nests local state helpers; model requests stay outside this lock.
         self.lock = threading.RLock()
@@ -1086,14 +1216,65 @@ class Engine:
         with self.lock:
             return [h for h in self.history if h.line_id > line.line_id]
 
-    def _expired(self, line: Line, limit: Optional[float] = None) -> bool:
+    def _age(self, line: Line) -> float:
         """Age of the source audio, allowing calls to cross midnight."""
         # the end of speech; without a timing record the time the line arrived (a 28 s segment is not old when it lands)
         end = line.seg_end if line.seg_end is not None else (line.written if line.written is not None else line.t_s)
         age = self.clock() - end
-        if age < -43200:
-            age += 86400
-        return age > (self.stale_s if limit is None else limit)
+        return age + 86400 if age < -43200 else age
+
+    def _expired(self, line: Line, limit: Optional[float] = None) -> bool:
+        return self._age(line) > (self.stale_s if limit is None else limit)
+
+    def _moved_on(self, run: "TipRun", obj: dict) -> Optional[str]:
+        """PB-119 (SX10, rules/diet.yaml > moved_on): a late automatic tip whose topic the talk has left. Late = its
+        trigger line ended more than late_after_s ago, never less than stale_after_s (review r2: a 15 s tip is on time,
+        as the late flag of the card says), so only the tips shown late today are judged: a red one (up to
+        RED_LATE_FACTOR x stale_after_s) and a co-driver card. Left = at least lines_min real lines (no "yeah", "mm")
+        of the other side came after it, one of them opens a new subject in so many words (a shift phrase: "Let us talk
+        about...", "Перейдемо до..."; review r4: word overlap alone dropped "What does a seat cost?" after "pricing"),
+        one of them is a new question (not a follow-up: "And does it handle...", "those"), and no real line after it,
+        the PM's too, touches the tip's topic or its trigger line (_on_topic: word forms of one Ukrainian word match).
+        Only the other side's lines are counted toward lines_min, the shift and the new question. A warning, a
+        meeting-role tip and a tip from the PM's own line (_topic_free) are never dropped here.
+        Review r5: off by default (rules/diet.yaml > moved_on > enabled). Word overlap cannot see the same subject in
+        other words ("Let us talk about money" after a pricing tip), so the rule stays opt-in; a negated shift phrase
+        ("We are not moving on yet") never counts."""
+        mo = self.moved_on
+        if not mo.get("enabled", False) or self._topic_free(run, obj):
+            return None
+        if self._age(run.line) <= max(float(mo.get("late_after_s", self.stale_s)), float(self.stale_s)):
+            return None
+        real = [h for h in self._after(run.line) if not is_backchannel(h.text)]
+        after = [h for h in real if h.speaker != "me" and self.speakers.side(h) != "team"]
+        if len(after) < int(mo.get("lines_min", 2)):
+            return None
+        follow = {w.lower() for w in mo.get("follow_up") or ()}
+        opens = {w.lower() for w in mo.get("follow_up_open") or ()}
+
+        def new_question(text: str) -> bool:
+            words = re.findall(r"[\w'ʼ’]+", text.lower())
+            return (topic_gate.is_question(text) and not follow & set(words)
+                    and not (words and words[0] in opens))
+        shifts = [str(p).lower().replace("’", "'").replace("ʼ", "'") for p in mo.get("shift") or ()]
+
+        def opens_new_subject(text: str) -> bool:
+            words = re.findall(r"[\w']+", text.lower().replace("’", "'").replace("ʼ", "'"))
+            for p in shifts:
+                pw = re.findall(r"[\w']+", p)
+                for i in range(len(words) - len(pw) + 1) if pw else ():
+                    if words[i:i + len(pw)] == pw and not (i and words[i - 1] in MOVED_ON_NEGATION):
+                        return True
+            return False
+        if not any(opens_new_subject(h.text) for h in after):
+            return None                   # nobody said the subject changed: unknown keeps the tip (as main)
+        if not any(new_question(h.text) for h in after):
+            return None                   # no new question of the other side: a statement or a follow-up
+        key = topic_gate.stems(obj.get("topic") or obj.get("gist") or "", 99) | topic_gate.stems(run.line.text, 99)
+        if not key:
+            return None
+        # any real line still on the topic keeps the tip, the PM's too: only the counting above is the other side's
+        return None if _on_topic(key, topic_gate.stems(" ".join(h.text for h in real), 99)) else "topic_moved_on"
 
     def stale(self, line: Line, trigger: str, obj: Optional[dict] = None) -> Optional[str]:
         """Review 2026-10-23: in 38 of 52 late tips the trigger was already resolved when the tip came.
@@ -1331,7 +1512,7 @@ class Engine:
         hold = self._early_hold(run)
         if hold == "wait":
             return                             # classify still running: the gist waits for its verdict
-        if hold or not self._early_admit(run, part, now):
+        if hold or self._moved_on(run, part) or not self._early_admit(run, part, now):
             run.shown = None                   # decided: wait for the full tip, no early card
             return
         self._show_early(run, part, now)
@@ -1526,6 +1707,8 @@ class Engine:
         # a red warning (a wrong number, a promise to stop) is worth showing late: up to twice the window, marked late
         if why == "expired" and run.obj.get("level") == "red" and not self._expired(run.line, self.stale_s * RED_LATE_FACTOR):
             why = None
+        if not why and not run.kept:     # PB-119: a gist already on screen came in time; it is not taken away
+            why = self._moved_on(run, run.obj)
         return "stale_" + why if why else None
 
     def _tip_unseen_number(self, run: "TipRun") -> Optional[str]:
@@ -1996,14 +2179,119 @@ class Engine:
             usage.log("help_now")
         elif kind != "wrap":
             usage.log("ask_typed")
-        if self._budget_stops():
-            return
         now = self.clock()
         with self.lock:
             last = self.history[-1] if self.history else None
         line = last or Line(-1, s_to_hms(now), "them", "", None, "en", "")
         span = {"line_id": line.line_id, "src": s_to_hms(now), "request": kind, "available_at": now}
+        if kind == "sos":
+            base = dict(span)
+            # review r7: "sos", not a line tip's "h": quality.is_help_now still tells HELP NOW apart after the call
+            uid = "sos{}-{}".format(line.line_id, int(now * 1000) % 1000000)
+            shown = None
+            try:
+                pick = self._card_pick()
+                if pick:
+                    # review r10: None unless the card is in the tips file (the one commit point of _card_answer)
+                    shown = self._card_answer(span, pick[0], pick[1], uid)
+            except Exception as e:  # noqa: BLE001  review r6: a malformed rules file never ends the engine; the model answers
+                span = dict(base, card_error=type(e).__name__)
+            if shown is not None:
+                # review r6, r7 (owner 28.11, option b): the card shows at once and the model still answers as on main,
+                # whatever the match; its answer takes the card's place, marked "updated"; with the API limit reached
+                # (below) the card alone stays, since a card costs nothing
+                span = dict(base, route="update", card_uid=uid, _card_phrase=shown,
+                            **({"card_error": span["card_error"]} if "card_error" in span else {}))
+        if self._budget_stops():
+            return
         self.futures.append(self.pool.submit(self._run_request, kind, text, line, span))
+
+    def _card_pick(self) -> Optional[tuple]:
+        """PB-119 (SX10, rules/sales.yaml > help_now_card): the prepared answer card HELP NOW shows at once in sales
+        mode, as (card, question), or None (the model answers as before) without a clear match. Pure: it
+        writes nothing, so a failure here leaves no half-shown card (request falls back to the model)."""
+        sales = getattr(self, "sales", None)
+        rule = (getattr(sales, "rules", None) or {}).get("help_now_card") or {}
+        if sales is None or not sales.cards or rule.get("enabled") is False:
+            return None
+        q = self._card_question()
+        if not q:
+            return None                  # the latest real line is the PM's, a teammate's or no question: the model
+        card = help_now_card(q, [c for c in sales.cards if c.get("answer")], rule)
+        if not card:
+            return None
+        if getattr(self, "_last_card", None) == (card["title"], q):
+            return None                  # a second press on the same question: the card did not help, the model answers
+        return card, q
+
+    def _card_answer(self, span: dict, card: dict, q: str, uid: str) -> Optional[str]:
+        """Show the card picked by _card_pick: no model, no folder search, no queue behind the tips, so the first text
+        comes in milliseconds. The model's answer that follows takes its place by the uid.
+        Review r10: in three steps, so the engine never guesses afterwards whether the card is on screen. 1) Build it
+        and run the PB-107 brief guard as on every answer, with no state changed; a card whose whole answer breaks the
+        brief is not shown (None: the model answers as on main). 2) Add it and write it: the one commit point; a failed
+        write takes it back out of the tips and raises (the model answers, no "update" of a card never seen). 3) After
+        the write, the topic gate and its retracts; a failure there keeps the card (card_error in its timing row).
+        Returns the answer shown (after the guard) once the card is in the tips file."""
+        from .sales import card_lines
+        sales = self.sales
+        uk = self._ui_uk()
+        obj = {"gist": "🆘 " + card["title"], "phrase": card["answer"], "items": card_lines(card, "uk" if uk else "en"),
+               "source": ("Картка відповіді: " if uk else "Answer card: ") + card["title"]}
+        if getattr(sales, "observed", False):     # Coach mode: as every sales tip, addressed to the seller
+            pre = (sales.rules.get("coach_prefix") or {}).get("uk" if uk else "en") or ("Продавцю: " if uk else "Seller: ")
+            obj["gist"] = "🆘 " + pre + card["title"]
+        done = self.clock()
+        item = request_item(obj, "sos", "", span["src"], done)
+        if getattr(sales, "observed", False):
+            item["to"] = "seller"
+        item["uid"] = uid
+        said = bool(str(item.get("phrase") or "").strip())
+        self.guard_phrase(item, span)      # PB-107: the card is an answer the PM may say, as the model's
+        phrase = str(item.get("phrase") or "")
+        if said and not phrase.strip():
+            span.pop("brief_guard", None)  # the model's own guard result goes there; the card's is a flag
+            span["card_brief_cut"] = True
+            return None                    # the brief rules out the whole answer: no card, the model answers
+        with self.lock:
+            self.tips.append(item)
+        try:
+            self.out_tips.write(item)
+        except Exception:
+            with self.lock:
+                self.tips[:] = [t for t in self.tips if t is not item]
+            raise
+        written = self.clock()
+        self._last_card = (card["title"], q)      # a second press on this question goes to the model
+        span.update({"outcome": "emitted", "route": "card", "emit_at": done, "first_text_at": written,
+                     "card": card["title"][:80]})
+        try:
+            with self.lock:
+                gone = self._topic_supersede(item, q, done)   # PB-105: as every HELP NOW answer
+            for g in gone:
+                if g != uid:
+                    self._retract(g)
+        except Exception as e:  # noqa: BLE001  the card is on screen: it stays, the model still follows
+            span["card_error"] = type(e).__name__
+        try:
+            self.out_timing.write(span)
+        except Exception as e:  # noqa: BLE001  the card is on screen; the update row carries the error
+            span["card_error"] = type(e).__name__
+        return phrase
+
+    def _card_question(self) -> str:
+        """The question a HELP NOW card may answer: the latest real line (no "yeah", "mm"), only when it is the other
+        side's and a question (a dropped "?" still counts, topic_gate.is_question). An older question the PM already
+        answered, or a newer line without a question word, gets no card: the model reads the talk."""
+        with self.lock:
+            hist = list(self.history)
+        for h in reversed(hist):
+            if is_backchannel(h.text):
+                continue
+            if h.speaker == "me" or self.speakers.side(h) == "team":
+                return ""
+            return h.text if topic_gate.is_question(h.text) else ""
+        return ""
 
     # ---------- "Search the project" from the tips window (2026-10-26) ----------
     FIND_QUERIES = ("You turn a question asked during a call into search queries for a project folder "
@@ -2396,6 +2684,7 @@ class Engine:
                           r"find|search|look up|which file|in the files?|in the folder|docs?|documents?|spec\w*)\b", re.I)
 
     def _run_request(self, kind: str, text: str, line: Line, span: dict) -> None:
+        card_phrase = span.pop("_card_phrase", "")      # PB-119 r7: the card's answer, never in the timing row
         if kind == "ask" and self._about_speech(text):
             span["tip_start"] = self.clock()
             if self._run_speech_request(text, line, span):
@@ -2431,9 +2720,36 @@ class Engine:
         if strong and not c.error:
             span["ask_model"] = "prep"
         done = self.clock()
+        card_uid = span.get("card_uid") if kind == "sos" else None
+        if card_uid:                 # PB-119 r6: after a card, a model with nothing better leaves the card as it is
+            raw = first_json(c.text) if not c.error else None
+            if not raw or raw.get("skip") or not_answered(raw):
+                # no "No ready answer" over the card, but the deeper search starts as on main; its answer comes apart
+                if self.cfg.get("deep_lookup", True) and self._lookup_ok():
+                    want = str((raw or {}).get("search") or "").strip()
+                    self._start_deep(want or text or (line.text if line else ""), kind)   # the query as on main
+                    span["deep"] = True
+                span.update({"outcome": "card_kept", "emit_at": done, "tip_ms": c.ms(c.t_done), "error": c.error})
+                self.out_timing.write(span)
+                return
         obj = self._request_answer(c, kind, text, line)
         item = request_item(obj, kind, text, span["src"], done, sources=getattr(self.prompt, "fact_sources", None))
+        if card_uid:                 # PB-119 r6: the answer takes the card's place in the window, marked "updated"
+            item.update({"uid": card_uid, "updated": True})
+        said = bool(str(item.get("phrase") or "").strip())
         self.guard_phrase(item, span)          # PB-107: never held, only the sentence that breaks the brief goes
+        if card_uid and said and not str(item.get("phrase") or "").strip():
+            # merge with PB-107: the guard cut the model's whole answer; the prepared card stays, no empty "updated"
+            span.update({"outcome": "card_kept", "emit_at": done, "tip_ms": c.ms(c.t_done), "error": c.error})
+            self.out_timing.write(span)
+            return
+        if card_uid and card_phrase and _same_text(item.get("phrase", ""), card_phrase):
+            # review r7: the model gave the card's own answer back (it reads the cards first): no swap, no "updated";
+            # r10: both compared after the brief guard, as the PM sees them
+            span.update({"outcome": "card_kept", "same": True, "emit_at": done, "tip_ms": c.ms(c.t_done),
+                         "error": c.error})
+            self.out_timing.write(span)
+            return
         if kind == "ask":
             self._log_ask(text, obj)
         # PB-105: a typed answer that says "searching" gets a uid (as the heard card has), so the search's answer that
@@ -2442,13 +2758,21 @@ class Engine:
             item["uid"] = "r{}-{}".format(line.line_id, int(done * 1000) % 1000000)
         gone: List[str] = []
         with self.lock:
+            if card_uid:
+                self.tips[:] = [t for t in self.tips if t.get("uid") != card_uid]
+                # r10: the card's topic record goes with it, so its answer words never count as said in the gate
+                self.topic_gate.forget("_" + card_uid)
             self.tips.append(item)
             if kind in ("ask", "sos"):         # PB-105: never held, remembered for the automatic cards after it
                 gone = self._topic_supersede(item, text or self._open_question(line), done)
         self.out_tips.write(item)
+        written = self.clock()
         for uid in gone:
-            self._retract(uid)
+            if uid != card_uid:      # never the card this answer just replaced
+                self._retract(uid)
         span.update({"outcome": "emitted", "emit_at": done, "tip_ms": c.ms(c.t_done), "error": c.error})
+        if kind == "sos":            # PB-119 (SX10): the answer's first text in the tips file, for latency_audit
+            span.update({"route": span.get("route") or "model", "first_text_at": written})
         self.out_timing.write(span)
 
     def wrap_event(self) -> str:
@@ -2908,6 +3232,10 @@ class Engine:
         Not on an interview call (nothing is held or taken away there)."""
         c = dict(card, q=question)
         uid = str(card.get("uid") or "")
+        if uid.startswith("sos"):
+            # PB-119 review r8: a HELP NOW card and its update are kept as "_" rows, as main's HELP NOW rows without a
+            # uid: a later answer that contradicts them never takes them away
+            uid = "_" + uid
         self.topic_gate.record(c, question, now, uid)
         if meeting_role(self.meta()):
             return []
