@@ -18,7 +18,9 @@ Pacenote. Earlier versions are described in the commit messages and in
   window does not show the join yet (same as G1's joins). On the G0 benchmark (variant C) duplicates fall from 5 to 2
   and wrong task identities from 4 to 1, with 0 false agreements and 0 other-client items. An earlier task with no
   client that only shares the meeting title (such as "Weekly sync", which two clients can share) is joined only
-  when project memory puts it on this call's client; otherwise the section lists it as a possible match.
+  when project memory puts it on this call's client; otherwise the section lists it as a possible match. A call with
+  no client is joined only in a project with at most one client folder (ordinary folders such as docs or src do not
+  count) that project memory has already indexed; before the first index nothing is joined.
 - **Fix: the action items of a call kept in a call folder now reach the task register.** After the notes of a call
   in `live/<date-slug>/` were written, their action items went to a register file next to the transcript that the
   Tracker and project memory never read; they now go to the project's register

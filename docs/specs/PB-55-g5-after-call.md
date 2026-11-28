@@ -63,14 +63,20 @@ and the call window's items alike), the candidates are the earlier tasks that:
 - have the same person (`identity.same_person`, strict) and a non-empty `identity.scope_match`; on `suggest` (a
   client unknown, only the series title in common, which two clients can share, such as "Weekly sync") the earlier
   task is a candidate only when the store puts it on this scope's client (side `own` of `search.prepare`: its written
-  client, a series, call or text mark naming the client) or the project has at most one client; otherwise the
+  client, a series, call or text mark naming the client; a call without a scope joins only under the one-client rule
+  below); otherwise the
   section asks ("Maybe the same as ..., not linked: the earlier task has no client, only the meeting title matches");
 - have a close text (`commitments.close_text`) or the same explicit reference ("item 13");
 - were never rejected or split from it by the PM;
 - have the same modality (both proposals or both agreed).
 
 The join is written only when the call's client is known (a scope from the Meeting Sheet) or the project has at most
-one client, and there is exactly one candidate. With two or more candidates (an unlabelled look-alike under the
+one client, and there is exactly one candidate. "At most one client" counts client folders, not folders: the union of
+the store's `meta.labels` (the client folders a meeting series or an earlier sheet names, written by the last full
+pass) and `client_scope.labels(root)` now, never `meta.label_universe` (every folder, docs and src included). A store
+without a finished pass (no `last_pass` or no `labels`) is not a one-client project, so nothing is joined until the
+first index (fails closed). A scope from the sheet always means two clients (`client_scope.decide`), so with a scope
+the `suggest` check above always applies. With two or more candidates (an unlabelled look-alike under the
 same title counts), a modality mismatch, or no known client,
 nothing is joined; the section asks instead ("Maybe the same as ..., not linked: ..."), and G1's suggestion stays on
 the Tasks tab. The join is `{"op": "same", "id": <this call's id>, "to": <earlier id>, "by": "app-auto", "source":

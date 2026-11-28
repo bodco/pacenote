@@ -19,6 +19,7 @@ from . import enabled
 from . import related as REL
 from . import search as SE
 from . import store as S
+from .. import client_scope as CS
 from .. import commitments as CM
 from .. import identity as ID
 
@@ -154,6 +155,19 @@ def reconcile(folder, call: str, *, cfg=None, store_path: str = "", scope: Optio
         st.close()
 
 
+def _one_client(st: S.Store, root: str) -> bool:
+    """At most one client folder in the project: the client labels of the store's last full pass (meta labels, the
+    folders a meeting series or an earlier sheet names, never every folder) with those the project names now. A store
+    without a finished pass (no last_pass or no labels yet) is not known to have one client: fails closed."""
+    labels = st.meta_json("labels", None)
+    if not st.meta("last_pass") or not isinstance(labels, list):
+        return False
+    now: List[str] = []
+    if root and os.path.isdir(root):
+        now = CS.labels(root)
+    return len(set(labels) | set(now)) <= 1
+
+
 def _reconcile(st: S.Store, folder, call: str, *, scope, root, md, as_of, lang, people, replaces, write) -> dict:
     W = _words(lang)
     people = ID.voice_aliases() if people is None else people
@@ -161,11 +175,11 @@ def _reconcile(st: S.Store, folder, call: str, *, scope, root, md, as_of, lang, 
     own, _unmatched, _moved = REL.source_ids(st, [], root=root, stems=[stem, CM.call_key(call)])
     ctx = SE.prepared(st, scope, as_of=as_of, exclude=sorted(own))
     fold = ctx["fold"]
-    one_client = len(st.meta_json("label_universe", []) or []) <= 1
-    known = bool(scope and scope.get("client")) or one_client
+    scoped = bool(scope and scope.get("client"))
+    known = scoped or _one_client(st, root)
     # "suggest" (a client unknown, the same series title) joins only when the store puts the earlier task on this
-    # scope's client, or the project has one client: two clients can share a title such as "Weekly sync"
-    on_client = _own_ids(st) if (scope and scope.get("client")) and not one_client else None
+    # scope's client: two clients can share a title such as "Weekly sync". A scope means two clients (decide())
+    on_client = _own_ids(st) if scoped else None
     events = CM.read_events(folder)
     items = CM.fold(events)
     rej = CM._rejected(events)

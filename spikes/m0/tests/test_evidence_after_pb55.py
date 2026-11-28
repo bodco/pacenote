@@ -262,6 +262,52 @@ def test_without_a_known_client_nothing_is_joined_and_no_earlier_task_is_quoted(
     assert "invoice export mockup»" not in " ".join(l for l in res["lines"] if not l.startswith("[11:01:12] New:"))
 
 
+def test_a_one_client_project_with_plain_folders_still_joins(proj):
+    """Review PB-55 round 2: "one client" counts the client folders (meta labels), not every folder. A project with
+    only Acme and ordinary folders (docs/specs, src) has no scope and still gets its joins and Updated lines."""
+    shutil.rmtree(proj / "docs" / "globex")
+    for d in (proj / "live").glob("*globex*"):
+        shutil.rmtree(d)
+    (proj / "docs" / "specs").mkdir()
+    (proj / "src").mkdir()
+    assert CS.labels(str(proj)) == ["acme"] and len(CS.label_universe(str(proj))) > 1
+    assert scope_of(proj, ACME) is None
+    res = after(proj, ACME, scope=None)
+    assert [e for e in res["events"] if e["op"] == "same"]
+    assert len(open_with(proj, "sso user mapping")) == 1
+    assert any("Updated, not new" in l for l in res["lines"])
+
+
+def test_a_project_with_no_client_folder_but_plain_folders_still_joins(proj):
+    """The same with no folder named after the client at all (docs, docs/specs, src only): zero client folders is at
+    most one client, so the call still gets its joins."""
+    for d in ("acme", "globex"):
+        shutil.rmtree(proj / "docs" / d)
+    for d in (proj / "live").glob("*globex*"):
+        shutil.rmtree(d)
+    (proj / "docs" / "specs").mkdir()
+    (proj / "src").mkdir()
+    assert CS.labels(str(proj)) == [] and len(CS.label_universe(str(proj))) > 1
+    res = after(proj, ACME, scope=None)
+    assert [e for e in res["events"] if e["op"] == "same"]
+    assert any("Updated, not new" in l for l in res["lines"])
+
+
+def test_a_store_without_a_finished_pass_is_not_one_client(proj):
+    """Review PB-55 round 2: a store whose folder list is still at its default (no labels, no last pass) is not a
+    one-client project, so a call without a scope gets no join and no earlier task quoted."""
+    _acme_twin(proj)
+    path = store_of(proj)
+    st = S.Store.open(path=path)
+    with st.conn:
+        st.set_meta("label_universe", "[]")
+        st.conn.execute("DELETE FROM meta WHERE key IN ('labels', 'last_pass')")
+    st.close()
+    res = after(proj, GLOBEX, scope=None, path=path)
+    assert res["events"] == []
+    assert not any("Maybe" in l or "Updated" in l or "May replace" in l for l in res["lines"])
+
+
 def test_a_task_the_store_has_not_seen_is_never_joined_or_quoted(proj):
     """Visibility comes from the store's scoped fold: an earlier task the store does not hold yet (written after its
     last pass) is no candidate, even when the register holds it and every text rule fits."""

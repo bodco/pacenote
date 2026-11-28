@@ -1432,7 +1432,9 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   exactly one open task of an earlier call (the same person, the same client, a close text or the same reference such
   as "item 13", both agreed or both "we will try"; an earlier task with no client that only shares the meeting title,
   such as "Weekly sync", counts only when project memory puts it on this call's client) becomes that task instead of a new one, and takes the due date said
-  on this call (unless you set its due date by hand). A "we will try" never becomes an agreement. The meeting notes get
+  on this call (unless you set its due date by hand). When the call has no client (no client scope), tasks are joined
+  only in a project with at most one client folder (ordinary folders such as docs or src do not count) that project
+  memory has already indexed. A "we will try" never becomes an agreement. The meeting notes get
   a **What changed** section (on the call page under What happened): updated tasks, new tasks, possible matches that
   were not joined (several similar tasks, a different modality, an unknown client, or only the meeting title in
   common), and decisions that may replace

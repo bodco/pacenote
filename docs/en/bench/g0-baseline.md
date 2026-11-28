@@ -651,6 +651,11 @@ series title now joins only when the store puts it on the call's client. Every n
 bench's joins all rest on a client the store knows (the fixture's series titles name the client, such as Globex
 weekly). The new rule is covered by the Weekly sync tests in `tests/test_evidence_after_pb55.py`, not by the bench.
 
+Review round 2 rerun (same day): "at most one client" now counts client folders (not every folder), and a store
+without a finished pass is not a one-client project. The result equals `C-2026-11-28-pb55.json` except for the
+commit, the label and latency: the fixture has two client folders, and the bench passes the scope kept in each
+call's Meeting Sheet. The rule is covered by three new tests in `tests/test_evidence_after_pb55.py`.
+
 ## What is measured
 
 Each target call is replayed on a clean copy of the fixture project, with every file dated by the date in its name
