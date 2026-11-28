@@ -6,6 +6,8 @@ import copy
 import hashlib
 import importlib.util
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -510,11 +512,31 @@ def test_the_scale_prep_project_has_the_noise_and_the_overlay(bench, tmp_path):
             ctx["store"].close()
 
 
+def _git_names(results, *args):
+    out = subprocess.run(["git", "ls-files", *args, "--", "."], cwd=results,
+                         capture_output=True, text=True, check=True).stdout
+    return {Path(line).name for line in out.splitlines() if line.endswith(".json")}
+
+
+def _shipped_result_names(results):
+    if not shutil.which("git"):
+        pytest.skip("git is not installed")
+    return sorted(_git_names(results) - _git_names(results, "-ci", "--exclude-standard"))
+
+
+def test_shipped_results_leave_out_ignored_files(bench):
+    """B6 (round 10): a result file that .gitignore ignores never counts as shipped, and some result files do ship."""
+    shipped = _shipped_result_names(bench.RESULTS)
+    assert shipped
+    assert not set(shipped) & _git_names(bench.RESULTS, "-ci", "--exclude-standard"), shipped
+
+
 def test_no_superseded_result_file_is_left(bench):
     """B6: the results of earlier S2 rounds and the s2base runs are gone; one run of each variant from this round.
     A rule, not a hand-kept list of old tags: every S2 result file carries the same one tag, that tag is the one the
-    EN and UK benchmark docs report."""
-    names = sorted(p.name for p in bench.RESULTS.glob("*.json"))
+    EN and UK benchmark docs report. Judged on the tracked result files that are not ignored (what ships): agents
+    cannot delete files, a superseded file is ignored in .gitignore and the harness untracks it at commit (L55)."""
+    names = _shipped_result_names(bench.RESULTS)
     assert [n for n in names if n.endswith("-s2base.json")] == [], names
     s2 = [n for n in names if re.fullmatch(r"[ABC]-\d{4}-\d{2}-\d{2}-pb53s2(r\d+)?\.json", n)]
     tags = {n[len("A-2026-11-28-"):-len(".json")] for n in s2}

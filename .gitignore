@@ -37,6 +37,9 @@ google_oauth.json
 dbg_*
 _head_*
 .*tmp/
+.*_tmp.py
+# PB-53-S2: superseded G0 result files of round 5 (agents cannot delete; the harness untracks ignored files, L55)
+spikes/m0/bench/g0/results/*-pb53s2r5.json
 # PB-8: per-call prompt stamps are runtime files next to transcripts, never committed
 *.prompts.json
 *.prompts.json.lock
