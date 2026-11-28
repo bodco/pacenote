@@ -169,7 +169,8 @@ def test_no_date_promise_for_what_waits_on_others(g, en):
                    "I will not promise a date for Bluebird.", "We can't promise a date for Bluebird.",
                    "I cannot promise a date for Bluebird.", "Bluebird is live."):
         same(g, phrase)
-    assert kept(en, "We will have the Boxwell approval by Friday, it will be ready.") == ""
+    assert kept(en, "We will have the Boxwell approval by Friday.") == ""
+    assert kept(en, "Boxwell will approve it by Friday.") == ""
     assert kept(en, "We will ship the Boxwell export and I can give you a date next week.") == ""
     same(en, "Boxwell is still reviewing it, I will update you on Monday.")
     assert kept(en, "The Keyhaven discount is off the table.") == ""
@@ -480,7 +481,10 @@ def test_the_switch_takes_a_plain_true_or_false(tmp_path):
     for value, on in (("false", False), ("true", True)):
         (tmp_path / "diet.yaml").write_text("brief_guard: " + value + "\n", encoding="utf-8")
         cfg = bg.load_cfg(tmp_path)
-        assert cfg["enabled"] is on and bg.Guard(BRIEF, DAY, cfg).active is on
+        # round 9: a guard needs the lexicon too, so the repo's words are given here
+        lex = bg.load_cfg()["lexicon"]
+        assert cfg["enabled"] is on and bg.Guard(BRIEF, DAY, dict(cfg, lexicon=lex)).active is on
+        assert not bg.Guard(BRIEF, DAY, cfg).active
     for value in (True, False):
         d = tmp_path / str(value)
         d.mkdir()
@@ -842,39 +846,40 @@ def test_an_error_in_the_goal_match_sends_no_card_and_breaks_nothing(tmp_path, m
 
 
 # ---------- review round 6 ----------
-MENTION_BRIEF = "## Red lines\n- **Внутрішнє:** Не згадуємо ресурс-чат, QA-баги і креди на AI.\n"
+# round 9: a made-up item of the same shape (a hyphenated short word, an acronym, a function word)
+MENTION_BRIEF = "## Red lines\n- **Внутрішнє:** Не згадуємо демо-бот, UX-збої і ключі на ML.\n"
 
 
 def test_a_short_word_of_a_mention_item_stays_in_its_group(cfg):
-    """Blocker: words under 3 Latin or 4 Cyrillic letters were dropped ("QA" of "QA-баги", "чат" of "ресурс-чат",
-    "AI"), so each group kept one stem and cut every sentence with it: a card payment, server resources, the bugs we
-    fixed. A short word of a hyphenated item and an acronym now stay in the group, and the group needs them."""
+    """Blocker: words under 3 Latin or 4 Cyrillic letters were dropped ("UX" of "UX-збої", "бот" of "демо-бот",
+    "ML"), so each group kept one stem and cut every sentence with it: a key goal, a demo on the server, the failures
+    we fixed. A short word of a hyphenated item and an acronym now stay in the group, and the group needs them."""
     guard = bg.Guard(MENTION_BRIEF, DAY, cfg)
-    for phrase in ("Оплата кредитною карткою вже працює.", "Ми додамо ресурси на сервер.",
-                   "Ці баги з вашого листа ми виправили.", "Ми обговоримо це на дзвінку.", "We fixed the QA build."):
+    for phrase in ("Ключовою метою лишається запуск.", "Ми покажемо демо на сервері.",
+                   "Ці збої з вашого листа ми виправили.", "Ми обговоримо це на дзвінку.", "We fixed the UX build."):
         same(guard, phrase)
-    for phrase in ("Ми написали в ресурс-чат.", "У ресурс-чаті це вже є.", "QA-баги ми закрили вчора.",
-                   "Креди на AI ми вже купили."):
+    for phrase in ("Ми написали в демо-бот.", "У демо-боті це вже є.", "UX-збої ми закрили вчора.",
+                   "Ключі на ML ми вже купили."):
         assert kept(guard, phrase) == "", phrase
 
 
 def test_a_word_the_rule_writes_in_full_matches_only_its_own_forms(cfg):
-    """A rule word of 4 or 5 letters is its own stem ("креди", "баги"): it matches its forms ("кредів"), not a longer
-    word that starts with it ("кредитною", "багатомовність"), and "таке" is never "Так". A name keeps its stem
-    ("Майку" is not "Майком"). Known limits, pinned: a 4-letter word gets endings only ("баги" misses "багами"), and a
-    longer word keeps its 5-letter stem, so "Не згадуємо кредити" still cuts "кредитною": the guard has no dictionary."""
-    guard = bg.Guard("- **Внутрішнє:** Не згадуємо креди. Не згадуємо баги. Емілі: таке не показувати.\n", DAY, cfg)
-    for phrase in ("Оплата кредитною карткою вже працює.", "Ми налаштували багатомовність.", "Так, дату треба зафіксувати.",
-                   "Із багами ми розібрались."):
+    """A rule word of 4 or 5 letters is its own stem ("ключі", "теги"): it matches its forms ("ключів"), not a longer
+    word that starts with it ("ключовою", "тегування"), and "таке" is never "Так". A name keeps its stem ("Майку" is
+    not "Майком"). Known limits, pinned: a 4-letter word gets endings only ("теги" misses "тегами"), and a longer
+    word keeps its 5-letter stem, so "Не згадуємо ліміти" still cuts "лімітована": the guard has no dictionary."""
+    guard = bg.Guard("- **Внутрішнє:** Не згадуємо ключі. Не згадуємо теги. Емілі: таке не показувати.\n", DAY, cfg)
+    for phrase in ("Ключовою метою лишається запуск.", "Ми налаштували тегування.", "Так, дату треба зафіксувати.",
+                   "Із тегами ми розібрались."):
         same(guard, phrase)
-    for phrase in ("Ми витратили багато кредів.", "Баги ми розібрали.", "Таке ми не робимо."):
+    for phrase in ("Ми видали багато ключів.", "Теги ми розібрали.", "Таке ми не робимо."):
         assert kept(guard, phrase) == "", phrase
-    assert kept(bg.Guard("- **Внутрішнє:** Не згадуємо кредити.\n", DAY, cfg), "Оплата кредитною карткою.") == ""
+    assert kept(bg.Guard("- **Внутрішнє:** Не згадуємо ліміти.\n", DAY, cfg), "Лімітована серія вже працює.") == ""
     named = bg.Guard("- **Внутрішнє:** Не згадуємо Майку.\n", DAY, cfg)
     assert [r.groups for r in named.rules] == [[{"майку"}]]
     same(named, "Ми говорили з Майком про доступ.")
-    # a group of several words keeps the stem: "кредити на AI" is still the item "креди на AI"
-    assert kept(bg.Guard(MENTION_BRIEF, DAY, cfg), "Ми купили кредити на AI.") == ""
+    # a group of several words keeps the stem: "ключів на ML" is still the item "ключі на ML"
+    assert kept(bg.Guard(MENTION_BRIEF, DAY, cfg), "Ми видали багато ключів на ML.") == ""
 
 
 VENDOR_BRIEF = """## Project context
@@ -1063,3 +1068,76 @@ def test_the_goal_card_has_no_hedge_and_no_people(cfg):
     # a name on no people line, and a topic word written with a capital, which stays
     other = bg.Guard("**Мета:** Погодити з Девідом погодинну Підтримку.\n", DAY, cfg)
     assert not {t for t in other.goal_kw if t.startswith("девід")} and "#support" in other.goal_kw
+
+
+# ---------- review round 9 ----------
+@pytest.mark.parametrize("phrase", [
+    "I'll ask Bluebird for a date tomorrow.",
+    "I will chase Bluebird today and share their date once they reply.",
+    "I will ask Bluebird for a date and come back to you.",
+    "Я спитаю Bluebird про дату завтра.",
+])
+def test_asking_the_vendor_for_a_date_is_no_promise(g, phrase):
+    """Blocker (round 8): "a commit verb, the word date and the vendor in one sentence" counted as a promised date, so
+    the best tip for a vendor that does not answer (ask them for a date) was cut, and a one-sentence card was dropped.
+    A date word asked of them, their own date passed on, or a day of our own asking is ours, not a date we give."""
+    same(g, phrase)
+
+
+@pytest.mark.parametrize("phrase", [
+    "I will update you on the Boxwell export on Monday.",
+    "I will come back to you on the Boxwell export by Friday.",
+])
+def test_our_dated_update_about_a_promise_topic_stays(en, phrase):
+    """Blocker (round 8): the promise rule had no follow-up exemption: a date for our own update about the topic is
+    no release date of the topic."""
+    same(en, phrase)
+
+
+@pytest.mark.parametrize("phrase", [
+    "I will update you on Phase 4 on Monday.",
+    "I will come back to you on Phase 4 by Friday.",
+])
+def test_our_dated_update_about_a_name_topic_stays(g, phrase):
+    """Blocker (round 8): a date for our update on Phase 4 counted as a date for Phase 4; "we will send you Phase 4 by
+    Friday" (the topic as the object) is still cut."""
+    same(g, phrase)
+
+
+def test_a_date_given_for_the_topic_is_still_cut(g, en):
+    for phrase in ("Bluebird is still open, and I will get you a concrete date for it today.",
+                   "I will get you a date for Bluebird today.", "We will send you Phase 4 by Friday.",
+                   "I will ask Bluebird and give you a date on Friday.",
+                   "It is a Phase 4 item, and we will come back with a plan and the date.",
+                   "We will commit to dates for Phase 4."):
+        assert kept(g, phrase) == "", phrase
+    for phrase in ("We will give you a release date for the Boxwell export.",
+                   "We will ship the Boxwell export and I can give you a date next week."):
+        assert kept(en, phrase) == "", phrase
+
+
+def test_a_future_date_said_of_the_waiting_party_is_cut(g, en):
+    """Non-blocking (round 8): the vendor as the subject of a future date, with no ready word, passed; the round 3
+    test passed only for its "it will be ready"."""
+    for phrase in ("Boxwell will approve it by Friday.", "The Boxwell export release date is March 20.",
+                   "We will have the Boxwell approval by Friday."):
+        assert kept(en, phrase) == "", phrase
+    assert kept(g, "Bluebird will reply by Friday.") == ""
+    for phrase in ("Bluebird went quiet on Monday.", "I did not hear from Bluebird yet, I will come back to you by Friday.",
+                   "Bluebird is live, and I will send the recap tomorrow.",
+                   # our own contact or a call with them is no date of theirs
+                   "I will get back to you on Bluebird by Friday.", "I will get in touch with Bluebird by Friday.",
+                   "We will have a call with Bluebird on Friday.", "The call with Bluebird will be on Friday.",
+                   "Я повернусь до вас щодо Фази 4 до п'ятниці."):
+        same(g, phrase)
+    # the ask names no date of ours when it hands them the dated work
+    assert kept(g, "We will ask Emily to start Phase 4 on Monday.") == ""
+
+
+def test_no_lexicon_means_no_guard():
+    """Non-blocking (round 8): without the brief_guard block of rules/diet.yaml the lexicon was empty, so a Phase 4
+    rule became a bare-word ban and cut any sentence with "hours". No lexicon now turns the guard off."""
+    guard = bg.Guard(BRIEF, DAY, {})
+    assert not guard.active
+    for phrase in ("Ми працюємо над цим 8 годин на день.", "Phase 3 займе 30 годин роботи."):
+        same(guard, phrase)

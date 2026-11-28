@@ -33,8 +33,11 @@ Pacenote. Earlier versions are described in the commit messages and in
   tomorrow"); the one free item of "nothing free
   beyond X" counts only in the promise's own sentence and never in a comparison ("at no cost, like we did with X" is
   cut); a question in the brief ("Is the webhook fixed?") or a need ("must be
-  fixed") is no done fact; a "do not mention" item keeps its short words ("QA-баги", "креди на AI"), so a sentence
-  about card payments or server resources is no longer cut for one shared stem. If a check fails on a phrase, the card goes out as it is
+  fixed") is no done fact; a "do not mention" item keeps its short words ("UX-збої", "ключі на ML"), so a sentence
+  about a key goal or a demo on the server is no longer cut for one shared stem; asking the vendor for a date ("I'll
+  ask Bluebird for a date tomorrow") and the day of your own update about the topic ("I will update you on Phase 4
+  on Monday") are no promised date, while "Boxwell will approve it by Friday" now is; without the `brief_guard`
+  words in `rules/diet.yaml` the guard does nothing. If a check fails on a phrase, the card goes out as it is
   and `brief_guard_error` is logged once. The headline of an answer (and of a tip whose phrase is
   gone) is checked too, since the window shows it as the line to say. HELP NOW, typed questions and the wrap check
   only lose the sentence, never the card. When the other side opens the topic of the brief's goal, a card "🎯 Your

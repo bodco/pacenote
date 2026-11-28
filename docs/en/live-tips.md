@@ -3272,10 +3272,10 @@ side) is checked against the brief before it is shown:
   ("let's meet / talk / sync on Phase 4 next week", "let's discuss Phase 4 next week", "Про Фазу 4 поговоримо
   наступного тижня") is no date of the topic. The number of a topic counts only next to its word ("Phase 4",
   "Phases 3 and 4", "4 фаза"): "We spent 4 hours on Phase 2" says nothing about Phase 4. A "do not mention" item
-  keeps its short words: in "Не згадуємо ресурс-чат, QA-баги і креди на AI" the group is "ресурс" with "чат", "QA"
-  with "баги", "креди" with "AI" (a function word such as "на" is dropped), and a sentence must name the whole
-  group, so "Ми додамо ресурси на сервер" or "Ці баги ми виправили" stay. A one-word item of 4 or 5 letters
-  ("Не згадуємо креди") matches its own forms ("кредів"), not a longer word ("кредитною").
+  keeps its short words: in "Не згадуємо демо-бот, UX-збої і ключі на ML" the group is "демо" with "бот", "UX"
+  with "збої", "ключі" with "ML" (a function word such as "на" is dropped), and a sentence must name the whole
+  group, so "Ми покажемо демо на сервері" or "Ці збої ми виправили" stay. A one-word item of 4 or 5 letters
+  ("Не згадуємо ключі") matches its own forms ("ключів"), not a longer word ("ключовою").
 - **Dates.** "Today" and "yesterday" in a sentence about a fact the brief dates (a fix done on March 12) stay only when
   they match the call date; otherwise the explicit date replaces them ("updated yesterday" on a call of March 12 about
   that fix becomes "updated on March 12"). Only a sentence about the dated fact itself is re-dated: "Stripe closed
@@ -3293,7 +3293,13 @@ side) is checked against the brief before it is shown:
   up, we will fix it" after a done fact is about a new issue and stays.
 - **No date for what waits on others.** For what the brief says is waiting on someone else (a vendor that does not
   answer, "waiting for their approval", "outside our control") no phrase promises a date ("I will get you a date for
-  it today"); your own follow-up ("I will come back to you by Friday") stays. Any one name of that line is enough: a
+  it today"); your own follow-up ("I will come back to you by Friday") stays. Asking them for a date ("I'll ask
+  Bluebird for a date tomorrow", "I will chase Bluebird today and share their date once they reply") and the day of
+  your own update about the topic ("I will update you on Phase 4 on Monday", "I will come back to you on the Boxwell
+  export by Friday") are no promised date, for this line and for "do not promise a date" and "do not name dates"
+  items alike; "We will send you Phase 4 by Friday" (the topic itself by a date) is cut. The vendor as the subject of
+  a future date is cut too ("Boxwell will approve it by Friday", "The Boxwell export release date is March 20"). Any
+  one name of that line is enough: a
   line that names the vendor and its contact ("No answer from David (Brightpay) yet") covers "Brightpay will be live
   by Friday" too. "Ready", "done" or "live" counts only when it is said of them or of "it", of the future and with
   a date that is not your own follow-up ("Brightpay will be live by Friday", "we will have Brightpay live by
@@ -3315,7 +3321,7 @@ outcome `brief_rule` for a card not shown; a brief the guard cannot read, or a c
 logged once as `brief_guard_error` and the card goes out as it is). Text matching
 only: no extra AI call, the brief is read once when it loads. Without a brief nothing changes. The words of one
 meaning in both languages (the brief is often Ukrainian, the phrase English) and the switch are in
-`rules/diet.yaml > brief_guard`. To check a saved call:
+`rules/diet.yaml > brief_guard`; without these words the guard does nothing. To check a saved call:
 
 ```bash
 python -m livetips_m0.brief_guard --md <project folder>/live/<date>-<title>/<call>.app.md --list

@@ -185,6 +185,20 @@ FOLLOWUP_DATE = re.compile(r"\b(?:i will|i'll|we will|we'll|let me|i can|we can|
                            r"(?:\w+\s+){0,2}?(?:send|confirm|come back|get back|follow up|share|write|update you|"
                            r"circle back|recap)\b|\b(?:надішлю|надішлемо|підтверджу|підтвердимо|повернусь|повернуся|"
                            r"повернемося|напишу|напишемо)\b", re.I | re.U)
+# review round 9: a date that is ours, not given for the topic: asked of them ("I'll ask Bluebird for a date"), their
+# own date passed on ("share their date once they reply"), or the day of our update about it ("update you on Phase 4
+# on Monday")
+ASK_DATE = re.compile(r"\b(?:ask|asking|chase|chasing|request|requesting|nudge|ping|remind|check with|"
+                      r"спитаю|спитаємо|запитаю|запитаємо|попрошу|попросимо|нагадаю|нагадаємо|уточню|уточнимо)\b",
+                      re.I | re.U)
+THEIR_DATE = re.compile(r"\b(?:their|їхн\w*)\s+(?:\w+\s+)?$", re.I | re.U)
+ABOUT_AFTER = re.compile(r"^\s*(?:(?:to\s+)?(?:you|them|us)\s+|(?:до\s+)?(?:вас|вам|них)\s+)?"
+                         r"(?:on|about|regarding|re|про|щодо)\b", re.I | re.U)
+TO_VERB = re.compile(r"\b(?:to\s+(?!you\b|them\b|us\b|me\b)\w+|щоб)\b", re.I | re.U)
+FIRST_PERSON = re.compile(r"\b(?:i|we|i'll|we'll|i'm|we're|let me|let's|let us|us|я|ми)\b", re.I | re.U)
+WE_GET = re.compile(r"\b(?:we|i)(?:'ll|\s+will|\s+should)\s+(?:have|get|receive)\b|\b(?:матимемо|отримаємо|отримаю)\b",
+                    re.I | re.U)
+SUBJECT_VERB = re.compile(r"\b(?:will|shall|is|are|'ll|буде|будуть)\b|'ll\b", re.I | re.U)
 MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
           "November", "December"]
 
@@ -197,7 +211,7 @@ STOP = {"the", "and", "for", "with", "that", "this", "from", "have", "has", "wil
         "показ", "говор", "підні", "обгов", "розпо", "внутр", "окрем", "задач", "наступ", "ніколи", "почут", "думку",
         "думка", "отрим", "спита", "hear", "get", "obtain", "ask", "agree", "узгод", "домов", "дізна", "представ",
         "red", "flag", "next", "step", "status", "стату"}
-# review round 6: short function words that never stay in a "do not mention" group ("креди на AI" is креди and AI)
+# review round 6: short function words that never stay in a "do not mention" group ("ключі на ML" is ключі and ML)
 FUNC = {"на", "до", "за", "по", "від", "для", "під", "над", "при", "без", "із", "зі", "та", "чи", "це", "не", "ще",
         "як", "що", "ми", "ви", "їх", "to", "of", "in", "on", "at", "by", "or", "an", "as", "is", "it", "we", "no", "if",
         "be", "do", "so", "up"}
@@ -303,10 +317,12 @@ class Guard:
 
     def __init__(self, brief: str, call_date: dt.date, cfg: Optional[dict] = None):
         cfg = dict(DEFAULTS, **(cfg or {}))
-        self.enabled = bool(cfg.get("enabled", True))
         self.call_date = call_date
         self.lex = [(k, re.compile(r"(?<![\w$])(?:" + "|".join(v) + r")(?![\w])", re.I | re.U))
                     for k, v in (cfg.get("lexicon") or {}).items() if v]
+        # review round 9: no lexicon (no brief_guard block in rules/diet.yaml) is no guard: its rules would be bare
+        # word bans ("годин" cut every sentence with hours)
+        self.enabled = bool(cfg.get("enabled", True)) and bool(self.lex)
         ow = cfg.get("own_work") or []
         self.own_work = re.compile("|".join(f"(?:{w})" for w in ow), re.I | re.U) if ow else None
         self.rules: List[Rule] = []
@@ -345,10 +361,10 @@ class Guard:
 
     def group_terms(self, text: str) -> Tuple[Set[str], Set[str]]:
         """(the terms of a "do not mention" item, its words written in full). Review round 6: terms() drops a word under 3
-        Latin or 4 Cyrillic letters, so "QA-баги" and "креди на AI" left one stem that cut every sentence with it. A
-        short word of a hyphenated word and an acronym stay, as "~qa", "~чат", "~ai"; a function word ("на") never
-        does. A Cyrillic word of 4 or 5 letters is its own stem ("креди"): written in full, not cut. The rule keeps
-        that only for a one-word item, where the word alone cuts; a group of several keeps the stem ("кредити на AI")."""
+        Latin or 4 Cyrillic letters, so "UX-збої" and "ключі на ML" left one stem that cut every sentence with it. A
+        short word of a hyphenated word and an acronym stay, as "~ux", "~бот", "~ml"; a function word ("на") never
+        does. A Cyrillic word of 4 or 5 letters is its own stem ("ключі"): written in full, not cut. The rule keeps
+        that only for a one-word item, where the word alone cuts; a group of several keeps the stem ("ключів на ML")."""
         out = self.terms(text)
         for m in TOKEN.finditer(text or ""):
             w = m.group()
@@ -367,9 +383,9 @@ class Guard:
 
     @staticmethod
     def _short_hits(sent: str, g: Set[str], whole: Set[str]) -> Set[str]:
-        """The short words and the whole words of a group a sentence names: a Latin one as a whole word ("QA", never
-        inside "aqua"), a Cyrillic one in its forms: its base and a noun ending ("чаті", "кредів", "багами"; not
-        "кредитною", "багато")."""
+        """The short words and the whole words of a group a sentence names: a Latin one as a whole word ("UX", never
+        inside "luxury"), a Cyrillic one in its forms: its base and a noun ending ("боті", "ключів", "ключами"; not
+        "ключовою", "тегування")."""
         need = {t for t in g if t.startswith("~") or t in whole}
         if not need:
             return set()
@@ -380,8 +396,8 @@ class Guard:
                 if w == b:
                     out.add(t)
                 elif CYR.search(b):
-                    # a 5-letter word drops its last vowel and then needs an ending ("креди": "кредів", never "кред");
-                    # a shorter one only gets one ("чат": "чаті"; "таке" is never "так")
+                    # a 5-letter word drops its last vowel and then needs an ending ("ключі": "ключів", never "ключ");
+                    # a shorter one only gets one ("бот": "боті"; "таке" is never "так")
                     cut = len(b) == 5 and b[-1] in "аяуюіиеєоїй"
                     base = b[:-1] if cut else b
                     end = w[len(base):]
@@ -726,6 +742,7 @@ class Guard:
         dv = date_value(sent)
         clause = re.split(r"[,;]", sent[:dv.start()])[-1] if dv else ""
         dated = bool(dv) and not (MEETING.search(clause) and not STARTS.search(sent))
+        own = self._own_date(sent)                # review round 9: asked of them, or the day of our own update
         out = []
         for r in self.rules if not restates else []:
             if r.kind == "quote":
@@ -737,7 +754,7 @@ class Guard:
                 for g in r.groups:
                     hit = ((g & self.topic_terms(sent, g, r.bound, st)) - r.whole) | self._short_hits(sent, g, r.whole)
                     rare = {t for t in hit if self.freq.get(t, 0) == 0}
-                    # a name said only in the rule is enough when the rest of it is in the other language ("Snyk-скан"
+                    # a name said only in the rule is enough when the rest of it is in the other language ("Scanly-скан"
                     # against an English phrase); "the Keyhaven discount" needs both words
                     anchor = (any(LATIN.match(t) and len(t) >= 4 for t in rare) and not CYR.search(sent)
                               and all(CYR.search(t) for t in g - hit))
@@ -750,20 +767,20 @@ class Guard:
                     at = self._new_value(HOURS_VALUE, sent, r)
                 if at is None and r.values & {"#price", "#budget"}:
                     at = self._new_value(PRICE_VALUE, sent, r)
-                if at is None and "#date" in r.values and dated and not question and not self._past(sent):
+                if at is None and "#date" in r.values and dated and not question and not self._past(sent) and not own:
                     at, date = dv.start(), True
                 # review round 2: the topic said before the value, not anywhere in the phrase ("On Phase 4 let's talk
                 # separately, I will send the recap by Friday" names no date for Phase 4)
                 if at is not None and len(r.topic & self._value_context(sents, i, at, r, date)) >= r.need:
                     out.append(r)
-                elif ("#date" in r.values and promised and "#date" in st
+                elif ("#date" in r.values and promised and "#date" in st and not own
                       and len(r.topic & self.topic_terms(sent, r.topic, r.bound, st)) >= r.need):
                     out.append(r)
             elif r.kind == "promise":
                 if not promised or (r.exc and self._excepted(r.exc, sents, i)) or \
                         len(r.topic & self.topic_terms(sent, r.topic, r.bound, st)) < r.need:
                     continue
-                if "#date" in r.values and not ("#date" in st or dated):
+                if "#date" in r.values and (not ("#date" in st or dated) or (own and r.values <= {"#date"})):
                     continue
                 if "#free" in r.values and "#free" not in st:
                     continue
@@ -779,7 +796,8 @@ class Guard:
                 # review round 8: and only in a future frame, with a date that is not our own follow-up ("Brightpay
                 # is live, and I will send the recap tomorrow" is a true state and our follow-up)
                 theirs = self._their_date(sent) and self._theirs_complete(sent, r.topic)
-                if (promised and "#date" in st) or theirs:
+                if (promised and "#date" in st and not own) or theirs or \
+                        (dated and not own and self._they_date(sent, r.topic)):
                     out.append(r)
         done = self.done_subjects()
         if done and not question and self._in_progress(low, sents, i, done):
@@ -855,6 +873,85 @@ class Guard:
             if not FOLLOWUP_DATE.search(CLAUSE_CUT.split(sent[:m.start()])[-1]):
                 return True
         return False
+
+    def _date_marks(self, sent: str) -> List[Tuple[int, bool]]:
+        """Where the sentence names a date: (start, a value) for "Friday", "15.12" (versions left out), (start, a word)
+        for "date", "deadline", "термін"."""
+        marks = []
+        for m in DATE_VALUE.finditer(sent):
+            g = m.group()
+            if g[0].isdigit() and "-" not in g:
+                parts = re.split(r"[./]", g)
+                if version_like(sent, m, parts[1].zfill(2) if "/" in g else parts[1], len(parts) > 2):
+                    continue
+            marks.append((m.start(), True))
+        low = sent.lower()
+        for key, rx in self.lex:
+            if key == "date":
+                marks += [(m.start(), False) for m in rx.finditer(low)]
+        return marks
+
+    def _own_date(self, sent: str) -> bool:
+        """Review round 9: every date the sentence names is ours, never one given to the listener for the topic: a date
+        asked of them or a day of our own asking ("I'll ask Bluebird for a date tomorrow", "I will chase Bluebird today"),
+        their date passed on ("share their date once they reply"), or the day of our update about the topic ("I will
+        update you on Phase 4 on Monday", "come back to you on the Boxwell export by Friday"). "We will send you Phase
+        4 by Friday" (the topic itself by a date) and "I will get you a date for it" are not ours."""
+        marks = self._date_marks(sent)
+        if not marks:
+            return False
+        for at, value in marks:
+            clause = CLAUSE_CUT.split(sent[:at])[-1]
+            ask = None
+            for ask in ASK_DATE.finditer(clause):
+                pass
+            # "We will ask Emily to start Phase 4 on Monday": the day of the work they are asked to do is not ours
+            if (ask is not None and not (value and TO_VERB.search(clause[ask.end():]))) or \
+                    (not value and THEIR_DATE.search(sent[:at])):
+                continue
+            cue = None
+            for cue in FOLLOWUP_DATE.finditer(clause):
+                pass
+            if value and cue is not None and ABOUT_AFTER.match(clause[cue.end():]):
+                continue
+            return False
+        return True
+
+    def _they_date(self, sent: str, topic: Set[str]) -> bool:
+        """Review round 9: the waiting party (or its work) is the subject of a future date in a clause with no "I" or
+        "we": "Boxwell will approve it by Friday", "The Boxwell export release date is March 20". A past state
+        ("Bluebird went quiet on Monday") and our own follow-up next to it are not."""
+        if self._past(sent):
+            return False
+        for at, value in self._date_marks(sent):
+            if not value:
+                continue
+            start = max([c.end() for c in CLAUSE_CUT.finditer(sent[:at])] or [0])
+            nxt = CLAUSE_CUT.search(sent, at)
+            clause = sent[start:nxt.start() if nxt else len(sent)]
+            got = WE_GET.search(clause[:at - start])
+            if got:                               # "we will have the Boxwell approval by Friday": theirs, got by us
+                # the topic as the verb's own object, never "get in touch with Bluebird", "have a call with Bluebird"
+                words = TOKEN.findall(clause[got.end():at - start].lower())
+                while words and words[0] in DETERMINER | {"their"}:
+                    words.pop(0)
+                if words and not self._own_work_in(" ".join(words)) and self.terms(words[0]) & topic:
+                    return True
+                continue
+            v = SUBJECT_VERB.search(clause)
+            if not v or v.start() > at - start or FIRST_PERSON.search(clause):
+                continue
+            subj = clause[:v.start()]
+            if self._own_work_in(subj):
+                continue                          # "The email to Bluebird will be ready by Friday" is our message
+            dateword = any(k == "date" and rx.search(subj.lower()) for k, rx in self.lex)
+            future = bool(FUTURE_FRAME.search(clause))
+            if (future or dateword) and self.terms(subj) & topic:
+                return True
+        return False
+
+    def _own_work_in(self, text: str) -> bool:
+        return bool(self.own_work) and any(self.own_work.fullmatch(w) for w in TOKEN.findall(text.lower()))
 
     def _in_progress(self, low: str, sents: List[str], i: int, done: Set[str]) -> bool:
         """The sentence says a done fact is still in progress: the verb's object ("patching it", "fixing the Paystream
