@@ -307,7 +307,8 @@ def test_gallery_shows_the_variants_and_states():
 def test_components_are_referenced_only_from_the_volya_folder():
     # PB-77: screens take the components through their Volya layout files (Sources/LiveTips/Volya), never from the old layouts.
     pattern = re.compile(r"\b(?:" + "|".join(NAMES) + r")\(|VolyaGallery|VolyaAccentStore|\bVM\.")
-    users = [str(p.relative_to(ROOT)) for p in SRC.rglob("*.swift") if VOLYA not in p.parents and pattern.search(p.read_text())]
+    files = list(SRC.rglob("*.swift")) + list(PKG.rglob("*.swift"))   # PB-144: the package holds moved views
+    users = [str(p.relative_to(ROOT)) for p in files if VOLYA not in p.parents and pattern.search(p.read_text())]
     assert users == [], users
 
 

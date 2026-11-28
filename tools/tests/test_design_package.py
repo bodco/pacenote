@@ -7,19 +7,22 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).absolute().parents[2]
 THEMES = ROOT / "design" / "themes"
 PKG = ROOT / "Packages" / "PacenoteDesign"
 PKG_SRC = PKG / "Sources" / "PacenoteDesign"
 APP_SRC = ROOT / "app" / "Sources" / "LiveTips"
 GEN = ROOT / "scripts" / "gen-theme.py"
+PUBLIC_HOSTS = {"fonts.googleapis.com", "fonts.gstatic.com", "github.com", "www.w3.org", "semver.org"}
 
 # what the generator reads and writes, relative to the repo (copied into a scratch repo for the drift and bump tests)
 GEN_FILES = ["scripts/gen-theme.py", "scripts/gen_web_theme.py", "design/themes/_themes.js",
              "design/themes/themes.volya.js", "design/themes/_web.js", "design/themes/web/theme.css",
              "design/themes/web/webtheme_tokens.py", "Packages/PacenoteDesign/VERSION",
-             "Packages/PacenoteDesign/themes.lock", "Packages/PacenoteDesign/Sources/PacenoteDesign/PNTheme+Tokens.swift",
-             "app/Resources/tips/tokens.css"]
+             "Packages/PacenoteDesign/themes.lock", "Packages/PacenoteDesign/CHANGELOG.md",
+             "Packages/PacenoteDesign/Sources/PacenoteDesign/PNTheme+Tokens.swift", "app/Resources/tips/tokens.css"]
 
 
 def scratch_repo(tmp_path):
@@ -55,16 +58,42 @@ def test_generated_files_are_up_to_date():
     assert r.returncode == 0, r.stdout + r.stderr
 
 
-def test_check_fails_when_a_generated_file_drifts(tmp_path):
+def _flip_last_hex_digit(s):
+    """the same text with the last hex digit of the last 64-digit hash changed (the lock's source hash)"""
+    m = list(re.finditer(r"[0-9a-f]{64}", s))[-1]
+    last = s[m.end() - 1]
+    return s[:m.end() - 1] + ("0" if last != "0" else "1") + s[m.end():]
+
+
+def _drift_tokens_css(s):
+    """a change inside the GENERATED block (text outside it is carried over and is not drift)"""
+    begin = s.index("GENERATED")
+    i = s.index("#", begin)
+    return s[:i + 1] + ("0" if s[i + 1] != "0" else "1") + s[i + 2:]
+
+
+DRIFTS = {
+    "Packages/PacenoteDesign/Sources/PacenoteDesign/PNTheme+Tokens.swift": lambda s: s.replace("0xFFD60A", "0xFFD60B", 1),
+    "design/themes/web/theme.css": lambda s: s.replace("#FFD60A", "#FFD60B", 1),
+    "design/themes/web/webtheme_tokens.py": lambda s: s.replace('"#1C1A17"', '"#1C1A18"', 1),
+    "app/Resources/tips/tokens.css": _drift_tokens_css,
+    "Packages/PacenoteDesign/themes.lock": _flip_last_hex_digit,
+}
+
+
+def test_check_fails_when_any_generated_file_drifts(tmp_path):
     repo = scratch_repo(tmp_path)
     assert run_gen(repo, "--check").returncode == 0
-    for rel in ("Packages/PacenoteDesign/Sources/PacenoteDesign/PNTheme+Tokens.swift", "design/themes/web/theme.css"):
+    for rel, drift in DRIFTS.items():
         p = repo / rel
         good = p.read_text()
-        p.write_text(good.replace("0xFFD60A", "0xFFD60B", 1).replace("#FFD60A", "#FFD60B", 1))
+        bad = drift(good)
+        assert bad != good, rel
+        p.write_text(bad)
         r = run_gen(repo, "--check")
         assert r.returncode == 1 and rel in r.stdout, (rel, r.stdout)
         p.write_text(good)
+    assert run_gen(repo, "--check").returncode == 0
 
 
 def test_web_console_theme_comes_from_the_same_source():
@@ -122,6 +151,12 @@ def test_changed_source_needs_a_version_bump(tmp_path):
     assert r.returncode == 2 and "bump" in r.stdout, r.stdout + r.stderr
     assert "bg: 0x1C1A17" in (repo / "Packages/PacenoteDesign/Sources/PacenoteDesign/PNTheme+Tokens.swift").read_text()
     (repo / "Packages" / "PacenoteDesign" / "VERSION").write_text("1.0.1\n")
+    # a bumped version without its CHANGELOG section is refused as well
+    r = run_gen(repo)
+    assert r.returncode == 2 and "## 1.0.1" in r.stdout, r.stdout + r.stderr
+    assert "bg: 0x1C1A17" in (repo / "Packages/PacenoteDesign/Sources/PacenoteDesign/PNTheme+Tokens.swift").read_text()
+    log = repo / "Packages" / "PacenoteDesign" / "CHANGELOG.md"
+    log.write_text(log.read_text().replace("## 1.0.0", "## 1.0.1\n\n- Roadbook Dark ground.\n\n## 1.0.0", 1))
     r = run_gen(repo)
     assert r.returncode == 0, r.stdout + r.stderr
     assert "bg: 0x1C1A18" in (repo / "Packages/PacenoteDesign/Sources/PacenoteDesign/PNTheme+Tokens.swift").read_text()
@@ -129,18 +164,39 @@ def test_changed_source_needs_a_version_bump(tmp_path):
     assert run_gen(repo, "--check").returncode == 0
 
 
+@pytest.mark.parametrize("lock", [None, "<<<<<<< HEAD\nversion 1.0.0\n=======\nversion 1.0.1\n>>>>>>> other\n"])
+def test_missing_or_unreadable_lock_stops_the_generator(tmp_path, lock):
+    repo = scratch_repo(tmp_path)
+    p = repo / "Packages" / "PacenoteDesign" / "themes.lock"
+    if lock is None:
+        p.unlink()
+    else:
+        p.write_text(lock)
+    themes = repo / "design" / "themes" / "_themes.js"
+    themes.write_text(themes.read_text().replace("bg:'#1C1A17'", "bg:'#1C1A18'", 1))
+    r = run_gen(repo)
+    assert r.returncode == 2 and "themes.lock" in r.stdout, r.stdout + r.stderr
+    assert "bg: 0x1C1A17" in (repo / "Packages/PacenoteDesign/Sources/PacenoteDesign/PNTheme+Tokens.swift").read_text()
+    assert (p.read_text() == lock) if lock is not None else not p.exists()
+
+
 # --- acceptance 5: the board generator embeds the same source ---
 
 def test_board_generator_embeds_the_repo_theme_source(tmp_path):
     src = tmp_path / "boards"
     src.mkdir()
-    (src / "XX-Probe.src.html").write_text("<!--meta Probe 100 80-->\n<div>{{w.t.ink}}</div>\n<!--script-->\n"
-                                            "const rows = [];\nreturn { rows };\n")
+    # a decoy _web.js next to the board sources must lose to the repo's; a piece only in --src still comes from there
+    (src / "_web.js").write_text("const DECOY_WEB_THEME = 1;\n")
+    (src / "_probe.part.html").write_text("<i>probe part</i>\n")
+    (src / "XX-Probe.src.html").write_text("<!--meta Probe 100 80-->\n<div>{{w.t.ink}}</div>\n%%INCLUDE(_probe.part.html)%%\n"
+                                            "<!--script-->\n%%INCLUDE(_web.js)%%\nconst rows = [];\nreturn { rows };\n")
     r = subprocess.run([sys.executable, str(ROOT / "design" / "boards" / "build.py"), "--src", str(src), "--out",
                         str(tmp_path / "out"), "XX-Probe"], capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
     out = (tmp_path / "out" / "XX-Probe.dc.html").read_text()
     assert (THEMES / "_themes.js").read_text() in out
+    assert (THEMES / "_web.js").read_text() in out and "DECOY_WEB_THEME" not in out
+    assert "<i>probe part</i>" in out
 
 
 # --- acceptance 6: docs EN and UK ---
@@ -156,8 +212,16 @@ def test_docs_describe_the_package_in_english_and_ukrainian():
 
 
 def test_package_and_theme_files_stay_neutral():
-    files = [p for p in list(PKG.rglob("*")) + list(THEMES.rglob("*")) + [ROOT / "design" / "boards" / "build.py"]
-             if p.is_file() and ".build" not in p.parts]
+    # the files in git only: ignored caches (.build, .pytest_cache, __pycache__) may hold machine paths
+    tracked = subprocess.run(["git", "ls-files", "Packages/PacenoteDesign", "design/themes", "design/boards/build.py"],
+                             cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()
+    files = [ROOT / rel for rel in tracked]
+    assert len(files) > 10, tracked
     for f in files:
         s = f.read_text(errors="ignore").lower()
         assert "bodco" not in s and chr(0x2014) not in s, f.name     # no host name, no long dash
+        # no machine-specific path and no address or host beyond the public ones the files need
+        assert "/users/" not in s and "/home/" not in s, f.name
+        assert not re.search(r"[\w.+-]+@[\w-]+\.[\w.]+", s), f.name
+        hosts = set(re.findall(r"https?://([\w.-]+)", s)) - PUBLIC_HOSTS
+        assert not hosts, (f.name, hosts)

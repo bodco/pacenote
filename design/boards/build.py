@@ -1,8 +1,10 @@
-"""Canvas board generator (redesign boards), PB-144: the theme source is the repo's design/themes/_themes.js.
+"""Canvas board generator (redesign boards), PB-144: the theme source is the repo's design/themes/.
 
 Ported from the redesign workspace's build.py; only the paths changed. The board sources (NAME.src.html and the
-_x.part.html pieces they include) stay with the boards; the themes come from this repo, the same file
-scripts/gen-theme.py builds the app and the web console from.
+_x.part.html pieces they include) stay with the boards; the themes come from this repo, the same files
+scripts/gen-theme.py builds the app and the web console from: _themes.js is embedded in every board, and an
+%%INCLUDE(name)%% of a file that exists in design/themes/ (the web boards include _web.js) is read from there, not
+from --src.
 
 Usage:  python3 design/boards/build.py --src BOARD_SOURCES_DIR [--out OUT_DIR] NAME [NAME ...]
   --src  the folder with NAME.src.html (or $PACENOTE_BOARD_SRC)
@@ -21,7 +23,8 @@ def _arg(flag, default=None):
 
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
-THEMES_JS = REPO / 'design' / 'themes' / '_themes.js'
+THEMES_DIR = REPO / 'design' / 'themes'
+THEMES_JS = THEMES_DIR / '_themes.js'
 _src = _arg('--src', os.environ.get('PACENOTE_BOARD_SRC'))
 if not _src:
     sys.exit('usage: build.py --src BOARD_SOURCES_DIR [--out OUT_DIR] NAME [NAME ...]')
@@ -180,6 +183,13 @@ def grid(cols, w, body):
             '<div style="width: ' + str(w) + 'px; ' + WIN + '">' + body + '</div>'
             '</div></sc-for></div></div></sc-for>')
 
+def include_path(name):
+    """A theme file (a bare name that exists in design/themes/, e.g. _web.js) comes from the repo, so every board
+    embeds the same source the app and the web console are built from; any other piece comes from --src."""
+    if '/' not in name and (THEMES_DIR / name).is_file():
+        return THEMES_DIR / name
+    return SRC / name
+
 def build(name):
     s = (SRC / (name + '.src.html')).read_text()
     m = re.match(r'<!--meta (.*?) (\d+) (\d+)-->\n', s)
@@ -187,7 +197,7 @@ def build(name):
     s = s[m.end():]
     # %%INCLUDE(_x.part.html)%%: a shared piece (one body or script for several boards)
     for _ in range(3):   # 2026-11-17 (s7): an included piece may include another
-        s = re.sub(r'%%INCLUDE\(([^)]+)\)%%\n?', lambda mm: (SRC / mm.group(1)).read_text(), s)
+        s = re.sub(r'%%INCLUDE\(([^)]+)\)%%\n?', lambda mm: include_path(mm.group(1)).read_text(), s)
     body, script = s.split('<!--script-->\n')
     rep = {'%%LBL%%': LBL, '%%MONO%%': MONO, '%%H2%%': H2, '%%BTNS%%': BTNS, '%%BTNP%%': BTNP, '%%BIGP%%': BIGP, '%%BIGS%%': BIGS,
            '%%LINK%%': LINK, '%%FIELD%%': FIELD, '%%SECROW%%': SECROW, '%%ROW%%': ROW, '%%MARK%%': MARK,

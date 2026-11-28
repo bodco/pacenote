@@ -657,7 +657,8 @@ One source, one generator, one package. In Ukrainian: [Packages/PacenoteDesign/R
   them is out of date; `tools/tests/test_design_package.py` and `test_theme_volya.py` run it.
 - **Version.** The package version is `Packages/PacenoteDesign/VERSION` with a section per version in its
   `CHANGELOG.md`. A changed source under an unchanged version stops the generator (exit 2): bump the version, add the
-  section, run it again. So a new theme reaches a client app only with a new version.
+  section, run it again. A bumped version without its `## VERSION` section in the package `CHANGELOG.md`, or a missing
+  or unreadable `themes.lock`, stops it too. So a new theme reaches a client app only with a new version.
 - **Package.** `Packages/PacenoteDesign` has `PNTheme`, `PNStyle`, `PNThemeModel`, `PN` (colours, radii, spacing,
   type), the button styles, `PNBadge`, the cards (`ltCard`, `IconTile`, `WindowHeader`, `LTPrimaryButton`), the text
   roles and the mark (`RouteMark`, `PacenoteSymbol`, `PacenoteWordmark`, `Brand`). The app depends on it by path
@@ -674,7 +675,9 @@ One source, one generator, one package. In Ukrainian: [Packages/PacenoteDesign/R
   one-line change there: its source folder default becomes this repo's `design/themes`
   (`REPO.parent / "app" / "design" / "themes"` in the workspace layout, or `PACENOTE_REDESIGN_SRC`). Its output then
   equals `design/themes/web/` except the header comment; the alternative is to copy the two generated files.
-- **Boards.** The canvas board generator is `design/boards/build.py` and embeds `design/themes/_themes.js`:
+- **Boards.** The canvas board generator is `design/boards/build.py`. It embeds `design/themes/_themes.js` in every
+  board, and an `%%INCLUDE(name)%%` of a file that exists in `design/themes/` (the web boards include `_web.js`) is
+  read from the repo, not from the board sources:
   `python3 design/boards/build.py --src <folder with NAME.src.html> --out <folder> NAME...`. The board sources stay
   with the boards.
 

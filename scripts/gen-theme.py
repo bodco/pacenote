@@ -15,7 +15,9 @@ Writes:
   Packages/PacenoteDesign/themes.lock         the package version and the hash of the source it was built from
 
 A changed source needs a new package version: the generator stops when the source hash differs from themes.lock while
-Packages/PacenoteDesign/VERSION is still the version in the lock (bump VERSION and add a CHANGELOG section first).
+Packages/PacenoteDesign/VERSION is still the version in the lock (bump VERSION and add a CHANGELOG section first). It
+also stops when a bumped VERSION has no "## VERSION" section in Packages/PacenoteDesign/CHANGELOG.md, and when
+themes.lock is missing or unreadable (restore it from git).
 
 The tokens added with Volya (panel, glass, tile, shadows, the radii of spec 3.4) exist for every style; Roadbook and
 Broadsheet take the defaults of tok() below, which keep them as they were (square, no shadow).
@@ -273,14 +275,20 @@ def lock_text(version: str, sha: str) -> str:
     return f"version {version}\nsource-sha256 {sha}\n"
 
 
-def lock_problem(version: str, sha: str, lock: str):
-    """None when the lock may be (re)written for this version and source hash, else the reason it may not."""
+def lock_problem(version: str, sha: str, lock: str, changelog: str = ""):
+    """None when the lock may be (re)written for this version and source hash, else the reason it may not.
+    A missing or unreadable lock (for example with merge conflict markers) stops the generator too: the lock is in
+    git, and writing a new one over it would turn the version guard off."""
     m = re.fullmatch(r"version (\S+)\nsource-sha256 ([0-9a-f]{64})\n", lock or "")
     if not m:
-        return None
+        return ("Packages/PacenoteDesign/themes.lock is missing or unreadable: restore it from git (git checkout -- "
+                "Packages/PacenoteDesign/themes.lock), then run the generator again")
     if m.group(1) == version and m.group(2) != sha:
         return (f"the theme source changed but Packages/PacenoteDesign/VERSION is still {version}: bump it and add a "
                 "CHANGELOG section, then run the generator again")
+    if m.group(1) != version and not re.search(r"^## " + re.escape(version) + r"$", changelog, re.M):
+        return (f"Packages/PacenoteDesign/VERSION is {version} but Packages/PacenoteDesign/CHANGELOG.md has no "
+                f"'## {version}' section: add it, then run the generator again")
     return None
 
 
@@ -326,7 +334,8 @@ def main():
             sys.exit(1)
         print("theme files are up to date")
         return
-    problem = lock_problem(version, sha, lock_cur)
+    changelog = (PACKAGE / "CHANGELOG.md").read_text() if (PACKAGE / "CHANGELOG.md").exists() else ""
+    problem = lock_problem(version, sha, lock_cur, changelog)
     if problem:
         print(problem)
         sys.exit(2)

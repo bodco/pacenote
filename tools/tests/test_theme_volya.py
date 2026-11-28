@@ -276,7 +276,7 @@ def test_every_big_literal_display_size_is_capped_in_volya():
     through PNTheme.numSize (title-sized in Volya). Titles (titleWeight or listed in BIG_TITLES) are not numbers.
     Limit: only literal sizes inside homeDisplay( are seen; a size passed in a variable or parameter is not."""
     bad, calls = [], []
-    for f in sorted(SRC.glob("*.swift")):
+    for f in sorted(SRC.glob("*.swift")) + sorted(PKG.glob("*.swift")):   # PB-144: the package holds moved views
         for arg, line in display_size_args(f.read_text()):
             calls.append(arg)
             if "numSize(" in arg or not any(int(n) > 36 for n in re.findall(r"\b\d+\b", arg)):
