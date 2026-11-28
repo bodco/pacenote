@@ -288,10 +288,12 @@ class SalesTracker:
         for c in self.spec.get("criteria", []):
             d = self.deal.get(c["key"], {})
             crit.append(dict(d, key=c["key"], name=c["name"].get(self.lang) or c["name"]["en"]))
-        return {"kind": "deal", "method": self.method, "method_name": (self.spec.get("name") or {}).get(self.lang, self.method),
-                "chip": bool(self.spec.get("chip")), "known": self.known(), "total": len(crit), "criteria": crit,
-                "objections": self.objections, "next_step": self.next_step, "signals": self.signals,
-                "pm_fixed": sorted(self.pm_fixed), **self._blocks()}    # PB-130: a continued call keeps the PM's fixes
+        rec = {"kind": "deal", "method": self.method, "method_name": (self.spec.get("name") or {}).get(self.lang, self.method),
+               "chip": bool(self.spec.get("chip")), "known": self.known(), "total": len(crit), "criteria": crit,
+               "objections": self.objections, "next_step": self.next_step, "signals": self.signals, **self._blocks()}
+        if self.pm_fixed:       # PB-130: a continued call keeps the PM's fixes; a call with none writes the record as before
+            rec["pm_fixed"] = sorted(self.pm_fixed)
+        return rec
 
     def restore(self, rec: dict) -> None:
         """PB-130 (Continue call): the deal of the earlier parts from their last "deal" record."""

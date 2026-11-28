@@ -25,12 +25,23 @@ extension CallEngine {
     @MainActor func offerEnds(_ why: AutoAddRelease.RemoveReason) {
         guard FileManager.default.fileExists(atPath: resumablePath) else { return }
         var state = loadResumable()
+        // review r8: a continued part whose end is not written yet keeps the state (the only copy of part 1 and its hold)
+        guard ResumableCall.mayRemove(why, partOpen: continuedPartOpen(state)) else {
+            AppLog.app("continue: offer kept (\(why)), a continued part has not ended" + (state.map { " call=\(AppLog.stem($0.file))" } ?? ""))
+            return
+        }
         var entries = loadRebuilds()
         let file = state?.file
         let run = AutoAddRelease.onRemove(reason: why, entries: &entries, state: &state)
         saveResumable(nil)
         AppLog.app("continue: offer ended (\(why))" + (file.map { " call=\(AppLog.stem($0))" } ?? ""))
         if run, let f = file { NotionAutoAdd.afterCall(file: f) }
+    }
+
+    /// A continued part of the saved call has started and its end is not in the state yet (ResumableCall.partOpen).
+    @MainActor func continuedPartOpen(_ s: ResumableCall?) -> Bool {
+        let st = EngineStatus.load(path: statusPath)
+        return ResumableCall.partOpen(state: s, statusFile: st.file, statusResumedN: st.resumedN, continuingFile: continuing?.file)
     }
 
     /// What the menu bar panel and the call page show (nil: no button, no text). `page`: the call page's transcript.
@@ -45,6 +56,7 @@ extension CallEngine {
         }
         let live = isRunning || ["recording", "standby", "loading_model"].contains(EngineStatus.load(path: statusPath).state)
         if live { return nil }          // during a continued part the state holds its add: never removed from here
+        if continuedPartOpen(s) { return nil }      // the recorder stopped, the part's end is not written yet (review r8)
         if s.expired(now: now) { if cleanup { offerEnds(.expired) }; return nil }
         let rec = CallHistory.shared.records.first { $0.file == s.file }
         if !FileManager.default.fileExists(atPath: s.file) || rec?.hidden == true {
@@ -73,7 +85,7 @@ extension CallEngine {
             offerEnds(.hiddenOrDeleted)
             return L("continue.gone")
         }
-        guard !isRunning, sidecar?.isRunning != true, loadRebuilds()[s.file] == nil else { return nil }
+        guard !isRunning, sidecar?.isRunning != true, loadRebuilds()[s.file] == nil, !continuedPartOpen(s) else { return nil }
         // F4.1: the module and account gates of a normal start, before anything is held or changed
         if let key = ResumableCall.startGate(liveTipsAllowed: ModuleGate.allow("live_tips"), signInRequired: signInRequired) {
             AppLog.app("continue: not started, gate \(key)")
@@ -137,6 +149,7 @@ extension CallEngine {
     /// Returns the call's snapshot (nil when there is no transcript: nothing to continue).
     @MainActor func partEnded(file: String?, resume: ResumableCall?, accepted: Int?, apiAllowed: Bool) -> ResumableCall? {
         continueStarting = nil
+        continuing = nil        // the part's end is written below: the cleanups may remove the state again (review r8)
         guard let f = file else { saveResumable(nil); return nil }
         let prev = resume.map { r in loadResumable().flatMap { $0.file == f || $0.file == r.file ? $0 : nil } ?? r }
         let snap = ResumableCall.atPartEnd(previous: prev, file: f, endedAt: Date(), reason: endReason, request: callRequest,
@@ -163,6 +176,11 @@ extension CallEngine {
     /// `statusWritten`: the status file's last write by the recorder (read before finishOrphan marks a dead one stopped).
     @MainActor func orphanPartEnded(file: String, status st: EngineStatus, apiAllowed: Bool, statusWritten: Date?) {
         let prev = loadResumable().flatMap { $0.file == file ? $0 : nil }
+        // once per part: the launch finish and a later End call never both write the end (review r8)
+        guard ResumableCall.orphanFinishNeeded(state: prev, statusResumedN: st.resumedN) else {
+            AppLog.app("continue: orphaned part already ended call=\(AppLog.stem(file))")
+            return
+        }
         let started = (st.resumedAt).flatMap { ISO8601DateFormatter().date(from: $0) } ?? Date()
         let req: [String: Any] = prev?.request ?? ["slug": st.slug ?? ""]
         let ended = ResumableCall.orphanEnd(now: Date(), statusWritten: statusWritten)
@@ -298,9 +316,24 @@ extension CallEngine {
     /// valid; otherwise it is removed (its held add runs once through the same test-and-clear step).
     @MainActor func continueAtLaunch() {
         for f in loadRebuilds().keys { runRebuild(file: f) }
-        guard FileManager.default.fileExists(atPath: resumablePath),       // an orphaned live part keeps it
-              !["recording", "standby", "loading_model"].contains(EngineStatus.load(path: statusPath).state) else { return }
+        guard FileManager.default.fileExists(atPath: resumablePath) else { return }
+        let st = EngineStatus.load(path: statusPath)
+        let saved = loadResumable()
         let reg = ProjectRegistry.load(from: AppPaths.projects)
+        let open = ResumableCall.partOpen(state: saved, statusFile: st.file, statusResumedN: st.resumedN, continuingFile: nil)
+        switch ResumableCall.atLaunch(partOpen: open, statusLive: ["recording", "standby", "loading_model"].contains(st.state)) {
+        case .keep: return                  // an orphaned live part: its End call finishes it
+        case .finishOpenPart:
+            // review r8: the recorder of a continued part stopped while the app was closed: its second end runs now,
+            // from the kept state (nobody presses End call for it)
+            guard let s = saved, FileManager.default.fileExists(atPath: s.file) else { offerEnds(.hiddenOrDeleted); return }
+            let written = (try? FileManager.default.attributesOfItem(atPath: statusPath))?[.modificationDate] as? Date
+            let api = reg.projects.first { $0.slug == st.slug }?.apiAllowed ?? s.apiAllowed
+            AppLog.app("continue: launch finishes a continued part that ended while the app was closed call=\(AppLog.stem(s.file))")
+            orphanPartEnded(file: s.file, status: st, apiAllowed: api, statusWritten: written)
+            return
+        case .restoreCheck: break
+        }
         let ok = ResumableCall.restore(loadResumable(), now: Date(), transcriptExists: { FileManager.default.fileExists(atPath: $0) },
                                        projectKnown: { c in
                                            c.context.slug.isEmpty || reg.projects.contains { $0.slug == c.context.slug }

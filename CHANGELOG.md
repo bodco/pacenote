@@ -17,7 +17,8 @@ Pacenote. Earlier versions are described in the commit messages and in
   of both parts, analytics with `call_resumed`. A part 2 recording is a separate "(part 2)" file in Drive. No notice
   after any end, only the button; after an app restart within the hour it is offered when the call's state could be
   restored (not for a call that was still recording when the app quit or restarted). A restart during part 2 still
-  sends the server the recorded time of both parts. Continue asks for the same as a new call: signed in (with two-factor setup when the organization
+  sends the server the recorded time of both parts. A part 2 that runs past the hour keeps part 1 for the rebuild,
+  and one that stopped while the app was closed is finished at the next launch. Continue asks for the same as a new call: signed in (with two-factor setup when the organization
   requires it) and the live tips plan open; otherwise it is refused with the same reason. A call that is never
   continued works as before.
 

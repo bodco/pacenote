@@ -194,6 +194,44 @@ public struct ResumableCall {
         statusWritten.map { Swift.min($0, now) } ?? now
     }
 
+    /// A continued part of this call started and its end is not written into the state yet: the app's own Continue of
+    /// this file (`continuingFile`, until partEnded), or the recorder's status of this file counts more continues than
+    /// the state (the state's `resumed` rises only at a part's end). While it is open the state is the only copy of
+    /// part 1 (its request, parts, held add): the expiry and launch cleanups never remove it.
+    public static func partOpen(state: ResumableCall?, statusFile: String?, statusResumedN: Int?, continuingFile: String?) -> Bool {
+        guard let s = state else { return false }
+        if continuingFile == s.file { return true }
+        guard statusFile == s.file, let n = statusResumedN else { return false }
+        return n > s.resumed
+    }
+
+    /// Whether the offer may end now. Another start and a hidden or deleted call always end it; the window passing and
+    /// the launch cleanup wait for an open part's end (the part's end rewrites the state, the next check removes it).
+    public static func mayRemove(_ why: AutoAddRelease.RemoveReason, partOpen: Bool) -> Bool {
+        switch why {
+        case .expired, .launchCleanup: return !partOpen
+        case .otherStart, .hiddenOrDeleted: return true
+        }
+    }
+
+    /// The orphan finish of a continued part runs once: not when the state already holds that part's end.
+    /// A lost state (nil) still runs it, as before (the history record is then left as it is).
+    public static func orphanFinishNeeded(state: ResumableCall?, statusResumedN: Int?) -> Bool {
+        guard let s = state else { return true }
+        return (statusResumedN ?? 1) > s.resumed
+    }
+
+    /// What the launch does with the saved state.
+    public enum LaunchStep: Equatable {
+        case finishOpenPart     // a continued part whose recorder is no longer live: its second end runs now
+        case keep               // a live recorder (an orphan): its End call finishes it
+        case restoreCheck       // F6: kept only when still valid
+    }
+    public static func atLaunch(partOpen: Bool, statusLive: Bool) -> LaunchStep {
+        if statusLive { return .keep }
+        return partOpen ? .finishOpenPart : .restoreCheck
+    }
+
     /// F6: at launch the saved state is kept only when it is in the window, its transcript is there and its project is known.
     public static func restore(_ s: ResumableCall?, now: Date, transcriptExists: (String) -> Bool, projectKnown: (ResumableCall) -> Bool) -> ResumableCall? {
         guard let s = s, !s.expired(now: now), transcriptExists(s.file), projectKnown(s) else { return nil }

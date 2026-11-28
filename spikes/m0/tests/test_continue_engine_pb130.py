@@ -165,6 +165,16 @@ def test_context_prior_no_tips_on_part1(tmp_path):
     assert eng.history[-1].seq == s
 
 
+def test_deal_record_of_a_call_without_pm_fixes_has_no_pm_fixed(tmp_path):
+    """Review r8 (AC15): a normal Sales call's deal record is written as before PB-130 (no pm_fixed key); a fix adds it."""
+    call = Call(tmp_path)
+    eng, *_ = _engine(call, tmp_path, sales={"enabled": True}, planned_min=30)
+    assert "pm_fixed" not in eng.sales.item()
+    key = eng.sales.spec["criteria"][0]["key"]
+    eng.sales.restore(dict(eng.sales.item(), pm_fixed=[key]))
+    assert eng.sales.item().get("pm_fixed") == [key]
+
+
 def test_context_prior_sales_and_situation_seeded(tmp_path):
     """T11b (AC8): part 1's Sales tips do not fire again, the deal and the PM's fix are kept, PREVIOUS STATE is part 1's
     picture; a criterion first reached in part 2 still fires once."""

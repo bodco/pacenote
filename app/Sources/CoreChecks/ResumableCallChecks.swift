@@ -111,6 +111,41 @@ func continueCallPB130() {
            && R.orphanEnd(now: min(45), statusWritten: min(46)) == min(45),
            "PB-130 T27: a finish that runs late ends the part at the status file's last write, never later than now")
 
+    // T30 (review r8): a continued part whose end is not written yet keeps the call's state. Part 2 can run past 60 min
+    // from part 1's end; between the recorder's "stopped" and the part's end (in the app, or the orphan finish after a
+    // restart) the expiry and launch cleanups removed the state, so the second end built a part 2 only snapshot (the
+    // status's slug as the request, no recorded time) and the held part 1 add ran twice.
+    var p1 = state(ended: min(20)); p1.heldAfterCall = true
+    let late = min(20 + 61)
+    expect(p1.expired(now: late), "PB-130 T30: setup, part 1's window has passed while part 2 runs")
+    let open = R.partOpen(state: p1, statusFile: file, statusResumedN: 1, continuingFile: nil)
+    expect(open, "PB-130 T30: the status shows continue 1 of this call and the state counts 0: the part is not finished")
+    expect(R.partOpen(state: p1, statusFile: nil, statusResumedN: nil, continuingFile: file),
+           "PB-130 T30: the app's own Continue of this call (before the recorder's first status) is an open part too")
+    expect(!R.mayRemove(.expired, partOpen: open) && !R.mayRemove(.launchCleanup, partOpen: open),
+           "PB-130 T30: no expiry or launch cleanup while the part is open (the state and its held add stay)")
+    expect(R.mayRemove(.otherStart, partOpen: open) && R.mayRemove(.hiddenOrDeleted, partOpen: open),
+           "PB-130 T30: another start and a hidden or deleted call still end the offer")
+    let p2end = R.atPartEnd(previous: p1, file: file, endedAt: min(95), reason: "end_call", request: ["slug": "northwind"],
+                            renamed: nil, apiAllowed: true, projectConfig: "", projectRoot: "", callID: nil, liveEventID: nil,
+                            partStarted: min(30), partLines: 25, partTipsUSD: 0, partTips: 0, resumed: 1)
+    let closed = R.partOpen(state: p2end, statusFile: file, statusResumedN: 1, continuingFile: nil)
+    expect(!closed && R.mayRemove(.expired, partOpen: closed),
+           "PB-130 T30: once the part's end is written (state counts 1), the expired offer is removed as before")
+    expect(!R.partOpen(state: p1, statusFile: "/w/northwind/live/other.app.md", statusResumedN: 1, continuingFile: nil)
+           && !R.partOpen(state: p1, statusFile: file, statusResumedN: nil, continuingFile: nil) && !R.partOpen(state: nil, statusFile: file, statusResumedN: 1, continuingFile: nil),
+           "PB-130 T30: another call's status, a refused resume (no resumed_n) or no state: nothing is open")
+    expect(p2end.parts.count == 2 && p2end.request["title"] as? String == "Weekly sync with Northwind" && p2end.recordedSeconds == 5100,
+           "PB-130 T30: the kept state gives the whole call's snapshot (2 parts, part 1's request, 20 + 65 min)")
+    // the orphan finish runs once per part: a second finish (End call after the launch finish) sees the written end
+    expect(R.orphanFinishNeeded(state: p1, statusResumedN: 1) && !R.orphanFinishNeeded(state: p2end, statusResumedN: 1)
+           && R.orphanFinishNeeded(state: nil, statusResumedN: 1),
+           "PB-130 T30: the orphan finish runs for an open part (or a lost state, as today) and never twice")
+    // at launch: an open part whose recorder is no longer live is finished there (nobody presses End call for it)
+    expect(R.atLaunch(partOpen: true, statusLive: false) == .finishOpenPart && R.atLaunch(partOpen: true, statusLive: true) == .keep
+           && R.atLaunch(partOpen: false, statusLive: true) == .keep && R.atLaunch(partOpen: false, statusLive: false) == .restoreCheck,
+           "PB-130 T30: launch finishes an open part with a stopped recorder, keeps a live one, checks the rest as before")
+
     // T26 (F4.1): Continue passes the start gates of a normal start, in launch's order
     var asked = 0
     expect(R.startGate(liveTipsAllowed: false, signInRequired: { asked += 1; return true }) == "lock.callClosed" && asked == 0,

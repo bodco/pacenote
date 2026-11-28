@@ -895,6 +895,9 @@ to Up next did not start the next call)? **Continue call** goes on with the same
   `2026-11-26 14.52 Weekly sync (part 2).mp4`, the time its recording started). Parts are never stitched.
 - The automatic add of part 1's tasks, risks and decisions waits when you continue before it ran, and runs once
   after the whole call.
+- **A long part 2 or a restart.** Part 2 may run past the 60 minutes: part 1 is kept until part 2 has ended, so the
+  second end still covers the whole call. If part 2 stopped while Pacenote was closed, its second end runs when
+  Pacenote starts again.
 
 ---
 
