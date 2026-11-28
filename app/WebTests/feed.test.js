@@ -981,5 +981,21 @@ test('PB-119: the model answer replaces the HELP NOW card in place and is marked
   assert.strictEqual(c.source, '');
 });
 
+// PB-119 r7: what the PM did to the card before the model's answer came wins: a hidden card stays hidden, an edit stays
+test('PB-119: an update keeps the PM hide and the PM edit of the HELP NOW card', () => {
+  const { f, get } = make();
+  const card = (uid) => ({ t: '10:40:00', kind: 'tip', level: 'red', uid, gist: '\u{1F198} Price is too high', phrase: 'Orbit pays back in 4 months.', source: 'Answer card: Price is too high' });
+  const upd = (uid) => ({ t: '10:40:02', kind: 'tip', level: 'red', uid, updated: true, gist: '\u{1F198} The pricing page is in English', phrase: 'Yes, in English.' });
+  f.addItems([card('h1-1'), card('h2-2')]);
+  f.mark('u:h1-1', { state: 'hidden' });
+  f.edit('u:h2-2', 'Mike will send the price sheet.');
+  f.addItems([upd('h1-1'), upd('h2-2')]);
+  const a = get().cards.find((x) => x.id === 'u:h1-1'), b = get().cards.find((x) => x.id === 'u:h2-2');
+  assert.strictEqual(a.state, 'hidden');
+  assert.strictEqual(a.updated, true);
+  assert.strictEqual(b.say, 'Mike will send the price sheet.');
+  assert.strictEqual(b.edited, true);
+});
+
 console.log(`feed tests: ${passed} passed, ${failures} failed`);
 process.exit(failures ? 1 : 0);

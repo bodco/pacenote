@@ -35,7 +35,7 @@ def sos_answer(model, user):
                        "answered": False})
 
 
-def engine(tmp_path, sales=True, cards=CARDS, total=SLOW_S):
+def engine(tmp_path, sales=True, cards=CARDS, total=0.02, tick=0.0):
     proj = tmp_path / "proj"
     (proj / "pacenote").mkdir(parents=True)
     (proj / "pacenote" / "answer-cards.md").write_text(cards, encoding="utf-8")
@@ -43,8 +43,12 @@ def engine(tmp_path, sales=True, cards=CARDS, total=SLOW_S):
     if sales:
         cfg["sales"] = {"enabled": True, "method": "bant"}
     clock = {"t": 36000.0}
+
+    def now():                   # review r7: tick > 0 moves the clock on every reading, so timings are not all equal
+        clock["t"] += tick
+        return clock["t"]
     prov = FakeProvider(sos_answer, ttft=total / 2, total=total)
-    eng, _ = build_engine(cfg, FIX / "demo-call.md", tmp_path / "out", lambda: clock["t"], prov)
+    eng, _ = build_engine(cfg, FIX / "demo-call.md", tmp_path / "out", now, prov)
     return eng, clock, prov, tmp_path / "out"
 
 
@@ -58,23 +62,24 @@ def say(eng, raw, n):
 
 
 def test_help_now_answers_from_a_matching_card_at_once(tmp_path):
-    eng, clock, prov, out = engine(tmp_path)
+    """The card is written before on_request returns, long before the slow model; the model still follows (r7)."""
+    eng, clock, prov, out = engine(tmp_path, total=SLOW_S)
     say(eng, "[10:00:00] Other (en): Honestly, is the price not too high for a team our size?", 1)
     t0 = time.monotonic()
     eng.on_request("sos")
     wall = time.monotonic() - t0
     tips = [t for t in rows(out, "tips") if t.get("kind") == "tip"]
-    assert tips, "the card answer is written before on_request returns"
+    assert len(tips) == 1, "the card answer is written before on_request returns, the model's answer is not there yet"
     card = tips[0]
-    assert card["gist"] == "🆘 Price is too high" and card["level"] == "red" and "uid" not in card
+    assert card["gist"] == "🆘 Price is too high" and card["level"] == "red" and card["uid"]
     assert card["phrase"].startswith("Orbit pays back in 4 months")
     assert card["items"] == ["Limit: no more than 15% discount"]
     assert card["source"] == "Answer card: Price is too high"
-    assert prov.calls == [], "no model call and no search for a card answer"
     assert wall < 2.0
     span = next(s for s in rows(out, "timing") if s.get("request") == "sos")
     assert span["route"] == "card" and span["outcome"] == "emitted"
-    eng.drain(1)
+    eng.drain(5)
+    assert len(prov.calls) == 1, "review r7: the model follows every card"
 
 
 def test_help_now_without_a_clear_card_goes_to_the_model_and_is_measured(tmp_path):
@@ -141,8 +146,8 @@ def test_card_without_tags_needs_its_whole_title(tmp_path):
     say(eng, "[10:00:05] Other (en): Where is the data of our account stored?", 2)
     eng.on_request("sos")
     eng.drain(5)
-    assert [s["route"] for s in rows(out, "timing") if s.get("request") == "sos"] == ["card", "model"]
-    assert len(prov.calls) == 1
+    assert sorted(s["route"] for s in rows(out, "timing") if s.get("request") == "sos") == ["card", "model", "update"]
+    assert len(prov.calls) == 2, "the model follows the card (review r7), the second line goes to the model"
 
 
 def test_card_question_without_its_mark_still_gets_the_card(tmp_path):
@@ -170,7 +175,7 @@ def test_help_now_card_in_coach_mode_addresses_the_seller(tmp_path):
     eng.on_request("sos")
     card = next(t for t in rows(out, "tips") if t.get("kind") == "tip")
     assert card["gist"] == "🆘 Seller: Price is too high" and card["to"] == "seller"
-    eng.drain(1)
+    eng.drain(5)
 
 
 def test_second_press_on_the_same_question_goes_to_the_model(tmp_path):
@@ -179,8 +184,8 @@ def test_second_press_on_the_same_question_goes_to_the_model(tmp_path):
     eng.on_request("sos")
     eng.on_request("sos")
     eng.drain(5)
-    assert [s["route"] for s in rows(out, "timing") if s.get("request") == "sos"] == ["card", "model"]
-    assert len(prov.calls) == 1
+    assert sorted(s["route"] for s in rows(out, "timing") if s.get("request") == "sos") == ["card", "model", "update"]
+    assert len(prov.calls) == 2, "the model follows the card, and the second press goes to the model"
 
 
 def test_help_now_card_can_be_switched_off(tmp_path):
@@ -199,7 +204,7 @@ def test_help_now_card_in_ukrainian_window(tmp_path):
     eng.on_request("sos")
     card = next(t for t in rows(out, "tips") if t.get("kind") == "tip")
     assert card["gist"] == "🆘 Northwind Analytics" and card["source"] == "Картка відповіді: Northwind Analytics"
-    eng.drain(1)
+    eng.drain(5)
 
 
 MORE_CARDS = """## Ціна зависока
@@ -270,9 +275,8 @@ def test_review_r3_competitor_question_gets_the_card_at_once(tmp_path):
     eng, clock, prov, out = engine(tmp_path)
     say(eng, "[10:00:00] Other (en): Is Northwind Analytics cheaper than you?", 1)
     eng.on_request("sos")
-    assert [s["route"] for s in rows(out, "timing") if s.get("request") == "sos"] == ["card"]
-    assert prov.calls == []
-    eng.drain(1)
+    assert [s["route"] for s in rows(out, "timing") if s.get("request") == "sos"][:1] == ["card"]
+    eng.drain(5)
 
 
 def test_ukrainian_question_gets_the_ukrainian_card(tmp_path):
@@ -283,7 +287,7 @@ def test_ukrainian_question_gets_the_ukrainian_card(tmp_path):
     card = next(t for t in rows(out, "tips") if t.get("kind") == "tip")
     assert card["gist"] == "🆘 Ціна зависока" and card["items"] == ["Межа: знижка не більше 15%"]
     assert card["source"] == "Картка відповіді: Ціна зависока"
-    eng.drain(5)          # review r6: one subject tag ("ціна") only: the model still answers after the card
+    eng.drain(5)          # review r6, r7: the model still answers after the card
     assert len(prov.calls) == 1
 
 
@@ -294,7 +298,7 @@ def test_competitor_card_shows_all_its_battlecard_lines(tmp_path):
     card = next(t for t in rows(out, "tips") if t.get("kind") == "tip")
     assert card["items"] == ["We win: onboarding included", "They win: lower list price",
                              "Ask: ask how long their last rollout took"]
-    eng.drain(1)
+    eng.drain(5)
 
 
 def test_latency_audit_help_now_p50_p95_per_route():
@@ -638,7 +642,7 @@ def test_review_r5_card_row_has_its_first_text_time(tmp_path):
     assert span["route"] == "card" and span["first_text_at"] >= span["available_at"]
     hn = summarize(rows(out, "timing"))["help_now"]
     assert hn["card"]["n"] == 1 and hn["card_target_met"] is True
-    eng.drain(1)
+    eng.drain(5)
 
 
 def test_review_r5_card_answers_when_the_budget_is_out(tmp_path):
@@ -663,22 +667,19 @@ def answered_sos(model, user):
 def test_review_r6_off_intent_single_tag_hit_shows_the_card_then_the_model_answer(tmp_path):
     """Owner 28.11 (option b): "pricing" is the price card's one tag, but the question is about the page's language.
     The card comes at once, the model still answers, and its answer takes the card's place (same uid) marked updated."""
-    from livetips_m0.engine import help_now_match
+    from livetips_m0.engine import help_now_card
     from livetips_m0.sales import parse_cards
     q = "Is your pricing page in English?"
-    card, single = help_now_match(q, parse_cards(CARDS))
-    assert card["title"] == "Price is too high" and single is True
-    assert help_now_match("Honestly, is the price not too high for a team our size?", parse_cards(CARDS))[1] is False
-    assert help_now_match("Is Northwind Analytics cheaper than you?", parse_cards(CARDS))[1] is False
+    assert help_now_card(q, parse_cards(CARDS))["title"] == "Price is too high"
     eng, clock, prov, out = engine(tmp_path, total=0.02)
     prov.responder = answered_sos
     say(eng, "[10:00:00] Other (en): " + q, 1)
     eng.on_request("sos")
     first = [t for t in rows(out, "tips") if t.get("kind") == "tip"]
-    assert len(first) == 1 and first[0]["source"] == "Answer card: Price is too high" and first[0]["uid"]
+    assert first[0]["source"] == "Answer card: Price is too high" and first[0]["uid"]
     assert "updated" not in first[0]
     eng.drain(5)
-    assert len(prov.calls) == 1, "one subject tag only: the model answers as on main"
+    assert len(prov.calls) == 1, "the model answers as on main"
     tips = [t for t in rows(out, "tips") if t.get("kind") in ("tip", "retract")]
     assert len(tips) == 2 and tips[1]["kind"] == "tip", "no retract of the card: the answer replaces it by uid"
     upd = tips[1]
@@ -686,14 +687,14 @@ def test_review_r6_off_intent_single_tag_hit_shows_the_card_then_the_model_answe
     assert upd["gist"] == "🆘 The pricing page is in English and Ukrainian"
     assert [t for t in eng.tips if t.get("uid") == upd["uid"]] == [upd]
     spans = [s for s in rows(out, "timing") if s.get("request") == "sos"]
-    assert [s["route"] for s in spans] == ["card", "update"] and spans[0]["model_follows"] is True
+    assert [s["route"] for s in spans] == ["card", "update"]
     assert "card" not in spans[1] and spans[1]["card_uid"] == upd["uid"]
     hn = summarize(rows(out, "timing"))["help_now"]
     assert hn["all"]["n"] == 1 and hn["card"]["n"] == 1 and hn["update"]["n"] == 1 and hn["model"]["n"] == 0
 
 
 def test_review_r6_model_with_nothing_keeps_the_card(tmp_path):
-    """After a single-tag card, a model answer that answers nothing (or an error) does not replace the card."""
+    """After a card, a model answer that answers nothing (or an error) does not replace the card."""
     eng, clock, prov, out = engine(tmp_path, total=0.02)       # sos_answer: "answered": false
     say(eng, "[10:00:00] Other (en): Is your pricing page in English?", 1)
     eng.on_request("sos")
@@ -702,18 +703,6 @@ def test_review_r6_model_with_nothing_keeps_the_card(tmp_path):
     tips = [t for t in rows(out, "tips") if t.get("kind") in ("tip", "retract")]
     assert [t["source"] for t in tips] == ["Answer card: Price is too high"]
     assert [s["outcome"] for s in rows(out, "timing") if s.get("request") == "sos"] == ["emitted", "card_kept"]
-
-
-def test_review_r6_two_tags_of_one_word_are_still_one_tag():
-    """Advisor r6: "price" and "pricing" both hit the one word "pricing": still a one-word match, the model answers."""
-    from livetips_m0.engine import help_now_match
-    from livetips_m0.sales import parse_cards
-    cards = parse_cards("## Price is too high\nIt pays back in 4 months.\nTags: price, pricing\n"
-                        "## Data residency\nAll data stays in the EU.\nTags: data residency\n")
-    card, single = help_now_match("Is your pricing page in English?", cards)
-    assert card["title"] == "Price is too high" and single is True
-    card, single = help_now_match("Where is the data residency of our account?", cards)
-    assert card["title"] == "Data residency" and single is False
 
 
 def test_review_r6_kept_card_still_starts_the_deeper_search(tmp_path):
@@ -755,32 +744,134 @@ def test_review_r6_malformed_card_rule_falls_back_to_the_model(tmp_path):
     assert not [t for t in rows(out, "tips") if str(t.get("source", "")).startswith("Answer card")]
 
 
-def test_review_r7_competitor_name_alone_is_one_word_the_model_still_answers(tmp_path):
-    """Review r7: the competitor's name alone is one word of the question, as one subject tag is: "We are on Northwind
-    today, how long does the migration take?" is about the migration, so the card shows at once and the model's
-    answer takes its place marked updated. The whole name ("Northwind Analytics") stays a sure card."""
-    from livetips_m0.engine import help_now_match
-    from livetips_m0.sales import parse_cards
-    cards = parse_cards(CARDS + MORE_CARDS)
-    for q, title in [("We are on Northwind today, how long does the migration take?", "Northwind Analytics"),
-                     ("What about Northwind?", "Northwind Analytics"),
-                     ("How does Acme compare with you?", "Acme Cloud"),
-                     ("Чим ви кращі за Акме?", "Акме")]:
-        card, single = help_now_match(q, cards)
-        assert card["title"] == title and single is True, q
-    for q in ["Is Northwind Analytics cheaper than you?", "Is Acme Cloud cheaper than you?"]:
-        assert help_now_match(q, cards)[1] is False, q
-    for tags in ("acme, competitor", "acmes, competitor"):     # advisor r7: its own name as a tag is the same word
-        own = parse_cards("## Acme Cloud\nCheaper per seat.\nTags: " + tags + "\n")
-        assert help_now_match("How does Acme compare with you?", own)[1] is True, tags
+def test_review_r7_competitor_name_alone_the_model_still_answers(tmp_path):
+    """Review r7: the competitor's name alone may miss the question ("We are on Northwind today, how long does the
+    migration take?" is about the migration): the card shows at once and the model's answer takes its place."""
     eng, clock, prov, out = engine(tmp_path, total=0.02)
     prov.responder = answered_sos
     say(eng, "[10:00:00] Other (en): We are on Northwind today, how long does the migration take?", 1)
     eng.on_request("sos")
     first = [t for t in rows(out, "tips") if t.get("kind") == "tip"]
-    assert len(first) == 1 and first[0]["source"] == "Answer card: Northwind Analytics" and first[0]["uid"]
+    assert "updated" not in first[0] and first[0]["source"] == "Answer card: Northwind Analytics" and first[0]["uid"]
     eng.drain(5)
     assert len(prov.calls) == 1, "the name alone: the model answers as on main"
     tips = [t for t in rows(out, "tips") if t.get("kind") == "tip"]
     assert tips[-1]["uid"] == first[0]["uid"] and tips[-1]["updated"] is True
     assert [s["route"] for s in rows(out, "timing") if s.get("request") == "sos"] == ["card", "update"]
+
+
+SURE_CARDS = CARDS + """## Contract length
+Twelve months, with a way out after the pilot.
+Tags: contract, term
+"""
+
+
+def test_review_r7_a_sure_match_is_still_followed_by_the_model(tmp_path):
+    """Review r7 blocker: a whole name or two tags did not call the model, so a wrong card stayed with no answer.
+    "We use Northwind Analytics today, can you import our dashboards?" (the whole name) and "Who handles security
+    during the contract term?" (two tags) show their card at once and the model's answer replaces it."""
+    for n, (q, title) in enumerate([("We use Northwind Analytics today, can you import our dashboards?",
+                                     "Northwind Analytics"),
+                                    ("Who handles security during the contract term?", "Contract length")]):
+        eng, clock, prov, out = engine(tmp_path / str(n), cards=SURE_CARDS)
+        prov.responder = answered_sos
+        say(eng, "[10:00:00] Other (en): " + q, 1)
+        eng.on_request("sos")
+        first = [t for t in rows(out, "tips") if t.get("kind") == "tip"]
+        assert first[0]["source"] == "Answer card: " + title and "updated" not in first[0], q
+        eng.drain(5)
+        assert len(prov.calls) == 1, q
+        tips = [t for t in rows(out, "tips") if t.get("kind") == "tip"]
+        assert len(tips) == 2 and tips[1]["uid"] == first[0]["uid"] and tips[1]["updated"] is True, q
+        assert [t for t in eng.tips if t.get("uid") == first[0]["uid"]] == [tips[1]], q
+        assert [s["route"] for s in rows(out, "timing") if s.get("request") == "sos"] == ["card", "update"], q
+
+
+def test_review_r7_sure_match_alone_when_the_budget_is_out(tmp_path):
+    eng, clock, prov, out = engine(tmp_path, cards=SURE_CARDS)
+    eng.budget.state = lambda: "hard"
+    say(eng, "[10:00:00] Other (en): Who handles security during the contract term?", 1)
+    eng.on_request("sos")
+    eng.drain(5)
+    assert prov.calls == []
+    assert [t["source"] for t in rows(out, "tips") if t.get("kind") == "tip"] == ["Answer card: Contract length"]
+
+
+def test_review_r7_model_giving_the_card_back_leaves_it_unmarked(tmp_path):
+    """The model reads the answer cards first, so it may answer with the card's own sentence: no swap, no "updated"."""
+    eng, clock, prov, out = engine(tmp_path)
+    prov.responder = lambda m, u: json.dumps({"gist": "🆘 Price is too high", "level": "red", "answered": True,
+                                              "phrase": "Orbit pays back in 4 months for a team of 20; we can start "
+                                                        "with a pilot"})
+    say(eng, "[10:00:00] Other (en): Honestly, is the price not too high for a team our size?", 1)
+    eng.on_request("sos")
+    eng.drain(5)
+    assert len(prov.calls) == 1
+    assert [t["source"] for t in rows(out, "tips") if t.get("kind") == "tip"] == ["Answer card: Price is too high"]
+    spans = [s for s in rows(out, "timing") if s.get("request") == "sos"]
+    assert [(s["route"], s["outcome"]) for s in spans] == [("card", "emitted"), ("update", "card_kept")]
+    assert spans[1]["same"] is True and "_card_phrase" not in spans[1]
+    assert summarize(rows(out, "timing"))["help_now"]["update"]["n"] == 0
+
+
+def test_review_r7_card_and_its_update_stay_help_now_after_the_call(tmp_path):
+    """quality.is_help_now told HELP NOW apart by its missing uid; the card and the answer that replaces it carry one
+    now, so the post-call report must still not judge them as automatic tips from a line."""
+    from livetips_m0.quality import is_help_now, tip_cards
+    eng, clock, prov, out = engine(tmp_path)
+    prov.responder = answered_sos
+    say(eng, "[10:00:00] Other (en): Honestly, is the price not too high for a team our size?", 1)
+    eng.on_request("sos")
+    eng.drain(5)
+    tips = [t for t in rows(out, "tips") if t.get("kind") == "tip"]
+    assert len(tips) == 2 and all(is_help_now(t) for t in tips)
+    assert tip_cards(tips) == []
+    assert not is_help_now({"kind": "tip", "uid": "h1-2", "engine": "app", "level": "red"})
+
+
+def test_review_r7_card_failing_after_its_write_is_replaced_not_doubled(tmp_path):
+    """A failure in the card path after the card was written: the model's answer still takes the card's uid."""
+    eng, clock, prov, out = engine(tmp_path)
+    prov.responder = answered_sos
+    real = eng.out_timing.write
+    fail = {"n": 1}
+
+    def write(row):
+        if row.get("route") == "card" and fail["n"]:
+            fail["n"] -= 1
+            raise OSError("disk")
+        real(row)
+    eng.out_timing.write = write
+    say(eng, "[10:00:00] Other (en): Honestly, is the price not too high for a team our size?", 1)
+    eng.on_request("sos")
+    eng.drain(5)
+    assert len(prov.calls) == 1
+    tips = [t for t in rows(out, "tips") if t.get("kind") == "tip"]
+    assert len(tips) == 2 and tips[0]["uid"] == tips[1]["uid"] and tips[1]["updated"] is True
+    assert len([t for t in eng.tips if t.get("kind") == "tip"]) == 1
+    span = next(s for s in rows(out, "timing") if s.get("request") == "sos")
+    assert span["route"] == "update" and span["card_error"] == "OSError"
+
+
+def test_review_r7_card_latency_measured_on_a_moving_clock(tmp_path):
+    """The engine's clock moves on every reading here, so the card row's first text comes after the press and the
+    audit reports that gap (before, a frozen clock made every timing equal and the target check could not fail)."""
+    eng, clock, prov, out = engine(tmp_path, tick=0.25)
+    say(eng, "[10:00:00] Other (en): Honestly, is the price not too high for a team our size?", 1)
+    eng.on_request("sos")
+    span = next(s for s in rows(out, "timing") if s.get("request") == "sos")
+    gap = span["first_text_at"] - span["available_at"]
+    assert gap > 0
+    hn = summarize([span])["help_now"]
+    assert hn["card"]["n"] == 1 and abs(hn["card"]["p95_s"] - round(gap, 3)) < 0.01
+    eng.drain(5)
+
+
+def test_review_r7_audit_target_fails_on_slow_cards_and_skips_kept_updates():
+    slow = [{"request": "sos", "route": "card", "available_at": 10.0, "first_text_at": 10.0 + d} for d in (0.1, 2.5)]
+    kept = [{"request": "sos", "route": "update", "outcome": "card_kept", "available_at": 10.0, "emit_at": 14.0},
+            {"request": "sos", "route": "update", "outcome": "emitted", "available_at": 10.0, "first_text_at": 13.0}]
+    hn = summarize(slow + kept)["help_now"]
+    assert hn["card_target_met"] is False and hn["card"]["p95_s"] >= 2.0
+    assert hn["update"]["n"] == 1 and hn["update"]["p95_s"] == 3.0
+    assert hn["all"]["n"] == 2

@@ -135,9 +135,12 @@ def shown_cards(recs: List[dict], kinds: set) -> List[dict]:
 
 def is_help_now(r: dict) -> bool:
     """HELP NOW's answer as engine.request_item writes it: a red tip of the app's engine with no uid (every tip the
-    engine gives from a line has one, engine.tip_item). Its trigger time is the press, not a line. A tip the skill
-    writes (engine skill) may have no uid and stays a tip."""
-    return r.get("kind") == "tip" and not r.get("uid") and r.get("engine") == "app" and r.get("level") == "red"
+    engine gives from a line has one, engine.tip_item) or, PB-119, the uid sos<line>-<ms> of an answer card and the
+    model's answer that replaced it. Its trigger time is the press, not a line. A tip the skill writes (engine skill)
+    may have no uid and stays a tip."""
+    uid = str(r.get("uid") or "")
+    return r.get("kind") == "tip" and (not uid or uid.startswith("sos")) and r.get("engine") == "app" \
+        and r.get("level") == "red"
 
 
 def is_wrap_up(r: dict) -> bool:

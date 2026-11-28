@@ -402,16 +402,16 @@ priority: >-
   not grow: the same limits apply.
 ask_order: answer cards first, then the brief and the project memory
 # PB-119 (SX10): HELP NOW answers at once from the answer card that matches the other side's latest real line when it
-# is a question (no model, no search): the question has one of the card's subject tags (generic_tags name a kind of
+# is a question (no model, no search before it): the question has one of the card's subject tags (generic_tags name a kind of
 # card and do not count), its whole title of at least stems_min content words, or for a competitor card the
 # competitor's name (the first word of a title of up to 3 words, said with a capital letter; the tag "конкурент" also
 # makes a competitor card here). "Use when" only ranks.
 # Words match whole (an English ending dropped: "price", "pricing"); forms of one Ukrainian word that differ only in the
 # ending match ("ціна", "ціну"; "плата" is not "план"). Without such a card, when the PM or a teammate spoke last, or on a second press on the same question, the
 # model answers as before.
-# Review r6, r7 (owner 28.11, option b): a card matched on one word of the question only (one subject tag or the
-# competitor's name alone, no whole title) shows at once and the model still answers; its answer takes the card's place, marked "updated". A model
-# with no answer leaves the card; with the API limit reached the card alone stays.
+# Review r6, r7 (owner 28.11, option b): every card shows at once and the model still answers as before (a match,
+# even on the whole title, may miss the question); its answer takes the card's place, marked "updated". A model with
+# no answer, or with the card's own sentence, leaves the card; with the API limit reached the card alone stays.
 help_now_card:
   enabled: true
   stems_min: 2

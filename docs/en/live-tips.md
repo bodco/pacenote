@@ -4483,16 +4483,19 @@ only ranks the matches; words match whole, an English ending dropped ("price", "
 Ukrainian word that differ only in the ending count as the same word ("ціна", "ціну"; "плата" is not "план"); some words of the title alone do not match,
 `rules/sales.yaml > help_now_card`), HELP NOW shows that card at once: 🆘 with the card's title, its answer as the sentence to say, its
 "We win", "They win", "Ask" or "Limit" lines, and "Answer card: <title>" as the source. No model and no folder search
-run for it, so it comes in milliseconds, well under the 2 second target. When the card matched on one word of the
-question only (one subject tag or the competitor's name alone, no whole title), that one word may miss what was asked
-("pricing" in "Is your pricing page in English?", "Northwind" in "We are on Northwind today, how long does the
-migration take?"), so the model still answers as before HELP NOW had cards: its answer takes the card's
-place, marked "updated" next to the card's kind, with no sound and no move of the window. A model with no answer
-leaves the card as it is, and with the app's API limit reached the card alone stays. With a clearer match the card
-skips the model's own answer, the deeper search, the Company playbook and your Help now additions in Settings. In Coach mode its title starts with "Seller:". Without such a card, when you or a teammate spoke last, on a
-second press on the same question, or with Sales mode off, HELP NOW works as before. A card answer costs nothing, so
-it comes even when the app's API limit is reached. Off by default, and turned on with `enabled: true` in
-`rules/diet.yaml > moved_on`: a tip that would be shown late
+run for it, so it comes in milliseconds, well under the 2 second target. A card can still miss what was asked, even
+on its whole title ("pricing" in "Is your pricing page in English?", "Northwind Analytics" in "We use Northwind
+Analytics today, can you import our dashboards?"), so the model still answers as before HELP NOW had cards, with the
+same passages, Company playbook and Help now additions in Settings: its answer takes the card's place, marked
+"updated" next to the card's kind, with no sound and no move of the window. A model with no answer, or one that gives
+the card's own sentence back, leaves the card as it is with no mark; with the app's API limit reached the card alone
+stays. A card you hid or edited before the answer came stays hidden or keeps your edit. In Coach mode its title
+starts with "Seller:". Without such a card, when you or a teammate spoke last, on a second press on the same
+question, or with Sales mode off, HELP NOW works as before. The card itself costs nothing, so it comes even when the
+app's API limit is reached.
+
+A second rule drops a late tip when the talk has already moved on from its topic. It is off by default, and turned
+on with `enabled: true` in `rules/diet.yaml > moved_on`: a tip that would be shown late
 (more than `late_after_s` after its line, 20 s and never less than `stale_after_s`: so only a red answer or a
 co-driver card, the tips still shown late) is not shown when the talk has moved on: at least 2 real lines of the other
 side came after its line, one of them opens a new subject in so many words (a `shift` phrase such as "Let us talk
@@ -4505,7 +4508,8 @@ warnings and tips on your own line are never dropped this way. A phrase right af
 not moving on yet") does not count. The rule compares words, so the same subject in other words ("Let us talk about
 money" after a pricing tip) still counts as a new one; that is why it is off. `latency_audit` reports HELP NOW from the moment the engine reads the press to the
 answer written for the window, as p50 and p95, per route (card, model), with the 2 s target for card answers; the
-model's answer that replaces a one-tag card is reported apart (update) and is not counted as a second press. The time
+model's answer that replaces a card is reported apart (update, without the presses where the model kept the card)
+and is not counted as a second press. The time
 from the click to the engine reading it (the engine checks for new presses every 0.15 s) and the window's paint are
 not in it.
 

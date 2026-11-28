@@ -12,7 +12,7 @@ import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional
 
 import jsonschema
 
@@ -496,55 +496,48 @@ CARD_GENERIC_TAGS = ("competitor", "competitors", "objection", "objections", "an
 
 
 def help_now_card(question: str, cards: List[dict], rule: Optional[dict] = None) -> Optional[dict]:
-    """PB-119 (rules/sales.yaml > help_now_card): the answer card HELP NOW may show without the model for the other
-    side's question, or None. A card matches when the question has 1) one of its subject tags (not a kind of card such
-    as "competitor"; every word of a tag of several words), 2) its whole title of at least stems_min content words, or
+    """PB-119 (rules/sales.yaml > help_now_card): the answer card HELP NOW shows at once for the other side's question,
+    or None. A card matches when the question has 1) one of its subject tags (not a kind of card such as
+    "competitor"; every word of a tag of several words), 2) its whole title of at least stems_min content words, or
     3) for a competitor card, the competitor's name said as a name (_rival_named). "Use when" only ranks the matches.
     Words match whole (_card_word: an English ending is dropped, so "price", "pricing" are one word, but "north" is not
-    "Northwind"; Ukrainian forms of one word too: "ціна", "ціну"). One subject tag is enough ("What is your pricing?" gets the price card). Title words
-    alone never match ("too high a risk" is no hit for "Price is too high"), nor does one word of a one-word title
-    ("security" for "Security"). Among matches the card with the most shared words of its title, tags and use-when
-    wins, the first one on a tie."""
-    return help_now_match(question, cards, rule)[0]
-
-
-def help_now_match(question: str, cards: List[dict], rule: Optional[dict] = None) -> Tuple[Optional[dict], bool]:
-    """help_now_card plus how sure the match is. Review r6 (owner 28.11, option b): True when the winning card matched
-    on one word of the question only (one subject tag or the competitor's name, review r7; no whole title): one word
-    may be off the question's intent ("pricing" in "Is the pricing page in English?", "Northwind" in "We are on
-    Northwind today, how long does the migration take?"), so the card shows at once and the model still answers."""
+    "Northwind"; Ukrainian forms of one word too: "ціна", "ціну"). One subject tag is enough ("What is your pricing?"
+    gets the price card). Title words alone never match ("too high a risk" is no hit for "Price is too high"), nor does
+    one word of a one-word title ("security" for "Security"). Among matches the card with the most shared words of its
+    title, tags and use-when wins, the first one on a tie. Review r7 (owner 28.11, option b): no match is sure enough
+    to skip the model (a whole name may still miss the question: "We use Northwind Analytics today, can you import our
+    dashboards?"), so the model always follows the card (Engine.on_request)."""
     rule = rule or {}
     q = topic_gate.stems(question, 99)
     if not q:
-        return None, False
+        return None
     generic = {str(t).lower() for t in rule.get("generic_tags", CARD_GENERIC_TAGS)}
     need = int(rule.get("stems_min", 2))
 
     def hit(s: str) -> bool:
         return any(_card_word(s, w) for w in q)
-    best, score, single = None, 0, False
+    best, score = None, 0
     for c in cards or []:
         title = topic_gate.stems(c["title"], 99)
-        # the question's words the subject tags hit: two tags of one word ("price", "pricing") are still one word
-        said = set()
-        for t in c["tags"]:
-            st = topic_gate.stems(t, 99) if t.lower() not in generic else set()
-            if st and all(hit(s) for s in st):
-                said |= {w for w in q for s in st if _card_word(s, w)}
+        tag = any(all(hit(s) for s in st) for st in
+                  (topic_gate.stems(t, 99) if t.lower() not in generic else set() for t in c["tags"]) if st)
         whole_title = len(title) >= need and all(hit(s) for s in title)
         rival = (_rival_named(c["title"], question, generic)
                  if c.get("type") == "competitor" or "конкурент" in c["tags"] else "")
-        if not (said or whole_title or rival):
+        if not (tag or whole_title or rival):
             continue
         head = topic_gate.stems(c["title"] + " " + " ".join(c["tags"]) + " " + c["use_when"], 99)
         sc = sum(1 for s in head if hit(s))
         if sc > score:
-            # review r7: the competitor's name alone is one word too ("We are on Northwind today, how long...?")
-            # the name as the question's words, stemmed as the tags are ("acme" is "acm"): a tag "acme" is no second word
-            name = {w for w in q for s in topic_gate.stems(rival, 99) | {rival} if _card_word(s, w)} if rival else set()
-            words = said | (name or ({rival} if rival else set()))
-            best, score, single = c, sc, not whole_title and len(words) == 1
-    return best, single
+            best, score = c, sc
+    return best
+
+
+def _same_text(a: str, b: str) -> bool:
+    """PB-119 review r7: the same sentence apart from case, spaces and punctuation."""
+    def norm(x: str) -> str:
+        return " ".join(re.sub(r"[^\w]+", " ", str(x or "").lower()).split())
+    return bool(norm(a)) and norm(a) == norm(b)
 
 
 def _rival_named(title: str, question: str, generic: set) -> str:
@@ -2069,28 +2062,33 @@ class Engine:
         span = {"line_id": line.line_id, "src": s_to_hms(now), "request": kind, "available_at": now}
         if kind == "sos":
             base = dict(span)
+            # review r7: "sos", not a line tip's "h": quality.is_help_now still tells HELP NOW apart after the call
+            uid = "sos{}-{}".format(line.line_id, int(now * 1000) % 1000000)
+            card = None
             try:
                 pick = self._card_pick()
                 if pick:
-                    card, q, single = pick
-                    uid = "h{}-{}".format(line.line_id, int(now * 1000) % 1000000) if single else ""
+                    card, q = pick
                     self._card_answer(span, card, q, uid)
             except Exception as e:  # noqa: BLE001  review r6: a malformed rules file never ends the engine; the model answers
-                pick = None
                 span = dict(base, card_error=type(e).__name__)
-            if pick:
-                if not single:
-                    return               # review r5: a card costs nothing, so the API limit does not stop it
-                # review r6, r7 (owner 28.11, option b): one word only (a subject tag or a competitor's name): the model still answers and its answer
-                # takes the card's place, marked "updated"; with the API limit reached the card alone stays
-                span = dict(base, route="update", card_uid=uid)
+                with self.lock:          # review r7: a card already written is still replaced by the model, never doubled
+                    shown = any(t.get("uid") == uid for t in self.tips)
+                if not shown:
+                    card = None
+            if card:
+                # review r6, r7 (owner 28.11, option b): the card shows at once and the model still answers as on main,
+                # whatever the match; its answer takes the card's place, marked "updated"; with the API limit reached
+                # (below) the card alone stays, since a card costs nothing
+                span = dict(span if "card_error" in span else base, route="update", card_uid=uid,
+                            _card_phrase=card.get("answer", ""))
         if self._budget_stops():
             return
         self.futures.append(self.pool.submit(self._run_request, kind, text, line, span))
 
     def _card_pick(self) -> Optional[tuple]:
         """PB-119 (SX10, rules/sales.yaml > help_now_card): the prepared answer card HELP NOW shows at once in sales
-        mode, as (card, question, single: matched on one word), or None (the model answers as before) without a clear match. Pure: it
+        mode, as (card, question), or None (the model answers as before) without a clear match. Pure: it
         writes nothing, so a failure here leaves no half-shown card (request falls back to the model)."""
         sales = getattr(self, "sales", None)
         rule = (getattr(sales, "rules", None) or {}).get("help_now_card") or {}
@@ -2099,17 +2097,17 @@ class Engine:
         q = self._card_question()
         if not q:
             return None                  # the latest real line is the PM's, a teammate's or no question: the model
-        card, single = help_now_match(q, [c for c in sales.cards if c.get("answer")], rule)
+        card = help_now_card(q, [c for c in sales.cards if c.get("answer")], rule)
         if not card:
             return None
         if getattr(self, "_last_card", None) == (card["title"], q):
             return None                  # a second press on the same question: the card did not help, the model answers
         self._last_card = (card["title"], q)
-        return card, q, single
+        return card, q
 
-    def _card_answer(self, span: dict, card: dict, q: str, uid: str = "") -> None:
+    def _card_answer(self, span: dict, card: dict, q: str, uid: str) -> None:
         """Show the card picked by _card_pick: no model, no folder search, no queue behind the tips, so the first text
-        comes in milliseconds. With a uid (a single-tag match) the model's answer that follows takes its place."""
+        comes in milliseconds. The model's answer that follows takes its place by the uid."""
         from .sales import card_lines
         sales = self.sales
         uk = self._ui_uk()
@@ -2122,8 +2120,7 @@ class Engine:
         item = request_item(obj, "sos", "", span["src"], done)
         if getattr(sales, "observed", False):
             item["to"] = "seller"
-        if uid:
-            item["uid"] = uid
+        item["uid"] = uid
         with self.lock:
             self.tips.append(item)
             gone = self._topic_supersede(item, q, done)       # PB-105: as every HELP NOW answer
@@ -2134,8 +2131,6 @@ class Engine:
                 self._retract(g)
         span.update({"outcome": "emitted", "route": "card", "emit_at": done, "first_text_at": written,
                      "card": card["title"][:80]})
-        if uid:
-            span["model_follows"] = True
         self.out_timing.write(span)
 
     def _card_question(self) -> str:
@@ -2542,6 +2537,7 @@ class Engine:
                           r"find|search|look up|which file|in the files?|in the folder|docs?|documents?|spec\w*)\b", re.I)
 
     def _run_request(self, kind: str, text: str, line: Line, span: dict) -> None:
+        card_phrase = span.pop("_card_phrase", "")      # PB-119 r7: the card's answer, never in the timing row
         if kind == "ask" and self._about_speech(text):
             span["tip_start"] = self.clock()
             if self._run_speech_request(text, line, span):
@@ -2590,6 +2586,12 @@ class Engine:
                 self.out_timing.write(span)
                 return
         obj = self._request_answer(c, kind, text, line)
+        if card_uid and card_phrase and _same_text(obj.get("phrase", ""), card_phrase):
+            # review r7: the model gave the card's own answer back (it reads the cards first): no swap, no "updated"
+            span.update({"outcome": "card_kept", "same": True, "emit_at": done, "tip_ms": c.ms(c.t_done),
+                         "error": c.error})
+            self.out_timing.write(span)
+            return
         item = request_item(obj, kind, text, span["src"], done, sources=getattr(self.prompt, "fact_sources", None))
         if card_uid:                 # PB-119 r6: the answer takes the card's place in the window, marked "updated"
             item.update({"uid": card_uid, "updated": True})

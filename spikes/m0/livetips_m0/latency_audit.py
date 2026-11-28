@@ -4,7 +4,7 @@ python -m livetips_m0.latency_audit /path/to/*.timing.jsonl
 Legacy e2e values without seg_end are not audio latency. UI paint is unmeasured.
 PB-119 (SX10): help_now is HELP NOW from the engine reading the press (available_at) to the answer written to the
 tips file (first_text_at), p50 and p95, per route: card (a prepared answer card, target p95 under 2 s) and model;
-update is the model's answer that replaces a card matched by one subject tag only (not counted as a press). Not
+update is the model's answer that replaces a card (not counted as a press; a model that kept the card is left out). Not
 in it: the click to the engine reading the inbox (the engine polls it every 0.15 s) and the window's paint.
 """
 import argparse
@@ -38,7 +38,8 @@ def help_now(rows):
         if value is None:
             continue
         if row.get("route") == "update":     # review r6: the model's answer after a card; the press is the card's row
-            by["update"].append(value)
+            if row.get("outcome") != "card_kept":     # review r7: a model that kept the card showed nothing new
+                by["update"].append(value)
             continue
         by["all"].append(value)
         if row.get("route") in by:

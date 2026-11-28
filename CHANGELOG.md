@@ -11,14 +11,14 @@ Pacenote. Earlier versions are described in the commit messages and in
   "Ціна зависока"; forms of a Ukrainian word that differ only in the ending count, so "плата" is not "план"), HELP NOW shows the card's answer right
   away, with its "We win", "They win", "Ask" or "Limit" lines and "Answer card: <title>" as the
   source: no model and no folder search, so it comes in well under the 2 second target instead of waiting for the
-  search and the model (the card answer skips the model's own answer, the deeper search and the Company playbook).
-  When the card matched on one word of the question only (one subject tag or the competitor's name alone, no whole
-  title), that word may miss the question ("pricing" in "Is your pricing page in English?", "Northwind" in "We are on
-  Northwind today, how long does the migration take?"), so the model still answers as before: its
-  answer takes the card's place, marked "updated", with no sound and no move of the window; a model with no answer
-  leaves the card. In Coach mode the card starts with "Seller:". Without a clear card, when you or a colleague spoke last, on a second
-  press on the same question, or with Sales mode off, HELP NOW works as before. A card answer costs nothing, so it
-  comes even when the app's API limit is reached. A new rule, off by default (`enabled: true` in
+  search and the model. A card can still miss the question, even on its whole title ("pricing" in "Is your pricing
+  page in English?", "Northwind Analytics" in "We use Northwind Analytics today, can you import our dashboards?"), so
+  the model still answers as before: its answer takes the card's place, marked "updated", with no sound and no move
+  of the window; a model with no answer, or with the card's own sentence, leaves the card unmarked, and a card you
+  hid or edited stays so. In Coach mode the card starts with "Seller:". Without a clear card, when you or a colleague
+  spoke last, on a second press on the same question, or with Sales mode off, HELP NOW works as before. The card
+  itself costs nothing, so it comes even when the app's API limit is reached (then the card alone stays). A new rule,
+  off by default (`enabled: true` in
   `rules/diet.yaml > moved_on` turns it on), hides a tip that would be shown late (more
   than 20 seconds after its line: a red answer or a co-driver card) when the talk has already moved
   on: the other side said 2 or more lines after it, one of them opens a new subject in so many words ("Let us talk
@@ -31,7 +31,7 @@ Pacenote. Earlier versions are described in the commit messages and in
   is not a new subject. It is off because it compares words: the same subject in other words ("Let us talk about
   money" after a pricing tip) still counts as a new one. The latency audit now reports HELP NOW from the moment the engine reads the press to the answer written for
   the window as p50 and p95, for card and model answers apart (the model's answer that replaces a card is not a
-  second press). A broken `help_now_card` rule no longer stops the tips engine: HELP NOW goes to the model.
+  second press, and a model that kept the card is left out). A broken `help_now_card` rule no longer stops the tips engine: HELP NOW goes to the model.
 - **Project memory in call preparation: better picks for the related evidence (GraphRAG G3 S2B, PB-53).** Still
   behind the flag `evidence_store` (off by default); with it off nothing changes. With it on, the links are followed
   from the people on the invite first and from every starting point of the call (before: the first 6), the block holds
