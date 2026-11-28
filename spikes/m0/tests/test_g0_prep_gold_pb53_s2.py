@@ -5,6 +5,7 @@ Invented data only (Mike, Emily, Sarah, David, Jessica, Kyle; Acme, Globex, Init
 import copy
 import hashlib
 import importlib.util
+import re
 from pathlib import Path
 
 import pytest
@@ -510,14 +511,20 @@ def test_the_scale_prep_project_has_the_noise_and_the_overlay(bench, tmp_path):
 
 
 def test_no_superseded_result_file_is_left(bench):
-    """B6: the results of earlier S2 rounds and the s2base runs are gone; one run of each variant from this round."""
+    """B6: the results of earlier S2 rounds and the s2base runs are gone; one run of each variant from this round.
+    A rule, not a hand-kept list of old tags: every S2 result file carries the same one tag, that tag is the one the
+    EN and UK benchmark docs report."""
     names = sorted(p.name for p in bench.RESULTS.glob("*.json"))
-    old = [n for n in names if any(n.endswith(s) for s in ("-pb53s2.json", "-pb53s2r.json", "-pb53s2r2.json",
-                                                            "-pb53s2r3.json", "-pb53s2r4.json", "-pb53s2r5.json",
-                                                            "-s2base.json"))]
-    assert old == [], old
+    assert [n for n in names if n.endswith("-s2base.json")] == [], names
+    s2 = [n for n in names if re.fullmatch(r"[ABC]-\d{4}-\d{2}-\d{2}-pb53s2(r\d+)?\.json", n)]
+    tags = {n[len("A-2026-11-28-"):-len(".json")] for n in s2}
+    assert len(tags) == 1, sorted(s2)
     for v in "ABC":
-        assert len([n for n in names if n.startswith(v + "-") and "-pb53s2" in n]) == 1, names
+        assert len([n for n in s2 if n.startswith(v + "-")]) == 1, s2
+    docs = bench.RESULTS.parents[4] / "docs"
+    tag = tags.pop()
+    for lang in ("en", "uk"):
+        assert "-" + tag + ".json" in (docs / lang / "bench" / "g0-baseline.md").read_text(encoding="utf-8"), lang
 
 
 def test_seed_names_take_related_seeds_first(bench, monkeypatch, prep):
