@@ -103,6 +103,19 @@ def test_the_due_date_moves_to_this_calls_and_the_line_says_was(proj):
     assert any("Due: Tuesday (was Friday)." in l for l in res["lines"])
 
 
+def test_was_is_the_earlier_tasks_due_before_this_call_on_the_first_run_and_on_a_rerun(proj):
+    """Review PB-55 round 5: "was" came from the earlier task's add, not its due when joined. The 11-04 task had no
+    due in its add, a later notes edit gave it Friday, this call says Monday."""
+    live = proj / "live"
+    CM.append(str(live), [{"op": "edit", "id": "c-dc077a5f21", "due": "Friday", "source": "notes", "at": "2026-11-11T12:00:00+00:00"}])
+    path = store_of(proj)
+    first = after(proj, GLOBEX, path=path)
+    assert open_with(proj, "sample invoice file")[0]["due"] == "Monday"
+    assert any("sample invoice file" in l and "Due: Monday (was Friday)." in l for l in first["lines"]), first["lines"]
+    again = G5.reconcile(live, GLOBEX, store_path=path, scope=scope_of(proj, GLOBEX), root=str(proj), people={})
+    assert again["events"] == [] and again["lines"] == first["lines"]
+
+
 def test_a_due_date_the_pm_set_by_hand_is_never_moved(proj):
     live = proj / "live"
     CM.append(str(live), [{"op": "edit", "id": "c-20eb0d189a", "due": "Friday", "at": "2026-11-12T09:00:00+00:00"}])
@@ -657,6 +670,108 @@ def test_a_rerun_never_replaces_an_owner_the_pm_set_by_hand(proj):
     CN._what_changed(out, md, notes2, "en", ev)
     got = [i for i in CM.load(live) if item["id"] in (i.get("ids") or [i["id"]])][0]
     assert got.get("owner") == "Emily"
+
+
+def _later(hours: float) -> str:
+    """A time after the first run's copy (its events carry now_iso), so the order of the two changes is explicit."""
+    import datetime
+    return (datetime.datetime.now().astimezone() + datetime.timedelta(hours=hours)).isoformat(timespec="seconds")
+
+
+def _rerun_twice(proj: Path, md, out, notes, ev) -> None:
+    live = str(proj / "live")
+    CN._what_changed(out, md, notes, "en", ev)
+    n = len(CM.read_events(live))
+    CN._what_changed(out, md, notes, "en", ev)
+    assert len(CM.read_events(live)) == n                                  # a second rerun copies nothing
+
+
+def test_a_rerun_never_brings_back_an_older_server_due_over_a_later_hand_due(proj):
+    """Bug (review PB-55 round 5): a server due edit reached the call folder's register (CallSyncService.applyTasks)
+    after the first copy, the PM then set another due in the project's register; the rerun copied the older server
+    edit after it, so it won the fold."""
+    md, out, notes, ev = _flag_on_first_run(proj)
+    cf, demo = md.parent, _demo(proj)["id"]
+    CM.append(str(cf), [{"op": "edit", "id": demo, "due": "Monday", "at": _later(1), "source": "server"}])
+    CM.append(str(proj / "live"), [{"op": "edit", "id": demo, "due": "Thursday", "at": _later(2)}])
+    _rerun_twice(proj, md, out, notes, ev)
+    assert _demo(proj).get("due") == "Thursday"
+
+
+def test_a_rerun_never_brings_back_an_older_server_done_over_a_later_reopen(proj):
+    md, out, notes, ev = _flag_on_first_run(proj)
+    cf, demo = md.parent, _demo(proj)["id"]
+    CM.append(str(cf), [{"op": "done", "id": demo, "at": _later(1), "source": "server", "call": GLOBEX}])
+    CM.append(str(proj / "live"), [{"op": "reopen", "id": demo, "at": _later(2)}])
+    _rerun_twice(proj, md, out, notes, ev)
+    assert _demo(proj)["status"] == "open"
+
+
+def test_a_call_page_edit_in_the_call_folder_keeps_only_the_fields_nobody_changed_later(proj):
+    """A call-page edit made in the call folder (text and due) against a later Tracker due change in the project's
+    register: the text is copied, the older due is not."""
+    md, out, notes, ev = _flag_on_first_run(proj)
+    cf, demo = md.parent, _demo(proj)["id"]
+    CM.append(str(cf), [{"op": "edit", "id": demo, "text": "book the large demo room for the January review",
+                         "due": "Monday", "at": _later(1)}])
+    CM.append(str(proj / "live"), [{"op": "edit", "id": demo, "due": "Thursday", "at": _later(2), "source": "tracker"}])
+    _rerun_twice(proj, md, out, notes, ev)
+    got = [i for i in CM.load(str(proj / "live")) if demo in (i.get("ids") or [i["id"]])][0]
+    assert got["text"] == "book the large demo room for the January review" and got.get("due") == "Thursday"
+
+
+def test_a_newer_change_in_the_call_folder_still_reaches_the_projects_register(proj):
+    """Control: the PM's change in the project's register is the older one, the call folder's newer server due and
+    done are copied."""
+    md, out, notes, ev = _flag_on_first_run(proj)
+    cf, demo = md.parent, _demo(proj)["id"]
+    CM.append(str(proj / "live"), [{"op": "edit", "id": demo, "due": "Thursday", "at": _later(1)},
+                                   {"op": "reopen", "id": demo, "at": _later(1)}])
+    CM.append(str(cf), [{"op": "edit", "id": demo, "due": "Monday", "at": _later(2), "source": "server"},
+                        {"op": "done", "id": demo, "at": _later(2), "source": "server", "call": GLOBEX}])
+    _rerun_twice(proj, md, out, notes, ev)
+    got = [i for i in CM.load(str(proj / "live")) if demo in (i.get("ids") or [i["id"]])][0]
+    assert got.get("due") == "Monday" and got["status"] == "done"
+
+
+def test_an_older_server_due_on_this_calls_id_never_beats_a_later_hand_due_on_the_joined_earlier_task(proj):
+    """The same rule through a `same` alias: the PM's due sits on the earlier task G5 joined this call's task to."""
+    cf, md, out, notes = _in_call_folder(proj)
+    CN._register_tasks(md, notes, ["David"])
+    ev = json.dumps({"features": {"evidence_store": True}, "evidence": {"store": store_of(proj)}})
+    CN._what_changed(out, md, notes, "en", ev)
+    live = str(proj / "live")
+    joined = [i for i in CM.load(live) if "item 13" in i["text"] and len(i.get("ids") or []) > 1][0]
+    here = [x for x in joined["ids"] if any(e.get("op") == "add" and e.get("id") == x for e in CM.read_events(str(cf)))][0]
+    earlier = [x for x in joined["ids"] if x != here][0]
+    CM.append(str(cf), [{"op": "edit", "id": here, "due": "Monday", "at": _later(1), "source": "server"}])
+    CM.append(live, [{"op": "edit", "id": earlier, "due": "Thursday", "at": _later(2)}])
+    _rerun_twice(proj, md, out, notes, ev)
+    got = [i for i in CM.load(live) if earlier in (i.get("ids") or [i["id"]])][0]
+    assert got.get("due") == "Thursday"
+
+
+@pytest.mark.parametrize("change_text", [False, True])
+def test_a_task_the_pm_marked_done_in_the_projects_register_stays_done_after_rewrite_notes(proj, change_text):
+    """Rewrite notes writes its own events in the call folder, which does not know the PM's done in the project's
+    register: the task stays done, with the same or a changed wording, and no open twin appears."""
+    md, out, notes, ev = _flag_on_first_run(proj)
+    live = str(proj / "live")
+    demo = _demo(proj)["id"]
+    CM.append(live, [{"op": "done", "id": demo, "at": _later(1), "source": "manual"}])
+    notes2 = notes.replace("book the demo room for the January review", "book the big demo room for the January review") \
+        if change_text else notes
+    CN._register_tasks(md, notes2, ["David"], rewrite=True)
+    _rerun_twice(proj, md, out, notes2, ev)
+    got = [i for i in CM.load(live) if demo in (i.get("ids") or [i["id"]])][0]
+    assert got["status"] == "done"
+    assert not [i for i in CM.load(live) if "demo room" in i["text"] and i["status"] in ("open", "proposal")]
+
+
+def test_event_times_of_both_writers_compare_as_times():
+    assert CN._at_seconds("2026-11-20T10:00:00Z") == CN._at_seconds("2026-11-20T12:00:00+02:00")
+    assert CN._at_seconds("2026-11-20T10:00:01+00:00") > CN._at_seconds("2026-11-20T11:00:00+02:00")
+    assert CN._at_seconds("") == CN._at_seconds(None) == CN._at_seconds("soon") == -1.0
 
 
 def test_flag_on_a_named_transcript_meets_the_windows_tick_under_other_words(proj):

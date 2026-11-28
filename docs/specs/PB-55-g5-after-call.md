@@ -101,7 +101,16 @@ that comes from the notes (`source: notes`, a due) or from Rewrite notes (`sourc
 when the project's register already has a due on the item (also through a `same` alias) or the PM's own edit of
 that field (due or owner) there, so a rerun never replaces what the PM set on the call page (review round 4). This is
 narrower than `migrate_owners`' "touched" (any hand edit, drop, done or reopen), which is enough for the hand-set
-owner case. Review round 1
+owner case. Any other copied event (a server change from `CallSyncService.applyTasks`, a call-page edit made in the
+call folder) is checked per kind against the project's register (review round 5): for each field of an edit (due,
+owner, text) and for a status op (`done`, `drop`, `reopen`, one kind), when the project's register has a hand change
+of that kind on the item (any alias; not `notes`, `rewrite` or `g5`) at the same time or later (`at` compared as a
+time, a missing `at` counts as oldest), that field or op is not copied; the rest of an edit still is. A skipped
+event is re-checked on every rerun and stays skipped, so a second rerun copies nothing.
+
+The due line's "was" is the earlier task's due just before this call: the register folded without this call's joins
+and without G5's due edit for this call (that edit carries `call`), so a later notes edit of the earlier task counts
+and a rerun gives the same line. Review round 1
 had moved `_register_tasks` itself to the project's register for every call; review round 3 found this split the
 window's items from the notes' tasks and changed the flag-off register, so it was reverted. The engine keeps its
 `register_dir`: pointed at the project's register it would feed the live agenda (`open_items`, not client-scoped)

@@ -24,7 +24,9 @@ Pacenote. Earlier versions are described in the commit messages and in
   tasks of a call kept in its own call folder (the call window's tasks and ticks and the notes' action items) are
   also copied into the project's task register, so What changed sees them, a task ticked done in the window stays
   done, and the Tracker lists them; writing the notes again never replaces a due date or an owner you set by hand
-  there; with the flag off they stay next to the transcript as before.
+  there, and never brings back an older change from the call folder (a due date, a done, a reopen or a text edit) over one you
+  made later; with the flag off they stay next to the transcript as before. In What changed, "(was ...)" is the
+  earlier task's due date just before this call, also when a later notes edit gave it.
 - **Project memory in call preparation: a fact goes with its removed source (GraphRAG G3 S5, PB-53).** Still behind
   the flag `evidence_store` (off by default); with it off nothing changes. With it on, when a call is hidden, a
   document loses access, a file is deleted or you reject an item after a Meeting Sheet was built, every fact of the

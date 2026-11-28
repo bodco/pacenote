@@ -1447,7 +1447,9 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   kept in its own call folder has its tasks (the call window's tasks and ticks and the notes' action items) next to
   the transcript; with the flag on they are also copied into the project's register `live/commitments.jsonl`, so the
   comparison sees them and a task ticked done in the window stays done; writing the notes again never replaces a
-  due date or an owner you set by hand. With the flag off, the notes, the register
+  due date or an owner you set by hand, and never brings back an older change from the call folder (a due date, a
+  done, a reopen or a text edit) over one you made later in the project's register. "(was ...)" in a due line is
+  the earlier task's due date just before this call. With the flag off, the notes, the register
   and the email are the same as before.
 - **Measuring project memory in preparation (GraphRAG G3 S4, PB-53; same flag).** For the first real index, every
   Meeting Sheet build with the flag on adds one line to

@@ -217,12 +217,20 @@ def _reconcile(st: S.Store, folder, call: str, *, scope, root, md, as_of, lang, 
             new_events.append({"op": "same", "id": it["id"], "to": o["id"], "by": "app-auto", "source": "g5", "at": now})
             due = str(it.get("due") or "").strip()
             if due and due != str(o.get("due") or "").strip() and o.get("due") and not _pm_due(events, o.get("ids") or [o["id"]]):
-                new_events.append({"op": "edit", "id": o["id"], "due": due[:40], "source": "g5", "by": "app-auto", "at": now})
+                new_events.append({"op": "edit", "id": o["id"], "due": due[:40], "source": "g5", "by": "app-auto", "at": now,
+                                   "call": call})
             pool = [p for p in pool if p["id"] != o["id"]]      # one earlier task takes one mention of this call
     events = events + new_events
     items = CM.fold(events)
     lines_at = _lines_of(folder)
     adds = _add_events(events)
+    # "was" is the earlier task's due before this call: its own due edits (notes, the PM) count, this call's joins
+    # and G5's due edit for this call do not; the same on a rerun, when the join is already in the register
+    here_ids = {x for x, a in adds.items() if CM.call_key(a.get("call")) == CM.call_key(call)}
+    prior = {str(x): i for i in CM.fold([e for e in events if not (
+        (e.get("op") == "same" and (str(e.get("id")) in here_ids or str(e.get("to") or "") in here_ids))
+        or (e.get("op") == "edit" and e.get("source") == "g5" and CM.call_key(e.get("call")) == CM.call_key(call)))])
+        for x in (i.get("ids") or [i["id"]])}
     out = {"lines": [], "events": new_events, "store": True}
     for it in items:
         if it["status"] not in LIVE or not CM.in_call(it, call):
@@ -238,7 +246,7 @@ def _reconcile(st: S.Store, folder, call: str, *, scope, root, md, as_of, lang, 
                 continue                                    # an earlier mention this scope may not see: no line
             fa = adds.get(str(first.get("id"))) or {}
             when = str(fa.get("created") or first.get("created") or "")[:10]
-            was = str(fa.get("due") or "").strip()
+            was = str((prior.get(str(first.get("id"))) or fa).get("due") or "").strip()
             due = str(it.get("due") or "").strip()
             s = W["updated"].format(text=_q(here[0].get("text") if here else it.get("text")), earlier=_q(first.get("text")),
                                     when=when)
