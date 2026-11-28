@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import Network
 import LiveTipsCore
+import PacenoteCallsCore
 
 // 0.9.1 (owner, 2026-11-04): Google in Pacenote (rules/google.yaml). Several Google accounts, like Notion workspaces.
 // Sign-in: the system browser and a one-shot server on 127.0.0.1 (OAuth for installed apps, PKCE). The refresh tokens
@@ -327,7 +328,7 @@ final class GoogleService: ObservableObject {
             return parts.isEmpty ? nil : parts.joined(separator: " ")
         }
         var ev = CalendarService.CalEvent(
-            id: "g:" + e.id + "@" + String(Int(e.start.timeIntervalSince1970)),
+            id: CallCalendarEventID.google(eventID: e.id, start: e.start),     // PB-145: the id a host app uses too
             seriesKey: e.recurring ? "cal:" + e.uid : "title:" + StartCallModel.slugify(e.title),
             title: e.title.isEmpty ? L("cal.untitled") : e.title, start: e.start, end: e.end,
             calendar: c.title, account: c.account, color: NSColor(hex: c.color) ?? .systemBlue, attendees: names,
