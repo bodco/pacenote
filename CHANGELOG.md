@@ -11,7 +11,10 @@ Pacenote. Earlier versions are described in the commit messages and in
   Now the brief's "do not say" and "do not promise" items become rules every tip and answer phrase is checked
   against before it is shown (who must not be told, as in "Do not tell the client" or "Mike: do not tell him about
   it", is no topic, and a line with no topic of its own, such as "Do not name dates", makes no rule rather than a ban
-  on every date): a sentence that breaks one is cut, a card left with nothing is not shown (logged as
+  on every date; a "do not promise" item acts only on what it names, a date, "free", hours, a price, a budget or an
+  estimate, so with "Do not promise a price for Phase 4" the polite "We can discuss Phase 4 on a separate call" and
+  "I will send you the Phase 4 plan" stay while "We can do Phase 4 for $5,000" is cut, and an item with only a topic
+  makes no rule): a sentence that breaks one is cut, a card left with nothing is not shown (logged as
   `brief_rule` in the call's timing file); "today" and "yesterday" follow the date of the fact (otherwise the explicit
   date: "updated on March 12", and a version number such as "8.3" is never taken for a date); a fact done in the
   brief is never said as in progress, while a follow-up such as "I will update you on Monday" or "I will send the

@@ -3260,7 +3260,13 @@ side) is checked against the brief before it is shown:
   to date" stays). Who must not be told is no topic: "Do not tell the client", "Клієнту не казати" or
   "Do not tell Mike about it" bans nothing by itself, while "Do not tell the client about the internal audit" bans
   the audit. A line with no topic of its own ("Do not name dates", "Do not promise dates") makes no rule, so it never
-  cuts every date. A value the brief itself gives on another topic (the plan price) is no slip, in the same unit
+  cuts every date. A "do not promise" item acts only on what it names: a date, "free", hours, a price, a budget or an
+  estimate. With "Do not promise a price for Phase 4", "We can do Phase 4 for $5,000" and "I will send you the Phase 4
+  price" are cut, while "We can discuss Phase 4 on a separate call", "We can discuss the Phase 4 estimate on a
+  separate call" and "I will send you the Phase 4 plan" pass, and so do a refusal ("We will not give a price for
+  Phase 4 yet"), hours with no figure ("in a few hours") and a figure said of another topic ("..., and Phase 3 took
+  120 hours"). An item that names only a topic ("Do not promise
+  anything on Phase 4") makes no rule, and words such as "anything", "depends" or "немає" are never a topic. A value the brief itself gives on another topic (the plan price) is no slip, in the same unit
   only: "29 USD" allows "$29" and never "29 hours", and the numbers of a date or a time ("19:30 - 20:00") allow
   nothing. A date is found in any form: "Friday", "December 15", "15.12", "15.12.2026" or "2026-12-15"; a date
   without a year is the one nearest the call ("15.01" on a November call is next January), and a past date

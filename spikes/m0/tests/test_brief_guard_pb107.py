@@ -1201,3 +1201,93 @@ def test_an_open_side_named_by_a_label_still_holds_the_cut_back(cfg):
     guard = bg.Guard("- **Stripe:** Stripe webhook fixed on 10.03.\n"
                      "- **Webhook:** The Paystream webhook is not fixed yet.\n", DAY, cfg)
     same(guard, "Stripe is fine. We are still fixing the webhook.")
+
+
+# Blocker (round 11): a "do not promise" item with no date or "free" value (a price, hours, a budget, an estimate, or
+# only a topic) became a ban on any "we can / I will" sentence naming the topic, so the polite deflection the brief
+# wants was cut. A promise rule now needs what it forbids in the sentence, as a "name" rule does. Made-up briefs.
+DEFLECT = ["We can discuss Phase 4 on a separate call.", "I will send you the Phase 4 plan.",
+           "We can discuss the Phase 4 estimate on a separate call.", "Фазу 4 можемо обговорити окремо."]
+
+
+@pytest.mark.parametrize("brief,bad", [
+    ("- Do not promise a price for Phase 4.", ["We can do Phase 4 for $5,000.", "I will send you the Phase 4 price."]),
+    ("- Do not promise a budget for Phase 4.", ["We can do Phase 4 within a $5,000 budget.",
+                                                 "I will give you the Phase 4 budget tomorrow."]),
+    ("- Do not promise an estimate for Phase 4.", ["I will send you the Phase 4 estimate."]),
+    ("- Do not promise hours for Phase 4.", ["We can do Phase 4 for 40 hours."]),
+    ("- Не обіцяємо цін і оцінок по Фазі 4.", ["We can do Phase 4 for $5,000.",
+                                               "I will send you the Phase 4 estimate."]),
+])
+def test_a_promise_rule_needs_its_value_in_the_sentence(cfg, brief, bad):
+    guard = bg.Guard(brief, DAY, cfg)
+    assert [r for r in guard.rules if r.kind == "promise"], brief
+    for phrase in DEFLECT:
+        same(guard, phrase)
+    for phrase in bad:
+        assert kept(guard, phrase) == "", (brief, phrase)
+
+
+@pytest.mark.parametrize("brief", ["- Do not promise anything on Phase 4.", "- Do not promise the full scope.",
+                                   "- Не обіцяємо нічого по Фазі 4."])
+def test_a_promise_item_with_only_a_topic_bans_nothing(cfg, brief):
+    guard = bg.Guard(brief, DAY, cfg)
+    assert not [r for r in guard.rules if r.kind == "promise"], [r.brief() for r in guard.rules]
+    for phrase in DEFLECT + ["I will send you the full recap today."]:
+        same(guard, phrase)
+
+
+def test_a_promise_rule_takes_a_figure_the_brief_states_as_a_fact(cfg):
+    """A figure the brief gives for another topic is a fact, not a promise (as for a "name" rule)."""
+    guard = bg.Guard("- Phase 3 took 120 hours.\n- Do not promise hours for Phase 4.\n", DAY, cfg)
+    same(guard, "We can show how Phase 3 took 120 hours, and Phase 4 we discuss on a call.")
+
+
+def test_date_and_free_promise_rules_are_unchanged(cfg):
+    guard = bg.Guard("- Do not promise a release date for Phase 4.\n- Не обіцяємо безкоштовно нічого понад Gatewall.\n",
+                     DAY, cfg)
+    assert kept(guard, "We will ship Phase 4 by Friday.") == ""
+    assert kept(guard, "We will fix Quillbase free of charge.") == ""
+    same(guard, "I will update you on Phase 4 on Monday.")
+
+
+def test_junk_words_and_apostrophes_make_no_topic(cfg):
+    """Non-blocking (round 10): "anything", "depends", "немає", "яких" became topic words, and "зобов'язання" was
+    split at the apostrophe into two stems."""
+    guard = bg.Guard("- Do not mention anything that depends on Boxwell.\n", DAY, cfg)
+    assert not {"anything", "depends"} & guard.terms("anything depends")
+    assert not {"немає", "яких"} & guard.terms("немає яких")
+    assert guard.terms("зобов'язання") == guard.terms("зобов’язань") == {"зобов"}
+    # either glyph gives one stem and one quote text ("комп'ютер" and "комп’ютер" were "комп" + "ютер" before)
+    assert guard.terms("комп'ютер") == guard.terms("комп’ютер") == guard.terms("компʼютер") == {"компю"}
+    assert bg.norm("зв'язок") == bg.norm("зв’язок") == "звязок"
+    assert "#date" in guard.terms("строки")
+
+
+@pytest.mark.parametrize("brief", ["- Do not promise a price for Phase 4.", "- Do not promise hours for Phase 4.",
+                                   "- Do not promise an estimate for Phase 4."])
+def test_a_promise_rule_passes_a_refusal_and_another_topics_figure(cfg, brief):
+    """Round 11 probes of the same family: a negated value word, hours with no figure, and a figure said of another
+    topic after the deflection are no promise of the value."""
+    guard = bg.Guard(brief, DAY, cfg)
+    for phrase in ("We will not give a price for Phase 4 yet.", "I will send you the Phase 4 plan without prices.",
+                   "We can't give an estimate for Phase 4 yet.", "I will send you the Phase 4 plan in a few hours.",
+                   "We can discuss Phase 4 on a separate call, and Phase 3 took 120 hours."):
+        same(guard, phrase)
+
+
+def test_a_promise_item_of_several_values_needs_any_one(cfg):
+    """"Do not promise dates or prices for Phase 4" cuts a promised price with no date (the old check wanted the
+    date), and still lets our own follow-up date and the deflection pass."""
+    guard = bg.Guard("- Do not promise dates or prices for Phase 4.\n", DAY, cfg)
+    assert kept(guard, "We can do Phase 4 for $5,000.") == ""
+    assert kept(guard, "We will ship Phase 4 by Friday.") == ""
+    for phrase in ("I will update you on Phase 4 on Monday.", "We can discuss Phase 4 on a separate call."):
+        same(guard, phrase)
+
+
+def test_nothing_free_beyond_the_exception_still_holds(cfg):
+    """"anything" is no topic now: the free item keeps only its value and its exception."""
+    guard = bg.Guard("- Do not promise anything for free beyond the first update.\n", DAY, cfg)
+    assert kept(guard, "We will fix the images for free.") == ""
+    same(guard, "We will cover the first update at no cost.")

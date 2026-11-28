@@ -23,6 +23,9 @@ from typing import Dict, Iterable, List, Optional, Set, Tuple
 DEFAULTS = {"enabled": True, "goal_cooldown_s": 300, "lexicon": {}}
 
 TOKEN = re.compile(r"\d+(?:[.,:]\d+)*|[^\W\d_]+", re.U)
+# review round 11: a Ukrainian apostrophe is part of its word ("зобов'язання" is one word, not two stems), in any glyph
+APOS = re.compile(r"(?<=[а-яіїєґ])['’ʼ](?=[а-яіїєґ])", re.I | re.U)
+NO_VALUE = re.compile(r"\b(?:not|never|won't|can't|cannot|don't|without|no|не|без)\b", re.I | re.U)
 LATIN = re.compile(r"^[a-z]+$")
 CYR = re.compile(r"[\u0400-\u04ff]")
 SENT = re.compile(r"(?<=[.!?;])\s+")
@@ -46,6 +49,7 @@ TO_NAME = re.compile(r"\s+to\s+([A-Z][a-z]+)\b")
 # words of rules/diet.yaml that are a subject of their own next to a banned topic ("The invoice is due on Friday");
 # work words (an update, a migration, a version) may be the topic's own work, so they never are
 SUBJECT_KEYS = {"#invoice", "#payment", "#webhook"}
+PROMISE_ONLY = {"#estimate"}                      # a value of a "do not promise" item, a topic elsewhere
 BACK = re.compile(r"\b(?:of it|for it|that is|that's|it is|it's|it will|it would|для неї|на неї)\b", re.I | re.U)
 PRON_REF = {"це", "цього", "it", "this", "that", "нічого"}
 NEG_AFTER = re.compile(r"\s+(?:і|й|та|and|but|але)\s+(?:не|not|do not|don't)\s", re.I | re.U)
@@ -216,7 +220,10 @@ STOP = {"the", "and", "for", "with", "that", "this", "from", "have", "has", "wil
         "через", "можна", "треба", "потрібно", "нічого", "нічо", "кажемо", "казат", "згаду", "назив", "обіця",
         "показ", "говор", "підні", "обгов", "розпо", "внутр", "окрем", "задач", "наступ", "ніколи", "почут", "думку",
         "думка", "отрим", "спита", "hear", "get", "obtain", "ask", "agree", "узгод", "домов", "дізна", "представ",
-        "red", "flag", "next", "step", "status", "стату"}
+        "red", "flag", "next", "step", "status", "стату",
+        # review round 11: no topic of a rule ("Do not promise anything that depends on ...", "яких немає")
+        "anything", "something", "nothing", "everything", "depends", "depend", "немає", "яких",
+        "others", "інших", "інші", "іншим"}
 # review round 6: short function words that never stay in a "do not mention" group ("ключі на ML" is ключі and ML)
 FUNC = {"на", "до", "за", "по", "від", "для", "під", "над", "при", "без", "із", "зі", "та", "чи", "це", "не", "ще",
         "як", "що", "ми", "ви", "їх", "to", "of", "in", "on", "at", "by", "or", "an", "as", "is", "it", "we", "no", "if",
@@ -302,7 +309,7 @@ def need_of(n: int) -> int:
 
 
 def norm(s: str) -> str:
-    return " ".join(TOKEN.findall((s or "").lower()))
+    return " ".join(TOKEN.findall(APOS.sub("", (s or "").lower())))
 
 
 def call_date_of(path, brief: str = "", default: Optional[dt.date] = None) -> dt.date:
@@ -347,7 +354,7 @@ class Guard:
 
     # ---------- terms ----------
     def terms(self, text: str) -> Set[str]:
-        low = (text or "").lower()
+        low = APOS.sub("", (text or "").lower())
         out, spans = set(), []
         for key, rx in self.lex:
             for m in rx.finditer(low):
@@ -567,7 +574,7 @@ class Guard:
                         break
             self._facts(lab, txt, conflict)
         for r in self.rules:                      # a value the brief states on another topic is a fact, not a slip
-            if r.kind == "name":
+            if r.kind in ("name", "promise"):
                 for ts, nums in facts:
                     if len(r.topic & ts) < max(1, r.need):
                         r.allowed |= nums
@@ -647,8 +654,13 @@ class Guard:
                 self.rules.append(Rule(rid, "mention", sent, groups=groups, about=self._names(label) if pron else set(),
                                        bound=bound, whole=set().union(*(w for g, w in parts if len(g) == 1))))
         else:
+            # review round 11: an estimate is what is promised, not the topic ("Do not promise an estimate for Phase 4")
+            values |= topic & PROMISE_ONLY
+            topic -= PROMISE_ONLY
             if not topic and label:
                 topic = {t for t in self.terms(label) if t not in values} - exc
+            if not values:
+                return                            # review round 11: a topic alone names nothing a sentence can promise
             if not topic and values != {"#free"}:
                 return                            # "Do not promise dates" alone would cut our own follow-up date
             self.rules.append(Rule(rid, "promise", sent, values=values, topic=topic, need=need_of(len(topic)), exc=exc,
@@ -854,13 +866,8 @@ class Guard:
                 if not promised or (r.exc and self._excepted(r.exc, sents, i)) or \
                         len(r.topic & self.topic_terms(sent, r.topic, r.bound, st)) < r.need:
                     continue
-                if "#date" in r.values and (not ("#date" in st or dated) or (own and r.values <= {"#date"})):
-                    continue
-                if "#free" in r.values and "#free" not in st:
-                    continue
-                if not r.values and not r.topic:
-                    continue
-                out.append(r)
+                if self._promised_value(sent, st, r, dated, own, sents, i):
+                    out.append(r)
             elif r.kind == "outside":
                 if question or NEGATED.search(sent) or len(r.topic & st) < r.need:
                     continue
@@ -885,6 +892,31 @@ class Guard:
                     self.done_terms.get(s, set()) & st for s in mixed):
                 out.append(Rule("done", "done", ", ".join(sorted(subj))))
         return out
+
+    def _promised_value(self, sent: str, st: Set[str], r: Rule, dated: bool, own: bool, sents: List[str],
+                        i: int) -> bool:
+        """Review round 11: a promise breaks the rule only when it names what the rule forbids to promise, as a "name"
+        rule does: a date that is not our own follow-up, "free", a figure (hours, a price) the brief does not state as
+        a fact, or the word itself ("a price", "the estimate") outside a talk or a call about it. "We can discuss Phase
+        4 on a separate call", "I will send you the Phase 4 plan in a few hours" and "We will not give a price for Phase
+        4 yet" promise none of it. Hours count only as a figure; a figure counts only for the topic said before it
+        ("..., and Phase 3 took 120 hours" is Phase 3's)."""
+        v = r.values
+        if "#date" in v and ("#date" in st or dated) and not own:
+            return True
+        if "#free" in v and "#free" in st:
+            return True
+        word = not MEETING.search(sent) and not NO_VALUE.search(sent)    # the value word itself, said as given
+        for key, rx in (("#hours", HOURS_VALUE), ("#price", PRICE_VALUE), ("#budget", PRICE_VALUE)):
+            if key not in v:
+                continue
+            at = self._new_value(rx, sent, r)
+            if at is not None:
+                if len(r.topic & self._value_context(sents, i, at, r)) >= r.need:
+                    return True
+            elif key != "#hours" and not rx.search(sent) and key in st and word:
+                return True
+        return "#estimate" in v and "#estimate" in st and word
 
     def _excepted(self, exc: Set[str], sents: List[str], i: int) -> bool:
         """The promise of sentence i is about the rule's exception: the sentence names it outside a comparison clause

@@ -78,7 +78,7 @@ brief_guard:
     # review round 7: "up to date", "to date", "out of date", "a later date" and "the date filter" name no date;
     # "терміново" (urgently) and "термінал" are no "термін"
     date: ['dates', '(?<!\bto )(?<!\bto-)(?<!\bout of )(?<!\blater )date(?!\s+(?:filters?|ranges?|fields?|formats?|pickers?|columns?)\b)',
-           'deadlines?', 'дат(?:а|и|у|і|ою|ами)?', 'термін(?:и|у|ів|ам|ами|ах|ом|і)?']
+           'deadlines?', 'дат(?:а|и|у|і|ою|ами)?', 'термін(?:и|у|ів|ам|ами|ах|ом|і)?', 'строк(?:и|у|ів|ам|ами|ах|ом)?']
     price: ['prices?', 'pricing', 'costs?', 'rates?', 'figures', 'цін(?:а|и|у|і|ою|ами|ам)?', 'вартіст\w*', 'ставк\w*', 'цифр\w*']
     hours: ['hours?', 'годин\w*', 'год']
     budget: ['budgets?', 'бюджет\w*']
@@ -89,7 +89,7 @@ brief_guard:
     hourly: ['hourly', 'per hour', 'погодинн\w*']
     invoice: ['invoices?', 'інвойс\w*']
     payment: ['payments?', 'оплат\w*', 'платіж\w*', 'платеж\w*']
-    estimate: ['estimates?', 'оцінк\w*']
+    estimate: ['estimates?', 'оцінк\w*', 'оцінок']
     security: ['security', 'безпек\w*']
     image: ['images?', 'образ\w*']
     migration: ['migrat\w*', 'перехід', 'переход\w*']
