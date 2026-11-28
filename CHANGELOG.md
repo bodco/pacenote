@@ -5,6 +5,17 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Calls package, first slice: one call per meeting also across apps (PB-145 stage 1).** A new versioned Swift
+  package, `Packages/PacenoteCalls` (version 0.1.0, its own CHANGELOG, README in English and Ukrainian), holds the
+  call parts another Mac app uses with the same implementation: what a host app provides (storage root, user, org,
+  server client, log) instead of reaching into the app's state, a lock so no call runs twice for one calendar meeting
+  when Pacenote and a host app are both open, and the rule that a start from a host app opens only the live tips
+  window. Pacenote uses the package for both (no second copy): when another app already runs a meeting's call, Start
+  says "This meeting's call is already running in <app>. End it there first." (English and Ukrainian); the meeting
+  is free again when that call ends or that app quits. Nothing else changes in Pacenote. A sample host app,
+  `Samples/HostSample`, builds against the package on every tools test run; the README says how a host app uses a
+  tagged version (`calls-vMAJOR.MINOR.PATCH`). The Meeting Sheet views, the tips window and the call engine are not
+  in the package yet (next slices).
 - **Project memory in call preparation: a fact goes with its removed source (GraphRAG G3 S5, PB-53).** Still behind
   the flag `evidence_store` (off by default); with it off nothing changes. With it on, when a call is hidden, a
   document loses access, a file is deleted or you reject an item after a Meeting Sheet was built, every fact of the

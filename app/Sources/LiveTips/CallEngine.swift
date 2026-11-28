@@ -1,5 +1,6 @@
 import AppKit
 import LiveTipsCore
+import PacenoteCallsCore
 
 /// Runs a call: the recorder core (transcriber, MLX Whisper, local layer) and the model-tips
 /// engine, both as child processes of Live Tips so macOS permissions belong to the app.
@@ -19,6 +20,9 @@ final class CallEngine {
     var currentCallID: UUID?
     /// 2026-10-28 (owner): the calendar event of the live call, so Up next and Home never show it twice.
     var liveEventID: String?
+    /// PB-145: the meeting lock of the live call (PacenoteCalls), so a host app on this Mac never starts the same
+    /// meeting's call again; freed when the recorder ends (and by the system when the app quits).
+    var meetingLock: MeetingCallLock?
     var callContext = ""
     var callRequest: [String: Any] = [:]
     /// PB-121: Settings > Tip frequency as it was when this call started; a tips engine restart keeps it.
@@ -317,6 +321,7 @@ final class CallEngine {
             }
             if !(self.recorder?.isRunning ?? false) {
                 t.invalidate()
+                self.meetingLock?.release(); self.meetingLock = nil      // PB-145: the meeting is free for another app
                 self.recorderEnded(file: st.file ?? self.lastFile)
                 CallRecorder.shared.callEnded()       // 0.9.5: the recording ends with the call (and goes to Drive if set)
                 // The tips engine ends by itself a few seconds after the recorder and writes the call summary

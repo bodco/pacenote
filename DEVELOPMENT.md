@@ -21,6 +21,8 @@ place, [`rules/`](rules/), which both read.
 | `docs/` | the guide in English and Ukrainian (`docs/en`, `docs/uk`, kept in step) and the team design |
 | `design/themes/` | the theme source, the only copy (see Design package and themes below) |
 | `Packages/PacenoteDesign/` | the themes and the shared SwiftUI components as a versioned Swift package |
+| `Packages/PacenoteCalls/` | the call parts another Mac app uses too, as a versioned Swift package (see Calls package below) |
+| `Samples/HostSample/` | the smallest host app on the packages; built by `tools/tests/test_calls_package.py` |
 
 ## Names
 
@@ -680,6 +682,39 @@ One source, one generator, one package. In Ukrainian: [Packages/PacenoteDesign/R
   read from the repo, not from the board sources:
   `python3 design/boards/build.py --src <folder with NAME.src.html> --out <folder> NAME...`. The board sources stay
   with the boards.
+
+## Calls package (PB-145)
+
+The call parts another Mac app uses with the same implementation. In Ukrainian:
+[Packages/PacenoteCalls/README.uk.md](Packages/PacenoteCalls/README.uk.md).
+
+- **Package.** `Packages/PacenoteCalls` (version in `VERSION`, sections in its `CHANGELOG.md`), library
+  `PacenoteCallsCore`, Foundation only. 0.1.0 has `CallHost` (what a host app provides: storage root, user, org,
+  server client, display name, log), `MeetingCallLock` and `CallStartPlan`. It imports nothing of the app and reads
+  no app state; `tools/tests/test_calls_package.py` checks that. The app (`LiveTips` and `CoreChecks`) depends on it
+  by path in `app/Package.swift` and imports it where used.
+- **One call per meeting.** `AppDelegate.launchChecked` takes `MeetingCallLock.acquire` for the call's calendar event
+  before `CallEngine.start` (not when a call already runs here: `start` answers that as before; a lock the engine
+  still keeps from the last call is freed first, so Pacenote never refuses itself), frees it when the
+  start fails, and hands it to `CallEngine.meetingLock`, which frees it when the recorder ends. A host app holding the
+  same meeting refuses the start with `call.heldElsewhere` ("This meeting's call is already running in {app}"). The
+  key is the calendar event id (`MeetingCallLock.calendarEventID`, which `CalendarService` uses for its ids); a call
+  without a calendar event takes no lock. Only a held lock (`EWOULDBLOCK`) refuses; any other error gives no guard
+  rather than a refused call. The lock is a `flock` (freed by the system when an app quits or crashes)
+  in `~/Library/Application Support/LiveTips/call-locks`, opened with `O_CLOEXEC` so the recorder never inherits it.
+  An orphan recorder left by a quit app holds no lock. Checks: CoreChecks `callLockPB145` (a real second process
+  holds the lock).
+- **Start plan.** `CallStartPlan.plan(for:)`: `.hostApp` opens only the tips window; `.pacenote(openMeeting:)` is
+  what `launchChecked` uses and keeps the old behaviour.
+- **Sample host.** `Samples/HostSample` (a command line program, no window) depends on both packages by path and
+  starts a call the host way. The gate's `swift` step builds `app/`; the sample is built by the `tools` step
+  (`test_sample_host_builds`; `PN_SAMPLE_SCRATCH` points it at a cache).
+- **Tags.** A package release is tagged `calls-vMAJOR.MINOR.PATCH`. A host app pins a checkout at that tag and
+  depends by path, or uses a mirror made with `git subtree split --prefix Packages/PacenoteCalls`, as for the design
+  package. Details in the package README.
+- **Not yet.** The Meeting Sheet views (Quick and Expert), the tips window (`PrompterController`, `Resources/tips/`)
+  and the call engine are still in the app: they reach nearly every app file (`StartCallModel`, `SheetDraft`,
+  `PrepRunner`, `AIRoute`, `CallEngine`), so they move in later slices behind `CallHost`.
 
 ## Build cache
 

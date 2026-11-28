@@ -8647,5 +8647,6 @@ func refreshRunPB131() async {
     expect(ComponentRefresh.action("MISSING an update of Python was cut short: will be repaired") == .update, "PB-131 r1: a cut swap is repaired")
 }
 await refreshRunPB131()
+callLockPB145()
 print("core checks: \(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

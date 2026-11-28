@@ -3,6 +3,7 @@ import EventKit
 import SwiftUI
 import UserNotifications
 import LiveTipsCore
+import PacenoteCallsCore
 
 /// 2026-10-27 (owner): calendars through macOS. The PM adds the Google and Microsoft accounts in System
 /// Settings > Internet Accounts; Calendar syncs them and Live Tips reads every calendar of every account
@@ -226,7 +227,8 @@ final class CalendarService: ObservableObject {
             let emails = (e.attendees ?? []).filter { !$0.isCurrentUser && $0.participantType != .room && $0.participantType != .resource }
                 .map { $0.url.absoluteString.replacingOccurrences(of: "mailto:", with: "").lowercased() }.filter { $0.contains("@") }
             let text = [e.url?.absoluteString, e.location, e.notes].compactMap { $0 }.joined(separator: " ")
-            var ce = CalEvent(id: (e.eventIdentifier ?? e.calendarItemIdentifier) + "@" + String(Int(e.startDate.timeIntervalSince1970)),
+            // PB-145: the id format a host app derives too (PacenoteCalls), so both apps lock the same meeting
+            var ce = CalEvent(id: MeetingCallLock.calendarEventID(eventIdentifier: e.eventIdentifier ?? e.calendarItemIdentifier, start: e.startDate),
                               seriesKey: key, title: (e.title ?? "").isEmpty ? L("cal.untitled") : e.title!,
                               start: e.startDate, end: e.endDate, calendar: e.calendar.title, account: e.calendar.source.title,
                               color: e.calendar.color ?? .systemBlue, attendees: names, link: Self.meetingLink(in: text),

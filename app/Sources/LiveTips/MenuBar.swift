@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import LiveTipsCore
+import PacenoteCallsCore
 import SwiftUI
 import Combine
 
@@ -1172,6 +1173,20 @@ extension AppDelegate {
             model.chosenPrep = prepBefore
             return model.note.isEmpty ? L("call.cannotStart") : model.note
         }
+        // PB-145: one call per meeting on this Mac. A host app built on PacenoteCalls that runs this meeting's call holds
+        // its lock; the start is refused with that app's name. With a call already running here, start() answers as before.
+        var lock: MeetingCallLock?
+        if !CallEngine.shared.isRunning, let key = MeetingCallLock.key(calendarEventID: model.calEventID) {
+            // no call runs here: a lock still kept from the last call is stale and never refuses our own start
+            CallEngine.shared.meetingLock?.release(); CallEngine.shared.meetingLock = nil
+            switch MeetingCallLock.acquire(key: key, holder: L("app.name")) {
+            case .success(let l): lock = l
+            case .failure(let held):
+                model.chosenPrep = prepBefore
+                AppLog.app("call: not started, the meeting's call runs in another app")
+                return held.holder.map { L("call.heldElsewhere", ["app": $0]) } ?? L("call.heldElsewhere.unnamed")
+            }
+        }
         let before = CallEngine.shared.currentCallID
         CallEngine.shared.currentCallID = model.id
         CallEngine.shared.startFrom = model.startFrom          // PB-89: call_started.from, once (a kept model starts again
@@ -1181,13 +1196,16 @@ extension AppDelegate {
                                           status: CallEngine.shared.statusPath,
                                           control: (CallEngine.shared.appRoot as NSString).appendingPathComponent("control")))
         }
-        if err != nil { CallEngine.shared.currentCallID = before; model.chosenPrep = prepBefore; return err }
+        if err != nil { lock?.release(); CallEngine.shared.currentCallID = before; model.chosenPrep = prepBefore; return err }
+        if let lock { CallEngine.shared.meetingLock?.release(); CallEngine.shared.meetingLock = lock }
         UpNext.shared.remove(model, keepPrep: true)
         UpNext.shared.removeMatching(model)          // 2026-10-28: no second entry of the call just started
         CallEngine.shared.liveEventID = model.calEventID
         SeriesMemory.shared.remember(model)          // the next call of this series starts from these settings
         // 0.9.6 (owner): the call's meeting opens too, in the place this series uses (or Pacenote asks once)
-        if openMeeting, let id = model.calEventID, let e = CalendarService.shared.event(id) { MeetingLauncher.shared.open(e) }
+        // PB-145: what opens comes from the shared start plan (a start from a host app opens only the tips window)
+        let plan = CallStartPlan.plan(for: .pacenote(openMeeting: openMeeting))
+        if plan.opensMeeting, let id = model.calEventID, let e = CalendarService.shared.event(id) { MeetingLauncher.shared.open(e) }
         return nil
     }
 
