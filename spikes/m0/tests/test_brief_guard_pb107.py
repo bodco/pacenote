@@ -931,3 +931,48 @@ def test_the_replay_counts_no_headline_of_a_tip_that_had_no_phrase(tmp_path):
     call_layout.sidecar_mk(tmp_path / md.name[:-3], ".tips.jsonl").write_text(json.dumps(row) + "\n", encoding="utf-8")
     res = bg.replay(md)
     assert res["gists"] == 0 and res["gists_broke"] == 0
+
+
+def test_the_free_exception_counts_only_inside_the_free_promise(g):
+    """Blocker (round 6): the "nothing free beyond Gatewall" rule was off for the whole phrase once Gatewall was named
+    anywhere in it, so the same free promise passed next to a comparison or in another sentence. The exception counts
+    now only in the promise's own sentence, without its "like / same as / як і" clause."""
+    for phrase in ("We will fix the Quillbase images at no cost, like we did with Gatewall.",
+                   "We will fix the Quillbase images at no cost, same as Gatewall.",
+                   "Ми зробимо образи Quillbase безкоштовно, як і Gatewall."):
+        assert kept(g, phrase) == "", phrase
+    assert kept(g, "Gatewall is done at our cost. We will fix the Quillbase images at no cost too.") == \
+        "Gatewall is done at our cost."
+    for phrase in ("We will cover Gatewall once, at no cost to you.", "Gatewall we will cover at no cost to you.",
+                   "Ми зробимо Gatewall безкоштовно.",
+                   # "it" with no other name is the exception named before (the 24.11 rehearsal said it so)
+                   "Gatewall on our servers was affected. We will cover it once, free of charge."):
+        same(g, phrase)
+    assert kept(g, "Gatewall is affected. We will patch the Quillbase images and it at no cost.") == "Gatewall is affected."
+    # "it" counts only as the promise's object, never "when it is done" or "those images" (a lowercase name is no name)
+    for phrase in ("Gatewall was at our cost. We will fix the other images at no cost too, and confirm when it is done.",
+                   "Gatewall was at our cost. We will fix those images at no cost too."):
+        assert kept(g, phrase) == "Gatewall was at our cost.", phrase
+    for phrase in ("Gatewall was affected. Sure, we will cover it once, at no cost.",
+                   "Gatewall was affected. Today we will cover it once, free of charge.",
+                   "I would like to confirm we will cover Gatewall at no cost."):    # "like to" is no comparison
+        same(g, phrase)
+
+
+def test_our_own_ready_follow_up_for_a_waiting_vendor_stays(g, en):
+    """Blocker (round 6): any "ready / done / live" word next to a date counted as a date for the vendor we wait on,
+    so our own follow-up ("prepare a ready text for Bluebird by Friday", the brief's own suggestion) was cut. The word
+    counts now only when it is said of the waiting party, of something of theirs or of "it"; never of a ready thing
+    before its noun or of our own message (rules/diet.yaml > brief_guard > own_work)."""
+    for phrase in ("I can prepare a ready text for Bluebird by Friday.",
+                   "I will have the Bluebird reminder ready by Friday.",
+                   "The email to Bluebird will be ready by Friday.",
+                   "Текст для Bluebird буде готовий до п'ятниці."):
+        same(g, phrase)
+    for phrase in ("Bluebird will be live by Friday.", "We will have Bluebird live by Friday.",
+                   "The Bluebird integration will be live by Friday.", "Bluebird запрацює до п'ятниці."):
+        assert kept(g, phrase) == "", phrase
+    assert kept(en, "We will have the Boxwell approval by Friday, it will be ready.") == ""
+    # their answer is what we wait for, never our own message
+    for phrase in ("The Bluebird reply will be ready by Friday.", "Відповідь Bluebird буде готова до п'ятниці."):
+        assert kept(g, phrase) == "", phrase

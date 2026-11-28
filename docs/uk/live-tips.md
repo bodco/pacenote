@@ -3270,7 +3270,10 @@ python -m livetips_m0.topic_gate --md <project folder>/live/<date>-<title>/<call
 - **Пункти "не казати" і "не обіцяти".** Рядки брифу на кшталт "Do not mention the internal audit", "Про Фазу 4 не
   називаємо цін, годин і дат" чи "Не обіцяємо безкоштовно нічого понад перше оновлення" стають правилами. Речення, яке називає
   те, що бриф забороняє (заборонену назву, години, ціну чи дату для теми, безкоштовну роботу понад виняток),
-  вирізається. Речення, що лише повторює правило ("ми про це не згадуємо"), питання і заперечена обіцянка ("I will
+  вирізається. Виняток безкоштовного пункту рахується лише в реченні самої обіцянки і поза порівнянням: "We will fix
+  the images at no cost, like we did with the first update" і "The first update was at our cost. We will fix the
+  images at no cost too" вирізаються, "We will cover the first update at no cost" і "it" одразу після нього
+  проходять. Речення, що лише повторює правило ("ми про це не згадуємо"), питання і заперечена обіцянка ("I will
   not promise a date") проходять. Той, кому не можна казати, не тема: "Do not tell the client", "Клієнту не
   казати" чи "Do not tell Mike about it" самі нічого не забороняють, а "Клієнту не казати про внутрішній аудит"
   забороняє аудит. Рядок без власної теми ("Дат не називати", "Do not promise dates") не дає правила, тож ніколи не
@@ -3307,7 +3310,10 @@ python -m livetips_m0.topic_gate --md <project folder>/live/<date>-<title>/<call
   "чекаємо на їхню відповідь", "поза нашим контролем"), жодна фраза не обіцяє дату ("I will get you a date for it
   today"); ваш власний follow-up ("I will come back to you by Friday") лишається. Досить будь-якого одного імені
   з цього рядка: рядок, що називає вендора і його контакт ("Відповіді David (Brightpay) ще немає"), покриває і
-  "Brightpay will be live by Friday".
+  "Brightpay will be live by Friday". "Ready", "done" чи "live" рахується, лише коли сказано про них чи про "it"
+  ("Brightpay will be live by Friday", "we will have Brightpay live by Friday"); ваше власне повідомлення лишається
+  ("I can prepare a ready text for Brightpay by Friday", "I will have the Brightpay reminder ready by Friday").
+  Слова для вашого власного повідомлення лежать у `rules/diet.yaml > brief_guard > own_work`.
 - **Ваша мета.** Коли інша сторона відкриває тему мети брифу (рядок "Мета" чи рядок, де сказано "головна мета"),
   картка "🎯 Твоя мета: ..." нагадує про неї, не частіше ніж раз на 5 хвилин. Не на вашу репліку, не на репліку
   колеги і не на дзвінку-співбесіді.

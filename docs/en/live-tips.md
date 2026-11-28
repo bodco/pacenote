@@ -3250,7 +3250,10 @@ side) is checked against the brief before it is shown:
 - **"Do not say" and "do not promise" items.** Lines of the brief such as "Do not mention the internal audit", "Про Фазу 4
   не називаємо цін, годин і дат" or "Do not promise anything for free beyond the first update" become rules. A sentence that names
   what the brief forbids (a banned name, hours or a price or a date for the topic, free work beyond the exception)
-  is cut. A sentence that only repeats the rule ("we do not mention it"), a question and a negated promise ("I will
+  is cut. The exception of a free item counts only in the promise's own sentence, outside a comparison: "We will fix
+  the images at no cost, like we did with the first update" and "The first update was at our cost. We will fix the
+  images at no cost too" are cut, "We will cover the first update at no cost" and "it" right after it pass. A
+  sentence that only repeats the rule ("we do not mention it"), a question and a negated promise ("I will
   not promise a date") pass. Who must not be told is no topic: "Do not tell the client", "Клієнту не казати" or
   "Do not tell Mike about it" bans nothing by itself, while "Do not tell the client about the internal audit" bans
   the audit. A line with no topic of its own ("Do not name dates", "Do not promise dates") makes no rule, so it never
@@ -3288,7 +3291,10 @@ side) is checked against the brief before it is shown:
   answer, "waiting for their approval", "outside our control") no phrase promises a date ("I will get you a date for
   it today"); your own follow-up ("I will come back to you by Friday") stays. Any one name of that line is enough: a
   line that names the vendor and its contact ("No answer from David (Brightpay) yet") covers "Brightpay will be live
-  by Friday" too.
+  by Friday" too. "Ready", "done" or "live" counts only when it is said of them or of "it" ("Brightpay will be
+  live by Friday", "we will have Brightpay live by Friday"); your own message stays ("I can prepare a ready text for
+  Brightpay by Friday", "I will have the Brightpay reminder ready by Friday"). The words for your own message are in
+  `rules/diet.yaml > brief_guard > own_work`.
 - **Your goal.** When the other side opens the topic of the brief's goal (the "Goal" line, or the line that says
   "main goal"), a card "🎯 Your ask: ..." reminds you of it, at most once in 5 minutes. Not on your own line or a
   teammate's, and not on an interview call.

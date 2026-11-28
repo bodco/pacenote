@@ -95,6 +95,11 @@ brief_guard:
     patch: ['patch(?:es)?', 'патч\w*']
     webhook: ['webhooks?', 'вебхук\w*']
     scope: ['scope', 'скоуп\w*', 'обсяг\w*']
+  # our own message or document (regex, one word): "ready" said of it is our follow-up, no date for a party we wait on
+  # ("I will have the Bluebird reminder ready by Friday")
+  own_work: ['texts?', 'reminders?', 'drafts?', 'messages?', 'e-?mails?', 'mails?', 'letters?', 'notes?', 'recaps?',
+             'summary', 'summaries', 'follow', 'followup', 'templates?', 'agenda', 'slides', 'deck', 'текст\w*',
+             'нагадуван\w*', 'лист\w*', 'чернетк\w*', 'повідомлен\w*', 'підсум\w*', 'шаблон\w*']
 long_kinds: [speech, agenda, sos, catch_up, your_turn]   # may exceed the length limits
 forbidden:
   - long_dash                 # never the em dash

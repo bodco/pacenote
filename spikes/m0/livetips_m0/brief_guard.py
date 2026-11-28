@@ -112,6 +112,20 @@ DATE_VALUE = re.compile(r"\b(?:monday|tuesday|wednesday|thursday|friday|saturday
                         r"(?<![\d.])(?!24/7\b)\d{1,2}[./]\d{1,2}(?:\.20\d\d(?![\d.]\d)|(?!\d|\.\d))|\b20\d\d-\d\d-\d\d\b",
                         re.I | re.U)
 COMPLETE = re.compile(r"\b(?:done|ready|live|fixed|finished|resolved|working|готов\w*|запрац\w*|зроблен\w*)\b", re.I | re.U)
+# review round 7: a comparison names no exception of a free promise ("at no cost, like we did with Gatewall")
+COMPARE = re.compile(r"\b(?:like(?!\s+to\b)|as with|same as|just as|as we did|як і|як із|як з|як для|так само як)\b[^,;]*",
+                     re.I | re.U)
+# the pronoun as the object of a free promise ("we will cover it once, at no cost"), not "when it is done"
+PRON_OBJ = re.compile(r"\b(?:it|this|them|його|її|це|їх)\b(?=\s*(?:[,.;!?]|$|now\b|once\b|too\b|today\b|again\b|"
+                      r"for free|free\b|at no\b|at our\b|безкоштовн|зараз\b|теж\b|один раз))", re.I | re.U)
+# review round 7: who a "ready / live" word is said of: the words just before it, without the copula ("Bluebird will
+# be live"); they stop at our own doing ("I can prepare a ready text", "I will have the Bluebird reminder ready")
+COPULA = {"will", "be", "ll", "is", "are", "was", "going", "to", "should", "would", "shall", "must", "fully", "also",
+          "then", "already", "completely", "буде", "будуть", "вже", "повністю", "теж", "також"}
+DETERMINER = {"a", "an", "the", "our", "my", "your", "their", "its", "this", "that", "these", "those"}
+OUR_DOING = {"i", "we", "you", "they", "me", "us", "can", "let", "have", "has", "get", "got", "prepare", "send", "draft",
+             "write", "make", "put", "keep", "bring", "share", "я", "ми", "підготую", "підготуємо", "надішлю",
+             "надішлемо", "зробимо", "зроблю", "матимемо", "матиму", "напишу", "напишемо"}
 HOURS_VALUE = re.compile(r"\b\d+(?:[.,]\d+)?\s*(?:-\s*\d+\s*)?(?:hours?|hrs?|h|год\w*|годин\w*)\b", re.I | re.U)
 PRICE_VALUE = re.compile(r"\$\s?\d[\d,.]*|\b\d[\d,.\s]*\s?(?:usd|dollars?|долар\w*|грн|eur|євро)\b", re.I | re.U)
 # in progress: a verb with an object ("we are patching it") and a state with none ("not upgraded yet")
@@ -284,6 +298,8 @@ class Guard:
         self.call_date = call_date
         self.lex = [(k, re.compile(r"(?<![\w$])(?:" + "|".join(v) + r")(?![\w])", re.I | re.U))
                     for k, v in (cfg.get("lexicon") or {}).items() if v]
+        ow = cfg.get("own_work") or []
+        self.own_work = re.compile("|".join(f"(?:{w})" for w in ow), re.I | re.U) if ow else None
         self.rules: List[Rule] = []
         self.done: Set[str] = set()                   # subjects the brief gives as done (Latin names)
         self.dated: Dict[str, Set[dt.date]] = {}      # subject -> the dates of its done facts
@@ -729,7 +745,7 @@ class Guard:
                       and len(r.topic & self.topic_terms(sent, r.topic, r.bound, st)) >= r.need):
                     out.append(r)
             elif r.kind == "promise":
-                if not promised or r.exc & phrase_terms or \
+                if not promised or (r.exc and self._excepted(r.exc, sents, i)) or \
                         len(r.topic & self.topic_terms(sent, r.topic, r.bound, st)) < r.need:
                     continue
                 if "#date" in r.values and not ("#date" in st or dated):
@@ -743,8 +759,10 @@ class Guard:
                 if question or NEGATED.search(sent) or len(r.topic & st) < r.need:
                     continue
                 # "I will get you a date for it", "it will be live by Friday"; "I will come back to you by Friday" is ours
-                if (promised and ("#date" in st or (COMPLETE.search(sent) and date_value(sent)))) or (
-                        WILL_BE.search(sent) and COMPLETE.search(sent) and date_value(sent)):
+                # review round 7: the ready word counts only when it is said of them or of "it", never of our own
+                # message ("I can prepare a ready text for Bluebird by Friday" is our follow-up)
+                theirs = date_value(sent) and self._theirs_complete(sent, r.topic)
+                if (promised and ("#date" in st or theirs)) or (WILL_BE.search(sent) and theirs):
                     out.append(r)
         done = self.done_subjects()
         if done and not question and self._in_progress(low, sents, i, done):
@@ -758,6 +776,42 @@ class Guard:
                     self.done_terms.get(s, set()) & st for s in mixed):
                 out.append(Rule("done", "done", ", ".join(sorted(subj))))
         return out
+
+    def _excepted(self, exc: Set[str], sents: List[str], i: int) -> bool:
+        """The promise of sentence i is about the rule's exception: the sentence names it outside a comparison clause
+        ("We will fix Quillbase at no cost, like we did with Gatewall" is about Quillbase; "Gatewall we will cover at
+        no cost" is about Gatewall), or it says "it" and names nothing else while an earlier sentence of the phrase
+        names the exception ("Gatewall is affected. We are patching it now, free of charge"): "it" as the promise's
+        object, not "when it is done" or "those images". Never only another sentence ("Gatewall is done at our cost. We will fix the Quillbase images at no cost too")."""
+        own = COMPARE.sub(" ", sents[i])
+        if exc & self.terms(own):
+            return True
+        rest = re.sub(r"^\W*\w+", " ", own)       # a capital opener ("Sure", "Today") is no name
+        if not PRON_OBJ.search(own) or self._names(rest) - self.people - exc:
+            return False
+        return any(exc & self.terms(COMPARE.sub(" ", s)) for s in sents[:i])
+
+    def _theirs_complete(self, sent: str, topic: Set[str]) -> bool:
+        """A "ready / done / live" word of the sentence is said of the waiting party, of something of theirs or of
+        "it" ("Bluebird will be live", "We will have Bluebird live", "it will be ready"). Not when it stands before
+        its noun ("a ready text") or is said of our own message ("the Bluebird reminder", "Текст для Bluebird")."""
+        for m in COMPLETE.finditer(sent):
+            before = re.split(r"[,;:]|\s(?:and|but|і|й|та|але)\s", sent[:m.start()])[-1]
+            words = TOKEN.findall(before.lower())
+            while words and words[-1] in COPULA:
+                words.pop()
+            if not words or words[-1] in DETERMINER or words[-1] in OUR_DOING:
+                continue                          # "prepare a ready text": the word is before its noun
+            np: List[str] = []
+            for w in reversed(words):
+                if w in OUR_DOING:
+                    break
+                np.append(w)
+            if self.own_work and any(self.own_work.fullmatch(w) for w in np):
+                continue                          # our own message to them
+            if set(np) & OBJ_PRON or (set(np) | self.terms(" ".join(np))) & topic:
+                return True
+        return False
 
     def _in_progress(self, low: str, sents: List[str], i: int, done: Set[str]) -> bool:
         """The sentence says a done fact is still in progress: the verb's object ("patching it", "fixing the Paystream

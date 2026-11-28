@@ -24,7 +24,10 @@ Pacenote. Earlier versions are described in the commit messages and in
   "29 hours", the numbers of a date or a clock time allow nothing), and a date is found as "15.12.2026" and
   "2026-12-15" too, a yearless one taken nearest the call ("15.01" on a November call is next January); no date is
   promised for what the brief marks as waiting on others, also when its line names the vendor and its contact
-  ("No answer from David (Brightpay) yet"); a question in the brief ("Is the webhook fixed?") or a need ("must be
+  ("No answer from David (Brightpay) yet"), and "ready" or "live" counts only when said of the vendor or of "it", so
+  your own message stays ("I can prepare a ready text for Brightpay by Friday"); the one free item of "nothing free
+  beyond X" counts only in the promise's own sentence and never in a comparison ("at no cost, like we did with X" is
+  cut); a question in the brief ("Is the webhook fixed?") or a need ("must be
   fixed") is no done fact; a "do not mention" item keeps its short words ("QA-баги", "креди на AI"), so a sentence
   about card payments or server resources is no longer cut for one shared stem. If a check fails on a phrase, the card goes out as it is
   and `brief_guard_error` is logged once. The headline of an answer (and of a tip whose phrase is
