@@ -26,7 +26,7 @@ TOKEN = re.compile(r"\d+(?:[.,:]\d+)*|[^\W\d_]+", re.U)
 # review round 11: a Ukrainian apostrophe is part of its word ("зобов'язання" is one word, not two stems), in any glyph
 APOS = re.compile(r"(?<=[а-яіїєґ])['’ʼ](?=[а-яіїєґ])", re.I | re.U)
 NO_VALUE = re.compile(r"\b(?:not|never|won't|can't|cannot|don't|without|no|не|без)\b", re.I | re.U)
-LATIN = re.compile(r"^[a-z]+$")
+LATIN =re.compile(r"^[a-z]+$")
 CYR = re.compile(r"[\u0400-\u04ff]")
 SENT = re.compile(r"(?<=[.!?;])\s+")
 CITE = re.compile(r"\s*\[\d+(?:,\s*\d+)*\]|<!--.*?-->")
@@ -198,7 +198,12 @@ FOLLOWUP_DATE = re.compile(r"\b(?:i will|i'll|we will|we'll|let me|i can|we can|
 # review round 9: a date that is ours, not given for the topic: asked of them ("I'll ask Bluebird for a date"), their
 # own date passed on ("share their date once they reply"), or the day of our update about it ("update you on Phase 4
 # on Monday")
+# review round 12: "follow up with Boxwell on the date", "push Boxwell for a date" ask it of them too
+# (a name right after "follow up with", "for a / their date" after push or press: "I'll follow up with a date for
+# Boxwell" and "We will push Boxwell for Friday" give a date)
 ASK_DATE = re.compile(r"\b(?:ask|asking|chase|chasing|request|requesting|nudge|ping|remind|check with|"
+                      r"follow up with(?=\s+(?-i:[A-Z]))|"
+                      r"(?:push|pushing|press|pressing)(?=\s+(?:\w+\s+){0,2}?for\s+(?:a|their|the)\s+(?:dates?|deadlines?)\b)|"
                       r"спитаю|спитаємо|запитаю|запитаємо|попрошу|попросимо|нагадаю|нагадаємо|уточню|уточнимо)\b",
                       re.I | re.U)
 THEIR_DATE = re.compile(r"\b(?:their|їхн\w*)\s+(?:\w+\s+)?$", re.I | re.U)
@@ -206,6 +211,11 @@ ABOUT_AFTER = re.compile(r"^\s*(?:(?:to\s+)?(?:you|them|us)\s+|(?:до\s+)?(?:в
                          r"(?:on|about|regarding|re|про|щодо)\b", re.I | re.U)
 TO_VERB = re.compile(r"\b(?:to\s+(?!you\b|them\b|us\b|me\b)\w+|щоб)\b", re.I | re.U)
 FIRST_PERSON = re.compile(r"\b(?:i|we|i'll|we'll|i'm|we're|let me|let's|let us|us|я|ми)\b", re.I | re.U)
+# review round 12: a date word taken from them is theirs ("I'll get a date from Boxwell and forward it", "дату від
+# Boxwell"), not a weekday ("a date from Monday")
+DATE_FROM = re.compile(r"^\s+(?:from|від)\s+(?:them\b|них\b|(?:the\s+)?([A-Z][\w-]+))", re.U)
+GIVE_YOU = re.compile(r"\b(?:get|give|send|bring)\s+(?:you|u)\b|\b(?:дам|дамо|надішлю|надішлемо)\s+(?:вам|тобі)\b",
+                      re.I | re.U)
 WE_GET = re.compile(r"\b(?:we|i)(?:'ll|\s+will|\s+should)\s+(?:have|get|receive)\b|\b(?:матимемо|отримаємо|отримаю)\b",
                     re.I | re.U)
 SUBJECT_VERB = re.compile(r"\b(?:will|shall|is|are|'ll|буде|будуть)\b|'ll\b", re.I | re.U)
@@ -628,6 +638,9 @@ class Guard:
             for j, q in enumerate(quotes):
                 self.rules.append(Rule(f"{rid}q{j}", "quote", sent, quote=norm(q)))
             return
+        if kind == "promise":
+            self._promise_rules(rid, label, sent, before, obj)
+            return
         exc: Set[str] = set()
         e = EXCEPT.search(obj)
         if e:
@@ -653,18 +666,75 @@ class Guard:
                 pron = PRONOUN_OBJ.match(obj) or PRONOUN_END.search(before)
                 self.rules.append(Rule(rid, "mention", sent, groups=groups, about=self._names(label) if pron else set(),
                                        bound=bound, whole=set().union(*(w for g, w in parts if len(g) == 1))))
-        else:
-            # review round 11: an estimate is what is promised, not the topic ("Do not promise an estimate for Phase 4")
-            values |= topic & PROMISE_ONLY
-            topic -= PROMISE_ONLY
+
+    def _promise_rules(self, rid: str, label: str, sent: str, before: str, obj: str) -> None:
+        """Review round 12: a two-part "do not promise" item ("дат по Bluebird і безкоштовно нічого понад Gatewall",
+        "a release date for the Boxwell export and a price for Phase 4") is split on "," ";" "/" і й та and or або,
+        as the mention branch does, into one rule per part: the value of one part never binds the topic of another,
+        and one part's topic does not raise the hits the other needs. A part with values and no topic ("dates or
+        prices for Phase 4") takes the topic of the next part when that one has a value too, else the topic of the
+        whole item (as one rule did). A part with a topic and no value is an item of its own (no rule, as in round
+        11: "Do not promise a tool, a demo date, ..."), unless "і / and / or / або" ties it to the part before ("a
+        free update and the update in Phase 2", "a date for the Boxwell export and the Paystream fix") or to the part
+        after it ("changes in Mike's or Emily's hours"): then it takes those values. Equal parts make one rule. A topic of numbers only ("3" of "3DS") is no topic of its own. The words before the cue belong
+        to every part; an exception ("понад Gatewall") to its own part, and a bare topic right after it ("понад
+        Gatewall і Quillbase") is more of that exception, so "безкоштовно нічого понад Gatewall і дат по Bluebird"
+        still makes the date rule."""
+        vals = ("#date", "#price", "#hours", "#budget", "#free")
+        shared = self.terms(before)
+        parts = []
+        bits = re.split(r"(,|;|/|\s(?:і|й|та|and|or|або)\s)", re.sub(r"\([^)]*\)", " ", obj))
+        everything: Set[str] = set()
+        pending: Optional[Tuple[Set[str], str]] = None
+        for k in range(0, len(bits), 2):
+            chunk, joined = bits[k], k > 0 and bits[k - 1].strip() not in (",", ";", "/")
+            exc: Set[str] = set()
+            e = EXCEPT.search(chunk)
+            if e:
+                exc, chunk = self.terms(chunk[e.end():]), chunk[:e.start()]
+            ts = self.terms(chunk)
+            v = {t for t in ts if t in vals} | (ts & PROMISE_ONLY)   # round 11: an estimate is promised, no topic
+            t = ts - v - PROMISE_ONLY
+            everything |= t
+            if parts and parts[-1][3] and not e and t and not v:
+                parts[-1][3] |= t                 # "понад Gatewall і Quillbase": both are the exception
+                continue
+            if t and not v:
+                if not (joined and parts and parts[-1][0]):
+                    pending = (t, chunk)          # a topic-only item of a list makes no rule, unless "or" ties it
+                    continue                      # to the next part ("changes in Mike's or Emily's hours")
+                v = set(parts[-1][0])
+            if v and joined and pending:
+                parts.append([set(v), pending[0], pending[1], set()])
+            pending = None
+            if all(x.isdigit() for x in t):
+                t = set()
+            if v or exc:
+                parts.append([v, t, chunk, exc])
+        if not parts:
+            return
+        for j, p in enumerate(parts):             # a part with values and no topic ("dates or prices for Phase 4")
+            if p[0] - {"#free"} and not p[1]:     # "nothing free beyond Gatewall" holds on its own, it takes none
+                nxt = parts[j + 1] if j + 1 < len(parts) else None
+                p[1] = set(nxt[1]) if nxt and nxt[1] and nxt[0] else set(everything)
+            if not p[0]:                          # the value said before the cue
+                p[0] = {t for t in shared if t in vals}
+        many, made = len(parts) > 1, set()
+        for j, (values, topic, chunk, part_exc) in enumerate(parts):
+            topic = (topic | {t for t in shared if t not in vals}) - PROMISE_ONLY
             if not topic and label:
-                topic = {t for t in self.terms(label) if t not in values} - exc
+                topic = {t for t in self.terms(label) if t not in values} - part_exc
             if not values:
-                return                            # review round 11: a topic alone names nothing a sentence can promise
+                continue                          # review round 11: a topic alone names nothing a sentence can promise
             if not topic and values != {"#free"}:
-                return                            # "Do not promise dates" alone would cut our own follow-up date
-            self.rules.append(Rule(rid, "promise", sent, values=values, topic=topic, need=need_of(len(topic)), exc=exc,
-                                   bound=bound))
+                continue                          # "Do not promise dates" alone would cut our own follow-up date
+            key = (frozenset(values), frozenset(topic), frozenset(part_exc))
+            if key in made:
+                continue
+            made.add(key)
+            self.rules.append(Rule(f"{rid}p{j}" if many else rid, "promise", sent, values=values, topic=topic,
+                                   need=need_of(len(topic)), exc=part_exc,
+                                   bound=self.adjacent(before + " " + chunk)))
 
     def _facts(self, label: str, text: str, conflict: Optional[bool]) -> None:
         if conflict is None:
@@ -904,7 +974,7 @@ class Guard:
         v = r.values
         if "#date" in v and ("#date" in st or dated) and not own:
             return True
-        if "#free" in v and "#free" in st:
+        if "#free" in v and "#free" in st and not self._free_refused(sent):
             return True
         word = not MEETING.search(sent) and not NO_VALUE.search(sent)    # the value word itself, said as given
         for key, rx in (("#hours", HOURS_VALUE), ("#price", PRICE_VALUE), ("#budget", PRICE_VALUE)):
@@ -917,6 +987,26 @@ class Guard:
             elif key != "#hours" and not rx.search(sent) and key in st and word:
                 return True
         return "#estimate" in v and "#estimate" in st and word
+
+    def _free_refused(self, sent: str) -> bool:
+        """Review round 12: "free" said in a negated clause is a refusal, not a promise ("Безкоштовно цього не робимо,
+        але можемо обговорити це окремо", "We will not do it for free"): the commit word of another clause of the
+        sentence promises nothing free, and a negation of another clause ("It will not take long and we will do it for
+        free") refuses nothing. The words of the free match itself ("at no cost") are no negation."""
+        low = APOS.sub("", sent.lower())
+        rx = next((x for k, x in self.lex if k == "free"), None)
+        if rx is None:
+            return False
+        for m in rx.finditer(low):
+            a = max([0] + [c.end() for c in CLAUSE_CUT.finditer(low, 0, m.start())])
+            b = next((c.start() for c in CLAUSE_CUT.finditer(low, m.end())), len(low))
+            # the negation next to the free word or its verb: "not do it for free", "безкоштовно не робимо"
+            # ("No problem, we will do it for free" and "No problem we will do it for free" promise it)
+            near = " ".join(low[a:m.start()].split()[-5:]) + " " + " ".join(low[m.end():b].split()[:2])
+            if NO_VALUE.search(near) and not re.match(r"\W*no\s+(?:problem|worries)\b", low[a:m.start()]):
+                continue
+            return False                         # one free word said as given is a promise
+        return True
 
     def _excepted(self, exc: Set[str], sents: List[str], i: int) -> bool:
         """The promise of sentence i is about the rule's exception: the sentence names it outside a comparison clause
@@ -1006,10 +1096,22 @@ class Guard:
         marks = self._date_marks(sent)
         if not marks:
             return False
+        sourced = set()                           # review round 12: "a date from Boxwell" is their date
+        for key, rx in self.lex:
+            if key == "date":
+                for m in rx.finditer(sent.lower()):
+                    f = DATE_FROM.match(sent[m.end():])
+                    # "I will get you a date from Boxwell" still gives the listener a date
+                    if f and not (f.group(1) and DATE_VALUE.match(f.group(1))) and \
+                            not GIVE_YOU.search(sent[:m.start()]):
+                        sourced.add(m.start())
         for at, value in marks:
+            if not value and at in sourced:
+                continue
             clause = CLAUSE_CUT.split(sent[:at])[-1]
             ask = None
-            for ask in ASK_DATE.finditer(clause):
+            # the mark's own word too: "push Boxwell for a" + "date" (the clause ends where the mark starts)
+            for ask in ASK_DATE.finditer(clause + (sent[at:].split() or [""])[0]):
                 pass
             # "We will ask Emily to start Phase 4 on Monday": the day of the work they are asked to do is not ours
             if (ask is not None and not (value and TO_VERB.search(clause[ask.end():]))) or \

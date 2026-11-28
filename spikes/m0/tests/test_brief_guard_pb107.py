@@ -1291,3 +1291,80 @@ def test_nothing_free_beyond_the_exception_still_holds(cfg):
     guard = bg.Guard("- Do not promise anything for free beyond the first update.\n", DAY, cfg)
     assert kept(guard, "We will fix the images for free.") == ""
     same(guard, "We will cover the first update at no cost.")
+
+
+# ---------- review round 12 ----------
+# Blocker 1: a two-part "do not promise" item was one rule: its values bound every topic of the item and its topics
+# summed into one need, so "a free update and the update in Phase 2" (the shape of a 24.11 brief) let "We will do the
+# update for free" pass, "a date for Boxwell or a price for Phase 4" cut a Phase 4 date and let a Boxwell date pass,
+# and "nothing free beyond Gatewall and dates for Bluebird" took Bluebird for part of the exception. Made-up briefs.
+def test_a_two_part_promise_item_is_split_into_its_parts(cfg):
+    guard = bg.Guard("- **Free upgrade:** Не обіцяти безкоштовне оновлення і оновлення у фазі 3.\n", DAY, cfg)
+    assert len([r for r in guard.rules if r.kind == "promise"]) == 2, [r.brief() for r in guard.rules]
+    for phrase in ("We will do the upgrade for free.", "Оновлення зробимо безкоштовно.",
+                   "No worries, we will cover the upgrade at no cost.",
+                   "It will not take long and we will do the upgrade for free.",
+                   "No problem we will do the upgrade for free."):
+        assert kept(guard, phrase) == "", phrase
+    for phrase in ("We can discuss the upgrade on a separate call.", "We will not do the upgrade for free, but we can discuss it.",
+                   "Безкоштовно цього не робимо, але можемо обговорити це на окремому дзвінку."):
+        same(guard, phrase)
+
+
+def test_each_part_keeps_its_own_value_and_topic(cfg):
+    for brief in ("- Do not promise a date for Boxwell or a price for Phase 4.\n",
+                  "- Не обіцяємо дат по Boxwell і цін для Фази 4.\n"):
+        guard = bg.Guard(brief, DAY, cfg)
+        assert kept(guard, "We will ship Boxwell by Friday.") == "", brief
+        assert kept(guard, "We can do Phase 4 for $5,000.") == "", brief
+        same(guard, "We will send you Phase 4 by Friday.")          # a date for Phase 4 is not forbidden here
+        same(guard, "I will chase Boxwell for a date and share their date when they reply.")
+
+
+def test_an_exception_belongs_to_its_own_part(cfg):
+    guard = bg.Guard("- Не обіцяємо безкоштовно нічого понад Gatewall і дат по Bluebird.\n", DAY, cfg)
+    assert kept(guard, "We will ship Bluebird by Friday.") == ""
+    assert kept(guard, "We will fix Quillbase for free.") == ""
+    same(guard, "We will fix Gatewall for free.")
+    both = bg.Guard("- Не обіцяємо безкоштовно нічого понад Gatewall і Quillbase.\n", DAY, cfg)
+    same(both, "We will fix Quillbase for free.")
+    assert kept(both, "We will fix Paystream for free.") == ""
+
+
+# Blocker 2: a follow-up with the vendor or a date asked of them is no promised date; "follow up with", "push ...
+# for" and "a date from them" were cut, for a promise rule and for a vendor the brief marks as not answering.
+@pytest.mark.parametrize("brief", ["- Do not promise a date for Boxwell.\n",
+                                   "- **Boxwell:** Boxwell has not replied in two months, no answer to our email.\n"])
+@pytest.mark.parametrize("phrase", ["I'll follow up with Boxwell on the date and let you know.",
+                                    "We will push Boxwell for a date and pass it on when we have it.",
+                                    "I'll get a date from Boxwell and forward it to you.",
+                                    "I will chase Boxwell and share their date as soon as they reply.",
+                                    "Я попрошу в Boxwell дату сьогодні."])
+def test_a_follow_up_with_the_vendor_for_a_date_is_no_promise(cfg, brief, phrase):
+    same(bg.Guard(brief, DAY, cfg), phrase)
+
+
+@pytest.mark.parametrize("brief", ["- Do not promise a date for Boxwell.\n",
+                                   "- **Boxwell:** Boxwell has not replied in two months, no answer to our email.\n"])
+def test_a_date_we_give_is_still_cut_next_to_the_follow_up_words(cfg, brief):
+    guard = bg.Guard(brief, DAY, cfg)
+    for phrase in ("I will get you a date for Boxwell today.", "I'll follow up with a date for Boxwell tomorrow.",
+                   "I will follow up with the Boxwell date by Friday.", "I will get you a concrete date from Boxwell today.",
+                   "I will get you a date from Boxwell."):
+        assert kept(guard, phrase) == "", (brief, phrase)
+    if "promise" in brief:
+        for phrase in ("We will push the Boxwell export live on Friday.", "We will push Boxwell for Friday.",
+                       "We will press ahead for a Friday release of the Boxwell export.",
+                       "I will give you a date from Monday for Boxwell.", "We will ship Boxwell by Friday."):
+            assert kept(guard, phrase) == "", phrase
+
+
+def test_a_topic_only_item_of_a_list_makes_no_rule_of_its_own(cfg):
+    """A bare topic after a comma is an item of its own ("do not promise a tool"), as in round 11: it makes no rule
+    and borrows no value; "or" ties a bare topic to the part after it."""
+    guard = bg.Guard("- Не обіцяти інструмент, дату демо, бюджет чи доступ до Boxwell.\n", DAY, cfg)
+    rules = [(sorted(r.values), sorted(r.topic)) for r in guard.rules if r.kind == "promise"]
+    assert not [r for r in rules if "інстр" in r[1]], rules
+    assert (["#date"], ["демо"]) in rules, rules
+    hours = bg.Guard("- I do not promise changes in Mike's or Emily's hours.\n", DAY, cfg)
+    assert len([r for r in hours.rules if r.kind == "promise"]) == 2, [r.brief() for r in hours.rules]

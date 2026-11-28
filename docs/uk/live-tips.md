@@ -3286,7 +3286,12 @@ python -m livetips_m0.topic_gate --md <project folder>/live/<date>-<title>/<call
   a separate call" і "I will send you the Phase 4 plan" проходять, як і відмова ("We will not give a price for
   Phase 4 yet"), години без числа ("in a few hours") і число, сказане про іншу тему ("..., and Phase 3 took 120
   hours"). Пункт, що називає лише тему ("Не обіцяємо нічого
-  по Фазі 4"), не дає правила, а слова на кшталт "anything", "depends" чи "немає" ніколи не тема. Значення, яке бриф сам дає для іншої теми (ціна плану), не порушення, лише в тій самій
+  по Фазі 4"), не дає правила, а слова на кшталт "anything", "depends" чи "немає" ніколи не тема. Пункт з двох
+  частин через "and", "or", "і", "або" чи кому це два правила: з "Do not promise a date for Boxwell or a price for
+  Phase 4" дата для Boxwell і ціна Фази 4 вирізаються, дата Фази 4 ні; "безкоштовне оновлення і оновлення у фазі 3"
+  вирізає "We will do the upgrade for free"; у "безкоштовно нічого понад Gatewall і дат по Bluebird" винятком є лише
+  Gatewall. Тема без значення після коми ("Не обіцяти інструмент, дату демо, ...") це окремий пункт і правила не
+  дає. "Безкоштовно" у відмові ("We will not do it for free, but we can discuss it") не обіцянка. Значення, яке бриф сам дає для іншої теми (ціна плану), не порушення, лише в тій самій
   одиниці: "29 USD" дозволяє "$29" і ніколи "29 hours", а числа дати чи часу ("19:30 - 20:00") не дозволяють нічого.
   Дата знаходиться в будь-якій формі: "Friday", "December 15", "15.12", "15.12.2026" чи "2026-12-15"; дата без року
   це найближча до дзвінка ("15.01" на листопадовому дзвінку означає наступний січень), а минула дата ("discussed on
@@ -3326,7 +3331,8 @@ python -m livetips_m0.topic_gate --md <project folder>/live/<date>-<title>/<call
 - **Без дати для того, що чекає на інших.** Для того, що за брифом чекає на когось іншого (вендор, що не відповідає,
   "чекаємо на їхню відповідь", "поза нашим контролем"), жодна фраза не обіцяє дату ("I will get you a date for it
   today"); ваш власний follow-up ("I will come back to you by Friday") лишається. Запит дати в них ("I'll ask
-  Bluebird for a date tomorrow", "I will chase Bluebird today and share their date once they reply") і день вашого
+  Bluebird for a date tomorrow", "I will chase Bluebird today and share their date once they reply", "I'll follow up
+  with Bluebird on the date", "We will push Bluebird for a date", "I'll get a date from Bluebird") і день вашого
   власного оновлення щодо теми ("I will update you on Phase 4 on Monday", "I will come back to you on the Boxwell
   export by Friday") не обіцяна дата, як для цього рядка, так і для пунктів "не обіцяти дату" і "не називати дат";
   "We will send you Phase 4 by Friday" (сама тема до дати) вирізається. Вендор як підмет майбутньої дати теж

@@ -3266,7 +3266,13 @@ side) is checked against the brief before it is shown:
   separate call" and "I will send you the Phase 4 plan" pass, and so do a refusal ("We will not give a price for
   Phase 4 yet"), hours with no figure ("in a few hours") and a figure said of another topic ("..., and Phase 3 took
   120 hours"). An item that names only a topic ("Do not promise
-  anything on Phase 4") makes no rule, and words such as "anything", "depends" or "немає" are never a topic. A value the brief itself gives on another topic (the plan price) is no slip, in the same unit
+  anything on Phase 4") makes no rule, and words such as "anything", "depends" or "немає" are never a topic. An item
+  of two parts joined by "and", "or", "і", "або" or a comma is two rules: with "Do not promise a date for Boxwell or a
+  price for Phase 4" a Boxwell date and a Phase 4 price are cut, a Phase 4 date is not; "Не обіцяти безкоштовне
+  оновлення і оновлення у фазі 3" cuts "We will do the upgrade for free"; in "Не обіцяємо безкоштовно нічого понад
+  Gatewall і дат по Bluebird" only Gatewall is the exception. A bare topic after a comma ("Не обіцяти інструмент,
+  дату демо, ...") is an item of its own and makes no rule. "Free" said in a refusal ("We will not do it for free, but we can
+  discuss it") is no promise. A value the brief itself gives on another topic (the plan price) is no slip, in the same unit
   only: "29 USD" allows "$29" and never "29 hours", and the numbers of a date or a time ("19:30 - 20:00") allow
   nothing. A date is found in any form: "Friday", "December 15", "15.12", "15.12.2026" or "2026-12-15"; a date
   without a year is the one nearest the call ("15.01" on a November call is next January), and a past date
@@ -3307,7 +3313,8 @@ side) is checked against the brief before it is shown:
 - **No date for what waits on others.** For what the brief says is waiting on someone else (a vendor that does not
   answer, "waiting for their approval", "outside our control") no phrase promises a date ("I will get you a date for
   it today"); your own follow-up ("I will come back to you by Friday") stays. Asking them for a date ("I'll ask
-  Bluebird for a date tomorrow", "I will chase Bluebird today and share their date once they reply") and the day of
+  Bluebird for a date tomorrow", "I will chase Bluebird today and share their date once they reply", "I'll follow up
+  with Bluebird on the date", "We will push Bluebird for a date", "I'll get a date from Bluebird") and the day of
   your own update about the topic ("I will update you on Phase 4 on Monday", "I will come back to you on the Boxwell
   export by Friday") are no promised date, for this line and for "do not promise a date" and "do not name dates"
   items alike; "We will send you Phase 4 by Friday" (the topic itself by a date) is cut. The vendor as the subject of

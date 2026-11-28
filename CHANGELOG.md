@@ -14,7 +14,8 @@ Pacenote. Earlier versions are described in the commit messages and in
   on every date; a "do not promise" item acts only on what it names, a date, "free", hours, a price, a budget or an
   estimate, so with "Do not promise a price for Phase 4" the polite "We can discuss Phase 4 on a separate call" and
   "I will send you the Phase 4 plan" stay while "We can do Phase 4 for $5,000" is cut, and an item with only a topic
-  makes no rule): a sentence that breaks one is cut, a card left with nothing is not shown (logged as
+  makes no rule; an item of two parts, such as "Do not promise a date for Boxwell or a price for Phase 4", is two
+  rules, so a Phase 4 date is not cut for it, and "free" said in a refusal is no promise): a sentence that breaks one is cut, a card left with nothing is not shown (logged as
   `brief_rule` in the call's timing file); "today" and "yesterday" follow the date of the fact (otherwise the explicit
   date: "updated on March 12", and a version number such as "8.3" is never taken for a date); a fact done in the
   brief is never said as in progress, while a follow-up such as "I will update you on Monday" or "I will send the
@@ -38,7 +39,7 @@ Pacenote. Earlier versions are described in the commit messages and in
   cut); a question in the brief ("Is the webhook fixed?") or a need ("must be
   fixed") is no done fact; a "do not mention" item keeps its short words ("UX-збої", "ключі на ML"), so a sentence
   about a key goal or a demo on the server is no longer cut for one shared stem; asking the vendor for a date ("I'll
-  ask Bluebird for a date tomorrow") and the day of your own update about the topic ("I will update you on Phase 4
+  ask Bluebird for a date tomorrow", "I'll follow up with Bluebird on the date", "I'll get a date from Bluebird") and the day of your own update about the topic ("I will update you on Phase 4
   on Monday") are no promised date, while "Boxwell will approve it by Friday" now is; only a name the brief shows as
   one (inside a sentence, in capitals, in a Ukrainian sentence or right before "fixed") becomes a done, dated or
   waiting subject, so a month, the first word of a sentence ("Client portal login fixed") or a label word ("Current
