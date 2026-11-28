@@ -75,7 +75,10 @@ brief_guard:
   # words of one meaning in both languages (regex, whole words): the brief is often Ukrainian, the phrase English.
   # date, price, hours, budget and free are what a rule forbids to name or promise; the others are topics.
   lexicon:
-    date: ['dates?', 'deadlines?', 'дат(?:а|и|у|і|ою|ами)?', 'термін\w*']
+    # review round 7: "up to date", "to date", "out of date", "a later date" and "the date filter" name no date;
+    # "терміново" (urgently) and "термінал" are no "термін"
+    date: ['dates', '(?<!\bto )(?<!\bto-)(?<!\bout of )(?<!\blater )date(?!\s+(?:filters?|ranges?|fields?|formats?|pickers?|columns?)\b)',
+           'deadlines?', 'дат(?:а|и|у|і|ою|ами)?', 'термін(?:и|у|ів|ам|ами|ах|ом|і)?']
     price: ['prices?', 'pricing', 'costs?', 'rates?', 'figures', 'цін(?:а|и|у|і|ою|ами|ам)?', 'вартіст\w*', 'ставк\w*', 'цифр\w*']
     hours: ['hours?', 'годин\w*', 'год']
     budget: ['budgets?', 'бюджет\w*']

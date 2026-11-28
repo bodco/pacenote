@@ -52,6 +52,8 @@ NEG_AFTER = re.compile(r"\s+(?:і|й|та|and|but|але)\s+(?:не|not|do not|d
 EXCEPT = re.compile(r"\b(?:понад|крім|окрім|beyond|except|other than|apart from)\b", re.I | re.U)
 QUOTED = re.compile(r"[«\"“]([^»\"”]{3,80})[»\"”]")
 GOAL_LINE = re.compile(r"^\*\*(?:Мета|Ціль|Goal|Purpose):\*\*\s*(.+)$", re.I | re.U)
+HEDGE = re.compile(r"^(?:likely|probably|maybe|perhaps|ймовірно|імовірно|мабуть|можливо|найімовірніше|"
+                   r"скоріше за все)\s*[:,]\s*", re.I | re.U)
 MAIN_GOAL = re.compile(r"(?:головна мета(?: дзвінка)?|основна мета|main goal|the ask)\s*[:\-]\s*(.+)", re.I | re.U)
 DONE = re.compile(r"\b(?:оновлено|закрито|закриті|виправлено|прибрано|видалено|розгорнуто|скасовано|зроблено|завершено|"
                   r"оновив|оновили|видалив|видалили|розгорнув|розгорнули|прибрав|прибрали|закрили|виправили|"
@@ -137,6 +139,9 @@ INPROG_VERB = re.compile(r"\b(?:we are|we're|i am|i'm|the team is|they are|it is
 INPROG_STATE = re.compile(r"\b(?:is|are) being (?:patched|fixed|updated|upgraded)\b|\bin progress\b|\bunderway\b|"
                           r"\bnot (?:yet )?(?:done|fixed|finished|closed|deployed|upgraded|updated|patched)\b|"
                           r"\bв роботі\b|\bу процесі\b|\bще не (?:оновлено|виправлено|закрито|зроблено)\b", re.I | re.U)
+# review round 8: "it" of a new issue, not of the done fact ("If anything else comes up, we will fix it")
+NEW_ISSUE = re.compile(r"\b(?:if|in case|якщо|коли)\b[^,;.]*\b(?:anything|something|another|other|new|else|"
+                       r"щось|інш\w*|нов\w*)\b", re.I | re.U)
 INPROG_IT = re.compile(r"\bonce it is done\b|\bwhen (?:it is|it's) (?:done|fixed|ready)\b", re.I | re.U)
 OBJ_END = re.compile(r"[,;:.!?]|\s(?:on|for|as|and|once|by|in|at|with|after|before|until|when|so|to|this week|"
                      r"і|й|та|на|для|до|коли|після)\s", re.I | re.U)
@@ -168,7 +173,11 @@ PRONOUN_OBJ = re.compile(r"^\s*(?:it|this|that|them|це|цього|його|ї�
 PRONOUN_END = re.compile(r"\b(?:it|this|that|це)\s*(?:\w+\s*)?$", re.I | re.U)
 UNTIL = re.compile(r"\s(?:до|until|before|поки)\s", re.I | re.U)
 WINDOW = re.compile(r"\b(?:within|in|after|протягом|через)\s+(?:the\s+)?(?:next\s+)?$", re.I | re.U)
-WILL_BE = re.compile(r"\b(?:will be|'ll be|is going to be|буде|запрацює|запустимо)\b", re.I | re.U)
+# review round 8: the clauses of a sentence, and the future a "ready / live" word must stand in to be a date for them
+CLAUSE_CUT = re.compile(r"[,;:]|\s(?:and|but|і|й|та|але)\s", re.I | re.U)
+FUTURE_FRAME = re.compile(r"(?:\b(?:will|shall|going to|буде|будуть|матимемо|матиме|матиму|запрацює|запрацюють|"
+                          r"запустимо|запустять)\b|'ll\b)", re.I | re.U)
+DEADLINE = re.compile(r"\b(?:by|before|until|till|до|не пізніше)\s+(?:the\s+)?$", re.I | re.U)
 YEAR = re.compile(r"\b(20\d\d)\b")
 # review round 2: the clause a value is named in, and our own follow-up a date may belong to
 CLAUSE = re.compile(r"[^,;]+")
@@ -673,9 +682,15 @@ class Guard:
                 if m:
                     ask = re.split(r",\s+|;\s+|\.\s+", CITE.sub("", m.group(1)))[0]
                     break
-        ask = CITE.sub("", ask).strip().rstrip(".")
+        ask = HEDGE.sub("", CITE.sub("", ask).strip()).strip().rstrip(".")   # review round 8: no "Likely:" opener
         kw = {t for t in self.terms(ask) if t not in ASK_STOP}
         kw -= {w.lower() for w in re.findall(r"\b[A-Z][a-z]+\b", ask)}      # people named in the goal are no topic
+        # review round 8: a person in Cyrillic too, in any form: one the brief names ("з Емілією" is Емілі), or a
+        # capitalized word inside the goal (its first word is a verb: "Погодити"); never a word of the lexicon
+        known = {skeleton(p) for p in self.people}
+        kw -= {t for m in re.finditer(r"\b[А-ЯІЇЄҐ][а-яіїєґ']{2,}", ask, re.U)
+               if skeleton(m.group()) in known or re.search(r"[^\W\d_]", ask[:m.start()])
+               for t in self.terms(m.group()) if not t.startswith("#")}
         if ask and kw:
             self.goal, self.goal_kw = ask, kw
 
@@ -761,8 +776,10 @@ class Guard:
                 # "I will get you a date for it", "it will be live by Friday"; "I will come back to you by Friday" is ours
                 # review round 7: the ready word counts only when it is said of them or of "it", never of our own
                 # message ("I can prepare a ready text for Bluebird by Friday" is our follow-up)
-                theirs = date_value(sent) and self._theirs_complete(sent, r.topic)
-                if (promised and ("#date" in st or theirs)) or (WILL_BE.search(sent) and theirs):
+                # review round 8: and only in a future frame, with a date that is not our own follow-up ("Brightpay
+                # is live, and I will send the recap tomorrow" is a true state and our follow-up)
+                theirs = self._their_date(sent) and self._theirs_complete(sent, r.topic)
+                if (promised and "#date" in st) or theirs:
                     out.append(r)
         done = self.done_subjects()
         if done and not question and self._in_progress(low, sents, i, done):
@@ -809,7 +826,33 @@ class Guard:
                 np.append(w)
             if self.own_work and any(self.own_work.fullmatch(w) for w in np):
                 continue                          # our own message to them
-            if set(np) & OBJ_PRON or (set(np) | self.terms(" ".join(np))) & topic:
+            if (set(np) & OBJ_PRON or (set(np) | self.terms(" ".join(np))) & topic) and self._future_frame(sent, m):
+                return True
+        return False
+
+    def _future_frame(self, sent: str, m) -> bool:
+        """Review round 8: the "ready / live" word of match m is said of the future in its own clause ("will be live",
+        "will have Bluebird live", "буде готовий", "запрацює", "ready by Friday"), not a present or past state
+        ("Bluebird is live", "запрацював 23.11")."""
+        cuts = [c.end() for c in CLAUSE_CUT.finditer(sent[:m.start()])]
+        nxt = CLAUSE_CUT.search(sent, m.end())
+        clause = sent[cuts[-1] if cuts else 0:nxt.start() if nxt else len(sent)]
+        if FUTURE_FRAME.search(clause) or FUTURE_FRAME.fullmatch(m.group()):
+            return True
+        # a deadline, not any day: "ready by Friday", "готовий до п'ятниці"; "went live on Monday" is a past state
+        dv = date_value(clause)
+        return bool(dv) and bool(DEADLINE.search(clause[:dv.start()])) and not self._past(clause)
+
+    def _their_date(self, sent: str) -> bool:
+        """Review round 8: the sentence names a date that is not our own follow-up: a date whose clause has "I will send
+        / update you / come back" before it is ours ("Bluebird is ready, I will update you on Friday")."""
+        for m in DATE_VALUE.finditer(sent):
+            g = m.group()
+            if g[0].isdigit() and "-" not in g:
+                parts = re.split(r"[./]", g)
+                if version_like(sent, m, parts[1].zfill(2) if "/" in g else parts[1], len(parts) > 2):
+                    continue
+            if not FOLLOWUP_DATE.search(CLAUSE_CUT.split(sent[:m.start()])[-1]):
                 return True
         return False
 
@@ -848,6 +891,8 @@ class Guard:
                 continue
             if words[0] in OBJ_YOU and all(w in OBJ_YOU or w in OBJ_PRON for w in words):
                 continue                          # "update you", "inform them"; "the client portal" is an object
+            if all(w in OBJ_PRON for w in words) and NEW_ISSUE.search(low):
+                continue                          # review round 8: "if anything else comes up, we will fix it"
             if is_fact(words):
                 return True
         return False

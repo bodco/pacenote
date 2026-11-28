@@ -15,17 +15,22 @@ Pacenote. Earlier versions are described in the commit messages and in
   `brief_rule` in the call's timing file); "today" and "yesterday" follow the date of the fact (otherwise the explicit
   date: "updated on March 12", and a version number such as "8.3" is never taken for a date); a fact done in the
   brief is never said as in progress, while a follow-up such as "I will update you on Monday" or "I will send the
-  report once it is done" stays; a date for other work next to a forbidden topic ("On Phase 4 let's talk
-  separately, I will send the recap by Friday"), and so is a value whose sentence names its own subject ("Phase 3
-  took 120 hours", "We spent 4 hours on Phase 2": a topic's number counts only next to its word) or a date for a
-  talk about the topic ("let's meet on Phase 4 next week"); "yesterday" is re-dated only in a sentence about the dated
+  report once it is done" stays, and so does "If anything else comes up, we will fix it"; a date for other work next
+  to a forbidden topic ("On Phase 4 let's talk separately, I will send the recap by Friday") is no slip, and neither
+  is a value whose sentence names its own subject ("Phase 3 took 120 hours", "We spent 4 hours on Phase 2": a topic's
+  number counts only next to its word) or a date for a talk about the topic ("let's meet on Phase 4 next week");
+  "up to date", "to date", "out of date", "at a later date", "the date filter", "терміново" and "термінал" name no
+  date ("We will keep the Phase 4 plan up to date" stays); a question passes, unless it says the forbidden hours or
+  price aloud; "yesterday" is re-dated only in a sentence about the dated
   fact itself ("Stripe closed the dispute yesterday" stays), and a person the brief writes in Cyrillic is never a
   dated subject; a value the brief gives on another topic passes only in its own unit ("29 USD" never allows
   "29 hours", the numbers of a date or a clock time allow nothing), and a date is found as "15.12.2026" and
   "2026-12-15" too, a yearless one taken nearest the call ("15.01" on a November call is next January); no date is
   promised for what the brief marks as waiting on others, also when its line names the vendor and its contact
-  ("No answer from David (Brightpay) yet"), and "ready" or "live" counts only when said of the vendor or of "it", so
-  your own message stays ("I can prepare a ready text for Brightpay by Friday"); the one free item of "nothing free
+  ("No answer from David (Brightpay) yet"), and "ready" or "live" counts only when said of the vendor or of "it", of
+  the future and with a date that is not your own follow-up, so your own message stays ("I can prepare a ready text
+  for Brightpay by Friday") and so does a true state next to it ("Brightpay is live, and I will send the recap
+  tomorrow"); the one free item of "nothing free
   beyond X" counts only in the promise's own sentence and never in a comparison ("at no cost, like we did with X" is
   cut); a question in the brief ("Is the webhook fixed?") or a need ("must be
   fixed") is no done fact; a "do not mention" item keeps its short words ("QA-баги", "креди на AI"), so a sentence
@@ -33,7 +38,8 @@ Pacenote. Earlier versions are described in the commit messages and in
   and `brief_guard_error` is logged once. The headline of an answer (and of a tip whose phrase is
   gone) is checked too, since the window shows it as the line to say. HELP NOW, typed questions and the wrap check
   only lose the sentence, never the card. When the other side opens the topic of the brief's goal, a card "🎯 Your
-  ask: ..." reminds you of it (not on an interview call). Text matching only, no extra AI call; without a brief
+  ask: ..." reminds you of it (not on an interview call; without a "Likely:" opener, and the people of the brief are
+  no words of its topic). Text matching only, no extra AI call; without a brief
   nothing changes. On that call 9 of 66 phrases change (8 sentences cut, 1 "yesterday" re-dated) and 3 of 10
   checked headlines lose the hours they named; no card is dropped.
   `python -m livetips_m0.brief_guard --md <call>.app.md` checks any saved call; the words of one meaning in both

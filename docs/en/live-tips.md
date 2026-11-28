@@ -3253,8 +3253,11 @@ side) is checked against the brief before it is shown:
   is cut. The exception of a free item counts only in the promise's own sentence, outside a comparison: "We will fix
   the images at no cost, like we did with the first update" and "The first update was at our cost. We will fix the
   images at no cost too" are cut, "We will cover the first update at no cost" and "it" right after it pass. A
-  sentence that only repeats the rule ("we do not mention it"), a question and a negated promise ("I will
-  not promise a date") pass. Who must not be told is no topic: "Do not tell the client", "Клієнту не казати" or
+  sentence that only repeats the rule ("we do not mention it"), a question about a date ("Can we set a date for
+  Phase 4?") and a negated promise ("I will not promise a date") pass; a question that says the forbidden hours or
+  price aloud ("Is the 30 hour estimate for Phase 4 okay?") is still cut. "Up to date", "to date", "out of date",
+  "at a later date", "the date filter", "терміново" and "термінал" name no date ("We will keep the Phase 4 plan up
+  to date" stays). Who must not be told is no topic: "Do not tell the client", "Клієнту не казати" or
   "Do not tell Mike about it" bans nothing by itself, while "Do not tell the client about the internal audit" bans
   the audit. A line with no topic of its own ("Do not name dates", "Do not promise dates") makes no rule, so it never
   cuts every date. A value the brief itself gives on another topic (the plan price) is no slip, in the same unit
@@ -3286,18 +3289,22 @@ side) is checked against the brief before it is shown:
   next to its fixed webhook) is not touched, and neither is a follow-up on other work for that service ("I will
   update you on it on Monday", "we are working on its documentation", "I will send the report once it is done"). A
   question in the brief ("Is the webhook fixed?", "Чи виправлено ...?") or a need ("must be fixed", "має бути
-  оновлено", "will be updated") is not a done fact: "The webhook is not fixed yet" stays.
+  оновлено", "will be updated") is not a done fact: "The webhook is not fixed yet" stays. "If anything else comes
+  up, we will fix it" after a done fact is about a new issue and stays.
 - **No date for what waits on others.** For what the brief says is waiting on someone else (a vendor that does not
   answer, "waiting for their approval", "outside our control") no phrase promises a date ("I will get you a date for
   it today"); your own follow-up ("I will come back to you by Friday") stays. Any one name of that line is enough: a
   line that names the vendor and its contact ("No answer from David (Brightpay) yet") covers "Brightpay will be live
-  by Friday" too. "Ready", "done" or "live" counts only when it is said of them or of "it" ("Brightpay will be
-  live by Friday", "we will have Brightpay live by Friday"); your own message stays ("I can prepare a ready text for
+  by Friday" too. "Ready", "done" or "live" counts only when it is said of them or of "it", of the future and with
+  a date that is not your own follow-up ("Brightpay will be live by Friday", "we will have Brightpay live by
+  Friday", "Brightpay is ready by Friday"); a true state next to your own dated follow-up stays ("Brightpay is live,
+  and I will send the recap tomorrow"), and so does your own message ("I can prepare a ready text for
   Brightpay by Friday", "I will have the Brightpay reminder ready by Friday"). The words for your own message are in
   `rules/diet.yaml > brief_guard > own_work`.
 - **Your goal.** When the other side opens the topic of the brief's goal (the "Goal" line, or the line that says
   "main goal"), a card "🎯 Your ask: ..." reminds you of it, at most once in 5 minutes. Not on your own line or a
-  teammate's, and not on an interview call.
+  teammate's, and not on an interview call. A hedge that opens the goal ("Likely:") is left out of the card, and the
+  people of the brief (in Latin or Cyrillic letters) are no words of its topic.
 
 When the whole phrase breaks a rule and the card has nothing else, the card is not shown; otherwise it comes without
 the cut sentence. The headline of an answer, and of a tip whose phrase is gone, is checked the same way (the window

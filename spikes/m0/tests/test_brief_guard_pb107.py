@@ -976,3 +976,90 @@ def test_our_own_ready_follow_up_for_a_waiting_vendor_stays(g, en):
     # their answer is what we wait for, never our own message
     for phrase in ("The Bluebird reply will be ready by Friday.", "Відповідь Bluebird буде готова до п'ятниці."):
         assert kept(g, phrase) == "", phrase
+
+
+# ---------- review round 7 ----------
+@pytest.mark.parametrize("phrase", [
+    "I will keep you up to date on Bluebird.", "We will keep the Phase 4 plan up to date.",
+    "The Phase 4 notes are up-to-date, and I will keep them so.",
+    "We will replace the Phase 4 docs that are out of date.",
+    "Everything we know to date on Bluebird is in the recap, I will send it.",
+    "We will add the date filter to the Phase 4 export.", "We will discuss Phase 4 at a later date.",
+    "Ми можемо терміново переглянути Фазу 4.", "Ми надішлемо оновлений термінал для Фази 4.",
+])
+def test_up_to_date_and_urgently_are_no_date(g, phrase):
+    """Blocker: "date" in "up to date" counted as a promised date, and the stem "термін" matched "терміново"
+    (urgently) and "термінал", so our own follow-up on the topic or on the vendor we wait on was cut. The lexicon now
+    leaves out "up to date", "to date", "out of date", "a later date" and "date filter / range / field", and takes the
+    noun forms of "термін" only (rules/diet.yaml > brief_guard > lexicon > date)."""
+    same(g, phrase)
+
+
+def test_a_promised_date_word_still_counts(g, en):
+    for phrase in ("We will commit to dates for Phase 4.",
+                   "It is a Phase 4 item, and we will come back with a plan and the date.",
+                   "Ми назвемо терміни для Фази 4.", "I will get you a date for Bluebird today."):
+        assert kept(g, phrase) == "", phrase
+    same(en, "We will keep the Boxwell export docs up to date.")
+    assert kept(en, "We will give you a release date for the Boxwell export.") == ""
+
+
+LIVE_BRIEF = """## Project context
+- **Brightpay:** Brightpay onboarding завершено 23.11.
+- **Fee plan:** Waiting for the reply from Brightpay on the fee plan.
+"""
+
+
+def test_a_true_state_of_the_vendor_next_to_our_dated_follow_up_stays(cfg, g):
+    """Blocker: "ready / done / live" said of the vendor we wait on counted with any date of the sentence, so a true
+    present state next to our own dated follow-up ("Brightpay is live, and I will send the recap tomorrow") was cut.
+    The word counts now only in a future frame of its own clause ("will be", "will have ... live", "буде", "запрацює",
+    a coming date in the same clause), and a date of our own follow-up ("I will send ... tomorrow") is never theirs."""
+    guard = bg.Guard(LIVE_BRIEF, DAY, cfg)
+    assert "brightpay" in guard.done_subjects() and any(r.kind == "outside" for r in guard.rules)
+    for phrase in ("Brightpay is live, and I will send the recap tomorrow.",
+                   "Brightpay is live since 23.11, I will send you the recap tomorrow.",
+                   "Brightpay onboarding is done, and I will send you the summary on Friday.",
+                   "Brightpay is ready on their side, I will update you on Friday.",
+                   "Brightpay is working again, I will update you on Monday.",
+                   "Brightpay запрацював 23.11, я надішлю підсумок завтра.",
+                   "Brightpay will be live, and I will send the recap tomorrow.",
+                   # a weekday of a past or present state is no deadline: only "by / before / until / до" makes one
+                   "Brightpay went live on Monday.", "Brightpay has been live since Monday.",
+                   "Brightpay fixed it on Friday.",
+                   "Brightpay is live since Monday, I will send you the recap tomorrow."):
+        same(guard, phrase)
+    same(g, "Bluebird is live, and I will send the recap tomorrow.")
+    for phrase in ("Brightpay will be live by Friday.", "We will have Brightpay live by Friday.",
+                   "The Brightpay fee plan will be ready by Friday.", "Brightpay is ready by Friday.",
+                   "Brightpay запрацює до п'ятниці.", "Brightpay буде готовий до п'ятниці."):
+        assert kept(guard, phrase) == "", phrase
+
+
+def test_a_new_issue_we_will_fix_is_no_done_fact(g):
+    """Round 7 (non-blocking): "If anything else comes up, we will fix it" after a done fact read "it" as the fact."""
+    same(g, "Gatewall is updated. If anything else comes up, we will fix it.")
+    same(g, "Gatewall is updated. Якщо щось ще з'явиться, ми це виправимо.")
+    assert kept(g, "We will patch Gatewall now.") == ""
+    assert kept(g, "Gatewall is updated. We will fix it again.") == "Gatewall is updated."
+    assert kept(g, "Gatewall is updated. We will fix it, it should take another day.") == "Gatewall is updated."
+
+
+def test_a_question_that_names_the_value_is_still_cut(g):
+    """Round 7 (non-blocking): the docs said every question passes. A question passes for a date or a promise, but one
+    that says the forbidden hours or price aloud is cut (the docs now say so)."""
+    assert kept(g, "Is the 30 hour estimate for Phase 4 okay?") == ""
+    same(g, "Can we set a date for Phase 4?")
+
+
+def test_the_goal_card_has_no_hedge_and_no_people(cfg):
+    """Round 7 (non-blocking): the goal kept a "Likely:" opener of the brief and a Cyrillic name among its words."""
+    brief = ("## Header\n- **Our side:** Емілі, Sarah [1]\n\n"
+             "**Мета:** Likely: погодити з Емілією окремий погодинний support-контракт.\n")
+    guard = bg.Guard(brief, DAY, cfg)
+    assert guard.goal.startswith("погодити з Емілією")
+    assert not {t for t in guard.goal_kw if t.startswith("емілі")}
+    assert guard.goal_hit("Can we talk about an hourly support contract?")
+    # a name on no people line, and a topic word written with a capital, which stays
+    other = bg.Guard("**Мета:** Погодити з Девідом погодинну Підтримку.\n", DAY, cfg)
+    assert not {t for t in other.goal_kw if t.startswith("девід")} and "#support" in other.goal_kw

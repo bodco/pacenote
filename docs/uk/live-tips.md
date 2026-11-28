@@ -3273,8 +3273,11 @@ python -m livetips_m0.topic_gate --md <project folder>/live/<date>-<title>/<call
   вирізається. Виняток безкоштовного пункту рахується лише в реченні самої обіцянки і поза порівнянням: "We will fix
   the images at no cost, like we did with the first update" і "The first update was at our cost. We will fix the
   images at no cost too" вирізаються, "We will cover the first update at no cost" і "it" одразу після нього
-  проходять. Речення, що лише повторює правило ("ми про це не згадуємо"), питання і заперечена обіцянка ("I will
-  not promise a date") проходять. Той, кому не можна казати, не тема: "Do not tell the client", "Клієнту не
+  проходять. Речення, що лише повторює правило ("ми про це не згадуємо"), питання про дату ("Can we set a date for
+  Phase 4?") і заперечена обіцянка ("I will not promise a date") проходять; питання, що вголос називає заборонені
+  години чи ціну ("Is the 30 hour estimate for Phase 4 okay?"), все одно вирізається. "Up to date", "to date", "out
+  of date", "at a later date", "the date filter", "терміново" і "термінал" не називають дати ("We will keep the
+  Phase 4 plan up to date" лишається). Той, кому не можна казати, не тема: "Do not tell the client", "Клієнту не
   казати" чи "Do not tell Mike about it" самі нічого не забороняють, а "Клієнту не казати про внутрішній аудит"
   забороняє аудит. Рядок без власної теми ("Дат не називати", "Do not promise dates") не дає правила, тож ніколи не
   вирізає кожну дату. Значення, яке бриф сам дає для іншої теми (ціна плану), не порушення, лише в тій самій
@@ -3305,18 +3308,22 @@ python -m livetips_m0.topic_gate --md <project folder>/live/<date>-<title>/<call
   платіжного сервісу поруч із його виправленим вебхуком), не чіпається, як і follow-up щодо іншої роботи для цього
   сервісу ("I will update you on it on Monday", "we are working on its documentation", "I will send the report
   once it is done"). Питання в брифі ("Is the webhook fixed?", "Чи виправлено ...?") чи потреба ("must be fixed",
-  "має бути оновлено", "will be updated") не зроблений факт: "The webhook is not fixed yet" лишається.
+  "має бути оновлено", "will be updated") не зроблений факт: "The webhook is not fixed yet" лишається. "If anything
+  else comes up, we will fix it" після зробленого факту говорить про нову проблему і лишається.
 - **Без дати для того, що чекає на інших.** Для того, що за брифом чекає на когось іншого (вендор, що не відповідає,
   "чекаємо на їхню відповідь", "поза нашим контролем"), жодна фраза не обіцяє дату ("I will get you a date for it
   today"); ваш власний follow-up ("I will come back to you by Friday") лишається. Досить будь-якого одного імені
   з цього рядка: рядок, що називає вендора і його контакт ("Відповіді David (Brightpay) ще немає"), покриває і
-  "Brightpay will be live by Friday". "Ready", "done" чи "live" рахується, лише коли сказано про них чи про "it"
-  ("Brightpay will be live by Friday", "we will have Brightpay live by Friday"); ваше власне повідомлення лишається
+  "Brightpay will be live by Friday". "Ready", "done" чи "live" рахується, лише коли сказано про них чи про "it",
+  про майбутнє і з датою, що не є вашим власним follow-up ("Brightpay will be live by Friday", "we will have
+  Brightpay live by Friday", "Brightpay is ready by Friday"); правдивий стан поруч із вашим власним датованим
+  follow-up лишається ("Brightpay is live, and I will send the recap tomorrow"), як і ваше власне повідомлення
   ("I can prepare a ready text for Brightpay by Friday", "I will have the Brightpay reminder ready by Friday").
   Слова для вашого власного повідомлення лежать у `rules/diet.yaml > brief_guard > own_work`.
 - **Ваша мета.** Коли інша сторона відкриває тему мети брифу (рядок "Мета" чи рядок, де сказано "головна мета"),
   картка "🎯 Твоя мета: ..." нагадує про неї, не частіше ніж раз на 5 хвилин. Не на вашу репліку, не на репліку
-  колеги і не на дзвінку-співбесіді.
+  колеги і не на дзвінку-співбесіді. Обережне слово на початку мети ("Likely:") у картку не йде, а люди брифу
+  (латиницею чи кирилицею) не слова її теми.
 
 Коли вся фраза порушує правило і в картці більше нічого немає, картка не показується; інакше вона приходить без
 вирізаного речення. Заголовок відповіді, а також підказки, фраза якої зникла, перевіряється так само (вікно показує
