@@ -33,8 +33,8 @@ from . import search as SE
 from . import store as S
 
 RULES_DIR = Path(__file__).resolve().parents[4] / "rules"
-PREP_DEFAULTS = {"chars": 12000, "chars_with_headers": 15000, "items": 20, "linked": 10, "passages": 4,
-                 "topic_sentences": 6, "topics": 2, "seeds": 12, "hops": 2, "nodes": 40, "roots": 6, "frontier": 6,
+PREP_DEFAULTS = {"chars": 12000, "chars_with_headers": 15000, "items": 20, "linked": 12, "passages": 4,
+                 "topic_sentences": 6, "topics": 2, "seeds": 12, "hops": 2, "nodes": 40, "roots": 12, "frontier": 6,
                  "k": 40, "ms": 3000, "per_source": 2, "reason_chars": 160, "quote_chars": 300, "passage_chars": 900,
                  "source_chars": 100, "sentence_chars": 400, "stale_days": 3, "embed_timeout_s": 2}
 PARENT_ID = "s-evidence"
@@ -638,7 +638,11 @@ def select(store: Optional[S.Store], *, meeting: dict, scope: Optional[dict], as
                 if cl.get("status") == "suggestion":
                     continue
                 cands.append(dict(cl, via="seed", root=s["id"], path=[], open=s.get("kind") == "task"))
-        hop, meta, stats = walk(store, [s["id"] for s in sd], k=10 ** 6, hops=int(P["hops"]), roots_cap=int(P["roots"]),
+        # walk roots (PB-53-S2B): the people on the invite first, then the other seeds in seed order; the call is with
+        # them, and a series' own tasks are mostly in the Tracker already. Only the walk's order changes: the seeds,
+        # their claims and the topic query keep the order of 5.2 step 2. roots = seeds, so every seed is walked.
+        roots = [s["id"] for s in sd if s.get("kind") == "person"] + [s["id"] for s in sd if s.get("kind") != "person"]
+        hop, meta, stats = walk(store, roots, k=10 ** 6, hops=int(P["hops"]), roots_cap=int(P["roots"]),
                                 frontier_cap=int(P["frontier"]), keep=keep,
                                 nodes=max(1, int(P["nodes"]) - cards["n"]) if P["nodes"] else 0,
                                 deadline=deadline, ctx=ctx, suggestions=False, names=names)

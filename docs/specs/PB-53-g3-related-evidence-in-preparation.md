@@ -374,7 +374,9 @@ nothing, silently, and a file the PM unticked would come back. S1 adds one conve
    path (seed, edges, end entity). All calls use the prepared context of step 0. The walk keeps `hop_items`' order
    (`run.py:1058-1088`): roots in seed order, for each root its card's edges in the order `entity_card` returns them
    (skipping `same_as` and entities already seen), then the new neighbours' claims newest first, the next frontier
-   capped; the roots cap, the frontier cap and `k` are parameters (the bench passes its own 6, 6 and `k`), and the
+   capped; the roots cap, the frontier cap and `k` are parameters (the bench passes its own 6, 6 and `k`; since
+   PB-53-S2B the product walks every seed, `prep.roots` 12, with the people on the invite first and the other seeds in
+   seed order, measured in `docs/en/bench/g0-baseline.md`), and the
    `keep` predicate of step 4 drops a taken item before the walk's `k` cut (the bench passes none). It also
    stops on a **count**: at most `prep.nodes` (40) entity cards per selection, so the cut is deterministic and the
    same on every run. `ms` is only a safety stop, checked before
@@ -443,12 +445,14 @@ confirmation are shown as one item with both rows, confirmation first (G2 sectio
 
 | Section of the block | Items | Characters per item (rendered) |
 |---|---|---|
-| Linked facts (seed claims and hops) | at most 10 | reason up to 160, quote up to 300 (the store's quote cap), source and date up to 100: about 560 |
+| Linked facts (seed claims and hops) | at most 12 (10 until PB-53-S2B) | reason up to 160, quote up to 300 (the store's quote cap), source and date up to 100: about 560 |
 | Related passages (snippets from the text search) | at most 4 | reason up to 160, passage cut at a line end at 900, source and date up to 100: about 1,160 |
 | Topic summaries (derived, labelled) | at most 6 sentences of at most 2 topics | sentence up to 400 (the S4 cap): about 460 |
 | Whole block | at most 20 items | **12,000 characters** |
 
-With every section full the items would need about 5,600 + 4,640 + 2,760 = 13,000 characters, so the
+Since PB-53-S2B the section limits add up to 22 items (12 + 4 + 6) against the 20-item cap, so with every section
+full up to 2 topic sentences give way (facts come first in the cut).
+With every section full the items would need about 6,720 + 4,640 + 2,760 = 14,120 characters, so the
 12,000-character cap binds first and cuts from the lowest score up. B-prep (5.2, `parts=("text",)`) fills the same
 12,000 characters with passages only: at about 1,160 characters each that is about 10 passages, so B and C are equal
 in characters, not in item count. The budget is in `rules/evidence.yaml` under a
@@ -1369,7 +1373,7 @@ core: full review every round).
 1. G3 додає до збірки Meeting Sheet блок повʼязаних доказів зі сховища G2, усе за прапорцем `evidence_store`; без прапорця жоден байт промпту не змінюється.
 2. Блок будується один раз у Python до вибору маршруту, тож, коли він є в промпті, він однаковий байт у байт на всіх шести маршрутах AI; після перемикання ланцюжка рішення "є чи пропущено" ухвалюється знову для маршруту, що будує; це перевіряють тести на всіх шести маршрутах і на перемиканні code на local.
 3. Відбір без жодного виклику моделі: зерна (відкриті пункти серії, рішення останніх дзвінків, люди із запрошення), до двох кроків графом, текстовий пошук, підсумки тем з позначкою "не доказ".
-4. Бюджет фіксований і рахується за кількістю, не за часом: до 12 000 символів тексту і 20 елементів (10 фактів, 4 уривки, 6 речень підсумку), разом із заголовками джерел до 15 000 символів; це 1.9-4.7% проходу на хмарних маршрутах і 9-14% на локальній моделі; джерела і план A блок не змінює, а якщо не вміщується, на цьому маршруті його пропущено цілком.
+4. Бюджет фіксований і рахується за кількістю, не за часом: до 12 000 символів тексту і 20 елементів (12 фактів, до PB-53-S2B 10, 4 уривки, 6 речень підсумку), разом із заголовками джерел до 15 000 символів; це 1.9-4.7% проходу на хмарних маршрутах і 9-14% на локальній моделі; джерела і план A блок не змінює, а якщо не вміщується, на цьому маршруті його пропущено цілком.
 5. Кожен елемент має цитату, локатор, дату і рядок причини, побудований зі шляху в графі, без моделі; у Sources один батьківський рядок і рядок на кожен елемент, PM може зняти елемент або файл (шлях у будь-якій формі перетворюється на id джерела сховища); те, що вже є в A (файли і пункти Tracker за id задач), у блок не повторюється і вибуває ще до обрізання пошуку.
 6. Знімок для живого дзвінка лежить в Application Support (ніколи в папці проєкту), читається без мережі; прихований дзвінок, відкликаний документ, видалений файл чи відхилення PM прибирають зі знімка і елементи, і імена, що трималися лише на цьому джерелі; окремий реєстр (ledger) на кожен дзвінок без тексту памʼятає, на яких джерелах тримається кожен рядок аркуша, тож назва прихованого дзвінка зникає і з рядків, які пізніше оновлення лише зберегло.
 7. Порожнє, часткове, застаріле чи недоступне сховище: збірка йде як сьогодні (промпт байт у байт, якщо елементів немає), а Sources каже чому.

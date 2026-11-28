@@ -467,6 +467,73 @@ row's text, not the items. The `fb-links-only` case is that store with its extra
 copies of the store, so a hide or a store change never reaches the other measures. Run time with both sets (the
 results' `seconds`): A 16 s (the `prep` block 9 s, no build-level runs), B 92 s (80 s), C 119 s (92 s).
 
+## G3 S2B: walk roots and the linked limit tuned on the 12.4 gate (2026-11-28)
+
+PB-53-S2B tunes the selection on the measured 12.4 gate, one change at a time. Two product settings change in
+`rules/evidence.yaml` `prep:` (and `related.PREP_DEFAULTS`): `roots` 6 to 12 (every seed is a walk root) and `linked`
+10 to 12 (the "Linked facts" section). One order changes in `related.select`: the walk starts from the people on the
+invite, then the other seeds in seed order. The seeds themselves, their claims and the topic query keep the order of
+spec 5.2 step 2. The bench's own walk arguments (6, 6, k) are unchanged, so every gold v2 column stays. The gold is
+unchanged (same `gold_sha256`), and so is the gate.
+
+**Starting point.** The "C 3 of 9" in the S2B brief is the selection without the taken list (`prep.selection`). The
+gate is measured through the build, and there C already found 7 of 9 hop facts (B 0 of 9), so the hop line passed
+before this step. Four other lines failed: v1 coverage, reason validity, PM choices and the ledger case.
+
+Variants (prep gold, through the build; small and scale gave the same counts wherever both were run):
+
+| Variant | Sets | C hop facts | Reason valid | PM rows | Failing 12.4 lines per set |
+|---|---|---:|---:|---:|---|
+| main (`-pb53s2r12`): roots 6, linked 10, seed order | both | 7/9 | 6/7 | 0/3 | 4: v1, reason, PM, ledger |
+| roots 12 only | small | 7/9 | 6/7 | 0/3 | 4 (Mike is walked; his 3 one-hop items fill the linked places and the two hop facts rank 11th and 12th) |
+| linked 12 only | both | 7/9 | 6/7 | 0/3 | 4 (Mike is still the 8th seed, never walked) |
+| roots 12 and linked 12 | both | 9/9 | 8/9 | 3/3 | 3: v1, reason, ledger |
+| people first (seed list reordered), roots 6, linked 12 | both | 9/9 | 9/9 | 3/3 | 2: v1, ledger |
+| people first in the walk only, roots 6, linked 12 | both | 9/9 | 9/9 | 3/3 | 2: v1, ledger |
+| **kept: roots 12, people first in the walk only, linked 12** | both | **9/9** | **9/9** | **3/3** | **2: v1, ledger** |
+
+Roots 12 and roots 6 give the same numbers once the people on the invite walk first. Roots 12 stays because spec 5.2
+step 3 walks "from each seed": with 6 roots, a series with 2 people on the invite and 4 open tasks would never walk
+its decisions or the entities its note names (those seeds come last), and the walk is still capped by `nodes` (40
+cards; the most any target used here is 20).
+
+B-prep is 0 of 9 in every variant (B has no seeds and no walk), so the hop line reads C 9 of 9 against B + 4 = 4:
+**PASS on both sets**. Why the walk order also fixes the reason line: with the series' task first, `pg-tax-rates` is
+reached from the task "send a sample invoice file for item 13", whose long name the path repeats, and the 160
+character cut removed the path's end ("Globex tax engine"). Walking Sarah (on the invite) first reaches Globex item
+13 from her: "Linked to Sarah (Sarah is on the invite) through: Sarah -> owns -> Globex item 13 -> depends_on ->
+Globex tax engine". The reason format and its limit are unchanged, so a hop reached first from a seed with a long name
+can still lose its path's end to the cut; on this gold no hop fact does, and the format is a follow-up, not part of
+this step. A second side effect: the section limits now add up to 22 (12 linked, 4 passages, 6 topic sentences)
+against the 20-item cap, so with every section full up to 2 topic sentences lose their place (facts come first). No
+target came near it (C at most 16 items).
+
+Results: `results/{A,B,C}-2026-11-28-pb53s2b.json` (both sets). A deep diff of each against `-pb53s2r12`, leaving
+out the `prep` block, the label and the timing fields, is empty: **A, B and C unchanged**. Prep block, small set
+(scale in brackets where it differs): selection without the taken list C 4 of 9 (was 3), B 0 of 9; C's block at most
+16 items, 3,818 chars (3,855), 6,000 with headers (6,032), B's at most 20 items, 5,549 chars (6,063); most prompt
+growth 6,216 (6,248) of the allowed 15,300; quotes
+valid B 48/48 (60/60), C 54/54 (63/63); scale selection p95 B 83.2 ms, C 100.7 ms; client, future and excluded
+leaks 0. The 12.4 gate still fails on 2 lines per set (of 17 on the small set, 18 on the scale set with its
+selection p95), the same 2 on both sets:
+
+- **Prep coverage v1, C 18 of 20** (A 16, B 19, scale B 17). C misses `w-freeze` (Acme weekly) and
+  `t-item13-waiting` (Acme technical sync). Both are text hits that the per-source limit cuts (2 items per store
+  source, spec 5.3), not the walk or the linked limit: in the v1 Acme weekly build `w-freeze` ("Acme has a change
+  freeze from December 15", rank 1.96) comes after the 2 items its source already holds, with two more items of that
+  source ranked above it (2.28); in the v1 Acme technical sync build "So item 13 is waiting for client confirmation."
+  (rank 1.35) comes after its source's 2 items (3.5 and 2.35). Reaching either means a per-source rule change, which
+  this step does not measure or make; it is a follow-up for the tech lead.
+- **Snapshot after revoke, ledger case (rv-ledger)**: its X, "Will do, every Monday.", is said only in the Oct 27
+  Acme weekly call, whose notes and transcript are series sources A already reads. So the build drops X as taken
+  ("drop what preparation already has", spec 5.2 step 6) and the row's `present_before` cannot hold through the
+  build. The state-only and log-then-compact cases pass. The fix is a new gold version with an X the build selects
+  and that rests on one call outside A's sources. That is a gold rework of row 4, not of a hop chain, so it is left to
+  a next task.
+
+No hop chain was reworked: every chain starts at a person on the invite or at an entity the call's note names, which
+a real request would rank as a seed.
+
 ## PB-73: client scope after the call (variant A, 2026-11-25)
 
 The register written from the after-call notes now takes the call's client from the client scope its Meeting Sheet
