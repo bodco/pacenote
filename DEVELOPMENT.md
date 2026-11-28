@@ -19,6 +19,8 @@ place, [`rules/`](rules/), which both read.
 | `Fixtures/` | synthetic demo call used by the tests |
 | `telemetry/` | the Cloudflare Worker and D1 schema behind the optional Help improve Pacenote (see Telemetry below) |
 | `docs/` | the guide in English and Ukrainian (`docs/en`, `docs/uk`, kept in step) and the team design |
+| `design/themes/` | the theme source, the only copy (see Design package and themes below) |
+| `Packages/PacenoteDesign/` | the themes and the shared SwiftUI components as a versioned Swift package |
 
 ## Names
 
@@ -40,7 +42,7 @@ Everything a person sees says Pacenote: the app name, the menu bar, windows, not
 
 ## The tips window (0.8)
 
-`app/Resources/tips/`: `index.html`, `tokens.css` (the design tokens, the same values as `PacenoteTheme.swift`),
+`app/Resources/tips/`: `index.html`, `tokens.css` (the design tokens, the same values as `PacenoteTheme.swift` in `Packages/PacenoteDesign`),
 `tips.css`, `tips.js` (the window: hero card, Earlier, agenda, On me, transcript, brief, presentation, compact mode)
 and `feed.js`. The recorder and the tips engine still write the item stream the skill's window reads
 (`<stem>.app.tips.jsonl`), and the app still pushes it with `addItems`, `setStatus`, `addTranscript`, `setSpeakers`,
@@ -641,6 +643,43 @@ Get ready. How to check it on a real Mac: use those screens, then `grep "stall:"
   `SheetFiles.earlier` is kept 3 s per call like `path`.
 - **Checks.** CoreChecks `responsivenessPB99` (the gate, the 250 ms budget, the log line, the prep completion running
   once, no sync `launch` in Home, the auto-start banner, the call page and Get ready).
+
+## Design package and themes (PB-144)
+
+One source, one generator, one package. In Ukrainian: [Packages/PacenoteDesign/README.uk.md](Packages/PacenoteDesign/README.uk.md).
+
+- **Source.** `design/themes/` holds the themes, the only copy in git: `_themes.js` (Roadbook, Broadsheet),
+  `themes.volya.js` (Volya) and `_web.js` (Classic on the web, the web-only radii and type). Each style has Light and
+  Dark. Classic in the app is hand-written in `PNTheme.swift` (the look before the redesign) and is not generated.
+- **Generator.** `python3 scripts/gen-theme.py` writes `Packages/PacenoteDesign/Sources/PacenoteDesign/PNTheme+Tokens.swift`,
+  the generated block of `app/Resources/tips/tokens.css`, the web console theme `design/themes/web/theme.css` and
+  `design/themes/web/webtheme_tokens.py`, and `Packages/PacenoteDesign/themes.lock`. `--check` exits 1 when any of
+  them is out of date; `tools/tests/test_design_package.py` and `test_theme_volya.py` run it.
+- **Version.** The package version is `Packages/PacenoteDesign/VERSION` with a section per version in its
+  `CHANGELOG.md`. A changed source under an unchanged version stops the generator (exit 2): bump the version, add the
+  section, run it again. A bumped version without its `## VERSION` section in the package `CHANGELOG.md`, or a missing
+  or unreadable `themes.lock`, stops it too. So a new theme reaches a client app only with a new version.
+- **Package.** `Packages/PacenoteDesign` has `PNTheme`, `PNStyle`, `PNThemeModel`, `PN` (colours, radii, spacing,
+  type), the button styles, `PNBadge`, the cards (`ltCard`, `IconTile`, `WindowHeader`, `LTPrimaryButton`), the text
+  roles and the mark (`RouteMark`, `PacenoteSymbol`, `PacenoteWordmark`, `Brand`). The app depends on it by path
+  (`app/Package.swift`) and re-exports it once (`@_exported import PacenoteDesign` in `main.swift`), so app files need
+  no import. Still in the app: Pacenote screens, the spinner, the level bars, the menu bar icon, the own controls
+  (`PNControls.swift`) and the Volya component kit (`Volya/VolyaComponents.swift`, which uses the app's strings and
+  spinner; a later step). The package has no font files: the app's are in `app/Resources/Fonts`, and `main.swift` adds the sources'
+  folder to `PNFonts.directories` for runs outside the bundle.
+- **Tags.** A package release is tagged `design-vMAJOR.MINOR.PATCH` in this repo (the app's tags stay `vX.Y.Z`). A
+  client app pins a checkout of the repo at that tag and depends by path, or uses a mirror made with
+  `git subtree split --prefix Packages/PacenoteDesign` and tagged `MAJOR.MINOR.PATCH` (SwiftPM needs `Package.swift`
+  at a repository root for a URL dependency). Details in the package README.
+- **Server.** The server's `scripts/gen-web-theme.py` builds the same two web files from the same two sources. The
+  one-line change there: its source folder default becomes this repo's `design/themes`
+  (`REPO.parent / "app" / "design" / "themes"` in the workspace layout, or `PACENOTE_REDESIGN_SRC`). Its output then
+  equals `design/themes/web/` except the header comment; the alternative is to copy the two generated files.
+- **Boards.** The canvas board generator is `design/boards/build.py`. It embeds `design/themes/_themes.js` in every
+  board, and an `%%INCLUDE(name)%%` of a file that exists in `design/themes/` (the web boards include `_web.js`) is
+  read from the repo, not from the board sources:
+  `python3 design/boards/build.py --src <folder with NAME.src.html> --out <folder> NAME...`. The board sources stay
+  with the boards.
 
 ## Build cache
 

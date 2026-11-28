@@ -8,6 +8,7 @@ APP = ROOT / "app"
 TIPS_CSS = (APP / "Resources" / "tips" / "tips.css").read_text()
 TIPS_JS = (APP / "Resources" / "tips" / "tips.js").read_text()
 SRC = APP / "Sources" / "LiveTips"
+PKG = ROOT / "Packages" / "PacenoteDesign" / "Sources" / "PacenoteDesign"   # PB-144: themes and shared components
 MARK = "PB-76 (Volya theme 3/4)"
 
 
@@ -147,7 +148,7 @@ def test_recording_picker_is_rounded_with_a_2pt_accent_row_in_volya():
 
 
 def test_volya_radius_helper_keeps_the_other_styles():
-    t = (SRC / "PacenoteTheme.swift").read_text()
+    t = (PKG / "PacenoteTheme.swift").read_text()
     assert "static func r(_ v: CGFloat, volya: CGFloat) -> CGFloat { isVolya ? volya : r(v) }" in t
     assert "static func r(_ v: CGFloat) -> CGFloat { classicLook ? v : 0 }" in t     # unchanged
 

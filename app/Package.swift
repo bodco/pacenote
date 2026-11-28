@@ -12,10 +12,13 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.6.0"),
+        // PB-144: the themes and the shared SwiftUI components (Packages/PacenoteDesign), by path from this repo
+        .package(path: "../Packages/PacenoteDesign"),
     ],
     targets: [
         .target(name: "LiveTipsCore"),
-        .executableTarget(name: "LiveTips", dependencies: ["LiveTipsCore", .product(name: "Sparkle", package: "Sparkle")],
+        .executableTarget(name: "LiveTips", dependencies: ["LiveTipsCore", .product(name: "Sparkle", package: "Sparkle"),
+                                                           .product(name: "PacenoteDesign", package: "PacenoteDesign")],
                           linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]),
         .executableTarget(name: "CoreChecks", dependencies: ["LiveTipsCore"]),
     ]
