@@ -8307,6 +8307,29 @@ func salesMethodEverywherePB111() {
     expect(SalesMethod.staleBlock(call: nil, block: "bant") == nil, "PB-111: Sales off, no note")
 }
 salesMethodEverywherePB111()
+do {   // PB-135: after Solo -> Team Settings lists one current plan
+    let solo = PacenoteServer.Org(id: "p1", name: "Mike", kind: "personal", role: "owner", plan: "solo")
+    let team = PacenoteServer.Org(id: "t1", name: "Acme", kind: "team", role: "owner", plan: "team")
+    let before = PacenoteServer.Me(email: "mike@example.com", name: "Mike", orgs: [solo])
+    let after = PacenoteServer.Me(email: "mike@example.com", name: "Mike", orgs: [solo, team], defaultOrgID: "t1")
+    expect(before.currentPlanOrg?.plan == "solo", "pb135: Solo alone shows Solo")
+    expect(after.currentPlanOrg?.plan == "team", "pb135: after the switch the current plan is Team, not Solo")
+    // starting a team does not move the default (server org_create_team): the default stays personal
+    let kept = PacenoteServer.Me(email: "mike@example.com", name: "Mike", orgs: [solo, team], defaultOrgID: "p1")
+    expect(kept.currentPlanOrg?.id == "t1", "pb135: default still personal, the new team is the current plan")
+    // already a member of Acme, then starts Beta: one current plan, not two team rows
+    let beta = PacenoteServer.Org(id: "t2", name: "Beta", kind: "team", role: "owner", plan: "business")
+    let acme = PacenoteServer.Org(id: "t1", name: "Acme", kind: "team", role: "member", plan: "team")
+    let two = PacenoteServer.Me(email: "mike@example.com", name: "Mike", orgs: [solo, acme, beta], defaultOrgID: "p1")
+    expect(two.currentPlanOrg?.id == "t2", "pb135: with two teams and a personal default, the newest team is current")
+    var onAcme = two; onAcme.defaultOrgID = "t1"
+    expect(onAcme.currentPlanOrg?.id == "t1", "pb135: a team default is the current plan")
+    // from the server's /v1/me shape (personal first, then by creation; default_org_id = personal)
+    let parsed = PacenoteServer.me(["user": ["email": "mike@example.com"], "default_org_id": "p1", "organizations": [
+        ["id": "p1", "kind": "personal", "plan": "solo"], ["id": "t1", "kind": "team", "name": "Acme", "plan": "team"]]])
+    expect(parsed?.currentPlanOrg?.id == "t1", "pb135: /v1/me after Solo to Team gives Team as the current plan")
+    expect(PacenoteServer.Me(email: "", name: "", orgs: []).currentPlanOrg == nil, "pb135: no organization, no plan row")
+}
 await companyPlaybookPB118()     // PB-118 + PB-133: CompanyPlaybookChecks.swift
 /// PB-99 (owner 25.11): a second click while an action is pending starts nothing; a main-thread delay over 250 ms is a stall.
 func responsivenessPB99() {

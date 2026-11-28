@@ -4169,6 +4169,7 @@
  "plan.fallback": "Plan info could not be checked. The Solo plan applies until Pacenote reaches the server.",
  "plan.beta": "Beta: all plans are free",
  "plan.beta.note": "Prices are planned and may change. You will hear from us {days} days before any plan costs money.",
+ "plan.current": "Current plan",
  "plan.unknown": "Plan not known yet",
  "plan.request": "Request another plan",
  "plan.request.help": "Opens the organization's Plan page in the console",
