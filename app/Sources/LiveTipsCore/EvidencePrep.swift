@@ -331,16 +331,20 @@ public enum EvidenceSourcesText {
     /// went off); the row then says what the sheet holds.
     public static func parent(snap: EvidenceSnapshot?, parent: SheetSource, children: [SheetSource], locale: String = "en",
                               tz: TimeZone = .current) -> [Line] {
+        // S5: the facts the revoke removed from this sheet, read from the sheet (the snapshot may be gone by then)
+        let facts: [Line] = (parent.removedFacts ?? 0) > 0
+            ? [Line(parent.removedFacts == 1 ? "ev.src.factsRemoved.one" : "ev.src.factsRemoved", ["n": "\(parent.removedFacts ?? 0)"])] : []
         guard let snap = snap else {
             if parent.readiness == "off" { return [Line("ev.src.off")] }
             let used = children.filter { $0.used != .skipped }
             var out: [Line] = []
             if !used.isEmpty { out.append(count(used.count, used.compactMap(\.sizeTokens).reduce(0, +), locale: locale)) }
+            out += facts
             out.append(Line("ev.src.notSaved"))
             return out
         }
         var out = readiness(snap.readiness, client: snap.client, locale: locale, tz: tz)
-        if ["off", "unavailable", "empty"].contains(snap.readiness.cls) { return out }
+        if ["off", "unavailable", "empty"].contains(snap.readiness.cls) { return out + facts }
         let live = children.filter { c in snap.items.contains { $0.itemID == (c.itemID ?? "") } }
         if !live.isEmpty { out.append(count(live.count, live.compactMap(\.sizeTokens).reduce(0, +), locale: locale)) }
         else if snap.items.isEmpty && snap.removed.isEmpty { out.append(Line("ev.src.none")) }
@@ -353,6 +357,7 @@ public enum EvidenceSourcesText {
             guard let n = byWhy[code] else { continue }
             out.append(Line((n == 1 ? "ev.src.removed.one." : "ev.src.removed.") + code, ["n": "\(n)"]))
         }
+        out += facts
         if !snap.removed.isEmpty { out.append(Line("ev.src.restored")) }
         return out
     }

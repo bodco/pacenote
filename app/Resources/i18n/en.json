@@ -4889,6 +4889,8 @@
  "ev.src.removed.rejected": "{n} items were removed: you rejected them.",
  "ev.src.removed.one.unknown": "1 item was removed: its source is no longer available.",
  "ev.src.removed.unknown": "{n} items were removed: their source is no longer available.",
+ "ev.src.factsRemoved": "{n} facts were removed with their source.",
+ "ev.src.factsRemoved.one": "1 fact was removed with its source.",
  "ev.src.restored": "Refresh preparation to include restored sources.",
  "ev.src.lines": "lines {n}",
  "ev.wiz.title": "Related evidence (project memory)",

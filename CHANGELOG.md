@@ -5,6 +5,15 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Project memory in call preparation: a fact goes with its removed source (GraphRAG G3 S5, PB-53).** Still behind
+  the flag `evidence_store` (off by default); with it off nothing changes. With it on, when a call is hidden, a
+  document loses access, a file is deleted or you reject an item after a Meeting Sheet was built, every fact of the
+  sheet that rests only on removed project memory items is taken out at once: from the sheet, from every saved
+  version, and from its Markdown copy, live brief, cards, facts and agenda, on your Mac with no AI request. A fact
+  that also cites another source stays as it was, and the Sources tab says "1 fact was removed with its source."
+  (English and Ukrainian). A fact that disagreed with a removed fact or was replaced by it is marked "check", and
+  the next Refresh still builds. The copy a call takes next to its transcript when it starts (also a call in progress) is
+  not changed yet.
 - **Project memory in call preparation: better picks for the related evidence (GraphRAG G3 S2B, PB-53).** Still
   behind the flag `evidence_store` (off by default); with it off nothing changes. With it on, the links are followed
   from the people on the invite first and from every starting point of the call (before: the first 6), the block holds
