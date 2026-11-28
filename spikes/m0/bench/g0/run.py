@@ -2749,13 +2749,19 @@ GATE_VARIANTS = ("B", "C")
 
 def prep_gate(sets: Dict[str, dict], variant: str = "C") -> dict:
     """The 12.4 gate per set: every line of PREP_LINES measured through the build (build_lines), and the scale set's
-    selection p95. pass is True or False, never None: without related (S1) every line is False with its why. An A run
-    does not measure it (B-prep and C-prep run on the B and C runs): pass False, no lines, and the why."""
-    if REL is None:
-        return {"pass": False, "checks": {}, "checks_pass": False, "why": PREP_PENDING}
+    selection p95. pass is True or False, never None. `measured` says whether this run owns the gate: an A run does not
+    measure it (B-prep and C-prep run on the B and C runs), so measured False, no lines, pass False and the why; it
+    does not fail the run (exit_code). A B or C run without related (S1) is measured and fails: every line False."""
     if variant not in GATE_VARIANTS:
-        return {"pass": False, "checks": {}, "checks_pass": False, "failed": [],
+        return {"pass": False, "measured": False, "checks": {}, "checks_pass": False, "failed": [],
                 "why": "the 12.4 gate is measured on the B and C runs (B-prep and C-prep through the build)"}
+    if not sets:
+        return {"pass": False, "measured": False, "checks": {}, "checks_pass": False, "failed": [],
+                "why": "no gold v2 set was run"}
+    if REL is None:
+        checks = {name + ": " + k: False for name in sets for k in PREP_LINES}
+        return {"pass": False, "measured": True, "checks": checks, "checks_pass": False, "failed": sorted(checks),
+                "why": PREP_PENDING}
     checks = {}
     for name, blk in sets.items():
         bd = blk.get("build")
@@ -2766,7 +2772,7 @@ def prep_gate(sets: Dict[str, dict], variant: str = "C") -> dict:
             p95 = [x.get("ms_p95") for x in (sel.get("B"), sel.get("C")) if x]
             checks["scale: " + SCALE_P95_LINE] = len(p95) == 2 and None not in p95 and max(p95) <= 3000
     ok = bool(checks) and all(checks.values())
-    return {"pass": ok, "checks": checks, "checks_pass": ok,
+    return {"pass": ok, "measured": True, "checks": checks, "checks_pass": ok,
             "failed": sorted(k for k, val in checks.items() if not val)}
 
 
@@ -3333,15 +3339,16 @@ def main(argv=None) -> int:
 
 
 def exit_code(res: dict, require_prep_gate: bool = False) -> int:
-    """1: the S2 gate of gold v2 fails, a prep check fails, or a measured line of the 12.4 gate fails (the result is
-    still saved). 3 with require_prep_gate: the 12.4 gate as a whole has not passed (not evaluated counts as not
-    passed), so a merge check cannot read "not evaluated" as green."""
+    """1: the S2 gate of gold v2 fails, a prep check fails, or the 12.4 gate fails on a run that measures it (B and C;
+    the result is still saved). An A run does not measure the 12.4 gate (measured False), so it alone never fails an A
+    run. 3 with require_prep_gate: the 12.4 gate as a whole has not passed (not measured counts as not passed), so a
+    merge check cannot read "not measured" as green."""
     gate = (res.get("v2") or {}).get("gate")
     prep = res.get("prep") or {}
     if (gate and not gate["pass"]) or (prep and not prep.get("checks_pass", True)):
         return 1
     pg = prep.get("gate") or {}
-    if pg.get("checks_pass") is False or pg.get("pass") is False:
+    if pg.get("measured", bool(pg.get("checks"))) and pg.get("pass") is not True:
         return 1
     if require_prep_gate and pg.get("pass") is not True:
         return 3
@@ -3385,8 +3392,9 @@ def prep_lines(p: dict) -> str:
     g = p.get("gate") or {}
     out.append("Prep checks: " + ("PASS" if p.get("checks_pass") else "FAIL: " + ", ".join(
         k for k, x in (p.get("checks") or {}).items() if not x)) + "; 12.4 gate: " + (
-        "PASS" if g.get("pass") is True else "FAIL" + (": " + "; ".join(g.get("failed") or []) if g.get("failed")
-                                                        else " ({})".format(g.get("why")))))
+        "PASS" if g.get("pass") is True else
+        "not measured on this run ({})".format(g.get("why")) if g and g.get("measured") is False else
+        "FAIL" + (": " + "; ".join(g.get("failed") or []) if g.get("failed") else " ({})".format(g.get("why")))))
     return "\n".join(out)
 
 

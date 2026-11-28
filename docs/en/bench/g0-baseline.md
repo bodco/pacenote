@@ -382,9 +382,11 @@ topic step does there. Then (small set unless named):
   hop fact, and C's seed-word search reaches no hop fact. A failing check makes the run exit with code 1 (the result
   is still saved). Since fix round 10 a line of the 12.4 gate that fails also exits 1, where before only
   `prep.checks` counted. Since fix round 12 every line is measured, so the gate is always True or False and a run
-  that fails it exits 1; `--require-prep-gate` exits 3 only on a gate that is not True with no failing line (it
-  cannot happen now; kept so a merge check never reads a missing gate as green). Prep checks PASS on A, B and C, on
-  both sets.
+  that fails it exits 1. The gate also says `measured`: the B and C runs measure it, an A run (or a run without a gold
+  v2 set) does not, because B-prep and C-prep run on the B and C runs. So an A run with passing checks prints "12.4 gate: not measured on
+  this run" and exits 0, where before it always exited 1. `--require-prep-gate` exits 3 on a gate that is not
+  measured or not True with no failing line (so a merge check never reads a missing gate as green). Prep checks PASS
+  on A, B and C, on both sets.
 
 **C's graph step is `related`'s walk (fix round 8).** `hop_items` calls `related.walk` (S1) with the bench's roots,
 frontier and k wherever `related` is importable; the bench's own walk (`bench_hop_walk`) runs only on a base without

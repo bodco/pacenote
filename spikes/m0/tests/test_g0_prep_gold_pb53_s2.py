@@ -882,10 +882,59 @@ def test_a_failing_or_unevaluated_prep_gate_sets_the_exit_code(bench, monkeypatc
     monkeypatch.setattr(bench, "table", lambda r: "")
     monkeypatch.setattr(bench, "misses", lambda r: "")
     assert bench.main(["--no-save", "--set", "none"]) == 1
-    res["prep"]["gate"] = {"pass": False, "checks": {}, "checks_pass": False, "why": "related is not importable"}
+    res["prep"]["gate"] = {"pass": False, "measured": True, "checks": {}, "checks_pass": False,
+                           "why": "related is not importable"}
     assert bench.main(["--no-save", "--set", "none"]) == 1
     assert bench.main(["--no-save", "--set", "none", "--require-prep-gate"]) == 1
+    res["prep"]["gate"] = {"pass": False, "measured": False, "checks": {}, "checks_pass": False, "why": "A run"}
+    assert bench.main(["--no-save", "--set", "none"]) == 0
+    assert bench.main(["--no-save", "--set", "none", "--require-prep-gate"]) == 3
     res["prep"]["gate"] = {"pass": True, "checks": {"x": True}, "checks_pass": True}
     assert bench.main(["--no-save", "--set", "none", "--require-prep-gate"]) == 0
     res["prep"]["gate"] = {"pass": False, "checks": {"x": False}, "checks_pass": False}
     assert bench.main(["--no-save", "--set", "none"]) == 1
+
+
+def _exit_for(bench, monkeypatch, gate, *flags):
+    res = {"variant": "A", "targets": [], "totals": {},
+           "prep": {"checks": {"fixture_ok": True}, "checks_pass": True, "gate": gate}}
+    monkeypatch.setattr(bench, "run", lambda *a, **k: res)
+    monkeypatch.setattr(bench, "table", lambda r: "")
+    monkeypatch.setattr(bench, "misses", lambda r: "")
+    return bench.main(["--no-save", "--set", "none", *flags])
+
+
+def test_an_a_run_with_passing_checks_exits_0(bench, monkeypatch, capsys):
+    """Review r11: an A run always exited 1, because prep_gate's not measured gate (pass False, no lines) counted as a
+    failed gate. The real A gate now says measured False: exit 0, and 3 only with --require-prep-gate."""
+    monkeypatch.setattr(bench, "REL", object())
+    gate = bench.prep_gate({"small": {"build": _good_build(bench)}}, "A")
+    assert gate["measured"] is False and gate["pass"] is False
+    assert _exit_for(bench, monkeypatch, gate) == 0
+    assert "12.4 gate: not measured on this run" in capsys.readouterr().out
+    assert _exit_for(bench, monkeypatch, gate, "--require-prep-gate") == 3
+
+
+def test_a_measured_failing_gate_still_exits_1(bench, monkeypatch):
+    """B and C runs own the gate: one failing line exits 1, a passing gate 0; without related every line is False."""
+    monkeypatch.setattr(bench, "REL", object())
+    bd = _good_build(bench)
+    assert _exit_for(bench, monkeypatch, bench.prep_gate({"small": {"build": bd}}, "C")) == 0
+    bd["targets"] = []
+    gate = bench.prep_gate({"small": {"build": bd}}, "B")
+    assert gate["measured"] is True and gate["pass"] is False
+    assert _exit_for(bench, monkeypatch, gate) == 1
+    monkeypatch.setattr(bench, "REL", None)
+    gate = bench.prep_gate({"small": {"build": _good_build(bench)}}, "C")
+    assert gate["measured"] is True and gate["failed"] and set(gate["checks"].values()) == {False}
+    assert _exit_for(bench, monkeypatch, gate) == 1
+
+
+def test_a_b_run_without_a_set_is_not_measured(bench, monkeypatch):
+    """No set ran: nothing was measured, so no exit 1 for the gate, and 3 with --require-prep-gate."""
+    for rel in (object(), None):
+        monkeypatch.setattr(bench, "REL", rel)
+        gate = bench.prep_gate({}, "B")
+        assert gate["measured"] is False and gate["pass"] is False
+        assert _exit_for(bench, monkeypatch, gate) == 0
+        assert _exit_for(bench, monkeypatch, gate, "--require-prep-gate") == 3
