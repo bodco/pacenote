@@ -1269,6 +1269,11 @@ switch joins B when ready. A finished preparation is used by name when its call 
 Support/LiveTips). Removing a call from Up next stops or unqueues its preparation; files already
 written stay in the project's `live/` folder.
 
+**One call per meeting, also across apps (PB-145).** When another Mac app built on Pacenote's calls package already
+runs the call of a calendar meeting, Pacenote does not start that meeting again: Start says "This meeting's call is
+already running in <app>. End it there first." The meeting is free again as soon as that call ends or that app quits.
+A call without a calendar event is not checked.
+
 **The status dot** next to the call's name: grey = waiting for the call (standby) or paused (tips and
 transcript); blue, pulsing = starting (after Start, while the model loads) or stopping; red, blinking =
 recording; orange = recording, but the microphone has a problem; green = stopped, transcript saved. The

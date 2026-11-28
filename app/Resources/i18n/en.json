@@ -806,6 +806,8 @@
  "reassign.notion.otherDB.no": "Keep the old page",
  "call.cannotStart": "This call cannot start yet.",
  "call.starting": "Starting…",
+ "call.heldElsewhere": "This meeting's call is already running in {app}. End it there first.",
+ "call.heldElsewhere.unnamed": "This meeting's call is already running in another app. End it there first.",
  "sw.current": "the current call",
  "sw.title": "End “{cur}” and start “{next}”?",
  "sw.stops": "Recording stops now. The transcript is saved and the Notion summary is written in the background. ",
