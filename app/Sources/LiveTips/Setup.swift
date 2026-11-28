@@ -273,6 +273,46 @@ final class SetupModel: ObservableObject {
         AnalyticsTracker.shared.snapshotIfDue(force: true)
     }
 
+    /// PB-131 (owner 26.11): after an app update, Python, the venv and the recorder and tips packages are checked and
+    /// the out-of-date ones installed again, in that order, with no download dialog (a part that is not installed at
+    /// all is Setup's). `canRun` (no call, no transcription; never this run's own busy flag) is asked before every
+    /// check and install (ComponentRefresh.run). The first failure ends it: what failed keeps its previous version
+    /// (setup.sh), the steps after it are not touched, and the row shows the reason with Retry (Settings > Components);
+    /// logs/setup.log has the output. When nothing was out of date no row changes.
+    /// Fix round 1: `installing` gets the step being installed (nil at the end), so calls and transcriptions wait for it.
+    func refreshAfterUpdate(canRun: () -> Bool, installing: (String?) -> Void) async -> ComponentRefresh.Outcome {
+        guard !busy, processes.isEmpty else { return .waiting(updated: []) }
+        busy = true
+        pinRoot()
+        defer { unpinRoot(); busy = false; running = nil; stopping = false }
+        cancelled = false
+        var logged = false
+        let r = await ComponentRefresh.run(canRun: canRun, installing: installing, check: { id in
+            var out = ""
+            _ = await self.run("check", id) { out = $0 }
+            return out
+        }, install: { id in
+            if !logged { AppLog.header("setup.log", "update after app update", extra: AppLog.runtimeExtra); logged = true }
+            self.runSteps = [id]; self.runDone = []; self.runStarted = Date()
+            return await self.install(id)
+        })
+        switch r {
+        case .done: if logged { AppLog.app("update after app update: done (\(r.updated.joined(separator: ",")))") }
+        case .waiting: AppLog.setup("update after app update: waits for the call or the transcription to end")
+        case .failed(let id, _): AppLog.app("update after app update: \(id) failed, its previous version stays")
+        }
+        // Something changed: every row is checked again, so Settings shows one true state (a failed row keeps Retry).
+        if logged {
+            let failed: String? = { if case .failed(let id, _) = r { return id }; return nil }()
+            for id in steps.map(\.id) where id != failed {
+                var out = ""
+                _ = await run("check", id) { out = $0 }
+                setState(id, from: out)
+            }
+        }
+        return r
+    }
+
     private func confirmDownload(_ steps: [String]) async -> Bool {
         let downloading = steps.filter { $0 != "core" && $0 != "venv" }
         guard !downloading.isEmpty else { return true }
