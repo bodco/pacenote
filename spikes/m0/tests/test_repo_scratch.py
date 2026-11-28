@@ -30,7 +30,9 @@ def test_no_probe_or_debug_leftovers_are_tracked():
     def scratch(name):
         parts = name.split("/")
         base = parts[-1]
+        # PB-53-S2: a reviewer's diff probe spikes/m0/.rev_diff_tmp.py stayed tracked for rounds
         return (base.endswith((".bak", ".out")) or base.startswith(("dbg_", "_head_"))
+                or (base.startswith(".") and base.endswith("_tmp.py"))
                 or any(p.startswith(".") and p.endswith("tmp") for p in parts[:-1]))
     assert [name for name in _tracked_files() if scratch(name)] == []
 
