@@ -2822,7 +2822,12 @@ suggestions come last. What can go in:
   same row with its readiness line, "9 items, about 3,700 tokens", "Project memory left out: no room on this model."
   when the block did not fit the chosen AI, "2 items changed in their files since this preparation." and "1 item was
   removed: its call was hidden." (or its document is no longer shared, its file was deleted, you rejected it) when
-  that happened after the build; Show items lists the items with their reason, title and date, and a click on an
+  that happened after the build. When a call is hidden, a document loses access, a file is deleted or you reject
+  an item after the build, every fact of the sheet that rests only on removed items is taken out of the sheet at
+  once, in every saved version and in the files made from it (the sheet's Markdown copy, the live brief, cards,
+  facts and agenda), locally with no AI and no network; the removed items keep a blank title and reason, a fact
+  that also cites another source stays as it was, and the row says "1 fact was removed with its source." (G3 S5,
+  owner's choice of 25.11). A fact that disagreed with a removed fact or was replaced by it is marked "check". The copy a call takes next to its transcript when it starts (also a call in progress) is not changed yet. Show items lists the items with their reason, title and date, and a click on an
   item shows its quote and where it is, read from the copy in Application Support, never from the sheet. An item
   the build found that you did not see before arrives ticked: untick it and refresh. **Privacy:** the block goes only
   to the AI you already chose for preparation and holds only quotes from this project's own files, calls, notes,
@@ -3268,6 +3273,139 @@ python -m livetips_m0.topic_gate --md <project folder>/live/<date>-<title>/<call
 
 It runs the cards the call showed, in their order, through the same check; a card held back live could have let
 another card through, so the numbers are an estimate.
+
+**Tips keep the brief's rules (PB-107).** The ready phrase of a tip or an answer (the sentence you say to the other
+side) is checked against the brief before it is shown:
+
+- **"Do not say" and "do not promise" items.** Lines of the brief such as "Do not mention the internal audit", "Про Фазу 4
+  не називаємо цін, годин і дат" or "Do not promise anything for free beyond the first update" become rules. A sentence that names
+  what the brief forbids (a banned name, hours or a price or a date for the topic, free work beyond the exception)
+  is cut. The exception of a free item counts only in the promise's own sentence, outside a comparison: "We will fix
+  the images at no cost, like we did with the first update" and "The first update was at our cost. We will fix the
+  images at no cost too" are cut, "We will cover the first update at no cost" and "it" right after it pass. A
+  sentence that only repeats the rule ("we do not mention it"), a question about a date ("Can we set a date for
+  Phase 4?") and a negated promise ("I will not promise a date") pass; a question that says the forbidden hours or
+  price aloud ("Is the 30 hour estimate for Phase 4 okay?") is still cut. "Up to date", "to date", "out of date",
+  "at a later date", "the date filter", "терміново" and "термінал" name no date ("We will keep the Phase 4 plan up
+  to date" stays). Who must not be told is no topic: "Do not tell the client", "Клієнту не казати" or
+  "Do not tell Mike about it" bans nothing by itself, while "Do not tell the client about the internal audit" bans
+  the audit. A line with no topic of its own ("Do not name dates", "Do not promise dates") makes no rule, so it never
+  cuts every date. A "do not promise" item acts only on what it names: a date, "free", hours, a price, a budget or an
+  estimate. With "Do not promise a price for Phase 4", "We can do Phase 4 for $5,000" and "I will send you the Phase 4
+  price" are cut, while "We can discuss Phase 4 on a separate call", "We can discuss the Phase 4 estimate on a
+  separate call" and "I will send you the Phase 4 plan" pass, and so do a refusal ("We will not give a price for
+  Phase 4 yet"), hours with no figure ("in a few hours") and a figure said of another topic ("..., and Phase 3 took
+  120 hours"). An item that names only a topic ("Do not promise
+  anything on Phase 4") makes no rule, and words such as "anything", "depends" or "немає" are never a topic. An item
+  of two parts joined by "and", "or", "і", "або" or a comma is two rules: with "Do not promise a date for Boxwell or a
+  price for Phase 4" a Boxwell date and a Phase 4 price are cut, a Phase 4 date is not; "Не обіцяти безкоштовне
+  оновлення і оновлення у фазі 3" cuts "We will do the upgrade for free"; in "Не обіцяємо безкоштовно нічого понад
+  Gatewall і дат по Bluebird" only Gatewall is the exception. A bare topic after a comma ("Не обіцяти інструмент,
+  дату демо, ...") is an item of its own and makes no rule. "Free" said in a refusal ("We will not do it for free, but we can
+  discuss it") is no promise. A value the brief itself gives on another topic (the plan price) is no slip, in the same unit
+  only: "29 USD" allows "$29" and never "29 hours", and the numbers of a date or a time ("19:30 - 20:00") allow
+  nothing. A date is found in any form: "Friday", "December 15", "15.12", "15.12.2026" or "2026-12-15"; a date
+  without a year is the one nearest the call ("15.01" on a November call is next January), and a past date
+  ("discussed on 18.11") is no date for the topic. The topic
+  is taken from the part of the sentence that names the hours, the price or the date: a date for other work next to
+  the topic is no slip ("On Phase 4 let's talk separately, I will send the recap by Friday"). A sentence after the
+  topic takes it only when it names no subject of its own: "The estimate is about 30 hours" after a Phase 4 line is
+  cut, "Phase 3 took 120 hours" or "The Gatewall upgrade took 6 hours" is not. A date for a talk about the topic
+  ("let's meet / talk / sync on Phase 4 next week", "let's discuss Phase 4 next week", "Про Фазу 4 поговоримо
+  наступного тижня") is no date of the topic. The number of a topic counts only next to its word ("Phase 4",
+  "Phases 3 and 4", "4 фаза"): "We spent 4 hours on Phase 2" says nothing about Phase 4. A "do not mention" item
+  keeps its short words: in "Не згадуємо демо-бот, UX-збої і ключі на ML" the group is "демо" with "бот", "UX"
+  with "збої", "ключі" with "ML" (a function word such as "на" is dropped), and a sentence must name the whole
+  group, so "Ми покажемо демо на сервері" or "Ці збої ми виправили" stay. A one-word item of 4 or 5 letters
+  ("Не згадуємо ключі") matches its own forms ("ключів"), not a longer word ("ключовою").
+- **Dates.** "Today" and "yesterday" in a sentence about a fact the brief dates (a fix done on March 12) stay only when
+  they match the call date; otherwise the explicit date replaces them ("updated yesterday" on a call of March 12 about
+  that fix becomes "updated on March 12"). Only a sentence about the dated fact itself is re-dated: "Stripe closed
+  the dispute yesterday" keeps its "yesterday" when the brief dates the Stripe webhook. A person the brief names in
+  Cyrillic ("(відповідальний: Девід)") is the same person in Latin letters, never a dated subject. A version number
+  in the brief ("updated to version 8.3", "Node 20.11") is never read as a date. "Do not raise" items are no ban: the
+  answer the brief allows passes, and so does setting a separate call about the topic ("a separate call about Phase 4
+  next week").
+- **Done is done.** A fact the brief gives as done (a server updated, a webhook removed) is never said as in progress
+  ("we are patching it now"). An open side of the same service the brief names (the price sync of a billing service
+  next to its fixed webhook) is not touched, and neither is a follow-up on other work for that service ("I will
+  update you on it on Monday", "we are working on its documentation", "I will send the report once it is done"). A
+  question in the brief ("Is the webhook fixed?", "Чи виправлено ...?") or a need ("must be fixed", "має бути
+  оновлено", "will be updated") is not a done fact: "The webhook is not fixed yet" stays. "If anything else comes
+  up, we will fix it" after a done fact is about a new issue and stays. Only a name the brief shows as a name is a
+  done, dated or waiting subject: one it writes capitalized inside a sentence ("we moved to Paystream"), in capitals
+  or mixed case (NGINX, PayPal), in a Ukrainian sentence ("Gatewall оновлено"), right before the done verb
+  ("Gatewall updated"), as the one word of a label its line repeats or leaves alone ("**Stripe:** Stripe webhook
+  fixed", "**Gatewall:** Updated to the latest version"), or right before "has not replied". A month or a weekday,
+  a word the brief also writes in lowercase ("the client"), and a capital that only opens an English sentence or a
+  longer label ("Client portal login fixed", "**Current state:**", "(Stand Up)") are none, so "We are working on it"
+  is not cut and "yesterday" is not re-dated for them. A sentence that confirms the done fact by a negation stays
+  ("Gatewall is not in progress", "Nothing on Gatewall is in progress anymore", "Ми більше не оновлюємо Gatewall"),
+  while "Gatewall is in progress" and "Gatewall is not in progress yet" (not started, so not done) are cut. An
+  adverb or another subject changes nothing: "We are currently patching the Gatewall servers", "Our team is still
+  fixing Gatewall", "We are in the middle of patching it" and "Gatewall is still being updated" are cut, while "We
+  are not currently patching Gatewall" and "We are done patching Gatewall" stay.
+- **No date for what waits on others.** For what the brief says is waiting on someone else (a vendor that does not
+  answer, "waiting for their approval", "outside our control") no phrase promises a date ("I will get you a date for
+  it today"); your own follow-up ("I will come back to you by Friday") stays. Asking them for a date ("I'll ask
+  Bluebird for a date tomorrow", "I will chase Bluebird today and share their date once they reply", "I'll follow up
+  with Bluebird on the date", "We will push Bluebird for a date", "I'll get a date from Bluebird") and the day of
+  your own update about the topic ("I will update you on Phase 4 on Monday", "I will come back to you on the Boxwell
+  export by Friday") are no promised date, for this line and for "do not promise a date" and "do not name dates"
+  items alike, and so is the day of your own note about it ("I will send you a recap on the Boxwell export by
+  Friday", "I'll share the Phase 4 agenda by Friday", "Я надішлю підсумок по Фазі 4 до п'ятниці"); "We will send you
+  Phase 4 by Friday" (the topic itself by a date), "the Phase 4 plan by Friday" and a note that carries the value
+  ("a recap with the release date by Friday", "a note that Phase 4 starts on Monday") are cut. The vendor as the subject of
+  a future date is cut too ("Boxwell will approve it by Friday", "The Boxwell export release date is March 20"), and so
+  is your own delivery of them by a date ("We will ship Bluebird by Friday", "We will finish the Boxwell integration
+  by Friday"), while a contact or your own message stays ("I will remind Bluebird tomorrow", "I will send Boxwell the
+  recap on Friday", "We will ship the report to Bluebird by Friday"). Any
+  one name of that line is enough: a
+  line that names the vendor and its contact ("No answer from David (Brightpay) yet") covers "Brightpay will be live
+  by Friday" too. A line that names what you wait for ("No answer from David (Brightpay) on the fee plan yet", or the
+  label "**Export:**") bans a date for that item only: "We will set up the Brightpay vendor with you on Thursday"
+  stays, "You will have the Brightpay fee plan by Friday" is cut. An item that is only the label counts next to the
+  vendor ("I will get you the Boxwell export by Friday" is cut, "I will send you the CSV export by Friday" stays).
+  Your commitment to a date for the item or for the
+  vendor's answer is cut however it is worded: "I will get you the Brightpay answer by Friday", "We will have an
+  answer from Bluebird by Friday", "I expect the fee plan by Friday", "David will get back to us with the fee plan
+  by Friday", "Ви матимете fee plan до п'ятниці". Your own step toward them keeps its date ("I will get in touch with
+  Brightpay by Friday", "I will reply to Bluebird by Friday", "I will send you an update on the fee plan by
+  Friday", "We will not have the Brightpay answer by Friday"). One waiting line written twice in the brief is one
+  rule. "Ready", "done" or "live" counts only when it is said of them or of "it", of the future and with
+  a date that is not your own follow-up ("Brightpay will be live by Friday", "we will have Brightpay live by
+  Friday", "Brightpay is ready by Friday"); a true state next to your own dated follow-up stays ("Brightpay is live,
+  and I will send the recap tomorrow"), and so does your own message ("I can prepare a ready text for
+  Brightpay by Friday", "I will have the Brightpay reminder ready by Friday"). The words for your own message are in
+  `rules/diet.yaml > brief_guard > own_work`.
+- **Your goal.** When the other side opens the topic of the brief's goal (the "Goal" line, or the line that says
+  "main goal"), a card "🎯 Your ask: ..." reminds you of it, at most once in 5 minutes. Not on your own line or a
+  teammate's, and not on an interview call. A hedge that opens the goal ("Likely:") is left out of the card, and the
+  people of the brief (in Latin or Cyrillic letters) are no words of its topic.
+
+When the whole phrase breaks a rule and the card has nothing else, the card is not shown; otherwise it comes without
+the cut sentence. The headline of an answer, and of a tip whose phrase is gone, is checked the same way (the window
+shows it as the line to say); a headline left with nothing reads "Check the brief before you answer". A tip's
+headline next to its phrase only says what the other side said and is not touched. HELP NOW, a typed question and the wrap check
+only lose the sentence, never the card. Every cut and re-date is logged in the call's timing file (`brief_guard`,
+outcome `brief_rule` for a card not shown; a brief the guard cannot read, or a check that fails on a phrase, is
+logged once as `brief_guard_error` and the card goes out as it is). Text matching
+only: no extra AI call, the brief is read once when it loads. Without a brief nothing changes. The words of one
+meaning in both languages (the brief is often Ukrainian, the phrase English) and the switch are in
+`rules/diet.yaml > brief_guard`; without these words the guard does nothing. To check a saved call:
+
+```bash
+python -m livetips_m0.brief_guard --md <project folder>/live/<date>-<title>/<call>.app.md --list
+```
+
+It runs every phrase the call showed (and the headlines checked as above) through the guard and prints how many
+broke a rule before and after; `--list` prints the sentences (call text: keep it out of the repo). On a client call
+of 24.11 it changed 9 of 66 phrases: 8 sentences cut (hours and dates named for the next phase, promises to come back
+with a date or an estimate for it, a date promised for a vendor that does not answer, "we are patching it now" for a
+fix done that day) and 1 "yesterday" re-dated, plus 3 of 10 checked headlines (answers that named the hours of the
+next phase: two lose the hours, one is cut whole and shows "Check the brief before you answer"). No card was dropped. Only the rows the engine checks live are counted (tips and answers, not other
+cards; a tip's headline only when its phrase was cut whole, as live). A second pass over the guarded phrases finds no break; that pass uses the same
+rules, so it shows the guard is consistent, not that it finds every break.
 
 ### 14.1z2 Change a call's project, Prepare again, a fuller Quick, Help improve Pacenote (0.10.1, beta)
 
@@ -4488,7 +4626,7 @@ on its whole title ("pricing" in "Is your pricing page in English?", "Northwind 
 Analytics today, can you import our dashboards?"), so the model still answers as before HELP NOW had cards, with the
 same passages, Company playbook and Help now additions in Settings: its answer takes the card's place, marked
 "updated" next to the card's kind, with no sound and no move of the window. A model with no answer, or one that gives
-the card's own sentence back, leaves the card as it is with no mark; with the app's API limit reached the card alone
+the card's own sentence back, or whose whole answer the brief check cuts, leaves the card as it is with no mark; with the app's API limit reached the card alone
 stays. A card you hid or edited before the answer came stays hidden or keeps your edit. In Coach mode its title
 starts with "Seller:". Without such a card, when you or a teammate spoke last, on a second press on the same
 question, or with Sales mode off, HELP NOW works as before. The card itself costs nothing, so it comes even when the

@@ -1,6 +1,8 @@
 import AppKit
 import AVFoundation
 import LiveTipsCore
+// PB-144: one export for the whole app target, so every file sees PNTheme, PN, the buttons, the cards and the mark.
+@_exported import PacenoteDesign
 
 // M0 skeleton. `LiveTips --probe` prints permission state as JSON and exits (used by the TCC
 // persistence test across two signed builds). Without arguments it runs as a menu bar app.
@@ -169,6 +171,12 @@ func prompterArgs(_ args: [String]) -> PrompterArgs {
     }
     return a
 }
+
+// PB-144: the themes and the shared components are in the PacenoteDesign package, which ships no font files. The app's
+// fonts are in Contents/Resources/Fonts; outside the bundle (swift run, a debug build) the sources' Resources/Fonts.
+// Set before any view draws (the shot modes below never reach AppDelegate).
+PNFonts.directories.append(URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+    .deletingLastPathComponent().appendingPathComponent("Resources/Fonts"))
 
 let args = CommandLine.arguments
 // 0.10.0 (Meeting Sheet, smoke): `LiveTips --render-sheet-shots <outdir>` draws the Meeting Sheet screens offscreen

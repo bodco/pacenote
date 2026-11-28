@@ -2814,6 +2814,36 @@ func evidenceRowsPB53() {
     } else { expect(false, "evidence: a sheet with evidence and evidence_item rows decodes") }
 }
 
+// PB-53 G3 S5 (owner answer (a), 25.11): a sheet the revoke rewrite produced (rows as the Python test
+// test_evidence_sheet_revoke_pb53_s5 writes them: the blank child row, the parent with removed_facts, a fact with
+// another source kept) reloads without a decode error, keeps the count through a save and says the line.
+func evidenceRewritePB53S5() {
+    let json = """
+    {"schema":"pacenote.sheet/1","id":"s-ev5","title":"Acme weekly status","meeting_ref":{"start":"2026-11-17T10:00:00Z"},"mode":"quick","preset":"blank","language":"en",
+     "sources":[
+      {"id":"s-meeting","type":"meeting","title":"Acme weekly status","n":1,"used":"full","access":"ok"},
+      {"id":"s-ev-e16537d3a5f64bc3","type":"evidence_item","auto":true,"parent":"s-evidence","why":[],"item_id":"e16537d3a5f64bc3","item_kind":"claim","n":11,"used":"skipped","access":"ok","chars":202,"size_tokens":66,"title":"","reason":"its source is no longer available"},
+      {"id":"s-evidence","type":"evidence","title":"Related evidence (project memory)","auto":true,"access":"ok","used":"full","reason":"Project memory covers 4 of 17 parts; older files may be missing. Project memory: 8 related items. 1 fact was removed with its source.","why":["related evidence"],"readiness":"partial","n":17,"removed_facts":1}],
+     "blocks":[{"id":"b-overview","type":"overview","title":"Overview","visible":true,"only_if_data":false,"order":0,"edited_by_user":false,
+       "facts":[{"label":"Bluefin rollout","text":"Bluefin rollout plan is agreed with Sarah.","source_ids":["s-ev-e16537d3a5f64bc3","s-meeting"],"locator":{"quote":"waiting"},"checked_at":"2026-11-28T09:52:41+02:00","status":"found","origin":"model","keywords":["bluefin"],"id":"f-overview-5d88fe56"}]}]}
+    """
+    guard let s = try? MeetingSheetIO.decode(Data(json.utf8)), s.sources.count == 3 else {
+        expect(false, "g3 s5: a rewritten sheet decodes"); return
+    }
+    let p = s.sources[2]
+    expect(p.removedFacts == 1 && s.sources[1].title == "" && s.sources[1].used.rawValue == "skipped" && s.blocks[0].facts.count == 1,
+           "g3 s5: the rewritten rows decode as written")
+    if let d = try? MeetingSheetIO.encode(s), let back = try? MeetingSheetIO.decode(d) {
+        expect(back.sources[2].removedFacts == 1, "g3 s5: the removed facts count survives a save")
+    } else { expect(false, "g3 s5: a rewritten sheet encodes and decodes again") }
+    let lines = EvidenceSourcesText.parent(snap: nil, parent: p, children: [s.sources[1]]).map(\.key)
+    expect(lines == ["ev.src.factsRemoved.one", "ev.src.notSaved"], "g3 s5: after the snapshot's vacuum the line still shows")
+    var two = p
+    two.removedFacts = 2
+    let l2 = EvidenceSourcesText.parent(snap: nil, parent: two, children: [])
+    expect(l2.first?.key == "ev.src.factsRemoved" && l2.first?.vars["n"] == "2", "g3 s5: 2 facts were removed")
+}
+
 // PB-101 (Meeting Sheet, owner 24.11): custom blocks in the app's models: a sheet with custom blocks (and a Verbatim
 // block made from one) reads and writes back, an odd format or source never breaks the sheet, the request form the build
 // reads, call sync keeps the settings on this Mac, and the personal library adds, updates, duplicates and deletes.
@@ -4590,6 +4620,7 @@ deckCapacity097()
 meetingSheet0100()
 verbatimPB102()
 evidenceRowsPB53()
+evidenceRewritePB53S5()
 customBlocksPB101()
 meetingSheetUI0100()
 browserCapture0100()

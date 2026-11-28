@@ -34,6 +34,85 @@ Pacenote. Earlier versions are described in the commit messages and in
   money" after a pricing tip) still counts as a new one. The latency audit now reports HELP NOW from the moment the engine reads the press to the answer written for
   the window as p50 and p95, for card and model answers apart (the model's answer that replaces a card is not a
   second press, and a model that kept the card is left out). A broken `help_now_card` rule no longer stops the tips engine: HELP NOW goes to the model.
+  When the brief check (PB-107) cuts the model's whole answer, the answer card stays as it was, not marked "updated".
+- **Project memory in call preparation: a fact goes with its removed source (GraphRAG G3 S5, PB-53).** Still behind
+  the flag `evidence_store` (off by default); with it off nothing changes. With it on, when a call is hidden, a
+  document loses access, a file is deleted or you reject an item after a Meeting Sheet was built, every fact of the
+  sheet that rests only on removed project memory items is taken out at once: from the sheet, from every saved
+  version, and from its Markdown copy, live brief, cards, facts and agenda, on your Mac with no AI request. A fact
+  that also cites another source stays as it was, and the Sources tab says "1 fact was removed with its source."
+  (English and Ukrainian). A fact that disagreed with a removed fact or was replaced by it is marked "check", and
+  the next Refresh still builds. The copy a call takes next to its transcript when it starts (also a call in progress) is
+  not changed yet.
+- **The themes have one source in git and ship as a versioned Swift package (PB-144).** The theme source (Roadbook,
+  Broadsheet, Volya and the web Classic, each Light and Dark) now lives in the repo in `design/themes/`; before, two of
+  its files were only in a working folder outside git. One script, `scripts/gen-theme.py`, builds from it the app's
+  tokens, the tips window's CSS and the web console theme (`design/themes/web/`); a test fails when any generated file
+  is out of date, and the script refuses a changed source until the package version goes up and the new version has
+  its section in the package CHANGELOG. The themes and the
+  shared SwiftUI pieces (cards, badges, buttons, section heads, the mark) moved into the package
+  `Packages/PacenoteDesign` (version 1.0.0, its own CHANGELOG), which the app uses by path and another Mac app can use
+  at a tagged version. The canvas board generator is in the repo too (`design/boards/build.py`) and takes both theme
+  files it uses (`_themes.js` and the web boards' `_web.js`) from the same source. Nothing changes on screen.
+- **Tips keep the brief's rules (PB-107).** On the client call of 24.11 the ready phrases named hours and dates for
+  the next phase the brief said not to name (or promised to come back with a date or an estimate for it), promised "a concrete date today" for a vendor that had not answered in
+  months, said "we are patching it now" and "updated yesterday" about a fix the brief gives as done that same day.
+  Now the brief's "do not say" and "do not promise" items become rules every tip and answer phrase is checked
+  against before it is shown (who must not be told, as in "Do not tell the client" or "Mike: do not tell him about
+  it", is no topic, and a line with no topic of its own, such as "Do not name dates", makes no rule rather than a ban
+  on every date; a "do not promise" item acts only on what it names, a date, "free", hours, a price, a budget or an
+  estimate, so with "Do not promise a price for Phase 4" the polite "We can discuss Phase 4 on a separate call" and
+  "I will send you the Phase 4 plan" stay while "We can do Phase 4 for $5,000" is cut, and an item with only a topic
+  makes no rule; an item of two parts, such as "Do not promise a date for Boxwell or a price for Phase 4", is two
+  rules, so a Phase 4 date is not cut for it, and "free" said in a refusal is no promise): a sentence that breaks one is cut, a card left with nothing is not shown (logged as
+  `brief_rule` in the call's timing file); "today" and "yesterday" follow the date of the fact (otherwise the explicit
+  date: "updated on March 12", and a version number such as "8.3" is never taken for a date); a fact done in the
+  brief is never said as in progress (a negation that confirms it, "Gatewall is not in progress" or
+  "Nothing on Gatewall is in progress", stays, and an adverb or another subject hides nothing: "We are currently
+  patching the Gatewall servers", "Our team is still fixing it" and "Gatewall is still being updated" are cut), while a follow-up such as "I will update you on Monday" or "I will send the
+  report once it is done" stays, and so does "If anything else comes up, we will fix it"; a date for other work next
+  to a forbidden topic ("On Phase 4 let's talk separately, I will send the recap by Friday") is no slip, and neither
+  is a value whose sentence names its own subject ("Phase 3 took 120 hours", "We spent 4 hours on Phase 2": a topic's
+  number counts only next to its word) or a date for a talk about the topic ("let's meet on Phase 4 next week");
+  "up to date", "to date", "out of date", "at a later date", "the date filter", "терміново" and "термінал" name no
+  date ("We will keep the Phase 4 plan up to date" stays); a question passes, unless it says the forbidden hours or
+  price aloud; "yesterday" is re-dated only in a sentence about the dated
+  fact itself ("Stripe closed the dispute yesterday" stays), and a person the brief writes in Cyrillic is never a
+  dated subject; a value the brief gives on another topic passes only in its own unit ("29 USD" never allows
+  "29 hours", the numbers of a date or a clock time allow nothing), and a date is found as "15.12.2026" and
+  "2026-12-15" too, a yearless one taken nearest the call ("15.01" on a November call is next January); no date is
+  promised for what the brief marks as waiting on others, also when its line names the vendor and its contact
+  ("No answer from David (Brightpay) yet"), a line that names what you wait for ("on the fee plan") bans a date for
+  that item only ("We will set up the Brightpay vendor with you on Thursday" stays), your commitment to a date for
+  the item or the vendor's answer is cut however it is worded ("I will get you the Brightpay answer by Friday", "You
+  will have the fee plan by Friday", "David will get back to us with the fee plan by Friday") while your own step
+  toward them stays ("I will reply to Bluebird by Friday"), one waiting line written twice is one rule, and "ready" or "live" counts only when said of the vendor or of "it", of
+  the future and with a date that is not your own follow-up, so your own message stays ("I can prepare a ready text
+  for Brightpay by Friday") and so does a true state next to it ("Brightpay is live, and I will send the recap
+  tomorrow"); the one free item of "nothing free
+  beyond X" counts only in the promise's own sentence and never in a comparison ("at no cost, like we did with X" is
+  cut); a question in the brief ("Is the webhook fixed?") or a need ("must be
+  fixed") is no done fact; a "do not mention" item keeps its short words ("UX-збої", "ключі на ML"), so a sentence
+  about a key goal or a demo on the server is no longer cut for one shared stem; asking the vendor for a date ("I'll
+  ask Bluebird for a date tomorrow", "I'll follow up with Bluebird on the date", "I'll get a date from Bluebird") and the day of your own update or note about the topic ("I will update you on Phase 4
+  on Monday", "I will send you a recap on the Boxwell export by Friday") are no promised date ("We will send you
+  Phase 4 by Friday" and "a recap with the release date by Friday" still are), while "Boxwell will approve it by Friday" now is, and so is our own delivery of the waiting party by a date ("We
+  will ship Bluebird by Friday"; "I will remind Bluebird tomorrow" and "I will send Bluebird the recap on Friday"
+  stay); only a name the brief shows as
+  one (inside a sentence, in capitals, in a Ukrainian sentence or right before "fixed") becomes a done, dated or
+  waiting subject, so a month, the first word of a sentence ("Client portal login fixed") or a label word ("Current
+  state:", "(Stand Up)") no longer cuts "We are working on it" or re-dates "yesterday"; without the `brief_guard`
+  words in `rules/diet.yaml` the guard does nothing. If a check fails on a phrase, the card goes out as it is
+  and `brief_guard_error` is logged once. The headline of an answer (and of a tip whose phrase is
+  gone) is checked too, since the window shows it as the line to say. HELP NOW, typed questions and the wrap check
+  only lose the sentence, never the card. When the other side opens the topic of the brief's goal, a card "🎯 Your
+  ask: ..." reminds you of it (not on an interview call; without a "Likely:" opener, and the people of the brief are
+  no words of its topic). Text matching only, no extra AI call; without a brief
+  nothing changes. On that call 9 of 66 phrases change (8 sentences cut, 1 "yesterday" re-dated) and 3 of 10
+  checked headlines change (two lose the hours they named, one is cut whole and shows "Check the brief before you
+  answer"); no card is dropped.
+  `python -m livetips_m0.brief_guard --md <call>.app.md` checks any saved call; the words of one meaning in both
+  languages are in `rules/diet.yaml > brief_guard`.
 - **Project memory in call preparation: better picks for the related evidence (GraphRAG G3 S2B, PB-53).** Still
   behind the flag `evidence_store` (off by default); with it off nothing changes. With it on, the links are followed
   from the people on the invite first and from every starting point of the call (before: the first 6), the block holds

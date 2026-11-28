@@ -814,6 +814,22 @@ def test_review_r7_model_giving_the_card_back_leaves_it_unmarked(tmp_path):
     assert summarize(rows(out, "timing"))["help_now"]["update"]["n"] == 0
 
 
+def test_merge_pb107_answer_cut_whole_by_the_brief_guard_keeps_the_card(tmp_path):
+    """Main's brief guard (PB-107) may cut the model's whole answer: the prepared card stays, no empty "updated"."""
+    eng, clock, prov, out = engine(tmp_path)
+    prov.responder = lambda m, u: json.dumps({"gist": "🆘 Price", "level": "red", "answered": True,
+                                              "phrase": "The rollout is done and live for every team."})
+    eng.guard_phrase = lambda obj, span=None, drop=False: obj.pop("phrase", None) and None
+    say(eng, "[10:00:00] Other (en): Honestly, is the price not too high for a team our size?", 1)
+    eng.on_request("sos")
+    eng.drain(5)
+    assert len(prov.calls) == 1
+    tips = [t for t in rows(out, "tips") if t.get("kind") == "tip"]
+    assert [t["source"] for t in tips] == ["Answer card: Price is too high"] and "updated" not in tips[0]
+    spans = [s for s in rows(out, "timing") if s.get("request") == "sos"]
+    assert [(s["route"], s["outcome"]) for s in spans] == [("card", "emitted"), ("update", "card_kept")]
+
+
 def test_review_r7_card_and_its_update_stay_help_now_after_the_call(tmp_path):
     """quality.is_help_now told HELP NOW apart by its missing uid; the card and the answer that replaces it carry one
     now, so the post-call report must still not judge them as automatic tips from a line."""

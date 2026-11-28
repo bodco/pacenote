@@ -20,6 +20,7 @@ from . import call_layout
 from . import usage
 from . import codriver
 from . import topic_gate
+from . import brief_guard
 from . import agenda as agenda_mod
 from . import commitments as register
 from .cost import cost_usd
@@ -960,6 +961,15 @@ class Engine:
         # PB-105: one answer per topic (rules/diet.yaml > topic_gate); its state is read and changed under self.lock
         self.topic_gate = topic_gate.TopicGate(dict(topic_gate.as_cfg(d.get("topic_gate")),
                                                     **topic_gate.as_cfg(cfg.get("topic_gate"))))
+        # PB-107: the brief's rules for every ready phrase (rules/diet.yaml > brief_guard), parsed once per brief text
+        self.brief_cfg = {**brief_guard.DEFAULTS, **brief_guard.as_cfg(d.get("brief_guard")),
+                          **brief_guard.as_cfg(cfg.get("brief_guard"))}
+        self._bg: Optional[brief_guard.Guard] = None
+        self._bg_text: Optional[str] = None
+        self._bg_lock = threading.Lock()      # its own: callers may hold self.lock or diet_lock
+        self._bg_failed = False               # a check error of this brief text is already logged
+        self.goal_card_at = -1e9
+        self.brief_guard()                    # parsed at the start (tens of ms on a real brief), never on a tip
         self.diet_lock = threading.Lock()     # diet check + "shown" bookkeeping are one step
         # Names the PM gave to voices in the tips window (<stem>.speakers.json, written by the recorder).
         self.speakers = SpeakerNames(cfg.get("speakers_file"))
@@ -1095,6 +1105,7 @@ class Engine:
         if self._expired(line):
             self.out_timing.write({"line_id": line.line_id, "src": line.t, "outcome": "historical_line"})
             return
+        self._goal_card(line, now)
         if self._meeting_route(line, sig, span, now):
             return
         if meeting_role(self.meta()) == "observer":
@@ -1627,8 +1638,8 @@ class Engine:
             if run.trigger == "topic_primer":
                 obj["gist"] = codriver.primer_gist(obj.get("gist"))     # Z3: 📌, never 🟢
         run.obj = obj
-        for step in (self._tip_blocked, self._tip_vetoed, self._tip_stale, self._tip_unseen_number, self._tip_aip_repeat,
-                     self._tip_diet):
+        for step in (self._tip_blocked, self._tip_vetoed, self._tip_stale, self._tip_unseen_number, self._tip_brief,
+                     self._tip_aip_repeat, self._tip_diet):
             outcome = step(run)
             if outcome:
                 span["gist"] = obj.get("gist")
@@ -1705,6 +1716,118 @@ class Engine:
         if obj.get("_dropped_items"):
             run.span["dropped_items"] = obj.pop("_dropped_items")
         return "unseen_number" if obj.pop("_unseen_number_in_phrase", False) else None
+
+    def _tip_brief(self, run: "TipRun") -> Optional[str]:
+        """PB-107: the phrase keeps the brief's rules; before the diet, so a dropped card never records its topic."""
+        return self.guard_phrase(run.obj, run.span, drop=True)
+
+    # ---------- PB-107: the brief guard ----------
+    def brief_guard(self) -> Optional[brief_guard.Guard]:
+        """The rules of the brief now loaded: parsed when the brief text changes (start, a preparation that landed),
+        never per tip. None when the guard is off or there is no brief."""
+        text = getattr(self.prompt, "_brief", "") or ""
+        if text is self._bg_text:
+            return self._bg
+        with self._bg_lock:                   # one parse per brief text, also when a tip sees it before refresh
+            if text is not self._bg_text:
+                g = None
+                if self.brief_cfg.get("enabled", True) and text.strip() and text.strip() != "(no brief)":
+                    try:
+                        g = brief_guard.Guard(text, brief_guard.call_date_of(getattr(self.prompt, "_brief_path", None),
+                                                                             text), self.brief_cfg)
+                    except Exception as e:  # noqa: BLE001  (a brief the parser cannot read: tips go on as before)
+                        g = None
+                        # logged once per brief text: the error's class only, never the brief
+                        self.out_timing.write({"outcome": "brief_guard_error", "error": type(e).__name__,
+                                               "emit_at": self.clock()})
+                self._bg, self._bg_text, self._bg_failed = g, text, False
+            return self._bg
+
+    def _brief_guard_failed(self, e: Exception) -> None:
+        """A check of the brief's rules raised: logged once per brief text, the error's class only, never the text."""
+        with self._bg_lock:
+            if self._bg_failed:
+                return
+            self._bg_failed = True
+        self.out_timing.write({"outcome": "brief_guard_error", "error": type(e).__name__, "emit_at": self.clock()})
+
+    def guard_phrase(self, obj: dict, span: Optional[dict] = None, drop: bool = False) -> Optional[str]:
+        """Cuts the sentences of obj["phrase"] that break a rule of the brief and re-dates a wrong "today" or
+        "yesterday". "brief_rule" when the card is not shown: drop allowed, the whole phrase broke a rule and the card
+        has no facts of its own; otherwise the card goes on without the phrase. Every change is logged (the span, or
+        the timing file)."""
+        g = self.brief_guard()
+        phrase = obj.get("phrase") or ""
+        gist = obj.get("gist") or ""
+        if g is None or not g.active or not (phrase.strip() or gist.strip()):
+            return None
+        # review round 5: the check fails open like the parse: on an error the card goes out as it is, logged once
+        try:
+            new, log = g.check(phrase)
+            # review round 1: the gist too where it is what you say: an answer's gist is the answer, and the tips
+            # window shows the gist when the phrase is gone. A tip's gist with its phrase says what the other side
+            # said ("Mike wants Phase 4 by Friday"): no rule of ours, and a tip with no phrase is never dropped on it
+            lead = re.match(r"^[^\w\d]*", gist).group()
+            said = obj.get("kind") in ("answer", "card") or bool(phrase.strip()) and not new.strip()
+            new_gist, glog = g.check(gist[len(lead):]) if said else (gist, [])
+        except Exception as e:  # noqa: BLE001
+            self._brief_guard_failed(e)
+            return None
+        if not log and not glog:
+            return None
+        log = log + glog
+        rec = {"cut": sum(1 for x in log if "cut" in x), "redated": sum(1 for x in log if "date" in x),
+               "rules": sorted({r["id"] for x in log for r in x["rules"]}),
+               "kinds": sorted({r["kind"] for x in log for r in x["rules"]})}
+        if glog:
+            rec["gist"] = True
+            obj["gist"] = lead + (new_gist.strip() or ("Звір з брифом перед відповіддю" if self._ui_uk()
+                                                       else "Check the brief before you answer"))
+        # nothing left to say: the phrase was cut whole, or there was none and the gist was cut whole
+        gone = not new.strip() if phrase.strip() else bool(glog) and not new_gist.strip()
+        if phrase.strip():
+            if new.strip():
+                obj["phrase"] = new
+            else:
+                obj.pop("phrase", None)
+        if span is not None:
+            span["brief_guard"] = rec
+        else:
+            self.out_timing.write({"outcome": "brief_rewrite", "src": obj.get("src"), "kind": obj.get("kind"),
+                                   "brief_guard": rec, "emit_at": self.clock()})
+        if gone and drop and not obj.get("items"):
+            return "brief_rule"
+        return None
+
+    def _goal_card(self, line: Line, now: float) -> None:
+        """PB-107: the brief's main goal (the ask) as a card when the other side opens its topic, at most once in
+        rules/diet.yaml > brief_guard > goal_cooldown_s. No model call."""
+        if line.speaker == "me" or now - self.goal_card_at < float(self.brief_cfg.get("goal_cooldown_s", 300)):
+            return
+        if meeting_role(self.meta()):         # an interview call (any role) keeps its own cards
+            return
+        g = self.brief_guard()
+        if g is None or not g.goal:
+            return
+        try:
+            hit = g.goal_hit(line.text)
+        except Exception as e:  # noqa: BLE001  (review round 5: no card, the line goes on)
+            self._brief_guard_failed(e)
+            return
+        if not hit or self.speakers.side(line) == "team":
+            return
+        self.goal_card_at = now
+        uk = self._ui_uk()
+        t = s_to_hms(now)
+        gist = ("🎯 Твоя мета: " if uk else "🎯 Your ask: ") + g.goal
+        # a uid and a card name per line: the tips window keys a card by its uid and holds the same card name back for
+        # 10 minutes (feed.js cardPasses), so a later goal card is a new card (review rounds 1 and 2)
+        stamp = str(line.t).replace(":", "")
+        self.out_tips.write({"schema_version": 1, "engine": "app", "kind": "card", "card": "brief-goal-" + stamp,
+                             "uid": "goal" + stamp,
+                             "level": "orange", "gist": gist[:160], "src": line.t, "t": t, "at": t,
+                             "note": "мета з брифу" if uk else "goal from the brief"})
+        self.out_timing.write({"line_id": line.line_id, "src": line.t, "outcome": "goal_card", "emit_at": now})
 
     def _tip_diet(self, run: "TipRun") -> Optional[str]:
         with self.diet_lock:
@@ -2002,6 +2125,7 @@ class Engine:
         if self.speech_item is None and self.cfg.get("speech_card", True):
             self.speech_card(self.prompt._brief)
         self.set_agenda_items(self.prompt._brief)
+        self.brief_guard()                    # PB-107: the new brief's rules, parsed here and not on a tip
         return True
 
     def _ui_uk(self) -> bool:
@@ -2486,6 +2610,7 @@ class Engine:
         if not snips or "Nothing found" in str(obj.get("gist", "")):
             self._start_deep(text, "ask")
         item = find_item(obj, unique_sources(snips), text, span["src"], done)
+        self.guard_phrase(item, span)          # PB-107: the PM's own search keeps its card, a breaking sentence goes
         with self.lock:
             self.tips.append(item)
         self.out_tips.write(item)
@@ -2595,6 +2720,13 @@ class Engine:
         item = request_item(obj, kind, text, span["src"], done, sources=getattr(self.prompt, "fact_sources", None))
         if card_uid:                 # PB-119 r6: the answer takes the card's place in the window, marked "updated"
             item.update({"uid": card_uid, "updated": True})
+        said = bool(str(item.get("phrase") or "").strip())
+        self.guard_phrase(item, span)          # PB-107: never held, only the sentence that breaks the brief goes
+        if card_uid and said and not str(item.get("phrase") or "").strip():
+            # merge with PB-107: the guard cut the model's whole answer; the prepared card stays, no empty "updated"
+            span.update({"outcome": "card_kept", "emit_at": done, "tip_ms": c.ms(c.t_done), "error": c.error})
+            self.out_timing.write(span)
+            return
         if kind == "ask":
             self._log_ask(text, obj)
         # PB-105: a typed answer that says "searching" gets a uid (as the heard card has), so the search's answer that
@@ -2642,6 +2774,7 @@ class Engine:
             return
         item = request_item(obj, "wrap", "", span["src"], done, sources=getattr(self.prompt, "fact_sources", None))
         item.update(kind="tip", level="red", trigger="timer_checkpoint", uid="wrap" + span["src"].replace(":", ""))
+        self.guard_phrase(item, span)          # PB-107: the open items stay, a sentence that breaks the brief goes
         with self.lock:
             self.tips.append(item)
         self.out_tips.write(item)
@@ -3093,6 +3226,8 @@ class Engine:
         asked for comes here as "ask" (_run_deep typed)."""
         uid = str(out.get("uid") or "")
         gone: List[str] = []
+        # PB-107: the brief's rules first; an answer keeps its gist (the answer itself) when its phrase goes
+        self.guard_phrase(out)
         with self.diet_lock, self.lock:
             why, rep = None, False
             if meeting_role(self.meta()):       # an interview call: nothing is held (as its tips, _topic_judge)

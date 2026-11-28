@@ -85,6 +85,46 @@ topic_gate:
   contradiction_window_s: 60    # no card that says the opposite of one shown in the last 60 s on the same fact
   contradiction_anchors_min: 2  # same fact: a number and a name in common
   same_question_min: 0.6        # a yes and a no are opposite only on one question: 60% of the stems in common, no other name or number
+# PB-107 (owner 25.11): the brief guard (livetips_m0/brief_guard.py). The ready phrase of every tip and answer keeps the
+# brief's "do not say" and "do not promise" items, the dates and the "done" state of its facts and makes no date
+# promise for what the brief marks as waiting on others. A sentence that breaks a rule is cut; a card left with nothing
+# is not shown (timing outcome brief_rule). The gist of an answer (and of a tip whose phrase is gone) is checked too.
+# HELP NOW, a typed question and the wrap check only lose the sentence. "brief_guard: false" turns it off.
+# The brief's main goal is a card when the other side opens its topic. Text matching only, no model call.
+brief_guard:
+  enabled: true
+  goal_cooldown_s: 300          # the goal card at most once in 5 minutes
+  # words of one meaning in both languages (regex, whole words): the brief is often Ukrainian, the phrase English.
+  # date, price, hours, budget and free are what a rule forbids to name or promise; the others are topics.
+  lexicon:
+    # review round 7: "up to date", "to date", "out of date", "a later date" and "the date filter" name no date;
+    # "терміново" (urgently) and "термінал" are no "термін"
+    date: ['dates', '(?<!\bto )(?<!\bto-)(?<!\bout of )(?<!\blater )date(?!\s+(?:filters?|ranges?|fields?|formats?|pickers?|columns?)\b)',
+           'deadlines?', 'дат(?:а|и|у|і|ою|ами)?', 'термін(?:и|у|ів|ам|ами|ах|ом|і)?', 'строк(?:и|у|ів|ам|ами|ах|ом)?']
+    price: ['prices?', 'pricing', 'costs?', 'rates?', 'figures', 'цін(?:а|и|у|і|ою|ами|ам)?', 'вартіст\w*', 'ставк\w*', 'цифр\w*']
+    hours: ['hours?', 'годин\w*', 'год']
+    budget: ['budgets?', 'бюджет\w*']
+    free: ['for free', 'free of charge', 'at no (?:extra )?cost', 'at our (?:own )?(?:cost|expense)', 'no charge', 'безкоштовн\w*', 'за (?:наш|свій) рахунок']
+    phase: ['phases?', 'фаз\w*']
+    support: ['support', 'maintenance', 'підтримк\w*', 'саппорт\w*']
+    contract: ['contracts?', 'контракт\w*', 'договір', 'договор\w*']
+    hourly: ['hourly', 'per hour', 'погодинн\w*']
+    invoice: ['invoices?', 'інвойс\w*']
+    payment: ['payments?', 'оплат\w*', 'платіж\w*', 'платеж\w*']
+    estimate: ['estimates?', 'оцінк\w*', 'оцінок']
+    security: ['security', 'безпек\w*']
+    image: ['images?', 'образ\w*']
+    migration: ['migrat\w*', 'перехід', 'переход\w*']
+    update: ['updates?', 'upgrades?', 'оновлен\w*']
+    version: ['versions?', 'верс(?:ія|ії|ію|ій)']
+    patch: ['patch(?:es)?', 'патч\w*']
+    webhook: ['webhooks?', 'вебхук\w*']
+    scope: ['scope', 'скоуп\w*', 'обсяг\w*']
+  # our own message or document (regex, one word): "ready" said of it is our follow-up, no date for a party we wait on
+  # ("I will have the Bluebird reminder ready by Friday")
+  own_work: ['texts?', 'reminders?', 'drafts?', 'messages?', 'e-?mails?', 'mails?', 'letters?', 'notes?', 'recaps?',
+             'summary', 'summaries', 'follow', 'followup', 'templates?', 'agenda', 'slides', 'deck', 'текст\w*',
+             'нагадуван\w*', 'лист\w*', 'чернетк\w*', 'повідомлен\w*', 'підсум\w*', 'шаблон\w*']
 long_kinds: [speech, agenda, sos, catch_up, your_turn]   # may exceed the length limits
 forbidden:
   - long_dash                 # never the em dash

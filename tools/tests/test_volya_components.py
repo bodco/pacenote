@@ -13,6 +13,7 @@ import pytest
 ROOT = Path(__file__).absolute().parents[2]
 APP = ROOT / "app"
 SRC = APP / "Sources" / "LiveTips"
+PKG = ROOT / "Packages" / "PacenoteDesign" / "Sources" / "PacenoteDesign"   # PB-144: themes and shared components
 VOLYA = SRC / "Volya"
 COMPONENTS = VOLYA / "VolyaComponents.swift"
 METRICS = VOLYA / "VolyaMetrics.swift"
@@ -306,7 +307,8 @@ def test_gallery_shows_the_variants_and_states():
 def test_components_are_referenced_only_from_the_volya_folder():
     # PB-77: screens take the components through their Volya layout files (Sources/LiveTips/Volya), never from the old layouts.
     pattern = re.compile(r"\b(?:" + "|".join(NAMES) + r")\(|VolyaGallery|VolyaAccentStore|\bVM\.")
-    users = [str(p.relative_to(ROOT)) for p in SRC.rglob("*.swift") if VOLYA not in p.parents and pattern.search(p.read_text())]
+    files = list(SRC.rglob("*.swift")) + list(PKG.rglob("*.swift"))   # PB-144: the package holds moved views
+    users = [str(p.relative_to(ROOT)) for p in files if VOLYA not in p.parents and pattern.search(p.read_text())]
     assert users == [], users
 
 
@@ -345,7 +347,7 @@ def test_vfield_draws_the_focus_ring_outside_and_with_an_error():
 
 
 def _theme(name):
-    src = (SRC / "PNTheme+Tokens.swift").read_text()
+    src = (PKG / "PNTheme+Tokens.swift").read_text()
     m = re.search(r"static let " + name + r" = PNTheme\((.*?hairline: \d+)\)", src, re.S)
     assert m, name
     body = m.group(1)

@@ -311,23 +311,46 @@ def slides(sheet: dict) -> Optional[dict]:
     return res
 
 
+def _agenda(sheet: dict) -> List[dict]:
+    return [{"id": agenda_id(f), "text": f["text"], "label": f.get("label", ""), "owner": (f.get("value") or {}).get("owner", ""),
+             "kind": b["type"]} for b in sheet.get("blocks") or [] if b["type"] == agenda_type(sheet) and b.get("visible", True)
+            for f in b.get("facts") or [] if _live(f)]
+
+
+def _text(obj) -> str:
+    return obj if isinstance(obj, str) else json.dumps(obj, ensure_ascii=False, indent=1)
+
+
+def rewrite(sheet: dict, base: str, write) -> List[str]:
+    """PB-53 G3 S5: the derived files of a sheet whose facts were removed after a revoke, written again from the
+    cleaned sheet with `write(path, text)` (temp file and rename). Only files the build wrote are rewritten; an agenda
+    left empty is removed (the build writes none then). The slides come from the deck, not from facts: untouched."""
+    out = []
+    for suffix, obj in ((".brief.md", render_md(sheet, for_brief=True)), (".cards.json", cards(sheet)),
+                        (".facts.json", facts(sheet)), (".agenda.json", _agenda(sheet))):
+        p = CL.sidecar(base, suffix)
+        if not p.exists():
+            continue
+        if suffix == ".agenda.json" and not obj:
+            p.unlink()
+        else:
+            write(p, _text(obj))
+        out.append(str(p))
+    return out
+
+
 def derive(sheet: dict, base: str) -> List[str]:
     """Writes the live files next to the sheet; returns the paths written."""
     written = []
     def put(suffix, obj):
         p = str(CL.sidecar(base, suffix))
         Path(p).parent.mkdir(parents=True, exist_ok=True)
-        if isinstance(obj, str):
-            Path(p).write_text(obj, encoding="utf-8")
-        else:
-            Path(p).write_text(json.dumps(obj, ensure_ascii=False, indent=1), encoding="utf-8")
+        Path(p).write_text(_text(obj), encoding="utf-8")
         written.append(p)
     put(".brief.md", render_md(sheet, for_brief=True))
     put(".cards.json", cards(sheet))
     put(".facts.json", facts(sheet))
-    ag = [{"id": agenda_id(f), "text": f["text"], "label": f.get("label", ""), "owner": (f.get("value") or {}).get("owner", ""),
-           "kind": b["type"]} for b in sheet.get("blocks") or [] if b["type"] == agenda_type(sheet) and b.get("visible", True)
-          for f in b.get("facts") or [] if _live(f)]
+    ag = _agenda(sheet)
     if ag:
         put(".agenda.json", ag)
     sl = slides(sheet)
