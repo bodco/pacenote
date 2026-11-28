@@ -12,8 +12,9 @@ Pacenote. Earlier versions are described in the commit messages and in
   away, with its "We win", "They win", "Ask" or "Limit" lines and "Answer card: <title>" as the
   source: no model and no folder search, so it comes in well under the 2 second target instead of waiting for the
   search and the model (the card answer skips the model's own answer, the deeper search and the Company playbook).
-  When the card matched by one subject tag only (no whole title, no competitor's name, no tag on a second word of the question), that word may
-  miss the question ("pricing" in "Is your pricing page in English?"), so the model still answers as before: its
+  When the card matched on one word of the question only (one subject tag or the competitor's name alone, no whole
+  title), that word may miss the question ("pricing" in "Is your pricing page in English?", "Northwind" in "We are on
+  Northwind today, how long does the migration take?"), so the model still answers as before: its
   answer takes the card's place, marked "updated", with no sound and no move of the window; a model with no answer
   leaves the card. In Coach mode the card starts with "Seller:". Without a clear card, when you or a colleague spoke last, on a second
   press on the same question, or with Sales mode off, HELP NOW works as before. A card answer costs nothing, so it

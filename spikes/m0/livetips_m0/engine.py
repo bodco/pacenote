@@ -510,8 +510,9 @@ def help_now_card(question: str, cards: List[dict], rule: Optional[dict] = None)
 
 def help_now_match(question: str, cards: List[dict], rule: Optional[dict] = None) -> Tuple[Optional[dict], bool]:
     """help_now_card plus how sure the match is. Review r6 (owner 28.11, option b): True when the winning card matched
-    by subject tags on one word of the question only (no whole title, no competitor's name): one word may be off the question's
-    intent ("pricing" in "Is the pricing page in English?"), so the card shows at once and the model still answers."""
+    on one word of the question only (one subject tag or the competitor's name, review r7; no whole title): one word
+    may be off the question's intent ("pricing" in "Is the pricing page in English?", "Northwind" in "We are on
+    Northwind today, how long does the migration take?"), so the card shows at once and the model still answers."""
     rule = rule or {}
     q = topic_gate.stems(question, 99)
     if not q:
@@ -531,29 +532,35 @@ def help_now_match(question: str, cards: List[dict], rule: Optional[dict] = None
             if st and all(hit(s) for s in st):
                 said |= {w for w in q for s in st if _card_word(s, w)}
         whole_title = len(title) >= need and all(hit(s) for s in title)
-        rival = (c.get("type") == "competitor" or "конкурент" in c["tags"]) and _rival_named(c["title"], question, generic)
+        rival = (_rival_named(c["title"], question, generic)
+                 if c.get("type") == "competitor" or "конкурент" in c["tags"] else "")
         if not (said or whole_title or rival):
             continue
         head = topic_gate.stems(c["title"] + " " + " ".join(c["tags"]) + " " + c["use_when"], 99)
         sc = sum(1 for s in head if hit(s))
         if sc > score:
-            best, score, single = c, sc, len(said) == 1 and not whole_title and not rival
+            # review r7: the competitor's name alone is one word too ("We are on Northwind today, how long...?")
+            # the name as the question's words, stemmed as the tags are ("acme" is "acm"): a tag "acme" is no second word
+            name = {w for w in q for s in topic_gate.stems(rival, 99) | {rival} if _card_word(s, w)} if rival else set()
+            words = said | (name or ({rival} if rival else set()))
+            best, score, single = c, sc, not whole_title and len(words) == 1
     return best, single
 
 
-def _rival_named(title: str, question: str, generic: set) -> bool:
+def _rival_named(title: str, question: str, generic: set) -> str:
     """PB-119 review r3: a competitor card's name (the first word of a title of up to 3 words, not a kind of card word)
     said in the question as a name: with a capital letter and not as its first word ("Is Acme cheaper?", "Чим ви
-    кращі за Акме?"), so a phrase title ("Old competitor card", "Cheaper alternatives") is no hit for "Is it old?"."""
+    кращі за Акме?"), so a phrase title ("Old competitor card", "Cheaper alternatives") is no hit for "Is it old?".
+    Returns the name in lower case, or "" when it is not said."""
     parts = re.findall(r"[\w'ʼ’-]+", title)
     if not parts or len(parts) > 3 or not parts[0][:1].isupper():
-        return False
+        return ""
     first = parts[0].lower()
     if first in generic or first.rstrip("s") in generic:
-        return False
+        return ""
     # the first word of every sentence has its capital anyway ("Thanks. Old setups...")
     said = [w for part in re.split(r"[.!?…]+", question) for w in re.findall(r"[\w'ʼ’-]+", part)[1:]]
-    return any(w[:1].isupper() and _card_word(first, w.lower()) for w in said)
+    return first if any(w[:1].isupper() and _card_word(first, w.lower()) for w in said) else ""
 
 
 # PB-119 review r4: Ukrainian noun and adjective endings, longest first (_uk_stem)
@@ -2074,7 +2081,7 @@ class Engine:
             if pick:
                 if not single:
                     return               # review r5: a card costs nothing, so the API limit does not stop it
-                # review r6 (owner 28.11, option b): one subject tag only: the model still answers and its answer
+                # review r6, r7 (owner 28.11, option b): one word only (a subject tag or a competitor's name): the model still answers and its answer
                 # takes the card's place, marked "updated"; with the API limit reached the card alone stays
                 span = dict(base, route="update", card_uid=uid)
         if self._budget_stops():
@@ -2083,7 +2090,7 @@ class Engine:
 
     def _card_pick(self) -> Optional[tuple]:
         """PB-119 (SX10, rules/sales.yaml > help_now_card): the prepared answer card HELP NOW shows at once in sales
-        mode, as (card, question, single_tag), or None (the model answers as before) without a clear match. Pure: it
+        mode, as (card, question, single: matched on one word), or None (the model answers as before) without a clear match. Pure: it
         writes nothing, so a failure here leaves no half-shown card (request falls back to the model)."""
         sales = getattr(self, "sales", None)
         rule = (getattr(sales, "rules", None) or {}).get("help_now_card") or {}

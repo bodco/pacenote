@@ -753,3 +753,34 @@ def test_review_r6_malformed_card_rule_falls_back_to_the_model(tmp_path):
     span = next(s for s in rows(out, "timing") if s.get("request") == "sos")
     assert span["route"] == "model" and span["card_error"] == "ValueError"
     assert not [t for t in rows(out, "tips") if str(t.get("source", "")).startswith("Answer card")]
+
+
+def test_review_r7_competitor_name_alone_is_one_word_the_model_still_answers(tmp_path):
+    """Review r7: the competitor's name alone is one word of the question, as one subject tag is: "We are on Northwind
+    today, how long does the migration take?" is about the migration, so the card shows at once and the model's
+    answer takes its place marked updated. The whole name ("Northwind Analytics") stays a sure card."""
+    from livetips_m0.engine import help_now_match
+    from livetips_m0.sales import parse_cards
+    cards = parse_cards(CARDS + MORE_CARDS)
+    for q, title in [("We are on Northwind today, how long does the migration take?", "Northwind Analytics"),
+                     ("What about Northwind?", "Northwind Analytics"),
+                     ("How does Acme compare with you?", "Acme Cloud"),
+                     ("Чим ви кращі за Акме?", "Акме")]:
+        card, single = help_now_match(q, cards)
+        assert card["title"] == title and single is True, q
+    for q in ["Is Northwind Analytics cheaper than you?", "Is Acme Cloud cheaper than you?"]:
+        assert help_now_match(q, cards)[1] is False, q
+    for tags in ("acme, competitor", "acmes, competitor"):     # advisor r7: its own name as a tag is the same word
+        own = parse_cards("## Acme Cloud\nCheaper per seat.\nTags: " + tags + "\n")
+        assert help_now_match("How does Acme compare with you?", own)[1] is True, tags
+    eng, clock, prov, out = engine(tmp_path, total=0.02)
+    prov.responder = answered_sos
+    say(eng, "[10:00:00] Other (en): We are on Northwind today, how long does the migration take?", 1)
+    eng.on_request("sos")
+    first = [t for t in rows(out, "tips") if t.get("kind") == "tip"]
+    assert len(first) == 1 and first[0]["source"] == "Answer card: Northwind Analytics" and first[0]["uid"]
+    eng.drain(5)
+    assert len(prov.calls) == 1, "the name alone: the model answers as on main"
+    tips = [t for t in rows(out, "tips") if t.get("kind") == "tip"]
+    assert tips[-1]["uid"] == first[0]["uid"] and tips[-1]["updated"] is True
+    assert [s["route"] for s in rows(out, "timing") if s.get("request") == "sos"] == ["card", "update"]

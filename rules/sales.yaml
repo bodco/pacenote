@@ -409,8 +409,8 @@ ask_order: answer cards first, then the brief and the project memory
 # Words match whole (an English ending dropped: "price", "pricing"); forms of one Ukrainian word that differ only in the
 # ending match ("ціна", "ціну"; "плата" is not "план"). Without such a card, when the PM or a teammate spoke last, or on a second press on the same question, the
 # model answers as before.
-# Review r6 (owner 28.11, option b): a card matched by one subject tag only (no whole title, no competitor's name, no
-# tag on a second word of the question) shows at once and the model still answers; its answer takes the card's place, marked "updated". A model
+# Review r6, r7 (owner 28.11, option b): a card matched on one word of the question only (one subject tag or the
+# competitor's name alone, no whole title) shows at once and the model still answers; its answer takes the card's place, marked "updated". A model
 # with no answer leaves the card; with the API limit reached the card alone stays.
 help_now_card:
   enabled: true

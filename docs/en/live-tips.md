@@ -4471,9 +4471,10 @@ only ranks the matches; words match whole, an English ending dropped ("price", "
 Ukrainian word that differ only in the ending count as the same word ("ціна", "ціну"; "плата" is not "план"); some words of the title alone do not match,
 `rules/sales.yaml > help_now_card`), HELP NOW shows that card at once: 🆘 with the card's title, its answer as the sentence to say, its
 "We win", "They win", "Ask" or "Limit" lines, and "Answer card: <title>" as the source. No model and no folder search
-run for it, so it comes in milliseconds, well under the 2 second target. When the card matched by one subject tag
-only (no whole title, no competitor's name, no tag on a second word of the question), that one word may miss what was asked ("pricing" in "Is
-your pricing page in English?"), so the model still answers as before HELP NOW had cards: its answer takes the card's
+run for it, so it comes in milliseconds, well under the 2 second target. When the card matched on one word of the
+question only (one subject tag or the competitor's name alone, no whole title), that one word may miss what was asked
+("pricing" in "Is your pricing page in English?", "Northwind" in "We are on Northwind today, how long does the
+migration take?"), so the model still answers as before HELP NOW had cards: its answer takes the card's
 place, marked "updated" next to the card's kind, with no sound and no move of the window. A model with no answer
 leaves the card as it is, and with the app's API limit reached the card alone stays. With a clearer match the card
 skips the model's own answer, the deeper search, the Company playbook and your Help now additions in Settings. In Coach mode its title starts with "Seller:". Without such a card, when you or a teammate spoke last, on a
