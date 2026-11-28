@@ -1443,8 +1443,11 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   the same changes as short sentences, without sources. The join is written to the register as a G1 `same` event
   (`by: app-auto`, `source: g5`), so like G1's joins it applies to the engine's register, preparation and the skill;
   the app's Tracker window does not read `same` yet and still lists both tasks. To undo a join:
-  `python -m livetips_m0.commitments split <live folder> <id>`, after which the pair is never joined again. With the
-  flag off, the notes, the register and the email are the same as before.
+  `python -m livetips_m0.commitments split <live folder> <id>`, after which the pair is never joined again. A call
+  kept in its own call folder has its tasks (the call window's tasks and ticks and the notes' action items) next to
+  the transcript; with the flag on they are also copied into the project's register `live/commitments.jsonl`, so the
+  comparison sees them and a task ticked done in the window stays done. With the flag off, the notes, the register
+  and the email are the same as before.
 - **Measuring project memory in preparation (GraphRAG G3 S4, PB-53; same flag).** For the first real index, every
   Meeting Sheet build with the flag on adds one line to
   `~/Library/Application Support/LiveTips/evidence/g3-measure/<id>.jsonl` (`<id>` is the project memory's id; folder

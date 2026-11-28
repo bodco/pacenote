@@ -534,16 +534,68 @@ def _in_call_folder(proj: Path):
     return cf, md, out, notes
 
 
-def test_a_call_in_a_call_folder_writes_its_tasks_to_the_projects_register(proj):
-    """Bug (review PB-55 round 1): callnotes wrote the notes' tasks of a call in live/<date-slug>/ next to the
-    transcript, a register neither the Tracker nor the store reads (both read live/commitments.jsonl)."""
+def test_flag_off_a_call_in_a_call_folder_keeps_its_register_next_to_the_transcript(proj):
+    """Review PB-55 round 3: with the flag off the notes' tasks of a call in live/<date-slug>/ go where main writes
+    them, next to the transcript with the call window's items; the project's register is not touched."""
     cf, md, out, notes = _in_call_folder(proj)
-    before = len(CM.read_events(str(proj / "live")))
+    reg = (proj / "live" / "commitments.jsonl").read_bytes()
     CN._register_tasks(md, notes, ["David"])
-    assert not (cf / "commitments.jsonl").exists()
-    added = [e for e in CM.read_events(str(proj / "live"))[before:] if e.get("op") == "add"]
+    assert CN._what_changed(out, md, notes, "en", "") == notes
+    assert (proj / "live" / "commitments.jsonl").read_bytes() == reg
+    added = [e for e in CM.read_events(str(cf)) if e.get("op") == "add"]
     assert added and all(CM.call_key(e["call"]) == CM.call_key(GLOBEX) for e in added)
     assert {e.get("client") for e in added} == {"globex"}                  # the sheet's client, as for a flat call
+
+
+def _window_of(cf: Path) -> None:
+    """What the call window writes at the end of a live call (engine.write_register, register_dir = the call folder,
+    live.py): an On me item the PM ticked done, one the notes also have, and one only the window has."""
+    CM.record_call(str(cf), call=GLOBEX, project="", title="Globex weekly", client="globex", people={},
+                   actions=[{"id": "a1", "what": "send Sarah the updated invoice export mockup", "t": "11:01:12"},
+                            {"id": "a2", "what": "book the demo room for the January review", "t": "11:03:05"}],
+                   theirs=[], ticked={"a1": True})
+
+
+def test_flag_on_window_items_and_notes_tasks_of_a_live_call_are_one_task_in_the_projects_register(proj):
+    """Bug (review PB-55 round 3): the window's register of a live call is in its call folder, the notes' tasks and
+    G5 used live/commitments.jsonl: a task ticked done in the window came back open and G5 never saw window items."""
+    cf, md, out, notes = _in_call_folder(proj)
+    path = store_of(proj)
+    _window_of(cf)
+    CN._register_tasks(md, notes, ["David"])
+    window = (cf / "commitments.jsonl").read_bytes()
+    ev = json.dumps({"features": {"evidence_store": True}, "evidence": {"store": path}})
+    got = CN._what_changed(out, md, notes, "en", ev)
+    assert (cf / "commitments.jsonl").read_bytes() == window              # the call folder's register is left as it is
+    mine = [i for i in CM.load(str(proj / "live")) if CM.in_call(i, GLOBEX)]
+    mock = [i for i in mine if "mockup" in i["text"]]
+    assert len(mock) == 1 and mock[0]["status"] == "done"                 # ticked in the window, never open again
+    assert [i["status"] for i in mine if "demo room" in i["text"]] == ["open"]
+    assert "New: «book the demo room for the January review»" in got      # G5 sees the window's items
+    assert "Updated, not new: «share the sample invoice file for item 13»" in got
+    assert "mockup" not in CN.meeting_text(got).split(G5.HEAD, 1)[1]      # a done task is not on the list
+    # a rerun copies nothing twice and writes no second join
+    n = len(CM.read_events(str(proj / "live")))
+    assert CN._what_changed(out, md, got, "en", ev) == got
+    assert len(CM.read_events(str(proj / "live"))) == n
+
+
+def test_flag_on_a_named_transcript_meets_the_windows_tick_under_other_words(proj):
+    """With the .named.md from .work/ the notes' tasks land in .work/, the window's in the call folder: the notes'
+    wording of a task ticked done in the window is still one task, done, in the project's register."""
+    cf, md, out, notes = _in_call_folder(proj)
+    from livetips_m0 import call_layout as CL
+    named = CL.place(GLOBEX.replace(".md", ".named.md"), cf)
+    shutil.copy(md, named)
+    path = store_of(proj)
+    CM.record_call(str(cf), call=GLOBEX, project="", title="Globex weekly", client="globex", people={},
+                   actions=[{"id": "a1", "what": "send Sarah the new invoice export mockup", "t": "11:01:12"}],
+                   theirs=[], ticked={"a1": True})
+    CN._register_tasks(named, notes, ["David"])
+    ev = json.dumps({"features": {"evidence_store": True}, "evidence": {"store": path}})
+    CN._what_changed(out, named, notes, "en", ev)
+    mock = [i for i in CM.load(str(proj / "live")) if CM.in_call(i, GLOBEX) and "mockup" in i["text"]]
+    assert len(mock) == 1 and mock[0]["status"] == "done"
 
 
 def test_a_call_in_a_call_folder_gets_its_section_through_the_real_path(proj):
@@ -568,6 +620,32 @@ def test_a_named_transcript_in_a_call_folder_gets_its_section(proj):
     CN._register_tasks(named, notes, ["David"])
     got = CN._what_changed(out, named, notes, "en", ev)
     assert len(CN.parse_meeting(got)["changed"]) == 2 and "Updated, not new" in got
+
+
+def test_a_later_calls_task_is_never_the_earlier_one_through_the_real_path(proj):
+    """Review PB-55 round 3: the cutoff (as_of) is the transcript's time; a task of a later call the store already
+    holds is never joined or quoted for this call."""
+    import datetime
+    import os
+    later = "2026-11-25-1100-globex-weekly.md"
+    CM.append(str(proj / "live"), [{"op": "add", "id": "c-later0001", "text": "send Sarah the updated invoice export mockup",
+                                    "owner": "me", "project": "", "series": "|globexweekly", "call": later,
+                                    "t": "11:00:30", "created": "2026-11-25T11:00:00+00:00", "due": "", "by": "app",
+                                    "source": "notes", "client": "globex"}])
+    path = store_of(proj)
+    ev = json.dumps({"features": {"evidence_store": True}, "evidence": {"store": path}})
+
+    md = _call_file(proj, GLOBEX)
+    out = proj / "live" / GLOBEX.replace(".md", ".notes.md")
+    notes = notes_of(GLOBEX)
+    out.write_text(notes, encoding="utf-8")
+    CN._register_tasks(md, notes, ["David"])
+    t = datetime.datetime.fromisoformat("2026-11-18T12:00:00+00:00").timestamp()
+    os.utime(md, (t, t))                                                   # the call ended on 11-18
+    got = CN._what_changed(out, md, notes, "en", ev)
+    assert "2026-11-25" not in got
+    assert "«send Sarah the updated invoice export mockup» is the task «send Sarah the invoice export mockup» of 2026-11-11" in got
+    assert not [e for e in CM.read_events(str(proj / "live")) if e.get("op") == "same" and e.get("to") == "c-later0001"]
 
 
 def test_no_call_end_time_gives_no_section(proj):

@@ -219,8 +219,6 @@ def _reconcile(st: S.Store, folder, call: str, *, scope, root, md, as_of, lang, 
             if due and due != str(o.get("due") or "").strip() and o.get("due") and not _pm_due(events, o.get("ids") or [o["id"]]):
                 new_events.append({"op": "edit", "id": o["id"], "due": due[:40], "source": "g5", "by": "app-auto", "at": now})
             pool = [p for p in pool if p["id"] != o["id"]]      # one earlier task takes one mention of this call
-    if write and new_events:
-        CM.append(folder, new_events)
     events = events + new_events
     items = CM.fold(events)
     lines_at = _lines_of(folder)
@@ -267,6 +265,8 @@ def _reconcile(st: S.Store, folder, call: str, *, scope, root, md, as_of, lang, 
             out["lines"].append(pre + W["new"].format(text=_q(it.get("text"))))
     if known:                                               # without a scope a decision of another client could pass
         out["lines"] += _decisions(st, ctx, replaces, W)
+    if write and new_events:                                # written once the lines are built: no join without its line
+        CM.append(folder, new_events)
     return out
 
 

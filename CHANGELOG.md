@@ -20,11 +20,10 @@ Pacenote. Earlier versions are described in the commit messages and in
   client that only shares the meeting title (such as "Weekly sync", which two clients can share) is joined only
   when project memory puts it on this call's client; otherwise the section lists it as a possible match. A call with
   no client is joined only in a project with at most one client folder (ordinary folders such as docs or src do not
-  count) that project memory has already indexed; before the first index nothing is joined.
-- **Fix: the action items of a call kept in a call folder now reach the task register.** After the notes of a call
-  in `live/<date-slug>/` were written, their action items went to a register file next to the transcript that the
-  Tracker and project memory never read; they now go to the project's register
-  (`live/commitments.jsonl`), as for every other call (PB-55).
+  count) that project memory has already indexed; before the first index nothing is joined. With the flag on, the
+  tasks of a call kept in its own call folder (the call window's tasks and ticks and the notes' action items) are
+  also copied into the project's task register, so What changed sees them, a task ticked done in the window stays
+  done, and the Tracker lists them; with the flag off they stay next to the transcript as before.
 - **Project memory in call preparation: better picks for the related evidence (GraphRAG G3 S2B, PB-53).** Still
   behind the flag `evidence_store` (off by default); with it off nothing changes. With it on, the links are followed
   from the people on the invite first and from every starting point of the call (before: the first 6), the block holds

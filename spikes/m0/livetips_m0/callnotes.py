@@ -530,17 +530,13 @@ def _register_tasks(md: Path, notes: str, aliases: List[str], rewrite: bool = Fa
     """0.12.2 (L4): the notes' Action items complete the call's commitments register (<live folder>/commitments.jsonl,
     commitments.record_notes); the notes are kept whatever happens. 0.26.2: on Rewrite notes the owners of this call's
     untouched items follow the new names first (commitments.migrate_owners). PB-73: the new items take the call's client
-    from the client scope its Meeting Sheet keeps (PB-70), "" when there is no sheet or it hid nothing. PB-55: the
-    project's register (call_layout.live_folder), also for a call kept in a call folder live/<date-slug>/, the file
-    the Tracker and the project memory read (before, those calls wrote a register next to the transcript that
-    neither reads)."""
+    from the client scope its Meeting Sheet keeps (PB-70), "" when there is no sheet or it hid nothing."""
     try:
         from . import commitments
         call = md.name.replace(".named.md", ".md")
-        reg = call_layout.live_folder(md)
         if rewrite:
-            commitments.migrate_owners(reg, call=call, notes=notes, aliases=aliases or [])
-        commitments.record_notes(reg, call=call, notes=notes, aliases=aliases or [], client=_sheet_client(md))
+            commitments.migrate_owners(md.parent, call=call, notes=notes, aliases=aliases or [])
+        commitments.record_notes(md.parent, call=call, notes=notes, aliases=aliases or [], client=_sheet_client(md))
     except Exception as e:  # noqa: BLE001
         print("register from notes: " + str(e)[:200], file=sys.stderr)
 
@@ -555,8 +551,8 @@ def _what_changed(out: Path, md: Path, notes: str, lang: str, evidence: str) -> 
     try:
         cfg = json.loads(evidence)
         from .evidence import after as G5
-        if not G5.store_file(cfg):
-            return notes
+        if not G5.store_file(cfg) or not os.path.isfile(G5.store_file(cfg)):
+            return notes                                    # no store: no section and no register write
         from . import client_scope as CS
         from .sheet import aftercheck
         try:
@@ -564,8 +560,11 @@ def _what_changed(out: Path, md: Path, notes: str, lang: str, evidence: str) -> 
         except Exception:  # noqa: BLE001
             scope = None
         call = md.name.replace(".named.md", ".md")
-        # the project's register (live/commitments.jsonl), the one the store and the app read
-        res = G5.reconcile(call_layout.live_folder(md), call, cfg=cfg, scope=scope, root=str(call_layout.live_folder(md).parent),
+        # the project's register (live/commitments.jsonl), the one the store, the Tracker and the call page read; a call
+        # in a call folder brings its own register there first (window items and ticks, the notes' tasks)
+        reg = call_layout.live_folder(md)
+        _carry_register(md, call, reg)
+        res = G5.reconcile(reg, call, cfg=cfg, scope=scope, root=str(reg.parent),
                            md=call_layout.place(call, md.parent), lang=lang, replaces=decision_register(md))
         if not res.get("store"):
             return notes
@@ -577,6 +576,34 @@ def _what_changed(out: Path, md: Path, notes: str, lang: str, evidence: str) -> 
     except Exception as e:  # noqa: BLE001
         print("what changed: " + str(e)[:200], file=sys.stderr)
         return notes
+
+
+def _carry_register(md: Path, call: str, reg: Path) -> int:
+    """PB-55 G5 (flag evidence_store only): a call kept in a call folder has its own register next to the transcript
+    (the call window writes it during the call and _register_tasks adds the notes' tasks to it, both as on main). This
+    call's events of that register (and of the call folder when the app passed the .named.md from .work/) are copied
+    into the project's register, the one G5, the store and the Tracker read, so the window's items and ticks and the
+    notes' tasks are one task there. Idempotent: an event already in the project's register is never written twice;
+    the call folder's register is left as it is. Returns the number of events copied."""
+    from . import commitments as CM
+    dirs = [md.parent] + ([md.parent.parent] if md.parent.name == call_layout.WORK_DIR else [])
+
+    def key(e: dict) -> str:
+        return json.dumps(dict({"v": 1}, **e), ensure_ascii=False, sort_keys=True)
+
+    have = {key(e) for e in CM.read_events(reg)}
+    new: List[dict] = []
+    for d in dirs:
+        if CM.path_for(d).resolve() == CM.path_for(reg).resolve():
+            continue
+        evs = CM.read_events(d)
+        ids = {str(e.get("id")) for e in evs if e.get("op") == "add" and CM.call_key(e.get("call")) == CM.call_key(call)}
+        for e in evs:
+            if (str(e.get("id")) in ids or str(e.get("to") or "") in ids) and key(e) not in have:
+                have.add(key(e))
+                new.append(e)
+    CM.append(reg, new)
+    return len(new)
 
 
 def _sheet_client(md: Path) -> str:

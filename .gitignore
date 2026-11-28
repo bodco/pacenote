@@ -45,6 +45,8 @@ spikes/m0/bench/g0/results/C-2026-11-28-pb55-2.json
 # PB-55 round 2: the rerun (equal to C-2026-11-28-pb55.json but for commit, label and latency) and its compare script
 spikes/m0/bench/g0/results/C-2026-11-28-pb55r2.json
 spikes/m0/cmp_pb55r2.tmp.py
+# PB-55 round 4: the check rerun (totals equal to C-2026-11-28-pb55.json, latency only differs)
+spikes/m0/bench/g0/results/C-2026-11-28-r4check.json
 # PB-8: per-call prompt stamps are runtime files next to transcripts, never committed
 *.prompts.json
 *.prompts.json.lock

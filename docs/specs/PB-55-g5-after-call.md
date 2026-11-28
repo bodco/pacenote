@@ -89,9 +89,23 @@ due follows (`source: g5`). G5 never writes `done`, `agree`, a supersede or a `p
 `as_of` is the transcript's modified time; when the transcript cannot be read there is no section (a fold at "now"
 could see tasks of later calls).
 
-The notes' tasks reach the project's register (`call_layout.live_folder`, `live/commitments.jsonl`) also for a call
-kept in a call folder `live/<date-slug>/` (review round 1: `_register_tasks` wrote them next to the transcript, a
-file the Tracker and the store do not read; fixed for every call, flag on or off).
+A live call is kept in a call folder `live/<date-slug>/`, and its own register sits next to the transcript: the call
+window writes it during the call (`engine.write_register`, `register_dir` of `live.py`) and `_register_tasks` adds
+the notes' tasks to it after `record_notes` has matched them against the window's items and ticks. With the flag off
+this stays exactly as on main. With the flag on, before G5 runs, `callnotes._carry_register` copies this call's
+events of that register (and of the call folder when the app passed the `.named.md` from `.work/`) into the
+project's register (`call_layout.live_folder`, `live/commitments.jsonl`), the one G5, the store and the Tracker read.
+So a task ticked done in the window stays done, a window item is compared like a notes item, and the call folder's
+register is left as it is. The copy is idempotent (an event already there is never written twice). Review round 1
+had moved `_register_tasks` itself to the project's register for every call; review round 3 found this split the
+window's items from the notes' tasks and changed the flag-off register, so it was reverted. The engine keeps its
+`register_dir`: pointed at the project's register it would feed the live agenda (`open_items`, not client-scoped)
+other clients' open tasks. The copy runs only when the store file exists (a missing store: no section and no
+register write); a store that exists but cannot be opened still gets the copy, never a join. Known limits, follow-up
+tasks: a flag-off call in a call folder writes a register the Tracker does not read (main, since 0.26.2); after the
+copy the two registers can drift (G5 joins and Tracker edits stay in the project's register, while
+`CallSyncService` reads and writes the call folder's); calls whose notes were written with the flag off are never
+copied, so G5 has no earlier tasks from them.
 
 Reruns (`--meeting`, `--rewrite`) are idempotent: a joined task is not a candidate again, and the section is derived
 from the register after the write.
