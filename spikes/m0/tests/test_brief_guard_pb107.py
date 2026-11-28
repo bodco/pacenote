@@ -1368,3 +1368,49 @@ def test_a_topic_only_item_of_a_list_makes_no_rule_of_its_own(cfg):
     assert (["#date"], ["демо"]) in rules, rules
     hours = bg.Guard("- I do not promise changes in Mike's or Emily's hours.\n", DAY, cfg)
     assert len([r for r in hours.rules if r.kind == "promise"]) == 2, [r.brief() for r in hours.rules]
+
+
+# ---------- review round 13 (fix round 9) ----------
+def test_a_done_fact_said_as_not_in_progress_stays(g):
+    """Blocker 1: "in progress", "underway" and "в роботі" were matched with no negation, so a sentence that confirms
+    the done fact ("Gatewall is not in progress") was cut as in progress and a tip of only that phrase was dropped."""
+    for phrase in ("Gatewall is not in progress.", "The Gatewall update is not in progress anymore.",
+                   "Gatewall вже не в роботі.", "Gatewall is updated, it is not in progress.",
+                   "Nothing on Gatewall is in progress anymore.", "Gatewall isn't underway any more.",
+                   "Gatewall більше не в роботі.",
+                   # the same hole in the verbs
+                   "We are not going to patch Gatewall again.", "Ми більше не оновлюємо Gatewall.",
+                   "Ми вже не працюємо над Gatewall."):
+        same(g, phrase)
+    # the plain state is still a slip
+    for phrase in ("Gatewall is in progress.", "The Gatewall update is underway.", "Gatewall в роботі.",
+                   "Gatewall is being patched.", "We are not patching Gatewall, it is in progress.",
+                   # not started yet is not done either
+                   "Gatewall is not in progress yet.", "Gatewall is not yet in progress.", "Gatewall ще не в роботі."):
+        assert kept(g, phrase) == "", phrase
+
+
+def test_our_delivery_of_the_waiting_party_by_a_date_is_cut(cfg, g):
+    """Blocker 2: with only a "no answer" line for the vendor, "We will ship Bluebird by Friday" passed: the waiting
+    branch caught the word "date", a ready word or the vendor as the subject, never our delivery verb with a date."""
+    quiet = bg.Guard("- Bluebird мовчить, відповіді немає.\n", DAY, cfg)
+    for guard in (quiet, g):
+        for phrase in ("We will ship Bluebird by Friday.", "We will integrate Bluebird on Friday.",
+                       "We'll launch Bluebird next week.", "Ми запустимо Bluebird до п'ятниці.",
+                       "We will complete the Bluebird integration by Friday.", "We will go live with Bluebird on Friday.",
+                       "We will roll out Bluebird next week.", "Ми підключимо Bluebird до п'ятниці."):
+            assert kept(guard, phrase) == "", phrase
+        for phrase in ("I will get in touch with Bluebird by Friday.", "I will remind Bluebird tomorrow.",
+                       "I will send Bluebird the recap on Friday.", "We will have a call with Bluebird on Friday.",
+                       "I can prepare a ready text for Bluebird by Friday.",
+                       "I did not hear from Bluebird yet, I will come back to you by Friday.",
+                       "We will not ship Bluebird by Friday.", "Ми не запустимо Bluebird до п'ятниці.",
+                       "Ми ще не запустимо Bluebird до п'ятниці.",
+                       "Can we ship Bluebird by Friday?", "We will ship the report to Bluebird by Friday.",
+                       "We will finish the Bluebird email by Friday.",
+                       "We will ship Stripe by Friday, and I will ping Bluebird today."):
+            same(guard, phrase)
+    waiting = bg.Guard("- Boxwell has not replied yet, we are waiting for their approval.\n", DAY, cfg)
+    assert {r.kind for r in waiting.rules} == {"outside"}
+    assert kept(waiting, "We will finish the Boxwell integration by Friday.") == ""
+    same(waiting, "I will send Boxwell the recap on Friday.")

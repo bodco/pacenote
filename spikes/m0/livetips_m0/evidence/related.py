@@ -33,9 +33,9 @@ from . import search as SE
 from . import store as S
 
 RULES_DIR = Path(__file__).resolve().parents[4] / "rules"
-PREP_DEFAULTS = {"chars": 12000, "chars_with_headers": 15000, "items": 20, "linked": 10, "passages": 4,
-                 "topic_sentences": 6, "topics": 2, "seeds": 12, "hops": 2, "nodes": 40, "roots": 6, "frontier": 6,
-                 "k": 40, "ms": 3000, "per_source": 2, "reason_chars": 160, "quote_chars": 300, "passage_chars": 900,
+PREP_DEFAULTS = {"chars": 12000, "chars_with_headers": 15000, "items": 20, "linked": 14, "passages": 4,
+                 "topic_sentences": 6, "topics": 2, "seeds": 12, "hops": 2, "nodes": 40, "roots": 12, "frontier": 6,
+                 "k": 40, "ms": 3000, "per_source": 3, "reason_chars": 160, "quote_chars": 300, "passage_chars": 900,
                  "source_chars": 100, "sentence_chars": 400, "stale_days": 3, "embed_timeout_s": 2}
 PARENT_ID = "s-evidence"
 CHILD_PREFIX = "s-ev-"
@@ -619,7 +619,22 @@ def select(store: Optional[S.Store], *, meeting: dict, scope: Optional[dict], as
     ctx = SE.prepared(store, scope, as_of, sorted(excl_ids), topics=not tuple(parts or ()) == ("text",))
     block["counts"]["prepared"] = 1
     block["scope_stale"] = ctx["stale"]
-    keep = taken_test(taken_ids, set(taken.get("tasks") or ()), ctx["fold"])
+    keep0 = taken_test(taken_ids, set(taken.get("tasks") or ()), ctx["fold"])
+    dropped: Dict[str, List[int]] = {}
+
+    def keep(it):
+        # PB-53 G3 S4 (12.5 step 2): the same test; an item it drops (in the walk, the search or below) is recorded
+        # once with the taken store sources it rests on, so the measure log can count "taken but not packed"
+        ok = keep0(it)
+        if not ok:
+            try:
+                k = item_key(it, store)
+            except Exception:  # noqa: BLE001  a key that cannot be made: the item is still dropped, only not counted
+                return ok
+            dropped.setdefault(k, sorted({q.get("source_id") for q in _quotes(it) if q.get("source_id") in taken_ids}))
+        return ok
+    keep.quote_taken = keep0.quote_taken        # type: ignore[attr-defined]
+    block["_taken_src"] = dropped               # private: never in the counts the preview returns, never in a file
     cands: List[dict] = []
     names: Dict[str, str] = {}
     sd: List[dict] = []
@@ -638,7 +653,11 @@ def select(store: Optional[S.Store], *, meeting: dict, scope: Optional[dict], as
                 if cl.get("status") == "suggestion":
                     continue
                 cands.append(dict(cl, via="seed", root=s["id"], path=[], open=s.get("kind") == "task"))
-        hop, meta, stats = walk(store, [s["id"] for s in sd], k=10 ** 6, hops=int(P["hops"]), roots_cap=int(P["roots"]),
+        # walk roots (PB-53-S2B): the people on the invite first, then the other seeds in seed order; the call is with
+        # them, and a series' own tasks are mostly in the Tracker already. Only the walk's order changes: the seeds,
+        # their claims and the topic query keep the order of 5.2 step 2. roots = seeds, so every seed is walked.
+        roots = [s["id"] for s in sd if s.get("kind") == "person"] + [s["id"] for s in sd if s.get("kind") != "person"]
+        hop, meta, stats = walk(store, roots, k=10 ** 6, hops=int(P["hops"]), roots_cap=int(P["roots"]),
                                 frontier_cap=int(P["frontier"]), keep=keep,
                                 nodes=max(1, int(P["nodes"]) - cards["n"]) if P["nodes"] else 0,
                                 deadline=deadline, ctx=ctx, suggestions=False, names=names)
@@ -697,7 +716,7 @@ def select(store: Optional[S.Store], *, meeting: dict, scope: Optional[dict], as
             continue
         it = dict(it, item_key=key, item_id=item_id(key))
         if it["item_id"] in xitems:
-            continue
+            it["unticked"] = True       # never shown; cut still counts its text, so a same-text copy does not come back
         if it.get("kind") in ("claim", "edge"):
             # a kept fact never shows a quote preparation already carries: the taken quotes go, so the source line,
             # the per-source count and the snapshot follow the first untaken one (5.2 step 6)
@@ -715,7 +734,7 @@ def select(store: Optional[S.Store], *, meeting: dict, scope: Optional[dict], as
         if it.get("kind") == "claim" and it.get("predicate") == "status" and str(it.get("value")).lower() == "open":
             it["open"] = True
         items.append(it)
-    tmax = max([float(i.get("score") or 0) for i in items if i["via"] == "text"] + [0.0])
+    tmax = max([float(i.get("score") or 0) for i in items if i["via"] == "text" and not i.get("unticked")] + [0.0])
     for it in items:
         it["section"] = "topics" if it["via"] == "topic" else "passages" if it["kind"] == "snippet" else "linked"
         it["rank"] = _score(it, as_of, tmax)
@@ -739,17 +758,27 @@ def cut(items: List[dict], P: dict, text_only: bool = False) -> List[dict]:
     used = {k: 0 for k in SECTIONS}
     per_src: Dict = {}
     topics_seen: set = set()
+    # PB-53-S2B: rows of one source that render to the same text (two claims of one task, its due date and its owner,
+    # on one quoted line with the same reason; or a claim and an edge on one line) are one item for the PM: the first
+    # in rank order stays, a copy takes no place in any limit. An item the PM unticked is never shown, and its text
+    # counts as shown from the start, so a same-text copy under another item_id does not bring it back (PM edits win).
+    shown: set = {(it["source_id"], render(it, "E99", P)) for it in items
+                  if it.get("unticked") and it.get("source_id") is not None}
     chars = hchars = 0
     out = []
     for it in sorted(items, key=lambda i: (i["section"] == "topics",)):     # stable: facts before topic sentences
+        if it.get("unticked"):
+            continue
         sec = it["section"]
         if used.get(sec, 0) >= lim.get(sec, 0) or len(out) >= int(P["items"]):
             continue
         if sec == "topics" and it.get("topic") not in topics_seen and len(topics_seen) >= int(P["topics"]):
             continue
+        text = render(it, "E99", P)
+        if it.get("source_id") is not None and (it["source_id"], text) in shown:
+            continue
         if it.get("source_id") is not None and per_src.get(it["source_id"], 0) >= int(P["per_source"]):
             continue
-        text = render(it, "E99", P)
         row = child_row(it, text)
         h = len(PR.source_block(row, text))
         if (int(P["chars"]) > 0 and chars + len(text) > int(P["chars"])) or (
@@ -760,6 +789,7 @@ def cut(items: List[dict], P: dict, text_only: bool = False) -> List[dict]:
         used[sec] = used.get(sec, 0) + 1
         if it.get("source_id") is not None:
             per_src[it["source_id"]] = per_src.get(it["source_id"], 0) + 1
+            shown.add((it["source_id"], text))
         if sec == "topics":
             topics_seen.add(it.get("topic"))
         out.append(it)

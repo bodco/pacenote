@@ -149,6 +149,29 @@ INPROG_VERB = re.compile(r"\b(?:we are|we're|i am|i'm|the team is|they are|it is
 INPROG_STATE = re.compile(r"\b(?:is|are) being (?:patched|fixed|updated|upgraded)\b|\bin progress\b|\bunderway\b|"
                           r"\bnot (?:yet )?(?:done|fixed|finished|closed|deployed|upgraded|updated|patched)\b|"
                           r"\bв роботі\b|\bу процесі\b|\bще не (?:оновлено|виправлено|закрито|зроблено)\b", re.I | re.U)
+# review round 13: a state or a verb negated in its own clause confirms the done fact ("Gatewall is not in progress",
+# "Nothing on Gatewall is in progress", "Ми більше не оновлюємо Gatewall"); the "not done" states are the slip itself
+NEG_BEFORE = re.compile(r"(?:\bnot|n['’]t|\bno longer|\bnever|(?<!\w)не)(?:\s+(?:still|really|currently|actually|"
+                        r"going to|вже|зараз))*\s+$", re.I | re.U)
+NEG_SUBJ = re.compile(r"^\s*(?:nothing|none|no\s+\w+|ніщо|нічого)\b", re.I | re.U)
+NEG_STATE = re.compile(r"^(?:not|ще не)\b", re.I | re.U)
+# "not in progress yet", "ще не в роботі": not started, so not done either; the negation confirms nothing
+NOT_YET = re.compile(r"\b(?:yet|ще)\b", re.I | re.U)
+# review round 13: our delivery of the waiting party's work by a date ("We will ship Bluebird by Friday")
+DELIVER = re.compile(r"(?:\b(?:will|shall|can|going to)|['’]ll)\s+(?:(?:also|then|still|be able to|try to)\s+)?"
+                     r"(?:ship|deliver|integrate|finish|complete|launch|deploy|release|connect|enable|roll out|"
+                     r"go live with|set up)\b|"
+                     r"(?<!\w)(?:запустимо|запущу|інтегруємо|інтегрую|завершимо|завершу|підключимо|підключу|викотимо|"
+                     r"випустимо|розгорнемо|здамо|закінчимо|закінчу)(?!\w)", re.I | re.U)
+
+
+def negated_at(clause: str, after: str = "") -> bool:
+    """The clause before a match negates it: "is not ", "isn't ", "вже не ", or a clause that opens with "nothing";
+    never with "yet" or "ще" in the clause ("not in progress yet" says it has not started)."""
+    rest = re.split(r"[,;:.!?]", after)[0]
+    return bool(NEG_BEFORE.search(clause) or NEG_SUBJ.search(clause)) and not NOT_YET.search(clause + " " + rest)
+
+
 # review round 8: "it" of a new issue, not of the done fact ("If anything else comes up, we will fix it")
 NEW_ISSUE = re.compile(r"\b(?:if|in case|якщо|коли)\b[^,;.]*\b(?:anything|something|another|other|new|else|"
                        r"щось|інш\w*|нов\w*)\b", re.I | re.U)
@@ -947,8 +970,10 @@ class Guard:
                 # review round 8: and only in a future frame, with a date that is not our own follow-up ("Brightpay
                 # is live, and I will send the recap tomorrow" is a true state and our follow-up)
                 theirs = self._their_date(sent) and self._theirs_complete(sent, r.topic)
+                # review round 13: our delivery of their work by a date is a date for it too ("We will ship Bluebird
+                # by Friday"); a contact or our own message ("remind Bluebird", "send Bluebird the recap") is not
                 if (promised and "#date" in st and not own) or theirs or \
-                        (dated and not own and self._they_date(sent, r.topic)):
+                        (dated and not own and (self._they_date(sent, r.topic) or self._we_deliver(sent, r.topic))):
                     out.append(r)
         done = self.done_subjects()
         if done and not question and self._in_progress(low, sents, i, done):
@@ -1158,6 +1183,26 @@ class Guard:
                 return True
         return False
 
+    def _we_deliver(self, sent: str, topic: Set[str]) -> bool:
+        """Review round 13: a delivery verb whose own object is the waiting party or its work, with a date after it in
+        the same clause: "We will ship Bluebird by Friday", "We will finish the Boxwell integration by Friday". "We
+        will ship the report to Bluebird", "finish the Bluebird email" (our own message) and "will not ship" are not."""
+        if self._past(sent):
+            return False
+        marks = [at for at, value in self._date_marks(sent) if value]
+        for m in DELIVER.finditer(sent):
+            start = max([c.end() for c in CLAUSE_CUT.finditer(sent[:m.start()])] or [0])
+            if NEG_BEFORE.search(sent[start:m.start()]):
+                continue                          # "We will not ship", "Ми (ще) не запустимо"
+            nxt = CLAUSE_CUT.search(sent, m.end())
+            end = nxt.start() if nxt else len(sent)
+            if not any(m.end() <= at < end for at in marks):
+                continue
+            obj = OBJ_END.split(" " + sent[m.end():end] + " ")[0]
+            if self.terms(obj) & topic and not self._own_work_in(obj):
+                return True
+        return False
+
     def _own_work_in(self, text: str) -> bool:
         return bool(self.own_work) and any(self.own_work.fullmatch(w) for w in TOKEN.findall(text.lower()))
 
@@ -1183,9 +1228,14 @@ class Guard:
             return True
 
         for m in INPROG_STATE.finditer(low):
-            if is_fact(TOKEN.findall(re.split(r"[,;:]", low[:m.start()])[-1])):
+            clause = re.split(r"[,;:]", low[:m.start()])[-1]
+            if not NEG_STATE.match(m.group()) and negated_at(clause, low[m.end():]):
+                continue                          # review round 13: "Gatewall is not in progress" confirms it
+            if is_fact(TOKEN.findall(clause)):
                 return True
         for m in INPROG_VERB.finditer(low):
+            if negated_at(re.split(r"[,;:]", low[:m.start()])[-1], low[m.end():]):
+                continue                          # "Ми більше не оновлюємо Gatewall", "we are not going to patch it"
             rest = low[m.end():]
             chunk = OBJ_END.split(" " + rest + " ")[0]
             words = [w for w in TOKEN.findall(chunk) if w not in OBJ_FILL]

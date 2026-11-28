@@ -839,7 +839,7 @@ class Engine:
         self._bg_lock = threading.Lock()      # its own: callers may hold self.lock or diet_lock
         self._bg_failed = False               # a check error of this brief text is already logged
         self.goal_card_at = -1e9
-        self.brief_guard()                    # parsed at the start (about 0.1 s on a 35k brief), never on a tip
+        self.brief_guard()                    # parsed at the start (tens of ms on a real brief), never on a tip
         self.diet_lock = threading.Lock()     # diet check + "shown" bookkeeping are one step
         # Names the PM gave to voices in the tips window (<stem>.speakers.json, written by the recorder).
         self.speakers = SpeakerNames(cfg.get("speakers_file"))

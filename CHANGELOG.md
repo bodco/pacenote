@@ -18,7 +18,8 @@ Pacenote. Earlier versions are described in the commit messages and in
   rules, so a Phase 4 date is not cut for it, and "free" said in a refusal is no promise): a sentence that breaks one is cut, a card left with nothing is not shown (logged as
   `brief_rule` in the call's timing file); "today" and "yesterday" follow the date of the fact (otherwise the explicit
   date: "updated on March 12", and a version number such as "8.3" is never taken for a date); a fact done in the
-  brief is never said as in progress, while a follow-up such as "I will update you on Monday" or "I will send the
+  brief is never said as in progress (a negation that confirms it, "Gatewall is not in progress" or
+  "Nothing on Gatewall is in progress", stays), while a follow-up such as "I will update you on Monday" or "I will send the
   report once it is done" stays, and so does "If anything else comes up, we will fix it"; a date for other work next
   to a forbidden topic ("On Phase 4 let's talk separately, I will send the recap by Friday") is no slip, and neither
   is a value whose sentence names its own subject ("Phase 3 took 120 hours", "We spent 4 hours on Phase 2": a topic's
@@ -40,7 +41,9 @@ Pacenote. Earlier versions are described in the commit messages and in
   fixed") is no done fact; a "do not mention" item keeps its short words ("UX-збої", "ключі на ML"), so a sentence
   about a key goal or a demo on the server is no longer cut for one shared stem; asking the vendor for a date ("I'll
   ask Bluebird for a date tomorrow", "I'll follow up with Bluebird on the date", "I'll get a date from Bluebird") and the day of your own update about the topic ("I will update you on Phase 4
-  on Monday") are no promised date, while "Boxwell will approve it by Friday" now is; only a name the brief shows as
+  on Monday") are no promised date, while "Boxwell will approve it by Friday" now is, and so is our own delivery of the waiting party by a date ("We
+  will ship Bluebird by Friday"; "I will remind Bluebird tomorrow" and "I will send Bluebird the recap on Friday"
+  stay); only a name the brief shows as
   one (inside a sentence, in capitals, in a Ukrainian sentence or right before "fixed") becomes a done, dated or
   waiting subject, so a month, the first word of a sentence ("Client portal login fixed") or a label word ("Current
   state:", "(Stand Up)") no longer cuts "We are working on it" or re-dates "yesterday"; without the `brief_guard`
@@ -51,9 +54,17 @@ Pacenote. Earlier versions are described in the commit messages and in
   ask: ..." reminds you of it (not on an interview call; without a "Likely:" opener, and the people of the brief are
   no words of its topic). Text matching only, no extra AI call; without a brief
   nothing changes. On that call 9 of 66 phrases change (8 sentences cut, 1 "yesterday" re-dated) and 3 of 10
-  checked headlines lose the hours they named; no card is dropped.
+  checked headlines change (two lose the hours they named, one is cut whole and shows "Check the brief before you
+  answer"); no card is dropped.
   `python -m livetips_m0.brief_guard --md <call>.app.md` checks any saved call; the words of one meaning in both
   languages are in `rules/diet.yaml > brief_guard`.
+- **Project memory in call preparation: better picks for the related evidence (GraphRAG G3 S2B, PB-53).** Still
+  behind the flag `evidence_store` (off by default); with it off nothing changes. With it on, the links are followed
+  from the people on the invite first and from every starting point of the call (before: the first 6), the block holds
+  up to 14 linked facts (was 10) and up to 3 items from one file or call (was 2), and the same quote with the same
+  reason from one source is shown once, not twice. On the G0 benchmark this finds all 9 linked facts (9 of 9, B 0)
+  and 19 of the 20 facts preparation needs (was 18), on the small and the scale project; the block stays inside its
+  12,000-character and 20-item limits.
 - **Volya layouts for group 1: Home, the menu bar and the screens opened from Home (PB-77, step 4 of 4).** With Volya on,
   the header of Home rebuilds itself in a narrow window (down to its 680 pt minimum): first the buttons become icons and
   the problems a count, then the header takes two rows, so New call, Settings and the other actions always stay on screen,
@@ -147,6 +158,15 @@ Pacenote. Earlier versions are described in the commit messages and in
   items from the call client's own folders are used. Measured on the G0 benchmark (variants A, B and C): the match adds about 0.1 ms to a question
   (0.07 to 0.12 ms at p95), 1.5% to 1.6% of the lookup's p95 on this run, inside the 5% limit. Note: the app's preparation does not save that copy yet (a
   later G3 step), so until then only the background lookup works in the app.
+- **Project memory in call preparation, step 3: measuring it on your own calls (GraphRAG G3 S4, PB-53).** Still
+  behind the flag `evidence_store` (off by default); with it off nothing is written. With it on, every Meeting Sheet
+  build adds one line of counts to `evidence/g3-measure/<id>.jsonl` in Application Support (how ready the memory was,
+  items per section, characters and tokens, selection time, items from outside the usual window, sheet facts citing
+  an item; never text, names, paths or reasons). The engine can also log the usage event `evidence_prep` (counts
+  only), but the app does not pass the usage log folder to sheet builds yet, so it is not written in the app. After a
+  call, `evidence related --review <call>` shows the block on this Mac and records per item useful, not useful or
+  wrong (wrong client, wrong fact, outdated), with no network and no AI request; `evidence measure --report` sums the
+  log into the numbers that decide whether the flag is offered beyond the owner. Docs: live-tips.md, section 14.1d.
 - **Project memory in call preparation, step 2: you see and choose the related evidence (GraphRAG G3 S3, PB-53).**
   Still behind the flag `evidence_store` (off by default); with it off no row appears, no project memory command runs
   and the preparation request is the same as before. With it on, Expert step 3 has a row "Related evidence (project

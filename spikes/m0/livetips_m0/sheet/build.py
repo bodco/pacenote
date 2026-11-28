@@ -1709,6 +1709,10 @@ def build(req: dict, refresh: bool = False, emit=say, responder: Optional[Callab
     p_md.parent.mkdir(parents=True, exist_ok=True)
     p_md.write_text(D.render_md(sheet), encoding="utf-8")
     written = D.derive(sheet, base)
+    if ev is not None:
+        # PB-53 G3 S4 (12.5 step 2): one count-only line in Application Support and the usage event; never raises
+        from ..evidence import measure as EVM
+        EVM.record_build(ev, sheet, asker.route, req)
     res = {"done": True, "sheet": str(CL.sidecar(base, ".sheet.json")), "version": n, "readiness": sheet["readiness"]["state"],
            "facts": sum(len(b.get("facts") or []) for b in sheet["blocks"]), "conflicts": conflicts,
            "route": asker.route, "model": asker.model or "", "tokens": asker.tokens, "cost_usd": round(asker.usd or 0, 4),
