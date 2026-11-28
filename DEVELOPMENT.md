@@ -691,8 +691,8 @@ The call parts another Mac app uses with the same implementation. In Ukrainian:
 - **Package.** `Packages/PacenoteCalls` (version in `VERSION`, sections in its `CHANGELOG.md`), library
   `PacenoteCallsCore`, Foundation only. 0.1.0 has `CallHost` (what a host app provides: storage root, user, org,
   server client, display name, log), `MeetingCallLock` and `CallStartPlan`. It imports nothing of the app and reads
-  no app state; `tools/tests/test_calls_package.py` checks that. The app (`LiveTips` and `CoreChecks`) depends on it
-  by path in `app/Package.swift` and imports it where used.
+  no app state; `tools/tests/test_calls_package.py` checks that. The app (`LiveTipsCore`, `LiveTips` and
+  `CoreChecks`) depends on it by path in `app/Package.swift` and imports it where used.
 - **One call per meeting.** `AppDelegate.launchChecked` takes `MeetingCallLock.acquire` for the call's calendar event
   before `CallEngine.start` (not when a call already runs here: `start` answers that as before; a lock the engine
   still keeps from the last call is freed first, so Pacenote never refuses itself), frees it when the
@@ -712,6 +712,22 @@ The call parts another Mac app uses with the same implementation. In Ukrainian:
 - **Tags.** A package release is tagged `calls-vMAJOR.MINOR.PATCH`. A host app pins a checkout at that tag and
   depends by path, or uses a mirror made with `git subtree split --prefix Packages/PacenoteCalls`, as for the design
   package. Details in the package README.
+- **0.2.0 (stage 2).** `CallHost` gains `calendar`, `aiRoutes` and `callEnded(_:)`, each with a default (a 0.1.0
+  host builds unchanged). Calendar: `CallCalendarSource`, `CallCalendarDay.events(on:from:)`, `CallCalendarEventID`
+  (`GoogleService` makes its "g:" ids with `CallCalendarEventID.google`, `CalEvent.fromGoogle` uses `isGoogle`).
+  Brief freshness: `CallBriefFreshness` holds the rules of `rules/freshness.json` (the scan and the stale rule,
+  used by `Freshness.compute`) and Home's "prepared" rules (used by `StartCallModel.prepFits` and
+  `adoptExistingPrep`); `LiveTipsCore.PrepOwnership` is gone (its checks in `prepOwnership` now call the package).
+  After the call: `CallSession` (lock, then one `callEnded` event) and `CallServerSync` (only relative paths below
+  the client's base URL, only through `CallServerClient`). Pacenote's own call end is unchanged (the engine frees its
+  `meetingLock` as before). AI routes: `CallAIRoutePlan` and `CallAIRouteReport`; `LiveTipsCore` now depends on the
+  package for `AIRouteAdapter`, which maps Pacenote's routes to kinds (`local` model on this Mac, `code`/`codex`
+  signed-in account, the keys) and gives `AppConfig.AIRoutes.order` (and so `AIRoute.order`) Pacenote's own order
+  (`AIChain.order`) through `.pacenote(order:)`, unchanged. The notes after a call log one route report line in
+  `logs/app.log` ("AI route: after_notes: answered by ..."). The account sign-in (PB-98) stays in the app. Checks:
+  CoreChecks `callsPackagePB145s2` (calendar ids and the day, every freshness boundary, the session with its lock and
+  event, the sync paths with a fake client, the route order and reports, and the adapter equal to `AIChain.order`
+  for every job, chain and choice).
 - **Not yet.** The Meeting Sheet views (Quick and Expert), the tips window (`PrompterController`, `Resources/tips/`)
   and the call engine are still in the app: they reach nearly every app file (`StartCallModel`, `SheetDraft`,
   `PrepRunner`, `AIRoute`, `CallEngine`), so they move in later slices behind `CallHost`.

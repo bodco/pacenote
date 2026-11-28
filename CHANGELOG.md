@@ -5,6 +5,17 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Calls package 0.2.0: calendar, brief freshness, call end and sync, AI routes (PB-145 stage 2).** The shared
+  package another Mac app builds on now also has: the calendar of the day a host app gives, with meeting ids in
+  Pacenote's format (a Google event is "g:" + its id + "@" + its start), so both apps see and lock the same meeting;
+  the rules that say whether a call's brief is still fresh and which call it belongs to (moved from the app, the same
+  rules); a "call ended" event the host app handles after a call, with the call's sync going only through the host's
+  own server client (nothing tied to one server); and the AI routes, where a host app's job tries a model on this Mac
+  first (when the job can run on it), then a signed-in Claude or ChatGPT account, then an API key, with a report of
+  which route answered. The account sign-in stays in the host app. **Nothing changes in Pacenote:** it keeps its own
+  AI order (Settings > AI), its brief freshness and its Home "prepared" rules now come from the package unchanged,
+  and the notes after a call write one line to the app log saying which AI wrote them. The sample host app uses the
+  calendar, the routes and the call end. The package README (English and Ukrainian) and its CHANGELOG describe 0.2.0.
 - **Calls package, first slice: one call per meeting also across apps (PB-145 stage 1).** A new versioned Swift
   package, `Packages/PacenoteCalls` (version 0.1.0, its own CHANGELOG, README in English and Ukrainian), holds the
   call parts another Mac app uses with the same implementation: what a host app provides (storage root, user, org,

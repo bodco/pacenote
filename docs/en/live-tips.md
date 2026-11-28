@@ -3922,6 +3922,8 @@ versions and the components (not your prompt additions or their log); the home f
 that looks like a key is cut.
 Since PB-99 app.log also notes a moment the app could not answer a click for more than about 350 ms (often from 250 ms), as
 `stall: main thread busy 412 ms (screen home)` (the screen's name only, never a call title).
+Since PB-145 stage 2 the notes after a call add one line saying which AI wrote them, as
+`AI route: after_notes: answered by api (API key); tried before: code (switched)` (route names only).
 
 **Start call answers at once.** Start call (on Home, in its "Start tips for this call" banner, on a call's page and in
 Get ready) shows Starting… (with a small spinner on most of these buttons) the moment it is clicked and takes no second
