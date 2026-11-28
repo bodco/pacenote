@@ -1,0 +1,11 @@
+{
+ "gold_sha256": "7167c20c603811f61ffe47d8fa400d0cdeea2c4f9ac8a519b5533c113b265792",
+ "extract_sha": "2ef33bff15b064fb",
+ "topics_sha": "56894ca8d1c48409",
+ "overlay_sha": "34dd5c1d1863bbb4",
+ "route": "authored",
+ "model": "none",
+ "requests": 5,
+ "frozen_hits": 12,
+ "note": "PB-53 S2: the prep project's summary requests that fixtures/topics has no file for (the overlay's claims change them), answered by authored_summary in run.py; no provider was called."
+}

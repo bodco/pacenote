@@ -1,0 +1,5 @@
+{
+ "request_sha256": "0aa424a246dd27261669664f5603c31b3bccc70bad1f95d750d6373772209253",
+ "route": "authored",
+ "answer": "{\"sentences\": [{\"text\": \"2026-11-03: \\\"Nightly backups finish by 4 AM.\\\"\", \"cites\": [\"f1\"]}, {\"text\": \"2026-11-03: \\\"The tool runs only on the Tampa server.\\\"\", \"cites\": [\"f2\"]}, {\"text\": \"2026-11-03: \\\"Jessica owns the legacy export tool.\\\"\", \"cites\": [\"f3\"]}, {\"text\": \"2026-11-03: \\\"The tool reads from the mainframe.\\\"\", \"cites\": [\"f4\"]}]}"
+}

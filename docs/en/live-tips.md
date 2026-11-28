@@ -3589,7 +3589,7 @@ teams, organization projects and invites are managed in the Pacenote console, no
 
 ### 14.1z9 Your plan, the beta, and what a closed feature looks like (0.19.0, beta, server 0.9.0)
 
-- **Settings > Account > Plan** shows the plan of your personal space and of each organization you are in. During the
+- **Settings > Account > Plan** shows one plan, marked "Current plan": the organization new calls go to when it is a team, else your newest team, else your personal space (starting a team keeps your personal space on Solo, so you never see Solo and Team side by side). Compare plans opens for that plan; your other organizations and their plans are under Settings > Account > Organizations. During the
   beta every plan is free: the planned price is struck through, next to it "$0 until further notice", and we promise to
   tell you 30 days before any plan costs money. A plan Pacenote gave an organization by hand reads "Custom". The limits
   of the plan (seats, storage, organization projects) are listed under it.
@@ -3613,8 +3613,8 @@ teams, organization projects and invites are managed in the Pacenote console, no
 
 ### 14.1z10 Plans for everyone, your use, Platform in the Console tab, product analytics (0.19.0, beta, server 0.11.0)
 
-- **Compare plans.** Settings > Account > Plan has **Compare plans** (and **Change plan** next to each organization you
-  can change): every plan with its planned price (struck through, $0 during the beta), its trial, what it includes and
+- **Compare plans.** Settings > Account > Plan has **Compare plans** (and **Change plan** next to the current plan when
+  you can change it; pick another organization in the plans window with **For**): every plan with its planned price (struck through, $0 during the beta), its trial, what it includes and
   what it does not, and its limits. Everything on your Mac (tips, Meeting Sheet, recording) is in every plan.
 - **Switch plan.** An owner or an admin of an organization switches it here. Before it applies, Pacenote says what the
   new plan adds and what it turns off. A smaller plan applies only when the organization fits it (seats with open
