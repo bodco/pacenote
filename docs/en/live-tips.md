@@ -3290,7 +3290,14 @@ side) is checked against the brief before it is shown:
   update you on it on Monday", "we are working on its documentation", "I will send the report once it is done"). A
   question in the brief ("Is the webhook fixed?", "Чи виправлено ...?") or a need ("must be fixed", "має бути
   оновлено", "will be updated") is not a done fact: "The webhook is not fixed yet" stays. "If anything else comes
-  up, we will fix it" after a done fact is about a new issue and stays.
+  up, we will fix it" after a done fact is about a new issue and stays. Only a name the brief shows as a name is a
+  done, dated or waiting subject: one it writes capitalized inside a sentence ("we moved to Paystream"), in capitals
+  or mixed case (NGINX, PayPal), in a Ukrainian sentence ("Gatewall оновлено"), right before the done verb
+  ("Gatewall updated"), as the one word of a label its line repeats or leaves alone ("**Stripe:** Stripe webhook
+  fixed", "**Gatewall:** Updated to the latest version"), or right before "has not replied". A month or a weekday,
+  a word the brief also writes in lowercase ("the client"), and a capital that only opens an English sentence or a
+  longer label ("Client portal login fixed", "**Current state:**", "(Stand Up)") are none, so "We are working on it"
+  is not cut and "yesterday" is not re-dated for them.
 - **No date for what waits on others.** For what the brief says is waiting on someone else (a vendor that does not
   answer, "waiting for their approval", "outside our control") no phrase promises a date ("I will get you a date for
   it today"); your own follow-up ("I will come back to you by Friday") stays. Asking them for a date ("I'll ask

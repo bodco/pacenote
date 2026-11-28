@@ -3309,7 +3309,14 @@ python -m livetips_m0.topic_gate --md <project folder>/live/<date>-<title>/<call
   сервісу ("I will update you on it on Monday", "we are working on its documentation", "I will send the report
   once it is done"). Питання в брифі ("Is the webhook fixed?", "Чи виправлено ...?") чи потреба ("must be fixed",
   "має бути оновлено", "will be updated") не зроблений факт: "The webhook is not fixed yet" лишається. "If anything
-  else comes up, we will fix it" після зробленого факту говорить про нову проблему і лишається.
+  else comes up, we will fix it" після зробленого факту говорить про нову проблему і лишається. Зробленим, датованим
+  чи тим, на кого чекаємо, буває лише назва, яку бриф показує як назву: написана з великої літери всередині речення
+  ("we moved to Paystream"), великими чи змішаними літерами (NGINX, PayPal), в українському реченні ("Gatewall
+  оновлено"), просто перед дієсловом зробленого ("Gatewall updated"), як єдине слово мітки, яке рядок повторює або
+  не має іншої назви ("**Stripe:** Stripe webhook fixed", "**Gatewall:** Updated to the latest version"), або просто
+  перед "has not replied". Місяць чи день тижня, слово, яке бриф пише і з малої літери ("the client"), і велика
+  літера лише на початку англійського речення чи довшої мітки ("Client portal login fixed", "**Current state:**",
+  "(Stand Up)") такою назвою не є, тож "We are working on it" не ріжеться і "yesterday" не змінює дату через них.
 - **Без дати для того, що чекає на інших.** Для того, що за брифом чекає на когось іншого (вендор, що не відповідає,
   "чекаємо на їхню відповідь", "поза нашим контролем"), жодна фраза не обіцяє дату ("I will get you a date for it
   today"); ваш власний follow-up ("I will come back to you by Friday") лишається. Запит дати в них ("I'll ask

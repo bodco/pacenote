@@ -919,7 +919,10 @@ def test_a_question_or_a_must_in_the_brief_is_no_done_fact(cfg, line):
 
 
 def test_a_declared_done_fact_still_counts_next_to_a_question(cfg):
-    guard = bg.Guard("## Project context\n- **Webhook:** Brightpay webhook fixed. Is the export checked?\n", DAY, cfg)
+    # review round 10: the brief names Brightpay inside the sentence; a capital that only opens an English sentence
+    # ("Brightpay webhook fixed.") is no sign of a name, as "Client portal login fixed." shows
+    guard = bg.Guard("## Project context\n- **Webhook:** The Brightpay webhook is fixed. Is the export checked?\n",
+                     DAY, cfg)
     assert "brightpay" in guard.done_subjects()
     assert kept(guard, "The Brightpay webhook is not fixed yet.") == ""
     # a question with no done verb on a done line leaves the fact done (acceptance 4)
@@ -1141,3 +1144,60 @@ def test_no_lexicon_means_no_guard():
     assert not guard.active
     for phrase in ("Ми працюємо над цим 8 годин на день.", "Phase 3 займе 30 годин роботи."):
         same(guard, phrase)
+
+
+# ---------- review round 10 ----------
+# Blocker (round 9): an ordinary capitalized word of the brief (a month or a weekday, the first word of an English
+# sentence, a label word) became a done subject, so a good sentence about it was cut and a day word was re-dated to
+# the date of that "fact". Each brief here is made up; each case checks both the cut and the re-date.
+def test_a_month_or_a_weekday_is_no_done_subject(cfg):
+    guard = bg.Guard("- December release checklist done 10.03.\n- Monday sync notes closed 10.03.\n", DAY, cfg)
+    assert not {"december", "monday"} & (guard.done_subjects() | set(guard.dated))
+    for phrase in ("December is busy for us too. We are working on it.",
+                   "The Monday sync went well. We are still working on it.",
+                   "We checked it for December yesterday.", "The Monday notes were closed yesterday."):
+        same(guard, phrase)
+
+
+def test_a_common_word_opening_a_sentence_is_no_done_subject(cfg):
+    guard = bg.Guard("- Client portal login fixed on 10.03.\n- **Stripe:** Stripe webhook fixed on 10.03.\n", DAY, cfg)
+    assert "client" not in guard.done_subjects() and "client" not in guard.dated
+    for phrase in ("The client asked about the timeline. We are working on it now.",
+                   "We checked it for the client yesterday."):
+        same(guard, phrase)
+    # a real name of the same brief still keeps both checks
+    assert kept(guard, "We are still fixing the Stripe webhook.") == ""
+    assert kept(guard, "We fixed the Stripe webhook yesterday.") == "We fixed the Stripe webhook on March 10."
+
+
+@pytest.mark.parametrize("brief", [
+    "- **Current state:** export closed 10.03.\n",
+    # a one-word label the brief also writes in lowercase is a common word
+    "- **Status:** export closed 10.03.\n- The weekly status call stays on Thursday.\n",
+])
+def test_a_label_word_is_no_done_subject(cfg, brief):
+    guard = bg.Guard(brief, DAY, cfg)
+    assert not {"current", "state", "status"} & (guard.done_subjects() | set(guard.dated))
+    for phrase in ("That is the current setup. We are working on it.", "The status page is still in progress.",
+                   "We closed it for the current team yesterday.", "The status was checked yesterday."):
+        same(guard, phrase)
+
+
+def test_a_label_word_or_a_tool_is_no_waiting_party(cfg):
+    """Non-blocking (round 9): "(Stand Up)" or a label word became the party we wait for."""
+    guard = bg.Guard("- **Daily Stand Up:** Approval depends on Boxwell (Stand Up notes), no reply yet.\n", DAY, cfg)
+    topics = set().union(*(r.topic for r in guard.rules if r.kind == "outside"))
+    assert topics == {"boxwell"}
+    same(guard, "We will have the Stand Up notes ready by Monday.")
+    assert kept(guard, "Boxwell will approve it by Friday.") == ""
+    # the word before a "has not replied" cue is the party; "Approval depends on ..." names none
+    assert not [r for r in bg.Guard("- **Legal:** Approval depends on their legal team.\n", DAY, cfg).rules
+                if r.kind == "outside"]
+
+
+def test_an_open_side_named_by_a_label_still_holds_the_cut_back(cfg):
+    """The stricter names change only what triggers a cut: an open line ("**Webhook:** The Paystream webhook is not
+    fixed yet") still keeps "We are still fixing the webhook" after a sentence about the done Stripe webhook."""
+    guard = bg.Guard("- **Stripe:** Stripe webhook fixed on 10.03.\n"
+                     "- **Webhook:** The Paystream webhook is not fixed yet.\n", DAY, cfg)
+    same(guard, "Stripe is fine. We are still fixing the webhook.")

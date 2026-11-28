@@ -69,6 +69,8 @@ OUTSIDE = re.compile(r"\bмовчить\b|\bне відповіда\w*|\bвід�
                      r"\bwaiting (?:for|on) (?:their|an?|the) (?:answer|reply|response|approval)\b|"
                      r"\bno (?:answer|reply|response) (?:yet|from)\b|\bhas(?:n't| not) (?:answered|replied|responded)\b",
                      re.I | re.U)
+# review round 10: the cues whose subject is the party itself ("Keyhaven (Sarah) has not replied", "Bluebird мовчить")
+REPLY_CUE = re.compile(r"мовчить|не відповіда|has(?:n't| not) (?:answered|replied|responded)", re.I | re.U)
 DATE_DM = re.compile(r"(?<![\d.])(\d{1,2})\.(\d{1,2})(?:\.(\d{4}))?(?!\.?\d)")
 CONDITION = re.compile(r"\b(?:коли|як тільки|після того,? як|щойно|when|once|after|as soon as|if|якщо)\s+(?:\S+\s+){0,5}?$",
                        re.I | re.U)
@@ -88,6 +90,10 @@ NOT_PRODUCT = {"on", "since", "by", "from", "until", "before", "after", "as", "o
 MEETING = re.compile(r"\b(?:call|meeting|meet|talk|discuss\w*|demo|catch-up|let'?s sync|sync (?:up|on|about)|дзвін\w*|зустріч\w*|"
                      r"зустрін\w*|поговор\w*|обговор\w*)\b", re.I | re.U)
 NOT_NAME = {"we", "our", "new", "all", "both", "each", "also", "today", "yesterday", "last", "now", "here", "this"}
+# review round 10: where a word starts a sentence part, as any word may be capitalized there; links and mails are no
+# words of the brief's text
+SEGMENT = re.compile(r"[:()\[\]\"«»“”]|\s[-\u2013]\s", re.U)
+URLISH = re.compile(r"\S+@\S+|\b(?:https?://|www\.)\S+|`[^`]*`|\b[\w.-]+\.(?:com|io|org|net|dev|app|ai)\b\S*", re.I | re.U)
 DATE_WORDS = {"deadline", "due", "eta", "date", "dated", "until", "till"}
 # the work itself: "the Gatewall fix", "the Gatewall patch" are the done fact, not other work
 ACTION = {"fix", "fixes", "patch", "patches", "update", "updates", "upgrade", "upgrades", "rollout", "deployment",
@@ -332,6 +338,8 @@ class Guard:
         self.open_terms: Dict[str, Set[str]] = {}     # subject -> the words of its facts still open ("price" of Stripe)
         self.done_terms: Dict[str, Set[str]] = {}     # subject -> the words of its done facts ("webhook" of Stripe)
         self.people: Set[str] = set()
+        self._strong: Set[str] = set()                # words the brief shows as names (review round 10)
+        self._lower: Set[str] = set()                 # words the brief writes in lowercase, never a name
         self.freq: Dict[str, int] = {}
         self.goal, self.goal_kw = "", set()
         if self.enabled and brief and brief.strip() != "(no brief)":
@@ -443,6 +451,67 @@ class Guard:
         return {w.lower() for w in TOKEN.findall(text or "")
                 if LATIN.match(w.lower()) and (w[0].isupper() or any(c.isupper() for c in w[1:]))} & self._latin(text)
 
+    def _name_evidence(self, lines) -> None:
+        """Review round 10: which capitalized words of the brief are names. A word is one when the brief writes it
+        capitalized inside a sentence ("we moved to Paystream"), in capitals or mixed case (MFA, PayPal), in a Ukrainian
+        sentence ("Gatewall оновлено"), or right before a done verb ("Gatewall updated"). A word the brief also writes in
+        lowercase in an English sentence ("the client"), and one capitalized only where any word is (the first word of a
+        sentence or a label: "Client portal login fixed", "**Current state:**"), is not. A word in capitals or in a
+        Ukrainian sentence stays a name when an English sentence writes it in lowercase too ("NGINX", "Nginx оновлено"
+        and "nginx upgraded")."""
+        sure: Set[str] = set()
+        lower: Set[str] = set()
+        for lab, txt, _ in lines:
+            for sent in SENT.split(URLISH.sub(" ", txt)):
+                cyr = bool(CYR.search(sent))
+                for seg in SEGMENT.split(sent):
+                    toks = list(TOKEN.finditer(seg))
+                    first = next((j for j, m in enumerate(toks) if not m.group()[0].isdigit()), None)
+                    for j, m in enumerate(toks):
+                        w = m.group()
+                        lw = w.lower()
+                        if not LATIN.match(lw):
+                            continue
+                        if w == lw:
+                            if not cyr:
+                                lower.add(lw)
+                            continue
+                        nxt = toks[j + 1].group() if j + 1 < len(toks) else ""
+                        if cyr or sum(c.isupper() for c in w) > 1:
+                            sure.add(lw)
+                        elif j != first or DONE.fullmatch(nxt):
+                            self._strong.add(lw)
+            sure |= {w.lower() for w in TOKEN.findall(lab) if LATIN.match(w.lower())
+                     and (CYR.search(lab) or sum(c.isupper() for c in w) > 1)}     # "**Paystream вебхук:**"
+        self._lower = lower - sure
+        self._strong |= sure
+
+    def _name_ok(self, w: str) -> bool:
+        return (w not in NOT_NAME | NOT_PRODUCT and not DONE.fullmatch(w) and not OPEN.fullmatch(w)
+                and w not in self.people and w not in self._lower)
+
+    def _subject_names(self, label: str, text: str, fallback: bool = False) -> Set[str]:
+        """Review round 10: the subjects a fact line speaks about, one filter for the done, the dated and the waiting
+        party: its text's names, and its label's (with fallback, the label's only when the text has none). The one
+        word of a label counts when the text names it too ("**Stripe:** Stripe webhook fixed"; never "**Daily Stand
+        Up:** ... (Stand Up notes)"), or when the text names nothing ("**Gatewall:** Updated to the latest version")."""
+        words = [w.lower() for w in TOKEN.findall(label) if not w[0].isdigit()]
+        lab = {n for n in self._names(label) if self._name_ok(n)}
+        txt = {n for n in self._names(text) if self._name_ok(n)}
+        out = {n for n in txt if n in self._strong or [n] == words}
+        if fallback and out:
+            return out
+        return out | {n for n in lab if n in self._strong or (words == [n] and (n in txt or not txt))}
+
+    def _party_before(self, sent: str, m) -> Set[str]:
+        """Review round 10: the name right before a "has not replied" cue is the party we wait for, its contact in
+        brackets or not ("Keyhaven (Sarah) has not replied yet"); "Approval depends on ..." names no party."""
+        if not REPLY_CUE.match(m.group()):
+            return set()
+        toks = TOKEN.findall(re.sub(r"\([^)]*\)", " ", sent[:m.start()]))
+        w = toks[-1] if toks else ""
+        return {w.lower()} if w[:1].isupper() and self._name_ok(w.lower()) and w.lower() in self._names(w) else set()
+
     # ---------- parse ----------
     @staticmethod
     def _lines(brief: str) -> Iterable[Tuple[str, str, Optional[bool]]]:
@@ -477,6 +546,7 @@ class Guard:
             labels = {m.group().lower() for m in (re.search(r"[A-Za-z]+", lab) for lab, _, _ in lines) if m}
             self.people |= {w.lower() for w in re.findall(r"\b[A-Z][a-z]{2,}\b", brief)
                             if skeleton(w) in skel and w.lower() not in labels}
+        self._name_evidence(lines)
         rule_lines = {i for i, (lab, txt, _) in enumerate(lines) if SAY.search(txt) or PROMISE.search(txt)}
         # review round 2: each fact line's terms and numbers once (they were recomputed for every rule and line)
         # review round 5: only values of a unit ("30 hours", "29 USD"), each kept with its unit; the parts of dates,
@@ -598,14 +668,16 @@ class Guard:
                 self._names(re.split(r"[,;]", text[d0.end():])[0]) - {actor.group(1).lower()}:
             tnames.discard(actor.group(1).lower())
         subj = self._names(label) | tnames
+        # review round 10: what triggers a cut or a new date (the done, the dated, the waiting party) takes only the
+        # names the brief shows as names; the broad set above still holds a cut back (an open side, another subject)
+        strict = self._subject_names(label, text) & (self._names(label) | tnames)
         if OUTSIDE.search(text):
             for sent in SENT.split(text):
                 if OUTSIDE.search(sent):
                     # review round 6: any one name is enough ("Відповіді David (Brightpay) ... немає" is about
                     # Brightpay alone too); a weekday or a month ("since Monday") and a state word ("Waiting") are none
-                    who = {n for n in self._names(sent) if n not in NOT_NAME | NOT_PRODUCT and not DONE.fullmatch(n)
-                           and not OPEN.fullmatch(n)}
-                    who = who or self._names(label)
+                    who = self._subject_names(label, sent, fallback=True) or \
+                        self._party_before(sent, OUTSIDE.search(sent))
                     if who:
                         self.rules.append(Rule(f"o{len(self.rules) + 1}", "outside", sent, values={"#date"},
                                                topic=who, need=1))
@@ -628,7 +700,9 @@ class Guard:
         asked = " ".join(s for s in parts if ASKED.search(s) and DONE.search(s))
         sfull = (label + ": " + stated) if label else stated
         if asked:                                  # "Export closed. Is the webhook fixed?": the webhook is open
-            for s in subj:
+            # review round 10: the open side of the line's own done fact is keyed by its names, never by a label word
+            # ("**Webhook:** The Brightpay webhook is fixed. Is the export checked?" leaves no open "webhook")
+            for s in strict:
                 self.open_terms.setdefault(s, set()).update(self.terms(asked) - subj - self.people)
         d = DONE.search(sfull)
         if (not d and DONE.search(full)) or (d and NEEDED.search(re.split(r"[,;]", sfull[:d.start()])[-1])):
@@ -637,11 +711,11 @@ class Guard:
             return
         if not d or CONDITION.search(sfull[:d.start()]):
             return                                 # "when nginx is fixed, confirm in writing": not done yet
-        self.done |= subj
-        for s in subj:
+        self.done |= strict
+        for s in strict:
             self.done_terms.setdefault(s, set()).update(self.terms(sfull) - subj - self.people)
         for d in self._dates(sfull):
-            for s in subj:
+            for s in strict:
                 self.dated.setdefault(s, set()).add(d)
 
     def done_subjects(self) -> Set[str]:

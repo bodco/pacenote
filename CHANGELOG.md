@@ -36,7 +36,10 @@ Pacenote. Earlier versions are described in the commit messages and in
   fixed") is no done fact; a "do not mention" item keeps its short words ("UX-збої", "ключі на ML"), so a sentence
   about a key goal or a demo on the server is no longer cut for one shared stem; asking the vendor for a date ("I'll
   ask Bluebird for a date tomorrow") and the day of your own update about the topic ("I will update you on Phase 4
-  on Monday") are no promised date, while "Boxwell will approve it by Friday" now is; without the `brief_guard`
+  on Monday") are no promised date, while "Boxwell will approve it by Friday" now is; only a name the brief shows as
+  one (inside a sentence, in capitals, in a Ukrainian sentence or right before "fixed") becomes a done, dated or
+  waiting subject, so a month, the first word of a sentence ("Client portal login fixed") or a label word ("Current
+  state:", "(Stand Up)") no longer cuts "We are working on it" or re-dates "yesterday"; without the `brief_guard`
   words in `rules/diet.yaml` the guard does nothing. If a check fails on a phrase, the card goes out as it is
   and `brief_guard_error` is logged once. The headline of an answer (and of a tip whose phrase is
   gone) is checked too, since the window shows it as the line to say. HELP NOW, typed questions and the wrap check
