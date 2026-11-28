@@ -884,7 +884,8 @@ to Up next did not start the next call)? **Continue call** goes on with the same
 - **One result at the second end.** The notes are written again over the whole call; the Notion meeting page is
   updated in place (one Pacenote section, one transcript sub-page with the whole transcript; the old sub-page goes to
   the Notion trash); decisions, risks and tasks of part 1 are not added again, also when part 2 words them a little
-  differently (a normal call keeps the exact match, so two different decisions never merge); the server keeps one call
+  differently (a normal call keeps the exact match, so two different decisions never merge; one part 1 item is matched
+  to one item only, so a new part 2 decision that looks like a part 1 one still gets its own page); the server keeps one call
   with the recorded time of both parts (without the gap). If the Notion page of part 1 was deleted or is in the trash,
   one new page is written as for a normal call.
 - **Recording.** A recording made during part 2 is a separate file, named "(part 2)" in Drive (for example

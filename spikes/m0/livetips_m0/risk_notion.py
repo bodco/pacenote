@@ -83,7 +83,7 @@ def main(argv=None) -> int:
             return 0
         sc = risk_schema(db)
         if a.from_call:
-            before = notion_links.continued_keys(a.call_file, "risks")
+            before = notion_links.continued_pool(a.call_file, "risks", titles)
             done = [write_one(a, db, sc, ids, t, similar=before) for t in titles]
             new = [d for d in done if not d.get("existing")]
             res.update(ok=True, added=len(new), skipped=len(done) - len(new), url=new[0]["url"] if new else None)

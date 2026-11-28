@@ -126,6 +126,37 @@ def test_continued_call_matches_only_items_recorded_before_this_run(tmp_path, mo
     assert len(made) == 2
 
 
+def test_one_part1_item_is_taken_once(tmp_path, monkeypatch, capsys):
+    """Review r2 blocker: the second end lists the whole call, so a part 1 decision comes again next to a new part 2 one
+    that shares most of its words. The exact text takes the part 1 page first; the new item gets its own page (before,
+    it matched the part 1 key too and was never added). The same for risks, and for two new similar items in a row."""
+    md = _call(tmp_path)
+    NL.put(str(md), "decisions", "Use Stripe for EU payments", "p1")
+    NL.put(str(md), "risks", "Use Stripe for EU payments", "r1")
+    made = _run_from_call(monkeypatch, md, ["Use Stripe for US payments", "Use Stripe for EU payments"])
+    assert len(made) == 2                                    # one new decision and one new risk
+    assert NL.get(str(md), "decisions", "Use Stripe for US payments")["id"] != "p1"
+    assert NL.get(str(md), "risks", "Use Stripe for US payments")["id"] != "r1"
+
+
+def test_a_reworded_part1_item_is_taken_by_one_item_only(tmp_path, monkeypatch):
+    """Two reworded texts of this run both look like one part 1 item: the first takes it, the second is a new page; an
+    alias key of the same page leaves the pool with it."""
+    md = _call(tmp_path)
+    NL.put(str(md), "decisions", "Use Stripe for EU payments", "p1")
+    NL.put(str(md), "decisions", "We use Stripe for EU payments", "p1")     # alias of an earlier continued run
+    made = _fake_notion(monkeypatch, D)
+    monkeypatch.setattr(D, "decision_props", lambda *a, **k: {})
+    monkeypatch.setattr(D, "notes_details", lambda *a, **k: {})
+    a = _args(md)
+    texts = ["So we use Stripe for EU payments", "Use Stripe for the US payments"]
+    pool = NL.continued_pool(str(md), "decisions", texts)
+    assert pool == {NL.norm("Use Stripe for EU payments"), NL.norm("We use Stripe for EU payments")}
+    assert D.write_one(a, "db", {}, {}, texts[0], False, similar=pool)["id"] == "p1"
+    assert pool == set()
+    assert not D.write_one(a, "db", {}, {}, texts[1], False, similar=pool).get("existing") and len(made) == 1
+
+
 NOTES = """# Call notes: weekly
 
 ## Meeting notes

@@ -342,8 +342,9 @@ def run(a) -> dict:
     if a.from_call:
         if not md:
             raise RuntimeError("--from-call needs --call-file")
-        before = notion_links.continued_keys(a.call_file, "decisions")
-        done = [write_one(a, db, sc, ids, x["text"], False, x["by"], similar=before) for x in call_decisions(md)]
+        items = call_decisions(md)
+        before = notion_links.continued_pool(a.call_file, "decisions", [x["text"] for x in items])
+        done = [write_one(a, db, sc, ids, x["text"], False, x["by"], similar=before) for x in items]
         new = [d for d in done if not d.get("existing")]
         return {"ok": True, "added": len(new), "skipped": len(done) - len(new), "url": new[0]["url"] if new else None}
     if not a.title.strip():

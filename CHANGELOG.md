@@ -12,7 +12,8 @@ Pacenote. Earlier versions are described in the commit messages and in
   only (no tip again on a part 1 line), the recorder does not repeat part 1's window commands (a pause, a language
   switch, SOS), the tips window timer counts from part 2, and the second end rebuilds once
   over the whole call: one set of notes, the same Notion page updated in place (one section, one transcript sub-page,
-  the old one to the Notion trash), decisions, risks and tasks not added twice, one server call with the recorded time
+  the old one to the Notion trash), decisions, risks and tasks not added twice (a new part 2 decision that looks like
+  a part 1 one still gets its own page), one server call with the recorded time
   of both parts, analytics with `call_resumed`. A part 2 recording is a separate "(part 2)" file in Drive. No notice
   after any end, only the button; after an app restart within the hour it is offered when the call's state could be
   restored. A call that is never continued works as before.
