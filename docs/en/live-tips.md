@@ -2827,7 +2827,7 @@ suggestions come last. What can go in:
   once, in every saved version and in the files made from it (the sheet's Markdown copy, the live brief, cards,
   facts and agenda), locally with no AI and no network; the removed items keep a blank title and reason, a fact
   that also cites another source stays as it was, and the row says "1 fact was removed with its source." (G3 S5,
-  owner's choice of 25.11). The copy a call takes next to its transcript when it starts (also a call in progress) is not changed yet. Show items lists the items with their reason, title and date, and a click on an
+  owner's choice of 25.11). A fact that disagreed with a removed fact or was replaced by it is marked "check". The copy a call takes next to its transcript when it starts (also a call in progress) is not changed yet. Show items lists the items with their reason, title and date, and a click on an
   item shows its quote and where it is, read from the copy in Application Support, never from the sheet. An item
   the build found that you did not see before arrives ticked: untick it and refresh. **Privacy:** the block goes only
   to the AI you already chose for preparation and holds only quotes from this project's own files, calls, notes,

@@ -1646,12 +1646,38 @@ def drop_traces(sheet: dict, removed: set, texts: set) -> bool:
             if isinstance(d.get(k), list) and any(i in ids and i not in have for i in d[k]):
                 d[k] = [i for i in d[k] if not (i in ids and i not in have)]
                 ch = True
+    gone = ids - have                   # removed from this file (another version may keep the same id)
     for b in sheet.get("blocks") or []:
         for f in b.get("facts") or []:
             if f.get("was") is not None and str(f["was"]) in texts:
                 f.pop("was")
                 ch = True
+            ch = _unlink(f, gone) or ch
     return ch
+
+
+def _unlink(f: dict, gone: set) -> bool:
+    """A kept fact never names a removed one (the schema checks conflict_with): the removed ids leave conflict_with
+    and superseded_by moves to a newer fact that is left. A conflict or an older value with no partner left is
+    needs_check, as the build marks a conflict with no partner (the PM checks it)."""
+    cw = f.get("conflict_with")
+    sup = f.get("superseded_by")
+    if not (isinstance(cw, list) and any(i in gone for i in cw)) and sup not in gone:
+        return False
+    left = [i for i in cw if i not in gone] if isinstance(cw, list) else cw
+    if isinstance(cw, list):
+        if left:
+            f["conflict_with"] = left
+        else:
+            f.pop("conflict_with")
+    if sup is not None and sup in gone:
+        if left:
+            f["superseded_by"] = left[0]
+        else:
+            f.pop("superseded_by")
+    if not left and f.get("status") in ("conflict", "stale"):
+        f["status"] = "needs_check"
+    return True
 
 
 def _write_text(path: Path, text: str) -> None:
@@ -1765,8 +1791,8 @@ def _mtime(p: Path) -> Optional[int]:
 
 
 def _sheet_sig(base: str, tomb: set) -> Optional[str]:
-    """What the last clean saw: the tombstones and every sheet file's size and mtime (a build writes a new version
-    after the clean, so the next reconcile looks again)."""
+    """What the last clean read: the tombstones and every sheet file's size and mtime, taken before the read (a build
+    that writes a version during or after the clean changes it, so the next reconcile looks again)."""
     files = _sheet_files(base)
     if files is None:
         return None
@@ -1782,7 +1808,7 @@ def _sheet_sig(base: str, tomb: set) -> Optional[str]:
 
 def clean_ledger_sheets(led: dict, root: str) -> Optional[int]:
     """S5 for one ledger: when it holds a tombstone and the stem's sheet files changed since the last clean (or a
-    tombstone is new), clean them and remember what was seen (`sheets_sig`, no name). None: nothing to do or the
+    tombstone is new), clean them and remember what was read (`sheets_sig`, no name). None: nothing to do or the
     stem's folder cannot be reached (the next reconcile tries again)."""
     tomb = {CHILD_PREFIX + iid for iid, e in (led.get("items") or {}).items() if "removed" in e}
     sb = led.get("sheet_base") or ""
@@ -1795,7 +1821,9 @@ def clean_ledger_sheets(led: dict, root: str) -> Optional[int]:
     n = clean_sheet_files(base, tomb)
     if n is None:
         return None
-    led["sheets_sig"] = _sheet_sig(base, tomb)
+    # the signature taken before the read: a file a build writes while the clean runs is not recorded as seen (the
+    # next reconcile reads the files once more after this clean's own writes, finds nothing and then settles)
+    led["sheets_sig"] = sig
     return n
 
 

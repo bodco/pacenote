@@ -182,7 +182,7 @@ def test_the_rewrite_makes_no_network_or_model_request_and_is_idempotent(env, mo
     st = S.Store.open(path=path)
     try:
         rep = REL.reconcile_snapshots(st)
-        assert rep["sheet_facts"] == 0                          # nothing changed since the last clean: not read again
+        assert rep["sheet_facts"] == 0                          # read once more after the clean's writes: nothing to do
         base = os.path.join(str(root), T3.ledger(path)["sheet_base"])
         tomb = {REL.CHILD_PREFIX + i for i, e in T3.ledger(path)["items"].items() if "removed" in e}
         assert REL.clean_sheet_files(base, tomb) == 0           # the cleaner itself on clean files
@@ -380,3 +380,127 @@ def test_a_pm_edited_fact_resting_only_on_a_removed_item_is_removed_too(tmp_path
     B._write_json(str(p), sh)
     REL.clean_sheet_files(base, {"s-ev-aaaa", "s-ev-bbbb"})
     assert ONLY_X not in p.read_text()
+
+
+# ---------------------------------------------------------------- fix round 1 (review of 28.11)
+
+def test_a_sheet_a_build_writes_during_the_clean_is_cleaned_by_the_next_reconcile(env, monkeypatch):
+    """The signature kept is the one taken before the read: a version a concurrent build writes while the clean runs
+    (it passed write_snapshot before the tombstone) is not recorded as seen, so the next reconcile cleans it."""
+    root, path = T.world(env)
+    _req, x, _plain, res = _build(root, path)
+    latest = Path(res["sheet"])
+    dirty = json.loads(latest.read_text(encoding="utf-8"))          # before the hide: holds ONLY_X
+    real = REL.clean_sheet_files
+
+    def with_build(base, tomb):
+        n = real(base, tomb)
+        B._write_json(str(latest.with_name(latest.name.replace(".sheet.json", ".sheet.v99.json"))), dirty)
+        B._write_json(str(latest), dirty)
+        return n
+    monkeypatch.setattr(REL, "clean_sheet_files", with_build)
+    _hide(path)
+    monkeypatch.setattr(REL, "clean_sheet_files", real)
+    assert any(ONLY_X in _facts(sh) for sh in _sheets(res).values())
+    st = S.Store.open(path=path)
+    try:
+        assert REL.reconcile_snapshots(st)["sheet_facts"] >= 1
+    finally:
+        st.close()
+    assert not [n for n, sh in _sheets(res).items() if ONLY_X in _facts(sh)]
+    reads = []
+    monkeypatch.setattr(REL, "clean_sheet_files", lambda b, t: reads.append(b) or real(b, t))
+    for _ in range(3):          # one pass reads again after its own writes, then the signature holds
+        st = S.Store.open(path=path)
+        try:
+            assert REL.reconcile_snapshots(st)["sheet_facts"] == 0
+        finally:
+            st.close()
+    assert len(reads) <= 1
+
+
+def test_a_kept_fact_in_conflict_with_a_removed_fact_is_left_valid(env):
+    """conflict_with never names a removed fact; a conflict left with no partner is needs_check (as the build
+    marks one), and a Refresh after the clean still builds."""
+    root, path = T.world(env)
+    req, _x, _plain, res = _build(root, path)
+    p = Path(res["sheet"])
+    sh = json.loads(p.read_text(encoding="utf-8"))
+    fs = _facts(sh)
+    a, b = fs[ONLY_X], fs[OTHER]
+    a["conflict_with"], b["conflict_with"] = [b["id"]], [a["id"]]
+    a["status"] = b["status"] = "conflict"
+    assert not SC.validate(sh), SC.validate(sh)[:5]
+    B._write_json(str(p), sh)
+    _hide(path)
+    after = json.loads(p.read_text(encoding="utf-8"))
+    assert not SC.validate(after), SC.validate(after)[:5]
+    kept = _facts(after)[OTHER]
+    assert "conflict_with" not in kept and kept["status"] == "needs_check"
+    _sh2, res2 = T3._refresh(req, path)
+    assert res2.get("done"), res2
+
+
+def test_a_refresh_that_drops_a_conflict_partner_writes_a_valid_sheet(env):
+    """The build side (drop_facts at write time, the hide only in the log): the new version holds no link to the
+    dropped fact."""
+    root, path = T.world(env)
+    req, _x, _plain, res = _build(root, path)
+    p = Path(res["sheet"])
+    sh = json.loads(p.read_text(encoding="utf-8"))
+    fs = _facts(sh)
+    a, b = fs[ONLY_X], fs[OTHER]
+    a["conflict_with"], b["conflict_with"] = [b["id"]], [a["id"]]
+    a["status"] = b["status"] = "conflict"
+    B._write_json(str(p), sh)
+    st = S.Store.open(path=path)
+    lk = st.project_lock(1.0)
+    try:
+        os.environ["LT_EVIDENCE"] = "1"
+        try:
+            assert T3.cli("exclude", "--store", path, "--hidden-calls", K)["status"] == "queued"
+        finally:
+            os.environ.pop("LT_EVIDENCE", None)
+    finally:
+        lk.close()
+        st.close()
+    sh2, res2 = T3._refresh(req, path)
+    assert res2.get("done"), res2
+    assert ONLY_X not in _facts(sh2) and not SC.validate(sh2), SC.validate(sh2)[:5]
+    assert a["id"] not in (_facts(sh2)[OTHER].get("conflict_with") or [])
+
+
+def test_a_stale_fact_whose_newer_fact_was_removed_is_no_longer_hidden_behind_it(tmp_path):
+    """superseded_by never names a removed fact: it moves to a newer fact that is left, else it goes and the older
+    value is needs_check (the PM checks it; it is not shown as the current value on its own word)."""
+    from livetips_m0 import call_layout as CL
+    base = _hand_sheet(tmp_path)
+    p = CL.sidecar(base, ".sheet.json")
+    sh = json.loads(p.read_text(encoding="utf-8"))
+    ov = sh["blocks"][1]["facts"]
+    ov.append(_fx("f-ov-4", "Bluefin cutover is in March.", ["s1"], status="stale", checked_at="2026-11-01",
+                  conflict_with=["f-ov-2"], superseded_by="f-ov-2"))
+    ov.append(_fx("f-ov-5", "Bluefin cutover is in May.", ["s1"], checked_at="2026-11-01"))
+    ov.append(_fx("f-ov-6", "Bluefin cutover is in April.", ["s1"], status="stale", checked_at="2026-11-01",
+                  conflict_with=["f-ov-2", "f-ov-5"], superseded_by="f-ov-2"))
+    B._write_json(str(p), sh)
+    REL.clean_sheet_files(base, {"s-ev-aaaa", "s-ev-bbbb"})
+    after = json.loads(p.read_text(encoding="utf-8"))
+    fs = {f["id"]: f for b in after["blocks"] for f in b["facts"]}
+    assert "f-ov-2" not in fs
+    for f in fs.values():                       # the hand sheet is not a full schema sheet: the links checked here
+        assert set(f.get("conflict_with") or []) <= set(fs) and f.get("superseded_by", "f-ov-5") in fs, f["id"]
+    assert "superseded_by" not in fs["f-ov-4"] and "conflict_with" not in fs["f-ov-4"]
+    assert fs["f-ov-4"]["status"] == "needs_check"
+    assert fs["f-ov-6"]["superseded_by"] == "f-ov-5" and fs["f-ov-6"]["conflict_with"] == ["f-ov-5"]
+    assert fs["f-ov-6"]["status"] == "stale"
+
+
+def test_a_link_to_a_fact_kept_in_this_file_stays_when_another_file_removed_that_id():
+    """The removed ids are collected over every version; a link is dropped only where that fact is gone."""
+    sh = {"blocks": [{"type": "overview", "facts": [
+        _fx("f-1", "A.", ["s1"], status="conflict", conflict_with=["f-2"]),
+        _fx("f-2", "B.", ["s-ev-aaaa", "s1"], status="conflict", conflict_with=["f-1"])]}], "sources": []}
+    REL.drop_traces(sh, {("f-2", "B.")}, {"B."})
+    assert sh["blocks"][0]["facts"][0]["conflict_with"] == ["f-2"]
+    assert sh["blocks"][0]["facts"][0]["status"] == "conflict"
