@@ -819,7 +819,8 @@ def test_merge_pb107_answer_cut_whole_by_the_brief_guard_keeps_the_card(tmp_path
     eng, clock, prov, out = engine(tmp_path)
     prov.responder = lambda m, u: json.dumps({"gist": "🆘 Price", "level": "red", "answered": True,
                                               "phrase": "The rollout is done and live for every team."})
-    eng.guard_phrase = lambda obj, span=None, drop=False: obj.pop("phrase", None) and None
+    # r10: the card goes through the guard too; this stub cuts only the model's answer (a real brief: the r10 tests)
+    eng.guard_phrase = lambda obj, span=None, drop=False: obj.get("updated") and obj.pop("phrase", None) and None
     say(eng, "[10:00:00] Other (en): Honestly, is the price not too high for a team our size?", 1)
     eng.on_request("sos")
     eng.drain(5)
@@ -953,3 +954,173 @@ def test_review_r8_post_call_shown_count_leaves_help_now_out_as_the_app(tmp_path
     eng, clock, prov, out, tips = _card_then_update(tmp_path)
     line_tip = {"kind": "tip", "uid": "h1-1", "gist": "Ask about the team size", "engine": "app"}
     assert shown_cards(tips + [line_tip], {"tip"}) == [line_tip]
+
+
+# ---------- review r10 (escalation): the card goes through the brief guard and is written in one step ----------
+GUARD_BRIEF = "**Goal:** Agree the pilot.\n\n## Red lines\n- **Pricing:** Do not mention the Keyhaven discount.\n"
+GUARD_CARDS = """## Price is too high
+Orbit pays back in 4 months for a team of 20. We also have the Keyhaven discount for you.
+Tags: price
+## Contract length
+The Keyhaven discount is 15% on a twelve month contract.
+Tags: contract
+"""
+
+
+def _guarded(tmp_path, cards=GUARD_CARDS):
+    eng, clock, prov, out = engine(tmp_path, cards=cards)
+    eng.prompt._brief = GUARD_BRIEF          # the real PB-107 guard (no stub), parsed from this brief
+    assert eng.brief_guard() is not None and eng.brief_guard().active
+    return eng, clock, prov, out
+
+
+def _is_card(item):
+    return str(item.get("source", "")).startswith("Answer card")
+
+
+def test_review_r10_card_answer_goes_through_the_brief_guard(tmp_path):
+    """Review r10 blocker 1: the card's answer went to the screen without the brief guard, and stayed there when the
+    model had nothing better. The sentence that breaks a "do not" rule is cut from the card as from the model's answer."""
+    eng, clock, prov, out = _guarded(tmp_path)
+    say(eng, "[10:00:00] Other (en): Honestly, is the price not too high for a team our size?", 1)
+    eng.on_request("sos")
+    card = [t for t in rows(out, "tips") if t.get("kind") == "tip"][0]
+    assert card["source"] == "Answer card: Price is too high"
+    assert "Keyhaven" not in card["phrase"] and card["phrase"].startswith("Orbit pays back in 4 months")
+    span = next(s for s in rows(out, "timing") if s.get("request") == "sos")
+    assert span["route"] == "card" and span["brief_guard"]["cut"] == 1
+    eng.drain(5)                              # sos_answer has nothing better: the guarded card stays
+    tips = [t for t in rows(out, "tips") if t.get("kind") == "tip"]
+    assert len(tips) == 1 and all("Keyhaven" not in json.dumps(t) for t in tips)
+
+
+def test_review_r10_guarded_card_stays_under_2_s_with_a_large_brief_not_yet_parsed(tmp_path):
+    """The guard is now on the press path: the first press also parses the brief. Still well under the 2 s target."""
+    from test_brief_guard_pb107 import BRIEF, EN_BRIEF
+    eng, clock, prov, out = engine(tmp_path, cards=GUARD_CARDS, total=SLOW_S)
+    eng.prompt._brief = EN_BRIEF + "\n" + BRIEF               # PB-107's two briefs, not parsed before the press
+    say(eng, "[10:00:00] Other (en): Honestly, is the price not too high for a team our size?", 1)
+    t0 = time.monotonic()
+    eng.on_request("sos")
+    wall = time.monotonic() - t0
+    card = [t for t in rows(out, "tips") if t.get("kind") == "tip"][0]
+    assert _is_card(card) and "Keyhaven" not in card["phrase"]
+    assert wall < 2.0, wall
+    eng.drain(5)
+
+
+def test_review_r10_model_giving_the_guarded_card_back_leaves_it_unmarked(tmp_path):
+    """The model's answer and the card are compared after the brief guard, as the PM sees them: the card's raw answer
+    from the model (its banned sentence cut the same way) is no "updated" swap."""
+    eng, clock, prov, out = _guarded(tmp_path)
+    prov.responder = lambda m, u: json.dumps({"gist": "🆘 Price is too high", "level": "red", "answered": True,
+                                              "phrase": "Orbit pays back in 4 months for a team of 20. We also have "
+                                                        "the Keyhaven discount for you."})
+    say(eng, "[10:00:00] Other (en): Honestly, is the price not too high for a team our size?", 1)
+    eng.on_request("sos")
+    eng.drain(5)
+    assert len(prov.calls) == 1
+    assert len([t for t in rows(out, "tips") if t.get("kind") == "tip"]) == 1
+    spans = [s for s in rows(out, "timing") if s.get("request") == "sos"]
+    assert [(s["route"], s["outcome"]) for s in spans] == [("card", "emitted"), ("update", "card_kept")]
+    assert spans[1]["same"] is True
+
+
+def test_review_r10_card_cut_whole_by_the_brief_is_not_shown(tmp_path):
+    """A card whose whole answer breaks the brief is not shown: the model answers as on main (no card, no update)."""
+    eng, clock, prov, out = _guarded(tmp_path)
+    prov.responder = answered_sos
+    say(eng, "[10:00:00] Other (en): How long is the contract?", 1)
+    eng.on_request("sos")
+    assert [t for t in rows(out, "tips") if t.get("kind") == "tip"] == []
+    eng.drain(5)
+    tips = [t for t in rows(out, "tips") if t.get("kind") == "tip"]
+    assert len(tips) == 1 and "updated" not in tips[0] and "Keyhaven" not in json.dumps(tips)
+    span = next(s for s in rows(out, "timing") if s.get("request") == "sos")
+    assert span["route"] == "model" and "card_uid" not in span
+
+
+def test_review_r10_card_failing_before_its_write_leaves_no_ghost(tmp_path):
+    """Review r10 blocker 2: the card was in the engine's tips before it was written, so a failed write counted it as
+    shown: the model's answer came as an "update" of a card the PM never saw, or nothing came at all (the API limit,
+    a model with nothing better). Now a failed write takes the card back and HELP NOW is the model's, as on main."""
+    for n, budget_out in enumerate((False, True)):
+        eng, clock, prov, out = engine(tmp_path / str(n))
+        prov.responder = answered_sos
+        if budget_out:
+            eng.budget.state = lambda: "hard"
+        real = eng.out_tips.write
+
+        def write(item, real=real):
+            if _is_card(item):
+                raise OSError("disk")
+            real(item)
+        eng.out_tips.write = write
+        say(eng, "[10:00:00] Other (en): Honestly, is the price not too high for a team our size?", 1)
+        eng.on_request("sos")
+        eng.drain(5)
+        assert not [t for t in eng.tips if _is_card(t)]
+        assert not any(u.startswith("_sos") for t in eng.topic_gate.topics for u in t.uids), \
+            "no topic recorded for a card never shown"
+        tips = [t for t in rows(out, "tips") if t.get("kind") == "tip"]
+        spans = [s for s in rows(out, "timing") if s.get("request") == "sos"]
+        if budget_out:
+            assert tips == [] and prov.calls == [], "no card and no model: the budget stop, as on main"
+        else:
+            assert len(tips) == 1 and "updated" not in tips[0] and len(prov.calls) == 1
+            assert spans[0]["route"] == "model" and spans[0]["card_error"] == "OSError" and "card_uid" not in spans[0]
+
+
+def test_review_r10_failure_after_the_write_keeps_the_card_and_its_timing_row(tmp_path):
+    """A failure after the card is on screen (the topic gate) keeps the card, writes its timing row with the error
+    (the latency audit counts the press), and the model's answer still takes its place."""
+    eng, clock, prov, out = engine(tmp_path)
+    prov.responder = answered_sos
+    real = eng._topic_supersede
+
+    def boom(item, q, now):
+        if _is_card(item):
+            raise RuntimeError("gate")
+        return real(item, q, now)
+    eng._topic_supersede = boom
+    say(eng, "[10:00:00] Other (en): Honestly, is the price not too high for a team our size?", 1)
+    eng.on_request("sos")
+    spans = [s for s in rows(out, "timing") if s.get("request") == "sos"]
+    assert [(s["route"], s.get("card_error")) for s in spans] == [("card", "RuntimeError")]
+    assert summarize(spans)["help_now"]["card"]["n"] == 1
+    eng.drain(5)
+    tips = [t for t in rows(out, "tips") if t.get("kind") == "tip"]
+    assert len(tips) == 2 and tips[0]["uid"] == tips[1]["uid"] and tips[1]["updated"] is True
+    assert [s["route"] for s in rows(out, "timing") if s.get("request") == "sos"] == ["card", "update"]
+
+
+def test_review_r10_card_failing_to_show_does_not_block_the_next_press(tmp_path):
+    """The "second press on the same question" mark is set only once the card is written."""
+    eng, clock, prov, out = engine(tmp_path)
+    real = eng.out_tips.write
+    fail = {"n": 1}
+
+    def write(item):
+        if fail["n"] and _is_card(item):
+            fail["n"] -= 1
+            raise OSError("disk")
+        real(item)
+    eng.out_tips.write = write
+    say(eng, "[10:00:00] Other (en): Honestly, is the price not too high for a team our size?", 1)
+    eng.on_request("sos")
+    for f in list(eng.futures):
+        f.result(5)
+    clock["t"] += 3
+    eng.on_request("sos")
+    assert [t["source"] for t in rows(out, "tips") if _is_card(t)] == ["Answer card: Price is too high"]
+    eng.drain(5)
+
+
+def test_review_r10_update_replaces_the_card_topic_in_the_gate(tmp_path):
+    """Reviewer (non-blocking): the card's answer words stayed in the topic gate after the update replaced it, so a
+    card that missed the question left its own answer looking said. The update's record starts from its own text."""
+    from livetips_m0 import topic_gate as tg
+    eng, clock, prov, out, tips = _card_then_update(tmp_path)
+    mine = [t for t in eng.topic_gate.topics if "_" + tips[0]["uid"] in t.uids]
+    assert len(mine) == 1
+    assert not (tg.stems("Orbit pays back in 4 months") & mine[0].answer), "the card's answer words are gone"

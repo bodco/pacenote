@@ -4632,7 +4632,11 @@ starts with "Seller:". Without such a card, when you or a teammate spoke last, o
 question, or with Sales mode off, HELP NOW works as before. The card itself costs nothing, so it comes even when the
 app's API limit is reached. As every HELP NOW answer before, the card and its update are never taken away by a later
 answer that says otherwise, are not counted as shown tips in the usage analytics, and the saved-call topic-gate audit
-(`python -m livetips_m0.topic_gate --md <call>.app.md`) keeps both as written.
+(`python -m livetips_m0.topic_gate --md <call>.app.md`) keeps both as written. The card goes through the brief check
+as every answer: a sentence of it that breaks a "do not" rule of the brief is cut, and a card whose whole answer
+breaks one is not shown (the model answers). A card that could not be written to the tips file is not counted as
+shown: HELP NOW goes to the model as before and the next press can show the card. A rating you gave the card is not
+carried over to the answer that takes its place.
 
 A second rule drops a late tip when the talk has already moved on from its topic. It is off by default, and turned
 on with `enabled: true` in `rules/diet.yaml > moved_on`: a tip that would be shown late

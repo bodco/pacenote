@@ -35,6 +35,10 @@ Pacenote. Earlier versions are described in the commit messages and in
   the window as p50 and p95, for card and model answers apart (the model's answer that replaces a card is not a
   second press, and a model that kept the card is left out). A broken `help_now_card` rule no longer stops the tips engine: HELP NOW goes to the model.
   When the brief check (PB-107) cuts the model's whole answer, the answer card stays as it was, not marked "updated".
+  The answer card goes through the same brief check as the model's answer: a sentence of the card that breaks a "do
+  not" rule of the brief is cut, and a card whose whole answer breaks it is not shown (the model answers). A card that
+  could not be written is never shown as one: HELP NOW goes to the model as before, and the next press can show it.
+  A rating you gave the card is not carried over to the answer that replaces it.
 - **Project memory in call preparation: a fact goes with its removed source (GraphRAG G3 S5, PB-53).** Still behind
   the flag `evidence_store` (off by default); with it off nothing changes. With it on, when a call is hidden, a
   document loses access, a file is deleted or you reject an item after a Meeting Sheet was built, every fact of the

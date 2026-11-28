@@ -997,6 +997,21 @@ test('PB-119: an update keeps the PM hide and the PM edit of the HELP NOW card',
   assert.strictEqual(b.edited, true);
 });
 
+// PB-119 r10: a rating of the answer card is not carried over to the model answer that takes its place; a rating of
+// the update itself survives the next update of that row
+test('PB-119: a rating of the HELP NOW card does not carry over to its update', () => {
+  const { f, get } = make();
+  f.addItems([{ t: '10:40:00', kind: 'tip', level: 'red', uid: 'sos1-1', gist: '\u{1F198} Price is too high', phrase: 'Orbit pays back in 4 months.', source: 'Answer card: Price is too high' }]);
+  f.mark('u:sos1-1', { rating: { v: 'not_useful', reasons: ['off_topic'], comment: '' } });
+  const upd = { t: '10:40:02', kind: 'tip', level: 'red', uid: 'sos1-1', updated: true, gist: '\u{1F198} The pricing page is in English', phrase: 'Yes, in English.' };
+  f.addItems([upd]);
+  assert.strictEqual(get().cards[0].updated, true);
+  assert.strictEqual(get().cards[0].rating, undefined);
+  f.mark('u:sos1-1', { rating: { v: 'used', reasons: [], comment: '' } });
+  f.addItems([upd]);
+  assert.strictEqual(get().cards[0].rating.v, 'used');
+});
+
 // PB-107 review round 2: the window holds the same "card" name back for 10 minutes, so the engine names each goal
 // card by its line; a second goal card 6 minutes later is shown, a repeat of one name is not.
 test('PB-107: each goal card has its own name and passes', () => {

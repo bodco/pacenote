@@ -2188,24 +2188,20 @@ class Engine:
             base = dict(span)
             # review r7: "sos", not a line tip's "h": quality.is_help_now still tells HELP NOW apart after the call
             uid = "sos{}-{}".format(line.line_id, int(now * 1000) % 1000000)
-            card = None
+            shown = None
             try:
                 pick = self._card_pick()
                 if pick:
-                    card, q = pick
-                    self._card_answer(span, card, q, uid)
+                    # review r10: None unless the card is in the tips file (the one commit point of _card_answer)
+                    shown = self._card_answer(span, pick[0], pick[1], uid)
             except Exception as e:  # noqa: BLE001  review r6: a malformed rules file never ends the engine; the model answers
                 span = dict(base, card_error=type(e).__name__)
-                with self.lock:          # review r7: a card already written is still replaced by the model, never doubled
-                    shown = any(t.get("uid") == uid for t in self.tips)
-                if not shown:
-                    card = None
-            if card:
+            if shown is not None:
                 # review r6, r7 (owner 28.11, option b): the card shows at once and the model still answers as on main,
                 # whatever the match; its answer takes the card's place, marked "updated"; with the API limit reached
                 # (below) the card alone stays, since a card costs nothing
-                span = dict(span if "card_error" in span else base, route="update", card_uid=uid,
-                            _card_phrase=card.get("answer", ""))
+                span = dict(base, route="update", card_uid=uid, _card_phrase=shown,
+                            **({"card_error": span["card_error"]} if "card_error" in span else {}))
         if self._budget_stops():
             return
         self.futures.append(self.pool.submit(self._run_request, kind, text, line, span))
@@ -2226,12 +2222,17 @@ class Engine:
             return None
         if getattr(self, "_last_card", None) == (card["title"], q):
             return None                  # a second press on the same question: the card did not help, the model answers
-        self._last_card = (card["title"], q)
         return card, q
 
-    def _card_answer(self, span: dict, card: dict, q: str, uid: str) -> None:
+    def _card_answer(self, span: dict, card: dict, q: str, uid: str) -> Optional[str]:
         """Show the card picked by _card_pick: no model, no folder search, no queue behind the tips, so the first text
-        comes in milliseconds. The model's answer that follows takes its place by the uid."""
+        comes in milliseconds. The model's answer that follows takes its place by the uid.
+        Review r10: in three steps, so the engine never guesses afterwards whether the card is on screen. 1) Build it
+        and run the PB-107 brief guard as on every answer, with no state changed; a card whose whole answer breaks the
+        brief is not shown (None: the model answers as on main). 2) Add it and write it: the one commit point; a failed
+        write takes it back out of the tips and raises (the model answers, no "update" of a card never seen). 3) After
+        the write, the topic gate and its retracts; a failure there keeps the card (card_error in its timing row).
+        Returns the answer shown (after the guard) once the card is in the tips file."""
         from .sales import card_lines
         sales = self.sales
         uk = self._ui_uk()
@@ -2245,17 +2246,38 @@ class Engine:
         if getattr(sales, "observed", False):
             item["to"] = "seller"
         item["uid"] = uid
+        said = bool(str(item.get("phrase") or "").strip())
+        self.guard_phrase(item, span)      # PB-107: the card is an answer the PM may say, as the model's
+        phrase = str(item.get("phrase") or "")
+        if said and not phrase.strip():
+            span.pop("brief_guard", None)  # the model's own guard result goes there; the card's is a flag
+            span["card_brief_cut"] = True
+            return None                    # the brief rules out the whole answer: no card, the model answers
         with self.lock:
             self.tips.append(item)
-            gone = self._topic_supersede(item, q, done)       # PB-105: as every HELP NOW answer
-        self.out_tips.write(item)
+        try:
+            self.out_tips.write(item)
+        except Exception:
+            with self.lock:
+                self.tips[:] = [t for t in self.tips if t is not item]
+            raise
         written = self.clock()
-        for g in gone:
-            if g != uid:
-                self._retract(g)
+        self._last_card = (card["title"], q)      # a second press on this question goes to the model
         span.update({"outcome": "emitted", "route": "card", "emit_at": done, "first_text_at": written,
                      "card": card["title"][:80]})
-        self.out_timing.write(span)
+        try:
+            with self.lock:
+                gone = self._topic_supersede(item, q, done)   # PB-105: as every HELP NOW answer
+            for g in gone:
+                if g != uid:
+                    self._retract(g)
+        except Exception as e:  # noqa: BLE001  the card is on screen: it stays, the model still follows
+            span["card_error"] = type(e).__name__
+        try:
+            self.out_timing.write(span)
+        except Exception as e:  # noqa: BLE001  the card is on screen; the update row carries the error
+            span["card_error"] = type(e).__name__
+        return phrase
 
     def _card_question(self) -> str:
         """The question a HELP NOW card may answer: the latest real line (no "yeah", "mm"), only when it is the other
@@ -2711,12 +2733,6 @@ class Engine:
                 self.out_timing.write(span)
                 return
         obj = self._request_answer(c, kind, text, line)
-        if card_uid and card_phrase and _same_text(obj.get("phrase", ""), card_phrase):
-            # review r7: the model gave the card's own answer back (it reads the cards first): no swap, no "updated"
-            span.update({"outcome": "card_kept", "same": True, "emit_at": done, "tip_ms": c.ms(c.t_done),
-                         "error": c.error})
-            self.out_timing.write(span)
-            return
         item = request_item(obj, kind, text, span["src"], done, sources=getattr(self.prompt, "fact_sources", None))
         if card_uid:                 # PB-119 r6: the answer takes the card's place in the window, marked "updated"
             item.update({"uid": card_uid, "updated": True})
@@ -2725,6 +2741,13 @@ class Engine:
         if card_uid and said and not str(item.get("phrase") or "").strip():
             # merge with PB-107: the guard cut the model's whole answer; the prepared card stays, no empty "updated"
             span.update({"outcome": "card_kept", "emit_at": done, "tip_ms": c.ms(c.t_done), "error": c.error})
+            self.out_timing.write(span)
+            return
+        if card_uid and card_phrase and _same_text(item.get("phrase", ""), card_phrase):
+            # review r7: the model gave the card's own answer back (it reads the cards first): no swap, no "updated";
+            # r10: both compared after the brief guard, as the PM sees them
+            span.update({"outcome": "card_kept", "same": True, "emit_at": done, "tip_ms": c.ms(c.t_done),
+                         "error": c.error})
             self.out_timing.write(span)
             return
         if kind == "ask":
@@ -2737,6 +2760,8 @@ class Engine:
         with self.lock:
             if card_uid:
                 self.tips[:] = [t for t in self.tips if t.get("uid") != card_uid]
+                # r10: the card's topic record goes with it, so its answer words never count as said in the gate
+                self.topic_gate.forget("_" + card_uid)
             self.tips.append(item)
             if kind in ("ask", "sos"):         # PB-105: never held, remembered for the automatic cards after it
                 gone = self._topic_supersede(item, text or self._open_question(line), done)
