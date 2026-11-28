@@ -116,6 +116,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MainActor.assumeIsolated { SheetReminder.shared.start() }   // 0.10.0 (Meeting Sheet, phase 5): N minutes before a call with gaps
         UpdateService.shared.start()      // 0.16.0 (D3): Sparkle 2, at launch and twice a day, never during a call
         updateCoreIfNeeded()
+        MainActor.assumeIsolated { ComponentRefresher.shared.start() }   // PB-131: own Python and packages after an update
         // Up next (2026-10-27): the switch goes on when the old call's recorder has stopped.
         NotificationCenter.default.addObserver(forName: CallEngine.callEnded, object: nil, queue: .main) { [weak self] n in
             MainActor.assumeIsolated {
@@ -203,6 +204,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// After an app update the recorder core in the app folder is refreshed from the app by itself
     /// (setup.sh install core keeps config.json, voices and models), so a new dmg needs no Setup run.
+    /// PB-131: Python and the packages follow in the background (ComponentRefresher).
     func updateCoreIfNeeded() {
         guard let res = Bundle.main.resourcePath else { return }
         let root = appRoot
@@ -1130,6 +1132,9 @@ extension AppDelegate {
     private func launchRefusal(_ model: StartCallModel) -> String? {
         guard ModuleGate.allow("live_tips") else { return L("lock.callClosed") }      // 0.18.0 (B3)
         if gatedToSignIn() { return L("gate.title") }      // 0.22.0 (D50): no new call without an account
+        // PB-131 fix round 1: the background update after an app update installs a part of Python (pip half done or an
+        // empty venv would fail the call): the call waits until that step is done; the update then gives way.
+        if let hold = ComponentRefresher.shared.holdStart() { return hold }
         // 0.24.1 (F6, decision 9): no call without the base set (no transcript, tips or notes would come); without any AI
         // a call is recording and transcript only. The same answer for every start point.
         let verdict = CallEngine.shared.readiness()

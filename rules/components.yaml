@@ -27,7 +27,8 @@ components:
     tech: yt-dlp
     size: about 10 MB
     for: transcribing a link (Google Drive, YouTube, Vimeo)
-    install: pip install yt-dlp into the core's private venv; updated with the core
+    install: pip install yt-dlp into the core's private venv; upgraded in the background at most once a week, never
+      during a call or a transcription (PB-131)
     where: Settings > General > Optional add-ons, About > Components
 word_export: >-
   Save as Word needs no add-on: macOS writes .docx (NSAttributedString officeOpenXML). If that is ever not enough, a

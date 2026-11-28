@@ -3813,6 +3813,18 @@ Pacenote has new locks, Settings > Components shows the parts as out of date and
 that fails does not stop the rest: the parts that need it say so ("Waits for Python"), the others install, and the
 reason of each failure is on its row with Retry. The loader shows the part, MB of MB, the percent and the time left.
 
+**After an app update (PB-131).** Pacenote keeps its own Python and its libraries in line with the app by itself, in the
+background, never during a call or a transcription (it waits until they end). Once per app version it checks Python,
+the private Python environment, speech recognition and the tips engine modules, in that order, and installs again only
+what is out of date: a newer Python patch from the app, libraries other than the app's lock files. The new Python is
+downloaded and checked next to the old one and replaces it only when it works. When something fails, the part keeps
+its previous version, Settings > Components shows the reason with Retry, `logs/setup.log` has the details, and Pacenote
+tries again 3 hours later. It also waits while another job runs on Pacenote's Python (a prep, the Notion mirror,
+memory). If you start a call while a part is being installed, Pacenote asks you to try again in a few minutes (a
+transcription waits and starts by itself), and the update gives way after that part. Parts that were never installed
+are left to Setup; a Python already on the Mac stays as it is. When the link downloader is installed, yt-dlp is upgraded at most once a week the same way, so links from
+YouTube, Drive and Vimeo keep working.
+
 **When the app folder moves (0.26.3).** The app folder follows the work folder. A move asked while Pacenote installs
 waits until the install ends, and every install step goes to one folder. After the move the private Python environment
 is relinked to the new folder (its installed libraries stay), the engine paths point at the new folder at once, and
