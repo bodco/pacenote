@@ -18,6 +18,10 @@
               pass's settings, ceilings and call pause: "Topic summaries: only when asked" (lazy) runs this
     global    S4: ask_global --query: topics found by topic_fts and aliases, their passing summary sentences and the
               dated timeline of their members (--as-of, --exclude, scope as search; never --mode live)
+    related   PB-53 G3: --preview --request-json (the block a build would select), --stem (the snapshot), --review
+              <stem> (G3 S4: prints the snapshot's items and records useful, not useful or wrong per item as counts
+              in g3-measure/<uid>.jsonl; --answers u,n,c,f,o,s instead of asking)
+    measure   PB-53 G3 S4: --report, the summary of the count-only measure log (spec 12.5 step 4)
     rebuild   derived tables again from the files; pm_override rows and source states are kept
     vacuum    purge revoked sources and superseded snippets nobody cites, then facts left without evidence
     delete    the store file, its WAL, lock, log, snapshots and ledgers
@@ -351,10 +355,21 @@ def cmd_related(a) -> dict:
     from .. import client_scope as CS
     from ..sheet import build as BUILD
     from . import related as REL
+    if a.review:
+        # PB-53 G3 S4 (12.5 step 3): the snapshot only (no store open, no network, no model); counts to the local log
+        from . import measure as M
+        ans = _list(a.answers) if a.answers else None
+        return M.review(a.project_uid or "", a.review, store_path=a.store or None, config=a.config or None,
+                        answers=ans, ask=None if ans is not None else M.stdin_ask)
     if a.stem:
         # the snapshot as G4 would load it (7.3): no store open, every log line counts
         doc = REL.load_snapshot(a.project_uid or "", a.stem, config=a.config or None, store_path=a.store or None)
-        return {"ok": doc is not None, "snapshot": doc} if doc is not None else {"ok": False, "error": "no snapshot"}
+        if doc is None:
+            return {"ok": False, "error": "no snapshot"}
+        out = {"ok": True, "snapshot": doc}
+        if a.changes:                   # PB-53 G3 S3 (7.4): items whose file has a newer revision, store read-only
+            out["changed"] = REL.changed_items(doc, a.store or None, a.project_uid or "")
+        return out
     if not (a.preview and a.request_json):
         return {"ok": False, "error": "related needs --stem, or --preview and --request-json"}
     raw_req = Path(a.request_json[1:]).read_text(encoding="utf-8") if a.request_json.startswith("@") else a.request_json
@@ -376,13 +391,29 @@ def cmd_related(a) -> dict:
               "text": i["text_rendered"]} for i in block.get("items") or []]
     res = {"ok": True, "readiness": rd.get("class"), "lines": REL.readiness_lines(rd, len(items), req.get("_client_scope"),
                                                                                   bool(block.get("scope_stale"))),
-           "items": items, "counts": block.get("counts") or {}, "notes": notes}
+           "items": items, "counts": block.get("counts") or {}, "notes": notes,
+           # PB-53 G3 S3: the readiness as data, so the wizard says it in the PM's language
+           "readiness_info": dict({k: v for k, v in rd.items() if k != "lines"},
+                                  scope_stale=bool(block.get("scope_stale")))}
     if not a.json:
         res["text"] = "\n\n".join(i["text"] for i in items)
     return res
 
 
-COMMANDS = {"status": cmd_status, "related": cmd_related, "ingest": cmd_ingest, "pass": cmd_ingest, "exclude": cmd_exclude,
+def cmd_measure(a) -> dict:
+    """PB-53 G3 S4 (12.5 step 4): the report of the measure log, counts only; reads one local file."""
+    from . import measure as M
+    if not a.report:
+        return {"ok": False, "error": "measure needs --report"}
+    if not a.project_uid and not a.store:
+        raise S.Refused("--project-uid or --store is required")
+    path = M.log_path(a.store or S.store_path(a.project_uid))
+    if not path.exists():
+        return {"ok": False, "error": "no measure log yet"}
+    return dict(M.report(M.read_log(path)), ok=True)
+
+
+COMMANDS = {"status": cmd_status, "measure": cmd_measure, "related": cmd_related, "ingest": cmd_ingest, "pass": cmd_ingest, "exclude": cmd_exclude,
             "override": cmd_override, "search": cmd_search, "card": cmd_card, "rebuild": cmd_rebuild,
             "vacuum": cmd_vacuum, "delete": cmd_delete, "estimate": cmd_estimate, "topics": cmd_topics,
             "global": cmd_global}
@@ -429,6 +460,11 @@ def parser() -> argparse.ArgumentParser:
     ap.add_argument("--request-json", default="")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--stem", default="")
+    ap.add_argument("--changes", action="store_true", help="with --stem: count items changed in their files (store read-only)")
+    # PB-53 G3 S4: evidence related --review <stem> [--answers u,n,...]; evidence measure --report
+    ap.add_argument("--review", default="", help="the call's stem: print its block and record the owner's answers")
+    ap.add_argument("--answers", action="append", help="with --review: one answer per item in order (u, n, c, f, o, s)")
+    ap.add_argument("--report", action="store_true", help="with measure: the summary of the measure log")
     return ap
 
 

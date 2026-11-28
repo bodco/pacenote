@@ -316,6 +316,10 @@ final class SheetRunner: ObservableObject {
         // PB-112 (SX5): Sales on or off for this call; on, the sheet is prepared by the method (a question and a Gaps
         // row per open criterion); off, as before
         req["sales"] = SalesMethod.prepBySales(call: r.salesMethod)
+        // PB-53 G3 (S3, spec 9.2): the flag, the project's evidence uid and the PM's choices (the wizard's, else the
+        // series'); with the flag off nothing is added and an older request's fields are taken out
+        let call = r.callID.flatMap { id in UpNext.shared.items.first { $0.id == id } }
+        EvidenceService.shared.prepare(&req, choices: call.flatMap { SheetSeriesMemory.shared.lookup($0)?.evidence })
         return req
     }
 
@@ -462,6 +466,7 @@ final class SheetRunner: ObservableObject {
             }
         }
         if let claude = PrepRunner.claudePath { env["LT_CLAUDE_CLI"] = claude }
+        EvidencePrep.env(&env, on: EvidenceFlag.on(c), support: AppPaths.support.path)     // PB-53 G3: the store's folder
         p.environment = env
         let logs = (appRoot as NSString).appendingPathComponent("logs")
         try? FileManager.default.createDirectory(atPath: logs, withIntermediateDirectories: true)

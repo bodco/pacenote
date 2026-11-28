@@ -34,11 +34,14 @@
       deal: { tab: 'Deal', unknown: 'Unknown', partial: 'Partly', known: 'Known', objections: 'Objections', next: 'Next step', signals: 'Signals', noNext: 'No next step with a date yet', cycle: 'Click to change the state',
         stage: 'Stage', stakeholders: 'Stakeholders', plan: 'Mutual action plan', competitors: 'Competitors', prices: 'Prices said', us: 'us', them: 'them', overLimit: 'Over the limit',
         role: { decider: 'decides', champion: 'champion', blocker: 'blocker', influencer: 'influencer', user: 'user', unknown: 'role unknown' },
-        stance: { for: 'for', neutral: 'neutral', against: 'against', unknown: '' } },
+        stance: { for: 'for', neutral: 'neutral', against: 'against', unknown: '' },
+        // PB-114 (SX7): the criteria map under the header
+        map: 'Criteria', mapState: { unknown: 'open', partial: 'partly', known: 'covered', skip: 'skipped' }, mapOpen: 'Open the Deal tab' },
       afterCall: 'What next', callPage: 'Call page', followup: 'Draft follow-up email',
       asked: (w) => `${w} asked`, now: 'now', ago: (m) => `${m}m`,
       from: 'from', endCall: 'End call', endingBtn: 'Ending…', endCallTip: 'End the call: Pacenote stops listening and writes the notes', saidIt: 'Said it', collapse: 'Collapse', expand: 'Expand', notByVoice: 'On this meeting, not matched by voice', del: 'Delete', delConfirm: 'Click again to delete', delTip: 'Delete this line from the transcript', restore: 'Restore', lineDeleted: 'Line deleted: it leaves the transcript after the call', backAuto: 'Back to latest', shorter: 'Shorter', hide: 'Hide', pin: 'Pin', unpin: 'Unpin', edit: 'Edit', save: 'Save', cancel: 'Cancel', rateUsed: 'Useful', ratePartly: 'Fine, but off the point', rateNot: 'Not useful', rateWhy: 'What was off?', rateComment: 'A comment, if you like (what to keep, what to change)', rateSave: 'Save', rateSkip: 'Skip', rateThanks: 'Rated: Pacenote learns from it after the call', reasons: { off_topic: 'Off topic', late: 'Late', wrong_fact: 'Wrong fact', too_long: 'Too long', not_now: 'Not now' },
       unverified: 'Not verified against documents',
+      cardUpdated: 'updated', cardUpdatedTip: 'The answer card was replaced by a fuller answer',
       next: (t, m) => `${t} in ${m} min`, notPrepared: 'not prepared', ready: 'brief ready', preparing: 'preparing', prepare: 'Prepare', open: 'Open',
       ask: 'Ask about this project', help: 'Help',
       card: { rec: 'Recording', help: 'Help now', expand: 'Expand to the tips window', prev: '‹ Previous tip', latest: 'Latest tip ›', of: (p) => `Tip ${p.i} of ${p.n}`, fresh: 'new', problem: 'Recording problem', open: 'Open the window' },
@@ -128,11 +131,13 @@
       deal: { tab: 'Угода', unknown: 'Невідомо', partial: 'Частково', known: 'Відомо', objections: 'Заперечення', next: 'Наступний крок', signals: 'Сигнали', noNext: 'Ще немає наступного кроку з датою', cycle: 'Клік змінює стан',
         stage: 'Стадія', stakeholders: 'Стейкхолдери', plan: 'Спільний план дій', competitors: 'Конкуренти', prices: 'Ціни, що прозвучали', us: 'ми', them: 'вони', overLimit: 'Понад межу',
         role: { decider: 'вирішує', champion: 'чемпіон', blocker: 'блокер', influencer: 'впливає', user: 'користувач', unknown: 'роль невідома' },
-        stance: { for: 'за', neutral: 'нейтрально', against: 'проти', unknown: '' } },
+        stance: { for: 'за', neutral: 'нейтрально', against: 'проти', unknown: '' },
+        map: 'Критерії', mapState: { unknown: 'відкрито', partial: 'частково', known: 'покрито', skip: 'пропущено' }, mapOpen: 'Відкрити вкладку Угода' },
       afterCall: 'Що далі', callPage: 'Сторінка дзвінка', followup: 'Чернетка листа-підсумку',
       asked: (w) => `${w} питає`, now: 'щойно', ago: (m) => `${m} хв`,
       from: 'джерело:', endCall: 'Завершити', endingBtn: 'Завершую…', endCallTip: 'Завершити дзвінок: Pacenote перестане слухати і напише нотатки', saidIt: 'Сказав', collapse: 'Згорнути', expand: 'Розгорнути', notByVoice: 'Є на цій зустрічі, не за голосом', del: 'Видалити', delConfirm: 'Клацніть ще раз, щоб видалити', delTip: 'Видалити репліку з транскрипту', restore: 'Повернути', lineDeleted: 'Репліку видалено: її не буде в транскрипті після дзвінка', backAuto: 'До останньої', shorter: 'Коротше', hide: 'Сховати', pin: 'Закріпити', unpin: 'Відкріпити', edit: 'Виправити', save: 'Зберегти', cancel: 'Скасувати', rateUsed: 'Корисно', ratePartly: 'Ніби ок, але не в тему', rateNot: 'Не корисно', rateWhy: 'Що не так?', rateComment: 'Коментар, якщо хочете (що лишити, що змінити)', rateSave: 'Зберегти', rateSkip: 'Пропустити', rateThanks: 'Оцінено: Pacenote врахує це після дзвінка', reasons: { off_topic: 'Не в тему', late: 'Запізно', wrong_fact: 'Хибний факт', too_long: 'Задовго', not_now: 'Не зараз' },
       unverified: 'Не звірено з документами',
+      cardUpdated: 'оновлено', cardUpdatedTip: 'Картку відповіді замінила повніша відповідь',
       next: (t, m) => `${t} за ${m} хв`, notPrepared: 'не підготовлено', ready: 'бриф готовий', preparing: 'готується', prepare: 'Підготувати', open: 'Відкрити',
       ask: 'Запитай про проєкт', help: 'Допоможи',
       card: { rec: 'Запис', help: 'Допоможи', expand: 'Розгорнути у вікно підказок', prev: '‹ Попередня', latest: 'Остання ›', of: (p) => `Підказка ${p.i} з ${p.n}`, fresh: 'нова', problem: 'Проблема із записом', open: 'Відкрити вікно' },
@@ -362,6 +367,25 @@
     if (bar.dataset.html !== html) { bar.innerHTML = html; bar.dataset.html = html; }
   }
 
+  // PB-114 (SX7): the criteria map, a quiet row of chips (○ open, ◐ partly, ● covered, a dash for skipped) while a
+  // Sales call runs, for every method; a click opens the Deal tab. The engine's "deal" item is the only source.
+  function renderCritMap(t) {
+    const bar = $('critMap');
+    if (!bar) return;
+    const d = S.deal;
+    const show = !!(d && d.criteria.length && S.call.state === 'live');
+    bar.hidden = !show;
+    if (!show) return;
+    const mark = { unknown: '○', partial: '◐', known: '●' };
+    const chips = d.criteria.map((c) => {
+      const st = c.skip ? 'skip' : c.state;
+      return `<span class="cm-chip ${st}" title="${esc(c.name + ': ' + t.deal.mapState[st])}"><span class="cm-m" aria-hidden="true">${c.skip ? '-' : mark[c.state]}</span>${esc(c.name)}</span>`;
+    }).join('');
+    const label = t.deal.map + ': ' + d.criteria.map((c) => c.name + ' ' + t.deal.mapState[c.skip ? 'skip' : c.state]).join(', ');
+    const html = `<button class="cm-row" type="button" data-act="crit-map" title="${esc(t.deal.mapOpen)}" aria-label="${esc(label)}">${chips}</button>`;
+    if (bar.dataset.html !== html) { bar.innerHTML = html; bar.dataset.html = html; }
+  }
+
   // 0.10.0 (AI chain, owner 12.11): the limit status icon. S.ai = {level: ok|warn|out, title, head, rows: [{name, jobs,
   // status, usage, state}], recent: [text]}, pushed by the app (AIStatusModel.windowState); every text is localized there.
   const AI_ICON = {
@@ -484,6 +508,7 @@
     firstCallHint();
     renderBriefBar(t);
     renderProjBar();
+    guard('critmap', () => renderCritMap(t));
     // 0.8.7 (H4): "BANT 2/4" in the header for methods with a chip; a click opens the Deal tab
     const dealChip = S.deal && S.deal.chip ? `${S.deal.name} ${S.deal.known}/${S.deal.total}` : '';
     $('dealBtn').hidden = !dealChip; $('dealBtn').textContent = dealChip;
@@ -673,7 +698,13 @@
     const recLbl = isReady ? t.readyStatus : ended ? t.ended : paused ? t.paused : micOff ? t.muted : c2.rec;
     const key = (k) => (S.keys && S.keys[k] ? ' (' + S.keys[k] + ')' : '');
     const pager = window.PacenoteCardPage;
-    const pg = pager ? pager(visibleCards(), { pin: S.ui.cardPin, seen: S.ui.cardSeen }) : { card: null, total: 0 };
+    // PB-120: the card under the pointer, or shown less than 6 s ago, stays; a newer tip waits (feed.js cardPage)
+    const sh = S.ui.cardShown || {}, nowMs = Date.now();
+    const pg = pager ? pager(visibleCards(), { pin: S.ui.cardPin, seen: S.ui.cardSeen, shown: sh.id, shownAt: sh.at, hover: el.matches(':hover') }, nowMs) : { card: null, total: 0 };
+    S.ui.cardHeld = !!pg.held;
+    if (pg.card && pg.card.id !== sh.id) S.ui.cardShown = { id: pg.card.id, at: nowMs };
+    clearTimeout(S.ui.cardHoldTimer);
+    if (pg.wakeIn != null) S.ui.cardHoldTimer = setTimeout(render, pg.wakeIn + 20);   // once, at the 6 s mark; after it only mouseleave
     if (S.ui.cardPin && (!pg.card || pg.card.id !== S.ui.cardPin)) { S.ui.cardPin = null; S.ui.cardSeen = null; }   // that tip was hidden
     S.ui.cardPage = pg;
     // 0.26.0 (E): End call is on the card in Ready too (a standby call can be ended before it starts)
@@ -708,7 +739,7 @@
         ${qLine ? `<div class="tc-q">${esc(qLine)}</div>` : ''}
         ${keyText ? `<div class="tc-key">${esc(keyText)}</div>` : ''}
         ${detail ? `<div class="tc-detail">${esc(detail)}</div>` : ''}
-        <div class="tc-src"><span class="tc-chip">${esc(kindLabel(c))}</span>${c.source ? `<span>${esc(t.from)} <b>${esc(c.source)}</b></span>` : ''}</div>
+        <div class="tc-src"><span class="tc-chip">${esc(kindLabel(c))}</span>${c.updated ? `<span class="upd" title="${esc(t.cardUpdatedTip)}">${esc(t.cardUpdated)}</span>` : ''}${c.source ? `<span>${esc(t.from)} <b>${esc(c.source)}</b></span>` : ''}</div>
       </div>`;
       if (pg.total > 1) body += `<div class="tc-pager">
         ${pg.prevId ? `<button class="tc-b" type="button" data-act="card-prev">${esc(c2.prev)}</button>` : ''}
@@ -790,7 +821,7 @@
     const editing = S.ui.editing === c.id;
     const ptsEl = el.querySelector('.items.pts'), ptsTop = ptsEl && ptsEl.dataset.card === c.id ? ptsEl.scrollTop : 0;
     el.innerHTML = `
-      <div class="head"><span class="kind k-${c.kind === 'finish' ? 'onme' : c.kind}">${esc(kindLabel(c))}</span>${c.kind === 'finish' ? '' : `<span class="meta"${c.unverified ? ` title="${esc(t.unverified)}"` : ''}>${esc(meta)}</span>`}${S.ui.heroOverride === c.id ? `<button class="ghost backauto" type="button" data-act="hero-auto" title="Esc">${esc(t.backAuto)}</button>` : ''}</div>
+      <div class="head"><span class="kind k-${c.kind === 'finish' ? 'onme' : c.kind}">${esc(kindLabel(c))}</span>${c.kind === 'finish' ? '' : `<span class="meta"${c.unverified ? ` title="${esc(t.unverified)}"` : ''}>${esc(meta)}</span>`}${c.updated ? `<span class="upd" title="${esc(t.cardUpdatedTip)}">${esc(t.cardUpdated)}</span>` : ''}${S.ui.heroOverride === c.id ? `<button class="ghost backauto" type="button" data-act="hero-auto" title="Esc">${esc(t.backAuto)}</button>` : ''}</div>
       ${qText ? `<div class="q">${esc(qText)}</div>` : ''}
       ${c.kind === 'finish' && (c.finishItems || []).length ? `<ul class="items fin">${c.finishItems.map((x) => `<li>${esc(x)}</li>`).join('')}${c.finishMore ? `<li class="more"><button class="ghost" type="button" data-act="agenda-toggle">${esc(c.finishMore)}</button></li>` : ''}</ul>` : ''}
       ${keyText ? `<div class="say key"${editKey ? ` data-edit="1"${editing ? ' contenteditable="true" spellcheck="false"' : ''}` : ''}>${esc(keyText)}</div>` : ''}
@@ -821,7 +852,7 @@
     el.innerHTML = `<div class="h"><b>${esc(off ? t.allTips : t.earlier)}</b>${off ? `<button class="ghost showhero" type="button" data-act="hero-show">${esc(t.showHero)}</button>` : ''}<span>${list.length}</span></div>` + list.map((c) => {
       const text = c.commit ? `${t.doneQ} ${c.say}` : c.kind === 'decision_conflict' && (c.items || []).length ? `${c.say} · ${c.items[0]}` : c.state === 'done' && c.question ? `${c.question}${c.say ? ' · ' + c.say : ''}` : (c.say || c.question || '');
       return `<div class="row ${c.state === 'done' ? 'done' : ''}" role="button" tabindex="0" data-act="promote" data-id="${esc(c.id)}">
-        <span class="kind k-${c.kind === 'finish' ? 'onme' : c.kind}">${esc(kindLabel(c))}</span>
+        <span class="kind k-${c.kind === 'finish' ? 'onme' : c.kind}">${esc(kindLabel(c))}</span>${c.updated ? `<span class="upd" title="${esc(t.cardUpdatedTip)}">${esc(t.cardUpdated)}</span>` : ''}
         <span class="t">${off && c.question && !c.commit && c.state !== 'done' ? `<span class="rq">${esc(c.question)}</span>` : ''}${esc(text)}</span>
         <span class="m">${esc(rel(c.at))}</span>
         ${c.commit && c.state !== 'done' ? `<button class="ghost" type="button" data-act="commit-done" data-id="${esc(c.id)}">${esc(t.markDone)}</button>` : ''}
@@ -1856,8 +1887,11 @@
       case 'card-pause': togglePause(); return;
       case 'card-help': post('help'); return;
       case 'card-expand': post('expand'); return;
-      case 'card-prev': { const p = S.ui.cardPage; if (p && p.prevId) { if (!S.ui.cardPin) S.ui.cardSeen = p.latestId; S.ui.cardPin = p.prevId; } render(); return; }
-      case 'card-latest': S.ui.cardPin = null; S.ui.cardSeen = null; render(); return;
+      case 'card-prev': case 'card-latest': {   // PB-120: feed.js cardNav; "Latest tip" goes past a hold
+        const nav = window.PacenoteCardNav;
+        if (nav) { const u = nav(act === 'card-prev' ? 'prev' : 'latest', S.ui.cardPage, { pin: S.ui.cardPin, seen: S.ui.cardSeen, shown: S.ui.cardShown }); S.ui.cardPin = u.pin; S.ui.cardSeen = u.seen; S.ui.cardShown = u.shown; }
+        render(); return;
+      }
       case 'project-change': post('menu', { item: 'project' }); return;   // 0.10.1 (A3)
       case 'hero-min': S.ui.heroMin[id] = !S.ui.heroMin[id]; break;   // 2026-11-02: the speech card folds to its first line
       case 'agenda': {
@@ -1869,6 +1903,7 @@
       }
       case 'pane-tab': S.ui.paneTab = b.dataset.tab; S.ui.briefEdit = false; break;
       case 'pane-close': closePane(); return;
+      case 'crit-map': openTab('deal'); return;     // PB-114: the criteria map opens the Deal tab
       case 'deal-cycle': {
         const c = S.deal && S.deal.criteria.find((x) => x.key === b.dataset.key);
         if (c) {
@@ -2116,6 +2151,8 @@
   function setView(v) { S.view = v === 'card' ? 'card' : 'window'; if (S.view === 'window' && S.ui.pendingTr) { S.ui.pendingTr = false; openTab('transcript'); return; } render(); }
   // The card's height follows its content: the app keeps the top edge under the camera and sets the panel's height.
   let cardH = 0;
+  // PB-120: when the pointer leaves a card that held a newer tip back, the newer tip comes at once
+  if ($('tcard')) $('tcard').addEventListener('mouseleave', () => { if (S.ui.cardHeld) render(); });
   if (window.ResizeObserver && $('tcard')) new ResizeObserver(() => {
     if (S.view !== 'card') return;
     const h = Math.ceil($('tcard').getBoundingClientRect().height);

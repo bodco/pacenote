@@ -12,7 +12,7 @@ import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
 import jsonschema
 
@@ -505,29 +505,40 @@ def help_now_card(question: str, cards: List[dict], rule: Optional[dict] = None)
     alone never match ("too high a risk" is no hit for "Price is too high"), nor does one word of a one-word title
     ("security" for "Security"). Among matches the card with the most shared words of its title, tags and use-when
     wins, the first one on a tie."""
+    return help_now_match(question, cards, rule)[0]
+
+
+def help_now_match(question: str, cards: List[dict], rule: Optional[dict] = None) -> Tuple[Optional[dict], bool]:
+    """help_now_card plus how sure the match is. Review r6 (owner 28.11, option b): True when the winning card matched
+    by subject tags on one word of the question only (no whole title, no competitor's name): one word may be off the question's
+    intent ("pricing" in "Is the pricing page in English?"), so the card shows at once and the model still answers."""
     rule = rule or {}
     q = topic_gate.stems(question, 99)
     if not q:
-        return None
+        return None, False
     generic = {str(t).lower() for t in rule.get("generic_tags", CARD_GENERIC_TAGS)}
     need = int(rule.get("stems_min", 2))
 
     def hit(s: str) -> bool:
         return any(_card_word(s, w) for w in q)
-    best, score = None, 0
+    best, score, single = None, 0, False
     for c in cards or []:
         title = topic_gate.stems(c["title"], 99)
-        tag_hit = any((st := topic_gate.stems(t, 99)) and all(hit(s) for s in st)
-                      for t in c["tags"] if t.lower() not in generic)
+        # the question's words the subject tags hit: two tags of one word ("price", "pricing") are still one word
+        said = set()
+        for t in c["tags"]:
+            st = topic_gate.stems(t, 99) if t.lower() not in generic else set()
+            if st and all(hit(s) for s in st):
+                said |= {w for w in q for s in st if _card_word(s, w)}
         whole_title = len(title) >= need and all(hit(s) for s in title)
         rival = (c.get("type") == "competitor" or "конкурент" in c["tags"]) and _rival_named(c["title"], question, generic)
-        if not (tag_hit or whole_title or rival):
+        if not (said or whole_title or rival):
             continue
         head = topic_gate.stems(c["title"] + " " + " ".join(c["tags"]) + " " + c["use_when"], 99)
         sc = sum(1 for s in head if hit(s))
         if sc > score:
-            best, score = c, sc
-    return best
+            best, score, single = c, sc, len(said) == 1 and not whole_title and not rival
+    return best, single
 
 
 def _rival_named(title: str, question: str, generic: set) -> bool:
@@ -913,7 +924,10 @@ class Engine:
         self.classify_enabled = bool(self.models.get("classify"))
         self.periodic_s = cfg.get("periodic_classify_s", 20)
         d = rules.diet
-        self.rate_s = cfg.get("active_rate_seconds", d["active_rate_seconds"])
+        self.tip_frequency = str(cfg.get("tip_frequency") or "normal").lower()      # PB-121 (SX12): Settings > AI > Tips
+        # the level scales every gap of the automatic cards: the orange rate, co-driver reflection and topic cards
+        self.freq_k = float((d.get("tip_frequency") or {}).get(self.tip_frequency, 1.0))
+        self.rate_s = cfg.get("active_rate_seconds", d["active_rate_seconds"]) * self.freq_k
         self.pm_window = d["pm_speaking_window_s"]
         self.topic_sim = d["topic_similarity_min"]
         self.stale_s = d["stale_after_s"]
@@ -1998,6 +2012,8 @@ class Engine:
         """rules/meeting.yaml > tips: off by the switch, or a Transcript call; asks typed by the PM still answer."""
         if self.tips_set is not None:
             return not self.tips_set
+        if self.tip_frequency == "off":                 # PB-121 (SX12): Settings > AI > Tips > Off is the default; HELP NOW still answers
+            return True
         return (self.meta().get("tips") == "off") or (self.meta().get("call_type") == "transcript")
 
     def speech_card(self, brief_text: str) -> Optional[dict]:
@@ -2044,30 +2060,51 @@ class Engine:
             last = self.history[-1] if self.history else None
         line = last or Line(-1, s_to_hms(now), "them", "", None, "en", "")
         span = {"line_id": line.line_id, "src": s_to_hms(now), "request": kind, "available_at": now}
-        if kind == "sos" and self._card_answer(span):
-            return                       # review r5: a card costs nothing, so the API limit does not stop it
+        if kind == "sos":
+            base = dict(span)
+            try:
+                pick = self._card_pick()
+                if pick:
+                    card, q, single = pick
+                    uid = "h{}-{}".format(line.line_id, int(now * 1000) % 1000000) if single else ""
+                    self._card_answer(span, card, q, uid)
+            except Exception as e:  # noqa: BLE001  review r6: a malformed rules file never ends the engine; the model answers
+                pick = None
+                span = dict(base, card_error=type(e).__name__)
+            if pick:
+                if not single:
+                    return               # review r5: a card costs nothing, so the API limit does not stop it
+                # review r6 (owner 28.11, option b): one subject tag only: the model still answers and its answer
+                # takes the card's place, marked "updated"; with the API limit reached the card alone stays
+                span = dict(base, route="update", card_uid=uid)
         if self._budget_stops():
             return
         self.futures.append(self.pool.submit(self._run_request, kind, text, line, span))
 
-    def _card_answer(self, span: dict) -> bool:
-        """PB-119 (SX10, rules/sales.yaml > help_now_card): in sales mode HELP NOW answers at once from a prepared
-        answer card that clearly matches the open question: no model, no folder search, no queue behind the tips, so
-        the first text comes in milliseconds. False (the model answers as before) without a clear match."""
+    def _card_pick(self) -> Optional[tuple]:
+        """PB-119 (SX10, rules/sales.yaml > help_now_card): the prepared answer card HELP NOW shows at once in sales
+        mode, as (card, question, single_tag), or None (the model answers as before) without a clear match. Pure: it
+        writes nothing, so a failure here leaves no half-shown card (request falls back to the model)."""
         sales = getattr(self, "sales", None)
         rule = (getattr(sales, "rules", None) or {}).get("help_now_card") or {}
         if sales is None or not sales.cards or rule.get("enabled") is False:
-            return False
-        from .sales import card_lines
+            return None
         q = self._card_question()
         if not q:
-            return False                 # the latest real line is the PM's, a teammate's or no question: the model
-        card = help_now_card(q, [c for c in sales.cards if c.get("answer")], rule)
+            return None                  # the latest real line is the PM's, a teammate's or no question: the model
+        card, single = help_now_match(q, [c for c in sales.cards if c.get("answer")], rule)
         if not card:
-            return False
+            return None
         if getattr(self, "_last_card", None) == (card["title"], q):
-            return False                 # a second press on the same question: the card did not help, the model answers
+            return None                  # a second press on the same question: the card did not help, the model answers
         self._last_card = (card["title"], q)
+        return card, q, single
+
+    def _card_answer(self, span: dict, card: dict, q: str, uid: str = "") -> None:
+        """Show the card picked by _card_pick: no model, no folder search, no queue behind the tips, so the first text
+        comes in milliseconds. With a uid (a single-tag match) the model's answer that follows takes its place."""
+        from .sales import card_lines
+        sales = self.sales
         uk = self._ui_uk()
         obj = {"gist": "🆘 " + card["title"], "phrase": card["answer"], "items": card_lines(card, "uk" if uk else "en"),
                "source": ("Картка відповіді: " if uk else "Answer card: ") + card["title"]}
@@ -2078,17 +2115,21 @@ class Engine:
         item = request_item(obj, "sos", "", span["src"], done)
         if getattr(sales, "observed", False):
             item["to"] = "seller"
+        if uid:
+            item["uid"] = uid
         with self.lock:
             self.tips.append(item)
             gone = self._topic_supersede(item, q, done)       # PB-105: as every HELP NOW answer
         self.out_tips.write(item)
         written = self.clock()
-        for uid in gone:
-            self._retract(uid)
+        for g in gone:
+            if g != uid:
+                self._retract(g)
         span.update({"outcome": "emitted", "route": "card", "emit_at": done, "first_text_at": written,
                      "card": card["title"][:80]})
+        if uid:
+            span["model_follows"] = True
         self.out_timing.write(span)
-        return True
 
     def _card_question(self) -> str:
         """The question a HELP NOW card may answer: the latest real line (no "yeah", "mm"), only when it is the other
@@ -2243,6 +2284,80 @@ class Engine:
             self._folder_index(self._search_roots())
         except Exception:  # noqa: BLE001
             pass
+        self._memory()          # PB-54 G4: the call's project memory snapshot, loaded in the background
+
+    # ---------- PB-54 GraphRAG G4: project memory during the call (docs/specs/PB-54-g4-live.md) ----------
+    _MEM_LOCK = threading.Lock()
+    MEMORY_HEAD = ("PROJECT MEMORY (prepared for this call from the project's calls, notes and files; each item "
+                   "with its source and date; newest facts win, a proposal is not a decision):\n")
+
+    def _memory(self):
+        """The call's evidence.live.LiveMemory, or None (flag evidence_store off, or no project uid from the app).
+        Built once, its snapshot loaded in a background thread; with the flag off nothing of the store is imported."""
+        with self._MEM_LOCK:
+            if "_mem" in self.__dict__:
+                return self._mem
+            self._mem = None
+            from . import evidence as EVF           # the flag only (json, os)
+            if not (EVF.enabled(self.cfg) and isinstance(self.cfg.get("evidence"), dict)):
+                return None
+            try:
+                from .evidence.live import LiveMemory
+                sheet = self._sheet()
+                self._mem = LiveMemory.for_call(self.cfg, getattr(self.prompt, "_brief_path", None),
+                                                self._client_scope(sheet), self._call_prefix(),
+                                                sheet_id=str((sheet or {}).get("id") or ""))
+            except Exception:  # noqa: BLE001  (the call runs as without project memory)
+                self._mem = None
+            if self._mem is not None:
+                threading.Thread(target=self._mem.load, name="pacenote-memory-load", daemon=True).start()
+            return self._mem
+
+    def _memory_passages(self, q: str, span: Optional[dict] = None) -> List[dict]:
+        """HELP NOW and typed questions: the snapshot items that match (memory only, no file, store or model), or a
+        finished background search of the same question. Nothing matched: the store is searched in a background
+        thread (an unexpected topic); its items reach the deep lookup and a repeat of the question."""
+        mem = self._memory()
+        if mem is None or not (q or "").strip():
+            return []
+        got = mem.passages(q) or mem.cached(q)
+        if not got:
+            self._memory_search_later(mem, q)
+        if span is not None:
+            span["memory_items"] = len(got)
+        return got
+
+    def _memory_search_later(self, mem, q: str) -> None:
+        with self._MEM_LOCK:
+            if getattr(self, "_mem_searching", 0) >= 1:
+                return
+            self._mem_searching = 1
+
+        def run():
+            try:
+                mem.search(q)
+            finally:
+                with self._MEM_LOCK:
+                    self._mem_searching = 0
+        threading.Thread(target=run, name="pacenote-memory-search", daemon=True).start()
+
+    def _memory_block(self, q: str, span: Optional[dict] = None) -> str:
+        snips = self._memory_passages(q, span)
+        return ("\n\n" + self.MEMORY_HEAD + passages(snips)) if snips else ""
+
+    def _deep_snippets(self, question: str) -> List[dict]:
+        """The deep lookup's passages (a background thread): the folders' as before, with project memory first when
+        it is on (the snapshot, else the store's search(mode="live"), which takes as long as its queries here)."""
+        snips = self._project_snippets(question, budget_chars=36000, k=10, max_s=3.0)
+        mem = self._memory()
+        if mem is None:
+            return snips
+        try:
+            extra = mem.passages(question) or mem.cached(question) or mem.search(question)
+        except Exception:  # noqa: BLE001
+            extra = []
+        seen = {(x.get("src"), (x.get("text") or "")[:60]) for x in snips}
+        return [x for x in extra if (x.get("src"), (x.get("text") or "")[:60]) not in seen] + snips
 
     def _project_snippets(self, text: str, budget_chars: int = 14000, k: int = 6, max_s: Optional[float] = None) -> List[dict]:
         roots, lt = self._search_roots(), self.cfg.get("lt_cmd")
@@ -2435,12 +2550,13 @@ class Engine:
         if kind == "wrap":
             self._run_wrap(line, span)
             return
-        event = SOS_EVENT if kind == "sos" else self._ask_event(text)
+        event = SOS_EVENT if kind == "sos" else self._ask_event(text, span)
         if kind == "sos":            # 2026-11-06 (owner): HELP NOW also gets the folders' passages for the open question
             q = self._open_question(line)
             snips = self._project_snippets(q, budget_chars=6000) if q.strip() else []
             if snips:
                 event += "\n\nPASSAGES FROM THE PROJECT FOLDERS (search for the open question; newest facts win):\n" + passages(snips)
+            event += self._memory_block(q, span)        # PB-54 G4: project memory, "" with the flag off
             cb = self._company_block(q)                 # PB-118 (SX9): the Company playbook before "no data"
             if cb:
                 event += "\n\n" + cb
@@ -2454,8 +2570,22 @@ class Engine:
         if strong and not c.error:
             span["ask_model"] = "prep"
         done = self.clock()
+        card_uid = span.get("card_uid") if kind == "sos" else None
+        if card_uid:                 # PB-119 r6: after a card, a model with nothing better leaves the card as it is
+            raw = first_json(c.text) if not c.error else None
+            if not raw or raw.get("skip") or not_answered(raw):
+                # no "No ready answer" over the card, but the deeper search starts as on main; its answer comes apart
+                if self.cfg.get("deep_lookup", True) and self._lookup_ok():
+                    want = str((raw or {}).get("search") or "").strip()
+                    self._start_deep(want or text or (line.text if line else ""), kind)   # the query as on main
+                    span["deep"] = True
+                span.update({"outcome": "card_kept", "emit_at": done, "tip_ms": c.ms(c.t_done), "error": c.error})
+                self.out_timing.write(span)
+                return
         obj = self._request_answer(c, kind, text, line)
         item = request_item(obj, kind, text, span["src"], done, sources=getattr(self.prompt, "fact_sources", None))
+        if card_uid:                 # PB-119 r6: the answer takes the card's place in the window, marked "updated"
+            item.update({"uid": card_uid, "updated": True})
         if kind == "ask":
             self._log_ask(text, obj)
         # PB-105: a typed answer that says "searching" gets a uid (as the heard card has), so the search's answer that
@@ -2464,16 +2594,19 @@ class Engine:
             item["uid"] = "r{}-{}".format(line.line_id, int(done * 1000) % 1000000)
         gone: List[str] = []
         with self.lock:
+            if card_uid:
+                self.tips[:] = [t for t in self.tips if t.get("uid") != card_uid]
             self.tips.append(item)
             if kind in ("ask", "sos"):         # PB-105: never held, remembered for the automatic cards after it
                 gone = self._topic_supersede(item, text or self._open_question(line), done)
         self.out_tips.write(item)
         written = self.clock()
         for uid in gone:
-            self._retract(uid)
+            if uid != card_uid:      # never the card this answer just replaced
+                self._retract(uid)
         span.update({"outcome": "emitted", "emit_at": done, "tip_ms": c.ms(c.t_done), "error": c.error})
         if kind == "sos":            # PB-119 (SX10): the answer's first text in the tips file, for latency_audit
-            span.update({"route": "model", "first_text_at": written})
+            span.update({"route": span.get("route") or "model", "first_text_at": written})
         self.out_timing.write(span)
 
     def wrap_event(self) -> str:
@@ -2536,7 +2669,7 @@ class Engine:
     def _about_speech(self, text: str) -> bool:
         return bool(self.SPEECH_ASK.search(text) or (self.speech_item and self.SPEECH_SHOW.search(text)))
 
-    def _ask_event(self, text: str) -> str:
+    def _ask_event(self, text: str, span: Optional[dict] = None) -> str:
         hist = ""
         if self.ask_log:
             hist = " Earlier asks in this call (the PM may refer to them, e.g. 'more detail', 'and the other one'): " + \
@@ -2546,6 +2679,7 @@ class Engine:
         snips = self._project_snippets(text, budget_chars=9000)
         if snips:
             event += "\n\nPASSAGES FROM THE PROJECT FOLDER (search for this question; newest facts win):\n" + passages(snips)
+        event += self._memory_block(text, span)         # PB-54 G4: project memory, "" with the flag off
         cb = self._company_block(text)                  # PB-118 (SX9): the Company playbook, its own block
         if cb:
             event += "\n\n" + cb
@@ -2605,7 +2739,7 @@ class Engine:
         if trig == "reflect":
             topic = str(obj.get("topic") or "")
             with self.lock:
-                if self.cd_reflect_at is not None and now - self.cd_reflect_at < float(self.cfg.get("codriver_reflect_gap_s", 90)):
+                if self.cd_reflect_at is not None and now - self.cd_reflect_at < float(self.cfg.get("codriver_reflect_gap_s", 90)) * self.freq_k:
                     return "reflect_gap"
                 if topic and any(jaccard(topic, t) >= self.topic_sim for t in self.cd_reflect_topics[-5:]):
                     return "reflect_same_topic"
@@ -2676,7 +2810,7 @@ class Engine:
         now = self.clock()
         sim = lambda a, b: jaccard(a, b) >= self.topic_sim      # noqa: E731
         if not codriver.primer_due(topic, self.cd_primer_topics, self.cd_primer_at,
-                                   now, float(self.cfg.get("codriver_primer_gap_s", 60)), sim):
+                                   now, float(self.cfg.get("codriver_primer_gap_s", 60)) * self.freq_k, sim):   # PB-121
             return
         # a card on this topic in the last minute already says it (replay 12.11: a primer next to a pushback tip)
         if any(t.get("_at", -1e9) >= now - 60 and sim(topic, str(t.get("topic") or "")) for t in self.tips):
@@ -2749,7 +2883,7 @@ class Engine:
                         self.out_llm.write({"at": s_to_hms(self.clock()), "role": "deep_account_error", "error": res.get("error"),
                                             "economy": True})
                     res = deep.local_lookup(self.provider, self.models["tip"], question, tail, lang,
-                                            self._project_snippets(question, budget_chars=36000, k=10, max_s=3.0), passages)
+                                            self._deep_snippets(question), passages)
             elif self._deep_via_claude_code():
                 res = deep.lookup(self.cfg, question, tail, lang)
             else:     # 2026-11-06 (owner): every other way searches the folders here and asks the preparation's model
@@ -2757,7 +2891,7 @@ class Engine:
                 # 0.10.0: no preparation way known: the tips model answers (the deep model id may not be of this way)
                 prov, model = (prov, self._deep_model()) if prov is not None else (self.provider, self.models["tip"])
                 res = deep.local_lookup(prov, model, question, tail, lang,
-                                        self._project_snippets(question, budget_chars=36000, k=10, max_s=3.0), passages)
+                                        self._deep_snippets(question), passages)
         finally:
             with self.lock:
                 self.deep_running = max(0, getattr(self, "deep_running", 1) - 1)
@@ -3144,7 +3278,12 @@ class Engine:
         hms = s_to_hms(now)
         self.out_tips.write(dict(self.sales.item(), schema_version=1, engine="app", t=hms, at=hms))
         recent = " ".join(str(a.get("what", "")) for a in (sit.get("objections") or []))
-        for tip in self.sales.tips(sit, max(0.0, now - self.t_started), recent):
+        # PB-114 (SX7): a pause = the client finished and the floor just passed to the PM (the last line heard is the
+        # PM's and the one before it the client's); a PM monologue is no pause
+        with self.lock:
+            tail = list(self.history[-2:])
+        pause = len(tail) == 2 and tail[0].speaker == "them" and tail[1].speaker == "me"
+        for tip in self.sales.tips(sit, max(0.0, now - self.t_started), recent, pause=pause):
             if self.paused or self.tips_off():
                 break
             self.out_tips.write(dict(tip, schema_version=1, engine="app", t=hms, at=hms))

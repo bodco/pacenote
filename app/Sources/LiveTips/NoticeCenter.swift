@@ -182,9 +182,14 @@ struct NoticeRow: View {
 
 /// The banner on top of an open Pacenote window: the newest open notice, "+n more" when there are others.
 struct NoticeBanner: View {
-    @ObservedObject private var center = NoticeCenter.shared
+    @ObservedObject var center = NoticeCenter.shared
+    @Environment(\.pnTheme) private var t
 
     var body: some View {
+        if t.style == .volya { volyaBody } else { standardBody }      // PB-77: Volya/VolyaNotices.swift
+    }
+
+    @ViewBuilder private var standardBody: some View {
         if let n = center.active.first {
             let more = center.active.count - 1
             VStack(alignment: .leading, spacing: 4) {
@@ -219,11 +224,16 @@ extension View {
 
 /// The menu bar panel's part: open notices first, then the recent ones behind a disclosure.
 struct NoticePanelSection: View {
-    @ObservedObject private var center = NoticeCenter.shared
-    @State private var showRecent = false
+    @ObservedObject var center = NoticeCenter.shared
+    @State var showRecent = false
     var relayout: () -> Void = {}
+    @Environment(\.pnTheme) private var t
 
     var body: some View {
+        if t.style == .volya { volyaBody } else { standardBody }      // PB-77: Volya/VolyaNotices.swift
+    }
+
+    @ViewBuilder private var standardBody: some View {
         let active = center.active, recent = center.recent
         if !active.isEmpty || !recent.isEmpty {
             VStack(alignment: .leading, spacing: 6) {

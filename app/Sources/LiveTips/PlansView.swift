@@ -29,7 +29,7 @@ final class PlansModel: ObservableObject {
 
     init(orgID: String?) {
         let me = PacenoteAccount.shared.me
-        self.orgID = orgID ?? me?.defaultOrg?.id ?? me?.personal?.id ?? ""
+        self.orgID = orgID ?? me?.currentPlanOrg?.id ?? me?.personal?.id ?? ""
     }
 
     var acct: PacenoteAccount { PacenoteAccount.shared }

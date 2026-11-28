@@ -282,8 +282,9 @@ def test_ukrainian_question_gets_the_ukrainian_card(tmp_path):
     eng.on_request("sos")
     card = next(t for t in rows(out, "tips") if t.get("kind") == "tip")
     assert card["gist"] == "🆘 Ціна зависока" and card["items"] == ["Межа: знижка не більше 15%"]
-    assert card["source"] == "Картка відповіді: Ціна зависока" and prov.calls == []
-    eng.drain(1)
+    assert card["source"] == "Картка відповіді: Ціна зависока"
+    eng.drain(5)          # review r6: one subject tag ("ціна") only: the model still answers after the card
+    assert len(prov.calls) == 1
 
 
 def test_competitor_card_shows_all_its_battlecard_lines(tmp_path):
@@ -652,3 +653,103 @@ def test_review_r5_card_answers_when_the_budget_is_out(tmp_path):
     eng.drain(5)
     assert prov.calls == [], "no card: the budget stop is kept before the model"
     assert len([s for s in rows(out, "timing") if s.get("request") == "sos"]) == 1
+
+
+def answered_sos(model, user):
+    return json.dumps({"gist": "🆘 The pricing page is in English and Ukrainian", "level": "red",
+                       "phrase": "Yes, the pricing page is in English, and we have it in Ukrainian too.", "answered": True})
+
+
+def test_review_r6_off_intent_single_tag_hit_shows_the_card_then_the_model_answer(tmp_path):
+    """Owner 28.11 (option b): "pricing" is the price card's one tag, but the question is about the page's language.
+    The card comes at once, the model still answers, and its answer takes the card's place (same uid) marked updated."""
+    from livetips_m0.engine import help_now_match
+    from livetips_m0.sales import parse_cards
+    q = "Is your pricing page in English?"
+    card, single = help_now_match(q, parse_cards(CARDS))
+    assert card["title"] == "Price is too high" and single is True
+    assert help_now_match("Honestly, is the price not too high for a team our size?", parse_cards(CARDS))[1] is False
+    assert help_now_match("Is Northwind Analytics cheaper than you?", parse_cards(CARDS))[1] is False
+    eng, clock, prov, out = engine(tmp_path, total=0.02)
+    prov.responder = answered_sos
+    say(eng, "[10:00:00] Other (en): " + q, 1)
+    eng.on_request("sos")
+    first = [t for t in rows(out, "tips") if t.get("kind") == "tip"]
+    assert len(first) == 1 and first[0]["source"] == "Answer card: Price is too high" and first[0]["uid"]
+    assert "updated" not in first[0]
+    eng.drain(5)
+    assert len(prov.calls) == 1, "one subject tag only: the model answers as on main"
+    tips = [t for t in rows(out, "tips") if t.get("kind") in ("tip", "retract")]
+    assert len(tips) == 2 and tips[1]["kind"] == "tip", "no retract of the card: the answer replaces it by uid"
+    upd = tips[1]
+    assert upd["uid"] == first[0]["uid"] and upd["updated"] is True
+    assert upd["gist"] == "🆘 The pricing page is in English and Ukrainian"
+    assert [t for t in eng.tips if t.get("uid") == upd["uid"]] == [upd]
+    spans = [s for s in rows(out, "timing") if s.get("request") == "sos"]
+    assert [s["route"] for s in spans] == ["card", "update"] and spans[0]["model_follows"] is True
+    assert "card" not in spans[1] and spans[1]["card_uid"] == upd["uid"]
+    hn = summarize(rows(out, "timing"))["help_now"]
+    assert hn["all"]["n"] == 1 and hn["card"]["n"] == 1 and hn["update"]["n"] == 1 and hn["model"]["n"] == 0
+
+
+def test_review_r6_model_with_nothing_keeps_the_card(tmp_path):
+    """After a single-tag card, a model answer that answers nothing (or an error) does not replace the card."""
+    eng, clock, prov, out = engine(tmp_path, total=0.02)       # sos_answer: "answered": false
+    say(eng, "[10:00:00] Other (en): Is your pricing page in English?", 1)
+    eng.on_request("sos")
+    eng.drain(5)
+    assert len(prov.calls) == 1
+    tips = [t for t in rows(out, "tips") if t.get("kind") in ("tip", "retract")]
+    assert [t["source"] for t in tips] == ["Answer card: Price is too high"]
+    assert [s["outcome"] for s in rows(out, "timing") if s.get("request") == "sos"] == ["emitted", "card_kept"]
+
+
+def test_review_r6_two_tags_of_one_word_are_still_one_tag():
+    """Advisor r6: "price" and "pricing" both hit the one word "pricing": still a one-word match, the model answers."""
+    from livetips_m0.engine import help_now_match
+    from livetips_m0.sales import parse_cards
+    cards = parse_cards("## Price is too high\nIt pays back in 4 months.\nTags: price, pricing\n"
+                        "## Data residency\nAll data stays in the EU.\nTags: data residency\n")
+    card, single = help_now_match("Is your pricing page in English?", cards)
+    assert card["title"] == "Price is too high" and single is True
+    card, single = help_now_match("Where is the data residency of our account?", cards)
+    assert card["title"] == "Data residency" and single is False
+
+
+def test_review_r6_kept_card_still_starts_the_deeper_search(tmp_path):
+    """As on main, a HELP NOW the model could not answer starts the deeper search; after a card it starts too, and the
+    card is not covered by "No ready answer"."""
+    eng, clock, prov, out = engine(tmp_path, total=0.02)       # sos_answer: "answered": false
+    eng.cfg["deep_lookup"] = True
+    eng._lookup_ok = lambda: True
+    started = []
+    eng._start_deep = lambda q, kind, **kw: started.append((q, kind))
+    say(eng, "[10:00:00] Other (en): Is your pricing page in English?", 1)
+    eng.on_request("sos")
+    eng.drain(5)
+    assert started == [("Is your pricing page in English?", "sos")]
+    assert [t["source"] for t in rows(out, "tips") if t.get("kind") == "tip"] == ["Answer card: Price is too high"]
+    assert [s.get("deep") for s in rows(out, "timing") if s.get("outcome") == "card_kept"] == [True]
+
+
+def test_review_r6_single_tag_card_alone_when_the_budget_is_out(tmp_path):
+    eng, clock, prov, out = engine(tmp_path, total=0.02)
+    eng.budget.state = lambda: "hard"
+    say(eng, "[10:00:00] Other (en): Is your pricing page in English?", 1)
+    eng.on_request("sos")
+    eng.drain(5)
+    assert prov.calls == []
+    assert [t["source"] for t in rows(out, "tips") if t.get("kind") == "tip"] == ["Answer card: Price is too high"]
+
+
+def test_review_r6_malformed_card_rule_falls_back_to_the_model(tmp_path):
+    """A broken rules/sales.yaml > help_now_card never ends the live engine: HELP NOW goes to the model."""
+    eng, clock, prov, out = engine(tmp_path, total=0.02)
+    eng.sales.rules = dict(eng.sales.rules, help_now_card={"stems_min": "two"})
+    say(eng, "[10:00:00] Other (en): Honestly, is the price not too high for a team our size?", 1)
+    eng.on_request("sos")
+    eng.drain(5)
+    assert len(prov.calls) == 1
+    span = next(s for s in rows(out, "timing") if s.get("request") == "sos")
+    assert span["route"] == "model" and span["card_error"] == "ValueError"
+    assert not [t for t in rows(out, "tips") if str(t.get("source", "")).startswith("Answer card")]

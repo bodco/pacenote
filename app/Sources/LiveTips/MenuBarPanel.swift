@@ -91,12 +91,17 @@ final class MenuBarModel: ObservableObject {
 struct MenuBarPanel: View {
     @ObservedObject var model: MenuBarModel
     @ObservedObject private var lang = LangModel.shared
-    @ObservedObject private var recording = CallRecorder.shared
+    @ObservedObject var recording = CallRecorder.shared
+    @Environment(\.pnTheme) private var t
 
     // 2026-11-05 (owner): redesigned in the style of Home: the call as a full-width card with its three actions, the
     // calls ahead as rows with their state, actions with icons and shortcuts, the money and Help in the footer.
     // No running time here: it is in the tips window only.
     var body: some View {
+        if t.style == .volya { volyaBody } else { standardBody }      // PB-77: Volya/VolyaMenuBar.swift
+    }
+
+    private var standardBody: some View {
         VStack(alignment: .leading, spacing: 0) {
             header.padding(.bottom, 10)
             AskPanelSection(relayout: { model.app?.panel?.place() })         // 0.26.0 (block 2): End call? asked here
@@ -308,7 +313,7 @@ struct MenuBarPanel: View {
         .buttonStyle(.plain)
     }
 
-    private var footer: some View {
+    var footer: some View {
         HStack(spacing: 8) {
             Group {
                 if model.isLive {
@@ -383,11 +388,11 @@ struct MenuBarPanel: View {
     }
 
     /// The call's page in Home (Setup, Brief, Tasks, Earlier calls).
-    private func openPage(_ c: MenuBarModel.Call) {
+    func openPage(_ c: MenuBarModel.Call) {
         model.run { app in HomeWindow.show(delegate: app); UpcomingPages.open(c.ahead.setup()) }
     }
 
-    private func start(_ c: MenuBarModel.Call) {
+    func start(_ c: MenuBarModel.Call) {
         model.run { app in
             let m = c.ahead.setup()
             m.startFrom = "menu_bar"        // PB-89: call_started.from
@@ -395,7 +400,7 @@ struct MenuBarPanel: View {
         }
     }
 
-    private func prepare(_ c: MenuBarModel.Call) {
+    func prepare(_ c: MenuBarModel.Call) {
         // 2026-10-27 (owner): a preparation asks first (project, what matters): the call's setup window.
         // 0.10.0 (Meeting Sheet): the same as Home. A call with its project known opens Quick or Expert at once; only a
         // call without a project asks first in the call form (Prepare mode).

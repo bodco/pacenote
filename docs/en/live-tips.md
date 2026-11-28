@@ -967,6 +967,7 @@ the package).
 | `languages.client` | The same for client calls; `from_project` = `client_language` from the config |
 | `languages.per_project.<slug>.<internal\|client>` | Override for a specific project |
 | `tips.active_rate_seconds` | Minimum gap between non-red tips that do not answer the live topic (default 45). A tip that answers what is being discussed goes out as soon as it is ready |
+| Settings > AI > Tips > Tip frequency | `fewer` / `normal` (default) / `more` / `off` (PB-121). Multiplies the gap above by 2, 1 and 0.5 (`rules/diet.yaml` > `tip_frequency`), so 90, 45 or 22 seconds, and the co-driver gaps the same way (`codriver_reflect_gap_s` 90, `codriver_primer_gap_s` 60). Answers to a live question and red warnings keep their own timing. `off`: no automatic cards on a call by default, red warnings included; the Tips switch in ⚙ Call can turn them on for that call, with the Normal gaps. Help Now and typed questions always work. Read at the start of a call; a tips engine restart keeps the level and the call's Tips switch |
 | `tips.rate_seconds` | The same, when active mode is off (default 90) |
 | `tips.proactive` | `off` (default since 1.8.0) or `on`: comment moments and initiative tips. Also in ⚙ Call |
 | `tips.comment_rate_seconds` | Only with proactive on: minimum gap between comment and initiative tips (default 60; ⚙ Call overrides it, `0` = off). `tips.comment_prompts` from older settings still works as the on/off for comment moments |
@@ -1411,6 +1412,45 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   never gets another client's topic, nor a summary written from a line about another client of that call (a new
   client folder clears the summaries that read those files until they are written again), and a sentence that states a fact of a decision you marked as replaced is not
   shown. Summaries are never counted as a source or a confirmation.
+- **Project memory during the call (GraphRAG G4, PB-54; same flag).** When a call starts, the tips engine loads the
+  copy of project memory its preparation saved in Application Support (quotes with their source and date). HELP NOW
+  and a typed question get the items that match the question as a "PROJECT MEMORY" block next to the folder
+  passages; the match runs in memory on this Mac, with no AI request, no network and no wait. A question the copy has
+  nothing on is looked up in the project memory in the background (read only, the call's client scope applied, the
+  call's own files left out); what it finds joins the deeper search Pacenote already runs for an unanswered question,
+  and the same question asked again gets it at once. When the folders give that deeper search nothing, it now asks
+  the AI with the memory items instead of answering "nothing found" on its own (in the background). A call hidden or
+  a document that lost access during the call is gone from it before the next question, also when it happens while
+  a background lookup is running. A slow background lookup on a busy Mac still delivers what it found. When the call's client scope differs from the one of the preparation,
+  only items from the call client's own folders are used. An item whose file changed after the preparation is shown
+  as prepared, with its date; the folder passages next to it carry the current text. With the flag off, or with no
+  saved copy, HELP NOW and questions work exactly as before. The app's preparation saves the copy from a later G3
+  step on; until then only the background lookup is used.
+- **Measuring project memory in preparation (GraphRAG G3 S4, PB-53; same flag).** For the first real index, every
+  Meeting Sheet build with the flag on adds one line to
+  `~/Library/Application Support/LiveTips/evidence/g3-measure/<id>.jsonl` (`<id>` is the project memory's id; folder
+  0700, file 0600, never synced, never sent). The line holds counts only: how ready
+  the memory was, the items per section and per way they were found, their characters and tokens on the AI used, the
+  selection time, items left out because preparation already had them (and how many of those the AI did not get on
+  that route after all), items from outside the usual window (another series, an older call of this series, an older
+  file), whether the block was left out for room, and how many sheet facts cite an item. No text, no names, no paths
+  and no reasons: the call is a short hash, and the writer refuses any other value. The engine also logs the usage
+  event `evidence_prep` (readiness, items per section, characters, milliseconds, vectors on or off) when it is given
+  the usage log folder; the app does not pass that folder to a sheet build yet, so for now the event is written only
+  in tests and in runs that set `LT_USAGE_DIR`. After the call, review the block on this Mac (the call is the file
+  name in `evidence/snapshots/<id>/` without `.evidence.json`, for example `2026-11-17-1000-acme-weekly-status`):
+  `python3 -m livetips_m0.evidence related --review <call> --project-uid <id>` (the flag on, or `--config` with
+  your `config.json`). It prints each item with its reason, quote and place and asks: u
+  useful, n not useful, c wrong client, f wrong fact, o outdated, s skip (`--answers u,n,s` gives them in order). It
+  reads only the saved copy of the block (hidden calls and lost access applied), opens no store, makes no network or AI
+  request, and adds one line with the answers counted per item kind; reviewing again replaces the earlier answers for
+  that call in the report. `python3 -m livetips_m0.evidence measure --report --project-uid <id>` sums the log: calls,
+  share of useful items, wrong items (wrong client must stay 0), share of items from outside the usual window, calls
+  where a sheet fact cites an item, prompt growth and selection time (p50, p95), and the bar for offering the flag
+  more widely (half the items useful, no wrong client, a cited item in 6 of 10 calls, p95 at most 3 s, growth at most
+  15,300 characters; items from hidden or revoked sources are checked by the G0 bench, not by this log). Deleting a
+  project's memory or turning the flag off keeps this file (counts only); delete it by hand when the measurement is
+  over.
 - **Brief freshness.** Home, Later and the call form compare when the brief was made with the files of the project
   folder (and the folders added in the form): "Brief is 2 days old · 3 changes since". Refresh updates only the
   sections the changed files touch and keeps your edits and the checklist. Nothing is refreshed by itself.
@@ -1724,6 +1764,28 @@ number and the slide track); in the split view the slide pane is a rounded frame
 After the call view are glass cards (a gradient and a thin border, no blur, so the window stays cheap during a call). The
 floating strip is 60 pt wide with 42 pt buttons, and the What to record picker has rounded lists and previews with a 2 pt
 turquoise frame on the chosen row. Roadbook and Broadsheet look as before.
+**Volya on Home (PB-77, group 1 of the app screens, Home window).** With Volya on, Home has its own layout: tabs
+(Home, Tracker, Team, Console) are chips with the open one in turquoise, the main button says "New call" with an arrow, and
+the next call is one white card: the time to it and its state are chips (no big number), then the title, the people, the
+brief line and the buttons. The rest of today is a second card with a row and a state chip per call. Nothing else today
+shows only the one line Pacenote already has for it. Recent calls is a white card with a chip for the state of each
+call's notes; This week is the one deep blue panel (a glass card in Dark) with calls, hours and prepared calls as small
+chips and the AI spend under it. End call is a plain link, never red. In a narrow window the header rebuilds itself down
+to the 680 pt minimum: first the buttons become icons and the problems one count chip, then it takes two rows (the tabs
+and the status above, the organization filter and the actions below), so every action stays on screen; a long
+organization name is cut.
+**Volya on the menu bar and the screens opened from Home (PB-77, rest of group 1).** The menu bar panel is a page with
+cards: the call in progress shows its state as a chip (Recording), Show tips, the recording menu and End call as a link;
+the next call shows when it is and its state as chips and one main button. Tracker has its tabs as one segmented group
+with the counts in the names, the filters as chips (turquoise when set), a card per group (Overdue with an error
+chip, Waiting with a Needs you chip) and a real checkbox per task. Statistics shows its four numbers as chips, the
+period as a segmented group and How the calls went as the one deep blue panel. All past calls has a card per week or
+month and a state chip per call. A series has What changed, the commitments and the timeline as cards and the questions
+that stay open as the panel. The Team tab has Calls and Overview as a segmented group and a row per colleague's call.
+Notices are white banners with the icon and border of their level (VoiceOver reads the level's word) and Close; a
+question such as End call? is a panel whose buttons are never red; the AI status is a chip with the list of AI routes. A narrow window puts the side column under
+the main one. Call pages, preparation, Settings and onboarding (groups 2 to 5) keep their current layouts until their
+steps. Roadbook and Broadsheet look as before.
 
 **Windows and navigation.** Pacenote windows never join a tab group. The call page, a series, a transcript and
 Statistics open inside Home; Back (or Command-[) returns. The follow-up email is a tab of the call page (0.25).
@@ -1829,7 +1891,18 @@ client reacted, and the tip says "Not done yet: Teach"; it is never a score of t
 
 During the call the Deal tab shows each criterion as unknown, partly or known with what was said; a click changes
 the state. For every method except Essentials a chip like "BANT 2/4" sits in the header. Sales tips: objection, qualify,
-pain, next step (5 minutes before the end without a dated step), competitor, buying signal, stakeholder, price limit. Answer cards are short
+pain, next step (5 minutes before the end without a dated step), competitor, buying signal, stakeholder, price limit.
+
+**Reminders about open criteria (PB-114).** Under the header a quiet row of chips maps the criteria of the method:
+○ open, ◐ partly, ● covered, struck through when skipped; a click opens the Deal tab. A qualify reminder ("Not clear
+yet: Timeline" with one question) comes when the client touches the topic of an open criterion ("we need it before
+the Q2 release"), at a pause (the client finished and you have the floor) or at 25%, 50% and 75% of the planned
+length. A pause and the time windows remind only the criteria of the prep's plan (without a prep, all criteria). No
+reminder in the first 3 minutes, at most one per 5 minutes, each criterion once. 5 minutes before the end one final
+card lists what is still open and asks for a next step with a date: "Not covered: Impact, Decision. And a next step
+with a date". This replaces the earlier rule (after 40% of the call or 10 minutes before the end).
+
+Answer cards are short
 ready answers per project in `<project>/pacenote/answer-cards.md` ("## question", then the answer), edited in
 Settings > Projects. The preparation adds Company (a web search with the company's name or domain only; switch it off
 in Settings > AI), From CRM, Where we are, Likely objections, Questions to ask and Goal of this call. After the call
@@ -2735,6 +2808,29 @@ suggestions come last. What can go in:
   commits of the folders. A stand-up sheet is written as your own short update lines (since last time, today from
   the Tracker items due today or overdue, blockers, whom to ask); a line about the sources instead of the work is
   dropped, and a block with nothing concrete says "not found";
+- related evidence from Project memory (GraphRAG G3, PB-53; only with the feature `evidence_store` on, see Project
+  memory in section 14.1d; with it off this row, its CLI calls and its request fields do not exist). Expert step 3 shows
+  one row **Related evidence (project memory)** with how ready the memory is ("Project memory covers 412 of 678
+  parts; older files may be missing.", "Project memory was last updated Nov 20, 14:10. Newer changes are in the
+  usual sources only.", "Project memory is not indexed yet.", "Project memory has links from the task register
+  only.") and how many items the build would add, found locally with no AI and no network. Show items lists each
+  item with the line that says why it is there; every item is ticked, untick the ones you do not want, or untick the
+  row to leave project memory out of this sheet. Every source you untick in Expert step 3 is also kept out of the
+  block, so it never brings back a file you took out; an unticked Tracker keeps Tracker and task register items out
+  too. A skipped LinkedIn profile takes nothing out of the block. The series remembers the unticked items, the unticked files and
+  the switch for its next sheet (never the items themselves). After the build the sheet's **Sources** tab shows the
+  same row with its readiness line, "9 items, about 3,700 tokens", "Project memory left out: no room on this model."
+  when the block did not fit the chosen AI, "2 items changed in their files since this preparation." and "1 item was
+  removed: its call was hidden." (or its document is no longer shared, its file was deleted, you rejected it) when
+  that happened after the build; Show items lists the items with their reason, title and date, and a click on an
+  item shows its quote and where it is, read from the copy in Application Support, never from the sheet. An item
+  the build found that you did not see before arrives ticked: untick it and refresh. **Privacy:** the block goes only
+  to the AI you already chose for preparation and holds only quotes from this project's own files, calls, notes,
+  task register, Tracker items and stored pages. What changes is that this AI can now get quotes from older
+  files and from calls of other series that the usual 7-day and last-3-calls window would not have sent for this
+  call (files and calls preparation sends on other days, which the indexing AI has already read); hidden calls, documents that lost access, other clients' files and
+  everything you unticked never go. Turning project memory off in Settings removes these copies of the items
+  (`evidence/snapshots/`); the list of which files each sheet row rests on (`evidence/ledger/`, no text) stays;
 - one project folder with several clients (PB-70): the call's client is decided first, from the other side's company,
   else the call's title, matched to the client folders of the project (sibling folders such as `docs/acme` and
   `docs/globex` whose names are also a client company or the first word of a meeting series). The call's own folder
@@ -3518,7 +3614,7 @@ teams, organization projects and invites are managed in the Pacenote console, no
 
 ### 14.1z9 Your plan, the beta, and what a closed feature looks like (0.19.0, beta, server 0.9.0)
 
-- **Settings > Account > Plan** shows the plan of your personal space and of each organization you are in. During the
+- **Settings > Account > Plan** shows one plan, marked "Current plan": the organization new calls go to when it is a team, else your newest team, else your personal space (starting a team keeps your personal space on Solo, so you never see Solo and Team side by side). Compare plans opens for that plan; your other organizations and their plans are under Settings > Account > Organizations. During the
   beta every plan is free: the planned price is struck through, next to it "$0 until further notice", and we promise to
   tell you 30 days before any plan costs money. A plan Pacenote gave an organization by hand reads "Custom". The limits
   of the plan (seats, storage, organization projects) are listed under it.
@@ -3542,8 +3638,8 @@ teams, organization projects and invites are managed in the Pacenote console, no
 
 ### 14.1z10 Plans for everyone, your use, Platform in the Console tab, product analytics (0.19.0, beta, server 0.11.0)
 
-- **Compare plans.** Settings > Account > Plan has **Compare plans** (and **Change plan** next to each organization you
-  can change): every plan with its planned price (struck through, $0 during the beta), its trial, what it includes and
+- **Compare plans.** Settings > Account > Plan has **Compare plans** (and **Change plan** next to the current plan when
+  you can change it; pick another organization in the plans window with **For**): every plan with its planned price (struck through, $0 during the beta), its trial, what it includes and
   what it does not, and its limits. Everything on your Mac (tips, Meeting Sheet, recording) is in every plan.
 - **Switch plan.** An owner or an admin of an organization switches it here. Before it applies, Pacenote says what the
   new plan adds and what it turns off. A smaller plan applies only when the organization fits it (seats with open
@@ -3674,7 +3770,9 @@ The model is WeSpeaker ResNet34-LM trained on VoxCeleb, CC BY 4.0.
 - **What it shows.** The top row: Recording (or Paused, Mic off) with the time on the call, Mute, Pause, Help now,
   Expand and End call. Under it one tip: the question, the key line, the detail and the source. With more than one tip,
   "‹ Previous tip" and "Latest tip ›" page through them ("Tip 2 of 5"); a tip that arrives while you read an older one
-  does not replace it, the card marks it "new". A new tip slides in unless Reduce motion is on. Before the first tip the
+  does not replace it, the card marks it "new". The same holds for the tip you are looking at: a new tip does not
+  replace one under the pointer or one shown less than 6 seconds ago. It waits and takes the card once 6 seconds have
+  passed and the pointer is off the card; "Latest tip" opens it at once (PB-120). A new tip slides in unless Reduce motion is on. Before the first tip the
   card says it is listening and reminds you of Help now (Control-Option-H). A recording problem shows one line with
   "Open the window". A risk and "Decided earlier" come to the card like a tip.
 - **Expand and the end of the call.** Expand opens the full tips window for the rest of the call (agenda, transcript,
@@ -4373,8 +4471,12 @@ only ranks the matches; words match whole, an English ending dropped ("price", "
 Ukrainian word that differ only in the ending count as the same word ("ціна", "ціну"; "плата" is not "план"); some words of the title alone do not match,
 `rules/sales.yaml > help_now_card`), HELP NOW shows that card at once: 🆘 with the card's title, its answer as the sentence to say, its
 "We win", "They win", "Ask" or "Limit" lines, and "Answer card: <title>" as the source. No model and no folder search
-run for it, so it comes in milliseconds, well under the 2 second target. It skips the model's own answer, the
-deeper search, the Company playbook and your Help now additions in Settings. In Coach mode its title starts with "Seller:". Without such a card, when you or a teammate spoke last, on a
+run for it, so it comes in milliseconds, well under the 2 second target. When the card matched by one subject tag
+only (no whole title, no competitor's name, no tag on a second word of the question), that one word may miss what was asked ("pricing" in "Is
+your pricing page in English?"), so the model still answers as before HELP NOW had cards: its answer takes the card's
+place, marked "updated" next to the card's kind, with no sound and no move of the window. A model with no answer
+leaves the card as it is, and with the app's API limit reached the card alone stays. With a clearer match the card
+skips the model's own answer, the deeper search, the Company playbook and your Help now additions in Settings. In Coach mode its title starts with "Seller:". Without such a card, when you or a teammate spoke last, on a
 second press on the same question, or with Sales mode off, HELP NOW works as before. A card answer costs nothing, so
 it comes even when the app's API limit is reached. Off by default, and turned on with `enabled: true` in
 `rules/diet.yaml > moved_on`: a tip that would be shown late
@@ -4389,7 +4491,8 @@ other side's lines count toward the 2 lines, the phrase and the new question. A 
 warnings and tips on your own line are never dropped this way. A phrase right after a negation such as "not", "never" or "не" ("We are
 not moving on yet") does not count. The rule compares words, so the same subject in other words ("Let us talk about
 money" after a pricing tip) still counts as a new one; that is why it is off. `latency_audit` reports HELP NOW from the moment the engine reads the press to the
-answer written for the window, as p50 and p95, per route (card, model), with the 2 s target for card answers. The time
+answer written for the window, as p50 and p95, per route (card, model), with the 2 s target for card answers; the
+model's answer that replaces a one-tag card is reported apart (update) and is not counted as a second press. The time
 from the click to the engine reading it (the engine checks for new presses every 0.15 s) and the window's paint are
 not in it.
 

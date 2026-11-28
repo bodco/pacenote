@@ -79,5 +79,8 @@ def next_situation(obj: dict, prev: dict, pm_words: int, now_s: float, ask_ttl_s
             **({"objections": _dicts_with(obj.get("objections"), "what", limit=12)} if obj.get("objections") is not None else {}),
             **({"next_step": obj["next_step"]} if isinstance(obj.get("next_step"), dict) else {}),
             **({"signals": _dicts_with(obj.get("signals"), "what", limit=12)} if obj.get("signals") is not None else {}),
+            # PB-114 (SX7): open criteria whose topic the client touched in these lines; this step only, never kept
+            **({"adjacent": [str(k)[:40] for k in obj["adjacent"] if isinstance(k, str) and k][:6]}
+               if isinstance(obj.get("adjacent"), list) else {}),
             # S1 (rules/sales.yaml > call_picture): the deal blocks, also only in sales mode
             **{k: _dicts_with(obj.get(k), f, limit=12) for k, f in SALES_BLOCKS.items() if obj.get(k) is not None}}

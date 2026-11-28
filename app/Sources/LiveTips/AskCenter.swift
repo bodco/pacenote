@@ -162,9 +162,14 @@ struct AskRow: View {
 
 /// The bar on top of an open Pacenote window (Home, Settings, Start call) while a question asked there is open.
 struct AskBar: View {
-    @ObservedObject private var center = AskCenter.shared
+    @ObservedObject var center = AskCenter.shared
+    @Environment(\.pnTheme) private var t
 
     var body: some View {
+        if t.style == .volya { volyaBody } else { standardBody }      // PB-77: Volya/VolyaNotices.swift
+    }
+
+    @ViewBuilder private var standardBody: some View {
         if let a = center.current, center.shows(.window) {
             AskRow(ask: a)
                 .padding(.horizontal, 14).padding(.vertical, 10)
@@ -179,12 +184,14 @@ struct AskBar: View {
 
 /// The menu bar panel's part: the open question asked in the panel (or with no other place on screen).
 struct AskPanelSection: View {
-    @ObservedObject private var center = AskCenter.shared
+    @ObservedObject var center = AskCenter.shared
     var relayout: () -> Void = {}
+    @Environment(\.pnTheme) private var t
 
     var body: some View {
         Group {
-            if let a = center.current, center.shows(.panel) {
+            if t.style == .volya { volyaBody }      // PB-77: Volya/VolyaNotices.swift
+            else if let a = center.current, center.shows(.panel) {
                 AskRow(ask: a, compact: true)
                     .padding(.horizontal, 10).padding(.vertical, 8)
                     .background(PN.C.danger.opacity(0.08), in: RoundedRectangle(cornerRadius: PN.Radius.s))

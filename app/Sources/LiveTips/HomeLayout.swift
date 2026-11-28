@@ -318,20 +318,25 @@ struct HomeProblemPill: View {
 
 /// "AI ok" in the header (board HM): a dot and a word; a click opens the limits of the AIs the jobs use.
 struct HomeAIStatus: View {
-    @ObservedObject private var m = AIStatusModel.shared
-    @State private var open = false
+    @ObservedObject var m = AIStatusModel.shared
+    @State var open = false
     @Environment(\.pnTheme) private var t
     var body: some View {
         let dot: Color = m.level == .out ? PN.C.rec : m.level == .warn ? PN.C.notready : PN.C.ready
         let word = L(m.level == .out ? "home.ai.out" : m.level == .warn ? "home.ai.warn" : "home.ai.ok")
-        Button { open.toggle() } label: {
-            HStack(spacing: 6) {
-                HomeDot(color: dot)
-                Text(t.caps ? word.uppercased() : word).font(t.homeMono(12, .semibold)).foregroundStyle(PN.C.text2).lineLimit(1)
+        Group {
+            if t.style == .volya { volyaTrigger }      // PB-77: Volya/VolyaNotices.swift; the popover and the refresh stay here
+            else {
+                Button { open.toggle() } label: {
+                    HStack(spacing: 6) {
+                        HomeDot(color: dot)
+                        Text(t.caps ? word.uppercased() : word).font(t.homeMono(12, .semibold)).foregroundStyle(PN.C.text2).lineLimit(1)
+                    }
+                    .frame(height: 32).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
-            .frame(height: 32).contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         .help(m.title).accessibilityLabel(m.title)
         .popover(isPresented: $open, arrowEdge: .bottom) { AIStatusList(m: m).frame(width: 380) }
         .onChange(of: open) { if open { AIUsageProbe.shared.popoverOpened() } }
@@ -396,14 +401,19 @@ struct HomeRecentRow: View {
     var onHide: () -> Void
     @Environment(\.pnTheme) private var t
 
-    var body: some View {
+    /// What a row says (shared with the Volya layout): the state of its notes, its word and the line under the title.
+    static func facts(_ r: CallHistory.Record) -> (kind: HomeTag, tag: String, sub: String) {
         let transcribed = (r.lines ?? 1) > 0
         let notes = transcribed && RecentCard.summary(r.file) != nil
         let kind: HomeTag = !transcribed ? .notReady : notes ? .ready : .neutral
         let tag = L(!transcribed ? "home.tag.notTranscribed" : notes ? "home.tag.notesReady" : "home.tag.transcriptOnly")
         let mins = r.minutes.map { L("call.page.minutes", ["n": "\(max(1, Int($0.rounded())))"]) } ?? ""
         let sub = [r.project, mins, RecentCard.counts(OutcomeCache.shared.outcome(r.file))].filter { !$0.isEmpty }.joined(separator: " · ")
-        let series = CallPageView.series(of: r).count
+        return (kind, tag, sub)
+    }
+
+    var body: some View {
+        let (kind, tag, sub) = Self.facts(r)
         Button { CallPageWindow.show(file: r.file) } label: {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(Self.day(r.start)).font(t.homeMono(12)).foregroundStyle(PN.C.text3).frame(width: 86, alignment: .leading)
@@ -426,16 +436,20 @@ struct HomeRecentRow: View {
         }
         .buttonStyle(.plain)
         .help(L("home.recent.help.page"))
-        .contextMenu {
-            if let u = r.notionURL.flatMap({ URL(string: $0) }) { Button(L("home.recent.notion")) { NSWorkspace.shared.open(u) } }
-            Button(L("home.recent.transcript")) { TranscriptWindow.show(file: r.file) }
-            Button(L("call.page.followup")) { FollowUpWindow.show(file: r.file) }
-            if series > 1 { Button(L("call.page.series", ["n": "\(series)"])) { SeriesWindow.show(record: r) } }
-            Button(L("home.recent.finder")) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: r.file)]) }
-            Button(L("reassign.menu")) { ReassignPanel.show(file: r.file) }
-            Divider()
-            Button(L("home.recent.hide"), action: onHide)
-        }
+        .contextMenu { Self.menuItems(r, onHide: onHide) }
+    }
+
+    /// The row's context menu (shared with the Volya layout).
+    @ViewBuilder static func menuItems(_ r: CallHistory.Record, onHide: @escaping () -> Void) -> some View {
+        let series = CallPageView.series(of: r).count
+        if let u = r.notionURL.flatMap({ URL(string: $0) }) { Button(L("home.recent.notion")) { NSWorkspace.shared.open(u) } }
+        Button(L("home.recent.transcript")) { TranscriptWindow.show(file: r.file) }
+        Button(L("call.page.followup")) { FollowUpWindow.show(file: r.file) }
+        if series > 1 { Button(L("call.page.series", ["n": "\(series)"])) { SeriesWindow.show(record: r) } }
+        Button(L("home.recent.finder")) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: r.file)]) }
+        Button(L("reassign.menu")) { ReassignPanel.show(file: r.file) }
+        Divider()
+        Button(L("home.recent.hide"), action: onHide)
     }
 
     /// "Mon 16 Nov"

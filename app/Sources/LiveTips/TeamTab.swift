@@ -147,12 +147,21 @@ struct TeamView: View {
     @ObservedObject var store = TeamStore.shared
     @ObservedObject var acct = PacenoteAccount.shared
     @ObservedObject var nav = HomeNav.shared
+    @Environment(\.pnTheme) private var t
 
     private var scr: String {
         store.mode == .overview ? "team_overview" : (store.hits != nil ? "team_search" : "team_calls")
     }
 
     var body: some View {
+        Group {
+            if t.style == .volya { volyaBody } else { standardBody }      // PB-77: Volya/VolyaTeam.swift
+        }
+        .task { await store.start() }
+        .trackScreen(scr, o: store.orgID)
+    }
+
+    private var standardBody: some View {
         VStack(alignment: .leading, spacing: 0) {
             header.padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 10)
             filters.padding(.horizontal, 20).padding(.bottom, 10)
@@ -171,8 +180,6 @@ struct TeamView: View {
             }
         }
         .background(PN.C.bg)
-        .task { await store.start() }
-        .trackScreen(scr, o: store.orgID)
     }
 
     private var header: some View {
@@ -195,9 +202,9 @@ struct TeamView: View {
         }
     }
 
-    private func reload() { Task { await store.reload() } }
+    func reload() { Task { await store.reload() } }
 
-    private var filters: some View {
+    var filters: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 Picker(L("team.f.period"), selection: $store.period) {
@@ -325,7 +332,7 @@ struct TeamView: View {
         }
     }
 
-    private func open(_ i: TeamCalls.Item, section: String, from: String) {
+    func open(_ i: TeamCalls.Item, section: String, from: String) {
         AnalyticsTracker.shared.action("open_team_call", scr: from, o: store.orgID)
         nav.open(.teamCall(store.orgID, i.id, section))
     }

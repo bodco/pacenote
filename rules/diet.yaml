@@ -31,6 +31,14 @@ moved_on:
           "another topic", "a different topic", "change the subject", "on another note", "давайте поговоримо про",
           "давайте про інше", "давайте перейдемо", "перейдемо до", "інша тема", "наступна тема", "змінимо тему"]
 proactive_default: off
+# PB-121 (SX12): Settings > AI > Tips > Tip frequency. A factor on the gap above (active_rate_seconds) and on the co-driver
+# gaps (codriver_reflect_gap_s, codriver_primer_gap_s); normal is today's value, a missing or unknown level means normal.
+# Answers to live questions and red warnings keep their own timing. off = no automatic cards by default, red included
+# (the Tips switch of a call can turn them on); HELP NOW and typed asks always work.
+tip_frequency:
+  fewer: 2.0                    # 90 s between non-red tips that do not answer the live topic
+  normal: 1.0                   # 45 s
+  more: 0.5                     # 22.5 s
 # 2026-11-05 (owner): tips read like telegrams and needed re-reading. The gist is now a plain sentence about what is
 # happening, a new "why" line gives the context to build an answer, the phrase may be 2-3 natural sentences.
 # Theme pass stage 3 (2026-11-19): a tip reads as key / detail / source. The gist is the key line, "why" is now
