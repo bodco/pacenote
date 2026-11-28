@@ -484,7 +484,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Redesign block 1: the app's style (Classic, Roadbook, Broadsheet). Views that read a theme colour redraw at once;
     /// the tips window (a web view) hears PNStyleChanged and sets data-style.
     static func applyStyle(_ v: String) {
-        PNThemeModel.shared.style = PNStyle(config: v)
+        // PB-152: an unknown value reads as this build's default (PNDefaultStyle), not the package's Roadbook
+        PNThemeModel.shared.style = PNStyle(rawValue: v) ?? PNStyle(config: AppConfig.buildDefaultStyle)
     }
     @objc func openHome() {
         if MainActor.assumeIsolated({ gatedToSignIn() }) { return }

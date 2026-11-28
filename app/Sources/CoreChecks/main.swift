@@ -6550,10 +6550,13 @@ func callQualityPB93() {
 // MARK: 2026-11-18 (redesign block 1): the style setting (Settings > General > Appearance)
 func appearanceStyleR1() {
     let d = AppConfig()
-    expect(d.appearanceStyle == "roadbook" && d.appearance == "system", "r1: a fresh config starts on Roadbook, mode follows the Mac")
+    // PB-152: CoreChecks has no Info.plist, so the build default is Broadsheet (as in swift run)
+    expect(AppConfig.buildDefaultStyle == "broadsheet", "PB-152: no PNDefaultStyle reads as Broadsheet")
+    expect(d.appearanceStyle == "broadsheet" && d.appearance == "system" && d.appearanceStyleBuildPass,
+           "PB-152: a fresh config starts on the build default (Broadsheet), mode follows the Mac, the pass counts as done")
     // an old config.json has no style: it reads as the default, the mode is kept
     let old = try? JSONDecoder().decode(AppConfig.self, from: Data("{\"appearance\":\"dark\"}".utf8))
-    expect(old?.appearanceStyle == "roadbook" && old?.appearance == "dark", "r1: an old config gets the default style, keeps its mode")
+    expect(old?.appearanceStyle == "broadsheet" && old?.appearance == "dark", "r1: an old config gets the default style, keeps its mode")
     var c = AppConfig(); c.appearanceStyle = "broadsheet"; c.appearance = "light"
     let back = (try? JSONEncoder().encode(c)).flatMap { try? JSONDecoder().decode(AppConfig.self, from: $0) }
     expect(back?.appearanceStyle == "broadsheet" && back?.appearance == "light", "r1: style and mode round-trip")
@@ -6565,7 +6568,35 @@ func appearanceStyleR1() {
     expect(vr?.appearanceStyle == "volya", "PB-74: a config on Volya reads as Volya")
     // theme pass (19.11): Classic is out of the picker, a config on Classic reads as Roadbook and keeps its mode
     let cl = try? JSONDecoder().decode(AppConfig.self, from: Data("{\"appearanceStyle\":\"classic\",\"appearance\":\"dark\"}".utf8))
-    expect(cl?.appearanceStyle == "roadbook" && cl?.appearance == "dark", "theme pass: a config on Classic moves to Roadbook, keeps its mode")
+    expect(cl?.appearanceStyle == "broadsheet" && cl?.appearance == "dark", "theme pass: a config on Classic moves to the build default, keeps its mode")
+    // PB-152: the Info.plist override (bundle.sh PACENOTE_DEFAULT_STYLE)
+    expect(AppConfig.defaultStyle(plist: "roadbook") == "roadbook" && AppConfig.defaultStyle(plist: "volya") == "volya"
+           && AppConfig.defaultStyle(plist: "broadsheet") == "broadsheet", "PB-152: PNDefaultStyle sets the build default")
+    expect(AppConfig.defaultStyle(plist: nil) == "broadsheet" && AppConfig.defaultStyle(plist: "classic") == "broadsheet"
+           && AppConfig.defaultStyle(plist: "") == "broadsheet" && AppConfig.defaultStyle(plist: 1) == "broadsheet",
+           "PB-152: a missing or unknown PNDefaultStyle reads as Broadsheet")
+    // PB-152: the one-time pass, standard build (Broadsheet): a config on Roadbook from before 0.28.0 moves, keeps its mode
+    let rb = try? JSONDecoder().decode(AppConfig.self, from: Data("{\"appearanceStyle\":\"roadbook\",\"appearance\":\"light\"}".utf8))
+    expect(rb?.appearanceStyle == "broadsheet" && rb?.appearance == "light" && rb?.appearanceStyleBuildPass == true,
+           "PB-152: Roadbook moves to the build default once, the mode is kept, the pass is marked done")
+    // ... and it is written as done, so a Roadbook picked after that is kept
+    var picked = rb ?? AppConfig(); picked.appearanceStyle = "roadbook"
+    let kept = (try? JSONEncoder().encode(picked)).flatMap { try? JSONDecoder().decode(AppConfig.self, from: $0) }
+    expect(kept?.appearanceStyle == "roadbook" && kept?.appearance == "light", "PB-152: Roadbook picked after the pass is kept")
+    let pre = try? JSONDecoder().decode(AppConfig.self, from: Data("{\"appearanceStyle\":\"roadbook\",\"appearanceStyleBuildPass\":true}".utf8))
+    expect(pre?.appearanceStyle == "roadbook", "PB-152: the pass never runs twice")
+    let other = try? JSONDecoder().decode(AppConfig.self, from: Data("{\"appearanceStyle\":\"volya\",\"appearance\":\"dark\"}".utf8))
+    expect(other?.appearanceStyle == "volya" && other?.appearance == "dark", "PB-152: the pass leaves Volya and the mode alone")
+    // the pass per build default (pure rule): the Roadbook build leaves Roadbook, the Volya build moves it to Volya
+    typealias R = (String?, Bool, String, String)
+    let rules: [R] = [("roadbook", false, "roadbook", "roadbook"), ("roadbook", false, "volya", "volya"),
+                      ("roadbook", true, "volya", "roadbook"), ("broadsheet", false, "roadbook", "broadsheet"),
+                      ("volya", false, "broadsheet", "volya"), (nil, false, "roadbook", "roadbook"), (nil, true, "volya", "volya"),
+                      ("classic", true, "roadbook", "roadbook")]
+    for (s, done, def, want) in rules {
+        expect(AppConfig.resolvedStyle(stored: s, passDone: done, buildDefault: def) == want,
+               "PB-152: style \(s ?? "none"), pass done \(done), build \(def) -> \(want)")
+    }
 }
 
 // MARK: 2026-11-18 (0.23.0): the update window on every launch, once per launch and version

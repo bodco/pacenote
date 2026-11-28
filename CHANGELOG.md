@@ -5,6 +5,12 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **The standard build opens in Broadsheet (PB-152).** The default style is now a build setting: the standard Pacenote
+  build starts on Broadsheet, another build can start on Roadbook or Volya. A fresh install and a config without a
+  style take the build's style, and the default tag in Settings > General > Appearance sits on it. Once, after this
+  update, a config on Roadbook moves to the build's style (Broadsheet in the standard build); pick Roadbook again and
+  it stays. Light, Dark or Same as the Mac never changes. Each style looks as before. For builders:
+  `PACENOTE_DEFAULT_STYLE` (roadbook, broadsheet, volya) in `bundle.sh` writes `PNDefaultStyle` into Info.plist.
 - **Calls package 0.2.0: calendar, brief freshness, call end and sync, AI routes (PB-145 stage 2).** The shared
   package another Mac app builds on now also has: the calendar of the day a host app gives, with meeting ids in
   Pacenote's format (a Google event is "g:" + its id + "@" + its start), so both apps see and lock the same meeting;

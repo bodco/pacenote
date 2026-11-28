@@ -1819,6 +1819,14 @@ question such as End call? is a panel whose buttons are never red; the AI status
 the main one. Call pages, preparation, Settings and onboarding (groups 2 to 5) keep their current layouts until their
 steps. Roadbook and Broadsheet look as before.
 
+**The default style depends on the build (0.28.0, PB-152).** The standard Pacenote build opens in Broadsheet; another
+build may pick its own default style (Roadbook, Broadsheet or Volya). A fresh install and a config without a style start
+on the build's style, and that card carries the default tag in Settings > General > Appearance. Once, after the update to
+0.28.0, a config on Roadbook moves to the build's style when that is not Roadbook; a style picked after that (Roadbook
+again too) is kept. The Mode (Same as the Mac, Light, Dark) never changes. For developers: `buildtools/bundle.sh` writes
+`PNDefaultStyle` into Info.plist from the `PACENOTE_DEFAULT_STYLE` environment variable (`roadbook`, `broadsheet` or
+`volya`); without it, and in `swift run`, it is Broadsheet.
+
 **Windows and navigation.** Pacenote windows never join a tab group. The call page, a series, a transcript and
 Statistics open inside Home; Back (or Command-[) returns. The follow-up email is a tab of the call page (0.25).
 

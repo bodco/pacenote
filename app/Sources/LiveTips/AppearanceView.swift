@@ -5,6 +5,7 @@
 
 import SwiftUI
 import AppKit
+import LiveTipsCore
 
 struct AppearanceBlock: View {
     @Binding var style: String
@@ -50,7 +51,7 @@ struct StyleCard: View {
                 preview(t)
                 HStack(spacing: 6) {
                     Text(name).font(PN.sys(13, .semibold)).foregroundStyle(yellow ? Color(pnHex: 0x0D0D0B) : PN.C.text)
-                    if style == PNStyle.buildDefault {
+                    if style.rawValue == AppConfig.buildDefaultStyle {   // PB-152: the tag follows this build's default
                         Text(L("set.appearance.default")).font(PN.sys(11)).foregroundStyle(yellow ? Color(pnHex: 0x0D0D0B) : PN.C.text3)
                     }
                 }
