@@ -172,6 +172,28 @@ public struct ResumableCall {
                              enginePending: enginePending, rebuildPending: rebuildPending, starting: starting) : nil
     }
 
+    /// The first check of the app's offer (menu bar panel: `page` nil; call page: its transcript): another call's page
+    /// never shows the button, then a Continue the recorder has not answered yet shows "Continuing…" (it is live by then).
+    public enum PageCheck: Equatable { case hide, starting, goOn }
+    public static func offerPage(page: String?, file: String, startingFile: String?) -> PageCheck {
+        if let p = page, p != file { return .hide }
+        return startingFile == file ? .starting : .goOn
+    }
+
+    /// What the call's history record keeps at a part's end (the server's duration and the continue count): the
+    /// whole call's recorded time for a continued part, whether it ended in the app or in the orphan finish after a
+    /// restart; nil for a call never continued (the record stays as today).
+    public static func historyAtPartEnd(_ snap: ResumableCall?, continued: Bool) -> (recordedSeconds: Double, resumed: Int)? {
+        guard continued, let s = snap, s.parts.count > 1 else { return nil }     // no part 1 state: nothing to add up
+        return (s.recordedSeconds, s.resumed)
+    }
+
+    /// The end of a part found in the orphan finish: the recorder's status file is its last write (a recorder that died
+    /// long before the finish ran adds no hours to the recorded time), never later than now.
+    public static func orphanEnd(now: Date, statusWritten: Date?) -> Date {
+        statusWritten.map { Swift.min($0, now) } ?? now
+    }
+
     /// F6: at launch the saved state is kept only when it is in the window, its transcript is there and its project is known.
     public static func restore(_ s: ResumableCall?, now: Date, transcriptExists: (String) -> Bool, projectKnown: (ResumableCall) -> Bool) -> ResumableCall? {
         guard let s = s, !s.expired(now: now), transcriptExists(s.file), projectKnown(s) else { return nil }

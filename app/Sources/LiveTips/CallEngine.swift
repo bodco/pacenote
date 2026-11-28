@@ -332,6 +332,10 @@ final class CallEngine {
                 IndexService.shared.resume()
                 LocalAIService.shared.holdForCall(false)   // 0.26.3: from now on it quits after its idle minutes
                 if let r = resume, refused {
+                    // no callEnded for a part never recorded: what that observer would end is ended here (PB-52 S5:
+                    // call-active.json, or project memory indexing waits until the next call or app restart)
+                    EvidenceService.callEnded()
+                    MainActor.assumeIsolated { EvidenceService.shared.drain() }
                     MainActor.assumeIsolated { self.continueFailed(r, why: st.errors.first ?? "") }
                     return
                 }
@@ -353,8 +357,8 @@ final class CallEngine {
                                            "call_type": (self.callRequest["call_type"] as? String) ?? "",
                                            "audience": (self.callRequest["audience"] as? String) ?? "",
                                            "language": (self.callRequest["me_lang"] as? String) ?? ""]
-                if resume != nil, let e = ended {
-                    info["recorded_seconds"] = e.recordedSeconds; info["resumed"] = e.resumed
+                if let h = ResumableCall.historyAtPartEnd(ended, continued: resume != nil) {
+                    info["recorded_seconds"] = h.recordedSeconds; info["resumed"] = h.resumed
                 }
                 NotificationCenter.default.post(name: CallEngine.callEnded, object: nil, userInfo: info)
                 if let file = st.file ?? self.lastFile {
@@ -1078,6 +1082,8 @@ final class CallEngine {
             let st = EngineStatus.load(path: self.statusPath)
             guard st.state == "stopped" || waited > 60 else { return }
             t.invalidate()
+            // PB-130: the recorder's own last write, before a dead recorder is marked stopped below (the part's end)
+            let written = (try? FileManager.default.attributesOfItem(atPath: self.statusPath))?[.modificationDate] as? Date
             if st.state != "stopped" {
                 // QA 26.10: the recorder died without writing "stopped": mark it, or the menu shows a call forever.
                 if let d = FileManager.default.contents(atPath: self.statusPath),
@@ -1099,7 +1105,7 @@ final class CallEngine {
             }
             let api = ProjectRegistry.load(from: AppPaths.projects).projects.first { $0.slug == st.slug }?.apiAllowed ?? true
             if saved, st.resumedN != nil {      // PB-130: an orphaned continued part runs the second end, never the normal chain
-                MainActor.assumeIsolated { self.orphanPartEnded(file: file, status: st, apiAllowed: api) }
+                MainActor.assumeIsolated { self.orphanPartEnded(file: file, status: st, apiAllowed: api, statusWritten: written) }
             } else if saved && api {
                 self.writeToNotion(file: file, lines: st.lines > 0 ? st.lines : nil)
                 self.runJudge(file: file)

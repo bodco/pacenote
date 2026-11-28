@@ -180,7 +180,8 @@ The language follows `ui_lang` of the start request, as every service line does.
 | The offer ends (window passed, another call started, the call hidden or deleted, launch cleanup) while the part 1 auto-add is still held in `state/resumable-call.json` | Only possible before the continued part's recorder exit has moved the hold (2.7). The held auto-add runs once through the test-and-clear step before the file is removed; for a hidden or deleted call it is dropped, as `NotionAutoAdd.afterCall` does for a hidden call today (`NotionDecisions.swift:46`). |
 | Continue pressed while the call's second-end rebuild is still pending | Not offered: the button shows "Finishing the call…" until the call's `state/resumed-rebuilds.json` entry is gone (step 3 done), so a part 3 never runs alongside the rebuild of part 2. |
 | Part 1 page written, but its `notionURL` never reached `CallHistory` (app quit in between) | The second end first reads the `page_id` of `<stem>.notion-blocks.json` and, when present, runs the `--page --fill --resumed` path on it; only without a recorded page id does it take the no-page path. So `find_page` never finds the part 1 page and appends a second section and sub-page. |
-| The app restarted during part 2 (orphan finish) | The orphan finish runs the second-end chain (it reads `resumed` from the status), never the normal one. |
+| The app restarted during part 2 (orphan finish) | The orphan finish runs the second-end chain (it reads `resumed` from the status), never the normal one. It posts no `callEnded`, so it writes the whole call's recorded time and continue count into the call's history record itself and sends the server copy again 120 s later (fix round 5, T27). |
+| The app restarted during a call never continued, then the call ended in the orphan finish | Not resumable: the call's request is not in memory after a restart, so the orphan finish of a normal call writes no `state/resumable-call.json` and no button shows (fix round 5: the safe choice, written down here instead of a state rebuilt from the status). |
 | Part 1 had no transcript file | Not resumable (nothing to continue). |
 | Part 1 has a file with 0 lines (header only) | Resumable. The marker follows the header. |
 | Part 1 notes still being written at Continue | They finish; the second end rewrites them over the whole call. |
@@ -305,7 +306,8 @@ All line numbers are on `192e299`.
 
 ## 2.2 Data that must persist between part 1 and part 2
 
-New file `state/resumable-call.json`, written by the app at every recorder exit (before the after-call chain), removed
+New file `state/resumable-call.json`, written by the app at every recorder exit it started in this run (before the
+after-call chain; the orphan finish of a call never continued writes none, see 1.7), removed
 at every call start that is not a Continue, when the window passes, when the call is hidden or deleted, and updated by
 `callMoved`. A pure value type `ResumableCall` in `LiveTipsCore` (new `ResumableCallCore.swift`) holds it and the rules,
 so CoreChecks can test them.
@@ -346,9 +348,10 @@ sync, a relaunch or Home needs may live only there. Durable copies kept with the
   covers the page as today); older ones are dropped with a log line (their held auto-add still runs once through the
   test-and-clear step, 2.7, so a hold is never lost by age).
 
-`state/last-notion-call.json` keeps its role (Send last call to Notion). Continue reads it only as a fallback for
-`config` and `title` when `resumable-call.json` lacks them; `rememberLastCall` is also called at recorder exit so the
-two files agree.
+`state/last-notion-call.json` keeps its role (Send last call to Notion) and is not read or written by Continue:
+`resumable-call.json` always carries the project config and the title (renamed applied), so no fallback is needed, and
+calling `rememberLastCall` at every recorder exit would change Send last call to Notion for calls never continued
+(AC15). (Fix round 5: the earlier text asked for both; the code does neither, on purpose.)
 
 ## 2.3 Recorder `resume_file` contract (`recorder/src/transcriber.py`)
 
@@ -893,6 +896,8 @@ CoreChecks functions in `app/Sources/CoreChecks/` against `LiveTipsCore`.
 | 2.9 | feed test "the call timer of a continued call counts from resumed_at" | node | (fix round 1) a status with `resumed_at` gives `startedAt` from it; without it, from `started_at` |
 | AC6, 2.3 | T25 `test_resume_never_replays_part1_window_commands` | pytest | (fix round 2) a part 1 inbox with pause on and off, a language and a mic switch, SOS, Start and a final pause: `begin_resume` gives its size and `read_inbox` from there gives nothing; a line the window appends in part 2 is read, a half-written one waits; a normal start reads all seven lines from 0; `main()` on resume takes the offset of this call's inbox before the first status |
 | F4.1 | T26 `startGate` | CoreChecks | (fix round 4) a closed live tips module refuses with `lock.callClosed` and never runs the sign-in check (it opens a window); a required sign-in or two-factor setup refuses with `gate.title`; both open gives nil |
+| AC12, 1.7 | T27 `historyAtPartEnd` | CoreChecks | (fix round 5) an orphaned part 2 (restart during the part) gives the history record 20 + 15 min = 2100 s and `resumed` 1 from a snapshot that keeps part 1's request and project; a call never continued gives nothing (the record stays as today), and so does a part 2 whose part 1 state is lost (its 15 min are never written as the whole call); the part ends at the status file's last write by the recorder, read before a dead recorder is marked stopped, never later than now (`orphanEnd`) |
+| F4.2 | T28 `offerPage` | CoreChecks | (fix round 5) while Continue starts, another call's page shows no button (the page check runs first), that call's page and the menu bar panel show "Continuing…" |
 | AC16 | T23 i18n and docs | gate | the i18n check (keys in en and uk), `em_dash_lines` lint on added lines, docs EN/UK both changed (manual review in the Review step) |
 
 ## 3.2 Proof that the tests fail on the old code

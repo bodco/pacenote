@@ -872,7 +872,8 @@ to Up next did not start the next call)? **Continue call** goes on with the same
 - **Where.** In the menu bar panel, under Start a call now, and on the call page of that call, next to Ask. The
   tooltip says until when. It is offered for 60 minutes after the end and only while no other call has started; any
   other start (Start call, Up next, a calendar start, End and restart) ends the offer. After an app restart within
-  the 60 minutes it is there only when the call's state could be restored; otherwise it is hidden. No notice, banner
+  the 60 minutes it is there only when the call's state could be restored; otherwise it is hidden. A call that was
+  still recording when the app quit or restarted (and was never continued) is not offered. No notice, banner
   or sound comes from it after any end, also after an automatic stop: only the button. Continue needs the same as a
   new call: you are signed in (with two-factor setup done when your organization requires it), live tips are in
   your plan and the Setup parts a call needs are there.

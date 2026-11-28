@@ -374,6 +374,11 @@ final class CallHistory: ObservableObject {
         if changed { persist() }
     }
 
+    /// PB-130: a continued part that ended in the orphan finish (no callEnded): the whole call's recorded time.
+    func setRecorded(file: String, seconds: Double, resumed: Int) {
+        if records.contains(where: { $0.file == file }) { update(file) { $0.recordedSeconds = seconds; $0.resumed = resumed } }
+    }
+
     func setNotion(file: String, url: String) {
         if records.contains(where: { $0.file == file }) { update(file) { $0.notionURL = url } }
     }

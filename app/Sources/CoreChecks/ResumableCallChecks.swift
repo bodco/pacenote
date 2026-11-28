@@ -80,6 +80,37 @@ func continueCallPB130() {
     expect(ended.save(path: path), "PB-130 T24: written")
     if let restored = R.load(path: path) { checkRequest(restored, "after a restart") } else { expect(false, "PB-130 T24: restored") }
 
+    // T28 (F4.2, review r4): "Continuing…" shows only on the page of the call being continued; the panel (no page) shows it
+    expect(R.offerPage(page: "/w/northwind/live/other.app.md", file: file, startingFile: file) == .hide,
+           "PB-130 T28: another call's page while Continue starts: no button (the page check comes first)")
+    expect(R.offerPage(page: file, file: file, startingFile: file) == .starting, "PB-130 T28: that call's page: Continuing…")
+    expect(R.offerPage(page: nil, file: file, startingFile: file) == .starting, "PB-130 T28: the menu bar panel: Continuing…")
+    expect(R.offerPage(page: nil, file: file, startingFile: nil) == .goOn && R.offerPage(page: file, file: file, startingFile: nil) == .goOn,
+           "PB-130 T28: nothing starting: the other rules decide")
+    expect(R.offerPage(page: "/w/northwind/live/other.app.md", file: file, startingFile: nil) == .hide, "PB-130 T28: another call's page: no button")
+
+    // T27 (AC12, review r4): an app restart during part 2 (orphan finish) writes the whole call's recorded time and
+    // continue count into the call's history record, as a part 2 that ends in the app does
+    let part1 = state()
+    let orphan = R.atPartEnd(previous: part1, file: file, endedAt: min(45), reason: "orphan", request: ["slug": "northwind"],
+                             renamed: nil, apiAllowed: true, projectConfig: "", projectRoot: "", callID: nil, liveEventID: nil,
+                             partStarted: min(30), partLines: 25, partTipsUSD: 0, partTips: 0, resumed: 1)
+    let h = R.historyAtPartEnd(orphan, continued: true)
+    expect(h?.recordedSeconds == 2100 && h?.resumed == 1,
+           "PB-130 T27: orphaned part 2: the record gets 20 + 15 min = 2100 s and resumed 1 (\(String(describing: h)))")
+    expect(orphan.request["title"] as? String == "Weekly sync with Northwind" && orphan.projectRoot == "/w/northwind",
+           "PB-130 T27: the orphan snapshot keeps part 1's request and project, not the status's slug only")
+    expect(R.historyAtPartEnd(orphan, continued: false) == nil && R.historyAtPartEnd(nil, continued: true) == nil,
+           "PB-130 T27: a call never continued (or no transcript) leaves the record as today")
+    let lost = R.atPartEnd(previous: nil, file: file, endedAt: min(45), reason: "orphan", request: ["slug": "northwind"],
+                           renamed: nil, apiAllowed: true, projectConfig: "", projectRoot: "", callID: nil, liveEventID: nil,
+                           partStarted: min(30), partLines: 25, partTipsUSD: 0, partTips: 0, resumed: 1)
+    expect(R.historyAtPartEnd(lost, continued: true) == nil,
+           "PB-130 T27: part 1's state lost: part 2's 15 min are never written as the whole call's time")
+    expect(R.orphanEnd(now: min(90), statusWritten: min(45)) == min(45) && R.orphanEnd(now: min(45), statusWritten: nil) == min(45)
+           && R.orphanEnd(now: min(45), statusWritten: min(46)) == min(45),
+           "PB-130 T27: a finish that runs late ends the part at the status file's last write, never later than now")
+
     // T26 (F4.1): Continue passes the start gates of a normal start, in launch's order
     var asked = 0
     expect(R.startGate(liveTipsAllowed: false, signInRequired: { asked += 1; return true }) == "lock.callClosed" && asked == 0,

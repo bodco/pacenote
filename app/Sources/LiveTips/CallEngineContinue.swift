@@ -38,8 +38,12 @@ extension CallEngine {
     @MainActor func continueOffer(page: String? = nil, cleanup: Bool = true) -> ResumableCall.Offer? {
         guard let s = loadResumable() else { return nil }
         let now = Date()
+        switch ResumableCall.offerPage(page: page, file: s.file, startingFile: continueStarting) {
+        case .hide: return nil
+        case .starting: return .starting
+        case .goOn: break
+        }
         let live = isRunning || ["recording", "standby", "loading_model"].contains(EngineStatus.load(path: statusPath).state)
-        if continueStarting == s.file { return .starting }
         if live { return nil }          // during a continued part the state holds its add: never removed from here
         if s.expired(now: now) { if cleanup { offerEnds(.expired) }; return nil }
         let rec = CallHistory.shared.records.first { $0.file == s.file }
@@ -47,7 +51,6 @@ extension CallEngine {
             if cleanup { offerEnds(.hiddenOrDeleted) }
             return nil
         }
-        if let p = page, p != s.file { return nil }
         return s.offer(now: now, isLive: false, switching: UpNext.shared.switchingTo != nil, transcriptExists: true,
                        enginePending: sidecar?.isRunning == true, rebuildPending: loadRebuilds()[s.file] != nil,
                        starting: continueStarting == s.file)
@@ -112,7 +115,7 @@ extension CallEngine {
     /// The recorder refused the resume, or the start failed: say why (it answers the click), run the held add now, once.
     /// The call stays resumable.
     @MainActor func continueFailed(_ r: ResumableCall, why: String) {
-        continueStarting = nil
+        continueStarting = nil; continuing = nil
         let state = loadResumable() ?? r
         if state.heldAfterCall, state.file == r.file {
             var entries = loadRebuilds()
@@ -157,11 +160,13 @@ extension CallEngine {
     }
 
     /// The app was restarted during a continued part (finishOrphan): the second end from the saved state.
-    @MainActor func orphanPartEnded(file: String, status st: EngineStatus, apiAllowed: Bool) {
+    /// `statusWritten`: the status file's last write by the recorder (read before finishOrphan marks a dead one stopped).
+    @MainActor func orphanPartEnded(file: String, status st: EngineStatus, apiAllowed: Bool, statusWritten: Date?) {
         let prev = loadResumable().flatMap { $0.file == file ? $0 : nil }
         let started = (st.resumedAt).flatMap { ISO8601DateFormatter().date(from: $0) } ?? Date()
         let req: [String: Any] = prev?.request ?? ["slug": st.slug ?? ""]
-        let snap = ResumableCall.atPartEnd(previous: prev, file: file, endedAt: Date(), reason: "orphan", request: req,
+        let ended = ResumableCall.orphanEnd(now: Date(), statusWritten: statusWritten)
+        let snap = ResumableCall.atPartEnd(previous: prev, file: file, endedAt: ended, reason: "orphan", request: req,
                                            renamed: prev?.renamed, apiAllowed: prev?.apiAllowed ?? apiAllowed,
                                            projectConfig: prev?.projectConfig ?? projectConfig, projectRoot: prev?.projectRoot ?? "",
                                            callID: nil, liveEventID: nil, partStarted: started, partLines: st.lines,
@@ -173,7 +178,13 @@ extension CallEngine {
         }
         saveResumable(x.state)
         AppLog.app("continue: orphaned part ended (\(kind.rawValue)) call=\(AppLog.stem(file))")
+        // no callEnded is posted here: the history record gets the whole call's recorded time (the server's duration,
+        // AC12) as a part ended in the app does, and the server copy is sent again once the rebuild's notes are likely in
+        if let h = ResumableCall.historyAtPartEnd(snap, continued: true) {
+            CallHistory.shared.setRecorded(file: file, seconds: h.recordedSeconds, resumed: h.resumed)
+        }
         runRebuild(file: file)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 120) { MainActor.assumeIsolated { CallSyncService.shared.sync(file) } }
     }
 
     /// The call's files moved to another project: the offer and a pending rebuild follow them.
