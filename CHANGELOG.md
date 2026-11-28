@@ -17,7 +17,9 @@ Pacenote. Earlier versions are described in the commit messages and in
   of the window; a model with no answer, or with the card's own sentence, leaves the card unmarked, and a card you
   hid or edited stays so. In Coach mode the card starts with "Seller:". Without a clear card, when you or a colleague
   spoke last, on a second press on the same question, or with Sales mode off, HELP NOW works as before. The card
-  itself costs nothing, so it comes even when the app's API limit is reached (then the card alone stays). A new rule,
+  itself costs nothing, so it comes even when the app's API limit is reached (then the card alone stays). As every
+  HELP NOW answer before, the card and its update are never taken away by a later answer that says otherwise, are not
+  counted as shown tips in the usage analytics, and the saved-call topic-gate audit keeps both as written. A new rule,
   off by default (`enabled: true` in
   `rules/diet.yaml > moved_on` turns it on), hides a tip that would be shown late (more
   than 20 seconds after its line: a red answer or a co-driver card) when the talk has already moved

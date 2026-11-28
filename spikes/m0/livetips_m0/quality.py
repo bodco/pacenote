@@ -126,7 +126,8 @@ def shown_cards(recs: List[dict], kinds: set) -> List[dict]:
     seen, out = set(), []
     for r in recs:
         kind, uid = r.get("kind"), r.get("uid")
-        if r.get("partial") or not uid or kind not in kinds or uid in seen:
+        # PB-119 review r8: a HELP NOW card and its update ("sos...") are left out, as tipLine does (Analytics.shownTipUid)
+        if r.get("partial") or not uid or str(uid).startswith("sos") or kind not in kinds or uid in seen:
             continue
         seen.add(uid)
         out.append(r)

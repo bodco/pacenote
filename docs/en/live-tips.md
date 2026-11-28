@@ -4492,7 +4492,9 @@ the card's own sentence back, leaves the card as it is with no mark; with the ap
 stays. A card you hid or edited before the answer came stays hidden or keeps your edit. In Coach mode its title
 starts with "Seller:". Without such a card, when you or a teammate spoke last, on a second press on the same
 question, or with Sales mode off, HELP NOW works as before. The card itself costs nothing, so it comes even when the
-app's API limit is reached.
+app's API limit is reached. As every HELP NOW answer before, the card and its update are never taken away by a later
+answer that says otherwise, are not counted as shown tips in the usage analytics, and the saved-call topic-gate audit
+(`python -m livetips_m0.topic_gate --md <call>.app.md`) keeps both as written.
 
 A second rule drops a late tip when the talk has already moved on from its topic. It is off by default, and turned
 on with `enabled: true` in `rules/diet.yaml > moved_on`: a tip that would be shown late

@@ -3074,6 +3074,10 @@ class Engine:
         Not on an interview call (nothing is held or taken away there)."""
         c = dict(card, q=question)
         uid = str(card.get("uid") or "")
+        if uid.startswith("sos"):
+            # PB-119 review r8: a HELP NOW card and its update are kept as "_" rows, as main's HELP NOW rows without a
+            # uid: a later answer that contradicts them never takes them away
+            uid = "_" + uid
         self.topic_gate.record(c, question, now, uid)
         if meeting_role(self.meta()):
             return []

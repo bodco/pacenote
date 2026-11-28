@@ -574,6 +574,12 @@ func usage087() {
     expect(UsageLog.line("tip_shown", ["kind": "risk"]) != nil, "a known event")
     expect(UsageLog.line("tip_shown", ["kind": String(repeating: "x", count: 81)]) == nil, "no text over 80 characters")
     expect(UsageLog.line("tip_shown", ["text": "Emily said"]) == nil, "no parameter outside the list")
+    // PB-119 review r8: a HELP NOW card and its update (uid "sos...") are no tip_shown, as on main (no uid there)
+    expect(Analytics.shownTipUid(["kind": "tip", "uid": "h12-345"]) == "h12-345", "pb119 r8: a line tip counts")
+    expect(Analytics.shownTipUid(["kind": "tip", "uid": "sos12-345"]) == nil
+           && Analytics.shownTipUid(["kind": "tip", "uid": "sos12-345", "updated": true]) == nil
+           && Analytics.shownTipUid(["kind": "tip"]) == nil
+           && Analytics.shownTipUid(["kind": "tip", "uid": "h1", "partial": true]) == nil, "pb119 r8: HELP NOW rows are no tip_shown")
     expect(UsageLog.line("nope") == nil, "no unknown event")
     let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("pn-usage-\(UUID().uuidString)")
     let sink = LocalFileSink(dir: dir)

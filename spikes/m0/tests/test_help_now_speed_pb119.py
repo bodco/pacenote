@@ -875,3 +875,65 @@ def test_review_r7_audit_target_fails_on_slow_cards_and_skips_kept_updates():
     assert hn["card_target_met"] is False and hn["card"]["p95_s"] >= 2.0
     assert hn["update"]["n"] == 1 and hn["update"]["p95_s"] == 3.0
     assert hn["all"]["n"] == 2
+
+
+def _card_then_update(tmp_path):
+    """A single-tag card and the model's answer in its place (same uid, "updated")."""
+    eng, clock, prov, out = engine(tmp_path, total=0.02)
+    prov.responder = answered_sos
+    say(eng, "[10:00:00] Other (en): Is your pricing page in English?", 1)
+    eng.on_request("sos")
+    eng.drain(5)
+    tips = [t for t in rows(out, "tips") if t.get("kind") == "tip"]
+    assert len(tips) == 2 and tips[0]["uid"] == tips[1]["uid"] and tips[1]["updated"] is True
+    return eng, clock, prov, out, tips
+
+
+def test_review_r8_gate_audit_keeps_the_card_and_its_update(tmp_path):
+    """Review r8 (blocking): the saved-call topic-gate audit told HELP NOW by its missing uid, so a card and its update
+    ("sos..." uid) were judged as an automatic tip and the update came out as the card a second time."""
+    from livetips_m0 import topic_gate as tg
+    eng, clock, prov, out, tips = _card_then_update(tmp_path)
+    assert [tg.is_gated(t) for t in tips] == [None, None]
+    after, dropped = tg.replay(rows(out, "tips"), list(eng.history), set(), tg.load_rules())
+    shown = [t for t in after if t.get("kind") == "tip"]
+    assert shown == tips and not dropped, "both rows come out as written, the update with its own text"
+    assert shown[1]["updated"] is True and shown[1]["gist"] == "🆘 The pricing page is in English and Ukrainian"
+
+
+def test_review_r8_help_now_rows_are_never_retracted(tmp_path, monkeypatch):
+    """Review r8: on main a HELP NOW row had no uid and could not be taken away; the card and its update keep that
+    when a later typed answer says the opposite of them."""
+    eng, clock, prov, out = engine(tmp_path, total=0.02)
+    prov.responder = answered_sos
+    monkeypatch.setattr(eng.topic_gate, "_opposite", lambda s, card, line_text: True)
+    say(eng, "[10:00:00] Other (en): Is your pricing page in English?", 1)
+    eng.on_request("sos")
+    for f in list(eng.futures):
+        f.result(5)                        # the update is on screen before the typed question
+    clock["t"] += 5
+    eng.on_request("ask", "Is the pricing page only in English?")
+    eng.drain(5)
+    tips = [t for t in rows(out, "tips") if t.get("kind") == "tip"]
+    assert len(tips) == 2 and tips[1]["updated"] is True
+    assert any(t.get("kind") == "answer" for t in rows(out, "tips")), "the typed answer came"
+    gone = [t["uid"] for t in rows(out, "tips") if t.get("kind") == "retract"]
+    assert tips[0]["uid"] not in gone
+    assert [t for t in eng.tips if t.get("uid") == tips[0]["uid"]] == [tips[1]]
+
+
+def test_review_r8_quality_judge_scores_the_update_not_the_card(tmp_path):
+    """Review r8: the judge's sample keeps one row per uid; for a card and its update it is the answer the PM saw."""
+    from livetips_m0.quality_judge import judged_items
+    eng, clock, prov, out, tips = _card_then_update(tmp_path)
+    items = judged_items(rows(out, "tips"), [], 20)
+    assert [i["gist"] for i in items] == ["🆘 The pricing page is in English and Ukrainian"]
+
+
+def test_review_r8_post_call_shown_count_leaves_help_now_out_as_the_app(tmp_path):
+    """quality.shown_cards follows AnalyticsTracker.tipLine (call_ended.tips): HELP NOW rows are not counted, as on
+    main, where they had no uid; a line tip still is."""
+    from livetips_m0.quality import shown_cards
+    eng, clock, prov, out, tips = _card_then_update(tmp_path)
+    line_tip = {"kind": "tip", "uid": "h1-1", "gist": "Ask about the team size", "engine": "app"}
+    assert shown_cards(tips + [line_tip], {"tip"}) == [line_tip]
