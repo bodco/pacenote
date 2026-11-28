@@ -1152,7 +1152,7 @@ def snapshot_doc(store: Optional[S.Store], block: dict, req: dict, now: Optional
             "text": _cut(it.get("text"), int(P["quote_chars"])), "quotes": qs, "modality": it.get("modality"),
             "status": it.get("status"), "confirmations": int(it.get("confirmations") or 0),
             "derived_only": bool(it.get("derived_only")), "path": path, "reason": it.get("reason"),
-            "score": it.get("rank"), "override_keys": override_keys(it),
+            "score": it.get("rank_before", it.get("rank")), "override_keys": override_keys(it),
             # every quote's source, also quotes not kept above: a later hide of any of them removes the item
             "quote_uris": list(dict.fromkeys([q["uri"] for q in qs] + [nfc(q.get("uri") or "") for q in it.get("quotes") or []
                                                                       if q.get("uri")]))})

@@ -1,8 +1,8 @@
 """PB-150: the rerank of the related evidence before the cut (preparation only, local, silent fallback, a setting).
 
-The rerank moves an item by the cosine of the call's query vector with its stored snippet vectors, inside a band
-below the one-point step between a seed claim, a one-hop and a two-hop item. No query vector, no stored vectors or an
-error: the same list in the same order. Invented data only, US names."""
+The rerank moves an item by the cosine of the call's query vector with its stored snippet vectors, by at most
+weight/2 up or down: items more than `weight` apart in rank never swap, closer ones can, whatever their kind. No query
+vector, no stored vectors or an error: the same list in the same order. Invented data only, US names."""
 import struct
 import sys
 from pathlib import Path
@@ -34,11 +34,23 @@ def test_order_moves_items_by_similarity_inside_their_tier():
     assert [i["item_key"] for i in items] == ["a", "b", "c", "d"]       # the input list is not changed
 
 
-def test_order_never_lifts_a_lower_tier_over_a_higher_one():
-    # the least similar seed claim (3.0) stays above the most similar two-hop item (1.0)
-    items = [_it("seed", 3.0), _it("hop1", 2.0), _it("hop2", 1.0)]
+def test_order_never_swaps_items_more_than_the_weight_apart():
+    # the least similar item stays above the most similar one when their ranks are more than the weight apart,
+    # also with _score-like ranks (a seed with bonuses, a hop1 with a recency bonus)
+    items = [_it("seed", 3.5), _it("hop1", 2.5), _it("hop2", 1.0)]
     out, _ = RR.order(items, {0: 0.0, 1: 0.5, 2: 1.0}, 0.9)
     assert [i["item_key"] for i in out] == ["seed", "hop1", "hop2"]
+    items = [_it("seed", 3.0), _it("hop1", 2.05)]
+    out, _ = RR.order(items, {0: 0.0, 1: 1.0}, 0.9)
+    assert [i["item_key"] for i in out] == ["seed", "hop1"]
+
+
+def test_order_can_lift_a_hop_item_over_a_seed_less_than_the_weight_above_it():
+    # the real limit, stated as behaviour: _score ranks are not tiered, so a close hop1 item can pass a seed claim
+    items = [_it("seed", 3.0), _it("hop1", 2.5)]
+    out, _ = RR.order(items, {0: 0.1, 1: 0.9}, 0.9)
+    assert [i["item_key"] for i in out] == ["hop1", "seed"]
+    assert [i["rank"] for i in out] == [2.95, 2.55] and [i["rank_before"] for i in out] == [2.5, 3.0]
 
 
 def test_order_keeps_an_item_without_a_vector_at_its_rank():
@@ -160,7 +172,7 @@ def test_rules_and_defaults_agree_and_the_rerank_is_off_by_default():
     for key in ("rerank", "rerank_weight"):
         assert rules[key] == REL.PREP_DEFAULTS[key], key
     assert rules["rerank"] is False
-    assert 0 < rules["rerank_weight"] < 1.0           # below the step between seed, hop1 and hop2
+    assert 0 < rules["rerank_weight"] < 1.0           # a small band: only near ranks can swap
 
 
 def test_the_bench_default_run_is_unchanged_and_the_options_reach_select(monkeypatch):
@@ -177,8 +189,34 @@ def test_the_bench_default_run_is_unchanged_and_the_options_reach_select(monkeyp
     assert bench.prep_select_opts() == {"vectors": True, "embed_port": 4321, "rerank": True}
 
 
+def test_the_snapshot_keeps_the_walk_score_not_the_reranked_rank(env, monkeypatch):
+    # the snapshot's score stays the selection's own _score (rank_before) when the rerank moved the item
+    from test_evidence_related_pb53_s1 import CS, G
+    root, path = world(env)
+    _store_vectors(path)
+    monkeypatch.setattr(REL, "query_vector", lambda *a, **k: [1.0, 0.0, 0.0, 0.0])
+    st = S.Store.open(path=path, readonly=True)
+    try:
+        req = CS.with_scope(G.request(root, "codex"))
+        inp = REL.build_inputs(req, [], None)
+        b = REL.select(st, meeting=inp["meeting"], scope=inp["scope"], as_of=inp["as_of"], taken=inp["taken"],
+                       root=str(root), stems=inp["stems"], prep=dict(REL.load_prep(), ms=0), rerank=True)
+        doc = REL.snapshot_doc(st, b, req)
+    finally:
+        st.close()
+    moved = [i for i in b["items"] if "rank_before" in i and i["rank_before"] != i["rank"]]
+    assert b["rerank"]["used"] is True and moved
+    score = {i["item_key"]: i["score"] for i in doc["items"]}
+    for it in b["items"]:
+        assert score[it["item_key"]] == it.get("rank_before", it["rank"])
+
+
 def test_the_live_path_never_reranks():
     m0 = Path(REL.__file__).resolve().parents[1]
     for name in ("evidence/live.py", "engine.py"):
         src = (m0 / name).read_text(encoding="utf-8")
         assert "rerank" not in src and "REL.select(" not in src, name
+    # the whole package: only related.py (select, for_build) and rerank.py itself know the rerank, so a new caller
+    # elsewhere (a live module importing rerank or passing rerank=) fails here
+    knows = sorted(str(p.relative_to(m0)) for p in m0.rglob("*.py") if "rerank" in p.read_text(encoding="utf-8"))
+    assert knows == ["evidence/related.py", "evidence/rerank.py"], knows

@@ -7,9 +7,11 @@
 Local only and model-free at this step: it reuses the query vector related.select already asked the bundled bge-m3
 server for (the text search's vector) and the snippet vectors the ingest stored, so no text leaves the Mac and no new
 model call is made. A claim or an edge takes the best cosine of the snippets its passing quotes come from; a topic
-sentence has no vector and keeps a neutral score. The similarity only moves an item inside a small band (`weight`,
-below the one-point step between a seed claim, a one-hop and a two-hop item), so the walk's structure still decides
-first and the cosine breaks ties and near ties among items of the same kind.
+sentence has no vector and keeps a neutral score. The similarity moves a scored item's rank by at most `weight`/2
+up or down. The ranks of `related._score` are not tiered (the 3/2/1 base for seed, hop1 and hop2 gets recency, open,
+confirmation and derived bonuses on top), so this is the real limit: two scored items more than `weight` apart never
+swap, and a scored item and one without a vector never swap when they are more than `weight`/2 apart. Closer items
+can swap whatever their kind, so a one-hop item can pass a seed claim that was less than `weight` above it.
 
 Silent fallback: no query vector (the embed server is down, vectors are off), no stored vectors, or any error ->
 the items come back in the same order, the same list. The live path never calls this (related.select runs only in
