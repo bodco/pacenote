@@ -877,14 +877,16 @@ to Up next did not start the next call)? **Continue call** goes on with the same
 - **"Finishing the call…"** (disabled) while the ended part's tips engine finishes (at most 25 s) or while the
   rebuild of an earlier continue still runs. **"Continuing…"** after the click, until the recorder answers.
 - **One transcript.** Part 2 goes into the same transcript file after one line `--- call continued 14:52:07 ---`
-  (in the window language); the tips file and the other call files continue. The tips window opens on the same call.
+  (in the window language); the tips file and the other call files continue. The tips window opens on the same call;
+  its call timer counts from the start of part 2.
 - **Tips on part 2 only.** The tips engine reads part 1 as context (what was said, the cards, the Sales state), but
   no tip, card or answer is started by a part 1 line again.
 - **One result at the second end.** The notes are written again over the whole call; the Notion meeting page is
   updated in place (one Pacenote section, one transcript sub-page with the whole transcript; the old sub-page goes to
-  the Notion trash); decisions, risks and tasks of part 1 are not added again; the server keeps one call with the
-  recorded time of both parts (without the gap). If the Notion page of part 1 was deleted or is in the trash, one new
-  page is written as for a normal call.
+  the Notion trash); decisions, risks and tasks of part 1 are not added again, also when part 2 words them a little
+  differently (a normal call keeps the exact match, so two different decisions never merge); the server keeps one call
+  with the recorded time of both parts (without the gap). If the Notion page of part 1 was deleted or is in the trash,
+  one new page is written as for a normal call.
 - **Recording.** A recording made during part 2 is a separate file, named "(part 2)" in Drive (for example
   `2026-11-26 14.52 Weekly sync (part 2).mp4`, the time its recording started). Parts are never stitched.
 - The automatic add of part 1's tasks, risks and decisions waits when you continue before it ran, and runs once

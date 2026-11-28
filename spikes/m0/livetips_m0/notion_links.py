@@ -37,20 +37,36 @@ def get(md, kind: str, text: str) -> Optional[dict]:
 SIMILAR_SHARE = 0.6        # PB-130: commitments.similar word share for a reworded item of the same call
 
 
-def get_similar(md, kind: str, text: str) -> Optional[dict]:
-    """PB-130 (a continued call rebuilds its lists once over both parts): the page of this call's item with the same or a
-    similar text (commitments.similar on the normalized text). A similar match is kept as an alias key, so the next
+def get_similar(md, kind: str, text: str, among=()) -> Optional[dict]:
+    """PB-130 (a continued call rebuilds its lists once over both parts): the page of this call's item with the same text,
+    or a similar one (commitments.similar on the normalized text) among the keys `among` only: the items recorded before
+    this run, so two different items of the same run never merge. A similar match is kept as an alias key, so the next
     run finds it exactly."""
     had = get(md, kind, text)
-    if had or not md:
+    if had or not md or not among:
         return had
     from .commitments import similar
     key = norm(text)
     for k, v in (load(md).get(kind) or {}).items():
-        if isinstance(v, dict) and v.get("id") and similar(k, key, SIMILAR_SHARE):
+        if k in among and isinstance(v, dict) and v.get("id") and similar(k, key, SIMILAR_SHARE):
             put(md, kind, text, v.get("id", ""), v.get("url", ""))
             return v
     return None
+
+
+def continued_keys(md, kind: str) -> set:
+    """PB-130: for a continued call (its transcript holds a resume marker) the keys of `kind` recorded before this run,
+    the set get_similar may match against; a normal call gets an empty set, so it keeps the exact rule."""
+    if not md:
+        return set()
+    from .live import RESUME_RX
+    try:
+        text = Path(md).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return set()
+    if not any(RESUME_RX.match(ln.strip()) for ln in text.splitlines()):
+        return set()
+    return set(load(md).get(kind) or {})
 
 
 def put(md, kind: str, text: str, page_id: str, url: str = "") -> None:

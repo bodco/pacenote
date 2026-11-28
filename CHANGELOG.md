@@ -9,12 +9,12 @@ Pacenote. Earlier versions are described in the commit messages and in
   and Pacenote stopped it by itself, or an Up next switch that did not start the next call) can be continued for 60
   minutes, while no other call has started: Continue call in the menu bar panel and on that call's page. Part 2 goes
   into the same transcript after a `--- call continued HH:MM:SS ---` line, the tips engine reads part 1 as context
-  only (no tip again on a part 1 line), and the second end rebuilds once over the whole call: one set of notes, the
-  same Notion page updated in place (one section, one transcript sub-page, the old one to the Notion trash),
-  decisions, risks and tasks not added twice, one server call with the recorded time of both parts, analytics with
-  `call_resumed`. A part 2 recording is a separate "(part 2)" file in Drive. No notice after any end, only the
-  button; after an app restart within the hour it is offered when the call's state could be restored. A call that is
-  never continued works as before.
+  only (no tip again on a part 1 line), the tips window timer counts from part 2, and the second end rebuilds once
+  over the whole call: one set of notes, the same Notion page updated in place (one section, one transcript sub-page,
+  the old one to the Notion trash), decisions, risks and tasks not added twice, one server call with the recorded time
+  of both parts, analytics with `call_resumed`. A part 2 recording is a separate "(part 2)" file in Drive. No notice
+  after any end, only the button; after an app restart within the hour it is offered when the call's state could be
+  restored. A call that is never continued works as before.
 
 - **A link to a call page (PB-117).** The "..." menu of a past call page has Copy link, next to Open in Notion: it
   copies `pacenote://call/<id>` (the id is the transcript's name, so the link survives moving the call to another

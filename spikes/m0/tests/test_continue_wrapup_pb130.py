@@ -58,6 +58,7 @@ class FakeNotion:
 
     def __init__(self):
         self.pages, self.calls, self.n, self.fail_trash, self.db = {}, [], 0, 0, []
+        self.fail_sub_add = 0           # review B3: the next N adds of blocks to a transcript sub-page fail
 
     def nid(self) -> str:
         self.n += 1
@@ -100,6 +101,9 @@ class FakeNotion:
         if m and method == "GET":
             return {"results": list(self.kids(m.group(1))), "has_more": False}
         if m and method == "PATCH":
+            if self.fail_sub_add and self.pages.get(m.group(1), {}).get("parent", {}).get("type") == "page_id":
+                self.fail_sub_add -= 1
+                raise RuntimeError("PATCH /blocks/x/children -> 502: connection dropped")
             kids = self.kids(m.group(1))
             new = [self.block(b) for b in body["children"]]
             at = len(kids) if not body.get("after") else next(k for k, b in enumerate(kids) if b["id"] == body["after"]) + 1
@@ -208,6 +212,23 @@ def test_resumed_run_converges_after_a_failed_trash(call, fake, capsys):
     out(capsys)
     assert W.main(call.base + ["--page", url, "--fill", "--resumed"]) == 0
     assert len(fake.sub_pages(pid)) == 1 and _record(call)["transcript_pages"] == [fake.sub_pages(pid)[0]["id"]]
+
+
+def test_resumed_run_converges_after_a_failed_subpage_add(call, fake, capsys, monkeypatch):
+    """Review B3: a long transcript takes more than one request; the second one fails after the new sub-page exists.
+    The partial sub-page is recorded at once, so the next run trashes it with the old one: one live sub-page."""
+    pid, url = _part1(call, fake, capsys)
+    _resume(call)
+    many = [W.para("line %d" % k) for k in range(130)]                  # 90 with the page, the rest by a second request
+    monkeypatch.setattr(W, "transcript_blocks", lambda text: list(many))
+    fake.fail_sub_add = 1
+    assert W.main(call.base + ["--page", url, "--fill", "--resumed"]) == 1
+    out(capsys)
+    assert len(fake.sub_pages(pid)) == 2 and len(_record(call)["transcript_pages"]) == 2     # the partial one is listed
+    assert W.main(call.base + ["--page", url, "--fill", "--resumed"]) == 0
+    subs = fake.sub_pages(pid)
+    assert len(subs) == 1 and _record(call)["transcript_pages"] == [subs[0]["id"]]
+    assert len(fake.kids(subs[0]["id"])) == 130
 
 
 def _page_with_earlier_call(fake):

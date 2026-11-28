@@ -10,9 +10,10 @@ from livetips_m0 import notion_links as NL
 from livetips_m0 import risk_notion as R
 
 
-def _call(tmp_path):
+def _call(tmp_path, continued=True):
     md = tmp_path / "2026-11-26-1430-weekly-sync-with-northwind.app.md"
-    md.write_text("# Live transcript: Weekly sync with Northwind\n- Start: 2026-11-26 14:30:00\n\n", encoding="utf-8")
+    md.write_text("# Live transcript: Weekly sync with Northwind\n- Start: 2026-11-26 14:30:00\n\n"
+                  + ("--- call continued 15:10:00 ---\n" if continued else ""), encoding="utf-8")
     return md
 
 
@@ -41,10 +42,11 @@ def test_decisions_similar_are_not_added_again(tmp_path, monkeypatch):
     monkeypatch.setattr(D, "decision_props", lambda *a, **k: {})
     monkeypatch.setattr(D, "notes_details", lambda *a, **k: {})
     a = _args(md)
-    r = D.write_one(a, "db", {}, {}, "Ryan Hayes will own the pricing page update", False, similar=True)
+    before = NL.continued_keys(str(md), "decisions")
+    r = D.write_one(a, "db", {}, {}, "Ryan Hayes will own the pricing page update", False, similar=before)
     assert r["existing"] and r["id"] == "p1" and not made
     assert NL.get(str(md), "decisions", "Ryan Hayes will own the pricing page update")["id"] == "p1"    # alias key
-    r = D.write_one(a, "db", {}, {}, "Ship the Northwind beta on Friday", False, similar=True)
+    r = D.write_one(a, "db", {}, {}, "Ship the Northwind beta on Friday", False, similar=before)
     assert not r.get("existing") and len(made) == 1
     # a click on one decision keeps the exact rule
     r = D.write_one(a, "db", {}, {}, "Ryan Hayes is the owner of the pricing page update now", False)
@@ -58,10 +60,70 @@ def test_risks_similar_are_not_added_again(tmp_path, monkeypatch):
     made = _fake_notion(monkeypatch, R)
     monkeypatch.setattr(R, "risk_props", lambda *a, **k: {})
     a = _args(md)
-    assert R.write_one(a, "db", {}, {}, "The Northwind budget might slip to next quarter", similar=True)["existing"]
+    before = NL.continued_keys(str(md), "risks")
+    assert R.write_one(a, "db", {}, {}, "The Northwind budget might slip to next quarter", similar=before)["existing"]
     assert not made
-    assert not R.write_one(a, "db", {}, {}, "Security review is not booked", similar=True).get("existing")
+    assert not R.write_one(a, "db", {}, {}, "Security review is not booked", similar=before).get("existing")
     assert len(made) == 1
+
+
+SIMILAR_PAIRS = [("Use Stripe for EU payments", "Use Stripe for US payments"),
+                 ("Emily Carter owns the Q1 budget review", "Emily Carter owns the Q2 budget review"),
+                 ("Budget may slip for the Northwind rollout", "Timeline may slip for the Northwind rollout")]
+
+
+def _run_from_call(monkeypatch, md, texts):
+    """The real --from-call runs of decision_notion and risk_notion over `texts` (the call's list); the pages made."""
+    made = _fake_notion(monkeypatch, D)
+    monkeypatch.setattr(R, "notion", D.notion)
+    for mod, name in ((D, "decision_props"), (D, "notes_details"), (R, "risk_props")):
+        monkeypatch.setattr(mod, name, lambda *a, **k: {})
+    monkeypatch.setattr(D, "decision_schema", lambda db: {})
+    monkeypatch.setattr(R, "risk_schema", lambda db: {})
+    monkeypatch.setattr(D, "call_decisions", lambda md: [{"text": t, "by": ""} for t in texts])
+    monkeypatch.setattr(R, "call_risks", lambda md: list(texts))
+    base = ["--db", "db", "--call-file", str(md), "--from-call", "--call", "Weekly sync with Northwind"]
+    assert D.run(D.parse_args(base))["ok"]
+    assert R.main(base) == 0
+    return made
+
+
+def test_normal_call_keeps_two_similar_but_different_items(tmp_path, monkeypatch, capsys):
+    """AC15 (review B1): a call with no resume marker keeps the exact rule, so two different decisions or risks that
+    share most words get a page each."""
+    md = _call(tmp_path, continued=False)
+    texts = [t for pair in SIMILAR_PAIRS for t in pair]
+    for x, y in SIMILAR_PAIRS:
+        assert reg.similar(NL.norm(x), NL.norm(y), NL.SIMILAR_SHARE)        # the pairs do match by words
+    made = _run_from_call(monkeypatch, md, texts)
+    assert len(made) == 2 * len(texts)                                       # every decision and every risk
+
+
+def test_continued_call_from_call_keeps_new_similar_items_apart(tmp_path, monkeypatch, capsys):
+    """Review B1: the second end's run of a continued call: a reworded part 1 item is not added again, two new part 2
+    items that look alike both are."""
+    md = _call(tmp_path)
+    NL.put(str(md), "decisions", "Use Stripe for EU payments", "p1")
+    NL.put(str(md), "risks", "Use Stripe for EU payments", "r1")
+    made = _run_from_call(monkeypatch, md, ["We use Stripe for EU payments", "Emily Carter owns the Q1 budget review",
+                                            "Emily Carter owns the Q2 budget review"])
+    assert len(made) == 4
+
+
+def test_continued_call_matches_only_items_recorded_before_this_run(tmp_path, monkeypatch):
+    """Review B1: in the second end's run two new similar items of part 2 both get a page; a reworded part 1 one does not."""
+    md = _call(tmp_path)
+    NL.put(str(md), "decisions", "Use Stripe for EU payments", "p1")
+    made = _fake_notion(monkeypatch, D)
+    monkeypatch.setattr(D, "decision_props", lambda *a, **k: {})
+    monkeypatch.setattr(D, "notes_details", lambda *a, **k: {})
+    a = _args(md)
+    before = NL.continued_keys(str(md), "decisions")
+    assert before == {NL.norm("Use Stripe for EU payments")}
+    assert D.write_one(a, "db", {}, {}, "We use Stripe for EU payments", False, similar=before)["existing"]
+    for t in ("Emily Carter owns the Q1 budget review", "Emily Carter owns the Q2 budget review"):
+        assert not D.write_one(a, "db", {}, {}, t, False, similar=before).get("existing"), t
+    assert len(made) == 2
 
 
 NOTES = """# Call notes: weekly

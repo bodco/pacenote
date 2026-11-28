@@ -272,3 +272,20 @@ def test_marker_anchor_never_takes_an_earlier_marker(tmp_path):
     call.tm.unlink()
     b = marker_anchor(call.md, call.tm, 1, ME)
     assert b["tm_pos"] == 0 and b["seqs"] == [] and len(b["rows"]) == 20
+
+
+def test_context_time_span_past_midnight(tmp_path):
+    """Review (non-blocking): the earlier parts' span is first to last line in call order, so a part 2 risk said after
+    midnight is not taken for a part 1 one, and a span that itself crosses midnight wraps."""
+    call = Call(tmp_path)
+    eng, clock, cfg, started = _engine(call, tmp_path)
+    eng.context_first_t, eng.context_last_t = "22:30:00", "23:50:00"
+    assert eng._in_context_time("23:10:00") and not eng._in_context_time("00:10:00")
+    assert not eng._in_context_time("23:55:00")
+    eng._risk_cards({"risks": [{"what": "Security review is late", "t": "00:10:00", "who": "Olivia Brooks"}]})
+    assert "security review is late" in eng.risks_shown
+    eng.context_first_t, eng.context_last_t = "23:30:00", "00:20:00"
+    assert eng._in_context_time("23:45:00") and eng._in_context_time("00:05:00")
+    assert not eng._in_context_time("00:30:00")
+    eng.context_first_t = eng.context_last_t = ""
+    assert not eng._in_context_time("14:30:00")                    # a normal call has no context span

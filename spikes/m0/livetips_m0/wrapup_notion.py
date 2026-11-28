@@ -419,13 +419,16 @@ def transcript_blocks(text: str) -> list:
     return out
 
 
-def transcript_page(parent_id: str, title: str, text: str) -> dict:
-    """A child page under the meeting page holding the whole transcript."""
+def transcript_page(parent_id: str, title: str, text: str, created=None) -> dict:
+    """A child page under the meeting page holding the whole transcript. PB-130: created(page) runs right after the
+    page exists and before the rest of the blocks go in, so a failed later request still leaves the page recorded."""
     blocks = transcript_blocks(text)
     p = notion("POST", "/pages", {"parent": {"type": "page_id", "page_id": parent_id},
                                   "properties": {"title": {"title": rt(title)}},
                                   "icon": {"type": "emoji", "emoji": "📝"},
                                   "children": blocks[:90]})
+    if created:
+        created(p)
     append(p["id"], blocks[90:])
     return p
 
@@ -685,7 +688,8 @@ def write_to_page(page: dict, sc, ids, a, w, blocks, plain, info, lang) -> dict:
     got = append(page["id"], [h(2, TXT[lang]["append"].format(hhmm=hhmm))] + head + blocks
                  + [h(3, TXT[lang]["tr_app"])])
     _record_first_write(a.md, page["id"], got or [])      # only the ids Notion returned for these writes; none returned: nothing is archived later
-    _record_transcript_page(a.md, page["id"], transcript_page(page["id"], TXT[lang]["tr_app"] + " · " + info["title"], plain))
+    transcript_page(page["id"], TXT[lang]["tr_app"] + " · " + info["title"], plain,
+                    created=lambda sub: _record_transcript_page(a.md, page["id"], sub))
     add_footer(page["id"], lang, a.md)
     return {"ok": True, "url": page.get("url"), "page_id": page.get("id")}
 
@@ -1070,8 +1074,7 @@ def replace_transcript(md: Path, pid: str, title: str, plain: str, lang: str) ->
     foot = _footer_ids(md, pid, children)
     titles = {b.get("id"): str((b.get("child_page") or {}).get("title") or "") for b in children if b.get("type") == "child_page"}
     title = next((titles[s] for s in reversed(old) if titles.get(s)), title)     # the sub-page keeps its name
-    new = transcript_page(pid, title, plain)
-    _record_transcript_page(md, pid, new)
+    new = transcript_page(pid, title, plain, created=lambda p: _record_transcript_page(md, pid, p))
     for sid in old:
         if sid == new.get("id"):
             continue
@@ -1098,7 +1101,8 @@ def create_page(sc, ids, a, w, blocks, plain, info, lang) -> dict:
     # The blocks go in by append (also past Notion's 100 with a new page) because only append reports their ids.
     got = append(p["id"], [h(2, TXT[lang]["summary"])] + blocks + [h(2, TXT[lang]["transcript"])])
     _record_first_write(a.md, p["id"], got or [])
-    _record_transcript_page(a.md, p["id"], transcript_page(p["id"], TXT[lang]["transcript"] + " · " + name, plain))
+    transcript_page(p["id"], TXT[lang]["transcript"] + " · " + name, plain,
+                    created=lambda sub: _record_transcript_page(a.md, p["id"], sub))
     add_footer(p["id"], lang, a.md)
     return {"ok": True, "url": p.get("url"), "created": True, "page_id": p.get("id")}
 

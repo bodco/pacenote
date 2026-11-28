@@ -875,6 +875,7 @@ class Engine:
         # or below this id; the 40 % Sales rule counts the earlier parts' recorded seconds too.
         self.context_until = -1
         self.context_last_t = ""
+        self.context_first_t = ""
         self.prior_seconds = 0.0
         if self.context_correction:
             self._apply_correction_to_prompt()      # a restarted engine keeps the PM's correction of this call
@@ -932,7 +933,16 @@ class Engine:
             self.history.extend(lines)
             self.context_until = max(h.line_id for h in lines)
             self.sit_last_line = max(self.sit_last_line, self.context_until)
-            self.context_last_t = max(h.t for h in lines)
+            self.context_last_t = lines[-1].t            # PB-130: in call order, so a call past midnight keeps its span
+            self.context_first_t = self.context_first_t or lines[0].t
+
+    def _in_context_time(self, t) -> bool:
+        """PB-130: a HH:MM:SS time inside the earlier parts' span (first to last context line). A span that crosses
+        midnight wraps; a part 2 time after midnight is past a span that does not."""
+        a, b, t = self.context_first_t, self.context_last_t, str(t or "")
+        if not (a and b and t):
+            return False
+        return a <= t <= b if a <= b else (t >= a or t <= b)
 
     def seed_from_tips(self, path) -> None:
         """PB-130: what the earlier parts already showed (one read of the call's tips file): the risk, decision and
@@ -3010,7 +3020,7 @@ class Engine:
             key = r.get("what", "")[:60].lower()
             if key in self.risks_shown:
                 continue
-            if self.context_last_t and r.get("t") and str(r["t"]) <= self.context_last_t:
+            if self._in_context_time(r.get("t")):
                 continue                    # PB-130: said in an earlier part of the call (it had its card then, or the PM said it)
             self.risks_shown.add(key)
             if self._is_pm(r.get("who", "")):
