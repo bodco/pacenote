@@ -898,7 +898,26 @@ CoreChecks functions in `app/Sources/CoreChecks/` against `LiveTipsCore`.
 | F4.1 | T26 `startGate` | CoreChecks | (fix round 4) a closed live tips module refuses with `lock.callClosed` and never runs the sign-in check (it opens a window); a required sign-in or two-factor setup refuses with `gate.title`; both open gives nil |
 | AC12, 1.7 | T27 `historyAtPartEnd` | CoreChecks | (fix round 5) an orphaned part 2 (restart during the part) gives the history record 20 + 15 min = 2100 s and `resumed` 1 from a snapshot that keeps part 1's request and project; a call never continued gives nothing (the record stays as today), and so does a part 2 whose part 1 state is lost (its 15 min are never written as the whole call); the part ends at the status file's last write by the recorder, read before a dead recorder is marked stopped, never later than now (`orphanEnd`) |
 | F4.2 | T28 `offerPage` | CoreChecks | (fix round 5) while Continue starts, another call's page shows no button (the page check runs first), that call's page and the menu bar panel show "Continuing…" |
+| F4.2 | T29 layout parity (`test_continue_layouts_pb130.py`) | pytest | (fix round 7) every menu bar panel layout (the standard body and, after main is merged, the Volya style's `volyaBody` in `Volya/VolyaMenuBar.swift`, PB-77) has the Continue row right under its not-live Start call row, and every call page header with Ask has the Continue button; fails on main's `VolyaMenuBar.swift` until the row is added there (merge note below) |
 | AC16 | T23 i18n and docs | gate | the i18n check (keys in en and uk), `em_dash_lines` lint on added lines, docs EN/UK both changed (manual review in the Review step) |
+
+### Merge note (fix round 7): the Volya menu bar layout
+
+Main has a second menu bar panel layout for the Volya style (PB-77, `app/Sources/LiveTips/Volya/VolyaMenuBar.swift`,
+chosen by `t.style == .volya` in `MenuBarPanel.body`). This branch forks before it, so the Continue row exists only in
+the standard body. When main is merged, add the same row in `volyaBody`, in the not-live branch right under
+`volyaRow(L("menubar.startCall"), ...)`:
+
+```swift
+if let o = model.continueOffer {        // PB-130: Continue call, only when not live
+    volyaRow(Self.continueTitle(o), "", icon: "arrow.clockwise") { $0.continueCall() }
+        .disabled(!Self.continueReady(o)).help(model.continueTip)
+}
+```
+
+T29 fails on the merged tree until this row is there. The call page has one layout on main (no Volya `CallPageView`),
+so its button needs nothing. In the merge of `HomeWindow.swift`, the live card's `since` stays `status.liveSince`,
+which the Volya Home layout reads through `li.since`.
 
 ## 3.2 Proof that the tests fail on the old code
 
