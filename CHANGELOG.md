@@ -5,6 +5,18 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Project memory after the call: what changed, and a repeated task updates the old one (GraphRAG G5, PB-55).**
+  Behind the flag `evidence_store` (off by default); with it off the notes, the task register and the follow-up email
+  are exactly as before. With it on, once the notes are written Pacenote compares the call with what project memory
+  knew before it, on this Mac with no AI request and no network, only within the call's client and without the
+  call's own files. A task that repeats exactly one open task of an earlier call (same person, same client, close text
+  or the same reference such as "item 13", same "agreed" or "we will try") joins that task instead of becoming a new
+  one and takes this call's due date unless you set it by hand; a "we will try" never becomes an agreement. The
+  meeting notes get a **What changed** section on the call page: updated tasks, new tasks, possible matches that were
+  not joined and why, and decisions that may replace earlier ones, each with a quote and its source; a line that rests
+  only on notes says "(from notes)". The follow-up email gets the same changes as short sentences. The app's Tracker
+  window does not show the join yet (same as G1's joins). On the G0 benchmark (variant C) duplicates fall from 5 to 2
+  and wrong task identities from 4 to 1, with 0 false agreements and 0 other-client items.
 - **Project memory in call preparation: better picks for the related evidence (GraphRAG G3 S2B, PB-53).** Still
   behind the flag `evidence_store` (off by default); with it off nothing changes. With it on, the links are followed
   from the people on the invite first and from every starting point of the call (before: the first 6), the block holds

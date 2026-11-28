@@ -1,0 +1,443 @@
+"""PB-55 GraphRAG G5: after the call, what was said against the previous state (docs/specs/PB-55-g5-after-call.md).
+
+One group per acceptance line: the ### What changed section in the notes; the follow-up; the existing task updated
+instead of a new one; no false agreements; fully local; client scope and exclusions before ranking; quote and
+locator on every line; generated summaries never count as confirmation; flag off = no change. Invented data only
+(the G0 fixture: Northpoint, clients Acme and Globex, US names)."""
+import json
+import shutil
+import socket
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from livetips_m0 import callnotes as CN
+from livetips_m0 import client_scope as CS
+from livetips_m0 import commitments as CM
+from livetips_m0 import followup as FU
+from livetips_m0.evidence import after as G5
+from livetips_m0.evidence import ingest as IG
+from livetips_m0.evidence import store as S
+
+FIX = Path(__file__).absolute().parent.parent / "bench" / "g0" / "fixtures"
+GLOBEX = "2026-11-18-1100-globex-weekly.md"
+ACME = "2026-11-17-1000-acme-weekly-status.md"
+TECH = "2026-11-19-1400-acme-technical-sync.md"
+TARGET = {GLOBEX: "globex-weekly-2026-11-18", ACME: "acme-weekly-status-2026-11-17", TECH: "acme-technical-sync-2026-11-19"}
+SCOPE_OF = {GLOBEX: ("Globex weekly", "Globex"), ACME: ("Acme weekly status", "Acme"), TECH: ("Acme technical sync", "Acme")}
+
+
+@pytest.fixture
+def proj(tmp_path, monkeypatch):
+    monkeypatch.setenv("LT_SUPPORT_DIR", str(tmp_path / "support"))
+    monkeypatch.delenv("LT_EVIDENCE", raising=False)
+    root = tmp_path / "Northpoint"
+    shutil.copytree(FIX / "northpoint", root)
+    return root
+
+
+def store_of(root: Path, uid: str = "p-g5") -> str:
+    st = S.Store.open(uid=uid, root=str(root))
+    IG.ingest(st, str(root), embedder=None, voices={}, quiet_s=0)
+    path = str(st.path)
+    st.close()
+    return path
+
+
+def notes_of(call: str) -> str:
+    return (FIX / "targets" / TARGET[call] / call.replace(".md", ".notes.md")).read_text(encoding="utf-8")
+
+
+def scope_of(root: Path, call: str):
+    title, company = SCOPE_OF[call]
+    return CS.decide(str(root), title, [company], call)
+
+
+def after(root: Path, call: str, scope="auto", path=None, **kw) -> dict:
+    """The notes' tasks into the register (record_notes, as callnotes runs it), then G5 on a store built before."""
+    live = root / "live"
+    path = path or store_of(root)
+    sc = scope_of(root, call) if scope == "auto" else scope
+    CM.record_notes(str(live), call=call, notes=notes_of(call), aliases=["David"], people={},
+                    client=(sc or {}).get("client") or "")
+    return G5.reconcile(live, call, store_path=path, scope=sc, root=str(root), people={}, **kw)
+
+
+def open_with(root: Path, *words) -> list:
+    return [i for i in CM.load(str(root / "live")) if i["status"] == "open"
+            and all(w in i["text"].lower() for w in words)]
+
+
+def line_of(root: Path, cid: str) -> int:
+    for n, ln in enumerate((root / "live" / "commitments.jsonl").read_text(encoding="utf-8").splitlines(), 1):
+        e = json.loads(ln)
+        if e.get("op") == "add" and e.get("id") == cid:
+            return n
+    return 0
+
+
+# ---------------------------------------------------------------- update the existing task instead of a new one
+
+def test_a_repeated_task_updates_the_existing_one_instead_of_a_new_one(proj):
+    res = after(proj, GLOBEX)
+    same = [e for e in res["events"] if e["op"] == "same"]
+    assert len(same) == 2 and all(e["by"] == "app-auto" and e["source"] == "g5" for e in same)
+    sample, mockup = open_with(proj, "sample invoice file"), open_with(proj, "invoice export mockup")
+    assert len(sample) == 1 and sample[0]["id"] == "c-dc077a5f21"          # the 11-04 task kept its id
+    assert len(mockup) == 1 and mockup[0]["id"] == "c-20eb0d189a"
+    assert sample[0]["due"] == "Monday"                                    # the earlier task had no due: this call's
+
+
+def test_the_due_date_moves_to_this_calls_and_the_line_says_was(proj):
+    live = proj / "live"
+    CM.append(str(live), [{"op": "edit", "id": "c-20eb0d189a", "due": "Friday", "source": "notes", "at": "2026-11-11T12:00:00+00:00"}])
+    notes = notes_of(GLOBEX).replace("send Sarah the updated invoice export mockup", "send Sarah the updated invoice export mockup (due: Tuesday)")
+    path = store_of(proj)
+    CM.record_notes(str(live), call=GLOBEX, notes=notes, aliases=["David"], people={}, client="globex")
+    res = G5.reconcile(live, GLOBEX, store_path=path, scope=scope_of(proj, GLOBEX), root=str(proj), people={})
+    edit = [e for e in res["events"] if e["op"] == "edit"]
+    assert edit == [dict(edit[0], id="c-20eb0d189a", due="Tuesday", source="g5", by="app-auto")]
+    assert open_with(proj, "invoice export mockup")[0]["due"] == "Tuesday"
+    assert any("Due: Tuesday (was Friday)." in l for l in res["lines"])
+
+
+def test_a_due_date_the_pm_set_by_hand_is_never_moved(proj):
+    live = proj / "live"
+    CM.append(str(live), [{"op": "edit", "id": "c-20eb0d189a", "due": "Friday", "at": "2026-11-12T09:00:00+00:00"}])
+    notes = notes_of(GLOBEX).replace("send Sarah the updated invoice export mockup", "send Sarah the updated invoice export mockup (due: Tuesday)")
+    path = store_of(proj)
+    CM.record_notes(str(live), call=GLOBEX, notes=notes, aliases=["David"], people={}, client="globex")
+    res = G5.reconcile(live, GLOBEX, store_path=path, scope=scope_of(proj, GLOBEX), root=str(proj), people={})
+    assert not [e for e in res["events"] if e["op"] == "edit"]
+    assert open_with(proj, "invoice export mockup")[0]["due"] == "Friday"
+
+
+def test_a_rerun_writes_no_second_join_and_the_same_lines(proj):
+    path = store_of(proj)
+    first = after(proj, GLOBEX, path=path)
+    again = G5.reconcile(proj / "live", GLOBEX, store_path=path, scope=scope_of(proj, GLOBEX), root=str(proj), people={})
+    assert again["events"] == [] and again["lines"] == first["lines"]
+
+
+def test_a_split_by_the_pm_is_never_joined_again(proj):
+    path = store_of(proj)
+    after(proj, GLOBEX, path=path)
+    mine = next(e["id"] for e in CM.read_events(str(proj / "live")) if e.get("op") == "same" and e.get("to") == "c-20eb0d189a")
+    CM.split(str(proj / "live"), mine)
+    again = G5.reconcile(proj / "live", GLOBEX, store_path=path, scope=scope_of(proj, GLOBEX), root=str(proj), people={})
+    assert not [e for e in again["events"] if e.get("to") == "c-20eb0d189a"]
+    assert len(open_with(proj, "invoice export mockup")) == 2
+
+
+def test_two_earlier_tasks_alike_are_not_joined_but_asked(proj):
+    res = after(proj, ACME)
+    assert not [e for e in res["events"] if e["op"] == "same" and "checklist" in json.dumps(e)]
+    checklist = [l for l in res["lines"] if "final rollout checklist" in l or "rollout checklist" in l]
+    assert any(l.startswith("[10:01:20] Maybe the same as «") and "several earlier tasks look alike" in l for l in checklist)
+    # the SSO mapping has one earlier task: joined
+    assert len(open_with(proj, "sso user mapping")) == 1
+
+
+# ---------------------------------------------------------------- no false agreements
+
+def test_a_we_will_try_mention_never_makes_or_meets_an_agreed_task(proj):
+    res = after(proj, TECH)
+    idp = [i for i in CM.load(str(proj / "live")) if "idp metadata" in i["text"].lower()]
+    assert not [e for e in res["events"] if e["op"] == "same"]               # modality differs: no join
+    assert [i["status"] for i in idp if i["id"] == "c-9141a3f38a"] == ["open"]
+    assert all(i["status"] == "proposal" for i in idp if i["id"] != "c-9141a3f38a")
+    assert any("Maybe the same as «send the IdP metadata file for item 13»" in l and "we will try" in l for l in res["lines"])
+
+
+def test_an_agreed_mention_never_turns_an_earlier_proposal_into_an_agreement(proj):
+    """The 11-03 "try to confirm the pilot user list" stays a proposal when this call's notes say it plainly."""
+    notes = notes_of(ACME).replace("- [10:02:05] **David**: book the go-live rehearsal with Emily",
+                                   "- [10:02:05] **Mike**: confirm the pilot user list")
+    live, path = proj / "live", store_of(proj)
+    CM.record_notes(str(live), call=ACME, notes=notes, aliases=["David"], people={}, client="acme")
+    res = G5.reconcile(live, ACME, store_path=path, scope=scope_of(proj, ACME), root=str(proj), people={})
+    old = next(i for i in CM.load(str(live)) if i["id"] == "c-899fd9b3ce")
+    assert old["status"] == "proposal" and old["modality"] == "tentative"
+    assert not [e for e in res["events"] if e.get("to") == "c-899fd9b3ce"]
+    assert not any(w in " ".join(res["lines"]).lower() for w in ("agreed", "confirmed"))
+
+
+# ---------------------------------------------------------------- client scope and exclusions before ranking
+
+def _acme_twin(root: Path) -> None:
+    """An Acme task with the Globex mockup's words, older and open: only the scope can keep the two apart."""
+    CM.append(str(root / "live"), [{"op": "add", "id": "c-acmetwin01", "text": "send Sarah the invoice export mockup",
+                                    "owner": "me", "project": "", "series": "|acmeweeklystatus", "client": "acme",
+                                    "call": "2026-11-10-1000-acme-weekly-status.md", "t": "10:02:00",
+                                    "created": "2026-11-10T10:00:00+00:00", "due": "", "by": "app", "source": "notes"}])
+
+
+def test_another_clients_task_is_never_a_candidate(proj):
+    _acme_twin(proj)
+    res = after(proj, GLOBEX)
+    assert not [e for e in res["events"] if e.get("to") == "c-acmetwin01"]
+    assert any(e.get("to") == "c-20eb0d189a" for e in res["events"])        # the Globex one, alone: joined
+    assert "acmetwin" not in json.dumps(res) and not any("2026-11-10" in l for l in res["lines"])
+
+
+def test_without_a_known_client_nothing_is_joined_and_no_earlier_task_is_quoted(proj):
+    """No scope in a two-client project: the store passes every client, so G5 joins nothing and quotes nothing earlier
+    (an Acme task with the Globex words would otherwise reach the Globex notes)."""
+    _acme_twin(proj)
+    rep = [{"decision": "x", "replaces": "Globex export is CSV only, no PDF."}]
+    res = after(proj, GLOBEX, scope=None, replaces=rep)
+    assert res["events"] == []
+    assert not any("Maybe" in l or "Updated" in l or "May replace" in l for l in res["lines"])
+    assert "invoice export mockup»" not in " ".join(l for l in res["lines"] if not l.startswith("[11:01:12] New:"))
+
+
+def test_a_task_the_store_has_not_seen_is_never_joined_or_quoted(proj):
+    """Visibility comes from the store's scoped fold: an earlier task the store does not hold yet (written after its
+    last pass) is no candidate, even when the register holds it and every text rule fits."""
+    reg = proj / "live" / "commitments.jsonl"
+    lines = reg.read_text(encoding="utf-8").splitlines(keepends=True)
+    mock = [l for l in lines if "c-20eb0d189a" in l]
+    reg.write_text("".join(l for l in lines if l not in mock), encoding="utf-8")
+    path = store_of(proj)
+    with reg.open("a", encoding="utf-8") as f:
+        f.writelines(mock)
+    res = after(proj, GLOBEX, path=path)
+    assert not [e for e in res["events"] if e.get("to") == "c-20eb0d189a"]
+    assert not any("«send Sarah the invoice export mockup»" in l for l in res["lines"])
+    assert any(e.get("to") == "c-dc077a5f21" for e in res["events"])          # the one the store holds: joined
+
+
+def test_the_app_passes_only_the_uid_and_the_store_is_the_workers_file(proj):
+    path = store_of(proj, uid="p-g5")
+    cfg = {"features": {"evidence_store": True}, "evidence": {"uid": "p-g5"}}
+    assert G5.store_file(cfg) == path == str(S.store_path("p-g5"))
+    live = proj / "live"
+    CM.record_notes(str(live), call=GLOBEX, notes=notes_of(GLOBEX), aliases=["David"], people={}, client="globex")
+    res = G5.reconcile(live, GLOBEX, cfg=cfg, scope=scope_of(proj, GLOBEX), root=str(proj), people={})
+    assert res["store"] and len([e for e in res["events"] if e["op"] == "same"]) == 2
+
+
+def test_the_calls_own_items_are_never_candidates(proj):
+    """A task said twice on this call stays one by record_notes, never joined to itself by G5."""
+    res = after(proj, GLOBEX)
+    calls = {e["id"]: e["call"] for e in CM.read_events(str(proj / "live")) if e.get("op") == "add"}
+    assert all(calls.get(e["to"]) != GLOBEX for e in res["events"] if e["op"] == "same")
+
+
+def test_a_decision_line_comes_only_from_a_decision_this_scope_sees(proj):
+    from livetips_m0.decision_notion import snapshot_text
+    title = "Acme go-live stays on December 8"
+    (proj / "pacenote" / "decisions.md").write_text(snapshot_text(
+        [{"date": "2026-11-10", "title": title, "stated_by": "Mike", "area": "Acme"},
+         {"date": "2026-11-11", "title": "Globex invoice export is CSV only", "stated_by": "Sarah", "area": "Globex"}],
+        "2026-11-14"), encoding="utf-8")
+    rep = [{"decision": "go-live moves to December 15", "replaces": title}]
+    path = store_of(proj)
+    acme = G5.reconcile(proj / "live", ACME, store_path=path, scope=scope_of(proj, ACME), root=str(proj), people={},
+                        replaces=rep)
+    lines = [l for l in acme["lines"] if l.startswith("May replace")]
+    assert len(lines) == 1 and lines[0].startswith("May replace the decision «{}»: «".format(title))
+    assert "Source: pacenote/decisions.md, line 5." in lines[0]
+    globex = G5.reconcile(proj / "live", GLOBEX, store_path=path, scope=scope_of(proj, GLOBEX), root=str(proj),
+                          people={}, replaces=rep)
+    assert not [l for l in globex["lines"] if l.startswith("May replace")]
+
+
+# ---------------------------------------------------------------- quote and locator, generated summaries
+
+def test_every_line_about_earlier_evidence_carries_a_quote_and_a_locator(proj):
+    res = after(proj, GLOBEX)
+    upd = [l for l in res["lines"] if "Updated, not new" in l]
+    assert len(upd) == 2
+    for l in upd:
+        assert l.count("«") == 2 and "Source: commitments register, line " in l
+    assert any("line {}.".format(line_of(proj, "c-20eb0d189a")) in l and "«send Sarah the invoice export mockup»" in l
+               for l in upd)
+
+
+def test_no_line_calls_anything_agreed_or_confirmed_and_joins_are_not_pm_edits(proj):
+    res = after(proj, GLOBEX)
+    assert not any(w in " ".join(res["lines"]).lower() for w in ("agreed", "confirmed", "домовлено", "підтверджено"))
+    path = store_of(proj, uid="p-g5-after")
+    st = S.Store.open(path=path, readonly=True)
+    try:   # the next pass ingests the joins: app-auto, so no pm_override row (PM edits win, a G5 join is not one)
+        assert not st.q("SELECT 1 FROM pm_override WHERE field='same' AND value LIKE '%c-20eb0d189a%'")
+    finally:
+        st.close()
+
+
+def test_a_decision_known_only_from_earlier_notes_is_marked_from_notes(proj):
+    """Notes are generated: a decision whose only quote is in an earlier call's notes is shown "from notes"."""
+    path = store_of(proj)
+    rep = [{"decision": "Globex export adds PDF", "replaces": "Globex export is CSV only, no PDF."}]
+    res = G5.reconcile(proj / "live", GLOBEX, store_path=path, scope=scope_of(proj, GLOBEX), root=str(proj), people={},
+                       replaces=rep)
+    lines = [l for l in res["lines"] if l.startswith("May replace")]
+    assert len(lines) == 1 and " (from notes). Source: live/2026-11-11-globex-weekly/" in lines[0]
+    assert not any(w in lines[0].lower() for w in ("agreed", "confirmed"))
+
+
+# ---------------------------------------------------------------- fully local
+
+def test_no_network_and_no_model(proj, monkeypatch):
+    def no(*a, **k):
+        raise AssertionError("network")
+    monkeypatch.setattr(socket, "create_connection", no)
+    monkeypatch.setattr(socket.socket, "connect", no)
+    res = after(proj, GLOBEX)
+    assert res["store"] and res["lines"]
+
+
+def test_a_missing_or_damaged_store_gives_nothing_and_keeps_the_register(proj, tmp_path):
+    live = proj / "live"
+    CM.record_notes(str(live), call=GLOBEX, notes=notes_of(GLOBEX), aliases=["David"], people={}, client="globex")
+    before = (live / "commitments.jsonl").read_bytes()
+    bad = tmp_path / "bad.sqlite"
+    bad.write_bytes(b"not a database")
+    for p in (str(tmp_path / "none.sqlite"), str(bad)):
+        res = G5.reconcile(live, GLOBEX, store_path=p, scope=scope_of(proj, GLOBEX), root=str(proj), people={})
+        assert res == {"lines": [], "events": [], "store": False}
+    assert (live / "commitments.jsonl").read_bytes() == before
+
+
+def test_the_flag_off_block_opens_no_store(proj):
+    path = store_of(proj)
+    assert G5.store_file({"features": {}, "evidence": {"store": path}}) == ""
+    assert G5.store_file({"features": {"evidence_store": True}, "evidence": {"store": path}}) == path
+
+
+# ---------------------------------------------------------------- the section in the notes, the follow-up
+
+def _call_file(root: Path, call: str) -> Path:
+    src = FIX / "targets" / TARGET[call]
+    md = root / "live" / call
+    shutil.copy(src / call, md)
+    sc = scope_of(root, call)
+    (root / "live" / call.replace(".md", ".sheet.json")).write_text(
+        json.dumps({"schema": "pacenote.sheet/1", "client_scope": sc}), encoding="utf-8")
+    return md
+
+
+def test_the_notes_get_what_changed_inside_meeting_notes_and_the_page_reads_it(proj):
+    md = _call_file(proj, GLOBEX)
+    path = store_of(proj)
+    out = proj / "live" / GLOBEX.replace(".md", ".notes.md")
+    notes = notes_of(GLOBEX)
+    out.write_text(notes, encoding="utf-8")
+    CN._register_tasks(md, notes, ["David"])
+    ev = json.dumps({"features": {"evidence_store": True}, "evidence": {"store": path}})
+    got = CN._what_changed(out, md, notes, "en", ev)
+    assert got == out.read_text(encoding="utf-8") and got != notes
+    m = CN.parse_meeting(got)
+    assert len(m["changed"]) == 2 and m["changed"][0]["t"] == "11:00:40"
+    assert m["changed"][0]["text"].startswith("Updated, not new: «share the sample invoice file for item 13»")
+    sec = CN.meeting_text(got)
+    assert G5.HEAD in sec and sec.index(G5.HEAD) > sec.index("### Action items")
+    # everything else of the notes is as it was
+    assert got.replace(sec, "") == notes.replace(CN.meeting_text(notes), "")
+    # a rerun replaces the block, never adds a second one
+    again = CN._what_changed(out, md, got, "en", ev)
+    assert again == got and again.count(G5.HEAD) == 1
+
+
+def test_ukrainian_notes_get_ukrainian_fixed_words(proj):
+    res = after(proj, GLOBEX, lang="uk")
+    assert any(l.startswith("[11:01:12] Оновлено, не нове: «") and "Джерело: реєстр задач, рядок " in l for l in res["lines"])
+
+
+def test_with_changes_goes_before_unclear_and_replaces_an_old_block():
+    sec = "## Meeting notes\n### TL;DR\nx\n### Unclear\n- y"
+    one = G5.with_changes(sec, ["a"])
+    assert one == "## Meeting notes\n### TL;DR\nx\n### What changed\n- a\n### Unclear\n- y"
+    assert G5.with_changes(one, ["b"]).count(G5.HEAD) == 1 and "- b" in G5.with_changes(one, ["b"])
+    assert G5.with_changes(one, []) == sec
+    assert G5.with_changes(sec, []) == sec
+
+
+def test_the_follow_up_gets_the_changes_without_times_or_sources(proj):
+    md = _call_file(proj, GLOBEX)
+    out = proj / "live" / GLOBEX.replace(".md", ".notes.md")
+    notes = notes_of(GLOBEX)
+    out.write_text(notes, encoding="utf-8")
+    before = FU.build_user(md)
+    assert "WHAT CHANGED" not in before
+    CN._register_tasks(md, notes, ["David"])
+    ev = json.dumps({"features": {"evidence_store": True}, "evidence": {"store": store_of(proj)}})
+    CN._what_changed(out, md, notes, "en", ev)
+    user = FU.build_user(md)
+    block = user.split("WHAT CHANGED AGAINST EARLIER CALLS", 1)[1].split("\n\nTRANSCRIPT:", 1)[0]
+    assert "- Updated, not new: «send Sarah the updated invoice export mockup»" in block
+    assert "Source:" not in block and "[11:" not in block and "line " not in block
+
+
+def test_a_possible_match_never_reaches_the_email(proj):
+    md = _call_file(proj, ACME)
+    out = proj / "live" / ACME.replace(".md", ".notes.md")
+    notes = notes_of(ACME)
+    out.write_text(notes, encoding="utf-8")
+    CN._register_tasks(md, notes, ["David"])
+    ev = json.dumps({"features": {"evidence_store": True}, "evidence": {"store": store_of(proj)}})
+    got = CN._what_changed(out, md, notes, "en", ev)
+    assert "Maybe the same as" in got
+    user = FU.build_user(md)
+    assert "Maybe the same as" not in user and "- Updated, not new: «confirm the SSO user mapping for item 13»" in user
+
+
+def test_a_call_folder_reads_the_projects_register_and_claims_nothing_it_did_not_see(proj):
+    """The app keeps a new call in live/<date-slug>/ (call_layout). callnotes writes the notes' tasks next to the
+    transcript (md.parent, as before PB-55), so the project's register live/commitments.jsonl does not hold them: G5
+    compares only against the project's register, writes no join into either file and adds no line (no "New" for a
+    task it never saw). Once the project's register holds the call's tasks, the same call gets its section."""
+    cf = proj / "live" / "2026-11-18-globex-weekly"
+    cf.mkdir()
+    md = cf / GLOBEX
+    shutil.copy(FIX / "targets" / TARGET[GLOBEX] / GLOBEX, md)
+    from livetips_m0 import call_layout as CL
+    sheet = CL.place(GLOBEX.replace(".md", ".sheet.json"), cf)
+    sheet.parent.mkdir(parents=True, exist_ok=True)
+    sheet.write_text(json.dumps({"schema": "pacenote.sheet/1", "client_scope": scope_of(proj, GLOBEX)}), encoding="utf-8")
+    out = CL.place(GLOBEX.replace(".md", ".notes.md"), cf)
+    notes = notes_of(GLOBEX)
+    out.write_text(notes, encoding="utf-8")
+    path = store_of(proj)
+    CN._register_tasks(md, notes, ["David"])
+    project_reg = (proj / "live" / "commitments.jsonl").read_bytes()
+    local_reg = (cf / "commitments.jsonl").read_bytes()
+    ev = json.dumps({"features": {"evidence_store": True}, "evidence": {"store": path}})
+    assert CN._what_changed(out, md, notes, "en", ev) == notes and out.read_text(encoding="utf-8") == notes
+    assert (proj / "live" / "commitments.jsonl").read_bytes() == project_reg and (cf / "commitments.jsonl").read_bytes() == local_reg
+    CM.record_notes(str(proj / "live"), call=GLOBEX, notes=notes, aliases=["David"], people={}, client="globex")
+    got = CN._what_changed(out, md, notes, "en", ev)
+    assert len(CN.parse_meeting(got)["changed"]) == 2 and "Updated, not new" in got
+
+
+# ---------------------------------------------------------------- flag off: no behaviour change
+
+def test_flag_off_notes_register_and_follow_up_are_byte_equal(proj):
+    md = _call_file(proj, GLOBEX)
+    out = proj / "live" / GLOBEX.replace(".md", ".notes.md")
+    notes = notes_of(GLOBEX)
+    out.write_text(notes, encoding="utf-8")
+    CN._register_tasks(md, notes, ["David"])
+    reg = (proj / "live" / "commitments.jsonl").read_bytes()
+    user = FU.build_user(md)
+    path = store_of(proj)
+    for ev in ("", json.dumps({"features": {}, "evidence": {"store": path}})):
+        assert CN._what_changed(out, md, notes, "en", ev) == notes
+    assert out.read_text(encoding="utf-8") == notes
+    assert (proj / "live" / "commitments.jsonl").read_bytes() == reg
+    assert FU.build_user(md) == user
+
+
+def test_flag_off_notes_import_nothing_of_the_store():
+    """Without --evidence callnotes and followup load no evidence module (a fresh process)."""
+    code = ("import sys; sys.path[:0] = [sys.argv[1]]\n"
+            "from livetips_m0 import callnotes, followup\n"
+            "callnotes._what_changed(None, None, '## Meeting notes', 'en', '')\n"
+            "print(sorted(m for m in sys.modules if m.startswith('livetips_m0.evidence')))\n")
+    out = subprocess.run([sys.executable, "-c", code, str(Path(__file__).absolute().parent.parent)],
+                         capture_output=True, text=True, timeout=60)
+    assert out.returncode == 0, out.stderr[-2000:]
+    assert out.stdout.strip().splitlines()[-1] == "[]"

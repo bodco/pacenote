@@ -5,6 +5,7 @@
 """
 import argparse
 import json
+import re
 from pathlib import Path
 from . import call_layout
 
@@ -46,8 +47,29 @@ def build_user(md: Path) -> str:
         parts.append("MUTUAL ACTION PLAN (sales call; put it in the email as a short list with owners and dates):\n" + "\n".join(plan))
     if open_:
         parts.append("FROM THE MEETING SHEET CHECK (ask or propose these in the email when they fit):\n" + "\n".join(open_))
+    changed = changed_lines(md)
+    if changed:      # PB-55 G5 (flag evidence_store only): the notes' ### What changed, without times and sources
+        parts.append("WHAT CHANGED AGAINST EARLIER CALLS (from project memory; write an update of an existing task as an "
+                     "update, not a new promise; nothing here is agreed unless the transcript says so):\n" + "\n".join(changed))
     parts.append("TRANSCRIPT:\n" + callinfo.transcript_text(md, 60000))
     return "\n\n".join(parts)
+
+
+def changed_lines(md: Path) -> list:
+    """PB-55 G5: the ### What changed lines of the call's notes as short statements, without the time and the Source
+    part (no locators in an email); [] when the notes have none (always with the flag evidence_store off)."""
+    from .callnotes import parse_meeting
+    p = call_layout.place(md.name[:-3].replace(".named", "") + ".notes.md", md.parent)
+    try:
+        notes = p.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    out = []
+    for it in parse_meeting(notes).get("changed") or []:
+        body = re.split(r"\s(?:Source|Джерело):\s", it.get("text") or "")[0].strip()
+        if body and not re.match(r"(?:Maybe the same as|Можливо, те саме)", body):   # a possible match is not for the email
+            out.append("- " + body)
+    return out
 
 
 def sales_plan_lines(md: Path) -> list:

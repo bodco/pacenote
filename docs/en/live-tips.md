@@ -1426,6 +1426,21 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   as prepared, with its date; the folder passages next to it carry the current text. With the flag off, or with no
   saved copy, HELP NOW and questions work exactly as before. The app's preparation saves the copy from a later G3
   step on; until then only the background lookup is used.
+- **Project memory after the call (GraphRAG G5, PB-55; same flag).** Once the call's notes are written, Pacenote
+  compares the call's tasks and decisions with what project memory knew before the call (on this Mac, with no AI
+  request and no network, only what the call's client may see, the call's own files left out). A task that repeats
+  exactly one open task of an earlier call (the same person, the same client, a close text or the same reference such
+  as "item 13", both agreed or both "we will try") becomes that task instead of a new one, and takes the due date said
+  on this call (unless you set its due date by hand). A "we will try" never becomes an agreement. The meeting notes get
+  a **What changed** section (on the call page under What happened): updated tasks, new tasks, possible matches that
+  were not joined (several similar tasks, a different modality, or an unknown client), and decisions that may replace
+  earlier ones, each line with a quote and its source (a line of the task register, or a file and line). A line that
+  rests only on notes is marked "(from notes)": generated notes never count as a confirmation. The follow-up email gets
+  the same changes as short sentences, without sources. The join is written to the register as a G1 `same` event
+  (`by: app-auto`, `source: g5`), so like G1's joins it applies to the engine's register, preparation and the skill;
+  the app's Tracker window does not read `same` yet and still lists both tasks. To undo a join:
+  `python -m livetips_m0.commitments split <live folder> <id>`, after which the pair is never joined again. With the
+  flag off, the notes, the register and the email are the same as before.
 - **Measuring project memory in preparation (GraphRAG G3 S4, PB-53; same flag).** For the first real index, every
   Meeting Sheet build with the flag on adds one line to
   `~/Library/Application Support/LiveTips/evidence/g3-measure/<id>.jsonl` (`<id>` is the project memory's id; folder

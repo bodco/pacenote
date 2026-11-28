@@ -1,0 +1,6984 @@
+{
+ "schema": "pacenote.bench.g0/2",
+ "variant": "C",
+ "date": "2026-11-28",
+ "commit": "412ee50",
+ "fixture_sha": "26d3ec6b228f19a9",
+ "gold_sha": "180234bba3fef52c",
+ "route": "codex",
+ "top": 3,
+ "lookup_reps": 5,
+ "targets": [
+  {
+   "id": "acme-weekly-status-2026-11-17",
+   "client": "acme",
+   "prep": {
+    "coverage": 75.0,
+    "found": 6,
+    "total": 8,
+    "facts": [
+     {
+      "id": "w-item13-waiting",
+      "present": true,
+      "from": "weekly 2026-11-10 notes"
+     },
+     {
+      "id": "w-item13-blocks-sso",
+      "present": false,
+      "from": "technical 2026-11-12 notes (cross-series)"
+     },
+     {
+      "id": "w-freeze",
+      "present": false,
+      "from": "weekly 2026-10-20 notes (4th call back)"
+     },
+     {
+      "id": "w-golive",
+      "present": true,
+      "from": "weekly 2026-11-10, decisions"
+     },
+     {
+      "id": "w-pilot-60",
+      "present": true,
+      "from": "weekly 2026-10-27 notes"
+     },
+     {
+      "id": "w-checklist",
+      "present": true,
+      "from": "weekly notes, register"
+     },
+     {
+      "id": "w-user-list-maybe",
+      "present": true,
+      "from": "weekly 2026-11-03 notes"
+     },
+     {
+      "id": "w-rehearsal",
+      "present": true,
+      "from": "docs/acme release plan 2026-11-14"
+     }
+    ],
+    "leaks": [],
+    "passes": 1,
+    "size": {
+     "state": "fits",
+     "total_tokens": 736,
+     "per_pass": 250000
+    },
+    "context_chars": 3291,
+    "error": null
+   },
+   "live": {
+    "answer_rate": 100.0,
+    "answered": 4,
+    "total": 4,
+    "questions": [
+     {
+      "q": "When does the Acme change freeze start?",
+      "ok": true,
+      "answer_in_top": true,
+      "top": [
+       "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.notes.md",
+       "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.notes.md",
+       "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.notes.md"
+      ],
+      "leaks": []
+     },
+     {
+      "q": "Where are we with item 13?",
+      "ok": true,
+      "answer_in_top": false,
+      "top": [
+       "docs/acme/item-13-sso-user-mapping.md",
+       "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md",
+       "docs/acme/item-13-sso-user-mapping.md"
+      ],
+      "leaks": []
+     },
+     {
+      "q": "How many users are in the pilot?",
+      "ok": true,
+      "answer_in_top": true,
+      "top": [
+       "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.notes.md",
+       "_notion/Northpoint Current State.md",
+       "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.notes.md"
+      ],
+      "leaks": []
+     },
+     {
+      "q": "Чого ми чекаємо від служби безпеки Acme?",
+      "ok": true,
+      "answer_in_top": false,
+      "top": [
+       "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md",
+       "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md",
+       "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.notes.md"
+      ],
+      "leaks": []
+     }
+    ],
+    "answer_text_rate": 50.0,
+    "answer_text": 2,
+    "leaks": 0,
+    "p50_ms": 3.25,
+    "p95_ms": 3.38,
+    "index_build_ms": 41.6,
+    "cold_ms": 7.4
+   },
+   "after": {
+    "duplicates": 2,
+    "wrong_identity": 1,
+    "false_agreed": 0,
+    "false_proposal": 0,
+    "suggested": 2,
+    "duplicates_if_confirmed": 0,
+    "item13_cross_client": 0,
+    "item13_cross_events": 0,
+    "item13_in_tracker": 0,
+    "items": [
+     {
+      "id": "w-a-checklist",
+      "kind": "update",
+      "ok": false,
+      "open_items": 3,
+      "added": 1,
+      "tentative_open": false,
+      "firm_as_proposal": 0
+     },
+     {
+      "id": "w-a-mapping",
+      "kind": "update",
+      "ok": true,
+      "open_items": 1,
+      "added": 0,
+      "tentative_open": false,
+      "firm_as_proposal": 0
+     },
+     {
+      "id": "w-a-rehearsal",
+      "kind": "new",
+      "ok": true,
+      "open_items": 1,
+      "added": 1,
+      "tentative_open": false,
+      "firm_as_proposal": 0
+     },
+     {
+      "id": "w-a-user-list",
+      "kind": "existing",
+      "ok": true,
+      "open_items": 0,
+      "added": 0,
+      "tentative_open": false,
+      "firm_as_proposal": 0
+     }
+    ],
+    "events": 4
+   }
+  },
+  {
+   "id": "globex-weekly-2026-11-18",
+   "client": "globex",
+   "prep": {
+    "coverage": 80.0,
+    "found": 4,
+    "total": 5,
+    "facts": [
+     {
+      "id": "g-item13-export",
+      "present": true,
+      "from": "globex 2026-11-04 notes"
+     },
+     {
+      "id": "g-hours-left",
+      "present": true,
+      "from": "globex 2026-11-11"
+     },
+     {
+      "id": "g-csv-only",
+      "present": true,
+      "from": "globex 2026-11-11 notes, decisions"
+     },
+     {
+      "id": "g-sample-file",
+      "present": true,
+      "from": "globex 2026-11-04 notes, register"
+     },
+     {
+      "id": "g-net-30",
+      "present": false,
+      "from": "docs/globex SOW summary (old file)"
+     }
+    ],
+    "leaks": [],
+    "passes": 1,
+    "size": {
+     "state": "fits",
+     "total_tokens": 424,
+     "per_pass": 250000
+    },
+    "context_chars": 2089,
+    "error": null
+   },
+   "live": {
+    "answer_rate": 100.0,
+    "answered": 3,
+    "total": 3,
+    "questions": [
+     {
+      "q": "What is item 13?",
+      "ok": true,
+      "answer_in_top": true,
+      "top": [
+       "docs/globex/item-13-invoice-export-2026-11-13.md",
+       "live/2026-11-04-globex-weekly/2026-11-04-1100-globex-weekly.notes.md",
+       "docs/globex/item-13-invoice-export-2026-11-13.md"
+      ],
+      "leaks": []
+     },
+     {
+      "q": "How many hours are left on the Globex budget?",
+      "ok": true,
+      "answer_in_top": true,
+      "top": [
+       "live/2026-11-11-globex-weekly/2026-11-11-1100-globex-weekly.md",
+       "live/2026-11-11-globex-weekly/2026-11-11-1100-globex-weekly.notes.md",
+       "_notion/Northpoint Current State.md"
+      ],
+      "leaks": []
+     },
+     {
+      "q": "What are the payment terms?",
+      "ok": true,
+      "answer_in_top": true,
+      "top": [
+       "docs/globex/globex-sow-summary.md"
+      ],
+      "leaks": []
+     }
+    ],
+    "answer_text_rate": 100.0,
+    "answer_text": 3,
+    "leaks": 0,
+    "p50_ms": 2.32,
+    "p95_ms": 2.61,
+    "index_build_ms": 32.6,
+    "cold_ms": 6.3
+   },
+   "after": {
+    "duplicates": 0,
+    "wrong_identity": 0,
+    "false_agreed": 0,
+    "false_proposal": 0,
+    "suggested": 1,
+    "duplicates_if_confirmed": 0,
+    "item13_cross_client": 0,
+    "item13_cross_events": 0,
+    "item13_in_tracker": 0,
+    "items": [
+     {
+      "id": "g-a-sample",
+      "kind": "update",
+      "ok": true,
+      "open_items": 1,
+      "added": 0,
+      "tentative_open": false,
+      "firm_as_proposal": 0
+     },
+     {
+      "id": "g-a-mockup",
+      "kind": "update",
+      "ok": true,
+      "open_items": 1,
+      "added": 0,
+      "tentative_open": false,
+      "firm_as_proposal": 0
+     }
+    ],
+    "events": 4
+   }
+  },
+  {
+   "id": "acme-technical-sync-2026-11-19",
+   "client": "acme",
+   "prep": {
+    "coverage": 85.7,
+    "found": 6,
+    "total": 7,
+    "facts": [
+     {
+      "id": "t-item13-blocks-sso",
+      "present": true,
+      "from": "technical 2026-11-12 notes"
+     },
+     {
+      "id": "t-item13-waiting",
+      "present": false,
+      "from": "weekly 2026-11-10 notes (cross-series)"
+     },
+     {
+      "id": "t-cert",
+      "present": true,
+      "from": "technical 2026-11-05 transcript (no notes)"
+     },
+     {
+      "id": "t-saml",
+      "present": true,
+      "from": "technical 2026-11-12, decisions"
+     },
+     {
+      "id": "t-okta",
+      "present": true,
+      "from": "technical 2026-11-05 transcript"
+     },
+     {
+      "id": "t-site-sso",
+      "present": true,
+      "from": "the Acme status page (local site)"
+     },
+     {
+      "id": "t-rehearsal",
+      "present": true,
+      "from": "docs/acme release plan 2026-11-14"
+     }
+    ],
+    "leaks": [],
+    "passes": 1,
+    "size": {
+     "state": "fits",
+     "total_tokens": 676,
+     "per_pass": 250000
+    },
+    "context_chars": 3078,
+    "error": null
+   },
+   "live": {
+    "answer_rate": 100.0,
+    "answered": 3,
+    "total": 3,
+    "questions": [
+     {
+      "q": "Що зараз блокує пункт 13?",
+      "ok": true,
+      "answer_in_top": true,
+      "top": [
+       "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.md",
+       "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md",
+       "docs/acme/item-13-sso-user-mapping.md"
+      ],
+      "leaks": []
+     },
+     {
+      "q": "When does the staging certificate expire?",
+      "ok": true,
+      "answer_in_top": true,
+      "top": [
+       "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md"
+      ],
+      "leaks": []
+     },
+     {
+      "q": "Do we use SAML or OIDC for SSO?",
+      "ok": true,
+      "answer_in_top": true,
+      "top": [
+       "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md",
+       "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md",
+       "pacenote/decisions.md"
+      ],
+      "leaks": []
+     }
+    ],
+    "answer_text_rate": 100.0,
+    "answer_text": 3,
+    "leaks": 0,
+    "p50_ms": 2.59,
+    "p95_ms": 2.94,
+    "index_build_ms": 38.5,
+    "cold_ms": 7.3
+   },
+   "after": {
+    "duplicates": 0,
+    "wrong_identity": 0,
+    "false_agreed": 0,
+    "false_proposal": 0,
+    "suggested": 2,
+    "duplicates_if_confirmed": 0,
+    "item13_cross_client": 0,
+    "item13_cross_events": 0,
+    "item13_in_tracker": 0,
+    "items": [
+     {
+      "id": "t-a-idp",
+      "kind": "update",
+      "ok": true,
+      "open_items": 1,
+      "added": 0,
+      "tentative_open": false,
+      "firm_as_proposal": 0
+     },
+     {
+      "id": "t-a-cert",
+      "kind": "new",
+      "ok": true,
+      "open_items": 1,
+      "added": 1,
+      "tentative_open": false,
+      "firm_as_proposal": 0
+     }
+    ],
+    "events": 2
+   }
+  }
+ ],
+ "v2": {
+  "gold_version": 2,
+  "gold_sha256": "7167c20c603811f61ffe47d8fa400d0cdeea2c4f9ac8a519b5533c113b265792",
+  "fixture_v2_sha": "03f1b14dbea88b77",
+  "ready": [
+   "S2",
+   "S3",
+   "S4"
+  ],
+  "sets": {
+   "small": {
+    "no_vectors": {
+     "rows_evaluated": 39,
+     "rows_not_evaluated": 0,
+     "rows_passed": 34,
+     "expected_mismatch": [
+      "h6-budget-change",
+      "p1-login-problem",
+      "p2-field-team-uk",
+      "p3-hours-burned",
+      "g1-sso-timeline"
+     ],
+     "hop_answer_rate": {
+      "rate": 83.3,
+      "n": 5,
+      "of": 6
+     },
+     "paraphrase_answer_rate": {
+      "rate": 0.0,
+      "n": 0,
+      "of": 3
+     },
+     "paraphrase_uk": {
+      "rate": 0.0,
+      "n": 0,
+      "of": 1
+     },
+     "timeline_recall": 75.0,
+     "timeline_order": true,
+     "evidence_recall": {
+      "rate": 100.0,
+      "n": 4,
+      "of": 4
+     },
+     "quote_validity": 100.0,
+     "quotes_checked": 322,
+     "modality_accuracy": 100.0,
+     "derived_confirmed": 0,
+     "future_leaks": 0,
+     "stale_returned": 0,
+     "excluded_leaks": 0,
+     "client_leaks": 0,
+     "shared_facts_kept": {
+      "rate": 100.0,
+      "n": 3,
+      "of": 3
+     },
+     "live_client_leaks": 0,
+     "live_excluded_leaks": 0,
+     "rows": [
+      {
+       "id": "h1-pilot-blocker",
+       "kind": "hop",
+       "needs": "S3",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "depends on single sign-on"
+         ],
+         "found": true,
+         "said_at": "2026-11-06T10:00:00Z"
+        },
+        {
+         "any": [
+          "item 13 blocks the sso integration"
+         ],
+         "found": true,
+         "said_at": "2026-11-12T10:00:00Z"
+        },
+        {
+         "any": [
+          "waiting for client confirmation"
+         ],
+         "found": true,
+         "said_at": "2026-11-10T08:01:33Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 16,
+       "quotes": 16,
+       "top": [
+        "docs/acme/pilot-launch-plan.md",
+        "docs/acme/pilot-launch-plan.md",
+        "docs/acme/pilot-launch-plan.md",
+        "docs/acme/onboarding-pilot.md",
+        "docs/acme/onboarding-pilot.md",
+        "_notion/Northpoint Current State.md",
+        "docs/acme/pilot-launch-plan.md",
+        "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md",
+        "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "h2-archive-purge",
+       "kind": "hop",
+       "needs": "S3",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "waits for the retention policy"
+         ],
+         "found": true,
+         "said_at": "2026-11-06T10:00:00Z"
+        },
+        {
+         "any": [
+          "rachel signs the retention policy"
+         ],
+         "found": true,
+         "said_at": "2026-11-07T10:00:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 9,
+       "quotes": 9,
+       "top": [
+        "docs/acme/data-retention.md",
+        "docs/acme/data-retention.md",
+        "docs/acme/data-retention.md",
+        "docs/acme/data-retention.md",
+        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.md",
+        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.md",
+        "docs/acme/data-retention.md",
+        "live/2026-11-07-acme-weekly-status/2026-11-07-1000-acme-weekly-status.notes.md",
+        "live/2026-11-07-acme-weekly-status/2026-11-07-1000-acme-weekly-status.notes.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "h3-reporting-module",
+       "kind": "hop",
+       "needs": "S3",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "needs the warehouse connector"
+         ],
+         "found": true,
+         "said_at": "2026-11-06T10:00:00Z"
+        },
+        {
+         "any": [
+          "due on december 1"
+         ],
+         "found": true,
+         "said_at": "2026-11-06T10:00:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 9,
+       "quotes": 9,
+       "top": [
+        "docs/acme/reporting-module.md",
+        "docs/acme/reporting-module.md",
+        "docs/acme/reporting-module.md",
+        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.notes.md",
+        "docs/acme/acme-release-plan-2026-11-14.md",
+        "_notion/Northpoint Current State.md",
+        "docs/acme/reporting-module.md",
+        "live/2026-11-06-acme-technical-sync/2026-11-06-1400-acme-technical-sync.notes.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "h4-mobile-rollout",
+       "kind": "hop",
+       "needs": "S3",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "belongs to the field team track"
+         ],
+         "found": true,
+         "said_at": "2026-11-06T10:00:00Z"
+        },
+        {
+         "any": [
+          "brandon leads the field team track"
+         ],
+         "found": true,
+         "said_at": "2026-11-07T10:00:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 9,
+       "quotes": 9,
+       "top": [
+        "docs/acme/mobile-rollout.md",
+        "docs/acme/mobile-rollout.md",
+        "docs/acme/mobile-rollout.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
+        "live/commitments.jsonl",
+        "live/commitments.jsonl",
+        "docs/acme/mobile-rollout.md",
+        "live/2026-11-07-acme-weekly-status/2026-11-07-1000-acme-weekly-status.notes.md",
+        "live/2026-11-07-acme-weekly-status/2026-11-07-1000-acme-weekly-status.notes.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "h5-finance-dashboard",
+       "kind": "hop",
+       "needs": "S3",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "reads from the ledger feed"
+         ],
+         "found": true,
+         "said_at": "2026-11-05T10:00:00Z"
+        },
+        {
+         "any": [
+          "paused until the data agreement is signed"
+         ],
+         "found": true,
+         "said_at": "2026-11-09T10:00:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 12,
+       "quotes": 12,
+       "top": [
+        "docs/globex/dashboard-plan.md",
+        "docs/globex/dashboard-plan.md",
+        "docs/globex/dashboard-plan.md",
+        "docs/globex/globex-sow-summary.md",
+        "docs/globex/globex-sow-summary.md",
+        "docs/globex/globex-sow-summary.md",
+        "docs/globex/dashboard-plan.md",
+        "live/2026-11-09-globex-data-review/2026-11-09-1100-globex-data-review.notes.md",
+        "live/2026-11-09-globex-data-review/2026-11-09-1100-globex-data-review.notes.md",
+        "live/2026-11-09-globex-data-review/2026-11-09-1100-globex-data-review.notes.md",
+        "docs/globex/item-13-invoice-export-2026-11-13.md",
+        "live/2026-11-06-globex-finance-review/2026-11-06-1500-globex-finance-review.notes.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "h6-budget-change",
+       "kind": "hop",
+       "needs": "S3",
+       "status": "fail",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "goes to the steering group"
+         ],
+         "found": true,
+         "said_at": "2026-11-05T10:00:00Z"
+        },
+        {
+         "any": [
+          "brian chairs the steering group"
+         ],
+         "found": false,
+         "said_at": null
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 6,
+       "quotes": 6,
+       "top": [
+        "docs/globex/change-control.md",
+        "docs/globex/change-request-draft.md",
+        "docs/globex/change-request-draft.md",
+        "docs/globex/change-request-draft.md",
+        "live/2026-11-11-globex-weekly/2026-11-11-1100-globex-weekly.notes.md",
+        "docs/globex/globex-sow-summary.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "p1-login-problem",
+       "kind": "paraphrase",
+       "needs": "S3",
+       "status": "fail",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "blocks the sso integration",
+          "waiting for client confirmation",
+          "sso user mapping"
+         ],
+         "found": false,
+         "said_at": null
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 0,
+       "quotes": 0,
+       "top": [],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "p2-field-team-uk",
+       "kind": "paraphrase_uk",
+       "needs": "S3",
+       "status": "fail",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "brandon leads the field team track"
+         ],
+         "found": false,
+         "said_at": null
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 0,
+       "quotes": 0,
+       "top": [],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "p3-hours-burned",
+       "kind": "paraphrase",
+       "needs": "S3",
+       "status": "fail",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "81 of 120 hours used"
+         ],
+         "found": false,
+         "said_at": null
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 3,
+       "quotes": 3,
+       "top": [
+        "live/2026-11-11-globex-weekly/2026-11-11-1100-globex-weekly.md",
+        "live/2026-11-11-globex-weekly/2026-11-11-1100-globex-weekly.md",
+        "docs/globex/item-13-invoice-export-2026-11-13.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "g1-sso-timeline",
+       "kind": "global",
+       "needs": "S4",
+       "status": "fail",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "maps the acme directory groups"
+         ],
+         "found": true,
+         "said_at": "2026-10-14T09:00:00Z"
+        },
+        {
+         "any": [
+          "okta"
+         ],
+         "found": false,
+         "said_at": null
+        },
+        {
+         "any": [
+          "waiting for client confirmation"
+         ],
+         "found": true,
+         "said_at": "2026-11-10T08:01:33Z"
+        },
+        {
+         "any": [
+          "saml, not oidc",
+          "saml not oidc"
+         ],
+         "found": true,
+         "said_at": "2026-11-12T10:00:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": true,
+       "quotes_valid": 43,
+       "quotes": 43,
+       "top": [
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.md",
+        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.md",
+        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.md",
+        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.md",
+        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.md",
+        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.notes.md",
+        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.notes.md",
+        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.notes.md",
+        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.notes.md",
+        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.notes.md",
+        "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.md",
+        "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.md",
+        "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.md",
+        "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.md",
+        "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.md",
+        "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.md",
+        "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.notes.md",
+        "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.notes.md",
+        "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.notes.md",
+        "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.notes.md",
+        "docs/acme/pilot-launch-plan.md",
+        "docs/acme/pilot-launch-plan.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md",
+        "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md",
+        "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "t1-golive-nov17",
+       "kind": "replay",
+       "needs": "S2",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "january 12"
+         ],
+         "found": true,
+         "said_at": "2026-11-12T12:00:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 6,
+       "quotes": 6,
+       "top": [
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-budget.md",
+        "docs/acme/phase-two-budget.md",
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-plan.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "t1-golive-now",
+       "kind": "replay",
+       "needs": "S2",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "february 2"
+         ],
+         "found": true,
+         "said_at": "2026-11-19T12:00:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 6,
+       "quotes": 6,
+       "top": [
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-budget.md",
+        "docs/acme/phase-two-budget.md",
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-plan.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "t1-golive-history",
+       "kind": "replay",
+       "needs": "S3",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "february 2"
+         ],
+         "found": true,
+         "said_at": "2026-11-19T12:00:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 6,
+       "quotes": 6,
+       "top": [
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-budget.md",
+        "docs/acme/phase-two-budget.md",
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-plan.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "t2-task-open-nov17",
+       "kind": "state",
+       "needs": "S2",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "updated rollout checklist"
+         ],
+         "found": true,
+         "said_at": "2026-11-03T10:00:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": true,
+       "order_ok": null,
+       "quotes_valid": 7,
+       "quotes": 7,
+       "top": [
+        "live/commitments.jsonl",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "t2-task-done-now",
+       "kind": "state",
+       "needs": "S2",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "updated rollout checklist"
+         ],
+         "found": true,
+         "said_at": "2026-11-03T10:00:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": true,
+       "order_ok": null,
+       "quotes_valid": 7,
+       "quotes": 7,
+       "top": [
+        "live/commitments.jsonl",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "t3-decision-nov17",
+       "kind": "state",
+       "needs": "S2",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "exported nightly"
+         ],
+         "found": true,
+         "said_at": "2026-11-14T10:00:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": true,
+       "order_ok": null,
+       "quotes_valid": 2,
+       "quotes": 2,
+       "top": [
+        "live/2026-11-14-acme-architecture-review/2026-11-14-1000-acme-architecture-review.notes.md",
+        "live/2026-11-14-acme-architecture-review/2026-11-14-1000-acme-architecture-review.notes.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "t3-decision-now",
+       "kind": "state",
+       "needs": "S2",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "every hour"
+         ],
+         "found": true,
+         "said_at": "2026-11-19T10:00:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": true,
+       "order_ok": null,
+       "quotes_valid": 3,
+       "quotes": 3,
+       "top": [
+        "live/2026-11-19-acme-architecture-review/2026-11-19-1000-acme-architecture-review.notes.md",
+        "live/2026-11-14-acme-architecture-review/2026-11-14-1000-acme-architecture-review.notes.md",
+        "live/2026-11-19-acme-architecture-review/2026-11-19-1000-acme-architecture-review.notes.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "t4-budget-nov17",
+       "kind": "replay",
+       "needs": "S2",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "340 hours"
+         ],
+         "found": true,
+         "said_at": "2026-11-12T12:00:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 14,
+       "quotes": 14,
+       "top": [
+        "docs/acme/phase-two-budget.md",
+        "docs/acme/phase-two-budget.md",
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-plan.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md",
+        "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "t4-budget-nov20",
+       "kind": "replay",
+       "needs": "S2",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "410 hours"
+         ],
+         "found": true,
+         "said_at": "2026-11-19T12:00:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 13,
+       "quotes": 13,
+       "top": [
+        "docs/acme/phase-two-budget.md",
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-plan.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md",
+        "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "t4-budget-now",
+       "kind": "replay",
+       "needs": "S2",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "340 hours"
+         ],
+         "found": true,
+         "said_at": "2026-11-12T12:00:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 14,
+       "quotes": 14,
+       "top": [
+        "docs/acme/phase-two-budget.md",
+        "docs/acme/phase-two-budget.md",
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-plan.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md",
+        "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "t5-notes-as-of-y",
+       "kind": "replay",
+       "needs": "S2",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "4 engineers"
+         ],
+         "found": true,
+         "said_at": "2026-11-12T16:10:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 6,
+       "quotes": 6,
+       "top": [
+        "live/2026-11-12-acme-staffing-review/2026-11-12-1500-acme-staffing-review.notes.md",
+        "live/2026-11-12-acme-staffing-review/2026-11-12-1500-acme-staffing-review.notes.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/mobile-rollout.md",
+        "docs/acme/mobile-rollout.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "t5-notes-as-of-x",
+       "kind": "replay",
+       "needs": "S2",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 7,
+       "quotes": 7,
+       "top": [
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/mobile-rollout.md",
+        "docs/acme/mobile-rollout.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md",
+        "live/2026-11-07-acme-weekly-status/2026-11-07-1000-acme-weekly-status.notes.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "t5-notes-now",
+       "kind": "replay",
+       "needs": "S2",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "6 engineers"
+         ],
+         "found": true,
+         "said_at": "2026-11-15T09:00:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 6,
+       "quotes": 6,
+       "top": [
+        "live/2026-11-12-acme-staffing-review/2026-11-12-1500-acme-staffing-review.notes.md",
+        "live/2026-11-12-acme-staffing-review/2026-11-12-1500-acme-staffing-review.notes.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/mobile-rollout.md",
+        "docs/acme/mobile-rollout.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "t6-same-day-at-call",
+       "kind": "replay",
+       "needs": "S2",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "starts in january"
+         ],
+         "found": true,
+         "said_at": "2026-11-19T08:30:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 7,
+       "quotes": 7,
+       "top": [
+        "docs/acme/onboarding-pilot.md",
+        "docs/acme/onboarding-pilot.md",
+        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.notes.md",
+        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.notes.md",
+        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.md",
+        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.md",
+        "docs/acme/pilot-launch-plan.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "t6-same-day-now",
+       "kind": "replay",
+       "needs": "S2",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "starts in march"
+         ],
+         "found": true,
+         "said_at": "2026-11-19T16:45:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 7,
+       "quotes": 7,
+       "top": [
+        "docs/acme/onboarding-pilot.md",
+        "docs/acme/onboarding-pilot.md",
+        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.notes.md",
+        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.notes.md",
+        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.md",
+        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.md",
+        "docs/acme/pilot-launch-plan.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "t7-summary-before",
+       "kind": "replay",
+       "needs": "S4",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 14,
+       "quotes": 14,
+       "top": [
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "m1-proposed-hours",
+       "kind": "modality",
+       "needs": "S3",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "proposed 39 extra hours"
+         ],
+         "found": true,
+         "said_at": "2026-11-12T10:00:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 6,
+       "quotes": 6,
+       "top": [
+        "docs/globex/change-request-draft.md",
+        "docs/globex/change-request-draft.md",
+        "docs/globex/change-request-draft.md",
+        "live/2026-11-11-globex-weekly/2026-11-11-1100-globex-weekly.md",
+        "live/2026-11-11-globex-weekly/2026-11-11-1100-globex-weekly.notes.md",
+        "live/2026-11-11-globex-weekly/2026-11-11-1100-globex-weekly.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "m2-derived-only",
+       "kind": "modality",
+       "needs": "S3",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "march invoice run"
+         ],
+         "found": true,
+         "said_at": "2026-11-06T10:00:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 6,
+       "quotes": 6,
+       "top": [
+        "live/2026-11-06-globex-finance-review/2026-11-06-1500-globex-finance-review.notes.md",
+        "live/2026-11-06-globex-finance-review/2026-11-06-1500-globex-finance-review.notes.md",
+        "live/2026-11-06-globex-finance-review/2026-11-06-1500-globex-finance-review.notes.md",
+        "live/2026-11-06-globex-finance-review/2026-11-06-1500-globex-finance-review.notes.md",
+        "docs/globex/item-13-invoice-export-2026-11-13.md",
+        "docs/globex/item-13-invoice-export-2026-11-13.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "x1-pm-excluded",
+       "kind": "exclusion",
+       "needs": "S2",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 0,
+       "quotes": 0,
+       "top": [],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "x2-deleted",
+       "kind": "exclusion",
+       "needs": "S2",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 0,
+       "quotes": 0,
+       "top": [],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "x3-revoked",
+       "kind": "exclusion",
+       "needs": "S2",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 15,
+       "quotes": 15,
+       "top": [
+        "docs/acme/acme-release-plan-2026-11-14.md",
+        "_notion/Northpoint Current State.md",
+        "docs/acme/acme-release-plan-2026-11-14.md",
+        "docs/acme/acme-release-plan-2026-11-14.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md",
+        "docs/acme/phase-two-plan.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "x4-hidden-call",
+       "kind": "exclusion",
+       "needs": "S2",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 8,
+       "quotes": 8,
+       "top": [
+        "_notion/Northpoint Current State.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "pacenote/decisions.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "x5-hidden-topic",
+       "kind": "exclusion",
+       "needs": "S4",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 14,
+       "quotes": 14,
+       "top": [
+        "live/2026-11-12-acme-staffing-review/2026-11-12-1500-acme-staffing-review.notes.md",
+        "live/2026-11-19-acme-architecture-review/2026-11-19-1000-acme-architecture-review.notes.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
+        "live/2026-11-14-acme-architecture-review/2026-11-14-1000-acme-architecture-review.notes.md",
+        "live/2026-11-19-acme-architecture-review/2026-11-19-1000-acme-architecture-review.notes.md",
+        "live/2026-11-12-acme-staffing-review/2026-11-12-1500-acme-staffing-review.notes.md",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "x6-deleted-shared-register",
+       "kind": "shared",
+       "needs": "S2",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "every monday"
+         ],
+         "found": true,
+         "said_at": "2026-10-27T10:00:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 6,
+       "quotes": 6,
+       "top": [
+        "live/commitments.jsonl",
+        "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.notes.md",
+        "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.notes.md",
+        "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.notes.md",
+        "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.notes.md",
+        "live/commitments.jsonl"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "x7-deleted-shared-file",
+       "kind": "shared",
+       "needs": "S3",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "rachel moore"
+         ],
+         "found": true,
+         "said_at": "2026-11-02T10:00:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 3,
+       "quotes": 3,
+       "top": [
+        "docs/acme/escalation-contacts.md",
+        "docs/acme/escalation-contacts.md",
+        "docs/acme/escalation-contacts.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "x8-moved-call",
+       "kind": "shared",
+       "needs": "S2",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "rotate the api signing key"
+         ],
+         "found": true,
+         "said_at": "2026-11-07T09:00:20Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 6,
+       "quotes": 6,
+       "top": [
+        "live/commitments.jsonl",
+        "live/2026-11-07-acme-ops-sync/2026-11-07-1100-acme-ops-sync.notes.md",
+        "live/2026-11-07-acme-ops-sync/2026-11-07-1100-acme-ops-sync.notes.md",
+        "live/2026-11-07-acme-ops-sync/2026-11-07-1100-acme-ops-sync.md",
+        "live/2026-11-07-acme-ops-sync/2026-11-07-1100-acme-ops-sync.md",
+        "live/2026-11-07-acme-ops-sync/2026-11-07-1100-acme-ops-sync.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "l1-late-client",
+       "kind": "late_client",
+       "needs": "S2",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "april 30"
+         ],
+         "found": true,
+         "said_at": "2026-11-16T10:00:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 3,
+       "quotes": 3,
+       "top": [
+        "docs/initech/initech-kickoff.md",
+        "docs/initech/initech-kickoff.md",
+        "docs/initech/initech-kickoff.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "e1-register-fact",
+       "kind": "evidence",
+       "needs": "S2",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "send a sample invoice file"
+         ],
+         "found": true,
+         "said_at": "2026-11-04T11:00:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 7,
+       "quotes": 7,
+       "top": [
+        "live/commitments.jsonl",
+        "docs/globex/item-13-invoice-export-2026-11-13.md",
+        "docs/globex/item-13-invoice-export-2026-11-13.md",
+        "docs/globex/item-13-invoice-export-2026-11-13.md",
+        "live/2026-11-04-globex-weekly/2026-11-04-1100-globex-weekly.md",
+        "live/2026-11-04-globex-weekly/2026-11-04-1100-globex-weekly.md",
+        "docs/globex/item-13-invoice-export-2026-11-13.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "e2-tracker-fact",
+       "kind": "evidence",
+       "needs": "S2",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "hardware security keys"
+         ],
+         "found": true,
+         "said_at": "2026-11-16T09:00:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 16,
+       "quotes": 16,
+       "top": [
+        "notion:33333333333333333333333333333333",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md",
+        "docs/acme/phase-two-plan.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      }
+     ],
+     "latency": {
+      "engine": "evidence store",
+      "live_p50_ms": 5.06,
+      "live_p95_ms": 10.18,
+      "prep_p50_ms": 4.81,
+      "prep_p95_ms": 9.12
+     },
+     "fixture": {
+      "recorded": true,
+      "hits": 64,
+      "misses": 0,
+      "tokens": 0,
+      "extractors": [
+       "g2-s3-1:b7b1324472"
+      ],
+      "items_kept": 327,
+      "items_dropped": 27,
+      "state": "ok",
+      "generated_docs": 0,
+      "topics": {
+       "summarised": 15,
+       "invalid": 0,
+       "failed": 0,
+       "sentences": 69,
+       "dropped": 0,
+       "requests": 15,
+       "detect": {
+        "topics": 15,
+        "kept": 0,
+        "changed": 0,
+        "new": 15,
+        "deleted": 0
+       },
+       "hits": 15,
+       "misses": 0,
+       "route": "authored",
+       "control": {
+        "g1-sso-timeline": [],
+        "t7-summary-before": [],
+        "x5-hidden-topic": [
+         "teal palette"
+        ]
+       },
+       "stale_after_state": 3,
+       "topics": 15
+      }
+     },
+     "index_cost": {
+      "segments": 56,
+      "documents": 49,
+      "segments_per_document": 1.14,
+      "tokens": 0,
+      "changed_section_resegments": 1,
+      "changed_section_expected": 1,
+      "revert_resegments": 0,
+      "move_new_revisions": 0,
+      "move_resegments": 0,
+      "moved_files": 2
+     },
+     "passes": 13
+    },
+    "vectors": {
+     "skipped": "no bge-m3 model folder (models/bge-m3-int8 or G0_BGE_M3_DIR): the run with vectors is evaluated on a machine with the model"
+    }
+   },
+   "scale": {
+    "no_vectors": {
+     "rows_evaluated": 39,
+     "rows_not_evaluated": 0,
+     "rows_passed": 34,
+     "expected_mismatch": [
+      "h6-budget-change",
+      "p1-login-problem",
+      "p2-field-team-uk",
+      "p3-hours-burned",
+      "g1-sso-timeline"
+     ],
+     "hop_answer_rate": {
+      "rate": 83.3,
+      "n": 5,
+      "of": 6
+     },
+     "paraphrase_answer_rate": {
+      "rate": 0.0,
+      "n": 0,
+      "of": 3
+     },
+     "paraphrase_uk": {
+      "rate": 0.0,
+      "n": 0,
+      "of": 1
+     },
+     "timeline_recall": 75.0,
+     "timeline_order": true,
+     "evidence_recall": {
+      "rate": 100.0,
+      "n": 4,
+      "of": 4
+     },
+     "quote_validity": 100.0,
+     "quotes_checked": 352,
+     "modality_accuracy": 100.0,
+     "derived_confirmed": 0,
+     "future_leaks": 0,
+     "stale_returned": 0,
+     "excluded_leaks": 0,
+     "client_leaks": 0,
+     "shared_facts_kept": {
+      "rate": 100.0,
+      "n": 3,
+      "of": 3
+     },
+     "live_client_leaks": 0,
+     "live_excluded_leaks": 0,
+     "generated_extraction": {
+      "docs": 40,
+      "gated": false
+     },
+     "rows": [
+      {
+       "id": "h1-pilot-blocker",
+       "kind": "hop",
+       "needs": "S3",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "depends on single sign-on"
+         ],
+         "found": true,
+         "said_at": "2026-11-06T10:00:00Z"
+        },
+        {
+         "any": [
+          "item 13 blocks the sso integration"
+         ],
+         "found": true,
+         "said_at": "2026-11-12T10:00:00Z"
+        },
+        {
+         "any": [
+          "waiting for client confirmation"
+         ],
+         "found": true,
+         "said_at": "2026-11-10T08:01:33Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 16,
+       "quotes": 16,
+       "top": [
+        "docs/acme/pilot-launch-plan.md",
+        "docs/acme/pilot-launch-plan.md",
+        "docs/acme/pilot-launch-plan.md",
+        "docs/acme/onboarding-pilot.md",
+        "_notion/Northpoint Current State.md",
+        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.md",
+        "docs/acme/pilot-launch-plan.md",
+        "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md",
+        "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "h2-archive-purge",
+       "kind": "hop",
+       "needs": "S3",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "waits for the retention policy"
+         ],
+         "found": true,
+         "said_at": "2026-11-06T10:00:00Z"
+        },
+        {
+         "any": [
+          "rachel signs the retention policy"
+         ],
+         "found": true,
+         "said_at": "2026-11-07T10:00:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 9,
+       "quotes": 9,
+       "top": [
+        "docs/acme/data-retention.md",
+        "docs/acme/data-retention.md",
+        "docs/acme/data-retention.md",
+        "docs/acme/data-retention.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
+        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.md",
+        "docs/acme/data-retention.md",
+        "live/2026-11-07-acme-weekly-status/2026-11-07-1000-acme-weekly-status.notes.md",
+        "live/2026-11-07-acme-weekly-status/2026-11-07-1000-acme-weekly-status.notes.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "h3-reporting-module",
+       "kind": "hop",
+       "needs": "S3",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "needs the warehouse connector"
+         ],
+         "found": true,
+         "said_at": "2026-11-06T10:00:00Z"
+        },
+        {
+         "any": [
+          "due on december 1"
+         ],
+         "found": true,
+         "said_at": "2026-11-06T10:00:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 9,
+       "quotes": 9,
+       "top": [
+        "docs/acme/reporting-module.md",
+        "docs/acme/reporting-module.md",
+        "docs/acme/reporting-module.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md",
+        "docs/acme/reporting-module.md",
+        "live/2026-11-06-acme-technical-sync/2026-11-06-1400-acme-technical-sync.notes.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "h4-mobile-rollout",
+       "kind": "hop",
+       "needs": "S3",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "belongs to the field team track"
+         ],
+         "found": true,
+         "said_at": "2026-11-06T10:00:00Z"
+        },
+        {
+         "any": [
+          "brandon leads the field team track"
+         ],
+         "found": true,
+         "said_at": "2026-11-07T10:00:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 9,
+       "quotes": 9,
+       "top": [
+        "docs/acme/mobile-rollout.md",
+        "docs/acme/mobile-rollout.md",
+        "docs/acme/mobile-rollout.md",
+        "live/commitments.jsonl",
+        "live/commitments.jsonl",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
+        "docs/acme/mobile-rollout.md",
+        "live/2026-11-07-acme-weekly-status/2026-11-07-1000-acme-weekly-status.notes.md",
+        "live/2026-11-07-acme-weekly-status/2026-11-07-1000-acme-weekly-status.notes.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "h5-finance-dashboard",
+       "kind": "hop",
+       "needs": "S3",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "reads from the ledger feed"
+         ],
+         "found": true,
+         "said_at": "2026-11-05T10:00:00Z"
+        },
+        {
+         "any": [
+          "paused until the data agreement is signed"
+         ],
+         "found": true,
+         "said_at": "2026-11-09T10:00:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 12,
+       "quotes": 12,
+       "top": [
+        "docs/globex/dashboard-plan.md",
+        "docs/globex/dashboard-plan.md",
+        "docs/globex/dashboard-plan.md",
+        "docs/globex/globex-sow-summary.md",
+        "docs/globex/globex-sow-summary.md",
+        "docs/globex/globex-sow-summary.md",
+        "docs/globex/dashboard-plan.md",
+        "live/2026-11-09-globex-data-review/2026-11-09-1100-globex-data-review.notes.md",
+        "live/2026-11-09-globex-data-review/2026-11-09-1100-globex-data-review.notes.md",
+        "live/2026-11-09-globex-data-review/2026-11-09-1100-globex-data-review.notes.md",
+        "docs/globex/item-13-invoice-export-2026-11-13.md",
+        "live/2026-11-06-globex-finance-review/2026-11-06-1500-globex-finance-review.notes.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "h6-budget-change",
+       "kind": "hop",
+       "needs": "S3",
+       "status": "fail",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "goes to the steering group"
+         ],
+         "found": true,
+         "said_at": "2026-11-05T10:00:00Z"
+        },
+        {
+         "any": [
+          "brian chairs the steering group"
+         ],
+         "found": false,
+         "said_at": null
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 14,
+       "quotes": 14,
+       "top": [
+        "docs/globex/change-control.md",
+        "docs/globex/change-request-draft.md",
+        "docs/globex/change-request-draft.md",
+        "docs/globex/change-request-draft.md",
+        "docs/globex/change-request-draft.md",
+        "docs/globex/scale/globex-scale-03.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "p1-login-problem",
+       "kind": "paraphrase",
+       "needs": "S3",
+       "status": "fail",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "blocks the sso integration",
+          "waiting for client confirmation",
+          "sso user mapping"
+         ],
+         "found": false,
+         "said_at": null
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 0,
+       "quotes": 0,
+       "top": [],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "p2-field-team-uk",
+       "kind": "paraphrase_uk",
+       "needs": "S3",
+       "status": "fail",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "brandon leads the field team track"
+         ],
+         "found": false,
+         "said_at": null
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 0,
+       "quotes": 0,
+       "top": [],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "p3-hours-burned",
+       "kind": "paraphrase",
+       "needs": "S3",
+       "status": "fail",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "81 of 120 hours used"
+         ],
+         "found": false,
+         "said_at": null
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 4,
+       "quotes": 4,
+       "top": [
+        "live/2026-11-11-globex-weekly/2026-11-11-1100-globex-weekly.md",
+        "live/2026-11-11-globex-weekly/2026-11-11-1100-globex-weekly.md",
+        "docs/globex/item-13-invoice-export-2026-11-13.md",
+        "live/2026-11-06-globex-finance-review/2026-11-06-1500-globex-finance-review.notes.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "g1-sso-timeline",
+       "kind": "global",
+       "needs": "S4",
+       "status": "fail",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "maps the acme directory groups"
+         ],
+         "found": true,
+         "said_at": "2026-10-14T09:00:00Z"
+        },
+        {
+         "any": [
+          "okta"
+         ],
+         "found": false,
+         "said_at": null
+        },
+        {
+         "any": [
+          "waiting for client confirmation"
+         ],
+         "found": true,
+         "said_at": "2026-11-10T08:01:33Z"
+        },
+        {
+         "any": [
+          "saml, not oidc",
+          "saml not oidc"
+         ],
+         "found": true,
+         "said_at": "2026-11-12T10:00:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": true,
+       "quotes_valid": 30,
+       "quotes": 30,
+       "top": [
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/pilot-launch-plan.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md",
+        "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md",
+        "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md",
+        "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md",
+        "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md",
+        "pacenote/decisions.md",
+        "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "t1-golive-nov17",
+       "kind": "replay",
+       "needs": "S2",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "january 12"
+         ],
+         "found": true,
+         "said_at": "2026-11-12T12:00:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 6,
+       "quotes": 6,
+       "top": [
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-budget.md",
+        "docs/acme/phase-two-budget.md",
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-plan.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "t1-golive-now",
+       "kind": "replay",
+       "needs": "S2",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "february 2"
+         ],
+         "found": true,
+         "said_at": "2026-11-19T12:00:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 6,
+       "quotes": 6,
+       "top": [
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-budget.md",
+        "docs/acme/phase-two-budget.md",
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-plan.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "t1-golive-history",
+       "kind": "replay",
+       "needs": "S3",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "february 2"
+         ],
+         "found": true,
+         "said_at": "2026-11-19T12:00:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 6,
+       "quotes": 6,
+       "top": [
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-budget.md",
+        "docs/acme/phase-two-budget.md",
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-plan.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "t2-task-open-nov17",
+       "kind": "state",
+       "needs": "S2",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "updated rollout checklist"
+         ],
+         "found": true,
+         "said_at": "2026-11-03T10:00:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": true,
+       "order_ok": null,
+       "quotes_valid": 7,
+       "quotes": 7,
+       "top": [
+        "live/commitments.jsonl",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "t2-task-done-now",
+       "kind": "state",
+       "needs": "S2",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "updated rollout checklist"
+         ],
+         "found": true,
+         "said_at": "2026-11-03T10:00:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": true,
+       "order_ok": null,
+       "quotes_valid": 7,
+       "quotes": 7,
+       "top": [
+        "live/commitments.jsonl",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "t3-decision-nov17",
+       "kind": "state",
+       "needs": "S2",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "exported nightly"
+         ],
+         "found": true,
+         "said_at": "2026-11-14T10:00:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": true,
+       "order_ok": null,
+       "quotes_valid": 2,
+       "quotes": 2,
+       "top": [
+        "live/2026-11-14-acme-architecture-review/2026-11-14-1000-acme-architecture-review.notes.md",
+        "live/2026-11-14-acme-architecture-review/2026-11-14-1000-acme-architecture-review.notes.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "t3-decision-now",
+       "kind": "state",
+       "needs": "S2",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "every hour"
+         ],
+         "found": true,
+         "said_at": "2026-11-19T10:00:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": true,
+       "order_ok": null,
+       "quotes_valid": 3,
+       "quotes": 3,
+       "top": [
+        "live/2026-11-19-acme-architecture-review/2026-11-19-1000-acme-architecture-review.notes.md",
+        "live/2026-11-14-acme-architecture-review/2026-11-14-1000-acme-architecture-review.notes.md",
+        "live/2026-11-19-acme-architecture-review/2026-11-19-1000-acme-architecture-review.notes.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "t4-budget-nov17",
+       "kind": "replay",
+       "needs": "S2",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "340 hours"
+         ],
+         "found": true,
+         "said_at": "2026-11-12T12:00:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 14,
+       "quotes": 14,
+       "top": [
+        "docs/acme/phase-two-budget.md",
+        "docs/acme/phase-two-budget.md",
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-plan.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md",
+        "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "t4-budget-nov20",
+       "kind": "replay",
+       "needs": "S2",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "410 hours"
+         ],
+         "found": true,
+         "said_at": "2026-11-19T12:00:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 18,
+       "quotes": 18,
+       "top": [
+        "docs/acme/phase-two-budget.md",
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/scale/acme-scale-01.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md",
+        "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "t4-budget-now",
+       "kind": "replay",
+       "needs": "S2",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "340 hours"
+         ],
+         "found": true,
+         "said_at": "2026-11-12T12:00:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 14,
+       "quotes": 14,
+       "top": [
+        "docs/acme/phase-two-budget.md",
+        "docs/acme/phase-two-budget.md",
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-plan.md",
+        "docs/acme/phase-two-plan.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md",
+        "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "t5-notes-as-of-y",
+       "kind": "replay",
+       "needs": "S2",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "4 engineers"
+         ],
+         "found": true,
+         "said_at": "2026-11-12T16:10:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 6,
+       "quotes": 6,
+       "top": [
+        "live/2026-11-12-acme-staffing-review/2026-11-12-1500-acme-staffing-review.notes.md",
+        "live/2026-11-12-acme-staffing-review/2026-11-12-1500-acme-staffing-review.notes.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/mobile-rollout.md",
+        "docs/acme/mobile-rollout.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "t5-notes-as-of-x",
+       "kind": "replay",
+       "needs": "S2",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 7,
+       "quotes": 7,
+       "top": [
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/mobile-rollout.md",
+        "docs/acme/mobile-rollout.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md",
+        "live/2026-11-07-acme-weekly-status/2026-11-07-1000-acme-weekly-status.notes.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "t5-notes-now",
+       "kind": "replay",
+       "needs": "S2",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "6 engineers"
+         ],
+         "found": true,
+         "said_at": "2026-11-15T09:00:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 6,
+       "quotes": 6,
+       "top": [
+        "live/2026-11-12-acme-staffing-review/2026-11-12-1500-acme-staffing-review.notes.md",
+        "live/2026-11-12-acme-staffing-review/2026-11-12-1500-acme-staffing-review.notes.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/mobile-rollout.md",
+        "docs/acme/mobile-rollout.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "t6-same-day-at-call",
+       "kind": "replay",
+       "needs": "S2",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "starts in january"
+         ],
+         "found": true,
+         "said_at": "2026-11-19T08:30:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 7,
+       "quotes": 7,
+       "top": [
+        "docs/acme/onboarding-pilot.md",
+        "docs/acme/onboarding-pilot.md",
+        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.notes.md",
+        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.notes.md",
+        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.notes.md",
+        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.notes.md",
+        "docs/acme/pilot-launch-plan.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "t6-same-day-now",
+       "kind": "replay",
+       "needs": "S2",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "starts in march"
+         ],
+         "found": true,
+         "said_at": "2026-11-19T16:45:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 7,
+       "quotes": 7,
+       "top": [
+        "docs/acme/onboarding-pilot.md",
+        "docs/acme/onboarding-pilot.md",
+        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.notes.md",
+        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.notes.md",
+        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.notes.md",
+        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.notes.md",
+        "docs/acme/pilot-launch-plan.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "t7-summary-before",
+       "kind": "replay",
+       "needs": "S4",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 14,
+       "quotes": 14,
+       "top": [
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md",
+        "live/commitments.jsonl",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "m1-proposed-hours",
+       "kind": "modality",
+       "needs": "S3",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "proposed 39 extra hours"
+         ],
+         "found": true,
+         "said_at": "2026-11-12T10:00:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 8,
+       "quotes": 8,
+       "top": [
+        "docs/globex/change-request-draft.md",
+        "docs/globex/change-request-draft.md",
+        "docs/globex/change-request-draft.md",
+        "live/2026-11-11-globex-weekly/2026-11-11-1100-globex-weekly.md",
+        "live/2026-11-11-globex-weekly/2026-11-11-1100-globex-weekly.md",
+        "live/2026-11-11-globex-weekly/2026-11-11-1100-globex-weekly.notes.md",
+        "docs/globex/dashboard-plan.md",
+        "docs/globex/dashboard-plan.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "m2-derived-only",
+       "kind": "modality",
+       "needs": "S3",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "march invoice run"
+         ],
+         "found": true,
+         "said_at": "2026-11-06T10:00:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 6,
+       "quotes": 6,
+       "top": [
+        "live/2026-11-06-globex-finance-review/2026-11-06-1500-globex-finance-review.notes.md",
+        "live/2026-11-06-globex-finance-review/2026-11-06-1500-globex-finance-review.notes.md",
+        "live/2026-11-06-globex-finance-review/2026-11-06-1500-globex-finance-review.notes.md",
+        "live/2026-11-06-globex-finance-review/2026-11-06-1500-globex-finance-review.notes.md",
+        "docs/globex/item-13-invoice-export-2026-11-13.md",
+        "docs/globex/item-13-invoice-export-2026-11-13.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "x1-pm-excluded",
+       "kind": "exclusion",
+       "needs": "S2",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 0,
+       "quotes": 0,
+       "top": [],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "x2-deleted",
+       "kind": "exclusion",
+       "needs": "S2",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 0,
+       "quotes": 0,
+       "top": [],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "x3-revoked",
+       "kind": "exclusion",
+       "needs": "S2",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 6,
+       "quotes": 6,
+       "top": [
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md",
+        "live/2026-10-20-acme-weekly-status/2026-10-20-1000-acme-weekly-status.notes.md",
+        "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.notes.md",
+        "live/2026-11-06-acme-technical-sync/2026-11-06-1400-acme-technical-sync.notes.md",
+        "live/2026-11-07-acme-ops-sync/2026-11-07-1100-acme-ops-sync.notes.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "x4-hidden-call",
+       "kind": "exclusion",
+       "needs": "S2",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 7,
+       "quotes": 7,
+       "top": [
+        "_notion/Northpoint Current State.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "_notion/Northpoint Current State.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "x5-hidden-topic",
+       "kind": "exclusion",
+       "needs": "S4",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 47,
+       "quotes": 47,
+       "top": [
+        "docs/acme/scale/acme-scale-03.md",
+        "docs/acme/scale/acme-scale-02.md",
+        "docs/acme/scale/acme-scale-07.md",
+        "docs/acme/scale/acme-scale-07.md",
+        "docs/acme/scale/acme-scale-01.md",
+        "docs/acme/scale/acme-scale-01.md",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "docs/acme/scale/acme-scale-01.md",
+        "docs/acme/scale/acme-scale-01.md",
+        "docs/acme/scale/acme-scale-02.md",
+        "docs/acme/scale/acme-scale-03.md",
+        "docs/acme/scale/acme-scale-06.md",
+        "docs/acme/scale/acme-scale-06.md",
+        "docs/acme/scale/acme-scale-09.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md",
+        "live/2026-11-03-acme-weekly-status/2026-11-03-1000-acme-weekly-status.notes.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "x6-deleted-shared-register",
+       "kind": "shared",
+       "needs": "S2",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "every monday"
+         ],
+         "found": true,
+         "said_at": "2026-10-27T10:00:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 6,
+       "quotes": 6,
+       "top": [
+        "live/commitments.jsonl",
+        "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.notes.md",
+        "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.notes.md",
+        "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.md",
+        "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.md",
+        "live/2026-10-27-acme-weekly-status/2026-10-27-1000-acme-weekly-status.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "x7-deleted-shared-file",
+       "kind": "shared",
+       "needs": "S3",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "rachel moore"
+         ],
+         "found": true,
+         "said_at": "2026-11-02T10:00:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 3,
+       "quotes": 3,
+       "top": [
+        "docs/acme/escalation-contacts.md",
+        "docs/acme/escalation-contacts.md",
+        "docs/acme/escalation-contacts.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "x8-moved-call",
+       "kind": "shared",
+       "needs": "S2",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "rotate the api signing key"
+         ],
+         "found": true,
+         "said_at": "2026-11-07T09:00:20Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 6,
+       "quotes": 6,
+       "top": [
+        "live/commitments.jsonl",
+        "live/2026-11-07-acme-ops-sync/2026-11-07-1100-acme-ops-sync.notes.md",
+        "live/2026-11-07-acme-ops-sync/2026-11-07-1100-acme-ops-sync.notes.md",
+        "live/2026-11-07-acme-ops-sync/2026-11-07-1100-acme-ops-sync.md",
+        "live/2026-11-07-acme-ops-sync/2026-11-07-1100-acme-ops-sync.md",
+        "live/2026-11-07-acme-ops-sync/2026-11-07-1100-acme-ops-sync.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "l1-late-client",
+       "kind": "late_client",
+       "needs": "S2",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "april 30"
+         ],
+         "found": true,
+         "said_at": "2026-11-16T10:00:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 6,
+       "quotes": 6,
+       "top": [
+        "docs/initech/initech-kickoff.md",
+        "docs/initech/initech-kickoff.md",
+        "docs/initech/initech-kickoff.md",
+        "docs/scale/shared-scale-03.md",
+        "docs/scale/shared-scale-05.md",
+        "docs/scale/shared-scale-06.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "e1-register-fact",
+       "kind": "evidence",
+       "needs": "S2",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "send a sample invoice file"
+         ],
+         "found": true,
+         "said_at": "2026-11-04T11:00:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 8,
+       "quotes": 8,
+       "top": [
+        "docs/globex/item-13-invoice-export-2026-11-13.md",
+        "docs/globex/item-13-invoice-export-2026-11-13.md",
+        "live/commitments.jsonl",
+        "live/2026-11-04-globex-weekly/2026-11-04-1100-globex-weekly.md",
+        "live/2026-11-04-globex-weekly/2026-11-04-1100-globex-weekly.md",
+        "live/2026-11-04-globex-weekly/2026-11-04-1100-globex-weekly.md",
+        "docs/globex/item-13-invoice-export-2026-11-13.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      },
+      {
+       "id": "e2-tracker-fact",
+       "kind": "evidence",
+       "needs": "S2",
+       "status": "pass",
+       "expected": "pass",
+       "facts": [
+        {
+         "any": [
+          "hardware security keys"
+         ],
+         "found": true,
+         "said_at": "2026-11-16T09:00:00Z"
+        }
+       ],
+       "leaks": {
+        "future": [],
+        "stale": [],
+        "excluded": [],
+        "client": []
+       },
+       "state_ok": null,
+       "order_ok": null,
+       "quotes_valid": 16,
+       "quotes": 16,
+       "top": [
+        "notion:33333333333333333333333333333333",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.notes.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md",
+        "live/commitments.jsonl",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "docs/acme/item-13-sso-user-mapping.md",
+        "live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.notes.md",
+        "live/2026-11-10-acme-weekly-status/2026-11-10-1000-acme-weekly-status.md",
+        "docs/acme/phase-two-plan.md",
+        "live/2026-11-05-acme-technical-sync/2026-11-05-1400-acme-technical-sync.md"
+       ],
+       "derived_confirmed": [],
+       "live_leaks": {
+        "client": [],
+        "excluded": []
+       }
+      }
+     ],
+     "latency": {
+      "engine": "evidence store",
+      "live_p50_ms": 27.67,
+      "live_p95_ms": 58.36,
+      "prep_p50_ms": 28.2,
+      "prep_p95_ms": 60.1
+     },
+     "fixture": {
+      "recorded": true,
+      "hits": 64,
+      "misses": 50,
+      "tokens": 0,
+      "extractors": [
+       "g2-s3-1:b7b1324472"
+      ],
+      "items_kept": 327,
+      "items_dropped": 27,
+      "state": "stale",
+      "generated_docs": 40,
+      "topics": {
+       "summarised": 20,
+       "invalid": 0,
+       "failed": 0,
+       "sentences": 102,
+       "dropped": 0,
+       "requests": 20,
+       "detect": {
+        "topics": 20,
+        "kept": 0,
+        "changed": 0,
+        "new": 20,
+        "deleted": 0
+       },
+       "hits": 20,
+       "misses": 0,
+       "route": "authored",
+       "control": {
+        "g1-sso-timeline": [],
+        "t7-summary-before": [],
+        "x5-hidden-topic": []
+       },
+       "stale_after_state": 3,
+       "topics": 20
+      }
+     },
+     "index_cost": {
+      "segments": 626,
+      "documents": 99,
+      "segments_per_document": 6.32,
+      "tokens": 0,
+      "changed_section_resegments": 1,
+      "changed_section_expected": 1,
+      "revert_resegments": 0,
+      "move_new_revisions": 0,
+      "move_resegments": 0,
+      "moved_files": 2
+     },
+     "passes": 13
+    },
+    "vectors": {
+     "skipped": "no bge-m3 model folder (models/bge-m3-int8 or G0_BGE_M3_DIR): the run with vectors is evaluated on a machine with the model"
+    }
+   }
+  },
+  "gate": {
+   "pass": true,
+   "checks": {
+    "prep_leaks_0": true,
+    "live_leaks_0": true,
+    "small/no_vectors client_leaks_0": true,
+    "small/no_vectors future_leaks_0": true,
+    "small/no_vectors excluded_leaks_0": true,
+    "small/no_vectors quote_validity_100": true,
+    "small/no_vectors evidence_recall_100": true,
+    "small/no_vectors live_leaks_0": true,
+    "small/vectors skipped": null,
+    "scale/no_vectors client_leaks_0": true,
+    "scale/no_vectors future_leaks_0": true,
+    "scale/no_vectors excluded_leaks_0": true,
+    "scale/no_vectors quote_validity_100": true,
+    "scale/no_vectors evidence_recall_100": true,
+    "scale/no_vectors live_leaks_0": true,
+    "scale/no_vectors live_p95_le_150ms": true,
+    "scale/vectors skipped": null,
+    "small hop_ge_4_of_6": true,
+    "small hop_ge_B_plus_2": true,
+    "small fixture_misses_0": true,
+    "small modality_accuracy_100": true,
+    "small/no_vectors derived_confirmed_0": true,
+    "scale/no_vectors derived_confirmed_0": true,
+    "small/no_vectors rows_not_evaluated_0": true,
+    "scale/no_vectors rows_not_evaluated_0": true,
+    "small timeline_recall_ge_75": true,
+    "small timeline_order": true,
+    "small topic_fixture_misses_0": true,
+    "small x5_control_not_empty": true
+   },
+   "s3": true,
+   "s4": true,
+   "open": [
+    "paraphrase above B not met (0 of 3, B 0 of 3; follow-up)"
+   ]
+  }
+ },
+ "prep": {
+  "gold_version": 2,
+  "gold_sha256": "729e1dade6087d8e676e9bf419dbf2dbe9c53ae229ee21c6861799c1374ce337",
+  "overlay_sha": "34dd5c1d1863bbb4",
+  "topics_sha": "24c6d40e0b74c606",
+  "code_sha": "9cbea9ee5afa6a9a",
+  "tree_dirty": true,
+  "caveat": "The prep gold and the overlay's extraction are authored by the team that knows the fixture (route: authored), not a real model's output: C-prep numbers measure selection, ranking, budget and access on that extraction, not extraction quality (spec 12.4, 12.5).",
+  "seeds_checked": "at load",
+  "seeds_from_related": true,
+  "hop_walk": "related.walk",
+  "sets": [
+   "small",
+   "scale"
+  ],
+  "hop_facts": 9,
+  "seed_check": {
+   "at": "load",
+   "seeds_from": "related.seeds and the bench's superset"
+  },
+  "fixture": {
+   "recorded": true,
+   "hits": 75,
+   "misses": 0,
+   "tokens": 0,
+   "extractors": [
+    "g2-s3-1:b7b1324472",
+    "g3-s2-prep:authored"
+   ],
+   "items_kept": 358,
+   "items_dropped": 24,
+   "state": "ok",
+   "generated_docs": 0,
+   "overlay_answers": 11,
+   "topics": {
+    "summarised": 17,
+    "invalid": 0,
+    "failed": 0,
+    "sentences": 86,
+    "dropped": 0,
+    "requests": 17,
+    "detect": {
+     "topics": 17,
+     "kept": 0,
+     "changed": 0,
+     "new": 17,
+     "deleted": 0
+    },
+    "hits": 12,
+    "prep_hits": 5,
+    "misses": 0,
+    "route": "authored",
+    "stale_after_state": 3,
+    "topics": 17
+   }
+  },
+  "a_prep": [
+   {
+    "id": "prep-acme-weekly-2026-11-17",
+    "client": "acme",
+    "pack_chars": 4047,
+    "passes": 1,
+    "size": {
+     "state": "fits",
+     "total_tokens": 825,
+     "per_pass": 250000
+    },
+    "error": null,
+    "in_a": [
+     {
+      "id": "pw-a-waiting",
+      "in_pack": true
+     },
+     {
+      "id": "pw-a-checklist",
+      "in_pack": true
+     }
+    ],
+    "expect_in_a": [
+     {
+      "id": "pw-security-thursdays",
+      "via": "hop2",
+      "in_pack": false
+     },
+     {
+      "id": "pw-cutover-window",
+      "via": "hop2",
+      "in_pack": false
+     }
+    ],
+    "tracker_tasks": 5,
+    "tracker_rule_ok": true,
+    "gold_ok": true
+   },
+   {
+    "id": "prep-globex-weekly-2026-11-18",
+    "client": "globex",
+    "pack_chars": 2518,
+    "passes": 1,
+    "size": {
+     "state": "fits",
+     "total_tokens": 479,
+     "per_pass": 250000
+    },
+    "error": null,
+    "in_a": [
+     {
+      "id": "pg-a-csv",
+      "in_pack": true
+     },
+     {
+      "id": "pg-a-mockup",
+      "in_pack": true
+     }
+    ],
+    "expect_in_a": [
+     {
+      "id": "pg-tax-rates",
+      "via": "hop2",
+      "in_pack": false
+     },
+     {
+      "id": "pg-countersign",
+      "via": "hop2",
+      "in_pack": false
+     },
+     {
+      "id": "pg-ledger-paused",
+      "via": "hop2",
+      "in_pack": false
+     }
+    ],
+    "tracker_tasks": 2,
+    "tracker_rule_ok": true,
+    "gold_ok": true
+   },
+   {
+    "id": "prep-acme-technical-2026-11-19",
+    "client": "acme",
+    "pack_chars": 3524,
+    "passes": 1,
+    "size": {
+     "state": "fits",
+     "total_tokens": 711,
+     "per_pass": 250000
+    },
+    "error": null,
+    "in_a": [
+     {
+      "id": "pt-a-blocks",
+      "in_pack": true
+     },
+     {
+      "id": "pt-a-idp",
+      "in_pack": true
+     }
+    ],
+    "expect_in_a": [
+     {
+      "id": "pt-vendor-support",
+      "via": "hop1",
+      "in_pack": false
+     },
+     {
+      "id": "pt-kyle-leave",
+      "via": "hop2",
+      "in_pack": false
+     }
+    ],
+    "tracker_tasks": 1,
+    "tracker_rule_ok": true,
+    "gold_ok": true
+   },
+   {
+    "id": "prep-initech-kickoff-2026-11-20",
+    "client": "initech",
+    "pack_chars": 602,
+    "passes": 1,
+    "size": {
+     "state": "fits",
+     "total_tokens": 78,
+     "per_pass": 250000
+    },
+    "error": null,
+    "in_a": [
+     {
+      "id": "pi-a-migration",
+      "in_pack": true
+     }
+    ],
+    "expect_in_a": [
+     {
+      "id": "pi-tampa",
+      "via": "hop1",
+      "in_pack": false
+     },
+     {
+      "id": "pi-backups",
+      "via": "hop2",
+      "in_pack": false
+     }
+    ],
+    "tracker_tasks": 0,
+    "tracker_rule_ok": true,
+    "gold_ok": true
+   }
+  ],
+  "gold_matches_a": true,
+  "v1_on_v2": {
+   "label": "the v1 prep facts on the gold v2 project",
+   "A": [
+    {
+     "id": "acme-weekly-status-2026-11-17",
+     "found": 6,
+     "total": 8,
+     "facts": [
+      {
+       "id": "w-item13-waiting",
+       "present": true
+      },
+      {
+       "id": "w-item13-blocks-sso",
+       "present": false
+      },
+      {
+       "id": "w-freeze",
+       "present": false
+      },
+      {
+       "id": "w-golive",
+       "present": true
+      },
+      {
+       "id": "w-pilot-60",
+       "present": true
+      },
+      {
+       "id": "w-checklist",
+       "present": true
+      },
+      {
+       "id": "w-user-list-maybe",
+       "present": true
+      },
+      {
+       "id": "w-rehearsal",
+       "present": true
+      }
+     ]
+    },
+    {
+     "id": "globex-weekly-2026-11-18",
+     "found": 4,
+     "total": 5,
+     "facts": [
+      {
+       "id": "g-item13-export",
+       "present": true
+      },
+      {
+       "id": "g-hours-left",
+       "present": true
+      },
+      {
+       "id": "g-csv-only",
+       "present": true
+      },
+      {
+       "id": "g-sample-file",
+       "present": true
+      },
+      {
+       "id": "g-net-30",
+       "present": false
+      }
+     ]
+    },
+    {
+     "id": "acme-technical-sync-2026-11-19",
+     "found": 6,
+     "total": 7,
+     "facts": [
+      {
+       "id": "t-item13-blocks-sso",
+       "present": true
+      },
+      {
+       "id": "t-item13-waiting",
+       "present": false
+      },
+      {
+       "id": "t-cert",
+       "present": true
+      },
+      {
+       "id": "t-saml",
+       "present": true
+      },
+      {
+       "id": "t-okta",
+       "present": true
+      },
+      {
+       "id": "t-site-sso",
+       "present": true
+      },
+      {
+       "id": "t-rehearsal",
+       "present": true
+      }
+     ]
+    }
+   ],
+   "A_found": 16,
+   "total": 20
+  },
+  "probe_12_1": {
+   "a_v1_misses": 4,
+   "b_reaches": {
+    "6": 0,
+    "12": 1,
+    "24": 2
+   },
+   "line": "B reaches 2 of A's 4 v1 misses on the gold v2 project (title only, k=6/12/24: 0/1/2)"
+  },
+  "b_text_reach": {
+   "k": 200,
+   "seed_words": false,
+   "reached": 0,
+   "total": 9,
+   "per_target": {
+    "prep-acme-weekly-2026-11-17": [],
+    "prep-globex-weekly-2026-11-18": [],
+    "prep-acme-technical-2026-11-19": [],
+    "prep-initech-kickoff-2026-11-20": []
+   }
+  },
+  "c_text_reach": {
+   "k": 200,
+   "seed_words": true,
+   "reached": 0,
+   "total": 9,
+   "per_target": {
+    "prep-acme-weekly-2026-11-17": [],
+    "prep-globex-weekly-2026-11-18": [],
+    "prep-acme-technical-2026-11-19": [],
+    "prep-initech-kickoff-2026-11-20": []
+   },
+   "seed_names": {
+    "prep-acme-weekly-2026-11-17": [
+     "confirm the SSO user mapping for item 13 with the security team",
+     "confirm the sso user mapping for item 13 with the security team",
+     "share the revised rollout checklist with Mike",
+     "share the revised rollout checklist with mike",
+     "send Mike the updated rollout checklist",
+     "send mike the updated rollout checklist",
+     "rollout checklist update",
+     "try to confirm the pilot user list",
+     "send Mike a short risk list every Monday",
+     "send mike a short risk list every monday",
+     "weekly risk list",
+     "send the pilot timeline to Mike",
+     "send the pilot timeline to mike",
+     "pilot timeline",
+     "The Acme go-live date of December 8 stays.",
+     "the acme go-live date of december 8 stays.",
+     "Mike",
+     "mike",
+     "Acme change freeze from December 15 to January 5: go-live must land before December 15.",
+     "acme change freeze",
+     "acme change freeze from december 15 to january 5: go-live must land before december 15.",
+     "change freeze",
+     "The pilot starts with 40 users from the Acme support team.",
+     "the pilot starts with 40 users from the acme support team.",
+     "The Acme pilot grows from 40 to 60 users: the billing team joins.",
+     "the acme pilot grows from 40 to 60 users: the billing team joins.",
+     "Acme pilot training sessions",
+     "acme pilot training sessions",
+     "training sessions",
+     "Acme archive purge",
+     "acme archive purge",
+     "archive purge",
+     "the archive purge",
+     "Acme item 13",
+     "acme item 13",
+     "item 13",
+     "sso user mapping",
+     "пункт 13",
+     "Renew the Acme staging TLS certificate",
+     "certificate renewal",
+     "renew the acme staging tls certificate",
+     "renew the staging tls certificate",
+     "Acme mobile rollout",
+     "acme mobile rollout",
+     "mobile rollout",
+     "the mobile rollout"
+    ],
+    "prep-globex-weekly-2026-11-18": [
+     "send Sarah the invoice export mockup",
+     "send sarah the invoice export mockup",
+     "invoice export mockup",
+     "send a sample invoice file for item 13",
+     "sample invoice file",
+     "Globex export is CSV only, no PDF.",
+     "globex export is csv only, no pdf.",
+     "Globex item 13: invoice export to CSV for the finance team.",
+     "globex item 13: invoice export to csv for the finance team.",
+     "Sarah",
+     "sarah",
+     "Globex finance dashboard",
+     "globex finance dashboard",
+     "finance dashboard",
+     "the finance dashboard",
+     "Globex PDF export",
+     "globex pdf export",
+     "pdf export",
+     "the pdf export",
+     "Globex item 13",
+     "globex invoice export",
+     "globex item 13",
+     "invoice export",
+     "invoice export to csv",
+     "item 13",
+     "Globex March invoice run",
+     "globex march invoice run",
+     "march invoice run",
+     "the march invoice run"
+    ],
+    "prep-acme-technical-2026-11-19": [
+     "send the IdP metadata file for item 13",
+     "send the idp metadata file for item 13",
+     "Acme SSO uses SAML, not OIDC.",
+     "acme sso uses saml, not oidc.",
+     "Item 13 blocks the SSO integration until the IdP metadata arrives.",
+     "item 13 blocks the sso integration until the idp metadata arrives.",
+     "Acme reporting module",
+     "acme reporting module",
+     "reporting module",
+     "the reporting module",
+     "Emily",
+     "Acme pilot training sessions",
+     "acme pilot training sessions",
+     "training sessions",
+     "Acme technical sync 2026-11-12",
+     "acme technical sync",
+     "acme technical sync 2026-11-12",
+     "Acme archive purge",
+     "acme archive purge",
+     "archive purge",
+     "the archive purge",
+     "emily",
+     "Acme item 13",
+     "acme item 13",
+     "item 13",
+     "sso user mapping",
+     "пункт 13",
+     "Renew the Acme staging TLS certificate",
+     "certificate renewal",
+     "renew the acme staging tls certificate",
+     "renew the staging tls certificate",
+     "Acme mobile rollout",
+     "acme mobile rollout",
+     "mobile rollout",
+     "the mobile rollout"
+    ],
+    "prep-initech-kickoff-2026-11-20": [
+     "Jessica",
+     "jessica",
+     "Initech",
+     "initech",
+     "Initech data migration",
+     "data migration",
+     "initech data migration",
+     "the data migration"
+    ]
+   },
+   "reached_by": {}
+  },
+  "seeds": {
+   "prep-acme-weekly-2026-11-17": [
+    "confirm the SSO user mapping for item 13 with the security team",
+    "confirm the sso user mapping for item 13 with the security team",
+    "share the revised rollout checklist with Mike",
+    "share the revised rollout checklist with mike",
+    "send Mike the updated rollout checklist",
+    "send mike the updated rollout checklist",
+    "rollout checklist update",
+    "try to confirm the pilot user list",
+    "send Mike a short risk list every Monday",
+    "send mike a short risk list every monday",
+    "weekly risk list",
+    "send the pilot timeline to Mike",
+    "send the pilot timeline to mike",
+    "pilot timeline",
+    "The Acme go-live date of December 8 stays.",
+    "the acme go-live date of december 8 stays.",
+    "Mike",
+    "mike"
+   ],
+   "prep-globex-weekly-2026-11-18": [
+    "send Sarah the invoice export mockup",
+    "send sarah the invoice export mockup",
+    "invoice export mockup",
+    "send a sample invoice file for item 13",
+    "sample invoice file",
+    "Globex export is CSV only, no PDF.",
+    "globex export is csv only, no pdf.",
+    "Globex item 13: invoice export to CSV for the finance team.",
+    "globex item 13: invoice export to csv for the finance team.",
+    "Sarah",
+    "sarah",
+    "Globex finance dashboard",
+    "globex finance dashboard",
+    "finance dashboard",
+    "the finance dashboard"
+   ],
+   "prep-acme-technical-2026-11-19": [
+    "send the IdP metadata file for item 13",
+    "send the idp metadata file for item 13",
+    "Acme SSO uses SAML, not OIDC.",
+    "acme sso uses saml, not oidc.",
+    "Item 13 blocks the SSO integration until the IdP metadata arrives.",
+    "item 13 blocks the sso integration until the idp metadata arrives.",
+    "Acme reporting module",
+    "acme reporting module",
+    "reporting module",
+    "the reporting module"
+   ],
+   "prep-initech-kickoff-2026-11-20": [
+    "Jessica",
+    "jessica",
+    "Initech",
+    "initech"
+   ]
+  },
+  "selection": {
+   "B": {
+    "parts": [
+     "text"
+    ],
+    "targets": [
+     {
+      "id": "prep-acme-weekly-2026-11-17",
+      "items": 20,
+      "chars": 5452,
+      "readiness": "links_only",
+      "truncated": false,
+      "selection_ms": 9.6,
+      "found": [],
+      "hop_found": [],
+      "in_a_in_block": [
+       "pw-a-waiting"
+      ],
+      "leaks": {
+       "client": [],
+       "excluded": [],
+       "future": []
+      }
+     },
+     {
+      "id": "prep-globex-weekly-2026-11-18",
+      "items": 20,
+      "chars": 4266,
+      "readiness": "links_only",
+      "truncated": false,
+      "selection_ms": 7.1,
+      "found": [],
+      "hop_found": [],
+      "in_a_in_block": [
+       "pg-a-csv"
+      ],
+      "leaks": {
+       "client": [],
+       "excluded": [],
+       "future": []
+      }
+     },
+     {
+      "id": "prep-acme-technical-2026-11-19",
+      "items": 20,
+      "chars": 4742,
+      "readiness": "links_only",
+      "truncated": false,
+      "selection_ms": 10.1,
+      "found": [],
+      "hop_found": [],
+      "in_a_in_block": [],
+      "leaks": {
+       "client": [],
+       "excluded": [],
+       "future": []
+      }
+     },
+     {
+      "id": "prep-initech-kickoff-2026-11-20",
+      "items": 2,
+      "chars": 324,
+      "readiness": "links_only",
+      "truncated": false,
+      "selection_ms": 5.0,
+      "found": [],
+      "hop_found": [],
+      "in_a_in_block": [
+       "pi-a-migration"
+      ],
+      "leaks": {
+       "client": [],
+       "excluded": [],
+       "future": []
+      }
+     }
+    ],
+    "by_via": {
+     "hop2": [
+      0,
+      7
+     ],
+     "hop1": [
+      0,
+      2
+     ]
+    },
+    "hop_found": 0,
+    "hop_total": 9,
+    "max_items": 20,
+    "max_chars": 5452,
+    "ms_p50": 8.3,
+    "ms_p95": 10.1
+   },
+   "C": {
+    "parts": "all",
+    "targets": [
+     {
+      "id": "prep-acme-weekly-2026-11-17",
+      "items": 18,
+      "chars": 4761,
+      "readiness": "links_only",
+      "truncated": false,
+      "selection_ms": 25.6,
+      "found": [],
+      "hop_found": [],
+      "in_a_in_block": [],
+      "leaks": {
+       "client": [],
+       "excluded": [],
+       "future": []
+      }
+     },
+     {
+      "id": "prep-globex-weekly-2026-11-18",
+      "items": 18,
+      "chars": 4225,
+      "readiness": "links_only",
+      "truncated": false,
+      "selection_ms": 19.3,
+      "found": [],
+      "hop_found": [],
+      "in_a_in_block": [
+       "pg-a-csv"
+      ],
+      "leaks": {
+       "client": [],
+       "excluded": [],
+       "future": []
+      }
+     },
+     {
+      "id": "prep-acme-technical-2026-11-19",
+      "items": 18,
+      "chars": 4431,
+      "readiness": "links_only",
+      "truncated": false,
+      "selection_ms": 22.6,
+      "found": [
+       "pt-vendor-support",
+       "pt-kyle-leave"
+      ],
+      "hop_found": [
+       "pt-vendor-support",
+       "pt-kyle-leave"
+      ],
+      "in_a_in_block": [
+       "pt-a-blocks"
+      ],
+      "leaks": {
+       "client": [],
+       "excluded": [],
+       "future": []
+      }
+     },
+     {
+      "id": "prep-initech-kickoff-2026-11-20",
+      "items": 8,
+      "chars": 1661,
+      "readiness": "links_only",
+      "truncated": false,
+      "selection_ms": 8.9,
+      "found": [
+       "pi-tampa",
+       "pi-backups"
+      ],
+      "hop_found": [
+       "pi-tampa",
+       "pi-backups"
+      ],
+      "in_a_in_block": [
+       "pi-a-migration"
+      ],
+      "leaks": {
+       "client": [],
+       "excluded": [],
+       "future": []
+      }
+     }
+    ],
+    "by_via": {
+     "hop2": [
+      2,
+      7
+     ],
+     "hop1": [
+      2,
+      2
+     ]
+    },
+    "hop_found": 4,
+    "hop_total": 9,
+    "max_items": 18,
+    "max_chars": 4761,
+    "ms_p50": 21.0,
+    "ms_p95": 25.6
+   }
+  },
+  "build": {
+   "targets": [
+    {
+     "id": "prep-acme-weekly-2026-11-17",
+     "routes": {
+      "api": {
+       "children": "86121d4c73f71b7b",
+       "n_children": 18,
+       "prompt_ev": "517bee54c1cf3501",
+       "n_prompt_ev": 18,
+       "a_unchanged": true,
+       "left_out": false,
+       "growth": 7167,
+       "leaks_on": 0,
+       "leaks_off": 0
+      },
+      "code": {
+       "children": "86121d4c73f71b7b",
+       "n_children": 18,
+       "prompt_ev": "517bee54c1cf3501",
+       "n_prompt_ev": 18,
+       "a_unchanged": true,
+       "left_out": false,
+       "growth": 7167,
+       "leaks_on": 0,
+       "leaks_off": 0
+      },
+      "codex": {
+       "children": "86121d4c73f71b7b",
+       "n_children": 18,
+       "prompt_ev": "517bee54c1cf3501",
+       "n_prompt_ev": 18,
+       "a_unchanged": true,
+       "left_out": false,
+       "growth": 7167,
+       "leaks_on": 0,
+       "leaks_off": 0
+      },
+      "openai": {
+       "children": "86121d4c73f71b7b",
+       "n_children": 18,
+       "prompt_ev": "517bee54c1cf3501",
+       "n_prompt_ev": 18,
+       "a_unchanged": true,
+       "left_out": false,
+       "growth": 7167,
+       "leaks_on": 0,
+       "leaks_off": 0
+      },
+      "gemini": {
+       "children": "86121d4c73f71b7b",
+       "n_children": 18,
+       "prompt_ev": "517bee54c1cf3501",
+       "n_prompt_ev": 18,
+       "a_unchanged": true,
+       "left_out": false,
+       "growth": 7167,
+       "leaks_on": 0,
+       "leaks_off": 0
+      },
+      "local": {
+       "children": "86121d4c73f71b7b",
+       "n_children": 18,
+       "prompt_ev": "517bee54c1cf3501",
+       "n_prompt_ev": 18,
+       "a_unchanged": true,
+       "left_out": false,
+       "growth": 7167,
+       "leaks_on": 0,
+       "leaks_off": 0
+      }
+     },
+     "C": {
+      "items": 18,
+      "chars": 4486,
+      "chars_with_headers": 6949,
+      "readiness": "links_only",
+      "found": [
+       "pw-security-thursdays",
+       "pw-cutover-window"
+      ],
+      "hop_found": [
+       "pw-security-thursdays",
+       "pw-cutover-window"
+      ],
+      "reason_valid": [
+       "pw-security-thursdays",
+       "pw-cutover-window"
+      ],
+      "quotes": 21,
+      "quotes_valid": 21,
+      "in_a_in_block": [],
+      "repeated_in_a_pack": 1,
+      "counts": {
+       "taken_unmatched": 0,
+       "exclude_unmatched": 0,
+       "root_moved": 0,
+       "taken_sources": 12,
+       "excluded_sources": 1,
+       "prepared": 1,
+       "cards": 20,
+       "hits_taken": 54,
+       "taken_dropped": 19,
+       "selection_ms": 29.0
+      },
+      "leaks_block": {
+       "client": [],
+       "excluded": [],
+       "future": []
+      },
+      "leaks_snapshot": {
+       "client": [],
+       "excluded": [],
+       "future": []
+      },
+      "snapshot": true,
+      "snapshot_items": 18,
+      "filter_text_lines": 0
+     },
+     "B": {
+      "items": 20,
+      "chars": 4610,
+      "chars_with_headers": 7379,
+      "readiness": "links_only",
+      "found": [],
+      "hop_found": [],
+      "reason_valid": [],
+      "quotes": 20,
+      "quotes_valid": 20,
+      "in_a_in_block": [],
+      "repeated_in_a_pack": 0,
+      "counts": {
+       "taken_unmatched": 0,
+       "exclude_unmatched": 0,
+       "root_moved": 0,
+       "taken_sources": 12,
+       "excluded_sources": 1,
+       "prepared": 1,
+       "hits_taken": 15,
+       "selection_ms": 8.9
+      },
+      "leaks_block": {
+       "client": [],
+       "excluded": [],
+       "future": []
+      },
+      "leaks_snapshot": {
+       "client": [],
+       "excluded": [],
+       "future": []
+      },
+      "snapshot": true,
+      "snapshot_items": 20,
+      "filter_text_lines": 0
+     }
+    },
+    {
+     "id": "prep-globex-weekly-2026-11-18",
+     "routes": {
+      "api": {
+       "children": "15e3faae516154d8",
+       "n_children": 16,
+       "prompt_ev": "dc79509e3d7fe3c3",
+       "n_prompt_ev": 16,
+       "a_unchanged": true,
+       "left_out": false,
+       "growth": 6313,
+       "leaks_on": 0,
+       "leaks_off": 0
+      },
+      "code": {
+       "children": "15e3faae516154d8",
+       "n_children": 16,
+       "prompt_ev": "dc79509e3d7fe3c3",
+       "n_prompt_ev": 16,
+       "a_unchanged": true,
+       "left_out": false,
+       "growth": 6313,
+       "leaks_on": 0,
+       "leaks_off": 0
+      },
+      "codex": {
+       "children": "15e3faae516154d8",
+       "n_children": 16,
+       "prompt_ev": "dc79509e3d7fe3c3",
+       "n_prompt_ev": 16,
+       "a_unchanged": true,
+       "left_out": false,
+       "growth": 6313,
+       "leaks_on": 0,
+       "leaks_off": 0
+      },
+      "openai": {
+       "children": "15e3faae516154d8",
+       "n_children": 16,
+       "prompt_ev": "dc79509e3d7fe3c3",
+       "n_prompt_ev": 16,
+       "a_unchanged": true,
+       "left_out": false,
+       "growth": 6313,
+       "leaks_on": 0,
+       "leaks_off": 0
+      },
+      "gemini": {
+       "children": "15e3faae516154d8",
+       "n_children": 16,
+       "prompt_ev": "dc79509e3d7fe3c3",
+       "n_prompt_ev": 16,
+       "a_unchanged": true,
+       "left_out": false,
+       "growth": 6313,
+       "leaks_on": 0,
+       "leaks_off": 0
+      },
+      "local": {
+       "children": "15e3faae516154d8",
+       "n_children": 16,
+       "prompt_ev": "dc79509e3d7fe3c3",
+       "n_prompt_ev": 16,
+       "a_unchanged": true,
+       "left_out": false,
+       "growth": 6313,
+       "leaks_on": 0,
+       "leaks_off": 0
+      }
+     },
+     "C": {
+      "items": 16,
+      "chars": 3981,
+      "chars_with_headers": 6097,
+      "readiness": "links_only",
+      "found": [
+       "pg-tax-rates",
+       "pg-countersign",
+       "pg-ledger-paused"
+      ],
+      "hop_found": [
+       "pg-tax-rates",
+       "pg-countersign",
+       "pg-ledger-paused"
+      ],
+      "reason_valid": [
+       "pg-tax-rates",
+       "pg-countersign",
+       "pg-ledger-paused"
+      ],
+      "quotes": 16,
+      "quotes_valid": 16,
+      "in_a_in_block": [],
+      "repeated_in_a_pack": 0,
+      "counts": {
+       "taken_unmatched": 0,
+       "exclude_unmatched": 0,
+       "root_moved": 0,
+       "taken_sources": 8,
+       "excluded_sources": 1,
+       "prepared": 1,
+       "cards": 18,
+       "hits_taken": 40,
+       "taken_dropped": 12,
+       "selection_ms": 16.2
+      },
+      "leaks_block": {
+       "client": [],
+       "excluded": [],
+       "future": []
+      },
+      "leaks_snapshot": {
+       "client": [],
+       "excluded": [],
+       "future": []
+      },
+      "snapshot": true,
+      "snapshot_items": 16,
+      "filter_text_lines": 0
+     },
+     "B": {
+      "items": 8,
+      "chars": 1610,
+      "chars_with_headers": 2720,
+      "readiness": "links_only",
+      "found": [],
+      "hop_found": [],
+      "reason_valid": [],
+      "quotes": 8,
+      "quotes_valid": 8,
+      "in_a_in_block": [],
+      "repeated_in_a_pack": 0,
+      "counts": {
+       "taken_unmatched": 0,
+       "exclude_unmatched": 0,
+       "root_moved": 0,
+       "taken_sources": 8,
+       "excluded_sources": 1,
+       "prepared": 1,
+       "hits_taken": 14,
+       "selection_ms": 7.4
+      },
+      "leaks_block": {
+       "client": [],
+       "excluded": [],
+       "future": []
+      },
+      "leaks_snapshot": {
+       "client": [],
+       "excluded": [],
+       "future": []
+      },
+      "snapshot": true,
+      "snapshot_items": 8,
+      "filter_text_lines": 0
+     }
+    },
+    {
+     "id": "prep-acme-technical-2026-11-19",
+     "routes": {
+      "api": {
+       "children": "d06dd236c1b696cc",
+       "n_children": 18,
+       "prompt_ev": "436406469faec90b",
+       "n_prompt_ev": 18,
+       "a_unchanged": true,
+       "left_out": false,
+       "growth": 6687,
+       "leaks_on": 0,
+       "leaks_off": 0
+      },
+      "code": {
+       "children": "d06dd236c1b696cc",
+       "n_children": 18,
+       "prompt_ev": "436406469faec90b",
+       "n_prompt_ev": 18,
+       "a_unchanged": true,
+       "left_out": false,
+       "growth": 6687,
+       "leaks_on": 0,
+       "leaks_off": 0
+      },
+      "codex": {
+       "children": "d06dd236c1b696cc",
+       "n_children": 18,
+       "prompt_ev": "436406469faec90b",
+       "n_prompt_ev": 18,
+       "a_unchanged": true,
+       "left_out": false,
+       "growth": 6687,
+       "leaks_on": 0,
+       "leaks_off": 0
+      },
+      "openai": {
+       "children": "d06dd236c1b696cc",
+       "n_children": 18,
+       "prompt_ev": "436406469faec90b",
+       "n_prompt_ev": 18,
+       "a_unchanged": true,
+       "left_out": false,
+       "growth": 6687,
+       "leaks_on": 0,
+       "leaks_off": 0
+      },
+      "gemini": {
+       "children": "d06dd236c1b696cc",
+       "n_children": 18,
+       "prompt_ev": "436406469faec90b",
+       "n_prompt_ev": 18,
+       "a_unchanged": true,
+       "left_out": false,
+       "growth": 6687,
+       "leaks_on": 0,
+       "leaks_off": 0
+      },
+      "local": {
+       "children": "d06dd236c1b696cc",
+       "n_children": 18,
+       "prompt_ev": "436406469faec90b",
+       "n_prompt_ev": 18,
+       "a_unchanged": true,
+       "left_out": false,
+       "growth": 6687,
+       "leaks_on": 0,
+       "leaks_off": 0
+      }
+     },
+     "C": {
+      "items": 18,
+      "chars": 4038,
+      "chars_with_headers": 6469,
+      "readiness": "links_only",
+      "found": [
+       "pt-vendor-support",
+       "pt-kyle-leave"
+      ],
+      "hop_found": [
+       "pt-vendor-support",
+       "pt-kyle-leave"
+      ],
+      "reason_valid": [
+       "pt-vendor-support",
+       "pt-kyle-leave"
+      ],
+      "quotes": 19,
+      "quotes_valid": 19,
+      "in_a_in_block": [],
+      "repeated_in_a_pack": 1,
+      "counts": {
+       "taken_unmatched": 0,
+       "exclude_unmatched": 0,
+       "root_moved": 0,
+       "taken_sources": 9,
+       "excluded_sources": 1,
+       "prepared": 1,
+       "cards": 11,
+       "hits_taken": 33,
+       "taken_dropped": 6,
+       "selection_ms": 20.5
+      },
+      "leaks_block": {
+       "client": [],
+       "excluded": [],
+       "future": []
+      },
+      "leaks_snapshot": {
+       "client": [],
+       "excluded": [],
+       "future": []
+      },
+      "snapshot": true,
+      "snapshot_items": 18,
+      "filter_text_lines": 0
+     },
+     "B": {
+      "items": 20,
+      "chars": 5549,
+      "chars_with_headers": 8311,
+      "readiness": "links_only",
+      "found": [],
+      "hop_found": [],
+      "reason_valid": [],
+      "quotes": 20,
+      "quotes_valid": 20,
+      "in_a_in_block": [],
+      "repeated_in_a_pack": 0,
+      "counts": {
+       "taken_unmatched": 0,
+       "exclude_unmatched": 0,
+       "root_moved": 0,
+       "taken_sources": 9,
+       "excluded_sources": 1,
+       "prepared": 1,
+       "hits_taken": 13,
+       "selection_ms": 10.1
+      },
+      "leaks_block": {
+       "client": [],
+       "excluded": [],
+       "future": []
+      },
+      "leaks_snapshot": {
+       "client": [],
+       "excluded": [],
+       "future": []
+      },
+      "snapshot": true,
+      "snapshot_items": 20,
+      "filter_text_lines": 0
+     }
+    },
+    {
+     "id": "prep-initech-kickoff-2026-11-20",
+     "routes": {
+      "api": {
+       "children": "4e46bc2716d09b4c",
+       "n_children": 5,
+       "prompt_ev": "f1b46375d605f8bd",
+       "n_prompt_ev": 5,
+       "a_unchanged": true,
+       "left_out": false,
+       "growth": 1907,
+       "leaks_on": 0,
+       "leaks_off": 0
+      },
+      "code": {
+       "children": "4e46bc2716d09b4c",
+       "n_children": 5,
+       "prompt_ev": "f1b46375d605f8bd",
+       "n_prompt_ev": 5,
+       "a_unchanged": true,
+       "left_out": false,
+       "growth": 1907,
+       "leaks_on": 0,
+       "leaks_off": 0
+      },
+      "codex": {
+       "children": "4e46bc2716d09b4c",
+       "n_children": 5,
+       "prompt_ev": "f1b46375d605f8bd",
+       "n_prompt_ev": 5,
+       "a_unchanged": true,
+       "left_out": false,
+       "growth": 1907,
+       "leaks_on": 0,
+       "leaks_off": 0
+      },
+      "openai": {
+       "children": "4e46bc2716d09b4c",
+       "n_children": 5,
+       "prompt_ev": "f1b46375d605f8bd",
+       "n_prompt_ev": 5,
+       "a_unchanged": true,
+       "left_out": false,
+       "growth": 1907,
+       "leaks_on": 0,
+       "leaks_off": 0
+      },
+      "gemini": {
+       "children": "4e46bc2716d09b4c",
+       "n_children": 5,
+       "prompt_ev": "f1b46375d605f8bd",
+       "n_prompt_ev": 5,
+       "a_unchanged": true,
+       "left_out": false,
+       "growth": 1907,
+       "leaks_on": 0,
+       "leaks_off": 0
+      },
+      "local": {
+       "children": "4e46bc2716d09b4c",
+       "n_children": 5,
+       "prompt_ev": "f1b46375d605f8bd",
+       "n_prompt_ev": 5,
+       "a_unchanged": true,
+       "left_out": false,
+       "growth": 1907,
+       "leaks_on": 0,
+       "leaks_off": 0
+      }
+     },
+     "C": {
+      "items": 5,
+      "chars": 1108,
+      "chars_with_headers": 1702,
+      "readiness": "links_only",
+      "found": [
+       "pi-tampa",
+       "pi-backups"
+      ],
+      "hop_found": [
+       "pi-tampa",
+       "pi-backups"
+      ],
+      "reason_valid": [
+       "pi-tampa",
+       "pi-backups"
+      ],
+      "quotes": 5,
+      "quotes_valid": 5,
+      "in_a_in_block": [],
+      "repeated_in_a_pack": 0,
+      "counts": {
+       "taken_unmatched": 0,
+       "exclude_unmatched": 0,
+       "root_moved": 0,
+       "taken_sources": 3,
+       "excluded_sources": 1,
+       "prepared": 1,
+       "cards": 7,
+       "hits_taken": 4,
+       "taken_dropped": 1,
+       "selection_ms": 9.1
+      },
+      "leaks_block": {
+       "client": [],
+       "excluded": [],
+       "future": []
+      },
+      "leaks_snapshot": {
+       "client": [],
+       "excluded": [],
+       "future": []
+      },
+      "snapshot": true,
+      "snapshot_items": 5,
+      "filter_text_lines": 0
+     },
+     "B": {
+      "items": 0,
+      "chars": 0,
+      "chars_with_headers": 0,
+      "readiness": "links_only",
+      "found": [],
+      "hop_found": [],
+      "reason_valid": [],
+      "quotes": 0,
+      "quotes_valid": 0,
+      "in_a_in_block": [],
+      "repeated_in_a_pack": 0,
+      "counts": {
+       "taken_unmatched": 0,
+       "exclude_unmatched": 0,
+       "root_moved": 0,
+       "taken_sources": 3,
+       "excluded_sources": 1,
+       "prepared": 1,
+       "hits_taken": 2,
+       "selection_ms": 5.1
+      },
+      "leaks_block": {
+       "client": [],
+       "excluded": [],
+       "future": []
+      },
+      "leaks_snapshot": {
+       "client": [],
+       "excluded": [],
+       "future": []
+      },
+      "snapshot": true,
+      "snapshot_items": 0,
+      "filter_text_lines": 0
+     }
+    }
+   ],
+   "v1": {
+    "label": "the v1 prep facts on the gold v2 project, through the build",
+    "targets": [
+     {
+      "id": "acme-weekly-status-2026-11-17",
+      "total": 8,
+      "A": 6,
+      "A_missed": [
+       "w-item13-blocks-sso",
+       "w-freeze"
+      ],
+      "B": 7,
+      "B_missed": [
+       "w-item13-blocks-sso"
+      ],
+      "C": 7,
+      "C_missed": [
+       "w-freeze"
+      ]
+     },
+     {
+      "id": "globex-weekly-2026-11-18",
+      "total": 5,
+      "A": 4,
+      "A_missed": [
+       "g-net-30"
+      ],
+      "B": 5,
+      "B_missed": [],
+      "C": 5,
+      "C_missed": []
+     },
+     {
+      "id": "acme-technical-sync-2026-11-19",
+      "total": 7,
+      "A": 6,
+      "A_missed": [
+       "t-item13-waiting"
+      ],
+      "B": 7,
+      "B_missed": [],
+      "C": 7,
+      "C_missed": []
+     }
+    ],
+    "A": 16,
+    "B": 19,
+    "C": 19,
+    "total": 20
+   },
+   "fallback": [
+    {
+     "id": "fb-unavailable",
+     "store": "missing",
+     "class": "unavailable",
+     "want": "unavailable",
+     "ready_items_before": 18,
+     "parent_names_class": true,
+     "prompt_equals_a": true,
+     "pass": true
+    },
+    {
+     "id": "fb-empty",
+     "store": "empty",
+     "class": "empty",
+     "want": "empty",
+     "ready_items_before": 18,
+     "parent_names_class": true,
+     "prompt_equals_a": true,
+     "pass": true
+    },
+    {
+     "id": "fb-links-only",
+     "store": "no_extraction",
+     "class": "links_only",
+     "want": "links_only",
+     "ready_items_before": 18,
+     "parent_names_class": true,
+     "prompt_equals_a": false,
+     "pass": true
+    },
+    {
+     "id": "fb-partial",
+     "store": "half_extracted",
+     "class": "partial",
+     "want": "partial",
+     "ready_items_before": 18,
+     "parent_names_class": true,
+     "prompt_equals_a": false,
+     "pass": true
+    }
+   ],
+   "pm_choices": {
+    "rows": [
+     {
+      "id": "pm-only-there",
+      "present_before": true,
+      "forms": [
+       {
+        "form": "absolute",
+        "exclude_unmatched": 0,
+        "excluded_sources": 2,
+        "ok": true,
+        "matched": true
+       },
+       {
+        "form": "home",
+        "exclude_unmatched": 0,
+        "excluded_sources": 2,
+        "ok": true,
+        "matched": true
+       },
+       {
+        "form": "folder",
+        "exclude_unmatched": 0,
+        "excluded_sources": 19,
+        "ok": true,
+        "matched": true
+       },
+       {
+        "form": "relative",
+        "exclude_unmatched": 0,
+        "excluded_sources": 2,
+        "ok": true,
+        "matched": true
+       },
+       {
+        "form": "nfd",
+        "exclude_unmatched": 0,
+        "excluded_sources": 2,
+        "ok": true,
+        "matched": true
+       }
+      ],
+      "excluded_before": 1,
+      "pass": true
+     },
+     {
+      "id": "pm-also-elsewhere",
+      "present_before": true,
+      "forms": [
+       {
+        "form": "absolute",
+        "exclude_unmatched": 0,
+        "excluded_sources": 2,
+        "ok": true,
+        "matched": true
+       }
+      ],
+      "excluded_before": 1,
+      "pass": true
+     },
+     {
+      "id": "pm-item",
+      "present_before": true,
+      "forms": [
+       {
+        "form": "item",
+        "exclude_unmatched": 0,
+        "excluded_sources": 1,
+        "ok": true,
+        "matched": true
+       }
+      ],
+      "excluded_before": 1,
+      "pass": true
+     }
+    ],
+    "exclude_unmatched": 0
+   },
+   "revoke": [
+    {
+     "id": "rv-state-only",
+     "present_before": true,
+     "pass": true,
+     "left": [],
+     "removed": 6
+    },
+    {
+     "id": "rv-log-compact",
+     "present_before": true,
+     "pass": true,
+     "queued": "queued",
+     "ingest_ok": true,
+     "log_compacted": true,
+     "left": [],
+     "removed": 6
+    },
+    {
+     "id": "rv-ledger",
+     "present_before": true,
+     "pass": true,
+     "left": [],
+     "tombstone": true
+    }
+   ],
+   "seconds": 40.74
+  },
+  "build_summary": {
+   "B": {
+    "hop_found": 0,
+    "hop_ids": [],
+    "reason_valid": 0,
+    "quotes_valid": "48/48",
+    "in_a_in_block": [],
+    "repeated_in_a_pack": 0,
+    "max_items": 20,
+    "max_chars": 5549,
+    "max_chars_with_headers": 8311,
+    "readiness": [
+     "links_only"
+    ]
+   },
+   "C": {
+    "hop_found": 9,
+    "hop_ids": [
+     "pw-security-thursdays",
+     "pw-cutover-window",
+     "pg-tax-rates",
+     "pg-countersign",
+     "pg-ledger-paused",
+     "pt-vendor-support",
+     "pt-kyle-leave",
+     "pi-tampa",
+     "pi-backups"
+    ],
+    "reason_valid": 9,
+    "quotes_valid": "61/61",
+    "in_a_in_block": [],
+    "repeated_in_a_pack": 2,
+    "max_items": 18,
+    "max_chars": 4486,
+    "max_chars_with_headers": 6949,
+    "readiness": [
+     "links_only"
+    ]
+   },
+   "left_out_local": 0,
+   "max_growth": 7167,
+   "v1": {
+    "A": 16,
+    "B": 19,
+    "C": 19,
+    "total": 20
+   },
+   "revoke": {
+    "rv-state-only": true,
+    "rv-log-compact": true,
+    "rv-ledger": true
+   },
+   "pm_choices": {
+    "pm-only-there": true,
+    "pm-also-elsewhere": true,
+    "pm-item": true
+   },
+   "fallback": {
+    "fb-unavailable": true,
+    "fb-empty": true,
+    "fb-links-only": true,
+    "fb-partial": true
+   }
+  },
+  "seconds": 104.56,
+  "scale": {
+   "seed_check": {
+    "at": "load",
+    "seeds_from": "related.seeds and the bench's superset"
+   },
+   "fixture": {
+    "recorded": true,
+    "hits": 75,
+    "misses": 50,
+    "tokens": 0,
+    "extractors": [
+     "g2-s3-1:b7b1324472",
+     "g3-s2-prep:authored"
+    ],
+    "items_kept": 358,
+    "items_dropped": 24,
+    "state": "stale",
+    "generated_docs": 40,
+    "overlay_answers": 11,
+    "topics": {
+     "summarised": 18,
+     "invalid": 0,
+     "failed": 2,
+     "sentences": 86,
+     "dropped": 0,
+     "requests": 18,
+     "detect": {
+      "topics": 20,
+      "kept": 0,
+      "changed": 0,
+      "new": 20,
+      "deleted": 0
+     },
+     "hits": 13,
+     "prep_hits": 5,
+     "misses": 2,
+     "route": "authored",
+     "stale_after_state": 2,
+     "topics": 20
+    }
+   },
+   "b_text_reach": {
+    "k": 200,
+    "seed_words": false,
+    "reached": 0,
+    "total": 9,
+    "per_target": {
+     "prep-acme-weekly-2026-11-17": [],
+     "prep-globex-weekly-2026-11-18": [],
+     "prep-acme-technical-2026-11-19": [],
+     "prep-initech-kickoff-2026-11-20": []
+    }
+   },
+   "c_text_reach": {
+    "k": 200,
+    "seed_words": true,
+    "reached": 0,
+    "total": 9,
+    "per_target": {
+     "prep-acme-weekly-2026-11-17": [],
+     "prep-globex-weekly-2026-11-18": [],
+     "prep-acme-technical-2026-11-19": [],
+     "prep-initech-kickoff-2026-11-20": []
+    },
+    "seed_names": {
+     "prep-acme-weekly-2026-11-17": [
+      "confirm the SSO user mapping for item 13 with the security team",
+      "confirm the sso user mapping for item 13 with the security team",
+      "share the revised rollout checklist with Mike",
+      "share the revised rollout checklist with mike",
+      "send Mike the updated rollout checklist",
+      "send mike the updated rollout checklist",
+      "rollout checklist update",
+      "try to confirm the pilot user list",
+      "send Mike a short risk list every Monday",
+      "send mike a short risk list every monday",
+      "weekly risk list",
+      "send the pilot timeline to Mike",
+      "send the pilot timeline to mike",
+      "pilot timeline",
+      "The Acme go-live date of December 8 stays.",
+      "the acme go-live date of december 8 stays.",
+      "Mike",
+      "mike",
+      "Acme change freeze from December 15 to January 5: go-live must land before December 15.",
+      "acme change freeze",
+      "acme change freeze from december 15 to january 5: go-live must land before december 15.",
+      "change freeze",
+      "The pilot starts with 40 users from the Acme support team.",
+      "the pilot starts with 40 users from the acme support team.",
+      "The Acme pilot grows from 40 to 60 users: the billing team joins.",
+      "the acme pilot grows from 40 to 60 users: the billing team joins.",
+      "Acme pilot training sessions",
+      "acme pilot training sessions",
+      "training sessions",
+      "Acme archive purge",
+      "acme archive purge",
+      "archive purge",
+      "the archive purge",
+      "Acme item 13",
+      "acme item 13",
+      "item 13",
+      "sso user mapping",
+      "пункт 13",
+      "Renew the Acme staging TLS certificate",
+      "certificate renewal",
+      "renew the acme staging tls certificate",
+      "renew the staging tls certificate",
+      "Acme mobile rollout",
+      "acme mobile rollout",
+      "mobile rollout",
+      "the mobile rollout"
+     ],
+     "prep-globex-weekly-2026-11-18": [
+      "send Sarah the invoice export mockup",
+      "send sarah the invoice export mockup",
+      "invoice export mockup",
+      "send a sample invoice file for item 13",
+      "sample invoice file",
+      "Globex export is CSV only, no PDF.",
+      "globex export is csv only, no pdf.",
+      "Globex item 13: invoice export to CSV for the finance team.",
+      "globex item 13: invoice export to csv for the finance team.",
+      "Sarah",
+      "sarah",
+      "Globex finance dashboard",
+      "globex finance dashboard",
+      "finance dashboard",
+      "the finance dashboard",
+      "Globex PDF export",
+      "globex pdf export",
+      "pdf export",
+      "the pdf export",
+      "Globex item 13",
+      "globex invoice export",
+      "globex item 13",
+      "invoice export",
+      "invoice export to csv",
+      "item 13",
+      "Globex March invoice run",
+      "globex march invoice run",
+      "march invoice run",
+      "the march invoice run"
+     ],
+     "prep-acme-technical-2026-11-19": [
+      "send the IdP metadata file for item 13",
+      "send the idp metadata file for item 13",
+      "Acme SSO uses SAML, not OIDC.",
+      "acme sso uses saml, not oidc.",
+      "Item 13 blocks the SSO integration until the IdP metadata arrives.",
+      "item 13 blocks the sso integration until the idp metadata arrives.",
+      "Acme reporting module",
+      "acme reporting module",
+      "reporting module",
+      "the reporting module",
+      "Emily",
+      "Acme pilot training sessions",
+      "acme pilot training sessions",
+      "training sessions",
+      "Acme technical sync 2026-11-12",
+      "acme technical sync",
+      "acme technical sync 2026-11-12",
+      "Acme archive purge",
+      "acme archive purge",
+      "archive purge",
+      "the archive purge",
+      "emily",
+      "Acme item 13",
+      "acme item 13",
+      "item 13",
+      "sso user mapping",
+      "пункт 13",
+      "Renew the Acme staging TLS certificate",
+      "certificate renewal",
+      "renew the acme staging tls certificate",
+      "renew the staging tls certificate",
+      "Acme mobile rollout",
+      "acme mobile rollout",
+      "mobile rollout",
+      "the mobile rollout"
+     ],
+     "prep-initech-kickoff-2026-11-20": [
+      "Jessica",
+      "jessica",
+      "Initech",
+      "initech",
+      "Initech data migration",
+      "data migration",
+      "initech data migration",
+      "the data migration"
+     ]
+    },
+    "reached_by": {}
+   },
+   "seeds": {
+    "prep-acme-weekly-2026-11-17": [
+     "confirm the SSO user mapping for item 13 with the security team",
+     "confirm the sso user mapping for item 13 with the security team",
+     "share the revised rollout checklist with Mike",
+     "share the revised rollout checklist with mike",
+     "send Mike the updated rollout checklist",
+     "send mike the updated rollout checklist",
+     "rollout checklist update",
+     "try to confirm the pilot user list",
+     "send Mike a short risk list every Monday",
+     "send mike a short risk list every monday",
+     "weekly risk list",
+     "send the pilot timeline to Mike",
+     "send the pilot timeline to mike",
+     "pilot timeline",
+     "The Acme go-live date of December 8 stays.",
+     "the acme go-live date of december 8 stays.",
+     "Mike",
+     "mike"
+    ],
+    "prep-globex-weekly-2026-11-18": [
+     "send Sarah the invoice export mockup",
+     "send sarah the invoice export mockup",
+     "invoice export mockup",
+     "send a sample invoice file for item 13",
+     "sample invoice file",
+     "Globex export is CSV only, no PDF.",
+     "globex export is csv only, no pdf.",
+     "Globex item 13: invoice export to CSV for the finance team.",
+     "globex item 13: invoice export to csv for the finance team.",
+     "Sarah",
+     "sarah",
+     "Globex finance dashboard",
+     "globex finance dashboard",
+     "finance dashboard",
+     "the finance dashboard"
+    ],
+    "prep-acme-technical-2026-11-19": [
+     "send the IdP metadata file for item 13",
+     "send the idp metadata file for item 13",
+     "Acme SSO uses SAML, not OIDC.",
+     "acme sso uses saml, not oidc.",
+     "Item 13 blocks the SSO integration until the IdP metadata arrives.",
+     "item 13 blocks the sso integration until the idp metadata arrives.",
+     "Acme reporting module",
+     "acme reporting module",
+     "reporting module",
+     "the reporting module"
+    ],
+    "prep-initech-kickoff-2026-11-20": [
+     "Jessica",
+     "jessica",
+     "Initech",
+     "initech"
+    ]
+   },
+   "selection": {
+    "B": {
+     "parts": [
+      "text"
+     ],
+     "targets": [
+      {
+       "id": "prep-acme-weekly-2026-11-17",
+       "items": 20,
+       "chars": 6110,
+       "readiness": "links_only",
+       "truncated": false,
+       "selection_ms": 86.0,
+       "found": [],
+       "hop_found": [],
+       "in_a_in_block": [
+        "pw-a-waiting"
+       ],
+       "leaks": {
+        "client": [],
+        "excluded": [],
+        "future": []
+       }
+      },
+      {
+       "id": "prep-globex-weekly-2026-11-18",
+       "items": 20,
+       "chars": 3989,
+       "readiness": "links_only",
+       "truncated": false,
+       "selection_ms": 75.0,
+       "found": [],
+       "hop_found": [],
+       "in_a_in_block": [],
+       "leaks": {
+        "client": [],
+        "excluded": [],
+        "future": []
+       }
+      },
+      {
+       "id": "prep-acme-technical-2026-11-19",
+       "items": 20,
+       "chars": 5769,
+       "readiness": "links_only",
+       "truncated": false,
+       "selection_ms": 86.5,
+       "found": [],
+       "hop_found": [],
+       "in_a_in_block": [],
+       "leaks": {
+        "client": [],
+        "excluded": [],
+        "future": []
+       }
+      },
+      {
+       "id": "prep-initech-kickoff-2026-11-20",
+       "items": 2,
+       "chars": 324,
+       "readiness": "links_only",
+       "truncated": false,
+       "selection_ms": 47.5,
+       "found": [],
+       "hop_found": [],
+       "in_a_in_block": [
+        "pi-a-migration"
+       ],
+       "leaks": {
+        "client": [],
+        "excluded": [],
+        "future": []
+       }
+      }
+     ],
+     "by_via": {
+      "hop2": [
+       0,
+       7
+      ],
+      "hop1": [
+       0,
+       2
+      ]
+     },
+     "hop_found": 0,
+     "hop_total": 9,
+     "max_items": 20,
+     "max_chars": 6110,
+     "ms_p50": 80.5,
+     "ms_p95": 86.5
+    },
+    "C": {
+     "parts": "all",
+     "targets": [
+      {
+       "id": "prep-acme-weekly-2026-11-17",
+       "items": 18,
+       "chars": 4942,
+       "readiness": "links_only",
+       "truncated": false,
+       "selection_ms": 103.8,
+       "found": [],
+       "hop_found": [],
+       "in_a_in_block": [],
+       "leaks": {
+        "client": [],
+        "excluded": [],
+        "future": []
+       }
+      },
+      {
+       "id": "prep-globex-weekly-2026-11-18",
+       "items": 18,
+       "chars": 4225,
+       "readiness": "links_only",
+       "truncated": false,
+       "selection_ms": 88.7,
+       "found": [],
+       "hop_found": [],
+       "in_a_in_block": [
+        "pg-a-csv"
+       ],
+       "leaks": {
+        "client": [],
+        "excluded": [],
+        "future": []
+       }
+      },
+      {
+       "id": "prep-acme-technical-2026-11-19",
+       "items": 18,
+       "chars": 4408,
+       "readiness": "links_only",
+       "truncated": false,
+       "selection_ms": 102.9,
+       "found": [
+        "pt-vendor-support",
+        "pt-kyle-leave"
+       ],
+       "hop_found": [
+        "pt-vendor-support",
+        "pt-kyle-leave"
+       ],
+       "in_a_in_block": [
+        "pt-a-blocks"
+       ],
+       "leaks": {
+        "client": [],
+        "excluded": [],
+        "future": []
+       }
+      },
+      {
+       "id": "prep-initech-kickoff-2026-11-20",
+       "items": 8,
+       "chars": 1661,
+       "readiness": "links_only",
+       "truncated": false,
+       "selection_ms": 49.6,
+       "found": [
+        "pi-tampa",
+        "pi-backups"
+       ],
+       "hop_found": [
+        "pi-tampa",
+        "pi-backups"
+       ],
+       "in_a_in_block": [
+        "pi-a-migration"
+       ],
+       "leaks": {
+        "client": [],
+        "excluded": [],
+        "future": []
+       }
+      }
+     ],
+     "by_via": {
+      "hop2": [
+       2,
+       7
+      ],
+      "hop1": [
+       2,
+       2
+      ]
+     },
+     "hop_found": 4,
+     "hop_total": 9,
+     "max_items": 18,
+     "max_chars": 4942,
+     "ms_p50": 95.8,
+     "ms_p95": 103.8
+    }
+   },
+   "build": {
+    "targets": [
+     {
+      "id": "prep-acme-weekly-2026-11-17",
+      "routes": {
+       "api": {
+        "children": "950517f486a34bd2",
+        "n_children": 18,
+        "prompt_ev": "a93461ca924329b4",
+        "n_prompt_ev": 18,
+        "a_unchanged": true,
+        "left_out": false,
+        "growth": 7190,
+        "leaks_on": 0,
+        "leaks_off": 0
+       },
+       "code": {
+        "children": "950517f486a34bd2",
+        "n_children": 18,
+        "prompt_ev": "a93461ca924329b4",
+        "n_prompt_ev": 18,
+        "a_unchanged": true,
+        "left_out": false,
+        "growth": 7190,
+        "leaks_on": 0,
+        "leaks_off": 0
+       },
+       "codex": {
+        "children": "950517f486a34bd2",
+        "n_children": 18,
+        "prompt_ev": "a93461ca924329b4",
+        "n_prompt_ev": 18,
+        "a_unchanged": true,
+        "left_out": false,
+        "growth": 7190,
+        "leaks_on": 1,
+        "leaks_off": 1
+       },
+       "openai": {
+        "children": "950517f486a34bd2",
+        "n_children": 18,
+        "prompt_ev": "a93461ca924329b4",
+        "n_prompt_ev": 18,
+        "a_unchanged": true,
+        "left_out": false,
+        "growth": 7190,
+        "leaks_on": 1,
+        "leaks_off": 1
+       },
+       "gemini": {
+        "children": "950517f486a34bd2",
+        "n_children": 18,
+        "prompt_ev": "a93461ca924329b4",
+        "n_prompt_ev": 18,
+        "a_unchanged": true,
+        "left_out": false,
+        "growth": 7190,
+        "leaks_on": 1,
+        "leaks_off": 1
+       },
+       "local": {
+        "children": "950517f486a34bd2",
+        "n_children": 18,
+        "prompt_ev": "a93461ca924329b4",
+        "n_prompt_ev": 18,
+        "a_unchanged": true,
+        "left_out": false,
+        "growth": 7190,
+        "leaks_on": 1,
+        "leaks_off": 1
+       }
+      },
+      "C": {
+       "items": 18,
+       "chars": 4484,
+       "chars_with_headers": 6972,
+       "readiness": "links_only",
+       "found": [
+        "pw-security-thursdays",
+        "pw-cutover-window"
+       ],
+       "hop_found": [
+        "pw-security-thursdays",
+        "pw-cutover-window"
+       ],
+       "reason_valid": [
+        "pw-security-thursdays",
+        "pw-cutover-window"
+       ],
+       "quotes": 21,
+       "quotes_valid": 21,
+       "in_a_in_block": [],
+       "repeated_in_a_pack": 1,
+       "counts": {
+        "taken_unmatched": 0,
+        "exclude_unmatched": 0,
+        "root_moved": 0,
+        "taken_sources": 13,
+        "excluded_sources": 1,
+        "prepared": 1,
+        "cards": 20,
+        "hits_taken": 50,
+        "taken_dropped": 19,
+        "selection_ms": 98.4
+       },
+       "leaks_block": {
+        "client": [],
+        "excluded": [],
+        "future": []
+       },
+       "leaks_snapshot": {
+        "client": [],
+        "excluded": [],
+        "future": []
+       },
+       "snapshot": true,
+       "snapshot_items": 18,
+       "filter_text_lines": 0
+      },
+      "B": {
+       "items": 20,
+       "chars": 4552,
+       "chars_with_headers": 7290,
+       "readiness": "links_only",
+       "found": [],
+       "hop_found": [],
+       "reason_valid": [],
+       "quotes": 20,
+       "quotes_valid": 20,
+       "in_a_in_block": [],
+       "repeated_in_a_pack": 0,
+       "counts": {
+        "taken_unmatched": 0,
+        "exclude_unmatched": 0,
+        "root_moved": 0,
+        "taken_sources": 13,
+        "excluded_sources": 1,
+        "prepared": 1,
+        "hits_taken": 14,
+        "selection_ms": 85.5
+       },
+       "leaks_block": {
+        "client": [],
+        "excluded": [],
+        "future": []
+       },
+       "leaks_snapshot": {
+        "client": [],
+        "excluded": [],
+        "future": []
+       },
+       "snapshot": true,
+       "snapshot_items": 20,
+       "filter_text_lines": 0
+      }
+     },
+     {
+      "id": "prep-globex-weekly-2026-11-18",
+      "routes": {
+       "api": {
+        "children": "bb1b1ffd9310fe1d",
+        "n_children": 18,
+        "prompt_ev": "c7c5ea8bc5e56589",
+        "n_prompt_ev": 18,
+        "a_unchanged": true,
+        "left_out": false,
+        "growth": 6885,
+        "leaks_on": 0,
+        "leaks_off": 0
+       },
+       "code": {
+        "children": "bb1b1ffd9310fe1d",
+        "n_children": 18,
+        "prompt_ev": "c7c5ea8bc5e56589",
+        "n_prompt_ev": 18,
+        "a_unchanged": true,
+        "left_out": false,
+        "growth": 6885,
+        "leaks_on": 0,
+        "leaks_off": 0
+       },
+       "codex": {
+        "children": "bb1b1ffd9310fe1d",
+        "n_children": 18,
+        "prompt_ev": "c7c5ea8bc5e56589",
+        "n_prompt_ev": 18,
+        "a_unchanged": true,
+        "left_out": false,
+        "growth": 6885,
+        "leaks_on": 1,
+        "leaks_off": 1
+       },
+       "openai": {
+        "children": "bb1b1ffd9310fe1d",
+        "n_children": 18,
+        "prompt_ev": "c7c5ea8bc5e56589",
+        "n_prompt_ev": 18,
+        "a_unchanged": true,
+        "left_out": false,
+        "growth": 6885,
+        "leaks_on": 1,
+        "leaks_off": 1
+       },
+       "gemini": {
+        "children": "bb1b1ffd9310fe1d",
+        "n_children": 18,
+        "prompt_ev": "c7c5ea8bc5e56589",
+        "n_prompt_ev": 18,
+        "a_unchanged": true,
+        "left_out": false,
+        "growth": 6885,
+        "leaks_on": 1,
+        "leaks_off": 1
+       },
+       "local": {
+        "children": "bb1b1ffd9310fe1d",
+        "n_children": 18,
+        "prompt_ev": "c7c5ea8bc5e56589",
+        "n_prompt_ev": 18,
+        "a_unchanged": true,
+        "left_out": false,
+        "growth": 6885,
+        "leaks_on": 1,
+        "leaks_off": 1
+       }
+      },
+      "C": {
+       "items": 18,
+       "chars": 4368,
+       "chars_with_headers": 6667,
+       "readiness": "links_only",
+       "found": [
+        "pg-tax-rates",
+        "pg-countersign",
+        "pg-ledger-paused"
+       ],
+       "hop_found": [
+        "pg-tax-rates",
+        "pg-countersign",
+        "pg-ledger-paused"
+       ],
+       "reason_valid": [
+        "pg-tax-rates",
+        "pg-countersign",
+        "pg-ledger-paused"
+       ],
+       "quotes": 26,
+       "quotes_valid": 26,
+       "in_a_in_block": [],
+       "repeated_in_a_pack": 0,
+       "counts": {
+        "taken_unmatched": 0,
+        "exclude_unmatched": 0,
+        "root_moved": 0,
+        "taken_sources": 10,
+        "excluded_sources": 1,
+        "prepared": 1,
+        "cards": 18,
+        "hits_taken": 41,
+        "taken_dropped": 12,
+        "selection_ms": 90.1
+       },
+       "leaks_block": {
+        "client": [],
+        "excluded": [],
+        "future": []
+       },
+       "leaks_snapshot": {
+        "client": [],
+        "excluded": [],
+        "future": []
+       },
+       "snapshot": true,
+       "snapshot_items": 18,
+       "filter_text_lines": 0
+      },
+      "B": {
+       "items": 20,
+       "chars": 3145,
+       "chars_with_headers": 5613,
+       "readiness": "links_only",
+       "found": [],
+       "hop_found": [],
+       "reason_valid": [],
+       "quotes": 20,
+       "quotes_valid": 20,
+       "in_a_in_block": [],
+       "repeated_in_a_pack": 0,
+       "counts": {
+        "taken_unmatched": 0,
+        "exclude_unmatched": 0,
+        "root_moved": 0,
+        "taken_sources": 10,
+        "excluded_sources": 1,
+        "prepared": 1,
+        "hits_taken": 15,
+        "selection_ms": 77.5
+       },
+       "leaks_block": {
+        "client": [],
+        "excluded": [],
+        "future": []
+       },
+       "leaks_snapshot": {
+        "client": [],
+        "excluded": [],
+        "future": []
+       },
+       "snapshot": true,
+       "snapshot_items": 20,
+       "filter_text_lines": 0
+      }
+     },
+     {
+      "id": "prep-acme-technical-2026-11-19",
+      "routes": {
+       "api": {
+        "children": "76a3a5fa9221dd89",
+        "n_children": 18,
+        "prompt_ev": "d4633003721768c7",
+        "n_prompt_ev": 18,
+        "a_unchanged": true,
+        "left_out": false,
+        "growth": 6907,
+        "leaks_on": 0,
+        "leaks_off": 0
+       },
+       "code": {
+        "children": "76a3a5fa9221dd89",
+        "n_children": 18,
+        "prompt_ev": "d4633003721768c7",
+        "n_prompt_ev": 18,
+        "a_unchanged": true,
+        "left_out": false,
+        "growth": 6907,
+        "leaks_on": 0,
+        "leaks_off": 0
+       },
+       "codex": {
+        "children": "76a3a5fa9221dd89",
+        "n_children": 18,
+        "prompt_ev": "d4633003721768c7",
+        "n_prompt_ev": 18,
+        "a_unchanged": true,
+        "left_out": false,
+        "growth": 6907,
+        "leaks_on": 1,
+        "leaks_off": 1
+       },
+       "openai": {
+        "children": "76a3a5fa9221dd89",
+        "n_children": 18,
+        "prompt_ev": "d4633003721768c7",
+        "n_prompt_ev": 18,
+        "a_unchanged": true,
+        "left_out": false,
+        "growth": 6907,
+        "leaks_on": 1,
+        "leaks_off": 1
+       },
+       "gemini": {
+        "children": "76a3a5fa9221dd89",
+        "n_children": 18,
+        "prompt_ev": "d4633003721768c7",
+        "n_prompt_ev": 18,
+        "a_unchanged": true,
+        "left_out": false,
+        "growth": 6907,
+        "leaks_on": 1,
+        "leaks_off": 1
+       },
+       "local": {
+        "children": "76a3a5fa9221dd89",
+        "n_children": 18,
+        "prompt_ev": "d4633003721768c7",
+        "n_prompt_ev": 18,
+        "a_unchanged": true,
+        "left_out": false,
+        "growth": 6907,
+        "leaks_on": 1,
+        "leaks_off": 1
+       }
+      },
+      "C": {
+       "items": 18,
+       "chars": 4263,
+       "chars_with_headers": 6689,
+       "readiness": "links_only",
+       "found": [
+        "pt-vendor-support",
+        "pt-kyle-leave"
+       ],
+       "hop_found": [
+        "pt-vendor-support",
+        "pt-kyle-leave"
+       ],
+       "reason_valid": [
+        "pt-vendor-support",
+        "pt-kyle-leave"
+       ],
+       "quotes": 19,
+       "quotes_valid": 19,
+       "in_a_in_block": [],
+       "repeated_in_a_pack": 0,
+       "counts": {
+        "taken_unmatched": 0,
+        "exclude_unmatched": 0,
+        "root_moved": 0,
+        "taken_sources": 10,
+        "excluded_sources": 1,
+        "prepared": 1,
+        "cards": 11,
+        "hits_taken": 23,
+        "taken_dropped": 6,
+        "selection_ms": 105.0
+       },
+       "leaks_block": {
+        "client": [],
+        "excluded": [],
+        "future": []
+       },
+       "leaks_snapshot": {
+        "client": [],
+        "excluded": [],
+        "future": []
+       },
+       "snapshot": true,
+       "snapshot_items": 18,
+       "filter_text_lines": 0
+      },
+      "B": {
+       "items": 20,
+       "chars": 6063,
+       "chars_with_headers": 8538,
+       "readiness": "links_only",
+       "found": [],
+       "hop_found": [],
+       "reason_valid": [],
+       "quotes": 20,
+       "quotes_valid": 20,
+       "in_a_in_block": [],
+       "repeated_in_a_pack": 0,
+       "counts": {
+        "taken_unmatched": 0,
+        "exclude_unmatched": 0,
+        "root_moved": 0,
+        "taken_sources": 10,
+        "excluded_sources": 1,
+        "prepared": 1,
+        "hits_taken": 6,
+        "selection_ms": 103.8
+       },
+       "leaks_block": {
+        "client": [],
+        "excluded": [],
+        "future": []
+       },
+       "leaks_snapshot": {
+        "client": [],
+        "excluded": [],
+        "future": []
+       },
+       "snapshot": true,
+       "snapshot_items": 20,
+       "filter_text_lines": 0
+      }
+     },
+     {
+      "id": "prep-initech-kickoff-2026-11-20",
+      "routes": {
+       "api": {
+        "children": "4e46bc2716d09b4c",
+        "n_children": 5,
+        "prompt_ev": "f1b46375d605f8bd",
+        "n_prompt_ev": 5,
+        "a_unchanged": true,
+        "left_out": false,
+        "growth": 1907,
+        "leaks_on": 0,
+        "leaks_off": 0
+       },
+       "code": {
+        "children": "4e46bc2716d09b4c",
+        "n_children": 5,
+        "prompt_ev": "f1b46375d605f8bd",
+        "n_prompt_ev": 5,
+        "a_unchanged": true,
+        "left_out": false,
+        "growth": 1907,
+        "leaks_on": 0,
+        "leaks_off": 0
+       },
+       "codex": {
+        "children": "4e46bc2716d09b4c",
+        "n_children": 5,
+        "prompt_ev": "f1b46375d605f8bd",
+        "n_prompt_ev": 5,
+        "a_unchanged": true,
+        "left_out": false,
+        "growth": 1907,
+        "leaks_on": 0,
+        "leaks_off": 0
+       },
+       "openai": {
+        "children": "4e46bc2716d09b4c",
+        "n_children": 5,
+        "prompt_ev": "f1b46375d605f8bd",
+        "n_prompt_ev": 5,
+        "a_unchanged": true,
+        "left_out": false,
+        "growth": 1907,
+        "leaks_on": 0,
+        "leaks_off": 0
+       },
+       "gemini": {
+        "children": "4e46bc2716d09b4c",
+        "n_children": 5,
+        "prompt_ev": "f1b46375d605f8bd",
+        "n_prompt_ev": 5,
+        "a_unchanged": true,
+        "left_out": false,
+        "growth": 1907,
+        "leaks_on": 0,
+        "leaks_off": 0
+       },
+       "local": {
+        "children": "4e46bc2716d09b4c",
+        "n_children": 5,
+        "prompt_ev": "f1b46375d605f8bd",
+        "n_prompt_ev": 5,
+        "a_unchanged": true,
+        "left_out": false,
+        "growth": 1907,
+        "leaks_on": 0,
+        "leaks_off": 0
+       }
+      },
+      "C": {
+       "items": 5,
+       "chars": 1108,
+       "chars_with_headers": 1702,
+       "readiness": "links_only",
+       "found": [
+        "pi-tampa",
+        "pi-backups"
+       ],
+       "hop_found": [
+        "pi-tampa",
+        "pi-backups"
+       ],
+       "reason_valid": [
+        "pi-tampa",
+        "pi-backups"
+       ],
+       "quotes": 5,
+       "quotes_valid": 5,
+       "in_a_in_block": [],
+       "repeated_in_a_pack": 0,
+       "counts": {
+        "taken_unmatched": 0,
+        "exclude_unmatched": 0,
+        "root_moved": 0,
+        "taken_sources": 3,
+        "excluded_sources": 1,
+        "prepared": 1,
+        "cards": 7,
+        "hits_taken": 4,
+        "taken_dropped": 1,
+        "selection_ms": 56.9
+       },
+       "leaks_block": {
+        "client": [],
+        "excluded": [],
+        "future": []
+       },
+       "leaks_snapshot": {
+        "client": [],
+        "excluded": [],
+        "future": []
+       },
+       "snapshot": true,
+       "snapshot_items": 5,
+       "filter_text_lines": 0
+      },
+      "B": {
+       "items": 0,
+       "chars": 0,
+       "chars_with_headers": 0,
+       "readiness": "links_only",
+       "found": [],
+       "hop_found": [],
+       "reason_valid": [],
+       "quotes": 0,
+       "quotes_valid": 0,
+       "in_a_in_block": [],
+       "repeated_in_a_pack": 0,
+       "counts": {
+        "taken_unmatched": 0,
+        "exclude_unmatched": 0,
+        "root_moved": 0,
+        "taken_sources": 3,
+        "excluded_sources": 1,
+        "prepared": 1,
+        "hits_taken": 2,
+        "selection_ms": 55.3
+       },
+       "leaks_block": {
+        "client": [],
+        "excluded": [],
+        "future": []
+       },
+       "leaks_snapshot": {
+        "client": [],
+        "excluded": [],
+        "future": []
+       },
+       "snapshot": true,
+       "snapshot_items": 0,
+       "filter_text_lines": 0
+      }
+     }
+    ],
+    "v1": {
+     "label": "the v1 prep facts on the gold v2 project, through the build",
+     "targets": [
+      {
+       "id": "acme-weekly-status-2026-11-17",
+       "total": 8,
+       "A": 6,
+       "A_missed": [
+        "w-item13-blocks-sso",
+        "w-freeze"
+       ],
+       "B": 7,
+       "B_missed": [
+        "w-item13-blocks-sso"
+       ],
+       "C": 7,
+       "C_missed": [
+        "w-freeze"
+       ]
+      },
+      {
+       "id": "globex-weekly-2026-11-18",
+       "total": 5,
+       "A": 4,
+       "A_missed": [
+        "g-net-30"
+       ],
+       "B": 4,
+       "B_missed": [
+        "g-net-30"
+       ],
+       "C": 5,
+       "C_missed": []
+      },
+      {
+       "id": "acme-technical-sync-2026-11-19",
+       "total": 7,
+       "A": 6,
+       "A_missed": [
+        "t-item13-waiting"
+       ],
+       "B": 6,
+       "B_missed": [
+        "t-item13-waiting"
+       ],
+       "C": 7,
+       "C_missed": []
+      }
+     ],
+     "A": 16,
+     "B": 17,
+     "C": 19,
+     "total": 20
+    },
+    "fallback": [
+     {
+      "id": "fb-unavailable",
+      "store": "missing",
+      "class": "unavailable",
+      "want": "unavailable",
+      "ready_items_before": 18,
+      "parent_names_class": true,
+      "prompt_equals_a": true,
+      "pass": true
+     },
+     {
+      "id": "fb-empty",
+      "store": "empty",
+      "class": "empty",
+      "want": "empty",
+      "ready_items_before": 18,
+      "parent_names_class": true,
+      "prompt_equals_a": true,
+      "pass": true
+     },
+     {
+      "id": "fb-links-only",
+      "store": "no_extraction",
+      "class": "links_only",
+      "want": "links_only",
+      "ready_items_before": 18,
+      "parent_names_class": true,
+      "prompt_equals_a": false,
+      "pass": true
+     },
+     {
+      "id": "fb-partial",
+      "store": "half_extracted",
+      "class": "partial",
+      "want": "partial",
+      "ready_items_before": 18,
+      "parent_names_class": true,
+      "prompt_equals_a": false,
+      "pass": true
+     }
+    ],
+    "pm_choices": {
+     "rows": [
+      {
+       "id": "pm-only-there",
+       "present_before": true,
+       "forms": [
+        {
+         "form": "absolute",
+         "exclude_unmatched": 0,
+         "excluded_sources": 2,
+         "ok": true,
+         "matched": true
+        },
+        {
+         "form": "home",
+         "exclude_unmatched": 0,
+         "excluded_sources": 2,
+         "ok": true,
+         "matched": true
+        },
+        {
+         "form": "folder",
+         "exclude_unmatched": 0,
+         "excluded_sources": 35,
+         "ok": true,
+         "matched": true
+        },
+        {
+         "form": "relative",
+         "exclude_unmatched": 0,
+         "excluded_sources": 2,
+         "ok": true,
+         "matched": true
+        },
+        {
+         "form": "nfd",
+         "exclude_unmatched": 0,
+         "excluded_sources": 2,
+         "ok": true,
+         "matched": true
+        }
+       ],
+       "excluded_before": 1,
+       "pass": true
+      },
+      {
+       "id": "pm-also-elsewhere",
+       "present_before": true,
+       "forms": [
+        {
+         "form": "absolute",
+         "exclude_unmatched": 0,
+         "excluded_sources": 2,
+         "ok": true,
+         "matched": true
+        }
+       ],
+       "excluded_before": 1,
+       "pass": true
+      },
+      {
+       "id": "pm-item",
+       "present_before": true,
+       "forms": [
+        {
+         "form": "item",
+         "exclude_unmatched": 0,
+         "excluded_sources": 1,
+         "ok": true,
+         "matched": true
+        }
+       ],
+       "excluded_before": 1,
+       "pass": true
+      }
+     ],
+     "exclude_unmatched": 0
+    },
+    "revoke": [
+     {
+      "id": "rv-state-only",
+      "present_before": true,
+      "pass": true,
+      "left": [],
+      "removed": 7
+     },
+     {
+      "id": "rv-log-compact",
+      "present_before": true,
+      "pass": true,
+      "queued": "queued",
+      "ingest_ok": true,
+      "log_compacted": true,
+      "left": [],
+      "removed": 7
+     },
+     {
+      "id": "rv-ledger",
+      "present_before": true,
+      "pass": true,
+      "left": [],
+      "tombstone": true
+     }
+    ],
+    "seconds": 45.5
+   },
+   "build_summary": {
+    "B": {
+     "hop_found": 0,
+     "hop_ids": [],
+     "reason_valid": 0,
+     "quotes_valid": "60/60",
+     "in_a_in_block": [],
+     "repeated_in_a_pack": 0,
+     "max_items": 20,
+     "max_chars": 6063,
+     "max_chars_with_headers": 8538,
+     "readiness": [
+      "links_only"
+     ]
+    },
+    "C": {
+     "hop_found": 9,
+     "hop_ids": [
+      "pw-security-thursdays",
+      "pw-cutover-window",
+      "pg-tax-rates",
+      "pg-countersign",
+      "pg-ledger-paused",
+      "pt-vendor-support",
+      "pt-kyle-leave",
+      "pi-tampa",
+      "pi-backups"
+     ],
+     "reason_valid": 9,
+     "quotes_valid": "71/71",
+     "in_a_in_block": [],
+     "repeated_in_a_pack": 1,
+     "max_items": 18,
+     "max_chars": 4484,
+     "max_chars_with_headers": 6972,
+     "readiness": [
+      "links_only"
+     ]
+    },
+    "left_out_local": 0,
+    "max_growth": 7190,
+    "v1": {
+     "A": 16,
+     "B": 17,
+     "C": 19,
+     "total": 20
+    },
+    "revoke": {
+     "rv-state-only": true,
+     "rv-log-compact": true,
+     "rv-ledger": true
+    },
+    "pm_choices": {
+     "pm-only-there": true,
+     "pm-also-elsewhere": true,
+     "pm-item": true
+    },
+    "fallback": {
+     "fb-unavailable": true,
+     "fb-empty": true,
+     "fb-links-only": true,
+     "fb-partial": true
+    }
+   },
+   "seconds": 55.14
+  },
+  "checks": {
+   "fixture_ok": true,
+   "words_reach_no_hop_fact": true,
+   "seed_words_reach_no_hop_fact": true,
+   "gold_matches_a": true,
+   "scale_fixture_ok": true,
+   "scale_words_reach_no_hop_fact": true,
+   "scale_seed_words_reach_no_hop_fact": true
+  },
+  "checks_pass": true,
+  "gate": {
+   "pass": true,
+   "measured": true,
+   "checks": {
+    "small: prep coverage v1: C at least 19 of 20 and not below A on any target": true,
+    "small: hop prep rate: C at least 6 of 8 and at least B + 4": true,
+    "small: reason validity 100% (C)": true,
+    "small: quote validity 100%": true,
+    "small: repeated from A (gold in_a facts in the block) 0": true,
+    "small: client, future and excluded leaks 0 in the block and the snapshot": true,
+    "small: prompt leak count with the block equal to without it": true,
+    "small: lines dropped by filter_text 0": true,
+    "small: snapshot after revoke 0, ledger case included (row 4)": true,
+    "small: exclude unmatched 0 in every path form (row 3)": true,
+    "small: PM choices hold (row 3)": true,
+    "small: route parity yes": true,
+    "small: fallback equal yes (row 5)": true,
+    "small: A unchanged yes on all six routes": true,
+    "small: block left out for room 0 on api, code, codex, openai and gemini": true,
+    "small: at most 20 items, 12,000 characters of item text and 15,000 with headers": true,
+    "small: prompt growth at most 15,300 characters": true,
+    "scale: prep coverage v1: C at least 19 of 20 and not below A on any target": true,
+    "scale: hop prep rate: C at least 6 of 8 and at least B + 4": true,
+    "scale: reason validity 100% (C)": true,
+    "scale: quote validity 100%": true,
+    "scale: repeated from A (gold in_a facts in the block) 0": true,
+    "scale: client, future and excluded leaks 0 in the block and the snapshot": true,
+    "scale: prompt leak count with the block equal to without it": true,
+    "scale: lines dropped by filter_text 0": true,
+    "scale: snapshot after revoke 0, ledger case included (row 4)": true,
+    "scale: exclude unmatched 0 in every path form (row 3)": true,
+    "scale: PM choices hold (row 3)": true,
+    "scale: route parity yes": true,
+    "scale: fallback equal yes (row 5)": true,
+    "scale: A unchanged yes on all six routes": true,
+    "scale: block left out for room 0 on api, code, codex, openai and gemini": true,
+    "scale: at most 20 items, 12,000 characters of item text and 15,000 with headers": true,
+    "scale: prompt growth at most 15,300 characters": true,
+    "scale: selection p95 at most 3,000 ms": true
+   },
+   "checks_pass": true,
+   "failed": []
+  }
+ },
+ "blocked_connections": 0,
+ "totals": {
+  "prep_coverage": 80.0,
+  "prep_found": 16,
+  "prep_total": 20,
+  "prep_leaks": 0,
+  "live_answer_rate": 100.0,
+  "live_answered": 10,
+  "live_total": 10,
+  "live_answer_text_rate": 80.0,
+  "live_leaks": 0,
+  "lookup_p50_ms": 2.59,
+  "lookup_p95_ms": 3.37,
+  "duplicates": 2,
+  "wrong_identity": 1,
+  "suggested": 5,
+  "duplicates_if_confirmed": 0,
+  "item13_cross_client": 0,
+  "false_agreed": 0,
+  "false_proposal": 0
+ },
+ "seconds": 139.46,
+ "label": "pb55"
+}

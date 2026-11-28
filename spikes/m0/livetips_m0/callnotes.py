@@ -194,10 +194,11 @@ def _item(s: str) -> dict:
 
 def parse_meeting(notes: str) -> dict:
     """The section as data: tldr, decisions, actions, open, risks (schema 3), topics [{title, t, outcome, points}],
-    unclear. The same reading as the app's MeetingNotes.parse (LiveTipsCore)."""
-    out = {"tldr": "", "recap": [], "recap_note": "", "decisions": [], "actions": [], "open": [], "risks": [], "topics": [], "unclear": []}
+    unclear, changed (PB-55 G5: ### What changed). The same reading as the app's MeetingNotes.parse (LiveTipsCore)."""
+    out = {"tldr": "", "recap": [], "recap_note": "", "decisions": [], "actions": [], "open": [], "risks": [], "topics": [], "unclear": [],
+           "changed": []}
     keys = {"tl;dr": "tldr", "recap": "recap", "decisions": "decisions", "action items": "actions", "open questions": "open",
-            "risks": "risks", "ризики": "risks", "topics": "topics", "unclear": "unclear"}
+            "risks": "risks", "ризики": "risks", "topics": "topics", "unclear": "unclear", "what changed": "changed"}
     cur = None
     for raw in meeting_text(notes).split("\n")[1:]:
         l = raw.strip()
@@ -229,7 +230,7 @@ def parse_meeting(notes: str) -> dict:
                 tp["outcome"] = body[m.end():].strip()
             else:
                 tp["points"].append(_item(body))
-        elif cur in ("decisions", "actions", "open", "risks", "unclear"):
+        elif cur in ("decisions", "actions", "open", "risks", "unclear", "changed"):
             out[cur].append(_item(body))
     return out
 
@@ -489,7 +490,7 @@ def names_block(aliases: List[str], config: str) -> str:
 
 
 def make_meeting_only(md: Path, model: str, lang: str, provider=None, aliases: List[str] = None, config: str = "",
-                      meta: dict = None) -> dict:
+                      meta: dict = None, evidence: str = "") -> dict:
     """0.9.5.2: Make meeting notes for a call whose notes have no ## Meeting notes section (one request, about $0.05)."""
     from .oneshot import provider_from_env
     from .cost import cost_usd
@@ -510,10 +511,11 @@ def make_meeting_only(md: Path, model: str, lang: str, provider=None, aliases: L
     notes = out.read_text(encoding="utf-8")
     store = PA.load()      # PB-8: the additions this run starts with go into the prompt and the stamp
     notes = take_register(md, put_meeting(notes, make_meeting(md, notes, text, lang, ask, names_block(aliases or [], config), store)))
-    _write_then_check(out, md, notes, text, lang, ask)
+    checked = _write_then_check(out, md, notes, text, lang, ask)
     _written_in(md, "meeting_notes", lang)
     PA.write_stamps(md, ("summary", "recap"), store)      # PB-8: which prompt wrote them
     _register_tasks(md, notes, aliases)
+    _what_changed(out, md, checked, lang, evidence)         # PB-55 G5: flag evidence_store only
     return {"ok": True, "path": str(out), "coverage": None, "cost_usd": round(usd[0], 4), "parts": 0, "error": None}
 
 
@@ -537,6 +539,40 @@ def _register_tasks(md: Path, notes: str, aliases: List[str], rewrite: bool = Fa
         commitments.record_notes(md.parent, call=call, notes=notes, aliases=aliases or [], client=_sheet_client(md))
     except Exception as e:  # noqa: BLE001
         print("register from notes: " + str(e)[:200], file=sys.stderr)
+
+
+def _what_changed(out: Path, md: Path, notes: str, lang: str, evidence: str) -> str:
+    """PB-55 GraphRAG G5 (docs/specs/PB-55-g5-after-call.md): only when the app passed --evidence with the flag
+    evidence_store on. This call's tasks against the previous state of the project memory (read-only, no model, no
+    network): a task that repeats one earlier open task joins it in the register, and ### What changed goes into the
+    Meeting notes. Without --evidence nothing of the store is imported; any failure keeps the notes as they are."""
+    if not evidence or MEETING_HEAD not in notes:
+        return notes
+    try:
+        cfg = json.loads(evidence)
+        from .evidence import after as G5
+        if not G5.store_file(cfg):
+            return notes
+        from . import client_scope as CS
+        from .sheet import aftercheck
+        try:
+            scope = CS.from_sheet(aftercheck.load(aftercheck.sheet_for(md)))
+        except Exception:  # noqa: BLE001
+            scope = None
+        call = md.name.replace(".named.md", ".md")
+        # the project's register (live/commitments.jsonl), the one the store and the app read
+        res = G5.reconcile(call_layout.live_folder(md), call, cfg=cfg, scope=scope, root=str(call_layout.live_folder(md).parent),
+                           md=md.parent / call, lang=lang, replaces=decision_register(md))
+        if not res.get("store"):
+            return notes
+        sec = meeting_text(notes)
+        new = notes.replace(sec, G5.with_changes(sec, res["lines"]), 1)
+        if new != notes:
+            _write(out, new)
+        return new
+    except Exception as e:  # noqa: BLE001
+        print("what changed: " + str(e)[:200], file=sys.stderr)
+        return notes
 
 
 def _sheet_client(md: Path) -> str:
@@ -583,7 +619,7 @@ def made_line(model: str, used: dict) -> str:
 
 
 def make_notes(md: Path, model: str, lang: str, provider=None, aliases: List[str] = None, config: str = "",
-               rewrite: bool = False, meta: dict = None) -> dict:
+               rewrite: bool = False, meta: dict = None, evidence: str = "") -> dict:
     from .oneshot import provider_from_env
     from .cost import cost_usd
     prov = provider or provider_from_env()
@@ -632,12 +668,13 @@ def make_notes(md: Path, model: str, lang: str, provider=None, aliases: List[str
         print("meeting notes: " + str(e)[:200], file=sys.stderr)
         failed.append("meeting_notes")
     out = call_layout.place(md.name[:-3].replace(".named", "") + ".notes.md", md.parent)
-    _write_then_check(out, md, notes, text, lang, ask)
+    checked = _write_then_check(out, md, notes, text, lang, ask)
     _written_in(md, "notes", lang)
     if "meeting_notes" not in failed:      # recorded only once written: a failed step stays "out of date" and can be retried
         _written_in(md, "meeting_notes", lang)
     PA.write_stamps(md, ("notes", "summary") + (() if "meeting_notes" in failed else ("recap",)), store)   # PB-8
     _register_tasks(md, notes, aliases, rewrite)
+    _what_changed(out, md, checked, lang, evidence)         # PB-55 G5: flag evidence_store only
     return {"ok": True, "path": str(out), "coverage": coverage_line(c), "cost_usd": round(usd[0], 4), "parts": len(ps),
             "error": None, "failed_steps": failed}
 
@@ -653,10 +690,14 @@ def main(argv=None) -> int:
                     help="0.9.5.2: only the ## Meeting notes section when the notes exist (else the full notes)")
     ap.add_argument("--rewrite", action="store_true",
                     help="0.26.2: the full notes again over the existing ones (the speakers changed), owners migrated")
+    ap.add_argument("--evidence", default="",
+                    help="PB-55 G5: the project memory block the app passes with the flag evidence_store on")
     a = ap.parse_args(argv)
     notes_file = call_layout.place(Path(a.md).name[:-3].replace(".named", "") + ".notes.md", Path(a.md).parent)
     fn = make_meeting_only if a.meeting and not a.rewrite and notes_file.exists() else make_notes
     kw = {"rewrite": True} if a.rewrite else {}
+    if a.evidence:
+        kw["evidence"] = a.evidence
     try:
         res = fn(Path(a.md), a.model, a.lang, aliases=[x.strip() for x in a.aliases.split(",") if x.strip()],
                          config=a.project_config, **kw)
