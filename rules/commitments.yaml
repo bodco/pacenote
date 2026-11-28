@@ -113,9 +113,13 @@ agreement_check: >-
   item's; two items as close give no card) and the register says otherwise: its condition was not said and is not
   known as met, it was a target or a proposal while the line says it was agreed, or it names another day of the same
   kind (a weekday against a weekday, a date against a date). The card has the agreed wording, the condition and its
-  known state (met only when a done item clearly is the condition, open when an open item is, else not confirmed),
-  a ready reply in the call's output language and the sources (the call and its date, the call notes). No card when it
-  matches, when nothing is found or the item is done; never a condition the register does not hold. Never another
+  known state (met or open only when exactly one other item is the condition: all of its content words and nothing
+  else but handing it over or its owner's name; else not confirmed), a ready reply in the call's output language and
+  the sources (the call and its date, the call notes). A line that only names a date and is a question or a request
+  ("Can you send it by Friday?") gives no card. A condition from the call picture is written only when one line of
+  the call says 2+ of its content words and most of them. No card when it matches, when nothing is found or the item
+  is done; never a condition the register does not hold. Two cards about different items are not a repeat of each
+  other (the gist and the phrase repeat filters skip them). Never another
   client's agreement: an item of a known client counts only on that client's call, and with the call's client not
   known only while the register knows at most one client. It keeps the brief's rules (a reply with a part the brief
   cuts is left out whole, the facts stay) and the tip frequency (Off: no card), and comes at most once per item a

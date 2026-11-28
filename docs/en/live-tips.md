@@ -1333,15 +1333,20 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   when someone says an item is done, the tips window shows a quiet "Done?" card: only your Mark done closes it.
   There is no tracker integration: Copy is the export.
 - **What was really agreed (PB-149).** The register also keeps the kind of an agreement (a decision, an assumption
-  or a target, "we aim for Friday") and its condition when one was said ("if we get the API credentials"); older
-  items stay as they were. When the other side holds you to an agreement or a date on a later call ("we agreed this
-  would be ready by Friday", "you promised", "by Friday", "домовились", "до п'ятниці") and the register says
-  otherwise, the tips window shows one quiet card "Possible mismatch with what was agreed" ("Agreed earlier"): the
-  agreed wording, the condition and what is known about it (met, not met yet when its item is still open, or not
-  confirmed), a ready reply in the call's output language and the sources (the call and its date, the call notes).
-  It comes when the condition was not said and is not known as met, when the item was only a target or a "we will
-  try" while they say it was agreed, or when they name another weekday or date than the register. No card when it
-  matches, when nothing is found or the item is done, and never a condition the register does not hold. The lookup
+  or a target, "we aim for Friday") and its condition when one was said ("if we get the API credentials"); a
+  condition is kept only when a line of the call says most of its words, not just a name. Older items stay as they
+  were. When the other side holds you to an agreement or a date on a later call ("we agreed this would be ready by
+  Friday", "you promised", "by Friday", "домовились", "до п'ятниці") and the register says otherwise, the tips
+  window shows one quiet card "Possible mismatch with what was agreed" ("Agreed earlier"): the agreed wording, the
+  condition and what is known about it, a ready reply in the call's output language and the sources (the call and
+  its date, the call notes). The condition is met or not met yet only when one register item is that condition
+  ("share the API credentials", done or still open); an item that only shares its words ("rotate the API
+  credentials on staging") says nothing, and the card says not confirmed. It comes when the condition was not said
+  and is not known as met, when the item was only a target or a "we will try" while they say it was agreed, or
+  when they name another weekday or date than the register with "by" or "until" ("by Tuesday"). A question or a
+  request ("Can you send the API docs by Friday?") gives no card. No card when it matches, when nothing is found or
+  the item is done, and never a condition the register does not hold. Cards about two different items both show;
+  the same gist does not make the second one a repeat. The lookup
   runs on your Mac in the items read when the call starts, with no AI request. Another client's agreement never
   shows: an item of a known client counts only on that client's call. The card keeps the brief's rules (a reply the
   brief would cut in part is left out whole) and Tip frequency (Off: no card) and comes at most once per item a call. Setting `agreement_check: false` in the

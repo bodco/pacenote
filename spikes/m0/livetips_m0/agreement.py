@@ -15,6 +15,7 @@ Nothing here invents a condition: it is the one the register holds, or the "if .
 """
 from __future__ import annotations
 
+import math
 import re
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -60,6 +61,12 @@ STOP = {"the", "and", "for", "with", "from", "about", "this", "that", "our", "th
         "мали", "має", "має", "до", "на", "та", "і", "й", "як", "якщо", "тільки", "умови", "після", "того", "щойно",
         "домовились", "домовилися", "обіцяли", "казали", "сказали", "готово", "готова", "готовий", "надіслати"}
 WORD_RX = re.compile(r"[^\W\d_][\w'ʼ’]*", re.U)
+# a request or a question names a date without holding us to it ("Can you send the API docs by Friday?")
+REQUEST_RX = re.compile(r"\?\s*$|^\s*(?:can|could|would|will)\s+you\b|^\s*(?:please|чи|можете|могли\s+б)\b", re.I)
+# the words around a condition's own when another register item IS that condition ("share the API credentials" is
+# the condition "if we get the API credentials"): handing it over, nothing else
+DELIVER = {"share", "sends", "sent", "provi", "give", "gives", "grant", "deliv", "надіс", "надат", "надав", "дати",
+           "дасть", "перед", "поділ"}
 
 
 def stems(text: str) -> set:
@@ -76,6 +83,12 @@ def asserts(text: str) -> bool:
     """The pre-filter on every line: the other side holds us to an agreement or a date."""
     t = text or ""
     return bool(ASSERT_RX.search(t) or DATE_ASSERT_RX.search(t))
+
+
+def _asks_date(text: str) -> bool:
+    """Every sentence that names the date is a question or a request ("We need it by Friday. Is that okay?" holds)."""
+    parts = [p for p in re.findall(r"[^.!?]+[.!?]*", text or "") if DATE_ASSERT_RX.search(p)]
+    return bool(parts) and all(REQUEST_RX.search(p.strip()) for p in parts)
 
 
 def split_condition(text: str) -> str:
@@ -100,11 +113,14 @@ def kind_of(text: str, given: str = "") -> str:
 
 
 def grounded(condition: str, lines: List[str], share: float = 0.6) -> bool:
-    """A condition the call picture gave is kept only when one line of the call says most of its words."""
+    """A condition the call picture gave is kept only when one line of the call says 2+ of its words and most of them
+    (a name alone, "Mike will join later", is not "if Mike approves"). A condition of one content word is never taken
+    from the call picture; the item's own words still give it (split_condition)."""
     want = stems(condition)
-    if not want:
+    if len(want) < 2:
         return False
-    return any(len(want & stems(t)) >= max(1, round(share * len(want))) for t in lines)
+    need = max(2, math.ceil(share * len(want)))
+    return any(len(want & stems(t)) >= need for t in lines)
 
 
 def day_of(text: str) -> Optional[tuple]:
@@ -192,22 +208,23 @@ class Index:
         return scored[0][1]
 
     def condition_state(self, e: dict, client: str = "") -> tuple:
-        """("met" | "open" | "unknown", the register item that says so). Met only when one done item clearly is the
-        condition (2+ of its content words); an open item is "open"; anything else "unknown", never a guess."""
+        """("met" | "open" | "unknown", the register item that says so). Only one item that IS the condition counts:
+        it holds all of the condition's content words and nothing else but handing it over or its owner's name
+        ("share the API credentials", owner Emily). "rotate the API credentials on staging" shares the words but is
+        another thing: "unknown". Two such items: "unknown". Never a guess: "unknown" asks, "met" hides the card."""
         want = e["cond_stems"]
         if len(want) < 2:
             return "unknown", None
-        best = None
+        found = []
         for o in self.items:
-            if o is e or not self.visible(o, client):
+            if o is e or not self.visible(o, client) or not want <= o["stems"]:
                 continue
-            common = len(want & o["stems"])
-            if common >= 2 and (best is None or common > best[0]):
-                best = (common, o)
-        if not best:
+            if (o["stems"] - want) <= (DELIVER | stems(str(o["item"].get("owner") or ""))):
+                found.append(o)
+        if len(found) != 1:
             return "unknown", None
-        st = best[1]["item"].get("status")
-        return ("met" if st == "done" else "open" if st in ("open", "proposal") else "unknown"), best[1]["item"]
+        st = found[0]["item"].get("status")
+        return ("met" if st == "done" else "open" if st in ("open", "proposal") else "unknown"), found[0]["item"]
 
     def check(self, text: str, client: str = "") -> Optional[dict]:
         """client: the call's known client in lower case ("" = not known)."""
@@ -219,6 +236,8 @@ class Index:
             return None
         it = e["item"]
         agreed = bool(ASSERT_RX.search(text))
+        if not agreed and _asks_date(text):   # "can you send it by Friday?" asks, it does not hold us to it
+            return None
         by_day = DATE_ASSERT_RX.search(text)     # the day they hold us to: "by Friday", not "we agreed on Monday that"
         said_day = day_of(by_day.group(0)) if by_day else None
         state, by = self.condition_state(e, client) if e["cond"] else ("", None)

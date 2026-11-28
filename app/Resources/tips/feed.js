@@ -325,7 +325,7 @@
         // PB-149 (rules/commitments.yaml > agreement_check): the other side holds us to an agreement the register keeps
         // otherwise. A quiet card like a decision conflict: the gist, the ready reply to say, the agreed wording, the
         // condition and its state, the sources; each register item once.
-        const id = 'm:' + (it.commitment || clean(it.gist).toLowerCase().slice(0, 60));
+        const id = 'm:' + (it.commitment || clean(it.topic || it.gist).toLowerCase().slice(0, 60));
         if (this.byId[id]) return false;
         const items = (it.items || []).map(clean).filter(Boolean).slice(0, 4);
         this.put({

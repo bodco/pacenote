@@ -68,6 +68,14 @@ def jaccard_sets(a: set, b: set) -> float:
     return len(a & b) / len(a | b) if a and b else 0.0
 
 
+def _other_agreement(a: dict, b: dict) -> bool:
+    """PB-149: two agreement cards about different register items share the gist and the reply's template, but they are
+    not a repeat of each other (each item is still once a call: Engine.agreements_shown)."""
+    if a.get("kind") != "agreement_mismatch" or b.get("kind") != "agreement_mismatch":
+        return False
+    return (a.get("commitment") or a.get("topic") or "") != (b.get("commitment") or b.get("topic") or "")
+
+
 RED_LATE_FACTOR = 2                  # a red tip may land up to 2 x stale_after_s after its speech (shown as late)
 CORRECTION_MAX = 2000                # the PM's correction: who, goal, document; long text belongs in the prep
 ANSWER_IN_PRIMARY_NOTE = ("\nThe other side stated something (not a question) that the prepared material answers: give the ready "
@@ -1760,7 +1768,8 @@ class Engine:
         if len(ph.split()) < 5:
             return False
         with self.lock:
-            shown = [t.get("phrase", "") for t in self.tips if t.get("_at", -1e9) >= now - 600 and not t.get("partial")]
+            shown = [t.get("phrase", "") for t in self.tips if t.get("_at", -1e9) >= now - 600 and not t.get("partial")
+                     and not _other_agreement(obj, t)]
         return any(p and jaccard(ph, p) >= self.cfg.get("phrase_repeat_min", 0.42) for p in shown)
 
     def _gist_repeat(self, obj: dict, now: float) -> bool:
@@ -1773,7 +1782,7 @@ class Engine:
             return False
         with self.lock:
             shown = [t.get("gist", "") for t in self.tips if t.get("_at", -1e9) >= now - GIST_REPEAT_S
-                     and not t.get("partial") and t.get("level") != "red"]
+                     and not t.get("partial") and t.get("level") != "red" and not _other_agreement(obj, t)]
         return any(jaccard_sets(core, gist_core(g)) >= GIST_REPEAT_MIN for g in shown)
 
     def _diet(self, obj: dict, now: float, exempt: bool = False) -> Optional[str]:

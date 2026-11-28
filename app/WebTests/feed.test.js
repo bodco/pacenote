@@ -330,6 +330,11 @@ test('PB-149: an agreement mismatch is one quiet card with the reply to say, the
   assert.deepStrictEqual(cs[0].items, it.items);
   assert.strictEqual(cs[0].raw.kind, 'agreement_mismatch');       // the analytics kind of Said it and the rating
   assert.strictEqual(cardPage(cs, {}, Date.now()).total, 1); // it reaches the compact card like a decision conflict
+  // a card about another register item is its own card, even with the same gist (and without an id: its topic)
+  f.addItems([Object.assign({}, it, { t: '10:05:00', commitment: 'c-2', items: ['Agreed 20.11: share the pilot schedule'] })]);
+  f.addItems([Object.assign({}, it, { t: '10:06:00', commitment: '', topic: 'send the pricing page' })]);
+  f.addItems([Object.assign({}, it, { t: '10:07:00', commitment: '', topic: 'send the beta notes' })]);
+  assert.strictEqual(get().cards.filter((c) => c.kind === 'agreement_mismatch').length, 4);
 });
 
 // 0.8.5 (rules/presentation.yaml): the recorder writes the time line and the advice once; the window shows the advice

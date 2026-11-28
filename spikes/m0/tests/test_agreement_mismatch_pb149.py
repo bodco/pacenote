@@ -88,6 +88,14 @@ def test_a_condition_nobody_said_is_not_written(tmp_path):
     kept = Engine._grounded([{"what": "send the API docs", "condition": "if we get the API credentials"}], said)
     gone = Engine._grounded([{"what": "send the API docs", "condition": "if the legal team signs the NDA"}], said)
     assert kept[0]["condition"] == "if we get the API credentials" and "condition" not in gone[0]
+    # review r0: a name or one shared word is not the condition said
+    assert not A.grounded("if Mike approves", ["Mike will join later."])
+    assert not A.grounded("if we get the API credentials", ["The API is slow today."])
+    assert not A.grounded("if Mike approves the revised scope", ["Mike, the scope is fine."])   # 2 of 4 is not most
+    assert A.grounded("if Mike approves", ["We go ahead once Mike approves it."])
+    assert not A.grounded("if approved", ["It was approved."])         # one content word: never from the call picture
+    gone = Engine._grounded([{"what": "send the API docs", "condition": "if Mike approves"}], ["Mike will join later."])
+    assert "condition" not in gone[0]
 
 
 def test_extraction_end_to_end_keeps_a_said_condition_and_drops_an_unsaid_one(tmp_path):
@@ -169,6 +177,21 @@ def test_golden_conditional_agreement_gives_one_card(tmp_path):
     assert any(t.get("outcome") == "agreement_card" for t in timing)
 
 
+def test_two_items_give_two_cards_with_production_repeat_settings(tmp_path):
+    """Review r0: the same gist and the reply's template are not a repeat when the card is about another item."""
+    live = tmp_path / "live"
+    R.record_call(live, call=CALL1, project="orbit", title="Weekly sync", people={}, theirs=[], actions=[
+        {"what": "send the API docs by Friday", "due": "Friday", "condition": "if we get the API credentials"},
+        {"what": "deliver the onboarding checklist to the support team", "condition": "if the legal review is finished"}])
+    eng, clock = _engine(tmp_path, live, phrase_repeat_min=0.42)       # test_engine.CFG turns this filter off
+    _feed(eng, clock, "[10:00:05] Other (en): We agreed the API docs would be ready by Friday.", 1, 36005.0)
+    _feed(eng, clock, "[10:03:05] Other (en): You promised the onboarding checklist for the support team.", 2, 36185.0)
+    _feed(eng, clock, "[10:04:05] Other (en): We agreed the API docs would be ready by Friday.", 3, 36245.0)
+    cards, timing = _cards(tmp_path)
+    assert [c["src"] for c in cards] == ["10:00:05", "10:03:05"], timing     # each item once, the same one not again
+    assert not any(t.get("outcome") == "agreement_held" for t in timing)
+
+
 def test_golden_matching_agreement_gives_no_card(tmp_path):
     live = _register(tmp_path)
     eng, clock = _engine(tmp_path, live)
@@ -206,18 +229,50 @@ def test_condition_state_met_open_unknown():
     base = [{"id": "c-1", "text": "send the API docs by Friday", "condition": "if we get the API credentials",
              "status": "open", "call": CALL1, "due": "Friday"}]
     said = "We agreed the API docs would be ready by Friday."
-    met = A.Index(base + [{"id": "c-2", "text": "Emily: share the API credentials", "status": "done", "call": CALL1}])
+    share = {"id": "c-2", "text": "share the API credentials", "owner": "Emily", "call": CALL1}
+    met = A.Index(base + [dict(share, status="done")])
     assert met.check(said) is None                       # the condition was met and the day agrees: a match
-    open_ = A.Index(base + [{"id": "c-2", "text": "Emily: share the API credentials", "status": "open", "call": CALL1}])
+    open_ = A.Index(base + [dict(share, status="open")])
     hit = open_.check(said)
     assert hit["state"] == "open"
     c = A.card(hit, t="t", src="t", who="Mike", ui_lang="en", call_lang="en", uid="u")
-    assert c["items"][1] == 'Condition: if we get the API credentials (not met yet: "Emily: share the API credentials" is still open)'
+    assert c["items"][1] == 'Condition: if we get the API credentials (not met yet: "share the API credentials" is still open)'
     assert c["phrase"].endswith("That condition is still open, so the date depends on it.")
     assert A.Index(base).check(said)["state"] == "unknown"
     done = A.Index([dict(base[0], status="done")])
     assert done.check(said) is None                      # a done item is no mismatch
 
+
+def test_condition_state_is_never_a_guess():
+    """Review r0: an item that only shares the condition's words is another thing; its state says nothing."""
+    base = [{"id": "c-1", "text": "send the API docs by Friday", "condition": "if we get the API credentials",
+             "status": "open", "call": CALL1, "due": "Friday"}]
+    said = "We agreed the API docs would be ready by Friday."
+    rotate = {"id": "c-9", "text": "rotate the API credentials on staging", "call": CALL1}
+    hit = A.Index(base + [dict(rotate, status="open")]).check(said)
+    assert hit["state"] == "unknown" and hit["state_item"] is None
+    assert "still open" not in A.reply(hit, "en")
+    assert "still open" not in " ".join(A.card(hit, t="t", src="t", who="Mike", ui_lang="en", call_lang="en", uid="u")["items"])
+    hit = A.Index(base + [dict(rotate, status="done")]).check(said)
+    assert hit and hit["reason"] == "condition" and hit["state"] == "unknown"     # not "met": the card still shows
+    # two items that each are the condition: no verdict
+    two = [{"id": "c-2", "text": "share the API credentials", "owner": "Emily", "status": "done", "call": CALL1},
+           {"id": "c-3", "text": "provide the API credentials", "owner": "David", "status": "open", "call": CALL1}]
+    assert A.Index(base + two).check(said)["state"] == "unknown"
+    issue = {"id": "c-4", "text": "API credentials issue", "status": "open", "call": CALL1}   # a noun, not a handover
+    assert A.Index(base + [issue]).check(said)["state"] == "unknown"
+
+
+def test_a_request_or_a_question_is_no_assertion():
+    ix = A.Index([{"id": "c-1", "text": "send the API docs by Friday", "condition": "if we get the API credentials",
+                   "status": "open", "call": CALL1, "due": "Friday"}])
+    assert ix.check("Can you send the API docs by Friday?") is None
+    assert ix.check("Could you send the API docs by Friday") is None
+    assert ix.check("The API docs by Friday, right?") is None
+    assert ix.check("Чи можете надіслати API docs до пятниці?") is None
+    assert ix.check("We need the API docs by Friday.")["reason"] == "condition"     # a plain "by Friday" still holds us
+    assert ix.check("We need the API docs by Friday. Is that okay?")["reason"] == "condition"   # a later question
+    assert ix.check("You promised the API docs by Friday?")["reason"] == "condition"  # "you promised" asserts
 
 # ---------- 4) EN and UK copy; the reply follows the call's output language ----------
 
