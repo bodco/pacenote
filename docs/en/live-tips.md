@@ -1414,8 +1414,10 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   shows: an item of a known client counts only on that client's call. The card keeps the brief's rules (a reply the
   brief would cut in part is left out whole) and Tip frequency (Off: no card) and comes at most once per item a call, also over both parts of a continued call. The check is off by default:
   turn it on in Settings > AI > Tips > Agreement check (read at the start of a call). With it off nothing of the check
-  runs in a call, and the call picture is not asked for an agreement's kind or condition, so those calls add none to
-  the register (the check later reads only the items' own words for them).
+  runs in a call. Since PB-153 the kind, the condition and the due date come only from the after-call notes: with the
+  check on, the notes record for each action item its kind (decision, assumption, target or proposal), the condition
+  as said, the due date and the transcript quote, and the register keeps them. An item recorded without them (before
+  this version, or with the check off) gives no card.
 - **One task across calls (GraphRAG G1, PB-51).** When the notes of a later call name a task the register already
   holds, the engine joins it to the older item instead of adding a new one, in this order: the same Notion page or
   HubSpot task in the same project, never for two different known clients (for now only when the register is

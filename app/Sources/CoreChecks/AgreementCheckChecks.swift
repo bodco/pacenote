@@ -18,4 +18,8 @@ func agreementCheckPB149() {
     let view = (try? String(contentsOf: dir.appendingPathComponent("SettingsView.swift"), encoding: .utf8)) ?? ""
     expect(view.contains("$model.config.agreementCheck") && view.contains("set.agreementCheck.help"),
            "PB-149: Settings > AI > Tips has the Agreement check switch")
+    expect(call.contains("c.agreementCheck ? [\"--agreements\"] : []"),
+           "PB-153: the after-call notes record agreement terms only with the Agreement check on")
+    expect(call.components(separatedBy: "+ Self.agreementArgs(config: c)").count == 4,
+           "PB-153: all three after-call notes runs pass the Agreement check flag")
 }

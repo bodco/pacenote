@@ -155,6 +155,84 @@ Outcome: the pilot starts November 10 if the test accounts come by Friday.
 - [10:06:18] David's manager needs one more approval, as the accounts reach finance data.
 - [10:06:29] David can send them Friday if the permissions list comes today.
 Answer with the section only, starting with "## Meeting notes"."""
+MEETING_TAIL = 'Answer with the section only, starting with "## Meeting notes".'
+
+# PB-153 (rules/commitments.yaml > agreement_terms): with the Agreement check on, the notes model records the terms of
+# each action item; the live path only compares these fields. Placed last, so a cut answer loses only this section.
+TERMS_SYS = """### Agreement terms
+- {"n": 1, "kind": "decision", "condition": "", "due": "", "quote": ""}
+  One line per item of ### Action items, in the same order (n = its number, from 1), each one JSON object on one line.
+  kind: "decision" (agreed as a firm commitment), "assumption" (what both sides take as given), "target" (a date or a
+  goal we aim for, not promised) or "proposal" (offered or "we will try", not agreed). condition: the condition said
+  aloud for it, copied in the speaker's words ("if we get the API credentials"), else "". A courtesy or hedge ("if it
+  helps", "if possible") and an indirect question or a request ("ask Mike if the budget is approved") are no condition.
+  due: the due date as YYYY-MM-DD only when a day was said, read with the calendar below, else "". quote: the exact
+  words of the transcript the kind, condition and due rest on (one line, max 200 characters). When unsure: kind "",
+  condition "", due "". Never invent. Inside text values use « » for quotes, never a straight double quote.
+{CAL}
+"""
+TERMS_HEAD = "### Agreement terms"
+TERM_KINDS = ("decision", "assumption", "target", "proposal")
+
+
+def calendar_of(name: str) -> str:
+    """The call day and the next 21 days with their weekdays, so the model copies a date and never counts days."""
+    import datetime as _dt
+    m = re.match(r"^(\d{4})-(\d\d)-(\d\d)", Path(str(name)).name)
+    if not m:
+        return "Calendar: the call date is not known, so due is \"\" unless a full date was said."
+    try:
+        d0 = _dt.date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    except ValueError:
+        return "Calendar: the call date is not known, so due is \"\" unless a full date was said."
+    days = ["{} {}".format((d0 + _dt.timedelta(i)).isoformat(), (d0 + _dt.timedelta(i)).strftime("%A")) for i in range(22)]
+    return "Calendar (the first line is the call day):\n" + "\n".join(days)
+
+
+def _norm_quote(s: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[«»\"“”„'ʼ’`]", "", str(s or "").lower())).strip()
+
+
+def _iso(s: str) -> str:
+    import datetime as _dt
+    s = str(s or "").strip()
+    try:
+        return _dt.date.fromisoformat(s).isoformat() if len(s) == 10 else ""
+    except ValueError:
+        return ""
+
+
+def take_terms(notes: str, transcript: str) -> tuple:
+    """PB-153: (the notes without ### Agreement terms, {action number: terms}). Validation only, nothing is read from
+    the words here: a kind outside the four is none, a due that is not a real YYYY-MM-DD date is none, and a line whose
+    quote is not in the transcript (case, spaces and quote marks aside) keeps no kind, condition or due."""
+    lines, out, on, keep = notes.split("\n"), {}, False, []
+    said = _norm_quote(transcript)
+    for l in lines:
+        s = l.strip()
+        if s.startswith("#"):
+            on = s.lower().rstrip(":") == TERMS_HEAD.lower()
+            if on:
+                continue
+        if not on:
+            keep.append(l)
+            continue
+        if not s:
+            continue
+        body = re.sub(r"^[-*•]\s+", "", s)
+        try:
+            o = json.loads(body[body.find("{"):body.rfind("}") + 1])
+            n = int(o.get("n") or 0)
+        except (ValueError, TypeError, AttributeError):
+            continue
+        quote = re.sub(r"\s+", " ", str(o.get("quote") or "")).strip()[:200]
+        if n < 1 or not quote or len(_norm_quote(quote)) < 8 or _norm_quote(quote) not in said:
+            continue
+        kind = str(o.get("kind") or "").strip().lower()
+        out[n] = {"kind": kind if kind in TERM_KINDS else "",
+                  "condition": re.sub(r"\s+", " ", str(o.get("condition") or "")).strip()[:120],
+                  "due_date": _iso(o.get("due")), "quote": quote}
+    return "\n".join(keep), out
 
 MEETING_HEAD = "## Meeting notes"
 TIME_RX = re.compile(r"^\[(\d{1,2}:\d\d(?::\d\d)?)\]\s*")
@@ -235,11 +313,16 @@ def parse_meeting(notes: str) -> dict:
     return out
 
 
-def make_meeting(md: Path, notes: str, transcript: str, lang: str, ask, names: str = "", store: dict = None) -> str:
-    """One request: the readable ## Meeting notes from the full notes and the transcript with times."""
+def make_meeting(md: Path, notes: str, transcript: str, lang: str, ask, names: str = "", store: dict = None,
+                 agreements: bool = False) -> str:
+    """One request: the readable ## Meeting notes from the full notes and the transcript with times. PB-153: with the
+    Agreement check on, the same request also gives ### Agreement terms (take_terms reads it)."""
     L = call_language.language_name(lang)
     active = active_decisions(md)
-    sec = ask(PA.append(PA.append(MEETING_SYS.replace("{LANG}", L).replace("{NAMES}", names), "summary", store), "recap", store),   # PB-8
+    sys_ = MEETING_SYS.replace("{LANG}", L).replace("{NAMES}", names)
+    if agreements:
+        sys_ = sys_.replace(MEETING_TAIL, TERMS_SYS.replace("{CAL}", calendar_of(md.name)) + MEETING_TAIL)
+    sec = ask(PA.append(PA.append(sys_, "summary", store), "recap", store),   # PB-8
               f"Call file: {md.name}.\n\n{register_input(active, area_options(md))}\n\n# FULL NOTES\n{notes[:60000]}\n\n# TRANSCRIPT\n{transcript[:150000]}", 5000)
     i = sec.find(MEETING_HEAD)
     return with_muted(with_register(sec[i:] if i >= 0 else MEETING_HEAD + "\n" + sec, active), muted_items(transcript, lang))
@@ -490,7 +573,7 @@ def names_block(aliases: List[str], config: str) -> str:
 
 
 def make_meeting_only(md: Path, model: str, lang: str, provider=None, aliases: List[str] = None, config: str = "",
-                      meta: dict = None, evidence: str = "") -> dict:
+                      meta: dict = None, evidence: str = "", agreements: bool = False) -> dict:
     """0.9.5.2: Make meeting notes for a call whose notes have no ## Meeting notes section (one request, about $0.05)."""
     from .oneshot import provider_from_env
     from .cost import cost_usd
@@ -510,11 +593,13 @@ def make_meeting_only(md: Path, model: str, lang: str, provider=None, aliases: L
     lang = notes_lang(md, text, lang, meta)
     notes = out.read_text(encoding="utf-8")
     store = PA.load()      # PB-8: the additions this run starts with go into the prompt and the stamp
-    notes = take_register(md, put_meeting(notes, make_meeting(md, notes, text, lang, ask, names_block(aliases or [], config), store)))
+    notes = take_register(md, put_meeting(notes, make_meeting(md, notes, text, lang, ask, names_block(aliases or [], config), store,
+                                                              agreements)))
+    notes, terms = take_terms(notes, text) if agreements else (notes, None)     # PB-153: never into the notes file
     checked = _write_then_check(out, md, notes, text, lang, ask)
     _written_in(md, "meeting_notes", lang)
     PA.write_stamps(md, ("summary", "recap"), store)      # PB-8: which prompt wrote them
-    _register_tasks(md, notes, aliases)
+    _register_tasks(md, notes, aliases, terms=terms)
     _what_changed(out, md, checked, lang, evidence)         # PB-55 G5: flag evidence_store only
     return {"ok": True, "path": str(out), "coverage": None, "cost_usd": round(usd[0], 4), "parts": 0, "error": None}
 
@@ -526,7 +611,7 @@ def _write(out: Path, text: str) -> None:
     os.replace(tmp, out)
 
 
-def _register_tasks(md: Path, notes: str, aliases: List[str], rewrite: bool = False) -> None:
+def _register_tasks(md: Path, notes: str, aliases: List[str], rewrite: bool = False, terms: dict = None) -> None:
     """0.12.2 (L4): the notes' Action items complete the call's commitments register (<live folder>/commitments.jsonl,
     commitments.record_notes); the notes are kept whatever happens. 0.26.2: on Rewrite notes the owners of this call's
     untouched items follow the new names first (commitments.migrate_owners). PB-73: the new items take the call's client
@@ -536,7 +621,8 @@ def _register_tasks(md: Path, notes: str, aliases: List[str], rewrite: bool = Fa
         call = md.name.replace(".named.md", ".md")
         if rewrite:
             commitments.migrate_owners(md.parent, call=call, notes=notes, aliases=aliases or [])
-        commitments.record_notes(md.parent, call=call, notes=notes, aliases=aliases or [], client=_sheet_client(md))
+        commitments.record_notes(md.parent, call=call, notes=notes, aliases=aliases or [], client=_sheet_client(md),
+                                 terms=terms)
     except Exception as e:  # noqa: BLE001
         print("register from notes: " + str(e)[:200], file=sys.stderr)
 
@@ -720,7 +806,7 @@ def made_line(model: str, used: dict) -> str:
 
 
 def make_notes(md: Path, model: str, lang: str, provider=None, aliases: List[str] = None, config: str = "",
-               rewrite: bool = False, meta: dict = None, evidence: str = "") -> dict:
+               rewrite: bool = False, meta: dict = None, evidence: str = "", agreements: bool = False) -> dict:
     from .oneshot import provider_from_env
     from .cost import cost_usd
     prov = provider or provider_from_env()
@@ -763,8 +849,11 @@ def make_notes(md: Path, model: str, lang: str, provider=None, aliases: List[str
         c = covered(notes, d)
     notes = notes.rstrip() + "\n\n" + coverage_line(c) + ". " + made_line(model, used) + "\n"
     failed: list = []
+    terms = None
     try:   # 0.9.5.2 (rules/notes.yaml schema 2): the readable meeting notes; the full notes are kept whatever happens
-        notes = take_register(md, put_meeting(notes, make_meeting(md, notes, text, lang, ask, names, store)))   # PB-127: register to its file
+        notes = take_register(md, put_meeting(notes, make_meeting(md, notes, text, lang, ask, names, store, agreements)))   # PB-127: register to its file
+        if agreements:
+            notes, terms = take_terms(notes, text)          # PB-153: the terms go to the register, never into the notes
     except Exception as e:  # noqa: BLE001
         print("meeting notes: " + str(e)[:200], file=sys.stderr)
         failed.append("meeting_notes")
@@ -774,7 +863,7 @@ def make_notes(md: Path, model: str, lang: str, provider=None, aliases: List[str
     if "meeting_notes" not in failed:      # recorded only once written: a failed step stays "out of date" and can be retried
         _written_in(md, "meeting_notes", lang)
     PA.write_stamps(md, ("notes", "summary") + (() if "meeting_notes" in failed else ("recap",)), store)   # PB-8
-    _register_tasks(md, notes, aliases, rewrite)
+    _register_tasks(md, notes, aliases, rewrite, terms=terms)
     _what_changed(out, md, checked, lang, evidence)         # PB-55 G5: flag evidence_store only
     return {"ok": True, "path": str(out), "coverage": coverage_line(c), "cost_usd": round(usd[0], 4), "parts": len(ps),
             "error": None, "failed_steps": failed}
@@ -793,12 +882,16 @@ def main(argv=None) -> int:
                     help="0.26.2: the full notes again over the existing ones (the speakers changed), owners migrated")
     ap.add_argument("--evidence", default="",
                     help="PB-55 G5: the project memory block the app passes with the flag evidence_store on")
+    ap.add_argument("--agreements", action="store_true",
+                    help="PB-153: Settings > AI > Tips > Agreement check is on: record each action item's terms")
     a = ap.parse_args(argv)
     notes_file = call_layout.place(Path(a.md).name[:-3].replace(".named", "") + ".notes.md", Path(a.md).parent)
     fn = make_meeting_only if a.meeting and not a.rewrite and notes_file.exists() else make_notes
     kw = {"rewrite": True} if a.rewrite else {}
     if a.evidence:
         kw["evidence"] = a.evidence
+    if a.agreements:
+        kw["agreements"] = True
     try:
         res = fn(Path(a.md), a.model, a.lang, aliases=[x.strip() for x in a.aliases.split(",") if x.strip()],
                          config=a.project_config, **kw)

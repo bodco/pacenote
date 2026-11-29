@@ -1,12 +1,13 @@
 """PB-149: a quiet card when the other side contradicts an earlier agreement (rules/commitments.yaml > agreement_check).
 
-The commitments register keeps the kind of an agreement (decision, assumption, target) and its condition ("if we get
-the API credentials"). During the call a line of the other side that asserts an agreement or a date ("we agreed",
+PB-153: the after-call notes model records each agreement's terms on its register item (op terms: kind decision,
+assumption, target or proposal, the condition as said, the due date as YYYY-MM-DD, the quote). Nothing here reads a
+kind or a condition from words: an item without terms (every record older than PB-153) gives no card. During the call a line of the other side that asserts an agreement or a date ("we agreed",
 "you promised", "by Friday") is looked up in the register items the engine read at the call start: regular
 expressions and set arithmetic only, no model call, no file read. A card only on positive evidence: one register item
 clearly about the same thing (two candidates as close: no card) whose condition was not said and is not known as met,
 that was a target or a proposal while the line says it was agreed, or whose day differs from the day the line names.
-Nothing here invents a condition: it is the one the register holds, or the "if ..." clause of the item's own text.
+Nothing here invents a condition: it is the one the notes recorded.
 
     Index(items)                    once per call start (the register's items, folded)
     asserts(text) -> bool           the cheap pre-filter on every line
@@ -20,7 +21,7 @@ import re
 from pathlib import Path
 from typing import Dict, List, Optional
 
-KINDS = ("decision", "assumption", "target")
+KINDS = ("decision", "assumption", "target", "proposal")
 
 # what the other side says when it holds us to an agreement
 ASSERT_RX = re.compile(
@@ -57,25 +58,6 @@ DAY_RX = re.compile(r"(?<!\w)(?:{}|{})(?!\w)".format(_WD, _DM), re.I)
 DATE_ASSERT_RX = re.compile(r"(?<!\w)(?:by|until|till|до|на)\s+(?:the\s+|this\s+|next\s+|цієї\s+|наступн\w+\s+)?"
                             r"(?:{}|{}|tomorrow|end\s+of\s+(?:the\s+)?(?:day|week|month)|завтра|кінця\s+\w+)(?!\w)"
                             .format(_WD, _DM), re.I)
-# a condition clause of an item's text; a hedge ("if possible", "якщо вийде") is no condition (identity.is_tentative)
-COND_RX = re.compile(r"(?<!\w)(?:if|provided(?:\s+that)?|as\s+long\s+as|on\s+condition\s+that|assuming|"
-                     r"as\s+soon\s+as|once\s+(?:we|you|they|he|she|the|our|your|their|(?-i:[A-Z][a-z]+))|якщо|за\s+умови(?:,?\s+що)?|"
-                     r"при\s+умові(?:,?\s+що)?|як\s+тільки|щойно|після\s+того,?\s+як)\s+"
-                     r"(?!possible\b|needed\b|necessary\b|вийде\b|можливо\b|треба\b)([^.;!?]{3,120})", re.I)
-# "check if the export works", "ask Mike and Emily if the budget is approved", "let us know if ...", "уточни в Майка,
-# якщо ..." are a question or a request, not a condition (review r10): no condition when one of these words is
-# anywhere between the start of the clause run (a dot, a semicolon, a colon, ! or ?) and the "if". When unsure the
-# condition is dropped: a missed card is safe, an invented condition is not.
-ASK_WORDS = {"check", "checks", "checked", "checking", "ask", "asks", "asked", "asking", "know", "knows", "knew",
-             "confirm", "confirms", "confirmed", "confirming", "whether", "verify", "verifies", "verifying", "find",
-             "finds", "finding", "wonder", "wonders", "wondered", "wondering", "unsure", "tell", "tells", "told",
-             "clarify", "figure", "inquire", "enquire", "doubt", "decide", "determine", "investigate", "curious"}
-# nouns and particles that are a question only right before the "if" ("see if", "find out if", "test if", "not sure if"):
-# "send out the invoice if ..." and "send the test report if ..." keep their condition
-ASK_NEXT = {"see", "out", "test", "sure", "question"}
-ASK_UK = ("спита", "запита", "уточн", "перевір", "дізна", "з'ясу", "зʼясу", "з’ясу")
-TARGET_RX = re.compile(r"(?<!\w)(?:aim(?:ing)?\s+(?:for|at|to)|target(?:ing)?\s+(?:date|is|for)|our\s+target\s+is|"
-                       r"the\s+goal\s+is|ideally|hopefully|tentatively|орієнтовно|в\s+ідеалі|сподіва\w*)(?!\w)", re.I)
 STOP = {"the", "and", "for", "with", "from", "about", "this", "that", "our", "their", "them", "his", "her", "your",
         "you", "we", "was", "were", "would", "will", "be", "been", "is", "are", "it", "its", "of", "to", "on", "in",
         "by", "at", "as", "if", "an", "a", "all", "can", "need", "get", "got", "make", "ready", "done", "send", "have",
@@ -222,105 +204,6 @@ def _agreed_at(s: str):
     return None
 
 
-# PB-149 review r9: a courtesy or a hedge after "if" is no condition ("if it helps", "if that's useful for you", "if
-# the client is interested", "if Emily wants it", "if there's time", "if I get a chance", "якщо хочете", "якщо буде
-# корисно", "якщо клієнт захоче"). Counted, not matched as whole phrases, so the next wording of the same courtesy is
-# caught too: drop the helper words and the wish, benefit, need, ability and time words; a clause that had one of
-# them is a condition only when 2+ content words are left ("if the client wants a discount", "if we can get the API
-# credentials"), any other clause when 1+ is left ("if Mike approves", "if we get access"). When unsure the condition
-# is dropped: a missed card is safe, an invented condition is not.
-_MARK = re.compile(r"^\s*(?:if|provided(?:\s+that)?|as\s+long\s+as|on\s+condition\s+that|assuming|as\s+soon\s+as|once|"
-                   r"якщо|за\s+умови(?:,?\s+що)?|при\s+умові(?:,?\s+що)?|як\s+тільки|щойно|після\s+того,?\s+як)\s+", re.I)
-_FILLER = {"it", "that", "this", "these", "those", "you", "they", "he", "she", "we", "i", "me", "us", "them", "there",
-           "everyone", "anyone", "someone", "people", "would", "will", "is", "are", "be", "was", "were", "do", "does",
-           "did", "don", "doesn", "didn", "won", "not", "still", "really", "also", "ever", "find", "feel", "get", "got",
-           "have", "has", "a", "an", "the", "for", "to", "of", "with", "on", "in", "out", "turns", "seems", "proves",
-           "вам", "ви", "вас", "це", "вони", "йому", "їм", "їй", "буде", "не", "дуже", "справді", "є", "нам", "ми", "я"}
-_COURTESY = {"help", "helps", "helped", "helpful", "useful", "relevant", "want", "wants", "wanted", "wish", "wishes",
-             "like", "likes", "prefer", "prefers", "preferred", "interested", "interest", "interesting", "need", "needs",
-             "needed", "necessary", "require", "requires", "required", "requested", "possible", "applicable",
-             "appropriate", "convenient", "ok", "okay", "fine", "work", "works", "suit", "suits", "mind", "permit",
-             "permits", "allow", "allows", "desired", "valuable", "so", "any", "time", "chance", "can", "could",
-             "manage", "may", "might", "sense", "makes", "make", "use",
-             "треба", "можна", "можливо", "вийде", "варто", "проти", "час", "змога", "потреба", "складно"}
-_COURTESY_UK = ("хоч", "захоч", "корисн", "цікав", "зручн", "потрібн", "потреб", "необхідн", "можлив", "актуальн", "бажа",
-                "доречн", "змож", "змог", "встиг", "вдас", "знадоб", "складн")
-
-
-def is_courtesy(cond: str) -> bool:
-    """A condition that is only a courtesy or a hedge ("if it helps", "якщо хочете"): no condition at all."""
-    rest = _MARK.sub("", re.sub(r"\s+", " ", str(cond or "")).strip(" ,."), count=1)
-    polite, keep = False, []
-    for w in WORD_RX.findall(rest.lower()):
-        w = re.sub(r"['ʼ’](?:s|re|d|ll|m|t|ve)$", "", w)
-        if w in _FILLER:
-            continue
-        if w in _COURTESY or w.startswith(_COURTESY_UK):
-            polite = True
-            continue
-        keep.append(w)
-    return len(stems(" ".join(keep))) < (2 if polite else 1)
-
-
-def real_condition(cond: str) -> str:
-    """The condition as given, "" when it is a courtesy or a hedge (the register's field, the call picture's)."""
-    c = re.sub(r"\s+", " ", str(cond or "")).strip()
-    return "" if not c or is_courtesy(c) else c
-
-
-def _asked(before: str) -> bool:
-    """The words before a condition marker, back to the start of their clause run, hold an ask or check verb: the
-    "if" opens an indirect question or a request ("ask Mike if ...", "let us know if ..."), not a condition."""
-    words = WORD_RX.findall(re.split(r"[.;:!?]", before)[-1].lower())
-    return bool(words and words[-1] in ASK_NEXT) or any(w in ASK_WORDS or w.startswith(ASK_UK) for w in words)
-
-
-def conditions(text: str) -> List[str]:
-    """Every explicit condition clause of the text ("if ...", "once ...", "якщо ..."), never one of an indirect
-    question or a request, nor a hedge or a courtesy. A courtesy clause does not hide a real condition after it ("if
-    it helps, once we get the API credentials")."""
-    t, out, pos = text or "", [], 0
-    while True:
-        m = COND_RX.search(t, pos)
-        if not m:
-            return out
-        pos = m.start(1)
-        if _asked(t[:m.start()]):
-            continue
-        cond = re.sub(r"\s+", " ", m.group(0)).strip(" ,.")
-        if is_courtesy(re.split(r"\s*,\s*", cond, maxsplit=1)[0]):
-            continue
-        if stems(cond):
-            out.append(cond)
-
-
-def split_condition(text: str) -> str:
-    """The first explicit "if ..." clause of an item's own words, "" when it has none (a hedge, a courtesy, an
-    indirect question or a request is none)."""
-    found = conditions(text)
-    return found[0] if found else ""
-
-
-def kind_of(text: str, given: str = "") -> str:
-    """The model's kind when it is one of KINDS, else "target" from the item's own words ("we aim for Friday"), else ""."""
-    g = str(given or "").strip().lower()
-    if g in KINDS:
-        return g
-    return "target" if TARGET_RX.search(text or "") else ""
-
-
-def grounded(condition: str, lines: List[str], share: float = 0.6) -> bool:
-    """A condition the call picture gave is kept only when one line of the call says 2+ of its words and most of them
-    (a name alone, "Mike will join later", is not "if Mike approves"). A condition of one content word is never taken
-    from the call picture; the item's own words still give it (split_condition). The words count only inside an
-    explicit condition clause of the line (review r10: "Ask Mike if the budget is approved" grounds no condition)."""
-    want = stems(condition)
-    if len(want) < 2:
-        return False
-    need = max(2, math.ceil(share * len(want)))
-    return any(len(want & stems(" ".join(conditions(t)))) >= need for t in lines if COND_RX.search(t or ""))
-
-
 def day_of(text: str) -> Optional[tuple]:
     """("wd", 0..6) for a weekday, ("dm", {(day, month), ...}) for a date with every reading it can have, None when
     the text names neither or several days."""
@@ -362,6 +245,37 @@ def _norm_day(s: str) -> Optional[tuple]:
         if mon in MONTHS:                               # the exact name or abbreviation
             return _dm({(int(day), MONTHS[mon])})
     return None
+
+
+def terms_of(it: dict) -> dict:
+    """PB-153: the item's recorded terms (op terms of the after-call notes), cleaned; {} for an item without them."""
+    t = it.get("terms") if isinstance(it.get("terms"), dict) else {}
+    if not t:
+        return {}
+    kind = str(t.get("kind") or "").strip().lower()
+    cond = re.sub(r"\s+", " ", str(t.get("condition") or "")).strip()
+    return {"kind": kind if kind in KINDS else "", "condition": cond, "due": iso_day(t.get("due_date")),
+            "quote": str(t.get("quote") or "")}
+
+
+def iso_day(s) -> Optional[tuple]:
+    """("iso", date) for a YYYY-MM-DD date, None for anything else."""
+    import datetime as _dt
+    s = str(s or "").strip()
+    try:
+        return ("iso", _dt.date.fromisoformat(s)) if len(s) == 10 else None
+    except ValueError:
+        return None
+
+
+def differs(said: Optional[tuple], due: Optional[tuple]) -> bool:
+    """The day the line names is not the recorded due date: a weekday another weekday, a date with no reading of it."""
+    if not said or not due:
+        return False
+    d = due[1]
+    if said[0] == "wd":
+        return said[1] != d.weekday()
+    return (d.day, d.month) not in said[1]
 
 
 def _call_label(item: dict) -> tuple:
@@ -441,9 +355,10 @@ def _merge_copies(items: List[dict]) -> List[dict]:
     rows = []
     for it in items:
         text = str(it.get("text") or "")
-        cond = " ".join(sorted(stems(real_condition(it.get("condition")) or split_condition(text))))
-        day = day_of(str(it.get("due") or "")) or day_of(text)
-        rows.append((not cond, day is None, _when(it), it, cond, day, low(it, "kind"),
+        tm = terms_of(it)                       # PB-153: the recorded terms only
+        cond = " ".join(sorted(stems(tm.get("condition", ""))))
+        day = tm.get("due")
+        rows.append((not cond, day is None, _when(it), it, cond, day, tm.get("kind", ""),
                      (low(it, "owner") or "me", low(it, "client"), frozenset(stems(text)))))
     rows.sort(key=lambda r: r[:3])
     out: List[dict] = []
@@ -451,7 +366,7 @@ def _merge_copies(items: List[dict]) -> List[dict]:
     for _nc, _nd, _w, it, cond, day, kind, key in rows:
         kept = None
         if key[2]:
-            kept = next((g for g in groups.get(key, ()) if _fits(g[1], cond) and (not g[2] or not day or same_day(g[2], day))
+            kept = next((g for g in groups.get(key, ()) if _fits(g[1], cond) and _fits(g[2], day)
                          and _fits(g[3], kind)), None)
         if kept is None:
             merged = dict(it)
@@ -474,9 +389,11 @@ class Index:
             if not isinstance(it, dict) or it.get("status") == "dropped" or not it.get("text"):
                 continue
             text = str(it.get("text") or "")
-            cond = real_condition(it.get("condition")) or split_condition(text)   # review r9: no courtesy
+            tm = terms_of(it)                       # PB-153: kind, condition and due only from the recorded terms
+            cond = tm.get("condition", "")
             # the words that are the condition's own (not the item's: "API" in "send the API docs if we get the API
-            # credentials"), so a line that names the item does not count as naming its condition
+            # credentials"), so a line that names the item does not count as naming its condition; none left: only
+            # the condition said again in other words would hide the card, and that is not read, so it shows
             own = stems(cond) - stems(text.replace(cond, " ")) if cond else set()
             clients = {str(x.get("client") or "").strip().lower() for x in [it] + list(it.get("history") or [])} - {""}
             # the words a line is matched on: the item's outside its own "if" clause ("You promised the pricing page"
@@ -484,8 +401,8 @@ class Index:
             body = stems(text.replace(cond, " ")) if cond and cond in text else set()
             self.items.append({"item": it, "stems": stems(text), "match": body if len(body) >= 2 else stems(text),
                                "cond": cond, "cond_stems": stems(cond),
-                               "cond_own": own or stems(cond), "clients": clients,
-                               "kind": kind_of(text, it.get("kind", "")), "day": day_of(str(it.get("due") or "")) or day_of(text)})
+                               "cond_own": own, "clients": clients,
+                               "kind": tm.get("kind", ""), "day": tm.get("due")})
 
         self.clients = set().union(*(e["clients"] for e in self.items)) if self.items else set()
 
@@ -572,9 +489,9 @@ class Index:
         reason = ""
         if e["cond"] and not (e["cond_own"] & line_said) and state != "met":
             reason = "condition"
-        elif agreed and (e["kind"] == "target" or it.get("modality") == "tentative" or it.get("status") == "proposal"):
+        elif agreed and e["kind"] in ("target", "proposal"):
             reason = "target"
-        elif said_day and e["day"] and said_day[0] == e["day"][0] and not same_day(said_day, e["day"]):
+        elif differs(said_day, e["day"]):
             reason = "date"
         if not reason:
             return None

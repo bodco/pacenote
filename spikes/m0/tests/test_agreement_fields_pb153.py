@@ -1,0 +1,146 @@
+"""PB-153: the agreement check compares fields the after-call notes recorded (op terms); no regular expression decides a
+kind or a condition, an item without terms gives no card, and the live path calls no model."""
+import json
+from pathlib import Path
+
+import pytest
+
+from livetips_m0 import agreement as A
+from livetips_m0 import callnotes as C
+from livetips_m0 import commitments as R
+from test_engine import _feed, _meeting_engine, _out
+
+CALL1 = "2026-11-20-1000-weekly-sync.md"          # Friday 20.11.2026
+QUOTE = "I can send the API docs by Friday if we get the API credentials"
+
+
+def _quiet(model, user):
+    if "ROLE classify" in user:
+        return json.dumps({"need_tip": False, "level": "none", "trigger": "none", "topic": "x"})
+    return json.dumps({"skip": True, "reason": "nothing"})
+
+
+def _live(tmp_path, actions, terms=None):
+    live = tmp_path / "live"
+    R.record_call(live, call=CALL1, project="orbit", title="Weekly sync", people={}, actions=actions, theirs=[])
+    if terms:
+        notes = "## Meeting notes\n### Action items\n" + "".join(
+            "- [10:00:0{}] **Me**: {}\n".format(i, a["what"]) for i, a in enumerate(actions))
+        R.record_notes(live, call=CALL1, notes=notes, people={}, terms=terms)
+    return live
+
+
+def _index(live):
+    return A.Index(A.project_items(live))
+
+
+def _engine(tmp_path, live):
+    return _meeting_engine(tmp_path, _quiet, situation=False, proactive=False, register_dir=str(live),
+                           agreement_check=True)
+
+
+def _cards(tmp_path):
+    tips, _timing = _out(tmp_path)
+    return [t for t in tips if t.get("kind") == "agreement_mismatch"]
+
+
+COND = {1: {"kind": "decision", "condition": "if we get the API credentials", "due_date": "2026-11-27", "quote": QUOTE}}
+
+
+def test_conditional_agreement_from_the_notes_terms_gives_one_card(tmp_path):
+    live = _live(tmp_path, [{"what": "send the API docs by Friday", "due": "Friday"}], COND)
+    assert any(e.get("op") == "terms" for e in R.read_events(live))
+    eng, clock = _engine(tmp_path, live)
+    _feed(eng, clock, "[10:00:05] Other (en): We agreed the API docs would be ready by Friday.", 1, 36005.0)
+    _feed(eng, clock, "[10:03:05] Other (en): Again, we agreed the API docs by Friday.", 2, 36185.0)
+    cards = _cards(tmp_path)
+    assert len(cards) == 1 and cards[0]["reason"] == "condition", cards
+    assert cards[0]["items"][1] == "Condition: if we get the API credentials (not confirmed)"
+
+
+def test_old_record_with_an_if_in_its_text_gives_no_card(tmp_path):
+    # fail-before: main read the condition from the item's own words and gave a condition card
+    live = _live(tmp_path, [{"what": "send the pricing page if Mike approves the budget", "due": ""}])
+    assert _index(live).check("You promised the pricing page by Friday, we need it.") is None
+
+
+def test_pb149_shaped_add_with_kind_and_condition_gives_no_card(tmp_path):
+    # fail-before: main took the add line's own condition and kind
+    live = tmp_path / "live"
+    R.append(live, [{"op": "add", "id": "c1", "text": "send the API docs", "owner": "me", "call": CALL1,
+                     "created": "2026-11-20T10:00:00", "due": "Friday", "kind": "target",
+                     "condition": "if we get the API credentials"}])
+    idx = _index(live)
+    assert idx.check("We agreed the API docs would be ready by Friday.") is None
+    assert idx.check("You promised the API docs by Monday, we need them.") is None
+
+
+@pytest.mark.parametrize("what,line", [
+    ("ask Mike if the budget is approved for the pricing page", "We agreed the pricing page budget by Friday."),
+    ("deploy the billing service in the staging environment", "Ви обіцяли billing service у середовищі staging."),
+    ("finish the billing service report", "Ви обіцяли billing service report до середини місяця."),
+    ("finish the billing service report", "Ви обіцяли billing service report до четвертого числа, нам треба."),
+    ("review the pricing page decisions", "You promised the pricing page review by 3 decisions."),
+])
+def test_golden_pb149_review_cases_give_no_card(tmp_path, what, line):
+    # due Friday: a misread "середовищі" (Wednesday), "четвертого" (Thursday) or "3 decisions" (a date) would differ
+    due = "" if what.startswith("ask") else "2026-11-27"
+    terms = {1: {"kind": "decision", "condition": "", "due_date": due, "quote": "agreed " + what}}
+    live = _live(tmp_path, [{"what": what, "due": ""}], terms)
+    assert _index(live).check(line) is None
+
+
+def test_field_mismatches_target_and_date(tmp_path):
+    live = _live(tmp_path, [{"what": "ship the beta release build", "due": ""},
+                            {"what": "send the invoice draft", "due": ""}],
+                 {1: {"kind": "target", "condition": "", "due_date": "", "quote": "we aim for the beta release"},
+                  2: {"kind": "decision", "condition": "", "due_date": "2026-11-27", "quote": "invoice draft by Friday"}})
+    idx = _index(live)
+    assert idx.check("We agreed the beta release build would ship.")["reason"] == "target"
+    assert idx.check("You promised the invoice draft by Monday, we need it.")["reason"] == "date"
+    assert idx.check("You promised the invoice draft by Friday, we need it.") is None
+    assert idx.check("You promised the invoice draft by 27.11, we need it.") is None
+
+
+def test_take_terms_validates_and_leaves_the_notes():
+    notes = ("## Meeting notes\n### Action items\n- [10:00:01] **Me**: send the API docs\n### Agreement terms\n"
+             '- {"n": 1, "kind": "decision", "condition": "if we get the API credentials", "due": "2026-11-27", '
+             '"quote": "send the API docs by Friday if we get the API credentials"}\n'
+             '- {"n": 2, "kind": "promise", "condition": "if Mike approves", "due": "2026-02-30", "quote": "never said on this call"}\n')
+    out, terms = C.take_terms(notes, "[10:00:01] Me: I'll send the API docs by Friday if we get the API credentials.")
+    assert "Agreement terms" not in out and "send the API docs" in out
+    assert terms == {1: {"kind": "decision", "condition": "if we get the API credentials", "due_date": "2026-11-27",
+                         "quote": "send the API docs by Friday if we get the API credentials"}}
+
+
+def test_terms_prompt_only_with_the_setting_on(tmp_path):
+    seen = []
+    md = tmp_path / CALL1
+    C.make_meeting(md, "notes", "t", "en", lambda s, u, n: seen.append(s) or "## Meeting notes", agreements=False)
+    C.make_meeting(md, "notes", "t", "en", lambda s, u, n: seen.append(s) or "## Meeting notes", agreements=True)
+    assert "### Agreement terms" not in seen[0] and "### Agreement terms" in seen[1] and "2026-11-27 Friday" in seen[1]
+
+
+def test_rewrite_writes_terms_once(tmp_path):
+    live = _live(tmp_path, [{"what": "send the API docs by Friday", "due": "Friday"}], COND)
+    n = len(R.read_events(live))
+    R.record_notes(live, call=CALL1, notes="## Meeting notes\n### Action items\n- [10:00:00] **Me**: send the API docs by Friday\n",
+                   people={}, terms=COND)
+    assert len(R.read_events(live)) == n
+
+
+def test_the_live_path_makes_no_model_call(tmp_path):
+    calls = []
+
+    def resp(model, user):
+        calls.append(user)
+        return _quiet(model, user)
+    live = _live(tmp_path, [{"what": "send the API docs by Friday", "due": "Friday"}], COND)
+    eng, clock = _meeting_engine(tmp_path, resp, situation=False, proactive=False, register_dir=str(live),
+                                 agreement_check=True)
+    from livetips_m0.transcript import parse_line
+    line = parse_line("[10:00:05] Other (en): We agreed the API docs would be ready by Friday.", 1, "Me")
+    eng._agreement_card(line, 36005.0)
+    assert calls == [] and len(_cards(tmp_path)) == 1
+    src = Path(A.__file__).read_text(encoding="utf-8")
+    assert "provider" not in src and "complete(" not in src and "import requests" not in src

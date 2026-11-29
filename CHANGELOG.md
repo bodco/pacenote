@@ -5,6 +5,13 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **The agreement card reads only what the call notes recorded (PB-153).** With Agreement check on, the after-call
+  notes now record for each action item its kind (decision, assumption, target or proposal), the condition as said,
+  the due date and the transcript quote they rest on, and keep them in the commitments register. During a call the
+  check only compares these fields with what the other side says: no card from a misread word ("ask Mike if the
+  budget is approved", "середовищі", "четвертого", "by 3 decisions"). Items recorded before this version give no card.
+  The setting and its default stay as they were.
+
 - **A quiet card when the other side contradicts an earlier agreement (PB-149).** Off by default: turn it on in
   Settings > AI > Tips > Agreement check (with it off nothing of the check runs in a call). The commitments register now keeps
   the kind of an agreement (a decision, an assumption or a target) and its condition when one was said ("if we get

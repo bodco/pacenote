@@ -19,7 +19,6 @@ import threading
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from . import agreement as AG
 from . import identity as ID
 
 FILE = "commitments.jsonl"
@@ -106,6 +105,7 @@ def same_slot(item: dict, call: str, owner: str, text: str) -> bool:
 
 ITEM_KEYS = ("id", "text", "owner", "project", "series", "call", "t", "created", "due", "by", "from", "client",
              "kind", "condition", "source")   # PB-149: decision|assumption|target, the condition said, notes; "" on older lines
+TERM_KEYS = ("kind", "condition", "due_date", "quote")    # PB-153: op terms, written by the after-call notes only
 NOT_DONE = dict(done_at="", done_source="", done_call="")
 LIVE = ("open", "proposal")     # PB-51: a "we will try" item is a proposal, not an agreed open commitment
 
@@ -129,6 +129,8 @@ def _apply(it: dict, op: str, e: dict) -> None:
         it.update(crm_task="", crm_portal="")
     elif op == "drop":
         it["status"] = "dropped"
+    elif op == "terms":         # PB-153: the after-call notes' terms of the agreement (the latest wins)
+        it["terms"] = {k: str(e.get(k) or "") for k in TERM_KEYS}
     elif op == "edit":          # 0.8.7 (rules/commitments.yaml > edit): the PM changed text, owner or due on the call page
         for k in ("text", "owner", "due"):
             if k in e and e[k] is not None:
@@ -151,7 +153,7 @@ def _add(items: Dict[str, dict], alias: Dict[str, str], e: dict) -> None:
         return
     modality = "tentative" if e.get("modality") == "tentative" else ("agreed" if e.get("modality") == "agreed" else "")
     items[cid] = dict({k: e.get(k, "") for k in ITEM_KEYS}, status="proposal" if modality == "tentative" else "open",
-                      modality=modality, notion_page="", notion_note="", crm_task="", crm_portal="", ids=[cid], edited_at="",
+                      modality=modality, terms={}, notion_page="", notion_note="", crm_task="", crm_portal="", ids=[cid], edited_at="",
                       history=[{"id": cid, "call": e.get("call", ""), "text": e.get("text", ""), "created": e.get("created", ""),
                                 "client": e.get("client", "")}],
                       **NOT_DONE)
@@ -311,7 +313,7 @@ class _CallRecord:
         self.client = client
         self.events: List[dict] = []
 
-    def add(self, text, owner: str, due, t, done: bool, replaces: str = "", kind: str = "", condition: str = "") -> None:
+    def add(self, text, owner: str, due, t, done: bool, replaces: str = "") -> None:
         text = re.sub(r"\s+", " ", str(text or "")).strip()[:120]
         if not text:
             return
@@ -325,15 +327,6 @@ class _CallRecord:
             e["client"] = self.client
         if ID.is_tentative(text):       # PB-51: "we will try" is a proposal, not an agreed commitment
             e["modality"] = "tentative"
-        # PB-149: the call picture's kind and (grounded) condition, only when there is one. What the item's own words
-        # say is read when the register is read (agreement.Index), never frozen into the append-only file.
-        kind = str(kind or "").strip().lower()
-        kind = kind if kind in AG.KINDS else ""
-        condition = re.sub(r"\s+", " ", str(condition or "")).strip()[:120]
-        if kind:
-            e["kind"] = kind
-        if condition:
-            e["condition"] = condition
         if replaces:                    # 0.8.6 > mine: an "on them" item of an earlier call became the PM's
             e["from"] = replaces
             self.events.append({"op": "drop", "id": replaces, "at": self.created})
@@ -367,11 +360,10 @@ def record_call(folder, *, call: str, project: str, title: str, actions: List[di
     rec = _CallRecord(fold(before), call, project, series_key(project, title), now_iso(), by, client)
     for a in actions or []:
         rec.add(a.get("what"), "me", a.get("due"), a.get("t"), is_ticked(a, ticked),
-                (replaces or {}).get(str(a.get("from") or "")) or "", a.get("kind") or "", a.get("condition") or "")
+                (replaces or {}).get(str(a.get("from") or "")) or "")
     for a in theirs or []:
         if promiser(a):
-            rec.add(a.get("what"), promiser(a), a.get("due"), a.get("t"), False, "", a.get("kind") or "",
-                    a.get("condition") or "")
+            rec.add(a.get("what"), promiser(a), a.get("due"), a.get("t"), False)
     return _write_linked(folder, before, rec.events, people, rec.created, by)
 
 
@@ -412,13 +404,16 @@ def owner_match(a: str, b: str) -> bool:
 
 
 def record_notes(folder, *, call: str, notes: str, aliases: Optional[List[str]] = None, by: str = "app",
-                 client: str = "", people: Optional[Dict[str, str]] = None) -> List[dict]:
+                 client: str = "", people: Optional[Dict[str, str]] = None,
+                 terms: Optional[Dict[int, dict]] = None) -> List[dict]:
     """0.12.2 (L4, rules/commitments.yaml > write_when): after the call notes are written, their ### Action items
     complete the register. An item with the same owner and a similar text as one this call already has (open, done,
     dropped or edited) is the same commitment: the register keeps its item and only takes the notes' due date when it
     had none. Owner: me when the notes name the PM (aliases) or nobody, else the name. PB-51: the same person also
     through the voice library (`people`), and a new item that is an older one by its Tracker ID or explicit reference
-    joins it (link_events). Returns the events written."""
+    joins it (link_events). PB-153: `terms` = {action number from 1: kind, condition, due_date, quote} from the same
+    notes request (callnotes.take_terms, Agreement check on); each goes onto its item as op terms, only when it
+    changed. Returns the events written."""
     from .callnotes import parse_meeting
     acts = parse_meeting(notes or "").get("actions") or []
     if not acts:
@@ -438,7 +433,8 @@ def record_notes(folder, *, call: str, notes: str, aliases: Optional[List[str]] 
     client = client or next((i.get("client", "") for i in have if i.get("client")), "")
     rec = _CallRecord(have, call, project, series, now_iso(), by, client)
     out: List[dict] = []
-    for a in acts:
+    terms = terms or {}
+    for n_act, a in enumerate(acts, 1):
         tk = notes_task(a.get("text", ""))
         what = re.sub(r"\s+", " ", tk["what"]).strip()
         if not what or NOTHING.match(what.rstrip(".!")):
@@ -451,13 +447,26 @@ def record_notes(folder, *, call: str, notes: str, aliases: Optional[List[str]] 
             if tk["due"] and not twin.get("due") and twin.get("status", "open") in LIVE:
                 out.append({"op": "edit", "id": twin["id"], "at": rec.created, "due": tk["due"][:40], "source": "notes"})
                 twin["due"] = tk["due"][:40]
+            out += _terms_event(twin, terms.get(n_act), rec.created)
             continue
         n = len(rec.events)
         rec.add(what, owner, tk["due"], a.get("t"), False)
         for e in rec.events[n:]:
             if e.get("op") == "add":
                 e["source"] = "notes"
+                out += _terms_event(dict(e), terms.get(n_act), rec.created)
     return _write_linked(folder, events, rec.events + out, people, rec.created, by)
+
+
+def _terms_event(item: dict, t: Optional[dict], at: str) -> List[dict]:
+    """PB-153: the op terms of one item, [] when there are none or the item already holds the same."""
+    if not t:
+        return []
+    new = {k: str(t.get(k) or "") for k in TERM_KEYS}
+    if not any(new[k] for k in ("kind", "condition", "due_date")) or (item.get("terms") or {}) == new:
+        return []
+    item["terms"] = new
+    return [dict({"op": "terms", "id": item["id"], "at": at, "source": "notes"}, **new)]
 
 
 def migrate_owners(folder, *, call: str, notes: str, aliases: Optional[List[str]] = None, by: str = "app") -> List[dict]:
