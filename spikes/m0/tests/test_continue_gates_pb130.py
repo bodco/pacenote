@@ -161,3 +161,41 @@ def test_body_reads_braces_inside_strings():
     text = 'func continueCall() {\n    let s = "{not a brace"\n    gatedToSignIn()\n}\nfunc other() { readiness() }\n'
     b = body(text, "continueCall")
     assert "gatedToSignIn()" in b and "readiness()" not in b
+
+
+# Fix round 12: Continue must open a fresh tips window. Part 1's window stays open after End call (or a MeetingEndWatch
+# stop) in the ended state: feed.ending is set ("Ending the call..." for all of part 2), callEnded refuses the window's
+# own Start recording and the title bar offers "New call". openTips brings a visible window of the same tips file
+# forward unchanged, so the Continue path has to ask for a fresh one.
+OPEN_TIPS_REUSE = re.compile(r'if\s+!fresh\s*,\s*let t = tips, t\.args\.tips == call\.tips')
+
+
+def continue_opens_fresh_window(menu_bar: str) -> bool:
+    cont = body(menu_bar, "continueCall")
+    opens = body(menu_bar, "openTips")
+    return ("openTips(" in cont and re.search(r'fresh:\s*true', cont) is not None
+            and OPEN_TIPS_REUSE.search(opens) is not None)
+
+
+def test_continue_opens_a_fresh_tips_window():
+    menu_bar = (SRC / "MenuBar.swift").read_text()
+    assert continue_opens_fresh_window(menu_bar), \
+        "Continue call reuses part 1's ended tips window: pass fresh: true and skip the reuse branch when fresh"
+
+
+def test_the_fresh_window_check_fails_on_the_round_11_code():
+    round_11 = '''
+    func openTips(for call: CallFiles) {
+        MainActor.assumeIsolated {
+            if let t = tips, t.args.tips == call.tips, let w = t.window, w.isVisible {
+                w.makeKeyAndOrderFront(nil); return
+            }
+        }
+    }
+    func continueCall() {
+        if let e = CallEngine.shared.continueCall(signInRequired: { self.gatedToSignIn() }, onReady: { [weak self] st in
+            self?.openTips(for: CallFiles(tips: st.tipsFile ?? "", inbox: st.inboxFile ?? ""))
+        }) { post(e) }
+    }
+    '''
+    assert not continue_opens_fresh_window(round_11)

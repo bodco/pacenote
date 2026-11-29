@@ -10,7 +10,8 @@ Pacenote. Earlier versions are described in the commit messages and in
   minutes, while no other call has started: Continue call in the menu bar panel and on that call's page. Part 2 goes
   into the same transcript after a `--- call continued HH:MM:SS ---` line, the tips engine reads part 1 as context
   only (no tip again on a part 1 line), the recorder does not repeat part 1's window commands (a pause, a language
-  switch, SOS), the tips window timer counts from part 2, and the second end rebuilds once
+  switch, SOS), a fresh tips window opens with part 1's tips as history (part 1's ended window is not
+  reused), the tips window timer counts from part 2, and the second end rebuilds once
   over the whole call: one set of notes, the same Notion page updated in place (one section, one transcript sub-page,
   the old one to the Notion trash), decisions, risks and tasks not added twice (a new part 2 decision that looks like
   a part 1 one still gets its own page), one server call with the recorded time

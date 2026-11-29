@@ -690,11 +690,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    func openTips(for call: CallFiles) {
+    /// `fresh` (PB-130 Continue call): never reuse the open window of the same tips file. Part 1's window is in the
+    /// ended state (End call, "New call", "Ending the call..." in the feed); a new window replays part 1's tips as history.
+    func openTips(for call: CallFiles, fresh: Bool = false) {
         MainActor.assumeIsolated {
             // QA 26.10: one tips window per call; a second click brings the open one forward.
             // 2026-11-10 (owner): the tips window and Home are never open together: opening the tips closes Home.
-            if let t = tips, t.args.tips == call.tips, let w = t.window, w.isVisible {
+            if !fresh, let t = tips, t.args.tips == call.tips, let w = t.window, w.isVisible {
                 HomeWindow.window?.close()
                 w.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); return
             }
@@ -1285,7 +1287,8 @@ extension AppDelegate {
         if let e = CallEngine.shared.continueCall(signInRequired: { self.gatedToSignIn() }, onReady: { [weak self] st in
             self?.openTips(for: CallFiles(tips: st.tipsFile ?? "", inbox: st.inboxFile ?? "",
                                           status: CallEngine.shared.statusPath,
-                                          control: (CallEngine.shared.appRoot as NSString).appendingPathComponent("control")))
+                                          control: (CallEngine.shared.appRoot as NSString).appendingPathComponent("control")),
+                          fresh: true)
         }) {
             NoticeCenter.shared.post(e, level: .error)
         }
