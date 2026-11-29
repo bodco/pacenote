@@ -1,10 +1,10 @@
 import Foundation
 import LiveTipsCore
 
-/// PB-149 (owner 29.11): Settings > AI > Tips > Agreement check, off by default, sent to the tips engine per call.
+/// PB-149 (owner 29.11): Settings > AI > Tips > Agreement check, on by default, sent to the tips engine per call.
 func agreementCheckPB149() {
     let old = try? JSONDecoder().decode(AppConfig.self, from: Data("{\"uiLanguage\":\"uk\"}".utf8))
-    expect(old?.agreementCheck == false && AppConfig().agreementCheck == false, "PB-149: a config without the key has the agreement check off")
+    expect(old?.agreementCheck == true && AppConfig().agreementCheck == true, "PB-149: a config without the key has the agreement check on")
     for on in [true, false] {
         var c = AppConfig(); c.agreementCheck = on
         let back = (try? JSONEncoder().encode(c)).flatMap { try? JSONDecoder().decode(AppConfig.self, from: $0) }
