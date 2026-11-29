@@ -11,6 +11,7 @@ feeds each new line to the engine as soon as it appears. Writes only <stem>.app.
 import argparse
 import datetime as dt
 import json
+import re
 import time
 from pathlib import Path
 
@@ -223,6 +224,55 @@ def wait_for(path: Path, limit_s: float = 3 * 3600, step: float = 0.5) -> None:
         waited += step
 
 
+RESUME_RX = re.compile(r"^--- (?:дзвінок продовжено|call continued) \d\d:\d\d:\d\d ---$")
+
+
+def marker_anchor(md: Path, tm: Path, n: int, me_label: str):
+    """PB-130: where part n+1 of a continued call begins: {"md_pos": byte after the n-th resume marker line, "rows": the
+    transcript rows before it, "tm_pos": byte after the n-th "resumed" event of .timing.jsonl, "seqs": the row seqs
+    before that event}; None until both are there (an earlier part's marker never counts)."""
+    try:
+        data = md.read_bytes()
+    except OSError:
+        return None
+    try:
+        tdata = tm.read_bytes()
+    except OSError:
+        tdata = None        # no timing file at this path: the transcript marker alone is the boundary
+    off, k, md_pos, rows = 0, 0, None, []
+    for raw in data.split(b"\n")[:-1]:              # complete lines only
+        off += len(raw) + 1
+        s = raw.decode("utf-8", errors="replace")
+        if RESUME_RX.match(s.strip()):
+            k += 1
+            if k == n:
+                md_pos = off
+                break
+        elif parse_line(s, 0, me_label):
+            rows.append(s)
+    if md_pos is None:
+        return None
+    if tdata is None:
+        return {"md_pos": md_pos, "rows": rows, "tm_pos": 0, "seqs": []}
+    off, tm_pos, seqs = 0, None, []
+    for raw in tdata.split(b"\n")[:-1]:
+        off += len(raw) + 1
+        try:
+            r = json.loads(raw.decode("utf-8", errors="replace"))
+        except ValueError:
+            continue
+        if not isinstance(r, dict):
+            continue
+        if r.get("event") == "resumed" and r.get("n") == n:
+            tm_pos = off
+            break
+        if r.get("event") == "row" and r.get("seq") is not None:
+            seqs.append(r["seq"])
+    if tm_pos is None:
+        return None
+    return {"md_pos": md_pos, "rows": rows, "tm_pos": tm_pos, "seqs": seqs}
+
+
 def skip_existing(*tails) -> None:
     for t in tails:
         if t and t.path.exists():
@@ -233,14 +283,17 @@ def skip_existing(*tails) -> None:
 class LiveRun:
     """One live call: the tails it reads, the lines waiting for their timing, what it has seen."""
 
-    def __init__(self, cfg, eng, md: Path, inbox: Path = None, from_start: bool = False):
+    def __init__(self, cfg, eng, md: Path, inbox: Path = None, from_start: bool = False, context_marker: int = 0,
+                 context_prior: bool = False):
         self.cfg, self.eng = cfg, eng
         self.t_md, self.t_tm = Tail(md), Tail(call_layout.sidecar(str(md), ".timing.jsonl"))
         self.t_in = Tail(inbox) if inbox else None
         skip_existing(self.t_in)                     # only requests made after the engine attached
         self.rows_seen = 0                           # PB-30: transcript rows consumed from the file, in write order
         self.skip_rows = 0                           # PB-30: rows of a rewritten file that were consumed before it
-        if not from_start:                           # join a running call: skip what is already there
+        # PB-130 (Continue call): the boundary is the n-th resume marker, not the file size; nothing is live until it is there
+        self.anchor_wait, self.context_prior = int(context_marker or 0), bool(context_prior)
+        if not from_start and not self.anchor_wait:  # join a running call: skip what is already there
             skip_existing(self.t_md, self.t_tm)
             if md.exists():                          # the end-of-call rewrite shows these rows again: count them
                 with md.open("rb") as f:                # pos is in bytes: never count a row appended after it
@@ -265,8 +318,32 @@ class LiveRun:
         self.last_new = self.t0 = time.monotonic()
         self.last_touch = 0.0
         self.first_written = self.last_written = None
+        if self.anchor_wait:
+            self.try_anchor()
+
+    def try_anchor(self) -> bool:
+        """PB-130: rows before the n-th resume marker (and the timing events before the n-th "resumed" event) are the
+        earlier parts: consumed, their seqs read, and with context_prior given to the engine as context lines 0..k-1."""
+        a = marker_anchor(self.t_md.path, self.t_tm.path, self.anchor_wait, self.cfg["me_label"])
+        if a is None:
+            return False
+        self.anchor_wait = 0
+        for t, pos in ((self.t_md, a["md_pos"]), (self.t_tm, a["tm_pos"])):
+            t.pos, t.buf, t.ino = pos, "", (t.path.stat().st_ino if t.path.exists() else None)
+        self.rows_seen = len(a["rows"])
+        self.read_seqs.update(a["seqs"])
+        if self.context_prior:
+            lines = [parse_line(raw, i, self.cfg["me_label"]) for i, raw in enumerate(a["rows"])]
+            if hasattr(self.eng, "seed_from_tips") and self.cfg.get("tips_out"):
+                self.eng.seed_from_tips(self.cfg["tips_out"])
+            if hasattr(self.eng, "add_context"):
+                self.eng.add_context(lines)
+            self.n = len(lines)
+        return True
 
     def step(self) -> None:
+        if self.anchor_wait and not self.try_anchor():
+            return                                   # PB-130: the marker of this part is not there yet
         self.read_timing()
         self.read_lines()
         self.feed_ready()
@@ -506,7 +583,8 @@ class LiveRun:
 
 
 def run(cfg, md: Path, out: Path, status: Path = None, idle_min: float = 6.0, poll_s: float = 0.15,
-        from_start: bool = False, provider=None, max_s: float = None, inbox: Path = None, state_dir: Path = None):
+        from_start: bool = False, provider=None, max_s: float = None, inbox: Path = None, state_dir: Path = None,
+        context_marker: int = 0, context_prior: bool = False, prior_seconds: float = 0.0):
     out.mkdir(parents=True, exist_ok=True)
     wait_for(md)
     if cfg.get("variant") == "app":           # Pacenote 0.8: the register next to the transcript
@@ -516,7 +594,8 @@ def run(cfg, md: Path, out: Path, status: Path = None, idle_min: float = 6.0, po
     (call_layout.sidecar(out / stem, ".app.run.json")).write_text(json.dumps(run_info(
         eng.provider, cfg, md=md.name, mode="live", variant=cfg.get("variant"),
         cache_ttl=cfg.get("cache_ttl"), started=time.strftime("%Y-%m-%d %H:%M:%S")), ensure_ascii=False, indent=1))
-    lr = LiveRun(cfg, eng, md, inbox, from_start)
+    eng.prior_seconds = float(prior_seconds or 0)       # PB-130: the earlier parts' recorded time (the Sales 40 % rule)
+    lr = LiveRun(cfg, eng, md, inbox, from_start, context_marker, context_prior)
     if not from_start:
         seed_tips_switch(eng, status)          # PB-121: a restart keeps the call's Tips switch
     while True:
@@ -546,11 +625,16 @@ def main(argv=None):
     ap.add_argument("--tips-out", type=Path, help="write tips into this file (the recorder's tips file in app mode)")
     ap.add_argument("--inbox", type=Path)
     ap.add_argument("--state-dir", type=Path)
+    # PB-130 (Continue call, the first engine of a continued part only): the earlier parts are context, never tipped
+    ap.add_argument("--context-until-marker", type=int, default=0, help="the n-th resume marker is where this part starts")
+    ap.add_argument("--context-prior", action="store_true", help="the rows before it go into the history as context")
+    ap.add_argument("--prior-seconds", type=float, default=0.0, help="recorded seconds of the earlier parts")
     a = ap.parse_args(argv)
     cfg = json.loads(Path(a.config).read_text(encoding="utf-8"))
     if a.tips_out:
         cfg["tips_out"] = str(a.tips_out)
-    run(cfg, a.md, a.out, a.status, a.idle_min, from_start=a.from_start, inbox=a.inbox, state_dir=a.state_dir)
+    run(cfg, a.md, a.out, a.status, a.idle_min, from_start=a.from_start, inbox=a.inbox, state_dir=a.state_dir,
+        context_marker=a.context_until_marker, context_prior=a.context_prior, prior_seconds=a.prior_seconds)
 
 
 if __name__ == "__main__":

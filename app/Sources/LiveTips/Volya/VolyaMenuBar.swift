@@ -65,6 +65,10 @@ extension MenuBarPanel {
                     volyaRow(L("menubar.home"), "⌘0", icon: "house") { $0.openHome() }.keyboardShortcut("0")
                 } else {
                     volyaRow(L("menubar.startCall"), "⌘N", icon: "play") { $0.startCall() }.keyboardShortcut("n")
+                    if let o = model.continueOffer {        // PB-130: Continue call, only when not live
+                        volyaRow(Self.continueTitle(o), "", icon: "arrow.clockwise") { $0.continueCall() }
+                            .disabled(!Self.continueReady(o)).help(model.continueTip)
+                    }
                     volyaRow(L("menubar.home"), "⌘0", icon: "house") { $0.openHome() }.keyboardShortcut("0")
                     volyaRow(L("tr.window"), "", icon: "waveform") { $0.openTranscribe() }
                     if model.canSendNotion {

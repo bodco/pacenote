@@ -5,6 +5,27 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Continue an ended call with live tips (PB-130).** A call ended too early (End call by mistake, Meet dropped you
+  and Pacenote stopped it by itself, or an Up next switch that did not start the next call) can be continued for 60
+  minutes, while no other call has started: Continue call in the menu bar panel and on that call's page. Part 2 goes
+  into the same transcript after a `--- call continued HH:MM:SS ---` line, the tips engine reads part 1 as context
+  only (no tip again on a part 1 line), the recorder does not repeat part 1's window commands (a pause, a language
+  switch, SOS), a fresh tips window opens with part 1's tips as history (part 1's ended window is not
+  reused), the tips window timer counts from part 2, and the second end rebuilds once
+  over the whole call: one set of notes, the same Notion page updated in place (one section, one transcript sub-page,
+  the old one to the Notion trash), decisions, risks and tasks not added twice (a new part 2 decision that looks like
+  a part 1 one still gets its own page), one server call with the recorded time
+  of both parts, analytics with `call_resumed`. A part 2 recording is a separate "(part 2)" file in Drive. No notice
+  after any end, only the button; after an app restart within the hour it is offered when the call's state could be
+  restored (not for a call that was still recording when the app quit or restarted). A restart during part 2 still
+  sends the server the recorded time of both parts. A part 2 that runs past the hour keeps part 1 for the rebuild,
+  and one that stopped while the app was closed is finished at the next launch. Continue asks for the same as a new call: signed in (with two-factor setup when the organization
+  requires it) and the live tips plan open; otherwise it is refused with the same reason. Like a new call it also
+  waits while another start or a background Python update runs, and it is refused when another app on this Mac runs
+  that meeting's call. The Volya menu bar panel has the button too. The Sales qualify reminders keep part 1's pace
+  (no reminder again at once after Continue), and the tip rating of a continued call runs once, over the whole
+  call's minutes. A call that is never
+  continued works as before.
 - **The standard build opens in Broadsheet (PB-152).** The default style is now a build setting: the standard Pacenote
   build starts on Broadsheet, another build can start on Roadbook or Volya. A fresh install and a config without a
   style take the build's style, and the default tag in Settings > General > Appearance sits on it. Once, after this

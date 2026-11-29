@@ -48,6 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 20) { MainActor.assumeIsolated { DriveRecordings.shared.resumeQueue(); CallSyncService.shared.start(); CRMCallLogger.start() } }
         // PB-127 (review 3): Notion pages left at "The meeting notes are being written" get their notes (or the failed line)
         DispatchQueue.main.asyncAfter(deadline: .now() + 25) { MainActor.assumeIsolated { CallEngine.shared.retryNotionFills() } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { MainActor.assumeIsolated { CallEngine.shared.continueAtLaunch() } }     // PB-130
         // 0.26.2 (call folders, B6): flat calls move into their call folders, a few seconds after launch (move only)
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { CallMigration.runAtLaunch() }
         // PB-92: calls a quit app left waiting for the judge go back to its queue (after the call folders moved)
@@ -127,8 +128,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let root = ce.callRequest["project_dir"] as? String ?? ""
                 CallHistory.shared.recordEnd(file: file, title: ce.renamed ?? (ce.callRequest["title"] as? String) ?? "Call",
                                              project: CallReassignService.shared.pendingName(for: file) ?? self?.lastStatus.project ?? (root as NSString).lastPathComponent,
-                                             lines: n.userInfo?["lines"] as? Int ?? 0, cost: ce.lastCall["tips_usd"] as? Double)
-                SpendDays.add(ce.lastCall["tips_usd"] as? Double ?? 0)
+                                             lines: n.userInfo?["lines"] as? Int ?? 0, cost: ce.lastCall["tips_usd"] as? Double,
+                                             recordedSeconds: n.userInfo?["recorded_seconds"] as? Double,     // PB-130: a continued call
+                                             resumed: n.userInfo?["resumed"] as? Int)
+                // PB-130: this part's spend only (a continued call's total already counted part 1)
+                SpendDays.add(n.userInfo?["part_tips_usd"] as? Double ?? ce.lastCall["tips_usd"] as? Double ?? 0)
                 self?.finishSwitch()
                 self?.routeSignIn()      // 0.22.0 (D50): a session that ended during the call: the sign-in screen now
             }
@@ -468,6 +472,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         m.agentOn = cfg.callAgent.enabled || !SpendWatch.connected.isEmpty
         m.economy = SpendWatch.economyOn
         m.canSendNotion = !m.isLive && (ce.lastFile != nil || (!ce.isRunning && ce.restoreLastCall()))
+        // PB-130: Continue call, while the last ended call can be continued (no notice of any kind, only the row)
+        m.continueOffer = MainActor.assumeIsolated { ce.continueOffer() }
+        m.continueTip = m.continueOffer == nil ? "" : MainActor.assumeIsolated { ce.continueTooltip() }
         m.notionResult = ce.notionResult
         m.micMissing = AVCaptureDevice.authorizationStatus(for: .audio) != .authorized
         m.helpKey = HotKeys.shared.combo(.help).display
@@ -618,6 +625,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func endCallNow() {
         MeetingEndWatch.shared.noteManualEnd()       // 0.27.2: why the call did not stop by itself, in app.log
         let owned = CallEngine.shared.isRunning
+        CallEngine.shared.endReason = "end_call"        // PB-130: the call can be continued
         CallEngine.shared.stop()
         guard let t = tips else { return }
         t.markEnding()
@@ -683,11 +691,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    func openTips(for call: CallFiles) {
+    /// `fresh` (PB-130 Continue call): never reuse the open window of the same tips file. Part 1's window is in the
+    /// ended state (End call, "New call", "Ending the call..." in the feed); a new window replays part 1's tips as history.
+    func openTips(for call: CallFiles, fresh: Bool = false) {
         MainActor.assumeIsolated {
             // QA 26.10: one tips window per call; a second click brings the open one forward.
             // 2026-11-10 (owner): the tips window and Home are never open together: opening the tips closes Home.
-            if let t = tips, t.args.tips == call.tips, let w = t.window, w.isVisible {
+            if !fresh, let t = tips, t.args.tips == call.tips, let w = t.window, w.isVisible {
                 HomeWindow.window?.close()
                 w.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); return
             }
@@ -1242,6 +1252,7 @@ extension AppDelegate {
         guard callIsLive else { if let e = launch(model) { notifySwitchFailed(e, model) }; return }
         UpNext.shared.switchingTo = model
         let owned = CallEngine.shared.isRunning
+        CallEngine.shared.endReason = "up_next"         // PB-130: offered again only when the next call does not start
         CallEngine.shared.stop()
         tips?.markEnding()
         if !owned {
@@ -1271,6 +1282,20 @@ extension AppDelegate {
         }
     }
 
+    /// PB-130: Continue call (menu bar panel, call page): the same call goes on in the same tips window files.
+    @MainActor
+    func continueCall() {
+        if let e = CallEngine.shared.continueCall(signInRequired: { self.gatedToSignIn() }, onReady: { [weak self] st in
+            self?.openTips(for: CallFiles(tips: st.tipsFile ?? "", inbox: st.inboxFile ?? "",
+                                          status: CallEngine.shared.statusPath,
+                                          control: (CallEngine.shared.appRoot as NSString).appendingPathComponent("control")),
+                          fresh: true)
+        }) {
+            NoticeCenter.shared.post(e, level: .error)
+        }
+        refresh()
+    }
+
     @MainActor
     func notifySwitchFailed(_ text: String, _ model: StartCallModel) {
         UpNext.shared.save(model)
@@ -1284,7 +1309,7 @@ extension AppDelegate {
 extension AppDelegate {
     /// Time since the recording started, "32:14" or "1:02:05".
     static func elapsed(_ st: EngineStatus) -> String {
-        guard let s = st.startedAt, let d = ISO8601DateFormatter().date(from: s) else { return "00:00" }
+        guard let d = st.liveSince else { return "00:00" }     // PB-130: a continued call counts from its current part
         let t = max(0, Int(Date().timeIntervalSince(d)))
         return t >= 3600 ? String(format: "%d:%02d:%02d", t / 3600, t % 3600 / 60, t % 60)
                          : String(format: "%02d:%02d", t / 60, t % 60)

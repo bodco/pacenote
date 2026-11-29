@@ -21,7 +21,8 @@ local:
   every_call: true                 # computed at the end of every live call, whatever the switches say
   lag_cap_s: 600                   # a shown tip's lag (shown time minus trigger line time) is capped here
   late_lag_s: 20                   # a tip shown more than 20 s after its trigger line counts as late
-  # every shown kind counts (tips_shown equals call_ended.tips); by_kind and lags come from <stem>.app.tips.jsonl
+  # every shown kind counts (tips_shown equals the sum of call_ended.tips over the call's parts: PB-130, a continued
+  # call sends one call_ended per part); by_kind and lags come from <stem>.app.tips.jsonl
 
 # --- which calls are judged (CQ3) --------------------------------------------------------------------------------------
 # A call is judged only when every rule passes and the caps leave room. The rules are checked in the order of the keys

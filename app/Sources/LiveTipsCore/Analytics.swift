@@ -325,6 +325,21 @@ public enum Analytics {
         return String(out.prefix(40))
     }
 
+    /// PB-130 (Continue call): call_resumed once the recorder accepted the continue (its status resumed_n); none for a
+    /// refused resume or a failed start. The end reason is a code, never a text.
+    public static func callResumed(n: Int?, gapMin: Int, reason: String) -> [String: Any]? {
+        guard let n = n, n > 0 else { return nil }
+        return ["n": min(n, 100), "gap_min": min(max(gapMin, 0), 1440), "end_reason": ["meeting_end", "up_next", "orphan"].contains(reason) ? reason : "end_call"]
+    }
+
+    /// PB-130: call_ended of part 2 and later carries the continue count (0 is not sent).
+    public static func callEndedResumed(_ p: [String: Any], resumed: Int) -> [String: Any] {
+        guard resumed > 0 else { return p }
+        var q = p
+        q["resumed"] = min(resumed, 100)
+        return q
+    }
+
     /// The uid by which a line of the tips file counts as a shown card for tip_shown and first_tip, or nil: a finished
     /// row with a uid. PB-119 review r8: HELP NOW rows (answer card and its update, uid "sos...") are left out, as on
     /// main, where HELP NOW rows had no uid.

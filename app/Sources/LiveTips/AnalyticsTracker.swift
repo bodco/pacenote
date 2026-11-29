@@ -335,12 +335,22 @@ final class AnalyticsTracker {
         begin("first_tip")
     }
 
-    func callEnded(minutes: Int, recorded: Bool, lines: Int? = nil, stopMs: Int? = nil, brief: String? = nil) {
+    /// PB-130 (Continue call): no second call_started; the counters of this part start at 0, the tips already seen stay
+    /// seen (part 1 tips replayed from the tips file are not counted again), the call's organization stays.
+    func callResumed(n: Int?, gapMin: Int, reason: String) {
+        guard let p = Analytics.callResumed(n: n, gapMin: gapMin, reason: reason) else { return }
+        callCounts = (0, 0, 0)
+        track("call_resumed", p, o: callOrg)
+        begin("first_tip")
+    }
+
+    func callEnded(minutes: Int, recorded: Bool, lines: Int? = nil, stopMs: Int? = nil, brief: String? = nil, resumed: Int = 0) {
         var p: [String: Any] = ["minutes": min(max(minutes, 0), 1440), "tips": callCounts.tips, "rated": callCounts.rated,
                                 "asks": callCounts.asks, "recorded": recorded]
         if let b = brief { p["brief"] = b }                                  // PB-89: none, chosen, auto, late
         if let l = lines { p["lines"] = min(max(l, 0), 100_000) }            // 0.24.1 (F7): 0 = nothing was recorded
         if let s = stopMs { p["stop_ms"] = min(max(s, 0), 3_600_000) }
+        p = Analytics.callEndedResumed(p, resumed: resumed)                  // PB-130: parts 2 and later
         track("call_ended", p, o: callOrg)
         timers["first_tip|"] = nil; timers["answer_tip|"] = nil
         callEndedAt = Date()          // the organization stays for the call's late events (orgFor), until the next call

@@ -8377,6 +8377,7 @@ func salesMethodEverywherePB111() {
     expect(SalesMethod.staleBlock(call: nil, block: "bant") == nil, "PB-111: Sales off, no note")
 }
 salesMethodEverywherePB111()
+continueCallPB130()
 do {   // PB-135: after Solo -> Team Settings lists one current plan
     let solo = PacenoteServer.Org(id: "p1", name: "Mike", kind: "personal", role: "owner", plan: "solo")
     let team = PacenoteServer.Org(id: "t1", name: "Acme", kind: "team", role: "owner", plan: "team")

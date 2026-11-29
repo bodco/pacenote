@@ -395,10 +395,29 @@ class SalesTracker:
         for c in self.spec.get("criteria", []):
             d = self.deal.get(c["key"], {})
             crit.append(dict(d, key=c["key"], name=c["name"].get(self.lang) or c["name"]["en"]))
-        return {"kind": "deal", "method": self.method, "method_name": (self.spec.get("name") or {}).get(self.lang, self.method),
-                "chip": bool(self.spec.get("chip")), "known": self.known(), "total": len(crit), "criteria": crit,
-                "objections": self.objections, "next_step": self.next_step, "signals": self.signals,
-                **self._blocks()}
+        rec = {"kind": "deal", "method": self.method, "method_name": (self.spec.get("name") or {}).get(self.lang, self.method),
+               "chip": bool(self.spec.get("chip")), "known": self.known(), "total": len(crit), "criteria": crit,
+               "objections": self.objections, "next_step": self.next_step, "signals": self.signals, **self._blocks()}
+        if self.pm_fixed:       # PB-130: a continued call keeps the PM's fixes; a call with none writes the record as before
+            rec["pm_fixed"] = sorted(self.pm_fixed)
+        return rec
+
+    def restore(self, rec: dict) -> None:
+        """PB-130 (Continue call): the deal of the earlier parts from their last "deal" record."""
+        for c in rec.get("criteria") or []:
+            k = str((c or {}).get("key") or (c or {}).get("criterion") or "")
+            if k in self.deal:
+                self.deal[k] = {"criterion": k, "state": c.get("state") if c.get("state") in ORDER else "unknown",
+                                "what": str(c.get("what") or ""), "quote": str(c.get("quote") or ""), "t": str(c.get("t") or "")}
+        for k in ("objections", "signals", "competitors", "price_talk", "limit_breach", "stakeholders", "mutual_plan"):
+            if isinstance(rec.get(k), list):
+                setattr(self, k, [dict(x) for x in rec[k] if isinstance(x, dict)])
+        if isinstance(rec.get("next_step"), dict):
+            self.next_step = dict(rec["next_step"])
+        for k in ("stage", "stage_crm"):
+            if rec.get(k):
+                setattr(self, k, str(rec[k]))
+        self.pm_fixed = {k: self.deal[k] for k in rec.get("pm_fixed") or [] if k in self.deal}
 
     def _blocks(self) -> dict:
         """S1: the deal blocks for the Deal tab and the summary; the stage only when the CRM has one."""
@@ -428,6 +447,19 @@ class SalesTracker:
         plan = set(self.plan) if planned_only and self.plan is not None else None
         return [c for c in crit if c["key"] != "next_step" and (plan is None or c["key"] in plan)
                 and self.deal.get(c["key"], {}).get("state") == "unknown" and not self.deal.get(c["key"], {}).get("skip")]
+
+    def seed_qualify(self, last_s: Optional[float]) -> None:
+        """PB-130: a continued call keeps the earlier parts' reminder pace. `last_s` = when the last qualify reminder of
+        the earlier parts came (s into the call), None when none came: the gap counts from it and the time windows it
+        had reached stay used up, as if the call had not stopped."""
+        if last_s is None:
+            return
+        q = (self.rules.get("tips") or {}).get("qualify") or {}
+        q = q if isinstance(q, dict) else {}
+        last_s = max(0.0, float(last_s))
+        self.q_last = last_s
+        reached = sum(1 for w in q.get("windows") or (0.25, 0.5, 0.75) if last_s >= float(w) * self.planned_s)
+        self.q_window = max(self.q_window, reached)
 
     def _qualify(self, sit: dict, elapsed_s: float, pause: bool) -> Optional[dict]:
         """PB-114 (SX7, rules/sales.yaml > tips > qualify): one reminder about an open criterion when the client
