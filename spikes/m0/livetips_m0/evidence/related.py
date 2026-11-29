@@ -37,7 +37,8 @@ RULES_DIR = Path(__file__).resolve().parents[4] / "rules"
 PREP_DEFAULTS = {"chars": 12000, "chars_with_headers": 15000, "items": 20, "linked": 14, "passages": 4,
                  "topic_sentences": 6, "topics": 2, "seeds": 12, "hops": 2, "nodes": 40, "roots": 12, "frontier": 6,
                  "k": 40, "ms": 3000, "per_source": 3, "reason_chars": 160, "quote_chars": 300, "passage_chars": 900,
-                 "source_chars": 100, "sentence_chars": 400, "stale_days": 3, "embed_timeout_s": 2}
+                 "source_chars": 100, "sentence_chars": 400, "stale_days": 3, "embed_timeout_s": 2,
+                 "rerank": False, "rerank_weight": 0.9}
 PARENT_ID = "s-evidence"
 CHILD_PREFIX = "s-ev-"
 PARENT_TITLE = "Related evidence (project memory)"
@@ -588,8 +589,9 @@ def _score(it: dict, as_of: Optional[str], text_max: float) -> float:
 def select(store: Optional[S.Store], *, meeting: dict, scope: Optional[dict], as_of, taken: Optional[dict] = None,
            exclude: Iterable[str] = (), exclude_items: Iterable[str] = (), user_note: str = "", vectors: bool = True,
            parts: Optional[tuple] = None, prep: Optional[dict] = None, root: str = "", stems: Iterable[str] = (),
-           now: Optional[_dt.datetime] = None, embed_port: int = 11435) -> dict:
-    """The related evidence block for one call. Read-only; no model call; no route input."""
+           now: Optional[_dt.datetime] = None, embed_port: int = 11435, rerank: Optional[bool] = None) -> dict:
+    """The related evidence block for one call. Read-only; no model call; no route input. rerank: None follows
+    prep.rerank; True or False is the request's setting (PB-150, rerank.py)."""
     P = dict(prep or load_prep())
     t0 = time.monotonic()
     ms = int(P["ms"] or 0)
@@ -744,6 +746,13 @@ def select(store: Optional[S.Store], *, meeting: dict, scope: Optional[dict], as
         it["reason"] = reason_line(it, {s["id"]: s for s in sd}, names, P)
     items.sort(key=lambda i: (-i["rank"], "".join(chr(0x10FFFF - ord(c)) for c in str(i.get("said_at") or "")),
                               i["item_key"]))
+    # PB-150: the optional rerank by the call's query vector (preparation only, local, silent fallback), before the cut
+    if (P.get("rerank") is True) if rerank is None else bool(rerank):
+        from . import rerank as RR
+        items, info = RR.apply(store, items, qvec, P)
+        block["rerank"] = info
+    else:
+        block["rerank"] = {"used": False, "why": "off"}
     block["items"] = cut(items, P, text_only)
     block["counts"]["selection_ms"] = round((time.monotonic() - t0) * 1000, 1)
     block["_seeds"], block["_names"], block["_budget"] = sd, names, P     # for the snapshot (7.1), never in a file as is
@@ -902,9 +911,11 @@ def for_build(req: dict, raw: List[dict], tracker: Optional[dict], notes: List[s
             st = open_store(req)
         except S.Refused as e:
             raise Unavailable(str(e))
+        feats = req.get("features") if isinstance(req.get("features"), dict) else {}
+        rr = feats.get("evidence_rerank")       # PB-150: the request's setting wins over prep.rerank when it is a bool
         block = select(st, meeting=inp["meeting"], scope=inp["scope"], as_of=inp["as_of"], taken=inp["taken"],
                        exclude=fields["exclude_paths"], exclude_items=fields["exclude_items"], user_note=inp["user_note"],
-                       root=inp["root"], stems=inp["stems"])
+                       root=inp["root"], stems=inp["stems"], rerank=rr if isinstance(rr, bool) else None)
     except Unavailable as e:
         block = {"items": [], "readiness": {"class": "unavailable", "reason": str(e)}}
     except Exception as e:  # noqa: BLE001  selection never fails the build
@@ -1141,7 +1152,7 @@ def snapshot_doc(store: Optional[S.Store], block: dict, req: dict, now: Optional
             "text": _cut(it.get("text"), int(P["quote_chars"])), "quotes": qs, "modality": it.get("modality"),
             "status": it.get("status"), "confirmations": int(it.get("confirmations") or 0),
             "derived_only": bool(it.get("derived_only")), "path": path, "reason": it.get("reason"),
-            "score": it.get("rank"), "override_keys": override_keys(it),
+            "score": it.get("rank_before", it.get("rank")), "override_keys": override_keys(it),
             # every quote's source, also quotes not kept above: a later hide of any of them removes the item
             "quote_uris": list(dict.fromkeys([q["uri"] for q in qs] + [nfc(q.get("uri") or "") for q in it.get("quotes") or []
                                                                       if q.get("uri")]))})
