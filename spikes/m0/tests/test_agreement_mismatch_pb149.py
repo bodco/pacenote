@@ -284,6 +284,83 @@ def test_project_items_across_call_folders_keep_the_client_scope(tmp_path):
     assert ix.check(SAID, client="globex")["item"]["client"] == "Globex"
 
 
+def _two_calls(live, second_actions, first_extra=()):
+    """The same series, two calls, each with its own call folder register (each folds alone, so other ids)."""
+    R.record_call(live / "2026-11-20-weekly-sync", call="2026-11-20-1000-weekly-sync.md", project="orbit",
+                  title="Weekly sync", people={}, theirs=[], actions=[
+                      {"what": "send the API docs by Friday", "due": "Friday",
+                       "condition": "if we get the API credentials"}] + list(first_extra))
+    R.record_call(live / "2026-11-24-weekly-sync", call="2026-11-24-1000-weekly-sync.md", project="orbit",
+                  title="Weekly sync", people={}, theirs=[], actions=list(second_actions))
+
+
+def test_the_same_agreement_on_two_calls_is_one_item_and_gives_the_card(tmp_path, monkeypatch):
+    """Review r7 (blocker): an agreement recorded on two calls of a series got two ids, the two copies tied in the
+    lookup and no card ever showed. Now they are one item: the first call's wording and date, its condition."""
+    live = tmp_path / "live"
+    _two_calls(live, [{"what": "send the API docs by Friday", "due": "Friday"}])   # mentioned again, no condition
+    ids = {i["id"] for f in ("2026-11-20-weekly-sync", "2026-11-24-weekly-sync") for i in R.load(live / f)}
+    assert len(ids) == 2                                         # the two copies really have other ids
+    eng = _live_engine(tmp_path, monkeypatch, live / "2026-11-29-weekly-sync" / "2026-11-29-1000-weekly-sync.md")
+    assert len(eng.agreement_index) == 1
+    hit = eng.agreement_index.check(SAID)
+    assert hit and hit["reason"] == "condition" and hit["condition"] == "if we get the API credentials"
+    c = A.card(hit, t="t", src="t", who="Mike", ui_lang="en", call_lang="en", uid="u")
+    assert c["items"][0] == "Agreed 20.11: send the API docs by Friday"
+
+
+def test_a_condition_item_on_two_calls_still_counts_as_met(tmp_path):
+    """Review r7: the condition's own item recorded on two calls was two items, condition_state found two and said
+    "unknown", so a met condition gave a card. One item, done in one copy: met, no card."""
+    live = tmp_path / "live"
+    cred = {"what": "share the API credentials", "due": ""}
+    _two_calls(live, [cred], first_extra=[cred])
+    later = next(i for i in R.load(live / "2026-11-24-weekly-sync") if "credentials" in i["text"])
+    R.mark(live / "2026-11-24-weekly-sync", later["id"], "done")
+    ix = A.Index(A.project_items(live / "2026-11-29-weekly-sync"))
+    assert len(ix) == 2
+    assert ix.check(SAID) is None
+
+
+def test_a_close_in_another_calls_copy_wins_and_other_agreements_stay_apart(tmp_path):
+    """Done on the later call's copy (another id): no card. Another day, another condition or another owner is
+    another agreement and is never merged."""
+    live = tmp_path / "live"
+    _two_calls(live, [{"what": "send the API docs by Friday", "due": "Friday"}])
+    later = R.load(live / "2026-11-24-weekly-sync")[0]
+    R.mark(live / "2026-11-24-weekly-sync", later["id"], "done")
+    assert A.Index(A.project_items(live)).check(SAID) is None
+    base = {"id": "a", "text": "send the API docs", "owner": "me", "status": "open", "call": CALL1, "due": "Friday",
+            "condition": "if we get the API credentials"}
+    for other in ({"due": "Monday"}, {"condition": "if Mike signs the NDA"}, {"owner": "Emily"}, {"client": "Acme"}):
+        assert len(A._merge_copies([base, dict(base, id="b", call="2026-11-24-1000-weekly-sync.md", **other)])) == 2, other
+    assert len(A._merge_copies([base, dict(base, id="b", condition="", due="")])) == 1
+
+
+def test_the_card_names_the_call_that_said_the_condition(tmp_path):
+    """Review r7: one copy is kept whole, never a mix, so a condition said on 24.11 is never shown as "Agreed 20.11"."""
+    live = tmp_path / "live"
+    R.record_call(live / "2026-11-20-weekly-sync", call="2026-11-20-1000-weekly-sync.md", project="orbit",
+                  title="Weekly sync", people={}, theirs=[], actions=[{"what": "send the API docs by Friday", "due": "Friday"}])
+    R.record_call(live / "2026-11-24-weekly-sync", call="2026-11-24-1000-weekly-sync.md", project="orbit",
+                  title="Weekly sync", people={}, theirs=[], actions=[
+                      {"what": "send the API docs by Friday", "due": "Friday", "condition": "if we get the API credentials"}])
+    ix = A.Index(A.project_items(live / "2026-11-29-weekly-sync"))
+    assert len(ix) == 1
+    c = A.card(ix.check(SAID), t="t", src="t", who="Mike", ui_lang="en", call_lang="en", uid="u")
+    assert c["items"][0] == "Agreed 24.11: send the API docs by Friday" and c["items"][-1] == "Source: call 24.11 weekly sync"
+    assert c["phrase"].startswith('Just to be precise: on 24.11 we agreed "send the API docs by Friday" on the condition')
+
+
+def test_merging_copies_is_cheap_at_the_call_start():
+    items = [{"id": "c%d" % i, "text": "send the report number%s to Emily" % chr(97 + i % 26) * (1 + i % 3),
+              "owner": "me", "status": "open", "call": "2026-11-%02d-1000-sync.md" % (1 + i % 28), "due": "Friday"}
+             for i in range(1000)]
+    t0 = time.perf_counter()
+    A._merge_copies(items)
+    assert time.perf_counter() - t0 < 0.5
+
+
 def test_two_items_give_two_cards_with_production_repeat_settings(tmp_path):
     """Review r0: the same gist and the reply's template are not a repeat when the card is about another item."""
     live = tmp_path / "live"

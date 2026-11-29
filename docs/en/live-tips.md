@@ -1355,7 +1355,9 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   the same gist does not make the second one a repeat. The lookup
   runs on your Mac in the items read when the call starts, with no AI request. It reads every register of the project:
   `live/commitments.jsonl` and the `commitments.jsonl` of each call folder, so an item of an earlier call is found
-  from a later call's folder; an item done or dropped in any of them gives no card. Where the call writes its own
+  from a later call's folder; an item done or dropped in any of them gives no card. The same agreement recorded on
+  two calls of a series is one item, so it still gives its card; the card names the call that said what it shows
+  (the earliest one that said the condition, else the day, else the earliest). Where the call writes its own
   tasks and ticks does not change. Another client's agreement never
   shows: an item of a known client counts only on that client's call. The card keeps the brief's rules (a reply the
   brief would cut in part is left out whole) and Tip frequency (Off: no card) and comes at most once per item a call. Setting `agreement_check: false` in the

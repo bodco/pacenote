@@ -20,7 +20,8 @@ Pacenote. Earlier versions are described in the commit messages and in
   with no AI request; the card keeps the brief's rules and Tip frequency and comes once per item a call, and cards
   about two different items both show. The check reads every register of the project (`live/commitments.jsonl` and
   each call folder's), so with call folders an item of an earlier call is found too, and an item done or dropped in
-  any of them gives no card; where a call writes its tasks and ticks is unchanged.
+  any of them gives no card; the same agreement recorded on two calls of a series counts once, so it still gives its
+  card; where a call writes its tasks and ticks is unchanged.
   Analytics counts it as `agreement_mismatch` (shown, Said it, rated). Not yet: project memory documents as a source
   and the condition in the evidence store.
 - **The standard build opens in Broadsheet (PB-152).** The default style is now a build setting: the standard Pacenote

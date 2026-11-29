@@ -269,8 +269,9 @@ def project_items(register_dir) -> List[dict]:
     live/<YYYY-MM-DD>-<slug>/ for a foldered one (the window's items and ticks, the notes' tasks go there too). So the
     check reads live/commitments.jsonl and every live/<call folder>/commitments.jsonl. Each file is folded on its own
     (its joins, splits and rollbacks are its own), then the items are merged by id: the project's register first; an
-    item another file closed (done or dropped) is closed, so a tick in any copy gives no card. A file that cannot be
-    read is skipped. Writes nothing."""
+    item another file closed (done or dropped) is closed, so a tick in any copy gives no card. Review r7: copies of
+    the same agreement with other ids (recorded on two calls of a series) are one item too (_merge_copies). A file
+    that cannot be read is skipped. Writes nothing."""
     from . import call_layout
     from . import commitments as register
     d = Path(register_dir)
@@ -300,6 +301,52 @@ def project_items(register_dir) -> List[dict]:
                 had.update({k: it.get(k, "") for k in ("status", "done_at", "done_source", "done_call")})
             for x in ids:
                 seen.setdefault(x, had)
+    return _merge_copies(out)
+
+
+def _when(it: dict) -> str:
+    """The item's call day (YYYY-MM-DD from its transcript name, else its created), for the earliest copy."""
+    m = re.match(r"^(\d{4}-\d\d-\d\d)", Path(str(it.get("call") or "")).name)
+    return m.group(1) if m else str(it.get("created") or "")[:10] or "9999"
+
+
+def _fits(a, b) -> bool:
+    return not a or not b or a == b
+
+
+def _merge_copies(items: List[dict]) -> List[dict]:
+    """PB-149 review r7: the same agreement recorded on two calls of a series is one item (each call folder folds
+    alone, so the join one register would do never happens, and two ids tied in the lookup: no card ever). Copies
+    are the same agreement with the same owner, client and content words and no other day, condition or kind (one
+    side empty is no conflict: a later call that only mentions it has no condition said again). One copy is kept
+    whole, never a mix, so the card's date is the call that said what it shows: the earliest copy with a condition,
+    else the earliest with a day, else the earliest. A close in any copy wins, as for one id. Compared only inside a
+    bucket of the same owner, client and content words (cheap at the call start)."""
+    low = lambda it, k: str(it.get(k) or "").strip().lower()          # noqa: E731
+    rows = []
+    for it in items:
+        text = str(it.get("text") or "")
+        cond = " ".join(sorted(stems(it.get("condition") or split_condition(text))))
+        day = day_of(str(it.get("due") or "")) or day_of(text)
+        rows.append((not cond, day is None, _when(it), it, cond, day, low(it, "kind"),
+                     (low(it, "owner") or "me", low(it, "client"), frozenset(stems(text)))))
+    rows.sort(key=lambda r: r[:3])
+    out: List[dict] = []
+    groups: Dict[tuple, list] = {}
+    for _nc, _nd, _w, it, cond, day, kind, key in rows:
+        kept = None
+        if key[2]:
+            kept = next((g for g in groups.get(key, ()) if _fits(g[1], cond) and _fits(g[2], day)
+                         and _fits(g[3], kind)), None)
+        if kept is None:
+            merged = dict(it)
+            out.append(merged)
+            groups.setdefault(key, []).append([merged, cond, day, kind])
+            continue
+        had = kept[0]
+        kept[1], kept[2], kept[3] = kept[1] or cond, kept[2] or day, kept[3] or kind   # what the group says
+        if it.get("status") in CLOSED and had.get("status") not in CLOSED:
+            had.update({k: it.get(k, "") for k in ("status", "done_at", "done_source", "done_call")})
     return out
 
 
