@@ -51,7 +51,8 @@ FORMAT_VERSION = 1
 NOT_CARDS = {"retract", "context_reset", "notice"}          # AnalyticsTracker.notCards: not a card the PM saw
 # rules/analytics.yaml > values > tip_shown.kind, used when the catalog cannot be read (never an empty list: 0 tips)
 SHOWN_KINDS = {"tip", "answer", "agenda", "coach_money", "coach_question", "commitment_done", "decision_conflict",
-               "interviewer_clarify", "observer_question", "presentation_qa", "risk", "speech", "wrapup"}
+               "interviewer_clarify", "observer_question", "presentation_qa", "risk", "speech", "wrapup",
+               "agreement_mismatch"}
 TIP_KINDS = ("tip", "fact", "answer")       # judge.shown_tip: the tips the engine offers by itself from a trigger line
 VERDICTS = ("used", "partly", "not_useful")
 DAY = 86400

@@ -5,6 +5,33 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **A quiet card when the other side contradicts an earlier agreement (PB-149).** Off by default: turn it on in
+  Settings > AI > Tips > Agreement check (with it off nothing of the check runs in a call). The commitments register now keeps
+  the kind of an agreement (a decision, an assumption or a target) and its condition when one was said ("if we get
+  the API credentials"); older items read as before. When the other side says "we agreed this would be ready by
+  Friday", "you promised" or "by Friday" (also in Ukrainian) and the register says otherwise, the tips window shows
+  one card "Possible mismatch with what was agreed" ("Можлива розбіжність з домовленістю"): the agreed wording, the
+  condition and whether it is known as met, a ready reply in the call's output language and the sources (the call
+  and its date, the call notes). It comes for an unsaid condition, a target or "we will try" taken as a promise, or
+  another weekday or date ("by Tuesday"; one day in two formats, "12/5" and "5.12", is the same day); no card for a question or a request, for their own promise or someone
+  else's ("I'll review the API docs by Friday", "As agreed, I will send you the API docs": a date alone counts only
+  when it is on you), for a plain "you said" with nothing binding ("You said the API docs look fine"), for an opinion ("We agreed the API docs are useful") or a denied agreement ("I don't think we agreed ..."), when it matches or nothing is found,
+  never an invented condition (a courtesy such as "send the deck if it helps", "if you'd like" or "якщо хочете" is
+  no condition, nor is an indirect question or a request such as "ask Mike if the budget is approved" or "let us
+  know if ..."). Weekdays and months are read as whole words, never by their first letters, so "середовищі",
+  "середини", "четвертого" or "by 3 decisions" never give a date card, while "до середи", "до четверга" and "by
+  December 3" still do. The item and the day are read from the part of the sentence that holds you, never
+  from a question, so "You promised the API docs. We also need the invoice by Monday." (or with a comma, or "by
+  Monday?") says nothing about the API docs' day, and "You promised the pricing page" finds "send the pricing page if
+  Mike approves the budget". A condition is written only when the call said most of its words, and it shows as met
+  or not met yet only when one register item is that condition (else "not confirmed"). The lookup is on your Mac
+  with no AI request; the card keeps the brief's rules and Tip frequency and comes once per item a call (also over both parts of a continued call), and cards
+  about two different items both show. The check reads every register of the project (`live/commitments.jsonl` and
+  each call folder's), so with call folders an item of an earlier call is found too, and an item done or dropped in
+  any of them gives no card; the same agreement recorded on two calls of a series counts once, so it still gives its
+  card; where a call writes its tasks and ticks is unchanged.
+  Analytics counts it as `agreement_mismatch` (shown, Said it, rated). Not yet: project memory documents as a source
+  and the condition in the evidence store.
 - **Continue an ended call with live tips (PB-130).** A call ended too early (End call by mistake, Meet dropped you
   and Pacenote stopped it by itself, or an Up next switch that did not start the next call) can be continued for 60
   minutes, while no other call has started: Continue call in the menu bar panel and on that call's page. Part 2 goes

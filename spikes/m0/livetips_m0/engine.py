@@ -22,6 +22,7 @@ from . import codriver
 from . import topic_gate
 from . import brief_guard
 from . import agenda as agenda_mod
+from . import agreement
 from . import commitments as register
 from .cost import cost_usd
 from .prompt import disabled_triggers
@@ -65,6 +66,14 @@ def gist_core(gist: str) -> set:
 
 def jaccard_sets(a: set, b: set) -> float:
     return len(a & b) / len(a | b) if a and b else 0.0
+
+
+def _other_agreement(a: dict, b: dict) -> bool:
+    """PB-149: two agreement cards about different register items share the gist and the reply's template, but they are
+    not a repeat of each other (each item is still once a call: Engine.agreements_shown)."""
+    if a.get("kind") != "agreement_mismatch" or b.get("kind") != "agreement_mismatch":
+        return False
+    return (a.get("commitment") or a.get("topic") or "") != (b.get("commitment") or b.get("topic") or "")
 
 
 RED_LATE_FACTOR = 2                  # a red tip may land up to 2 x stale_after_s after its speech (shown as late)
@@ -1027,6 +1036,12 @@ class Engine:
         # 0.8.8 (rules/decisions.yaml): the project's active decisions from the local snapshot, never from Notion live
         self.active_decisions = load_active_decisions(cfg.get("project_dir") or "")
         self.conflicts_shown: set = set()
+        # PB-149: Settings > AI > Tips > Agreement check (owner 29.11: off by default). Off: no index, no kind rule in the
+        # call picture's prompt, no kind or condition to the register; nothing of the check runs on the live path.
+        self.agreement_on = bool(cfg.get("agreement_check", False) and cfg.get("commitments", True) and self.register_dir)
+        # the register's items for the agreement check, read once here (never per line); None = off
+        self.agreement_index = self._load_agreements(cfg)
+        self.agreements_shown: set = set()
         # PB-130 (Continue call): the earlier parts' lines are context only: no tip, card or answer starts from a line at
         # or below this id; the 40 % Sales rule counts the earlier parts' recorded seconds too.
         self.context_until = -1
@@ -1088,6 +1103,75 @@ class Engine:
         except Exception:  # noqa: BLE001  (the register is a helper; tips go on without it)
             return []
 
+    def _load_agreements(self, cfg: dict) -> Optional[agreement.Index]:
+        """PB-149 (rules/commitments.yaml > agreement_check): every item of the project's registers (open, proposal and
+        done, no cap; live/commitments.jsonl and each call folder's, agreement.project_items), folded once at the call
+        start. Only with cfg agreement_check true (the app's setting, off by default) and the register."""
+        if not getattr(self, "agreement_on", False):
+            return None
+        try:
+            return agreement.Index(agreement.project_items(self.register_dir))
+        except Exception:  # noqa: BLE001  (a helper like the register: tips go on without it)
+            return None
+
+    def _agreement_client(self) -> str:
+        """The call's client (PB-70 client scope) for the agreement check, read once a call and only when the
+        project's register knows a client at all; "" when not sure."""
+        if getattr(self, "_agree_client", None) is None:
+            try:
+                self._agree_client = str((self._client_scope() or {}).get("client") or "").strip().lower()
+            except Exception:  # noqa: BLE001
+                self._agree_client = ""
+        return self._agree_client
+
+    def _reply_lang(self, line: Line) -> str:
+        """The language of a phrase to say: the call's output language when set, else the line's own language."""
+        lang = str(self.cfg.get("output_language") or self.meta().get("output_language") or line.lang or "").lower()
+        return "uk" if lang.startswith("uk") else "en"
+
+    def _agreement_card(self, line: Line, now: float) -> None:
+        """PB-149: the other side holds us to an agreement or a date and the register says otherwise (a condition, a
+        target, another day): one quiet card, at most once per register item a call. No model call: the index of the
+        call start and set arithmetic. Keeps the brief's rules (guard_phrase) and the tip frequency (the diet)."""
+        idx = self.agreement_index
+        if not idx or line.speaker == "me" or meeting_role(self.meta()) or not agreement.asserts(line.text):
+            return
+        if self.speakers.side(line) == "team":
+            return
+        try:
+            hit = idx.check(line.text, self._agreement_client() if idx.clients else "")
+        except Exception:  # noqa: BLE001  (no card, the line goes on)
+            return
+        if not hit:
+            return
+        key = str(hit["item"].get("id") or str(hit["item"].get("text") or "")[:80])   # = the card's commitment or topic
+        with self.lock:
+            if key in self.agreements_shown:
+                return
+        stamp = str(line.t).replace(":", "")
+        obj = agreement.card(hit, t=s_to_hms(now), src=line.t, who=self.speakers.who(line),
+                             ui_lang="uk" if self._ui_uk() else "en", call_lang=self._reply_lang(line),
+                             uid="agree" + stamp)
+        rec = {"line_id": line.line_id, "src": line.t, "reason": hit["reason"], "emit_at": now}
+        reply = obj.get("phrase")
+        if self.guard_phrase(obj, drop=True):
+            self.out_timing.write(dict(rec, outcome="agreement_brief_rule"))
+            return
+        if obj.get("phrase") != reply:          # the reply is one thought: a cut part leaves none of it, the facts stay
+            obj.pop("phrase", None)
+        with self.diet_lock:
+            why = self._diet(obj, now)
+            if why:
+                self.out_timing.write(dict(rec, outcome="agreement_held", diet=why))
+                return
+            with self.lock:
+                self.agreements_shown.add(key)
+                self.last_nonred_emit = now
+                self.tips.append(dict(obj, _at=now))
+        self.out_tips.write(obj)
+        usage.log("tip_shown", {"kind": "agreement_mismatch"})
+        self.out_timing.write(dict(rec, outcome="agreement_card"))
+
     # ---------- input ----------
     def add_context(self, lines: List[Line]) -> None:
         """PB-130: the earlier parts of a continued call enter the history as context only (no detector, situation, wrap
@@ -1111,7 +1195,7 @@ class Engine:
 
     def seed_from_tips(self, path) -> None:
         """PB-130: what the earlier parts already showed (one read of the call's tips file): the risk, decision and
-        "Done?" cards, the topic cards, the Sales tips fired and the deal, and the last call picture, so part 2 never
+        "Done?" cards, the agreement cards (PB-149), the topic cards, the Sales tips fired and the deal, and the last call picture, so part 2 never
         shows them again and starts from part 1's picture."""
         try:
             raw = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
@@ -1132,6 +1216,8 @@ class Engine:
                 if kind == "risk":
                     g = re.sub(r"^(?:Risk|Ризик):\s*", "", str(r.get("gist") or ""))
                     self.risks_shown.add(g[:60].lower())
+                elif kind == "agreement_mismatch" and (r.get("commitment") or r.get("topic")):
+                    self.agreements_shown.add(str(r.get("commitment") or r.get("topic")))     # PB-149: once a call
                 elif kind == "commitment_done" and r.get("id"):
                     self.commit_proposed.add(str(r["id"]))
                 elif kind == "decision_conflict":
@@ -1191,6 +1277,7 @@ class Engine:
             self.out_timing.write({"line_id": line.line_id, "src": line.t, "outcome": "historical_line"})
             return
         self._goal_card(line, now)
+        self._agreement_card(line, now)
         if self._meeting_route(line, sig, span, now):
             return
         if meeting_role(self.meta()) == "observer":
@@ -1959,7 +2046,8 @@ class Engine:
         if len(ph.split()) < 5:
             return False
         with self.lock:
-            shown = [t.get("phrase", "") for t in self.tips if t.get("_at", -1e9) >= now - 600 and not t.get("partial")]
+            shown = [t.get("phrase", "") for t in self.tips if t.get("_at", -1e9) >= now - 600 and not t.get("partial")
+                     and not _other_agreement(obj, t)]
         return any(p and jaccard(ph, p) >= self.cfg.get("phrase_repeat_min", 0.42) for p in shown)
 
     def _gist_repeat(self, obj: dict, now: float) -> bool:
@@ -1972,7 +2060,7 @@ class Engine:
             return False
         with self.lock:
             shown = [t.get("gist", "") for t in self.tips if t.get("_at", -1e9) >= now - GIST_REPEAT_S
-                     and not t.get("partial") and t.get("level") != "red"]
+                     and not t.get("partial") and t.get("level") != "red" and not _other_agreement(obj, t)]
         return any(jaccard_sets(core, gist_core(g)) >= GIST_REPEAT_MIN for g in shown)
 
     def _diet(self, obj: dict, now: float, exempt: bool = False) -> Optional[str]:
@@ -3610,6 +3698,8 @@ class Engine:
         if self.agenda_items:
             keys += ['"agenda_now": <number or -1>', '"agenda_done": [<numbers>]']
             rules.append("- " + ag.get("model_rule", "agenda_now = the AGENDA item discussed now; agenda_done = items discussed."))
+        if cm.get("model_rule_kind") and getattr(self, "agreement_on", False):   # PB-149: only with the check on
+            rules.append("- " + " ".join(str(cm["model_rule_kind"]).split()))
         if self.open_commitments:
             keys.append('"done_commitments": ["<id>"]')
             rules.append("- " + cm.get("model_rule_done", "done_commitments = ids of OPEN COMMITMENTS said to be done."))
@@ -3838,11 +3928,31 @@ class Engine:
             client = str((self._client_scope() or {}).get("client") or "")
         except Exception:  # noqa: BLE001
             client = ""
+        said = [h.text for h in list(getattr(self, "history", None) or [])]    # the call is over: a plain copy
+        actions, theirs = (self._grounded(sit.get(k) or [], said) if getattr(self, "agreement_on", False)
+                           else self._no_kind(sit.get(k) or []) for k in ("actions", "theirs"))
         return register.record_call(self.register_dir, call=self.cfg["call_file"], project=m.get("project", ""),
-                                    title=self.cfg.get("title") or m.get("title", ""), actions=sit.get("actions") or [],
-                                    theirs=sit.get("theirs") or [], ticked=self.onme_ticked, by="app",
+                                    title=self.cfg.get("title") or m.get("title", ""), actions=actions,
+                                    theirs=theirs, ticked=self.onme_ticked, by="app",
                                     replaces={"mine{}".format(m["n"]): m["from_id"] for m in getattr(self, "onme_mine", []) if m.get("from_id")},
                                     client=client)
+
+    @staticmethod
+    def _no_kind(items: List[dict]) -> List[dict]:
+        """PB-149: with the agreement check off the register gets no kind or condition, even one the model gave unasked."""
+        return [{k: v for k, v in a.items() if k not in ("kind", "condition")} if isinstance(a, dict) else a for a in items]
+
+    @staticmethod
+    def _grounded(items: List[dict], said: List[str]) -> List[dict]:
+        """PB-149: a condition of the call picture goes to the register only when a line of the call says it and it is
+        more than a courtesy ("if it helps", "якщо хочете": review r9)."""
+        out = []
+        for a in items:
+            cond = str(a.get("condition") or "") if isinstance(a, dict) else ""
+            if cond and not (agreement.real_condition(cond) and agreement.grounded(cond, said)):
+                a = {k: v for k, v in a.items() if k != "condition"}
+            out.append(a)
+        return out
 
     def final_wrapup(self) -> Optional[dict]:
         """P2 (26.10): at the end, the window gets what the call picture holds: decisions, what is on the PM,

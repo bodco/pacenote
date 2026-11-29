@@ -1006,6 +1006,7 @@ the package).
 | `languages.per_project.<slug>.<internal\|client>` | Override for a specific project |
 | `tips.active_rate_seconds` | Minimum gap between non-red tips that do not answer the live topic (default 45). A tip that answers what is being discussed goes out as soon as it is ready |
 | Settings > AI > Tips > Tip frequency | `fewer` / `normal` (default) / `more` / `off` (PB-121). Multiplies the gap above by 2, 1 and 0.5 (`rules/diet.yaml` > `tip_frequency`), so 90, 45 or 22 seconds, and the co-driver gaps the same way (`codriver_reflect_gap_s` 90, `codriver_primer_gap_s` 60). Answers to a live question and red warnings keep their own timing. `off`: no automatic cards on a call by default, red warnings included; the Tips switch in ⚙ Call can turn them on for that call, with the Normal gaps. Help Now and typed questions always work. Read at the start of a call; a tips engine restart keeps the level and the call's Tips switch |
+| Settings > AI > Tips > Agreement check | Off (default) / on (PB-149). On: a quiet card when the other side holds you to an agreement your commitments register says otherwise about (see the commitments register below). Sent to the engine as `agreement_check`; off, nothing of the check runs in a call. Read at the start of a call |
 | `tips.rate_seconds` | The same, when active mode is off (default 90) |
 | `tips.proactive` | `off` (default since 1.8.0) or `on`: comment moments and initiative tips. Also in ⚙ Call |
 | `tips.comment_rate_seconds` | Only with proactive on: minimum gap between comment and initiative tips (default 60; ⚙ Call overrides it, `0` = off). `tips.comment_prompts` from older settings still works as the on/off for comment moments |
@@ -1370,6 +1371,51 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   what is still open in this series ("On you, still open", "Waiting on Dana: ..."). On a later call of the series,
   when someone says an item is done, the tips window shows a quiet "Done?" card: only your Mark done closes it.
   There is no tracker integration: Copy is the export.
+- **What was really agreed (PB-149).** The register also keeps the kind of an agreement (a decision, an assumption
+  or a target, "we aim for Friday") and its condition when one was said ("if we get the API credentials"); a
+  condition is kept only when a line of the call says most of its words, not just a name. A courtesy or a hedge is
+  no condition ("send the deck if it helps", "if you'd like", "if time permits", "якщо хочете"), so a matching line
+  gives no card for it. An indirect question or a request is no condition either ("ask Mike if the budget is
+  approved", "let us know if ...", "уточни в Майка, якщо ..."): when unsure, no condition is recorded. Weekdays and
+  months are read as whole words from a fixed list of forms ("до середи", "у четвер", "by December 3", "Dec. 3rd",
+  "3 December"), never by their first letters, so "середовищі", "середини", "четвертого" or "by 3 decisions" name no
+  day. Older items stay as they were. When the other side holds you to an agreement or a date on a later call ("we agreed this would be ready by
+  Friday", "you promised", "by Friday", "домовились", "до п'ятниці") and the register says otherwise, the tips
+  window shows one quiet card "Possible mismatch with what was agreed" ("Agreed earlier"): the agreed wording, the
+  condition and what is known about it, a ready reply in the call's output language and the sources (the call and
+  its date, the call notes). The condition is met or not met yet only when one register item is that condition
+  ("share the API credentials", done or still open); an item that only shares its words ("rotate the API
+  credentials on staging") says nothing, and the card says not confirmed. It comes when the condition was not said
+  and is not known as met, when the item was only a target or a "we will try" while they say it was agreed, or
+  when they name another weekday or date than the register with "by" or "until" ("by Tuesday"). One day written two ways is no mismatch: "12/5"
+  reads as December 5 or 12 May, so it matches "5.12" and "December 5"; "5.12" with a dot is day.month. A question or a
+  request ("Can you send the API docs by Friday?") gives no card, nor does their own promise or someone else's ("I'll
+  review the API docs by Friday", "Emily will review it by Friday"): a date without "we agreed" counts only when it
+  is on you (addressed to you, needed, expected or due: "We need the API docs by Friday"). "We agreed" holds you only
+  when it is not their own action ("As agreed, I will send you the API docs" gives no card), and a plain "you said"
+  only with a date or a "would" ("You said the API docs look fine" gives no card; "You said they would be ready by
+  Friday" does). An opinion is no agreement ("We agreed the API docs are useful" gives no card), nor is a denied one ("I don't
+  think we agreed the API docs by Friday"). The item and the day come from the part of the sentence that holds you (a
+  comma, "and" or "but" start another part), the day only from a part that names the item and never from a
+  question: "You promised the API docs. We also need the invoice by Monday.", "You promised the API docs, we need
+  the invoice by Monday" and "You promised the API docs by Monday?" say nothing about the API docs' day, and "You
+  promised a discount, the API docs are confusing" is about a discount. "The API docs are late. You promised them."
+  gives no card (the item and the promise are in two sentences). "You promised
+  the pricing page" finds "send the pricing page if Mike approves the budget" (the item's own "if" part is not
+  needed to find it). No card when it matches, when nothing is found or
+  the item is done, and never a condition the register does not hold. Cards about two different items both show;
+  the same gist does not make the second one a repeat. The lookup
+  runs on your Mac in the items read when the call starts, with no AI request. It reads every register of the project:
+  `live/commitments.jsonl` and the `commitments.jsonl` of each call folder, so an item of an earlier call is found
+  from a later call's folder; an item done or dropped in any of them gives no card. The same agreement recorded on
+  two calls of a series is one item, so it still gives its card; the card names the call that said what it shows
+  (the earliest one that said the condition, else the day, else the earliest). Where the call writes its own
+  tasks and ticks does not change. Another client's agreement never
+  shows: an item of a known client counts only on that client's call. The card keeps the brief's rules (a reply the
+  brief would cut in part is left out whole) and Tip frequency (Off: no card) and comes at most once per item a call, also over both parts of a continued call. The check is off by default:
+  turn it on in Settings > AI > Tips > Agreement check (read at the start of a call). With it off nothing of the check
+  runs in a call, and the call picture is not asked for an agreement's kind or condition, so those calls add none to
+  the register (the check later reads only the items' own words for them).
 - **One task across calls (GraphRAG G1, PB-51).** When the notes of a later call name a task the register already
   holds, the engine joins it to the older item instead of adding a new one, in this order: the same Notion page or
   HubSpot task in the same project, never for two different known clients (for now only when the register is

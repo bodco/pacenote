@@ -19,6 +19,7 @@ import threading
 from pathlib import Path
 from typing import Dict, List, Optional
 
+from . import agreement as AG
 from . import identity as ID
 
 FILE = "commitments.jsonl"
@@ -103,7 +104,8 @@ def same_slot(item: dict, call: str, owner: str, text: str) -> bool:
                for h in history_of(item))
 
 
-ITEM_KEYS = ("id", "text", "owner", "project", "series", "call", "t", "created", "due", "by", "from", "client")
+ITEM_KEYS = ("id", "text", "owner", "project", "series", "call", "t", "created", "due", "by", "from", "client",
+             "kind", "condition", "source")   # PB-149: decision|assumption|target, the condition said, notes; "" on older lines
 NOT_DONE = dict(done_at="", done_source="", done_call="")
 LIVE = ("open", "proposal")     # PB-51: a "we will try" item is a proposal, not an agreed open commitment
 
@@ -309,7 +311,7 @@ class _CallRecord:
         self.client = client
         self.events: List[dict] = []
 
-    def add(self, text, owner: str, due, t, done: bool, replaces: str = "") -> None:
+    def add(self, text, owner: str, due, t, done: bool, replaces: str = "", kind: str = "", condition: str = "") -> None:
         text = re.sub(r"\s+", " ", str(text or "")).strip()[:120]
         if not text:
             return
@@ -323,6 +325,15 @@ class _CallRecord:
             e["client"] = self.client
         if ID.is_tentative(text):       # PB-51: "we will try" is a proposal, not an agreed commitment
             e["modality"] = "tentative"
+        # PB-149: the call picture's kind and (grounded) condition, only when there is one. What the item's own words
+        # say is read when the register is read (agreement.Index), never frozen into the append-only file.
+        kind = str(kind or "").strip().lower()
+        kind = kind if kind in AG.KINDS else ""
+        condition = re.sub(r"\s+", " ", str(condition or "")).strip()[:120]
+        if kind:
+            e["kind"] = kind
+        if condition:
+            e["condition"] = condition
         if replaces:                    # 0.8.6 > mine: an "on them" item of an earlier call became the PM's
             e["from"] = replaces
             self.events.append({"op": "drop", "id": replaces, "at": self.created})
@@ -356,10 +367,11 @@ def record_call(folder, *, call: str, project: str, title: str, actions: List[di
     rec = _CallRecord(fold(before), call, project, series_key(project, title), now_iso(), by, client)
     for a in actions or []:
         rec.add(a.get("what"), "me", a.get("due"), a.get("t"), is_ticked(a, ticked),
-                (replaces or {}).get(str(a.get("from") or "")) or "")
+                (replaces or {}).get(str(a.get("from") or "")) or "", a.get("kind") or "", a.get("condition") or "")
     for a in theirs or []:
         if promiser(a):
-            rec.add(a.get("what"), promiser(a), a.get("due"), a.get("t"), False)
+            rec.add(a.get("what"), promiser(a), a.get("due"), a.get("t"), False, "", a.get("kind") or "",
+                    a.get("condition") or "")
     return _write_linked(folder, before, rec.events, people, rec.created, by)
 
 

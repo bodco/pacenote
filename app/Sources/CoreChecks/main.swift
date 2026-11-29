@@ -8556,6 +8556,7 @@ setupPageExitPB134()
 aiCreditPB132()
 volyaAccentPB75()
 tipFrequencyPB121()
+agreementCheckPB149()
 /// PB-131 (owner 26.11): own Python and packages follow the app after an update, never during a call or a transcription.
 func pythonCurrentPB131() {
     // never starts while anything needs Python

@@ -316,6 +316,40 @@ test('0.8.8: a decision conflict is one quiet card with the decision and one lin
   assert.strictEqual(cs[0].who, 'Mike Johnson');
 });
 
+test('PB-149: an agreement mismatch is one quiet card with the reply to say, the wording, the condition and the sources', () => {
+  const { f, get } = make();
+  const it = { kind: 'agreement_mismatch', level: 'info', t: '10:00:05', who: 'Mike', commitment: 'c-1',
+    gist: 'Possible mismatch with what was agreed', phrase: 'Just to be precise: on 20.11 we agreed on the condition if we get the API credentials.',
+    items: ['Agreed 20.11: send the API docs by Friday', 'Condition: if we get the API credentials (not confirmed)', 'Source: call 20.11 weekly sync'] };
+  f.addItems([it]); f.addItems([Object.assign({}, it, { t: '10:03:00' })]);
+  const cs = get().cards.filter((c) => c.kind === 'agreement_mismatch');
+  assert.strictEqual(cs.length, 1);
+  assert.strictEqual(cs[0].quiet, true);
+  assert.strictEqual(cs[0].question, 'Possible mismatch with what was agreed');
+  assert.strictEqual(cs[0].say, it.phrase);
+  assert.deepStrictEqual(cs[0].items, it.items);
+  assert.strictEqual(cs[0].raw.kind, 'agreement_mismatch');       // the analytics kind of Said it and the rating
+  assert.strictEqual(cardPage(cs, {}, Date.now()).total, 1); // it reaches the compact card like a decision conflict
+  // a card about another register item is its own card, even with the same gist (and without an id: its topic)
+  f.addItems([Object.assign({}, it, { t: '10:05:00', commitment: 'c-2', items: ['Agreed 20.11: share the pilot schedule'] })]);
+  f.addItems([Object.assign({}, it, { t: '10:06:00', commitment: '', topic: 'send the pricing page' })]);
+  f.addItems([Object.assign({}, it, { t: '10:07:00', commitment: '', topic: 'send the beta notes' })]);
+  assert.strictEqual(get().cards.filter((c) => c.kind === 'agreement_mismatch').length, 4);
+});
+
+test('PB-149: when the brief rule drops the reply, the agreement card still shows the gist and the facts', () => {
+  const { f, get } = make();
+  const items = ['Agreed 20.11: send the API docs by Friday', 'Condition: if we get the API credentials (not confirmed)'];
+  f.addItems([{ kind: 'agreement_mismatch', level: 'info', t: '10:00:05', who: 'Mike', commitment: 'c-1',
+    gist: 'Possible mismatch with what was agreed', items }]);
+  const cs = get().cards.filter((c) => c.kind === 'agreement_mismatch');
+  assert.strictEqual(cs.length, 1);
+  assert.strictEqual(cs[0].question, 'Possible mismatch with what was agreed');
+  assert.ok(!cs[0].say);
+  assert.deepStrictEqual(cs[0].items, items);
+  assert.strictEqual(cardPage(cs, {}, Date.now()).total, 1);
+});
+
 // 0.8.5 (rules/presentation.yaml): the recorder writes the time line and the advice once; the window shows the advice
 // text verbatim. The cases are the shared fixture the recorder's tests use (rules/fixtures/presentation-advice.json).
 const FIX = require(path.join(__dirname, '../../rules/fixtures/presentation-advice.json'));

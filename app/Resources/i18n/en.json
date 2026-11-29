@@ -488,6 +488,8 @@
  "set.tipFrequency.more": "More",
  "set.tipFrequency.off": "Off",
  "set.tipFrequency.help": "How often automatic tips come during a call. The gaps between tips that do not answer a live question, and between topic and reflection cards, are doubled on Fewer (90 seconds instead of 45), as today on Normal and halved on More (22 seconds). Red warnings keep their own timing on these three. Off: no automatic cards at all, red warnings included (the Tips switch of a call can turn them on). Help Now and typed questions always work. Read at the start of a call.",
+ "set.agreementCheck": "Agreement check",
+ "set.agreementCheck.help": "A quiet card when the other side says something was agreed and your commitments register says otherwise (a condition, another date, a target and not a promise): what was agreed, its condition, a ready reply and the sources. No extra AI request for the check. Off by default. Read at the start of a call.",
  "set.answerQuestionsToAnyone": "Answer questions to anyone, not only to me",
  "set.aQuestionAskedTo": "A question asked to anyone on the call gets a tip when your brief, facts or the project's Current State hold an answer you could give or add. Off: only questions to you by name.",
  "set.secondRequestWhenClaude": "Second request when Claude is slow",
