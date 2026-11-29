@@ -178,22 +178,110 @@ def test_golden_conditional_agreement_gives_one_card(tmp_path):
     assert any(t.get("outcome") == "agreement_card" for t in timing)
 
 
-def test_live_run_reads_the_projects_register_from_a_call_folder(tmp_path):
-    """Review r5 (blocker): with the call-folder layout (live/<date>-<slug>/) the live run took the call folder as the
-    register and found 0 items. The register is live/commitments.jsonl for a flat and a foldered transcript."""
+class _Stop(Exception):
+    pass
+
+
+def _live_engine(tmp_path, monkeypatch, md):
+    """live.run (variant app) up to its first loop step: the engine as the app starts it for this transcript."""
+    from conftest import FIX
     from livetips_m0 import live as LV
-    live = _register(tmp_path)                                   # live/commitments.jsonl, an item of the 20.11 call
-    folder = live / "2026-11-29-weekly-sync"
-    (folder / ".work").mkdir(parents=True)
-    md = folder / "2026-11-29-1000-weekly-sync.md"
-    assert LV.register_dir_for(live / "2026-11-29-1000-weekly-sync.md") == live
-    assert LV.register_dir_for(md) == live
-    assert LV.register_dir_for(folder / ".work" / "x.timing.jsonl") == live
-    eng, clock = _engine(tmp_path, LV.register_dir_for(md))
-    assert len(eng.agreement_index) == 3
-    _feed(eng, clock, "[10:00:05] Other (en): We agreed the API docs would be ready by Friday.", 1, 36005.0)
-    cards, _ = _cards(tmp_path)
-    assert len(cards) == 1 and cards[0]["items"][0] == "Agreed 20.11: send the API docs by Friday"
+    from livetips_m0.providers import FakeProvider
+    from test_engine import CFG
+    md.parent.mkdir(parents=True, exist_ok=True)
+    md.write_text((FIX / "demo-call.md").read_text())
+    got = {}
+    real = LV.build_engine
+
+    def build(*a, **k):
+        eng, stem = real(*a, **k)
+        got["eng"] = eng
+        return eng, stem
+
+    def stop(self):
+        raise _Stop
+
+    monkeypatch.setattr(LV, "build_engine", build)
+    monkeypatch.setattr(LV.LiveRun, "step", stop)
+    cfg = dict(CFG, variant="app", situation=False, proactive=False,
+               budget=dict(CFG["budget"], ledger=str(tmp_path / "s.json")))
+    with pytest.raises(_Stop):
+        LV.run(cfg, md, tmp_path / "out", tmp_path / "status.json", provider=FakeProvider(_quiet, 0.0, 0.0))
+    return got["eng"]
+
+
+SAID = "We agreed the API docs would be ready by Friday."
+
+
+def test_live_run_finds_an_item_of_an_earlier_call_folder(tmp_path, monkeypatch):
+    """Review r5 and r6 (blocker): with call folders (live/<date>-<slug>/) each call's register is in its own folder,
+    as on main. The agreement check of a later call reads the project's registers (live/ and every call folder), so an
+    item written by the 20.11 call in its folder is found from the 29.11 call's folder; the write path stays main's."""
+    live = tmp_path / "live"
+    _register(tmp_path)                                          # an earlier flat call: live/commitments.jsonl
+    R.record_call(live / "2026-11-24-weekly-sync", call="2026-11-24-1000-weekly-sync.md", project="orbit",
+                  title="Weekly sync", people={}, theirs=[], actions=[
+                      {"what": "send the security review by Tuesday", "due": "Tuesday",
+                       "condition": "if Mike signs the NDA"}])
+    md = live / "2026-11-29-weekly-sync" / "2026-11-29-1000-weekly-sync.md"
+    eng = _live_engine(tmp_path, monkeypatch, md)
+    assert eng.register_dir == str(md.parent)                    # where the window and the notes write, as on main
+    assert len(eng.agreement_index) == 4
+    hit = eng.agreement_index.check("We agreed the security review would be ready by Tuesday.")
+    assert hit and hit["item"]["text"].startswith("send the security review") and hit["condition"] == "if Mike signs the NDA"
+    assert eng.agreement_index.check(SAID)["item"]["text"] == "send the API docs by Friday"
+
+
+def test_a_ticked_window_item_stays_done_after_the_notes_run(tmp_path, monkeypatch):
+    """Review r6 (blocker): the window's tick and the notes' task of the same item land in the same register (the
+    call folder, as on main), so the item stays done there and the agreement check of a later call gives no card."""
+    from livetips_m0 import callnotes
+    live = tmp_path / "live"
+    md = live / "2026-11-29-weekly-sync" / "2026-11-29-1000-weekly-sync.md"
+    eng = _live_engine(tmp_path, monkeypatch, md)
+    eng.cfg["call_file"] = md.name
+    eng.situation = {"actions": [{"id": "a1", "what": "send the API docs by Friday", "due": "Friday"}]}
+    eng.onme_ticked = {"a1": True}
+    eng.write_register()
+    callnotes._register_tasks(md, "## Meeting notes\n### Action items\n- **Me**: send the API docs by Friday (due: Friday)\n"
+                              "- **Me**: book the demo room for Emily (due: Monday)\n", [])
+    items = [i for i in R.load(md.parent) if "API docs" in i["text"]]
+    assert [i["status"] for i in items] == ["done"], items
+    room = [i for i in R.load(md.parent) if "demo room" in i["text"]]
+    assert len(room) == 1 and room[0]["source"] == "notes"          # the notes run wrote here, not elsewhere
+    assert not (live / "commitments.jsonl").exists()               # nothing went to live/ for a foldered call
+    later = A.Index(A.project_items(live / "2026-12-04-weekly-sync"))
+    assert later.check(SAID) is None
+
+
+def test_project_items_merge_by_id_and_a_close_in_any_copy_wins(tmp_path):
+    """An item carried into the project's register (same id) is one item; done in the call folder's copy is done."""
+    live = _register(tmp_path)
+    folder = live / "2026-11-20-weekly-sync"
+    folder.mkdir()
+    (folder / "commitments.jsonl").write_text((live / "commitments.jsonl").read_text())
+    docs = next(i for i in R.load(live) if i["text"] == "send the API docs by Friday")
+    R.mark(folder, docs["id"], "done")
+    items = A.project_items(live)
+    assert len(items) == 3 and next(i for i in items if i["id"] == docs["id"])["status"] == "done"
+    assert A.Index(items).check(SAID) is None
+    assert len(A.project_items(folder)) == 3                     # the same from inside a call folder
+    (live / "sources").mkdir()                                   # not a call folder, never read
+    (live / "sources" / "commitments.jsonl").write_text('{"op":"add","id":"x","text":"send the API docs by Friday"}\n')
+    assert len(A.project_items(live)) == 3
+
+
+def test_project_items_across_call_folders_keep_the_client_scope(tmp_path):
+    """Reading every call folder never shows another client's agreement (Index.visible on the merged set)."""
+    live = tmp_path / "live"
+    for folder, client in (("2026-11-20-acme-sync", "Acme"), ("2026-11-24-globex-sync", "Globex")):
+        R.record_call(live / folder, call=folder[:10] + "-1000-" + folder[11:] + ".md", project="orbit", title="Sync",
+                      people={}, theirs=[], client=client,
+                      actions=[{"what": "send the API docs by Friday", "due": "Friday", "condition": "if we get the API credentials"}])
+    ix = A.Index(A.project_items(live / "2026-11-29-weekly-sync"))
+    assert len(ix) == 2
+    assert ix.check(SAID, client="") is None
+    assert ix.check(SAID, client="globex")["item"]["client"] == "Globex"
 
 
 def test_two_items_give_two_cards_with_production_repeat_settings(tmp_path):

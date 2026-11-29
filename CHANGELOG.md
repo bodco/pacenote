@@ -18,11 +18,10 @@ Pacenote. Earlier versions are described in the commit messages and in
   never an invented condition. A condition is written only when the call said most of its words, and it shows as met
   or not met yet only when one register item is that condition (else "not confirmed"). The lookup is on your Mac
   with no AI request; the card keeps the brief's rules and Tip frequency and comes once per item a call, and cards
-  about two different items both show.
-  Analytics counts it as `agreement_mismatch` (shown, Said it, rated). Fixed on the way: with call folders the live
-  run read and wrote the commitments register inside the call's folder, so it found no earlier items (open
-  commitments in the prompt included); it now uses the project's `live/commitments.jsonl`, the one Tracker shows.
-  Items a call wrote into its own folder since the call folders came stay there. Not yet: project memory documents as a source
+  about two different items both show. The check reads every register of the project (`live/commitments.jsonl` and
+  each call folder's), so with call folders an item of an earlier call is found too, and an item done or dropped in
+  any of them gives no card; where a call writes its tasks and ticks is unchanged.
+  Analytics counts it as `agreement_mismatch` (shown, Said it, rated). Not yet: project memory documents as a source
   and the condition in the evidence store.
 - **The standard build opens in Broadsheet (PB-152).** The default style is now a build setting: the standard Pacenote
   build starts on Broadsheet, another build can start on Roadbook or Volya. A fresh install and a config without a

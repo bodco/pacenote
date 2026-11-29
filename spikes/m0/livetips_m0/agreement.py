@@ -259,6 +259,50 @@ def _call_label(item: dict) -> tuple:
     return ("{}.{}".format(c[8:10], c[5:7]) if len(c) >= 10 else ""), ""
 
 
+CLOSED = ("done", "dropped")
+CALL_FOLDER_RX = re.compile(r"^\d{4}-\d{2}-\d{2}-[^.]")       # live/<YYYY-MM-DD>-<slug>/, never live/sources/
+
+
+def project_items(register_dir) -> List[dict]:
+    """PB-149 review r6: every item the project's registers hold, for the agreement check only (read once at the call
+    start). The live run writes the register next to the transcript as on main: live/ for a flat call, the call folder
+    live/<YYYY-MM-DD>-<slug>/ for a foldered one (the window's items and ticks, the notes' tasks go there too). So the
+    check reads live/commitments.jsonl and every live/<call folder>/commitments.jsonl. Each file is folded on its own
+    (its joins, splits and rollbacks are its own), then the items are merged by id: the project's register first; an
+    item another file closed (done or dropped) is closed, so a tick in any copy gives no card. A file that cannot be
+    read is skipped. Writes nothing."""
+    from . import call_layout
+    from . import commitments as register
+    d = Path(register_dir)
+    live = d.parent if call_layout.is_call_folder(d) else d
+    files = [live]
+    try:
+        files += sorted(p for p in live.iterdir() if p.is_dir() and CALL_FOLDER_RX.match(p.name)
+                        and call_layout.is_call_folder(p))
+    except OSError:
+        pass
+    if d not in files:
+        files.append(d)
+    out: List[dict] = []
+    seen: Dict[str, dict] = {}
+    for f in files:
+        try:
+            items = register.load(f)
+        except Exception:  # noqa: BLE001  (one bad file never empties the index)
+            continue
+        for it in items:
+            ids = [str(x) for x in (it.get("ids") or []) + [it.get("id")] if x]
+            had = next((seen[x] for x in ids if x in seen), None)
+            if had is None:
+                out.append(it)
+                had = it
+            elif it.get("status") in CLOSED and had.get("status") not in CLOSED:
+                had.update({k: it.get(k, "") for k in ("status", "done_at", "done_source", "done_call")})
+            for x in ids:
+                seen.setdefault(x, had)
+    return out
+
+
 class Index:
     """The register's items of the project, read once when the call starts. check() is set arithmetic only."""
 

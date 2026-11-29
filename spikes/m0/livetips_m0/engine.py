@@ -1095,12 +1095,13 @@ class Engine:
             return []
 
     def _load_agreements(self, cfg: dict) -> Optional[agreement.Index]:
-        """PB-149 (rules/commitments.yaml > agreement_check): every item of the project's register (open, proposal and
-        done, no cap), folded once at the call start. Off with cfg agreement_check false or without the register."""
+        """PB-149 (rules/commitments.yaml > agreement_check): every item of the project's registers (open, proposal and
+        done, no cap; live/commitments.jsonl and each call folder's, agreement.project_items), folded once at the call
+        start. Off with cfg agreement_check false or without the register."""
         if not (cfg.get("agreement_check", True) and cfg.get("commitments", True) and self.register_dir):
             return None
         try:
-            return agreement.Index(register.load(self.register_dir))
+            return agreement.Index(agreement.project_items(self.register_dir))
         except Exception:  # noqa: BLE001  (a helper like the register: tips go on without it)
             return None
 

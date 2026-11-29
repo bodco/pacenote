@@ -1353,8 +1353,10 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   think we agreed the API docs by Friday"). No card when it matches, when nothing is found or
   the item is done, and never a condition the register does not hold. Cards about two different items both show;
   the same gist does not make the second one a repeat. The lookup
-  runs on your Mac in the items read when the call starts, with no AI request. It reads the project's register
-  `live/commitments.jsonl` (the one Tracker shows), also when the transcript is in a call folder. Another client's agreement never
+  runs on your Mac in the items read when the call starts, with no AI request. It reads every register of the project:
+  `live/commitments.jsonl` and the `commitments.jsonl` of each call folder, so an item of an earlier call is found
+  from a later call's folder; an item done or dropped in any of them gives no card. Where the call writes its own
+  tasks and ticks does not change. Another client's agreement never
   shows: an item of a known client counts only on that client's call. The card keeps the brief's rules (a reply the
   brief would cut in part is left out whole) and Tip frequency (Off: no card) and comes at most once per item a call. Setting `agreement_check: false` in the
   engine config turns it off.

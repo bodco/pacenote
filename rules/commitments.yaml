@@ -108,7 +108,10 @@ kind_and_condition: >-
 agreement_check: >-
   PB-149: during the call, a line of the other side that holds us to an agreement or a date ("we agreed", "you
   promised", "you said", "by Friday", "домовились", "обіцяли", "до п'ятниці") is looked up in the register items
-  read at the call start (open, proposals and done; no model call, no file read per line). One quiet card "Possible
+  read at the call start (open, proposals and done; no model call, no file read per line). It reads every register
+  of the project, live/commitments.jsonl and each call folder's live/<YYYY-MM-DD>-<slug>/commitments.jsonl, each
+  folded on its own and merged by id (an item done or dropped in any copy is done); where a call writes is
+  unchanged. One quiet card "Possible
   mismatch with what was agreed" only when one item is clearly about it (two content words in common and half of the
   item's; two items as close give no card) and the register says otherwise: its condition was not said and is not
   known as met, it was a target or a proposal while the line says it was agreed, or it names another day of the same
