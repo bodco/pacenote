@@ -294,6 +294,24 @@ HOLDS = ["I'd like the API docs by Friday.", "We'll get the API docs by Friday."
          "Я сказав, що нам потрібні API docs до пятниці.", "Ми чекаємо API docs до пятниці."]
 
 
+# review r3: an agreement marker alone does not hold us (the speaker's own promise, a third party, "you said" with
+# nothing binding, a present-tense "we are agreeing"); a "you said it would" or a date with it still does
+NO_HOLD += ["You said the API docs look fine.", "As you said, the API docs are a good start.",
+            "They agreed the API docs are useful.", "As agreed, I will send you the API docs by Friday.",
+            "Обіцяю надіслати API docs до пʼятниці.", "Ми домовляємось про API docs.", "Я погодила API docs.",
+            "You told us the API docs look good.", "As we agreed, I'll send the API docs by Friday.",
+            "Ми домовились, що я надішлю API docs до пʼятниці.", "Thank you, the API docs by Friday works for us.",
+            "Ми обіцяли API docs до пятниці.", "As agreed, I sent you the API docs.",
+            "As agreed, I'm sending the API docs today.", "Як домовились, надішлю API docs до пʼятниці.",
+            "Як домовились, я надіслала API docs.", "We agreed the API docs are useful.",
+            "As agreed, we sent the API docs."]
+HOLDS += ["You said the API docs would be ready by Friday.", "You said you'd send the API docs.",
+          "Ви казали, що надішлете API docs.", "We agreed we're waiting for the API docs.",
+          "We agreed I would get the API docs by Friday.",
+          "Ви казали, що API docs будуть до пʼятниці.", "As agreed, you will send the API docs by Friday.",
+          "Ми домовились про API docs до пʼятниці."]
+
+
 @pytest.mark.parametrize("line", NO_HOLD)
 def test_a_line_that_holds_nobody_gives_no_card(line):
     ix = A.Index([{"id": "c-1", "text": "send the API docs by Friday", "condition": "if we get the API credentials",
@@ -321,6 +339,15 @@ def test_golden_own_promise_gives_no_card(tmp_path):
     eng, clock = _engine(tmp_path, live)
     _feed(eng, clock, "[10:00:05] Other (en): I'll review the API docs by Friday.", 1, 36005.0)
     _feed(eng, clock, "[10:01:05] Other (en): Emily will review the API docs by Friday.", 2, 36065.0)
+    assert _cards(tmp_path)[0] == []
+
+
+def test_golden_marker_that_holds_nobody_gives_no_card(tmp_path):
+    """Review r3: "you said" about something else and "As agreed, I will ..." give no card in the engine either."""
+    live = _register(tmp_path)
+    eng, clock = _engine(tmp_path, live)
+    _feed(eng, clock, "[10:00:05] Other (en): You said the API docs look fine.", 1, 36005.0)
+    _feed(eng, clock, "[10:01:05] Other (en): As agreed, I will send you the API docs by Friday.", 2, 36065.0)
     assert _cards(tmp_path)[0] == []
 
 # ---------- 4) EN and UK copy; the reply follows the call's output language ----------

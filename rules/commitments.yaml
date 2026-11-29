@@ -118,7 +118,10 @@ agreement_check: >-
   the sources (the call and its date, the call notes). A line that only names a date and is a question or a request
   ("Can you send it by Friday?"), or the speaker's or a third person's own dated action ("I'll review it by Friday",
   "Emily will review it by Friday"), gives no card: a date without "we agreed" counts only when it is on us
-  (addressed to us, needed, expected or due). A condition from the call picture is written only when one line of
+  (addressed to us, needed, expected or due). An agreement marker holds us only when it is not the speaker's own
+  promise or a third party's ("As agreed, I will send you ...", "I agreed to", "They agreed", "Обіцяю"), and a plain
+  "you said" only with a date or a "would" in the same sentence; an opinion with no day ("We agreed the API docs
+  are useful") holds nobody. A condition from the call picture is written only when one line of
   the call says 2+ of its content words and most of them. No card when it matches, when nothing is found or the item
   is done; never a condition the register does not hold. Two cards about different items are not a repeat of each
   other (the gist and the phrase repeat filters skip them). Never another

@@ -1346,7 +1346,10 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   when they name another weekday or date than the register with "by" or "until" ("by Tuesday"). A question or a
   request ("Can you send the API docs by Friday?") gives no card, nor does their own promise or someone else's ("I'll
   review the API docs by Friday", "Emily will review it by Friday"): a date without "we agreed" counts only when it
-  is on you (addressed to you, needed, expected or due: "We need the API docs by Friday"). No card when it matches, when nothing is found or
+  is on you (addressed to you, needed, expected or due: "We need the API docs by Friday"). "We agreed" holds you only
+  when it is not their own action ("As agreed, I will send you the API docs" gives no card), and a plain "you said"
+  only with a date or a "would" ("You said the API docs look fine" gives no card; "You said they would be ready by
+  Friday" does). An opinion is no agreement ("We agreed the API docs are useful" gives no card). No card when it matches, when nothing is found or
   the item is done, and never a condition the register does not hold. Cards about two different items both show;
   the same gist does not make the second one a repeat. The lookup
   runs on your Mac in the items read when the call starts, with no AI request. Another client's agreement never

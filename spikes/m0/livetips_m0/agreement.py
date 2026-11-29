@@ -82,8 +82,35 @@ SELF_RX = re.compile(
     r"(?i:^\s*(?:(?:добре|гаразд|так|окей|тоді|отже)[,\s]+)*(?:я\s+(?!(?:чекаю|очікую|хочу|потребую|прошу)\b)\w+[ую]|"
     r"ми\s+(?!(?:чекаємо|очікуємо|хочемо|потребуємо|просимо)\b)\w+(?:емо|ємо|имо|їмо)))(?!\w)")
 COND_WORDS_RX = re.compile(r"(?<!\w)(?:if|once|unless|only|after|якщо|тільки|лише|після)(?!\w)", re.I)
-# "I agreed to review it by Friday": the speaker's own promise, not an agreement they hold us to
-SELF_AGREED_RX = re.compile(r"(?<!\w)i\s+(?:had\s+|have\s+)?agreed\s+to(?!\w)", re.I)
+# "I agreed to review it by Friday", "Обіцяю надіслати", "Я погодила": the speaker's own promise or a third party's
+# agreement ("They agreed the API docs are useful"), not an agreement they hold us to
+SELF_AGREED_RX = re.compile(r"(?<!\w)(?:(?:i|they)\s+(?:had\s+|have\s+|all\s+)?agreed|я\s+\w*\s*(?:погодил|домовил|"
+                            r"обіцял|пообіцял|погоджу)\w*|ми\s+(?:по)?обіцял\w*|(?:по)?обіцяю|(?:по)?обіцяємо|погоджуюсь|погоджуюся)(?!\w)", re.I)
+# a marker that alone says nothing binding ("You said the API docs look fine", "As you said, ...", "Ми домовляємось
+# про ..."): it counts only with a date or a "would / you'd / will" in the same sentence ("You said it would be ready")
+WEAK_RX = re.compile(r"(?<!\w)(?:as\s+)?you\s+(?:said|told\s+us)|ви\s+(?:казали|сказали)|домовля\w*", re.I)
+BIND_RX = re.compile(r"(?<!\w)(?:would|will|shall|was\s+going\s+to|were\s+going\s+to|буде|будуть|будете|мали\s+б?|"
+                     r"мають|має|\w+(?:ете|єте|ите|їте))(?!\w)|['ʼ’](?:d|ll)(?!\w)", re.I)
+# the speaker's own done or ongoing action after the marker ("As agreed, I sent you ...", "I'm sending it today",
+# "Як домовились, надішлю ...", "я надіслала"); waiting, needing or getting is not doing it
+_WAITING = r"(?:wait|expect|hop|need|want|count|look|ask|receiv|request|get|got|still)\w*"
+SELF_DONE_RX = re.compile(
+    r"(?<!\w)(?:i|we)(?:\s+(?:already|just|have|had)|['ʼ’](?:ve|d))?\s+(?!" + _WAITING + r"\b)"
+    r"(?:sent|shared|delivered|did|done|finished|gave|given|provided|made|wrote|written|built|uploaded|\w+ed)(?!\w)|"
+    r"(?<!\w)(?:i['ʼ’]m|i\s+am|we['ʼ’]re|we\s+are)\s+(?!" + _WAITING + r")\w+ing(?!\w)|"
+    r"(?<!\w)я\s+\w+(?:ла|в)(?!\w)|(?<!\w)ми\s+\w+ли(?!\w)", re.I)
+# the clause right after a Ukrainian marker opens with a first-person verb and no pronoun ("Як домовились, надішлю")
+UK_OWN_LEAD_RX = re.compile(r"^\s*,?\s*(?:що\s+)?\w+(?:у|ю|емо|ємо|имо|їмо)(?!\w)", re.I)
+# an opinion, not a deliverable ("We agreed the API docs are useful"): no card when the sentence has no day either
+OPINION_RX = re.compile(r"(?<!\w)(?:is|are|was|were|looks?|seems?|sounds?)\s+(?:\w+\s+)?(?:useful|fine|good|great|ok|"
+                        r"okay|helpful|clear|important|nice|better|worse|valuable|interesting|a\s+good\s+start)(?!\w)|"
+                        r"(?<!\w)(?:корисн|добр|гарн|зрозуміл|важлив|нормальн)\w*(?!\w)", re.I)
+# the speaker or a third person takes the action on themselves after the marker ("As agreed, I will send you ...",
+# "Ми домовились, що я надішлю ...")
+SELF_AFTER_UK_RX = re.compile(r"(?<!\w)(?:я\s+(?!(?:чекаю|очікую|хочу|потребую|прошу|отримаю)\b)\w+[ую]|"
+                              r"ми\s+(?!(?:чекаємо|очікуємо|хочемо|потребуємо|просимо|отримаємо)\b)"
+                              r"\w+(?:емо|ємо|имо|їмо))(?!\w)", re.I)
+THANKS_RX = re.compile(r"(?<!\w)(?:thank\s+you|thanks|дякую(?:\s+вам)?)(?!\w)", re.I)
 # the words around a condition's own when another register item IS that condition ("share the API credentials" is
 # the condition "if we get the API credentials"): handing it over, nothing else
 DELIVER = {"share", "sends", "sent", "provi", "give", "gives", "grant", "deliv", "надіс", "надат", "надав", "дати",
@@ -123,7 +150,36 @@ def _holds(sentence: str) -> bool:
     main = sentence[:cut.start()] if cut else sentence
     if DATE_ASSERT_RX.search(main) and SELF_RX.search(main):
         return False
-    return bool(HOLD_RX.search(sentence))
+    return bool(HOLD_RX.search(THANKS_RX.sub(" ", sentence)))     # "Thank you, ... by Friday works" is no "you"
+
+
+def _sentences(text: str) -> List[str]:
+    """Sentences end at a dot followed by a space, so "12.12" stays whole."""
+    return [p.strip() for p in re.split(r"(?<=[.!?])\s+", text or "") if p.strip()]
+
+
+def _agreed(text: str) -> bool:
+    """A sentence holds us to an agreement: an agreement marker that is not the speaker's own or a third party's, a weak
+    marker ("you said") only with a date or a "would" form, and no own action of the speaker after the marker ("As
+    agreed, I will send you the API docs by Friday" is their promise)."""
+    for s in _sentences(text):
+        for m in ASSERT_RX.finditer(s):
+            if SELF_AGREED_RX.match(s, m.start()) or any(o.start() <= m.start() < o.end()
+                                                         for o in SELF_AGREED_RX.finditer(s)):
+                continue
+            rest = s[m.end():]
+            if WEAK_RX.match(s, m.start()) and not (DATE_ASSERT_RX.search(s) or BIND_RX.search(rest)):
+                continue
+            cut = COND_WORDS_RX.search(rest)
+            clause = rest[:cut.start()] if cut else rest
+            if SELF_RX.search(clause) or SELF_AFTER_UK_RX.search(clause) or SELF_DONE_RX.search(clause):
+                continue
+            if re.match(r"[^\x00-\x7f]", m.group(0)) and UK_OWN_LEAD_RX.match(rest):
+                continue
+            if OPINION_RX.search(rest) and not (DAY_RX.search(s) or DATE_ASSERT_RX.search(s)):
+                continue
+            return True
+    return False
 
 
 def split_condition(text: str) -> str:
@@ -270,7 +326,7 @@ class Index:
         if e is None or e["item"].get("status") == "done":
             return None
         it = e["item"]
-        agreed = any(not SELF_AGREED_RX.match(text, m.start()) for m in ASSERT_RX.finditer(text))
+        agreed = _agreed(text)
         if not agreed and not _date_holds(text):   # "can you send it by Friday?" asks, "I'll review it" takes it on
             return None
         by_day = DATE_ASSERT_RX.search(text)     # the day they hold us to: "by Friday", not "we agreed on Monday that"

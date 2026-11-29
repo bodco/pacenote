@@ -13,7 +13,8 @@ Pacenote. Earlier versions are described in the commit messages and in
   condition and whether it is known as met, a ready reply in the call's output language and the sources (the call
   and its date, the call notes). It comes for an unsaid condition, a target or "we will try" taken as a promise, or
   another weekday or date ("by Tuesday"); no card for a question or a request, for their own promise or someone
-  else's ("I'll review the API docs by Friday": a date alone counts only when it is on you), when it matches or nothing is found,
+  else's ("I'll review the API docs by Friday", "As agreed, I will send you the API docs": a date alone counts only
+  when it is on you), for a plain "you said" with nothing binding ("You said the API docs look fine"), for an opinion ("We agreed the API docs are useful"), when it matches or nothing is found,
   never an invented condition. A condition is written only when the call said most of its words, and it shows as met
   or not met yet only when one register item is that condition (else "not confirmed"). The lookup is on your Mac
   with no AI request; the card keeps the brief's rules and Tip frequency and comes once per item a call, and cards
