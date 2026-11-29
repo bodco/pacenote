@@ -1857,6 +1857,14 @@ question such as End call? is a panel whose buttons are never red; the AI status
 the main one. Call pages, preparation, Settings and onboarding (groups 2 to 5) keep their current layouts until their
 steps. Roadbook and Broadsheet look as before.
 
+**The default style depends on the build (0.28.0, PB-152).** The standard Pacenote build opens in Broadsheet; another
+build may pick its own default style (Roadbook, Broadsheet or Volya). A fresh install and a config without a style start
+on the build's style, and that card carries the default tag in Settings > General > Appearance. Once, after the update to
+0.28.0, a config on Roadbook moves to the build's style when that is not Roadbook; a style picked after that (Roadbook
+again too) is kept. The Mode (Same as the Mac, Light, Dark) never changes. For developers: `buildtools/bundle.sh` writes
+`PNDefaultStyle` into Info.plist from the `PACENOTE_DEFAULT_STYLE` environment variable (`roadbook`, `broadsheet` or
+`volya`); without it, and in `swift run`, it is Broadsheet.
+
 **Windows and navigation.** Pacenote windows never join a tab group. The call page, a series, a transcript and
 Statistics open inside Home; Back (or Command-[) returns. The follow-up email is a tab of the call page (0.25).
 
@@ -2905,7 +2913,12 @@ suggestions come last. What can go in:
   files and from calls of other series that the usual 7-day and last-3-calls window would not have sent for this
   call (files and calls preparation sends on other days, which the indexing AI has already read); hidden calls, documents that lost access, other clients' files and
   everything you unticked never go. Turning project memory off in Settings removes these copies of the items
-  (`evidence/snapshots/`); the list of which files each sheet row rests on (`evidence/ledger/`, no text) stays;
+  (`evidence/snapshots/`); the list of which files each sheet row rests on (`evidence/ledger/`, no text) stays.
+  An optional rerank (PB-150, off by default) orders the found items by how close they are to the call, on your Mac
+  with the bundled embedding model and no AI request, before the block is cut to its size. It is a team setting,
+  `prep.rerank` in `rules/evidence.yaml` (a preparation request's `features.evidence_rerank`, true or false, wins;
+  the app does not send that key yet). Without the embedding model it does nothing. On the
+  benchmark it did not help (docs/en/bench/g0-baseline.md, PB-150), so it stays off;
 - one project folder with several clients (PB-70): the call's client is decided first, from the other side's company,
   else the call's title, matched to the client folders of the project (sibling folders such as `docs/acme` and
   `docs/globex` whose names are also a client company or the first word of a meeting series). The call's own folder

@@ -520,6 +520,14 @@ outside git. A new database gets its tables from `schema.sql` (`wrangler d1 exec
 `SELECT event, params, SUM(n) FROM event_counts GROUP BY 1, 2`. One test row from the first check (install id of zeros,
 version `0.9.4-test`) is still there; delete it only with the owner's agreement.
 
+## Default style per build (0.28.0, PB-152)
+
+- `buildtools/bundle.sh` writes `PNDefaultStyle` into Info.plist from `PACENOTE_DEFAULT_STYLE` (`roadbook`,
+  `broadsheet` or `volya`; any other value stops the build). Unset, and in `swift run` or CoreChecks, the default is
+  Broadsheet. `AppConfig.buildDefaultStyle` reads it; a fresh config, a config without a style and the one-time 0.28.0
+  pass (Roadbook moves to the build default, `appearanceStyleBuildPass` marks it done) use it. The mode never changes.
+  `PNStyle.buildDefault` in PacenoteDesign stays Roadbook: the shot modes reset to it.
+
 ## Updates (0.16.0, Sparkle 2)
 
 - Sparkle comes from SwiftPM (`app/Package.swift`, pinned in `Package.resolved`); `buildtools/bundle.sh` copies

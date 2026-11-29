@@ -61,11 +61,20 @@ def test_volya_is_offered_after_broadsheet_and_the_default_stays():
     src = THEME.read_text()
     assert re.search(r"case classic, roadbook, broadsheet, volya\b", src)
     assert "static let pickable: [PNStyle] = [.roadbook, .broadsheet, .volya]" in src
-    # Pacenote build default stays Roadbook; no build switches the default to Volya (the Volya white-label keeps Broadsheet)
+    # PB-152: the package's buildDefault stays Roadbook (the shot modes reset to it); the app's default comes from the build
     assert "static let buildDefault: PNStyle = .roadbook" in src
     core = (APP / "Sources" / "LiveTipsCore" / "Settings.swift").read_text()
-    assert 'public var appearanceStyle = "roadbook"' in core
+    # PB-152: the config's default style comes from the build (PNDefaultStyle), Broadsheet without it
+    assert "public var appearanceStyle = AppConfig.buildDefaultStyle" in core
+    assert 'forInfoDictionaryKey: "PNDefaultStyle"' in core
     assert not re.search(r'appearanceStyle\s*=\s*"volya"', core)
+
+
+def test_bundle_writes_the_default_style_pb152():
+    sh = (APP / "buildtools" / "bundle.sh").read_text()
+    assert 'DEFAULT_STYLE="${PACENOTE_DEFAULT_STYLE:-broadsheet}"' in sh
+    assert "roadbook|broadsheet|volya) ;;" in sh
+    assert "<key>PNDefaultStyle</key><string>$DEFAULT_STYLE</string>" in sh
 
 
 def test_style_card_text_en_and_uk():
