@@ -38,6 +38,7 @@ def _register(tmp_path, extra=()):
 
 
 def _engine(tmp_path, live, **extra):
+    extra.setdefault("agreement_check", True)        # the setting is off by default (owner 29.11); these tests turn it on
     return _meeting_engine(tmp_path, extra.pop("resp", _quiet), situation=False, proactive=False,
                            register_dir=str(live), **extra)
 
@@ -221,7 +222,7 @@ def test_extraction_end_to_end_keeps_a_said_condition_and_drops_an_unsaid_one(tm
                                            "kind": "nonsense", "condition": ""}]})
         return _quiet(model, user)
     eng, clock = _meeting_engine(tmp_path, resp, situation=True, proactive=False, register_dir=str(live),
-                                 call_file=CALL1)
+                                 call_file=CALL1, agreement_check=True)
     assert "never a condition nobody said" in eng._situation_extra_rules()
     _feed(eng, clock, "[10:00:05] Me (en): I can send the API docs by Friday if we get the API credentials.", 1, 36005.0)
     _feed(eng, clock, "[10:00:20] Other (en): Sure, I will send the API credentials and you share the schedule.", 2, 36020.0)
@@ -288,7 +289,7 @@ class _Stop(Exception):
     pass
 
 
-def _live_engine(tmp_path, monkeypatch, md):
+def _live_engine(tmp_path, monkeypatch, md, on=True):
     """live.run (variant app) up to its first loop step: the engine as the app starts it for this transcript."""
     from conftest import FIX
     from livetips_m0 import live as LV
@@ -311,6 +312,8 @@ def _live_engine(tmp_path, monkeypatch, md):
     monkeypatch.setattr(LV.LiveRun, "step", stop)
     cfg = dict(CFG, variant="app", situation=False, proactive=False,
                budget=dict(CFG["budget"], ledger=str(tmp_path / "s.json")))
+    if on:                                           # what the app's sidecar config holds with the setting on
+        cfg["agreement_check"] = True
     with pytest.raises(_Stop):
         LV.run(cfg, md, tmp_path / "out", tmp_path / "status.json", provider=FakeProvider(_quiet, 0.0, 0.0))
     return got["eng"]
@@ -876,7 +879,8 @@ def test_a_real_brief_rule_cuts_the_reply(tmp_path):
     call_layout.sidecar(tmp_path / md.name[:-3], ".brief.md").write_text(
         "**Goal:** Agree the next demo.\n\n## Red lines\n- **Pricing:** Do not mention the Keyhaven discount.\n",
         encoding="utf-8")
-    cfg = dict(CFG, budget=dict(CFG["budget"], ledger=str(tmp_path / "s.json")), register_dir=str(live))
+    cfg = dict(CFG, budget=dict(CFG["budget"], ledger=str(tmp_path / "s.json")), register_dir=str(live),
+               agreement_check=True)
     clock = {"t": 36000.0}
     eng, _ = build_engine(cfg, md, tmp_path / "o", lambda: clock["t"], FakeProvider(_quiet, 0.0, 0.0))
     assert eng.brief_guard() is not None and eng.brief_guard().active
@@ -923,6 +927,57 @@ def test_the_pms_own_line_and_the_switch(tmp_path):
     assert eng2.agreement_index is None
     _feed(eng2, clock2, "[10:00:05] Other (en): We agreed the API docs would be ready by Friday.", 1, 36005.0)
     assert _cards(off)[0] == []
+
+
+# ---------- the setting (owner 29.11): Settings > AI > Tips > Agreement check, off by default ----------
+
+def _picture_resp(model, user):
+    """A call picture that gives kind and condition even unasked (a model may)."""
+    if "PREVIOUS STATE" in user:
+        return json.dumps({"topic": "API docs", "owner": "Mike", "mine": True, "floor": "Mike", "asks": [], "decisions": [],
+                           "speech_done": [], "risks": [], "theirs": [], "actions": [
+                               {"id": "m1", "what": "send the security review by Tuesday", "due": "Tuesday", "from": "Mike",
+                                "kind": "decision", "condition": "if we get the API credentials"}]})
+    return _quiet(model, user)
+
+
+def test_without_the_setting_nothing_of_the_check_runs(tmp_path):
+    """Review r11 blocker: a config without agreement_check (the app before the setting, the skill) is off: no index,
+    no card on the golden conditional line, no kind rule in the call picture's prompt, no kind or condition written."""
+    live = _register(tmp_path)
+    eng, clock = _meeting_engine(tmp_path, _picture_resp, situation=True, proactive=False, register_dir=str(live),
+                                 call_file="2026-11-29-1000-weekly-sync.md")
+    assert eng.agreement_index is None and eng.agreement_on is False
+    assert "never a condition nobody said" not in eng._situation_extra_rules()
+    _feed(eng, clock, "[10:00:05] Me (en): I send the security review by Tuesday if we get the API credentials.", 1, 36005.0)
+    _feed(eng, clock, "[10:01:05] Other (en): We agreed the API docs would be ready by Friday.", 2, 36065.0)
+    assert _cards(tmp_path)[0] == []
+    eng.write_register()
+    new = [i for i in R.load(live) if i["text"] == "send the security review by Tuesday"]
+    assert new and new[0]["kind"] == "" and new[0]["condition"] == ""
+
+
+def test_with_the_setting_on_the_same_call_gives_the_card_and_the_rule(tmp_path):
+    """The control of the test above: the same call with agreement_check true."""
+    live = _register(tmp_path)
+    eng, clock = _meeting_engine(tmp_path, _picture_resp, situation=True, proactive=False, register_dir=str(live),
+                                 call_file="2026-11-29-1000-weekly-sync.md", agreement_check=True)
+    assert eng.agreement_on is True and eng.agreement_index is not None
+    assert "never a condition nobody said" in eng._situation_extra_rules()
+    _feed(eng, clock, "[10:00:05] Me (en): I send the security review by Tuesday if we get the API credentials.", 1, 36005.0)
+    _feed(eng, clock, "[10:01:05] Other (en): We agreed the API docs would be ready by Friday.", 2, 36065.0)
+    assert len(_cards(tmp_path)[0]) == 1
+    eng.write_register()
+    new = [i for i in R.load(live) if i["text"] == "send the security review by Tuesday"]
+    assert new and new[0]["kind"] == "decision" and new[0]["condition"] == "if we get the API credentials"
+
+
+def test_the_app_path_follows_the_sidecar_setting(tmp_path, monkeypatch):
+    """live.run as the app starts it: the sidecar config's agreement_check decides; without the key it is off."""
+    _register(tmp_path)
+    md = tmp_path / "live" / "2026-11-29-1000-weekly-sync.md"
+    assert _live_engine(tmp_path / "a", monkeypatch, md, on=False).agreement_index is None
+    assert _live_engine(tmp_path / "b", monkeypatch, md, on=True).agreement_index is not None
 
 
 # ---------- 2) and 5) no model call for the lookup, no register read per line, the live budget ----------

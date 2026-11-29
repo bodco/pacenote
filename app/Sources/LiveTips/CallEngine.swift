@@ -27,6 +27,7 @@ final class CallEngine {
     var callRequest: [String: Any] = [:]
     /// PB-121: Settings > Tip frequency as it was when this call started; a tips engine restart keeps it.
     var callTipFrequency = "normal"
+    var callAgreementCheck = false     // PB-149: Settings > AI > Tips > Agreement check, read once per call
     var projectConfig = ""          // projects/<slug>.md of this call (Meetings DB and page IDs for Notion)
     var lastFile: String?
     var notionResult = ""      // last post-call Notion write: link or error
@@ -249,6 +250,7 @@ final class CallEngine {
         callContext = (request["context"] as? String) ?? ""
         callRequest = request
         callTipFrequency = TipFrequency.clean(config.tipFrequency)     // PB-121: read once per call
+        callAgreementCheck = config.agreementCheck                     // PB-149: read once per call
         lateBrief = false
         let tipsRoute = config.ai.tips, from = startFrom
         if resume == nil {
@@ -572,6 +574,7 @@ final class CallEngine {
                        "economy_file": Economy.path(stateDir: (AIRoute.statePath as NSString).deletingLastPathComponent)] as [String: Any]
         sc["hedge"] = ["enabled": c.hedgeEnabled]
         sc["answer_any"] = c.answerAny
+        sc["agreement_check"] = callAgreementCheck   // PB-149 (owner 29.11): Agreement check of this call, also after a restart
         sc["tip_frequency"] = callTipFrequency     // PB-121 (SX12): the level of this call, also after a restart
         // 2026-10-26: the running call picture needs who the PM is on this call.
         for k in ["participants", "pm_projects"] { if let v = callRequest[k] as? [String], !v.isEmpty { sc[k] = v } }

@@ -1006,6 +1006,7 @@ the package).
 | `languages.per_project.<slug>.<internal\|client>` | Override for a specific project |
 | `tips.active_rate_seconds` | Minimum gap between non-red tips that do not answer the live topic (default 45). A tip that answers what is being discussed goes out as soon as it is ready |
 | Settings > AI > Tips > Tip frequency | `fewer` / `normal` (default) / `more` / `off` (PB-121). Multiplies the gap above by 2, 1 and 0.5 (`rules/diet.yaml` > `tip_frequency`), so 90, 45 or 22 seconds, and the co-driver gaps the same way (`codriver_reflect_gap_s` 90, `codriver_primer_gap_s` 60). Answers to a live question and red warnings keep their own timing. `off`: no automatic cards on a call by default, red warnings included; the Tips switch in ⚙ Call can turn them on for that call, with the Normal gaps. Help Now and typed questions always work. Read at the start of a call; a tips engine restart keeps the level and the call's Tips switch |
+| Settings > AI > Tips > Agreement check | Off (default) / on (PB-149). On: a quiet card when the other side holds you to an agreement your commitments register says otherwise about (see the commitments register below). Sent to the engine as `agreement_check`; off, nothing of the check runs in a call. Read at the start of a call |
 | `tips.rate_seconds` | The same, when active mode is off (default 90) |
 | `tips.proactive` | `off` (default since 1.8.0) or `on`: comment moments and initiative tips. Also in ⚙ Call |
 | `tips.comment_rate_seconds` | Only with proactive on: minimum gap between comment and initiative tips (default 60; ⚙ Call overrides it, `0` = off). `tips.comment_prompts` from older settings still works as the on/off for comment moments |
@@ -1411,8 +1412,10 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   (the earliest one that said the condition, else the day, else the earliest). Where the call writes its own
   tasks and ticks does not change. Another client's agreement never
   shows: an item of a known client counts only on that client's call. The card keeps the brief's rules (a reply the
-  brief would cut in part is left out whole) and Tip frequency (Off: no card) and comes at most once per item a call, also over both parts of a continued call. Setting `agreement_check: false` in the
-  engine config turns it off.
+  brief would cut in part is left out whole) and Tip frequency (Off: no card) and comes at most once per item a call, also over both parts of a continued call. The check is off by default:
+  turn it on in Settings > AI > Tips > Agreement check (read at the start of a call). With it off nothing of the check
+  runs in a call, and the call picture is not asked for an agreement's kind or condition, so those calls add none to
+  the register (the check later reads only the items' own words for them).
 - **One task across calls (GraphRAG G1, PB-51).** When the notes of a later call name a task the register already
   holds, the engine joins it to the older item instead of adding a new one, in this order: the same Notion page or
   HubSpot task in the same project, never for two different known clients (for now only when the register is

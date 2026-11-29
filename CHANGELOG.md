@@ -5,7 +5,8 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
-- **A quiet card when the other side contradicts an earlier agreement (PB-149).** The commitments register now keeps
+- **A quiet card when the other side contradicts an earlier agreement (PB-149).** Off by default: turn it on in
+  Settings > AI > Tips > Agreement check (with it off nothing of the check runs in a call). The commitments register now keeps
   the kind of an agreement (a decision, an assumption or a target) and its condition when one was said ("if we get
   the API credentials"); older items read as before. When the other side says "we agreed this would be ready by
   Friday", "you promised" or "by Friday" (also in Ukrainian) and the register says otherwise, the tips window shows

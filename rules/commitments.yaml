@@ -154,7 +154,9 @@ agreement_check: >-
   client's agreement: an item of a known client counts only on that client's call, and with the call's client not
   known only while the register knows at most one client. It keeps the brief's rules (a reply with a part the brief
   cuts is left out whole, the facts stay) and the tip frequency (Off: no card), and comes at most once per item a
-  call. Setting agreement_check false turns it off.
+  call. Off by default (owner 29.11): it runs only with agreement_check true in the engine config, which the app
+  sends from Settings > AI > Tips > Agreement check; off, there is no index, the call picture is not asked for a kind
+  or a condition and none is written to the register.
 closing: >-
   A detected close is only a proposal: the window shows a quiet card "Done? <item>" with Mark done;
   only the PM's click closes it (done, source detected). Nothing closes by itself.
