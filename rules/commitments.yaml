@@ -100,14 +100,17 @@ model_rule_done: >-
 kind_and_condition: >-
   PB-149: the register keeps the kind and the condition of an agreement on its add, only when there is one (older lines
   without them fold as before, an older app ignores the keys). The add carries the call picture's kind, and its
-  condition only when a line of the call says most of its words. When the register is read, an item without them
+  condition only when a line of the call says most of its words inside an explicit condition clause of that line.
+  When the register is read, an item without them
   takes "target" from its own words when they aim ("we aim for Friday", "the target date is", "орієнтовно") and its
-  condition from its own "if ..." clause ("if", "provided", "as soon as", "once we", "якщо", "за умови",
+  condition from its own "if ..." clause ("if", "provided", "as soon as", "once we", "once Mike", "якщо", "за умови",
   "як тільки"); that reading is never written into the file. A hedge such as "if possible" or "якщо вийде", a
   courtesy ("if it helps", "if you'd like", "if they are interested", "if time permits", "якщо хочете", "якщо буде
-  корисно"), a question ("check if the export works") and a frequency ("once a quarter") are no condition, in the
+  корисно"), an indirect question or a request (an ask or check verb anywhere before the "if" in its clause run:
+  "check if the export works", "ask Mike and Emily if the budget is approved", "let us know if ...", "уточни в Майка,
+  якщо ..."; "чи" is never a condition) and a frequency ("once a quarter") are no condition, in the
   item's words, in the register's condition and in the call picture's (a real condition after a courtesy still
-  counts: "if it helps, once we get the API credentials").
+  counts: "if it helps, once we get the API credentials"). When unsure, no condition.
 agreement_check: >-
   PB-149: during the call, a line of the other side that holds us to an agreement or a date ("we agreed", "you
   promised", "you said", "by Friday", "домовились", "обіцяли", "до п'ятниці") is looked up in the register items
@@ -122,7 +125,12 @@ agreement_check: >-
   known as met, it was a target or a proposal while the line says it was agreed, or it names another day of the same
   kind (a weekday against a weekday, a date against a date; a slash date "12/5" keeps both readings, month/day
   and day/month, a dotted one is day.month, and two dates differ only when no reading
-  matches). The card has the agreed wording, the condition and its
+  matches). Weekdays and months are whole words from a closed list of forms, never a prefix: Ukrainian weekdays in
+  their deadline cases (середа, середу, середи, середою; четвер, четверга, четвергу, четвергом; п'ятниця with any
+  apostrophe or none; and so on), English full month names and standard abbreviations followed by a day number or
+  "the" ("December 3", "Dec. 3rd", "May the 5th"), a day first only before a full name other than May or with "of"
+  ("3 December", "the 2nd of May"); "середовищі", "середини", "четвертого", "серед", "by 3 decisions" and "the other
+  2 may slip" name no day. The card has the agreed wording, the condition and its
   known state (met or open only when exactly one other item is the condition: all of its content words and nothing
   else but handing it over or its owner's name; else not confirmed), a ready reply in the call's output language and
   the sources (the call and its date, the call notes). A line that only names a date and is a question or a request

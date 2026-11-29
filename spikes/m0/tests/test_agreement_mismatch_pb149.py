@@ -103,7 +103,12 @@ REAL = [("send it if work on the API finishes", "if work on the API finishes"),
         ("send it if required documents arrive", "if required documents arrive"),
         ("send it if they help with the data migration", "if they help with the data migration"),
         ("send it if the client wants a discount", "if the client wants a discount"),
-        ("send it if Mike approves", "if Mike approves"),
+        ("send it if Mike approves", "if Mike approves"), ("send it once Mike approves", "once Mike approves"),
+        # review r10: an ask word that is a noun or a particle here does not hide a real condition
+        ("send out the invoice if the client signs the NDA", "if the client signs the NDA"),
+        ("send the test report if Mike approves the scope", "if Mike approves the scope"),
+        ("закрити питання з доступами, якщо клієнт підпише договір", "якщо клієнт підпише договір"),
+        ("напишу клієнту, якщо Майк затвердить бюджет", "якщо Майк затвердить бюджет"),
         ("send it if the budget is approved", "if the budget is approved"),
         ("надіслати, якщо клієнт підпише договір", "якщо клієнт підпише договір"),("send the budget by Friday if Mike approves the scope", "if Mike approves the scope"),
         ("надіслати кошторис до п'ятниці, якщо отримаємо доступи", "якщо отримаємо доступи"),
@@ -124,6 +129,34 @@ def test_a_courtesy_clause_is_no_condition(text):
 @pytest.mark.parametrize("text,cond", REAL)
 def test_a_real_condition_next_to_a_courtesy_is_kept(text, cond):
     assert A.split_condition(text) == cond and A.real_condition(cond) == cond
+
+
+# review r10 blocker: an indirect question or a request ("ask Mike if ...", "check whether ...", "спитай, чи ...") is
+# no condition, in the item's words and in the call picture's condition (grounded only from an explicit clause)
+ASKED = ["Ask Mike if the budget is approved", "ask Mike and Emily if the budget is approved",
+         "Mike asked if the budget is approved", "I'm asking whether the budget is approved",
+         "tell me if the budget is approved", "let us know if the budget is approved",
+         "check with Mike if the API credentials arrived", "I wonder if the budget is approved",
+         "we are not sure if the budget is approved", "find out from Mike if the budget is approved",
+         "спитай Майка, чи бюджет затвердили", "уточни в Майка, якщо бюджет затвердили",
+         "перевір, чи бюджет затвердили"]
+
+
+@pytest.mark.parametrize("text", ASKED)
+def test_an_indirect_question_is_no_condition(text):
+    assert A.split_condition(text) == "", text
+    assert A.Index([{"id": "c-1", "text": text, "status": "open", "call": CALL1}]).items[0]["cond"] == ""
+
+
+def test_a_condition_grounded_only_by_an_indirect_question_is_not_written():
+    from livetips_m0.engine import Engine
+    said = ["Other: Ask Mike if the budget is approved."]
+    assert not A.grounded("if the budget is approved", said)
+    gone = Engine._grounded([{"what": "send the estimate", "condition": "if the budget is approved"}], said)
+    assert "condition" not in gone[0]
+    # the control: the same words in an explicit condition of the agreement are written
+    assert A.grounded("if the budget is approved", ["Mike: we send the estimate if the budget is approved."])
+    assert A.grounded("if the budget is approved", ["Mike: ask Emily about it; we send it if the budget is approved."])
 
 
 def test_a_stored_or_model_given_courtesy_is_no_condition():
@@ -608,6 +641,48 @@ def test_one_day_in_two_date_formats_is_no_mismatch():
     assert ix("25.12").check("You promised the pilot schedule by 12/25.") is None
     assert A.day_of("by 12/5, that is December 5") == A.day_of("12/5")                 # one day, not several
     assert A.day_of("Friday") == ("wd", 4) and A.day_of("by 12/5 or 12/6") is None
+
+
+NOT_A_DAY = ["у середовищі", "до середини грудня", "до четвертого спринту", "серед інших", "сірка, серу",
+             "by 3 decisions", "the other 2 may slip", "we march on", "in 4 sept", "the 5 mondays",
+             "декабрь", "суботник", "неділимий", "понеділковий"]
+
+
+@pytest.mark.parametrize("text", NOT_A_DAY)
+def test_a_word_that_only_starts_like_a_day_is_no_day(text):
+    """Review r10 blocker: weekdays and months are whole words from a closed list of forms, never a prefix."""
+    assert A.day_of(text) is None, text
+    assert not A.DATE_ASSERT_RX.search(text) and not A.DAY_RX.search(text), text
+
+
+@pytest.mark.parametrize("text,day", [
+    ("до середи", ("wd", 2)), ("у середу", ("wd", 2)), ("середою", ("wd", 2)), ("середа", ("wd", 2)),
+    ("до четверга", ("wd", 3)), ("у четвер", ("wd", 3)), ("до понеділка", ("wd", 0)), ("у вівторок", ("wd", 1)),
+    ("до пʼятниці", ("wd", 4)), ("до п'ятниці", ("wd", 4)), ("до п’ятниці", ("wd", 4)), ("до суботи", ("wd", 5)),
+    ("у неділю", ("wd", 6)), ("by Friday", ("wd", 4)),
+    ("by December 3", ("dm", frozenset({(3, 12)}))), ("by Dec 3rd", ("dm", frozenset({(3, 12)}))),
+    ("by Dec. 3", ("dm", frozenset({(3, 12)}))), ("by Sept 4", ("dm", frozenset({(4, 9)}))),
+    ("by May the 5th", ("dm", frozenset({(5, 5)}))), ("by 3 December", ("dm", frozenset({(3, 12)}))),
+    ("by the 2nd of May", ("dm", frozenset({(2, 5)})))])
+def test_a_day_in_its_inflected_forms_is_read(text, day):
+    assert A.day_of(text) == day, text
+
+
+def test_end_to_end_a_prefix_gives_no_date_card_a_real_day_does():
+    def ix(text, due):
+        return A.Index([{"id": "c-1", "text": text, "status": "open", "call": CALL1, "due": due}])
+    env = ix("надати доступ до середовища", "п'ятниця")
+    assert env.check("Ви обіцяли доступ до середовища у середовищі тестування.") is None
+    assert env.check("Ви обіцяли доступ до середовища до середи.")["reason"] == "date"
+    sprint = ix("надати план спринту", "п'ятниця")
+    assert sprint.check("Ви обіцяли план спринту до четвертого спринту.") is None
+    assert sprint.check("Ви обіцяли план спринту до четверга.")["reason"] == "date"
+    dec = ix("send the decision log", "Friday")
+    assert dec.check("You promised the decision log by 3 decisions.") is None
+    assert dec.check("You promised the decision log by December 3.") is None      # weekday against date: other kinds
+    dated = ix("send the decision log", "5.12")
+    assert dated.check("You promised the decision log by December 3.")["reason"] == "date"
+    assert dated.check("You promised the decision log by 3 decisions.") is None
 
 
 def test_two_copies_with_one_day_in_two_formats_merge(tmp_path):

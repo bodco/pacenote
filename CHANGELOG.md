@@ -16,7 +16,10 @@ Pacenote. Earlier versions are described in the commit messages and in
   else's ("I'll review the API docs by Friday", "As agreed, I will send you the API docs": a date alone counts only
   when it is on you), for a plain "you said" with nothing binding ("You said the API docs look fine"), for an opinion ("We agreed the API docs are useful") or a denied agreement ("I don't think we agreed ..."), when it matches or nothing is found,
   never an invented condition (a courtesy such as "send the deck if it helps", "if you'd like" or "якщо хочете" is
-  no condition). The item and the day are read from the part of the sentence that holds you, never
+  no condition, nor is an indirect question or a request such as "ask Mike if the budget is approved" or "let us
+  know if ..."). Weekdays and months are read as whole words, never by their first letters, so "середовищі",
+  "середини", "четвертого" or "by 3 decisions" never give a date card, while "до середи", "до четверга" and "by
+  December 3" still do. The item and the day are read from the part of the sentence that holds you, never
   from a question, so "You promised the API docs. We also need the invoice by Monday." (or with a comma, or "by
   Monday?") says nothing about the API docs' day, and "You promised the pricing page" finds "send the pricing page if
   Mike approves the budget". A condition is written only when the call said most of its words, and it shows as met

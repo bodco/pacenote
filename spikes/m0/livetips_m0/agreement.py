@@ -28,15 +28,30 @@ ASSERT_RX = re.compile(
     r"you\s+(?:promised|said|told\s+us|committed)|(?:we\s+were|it\s+was|that\s+was)\s+promised|the\s+deal\s+was|"
     r"per\s+our\s+agreement|домовил\w*|домовля\w*|за\s+домовленіст\w*|обіця\w*|пообіця\w*|ви\s+(?:казали|сказали)|"
     r"погодил\w*)", re.I)
-WEEKDAYS = {"monday": 0, "tuesday": 1, "wednesday": 2, "thursday": 3, "friday": 4, "saturday": 5, "sunday": 6,
-            "понеділ": 0, "вівтор": 1, "серед": 2, "серу": 2, "четвер": 3, "п'ятниц": 4, "пʼятниц": 4, "п’ятниц": 4, "пятниц": 4,
-            "субот": 5, "неділ": 6}
-_WD = r"(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|понеділ\w*|вівтор\w*|серед\w*|серу|четвер\w*|" \
-      r"п['ʼ’]?ятниц\w*|субот\w*|неділ\w*)"
-MONTHS = {m: i + 1 for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov",
-                                          "dec"))}
-_DM = r"(?:\d{1,2}[./]\d{1,2}(?:[./]\d{2,4})?|\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w*|" \
-      r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w*\s+\d{1,2}(?:st|nd|rd|th)?)"
+# PB-149 review r10: weekdays and months are whole words from a closed list of forms, never a prefix ("середовищі",
+# "середини", "четвертого", "серед", "by 3 decisions" name no day). Ukrainian weekdays in the cases a deadline takes
+# (до середи, у середу, середа, середою); the apostrophe of п'ятниця in any of its three forms or none.
+_UK_WD = {0: ("понеділок", "понеділка", "понеділку", "понеділком"), 1: ("вівторок", "вівторка", "вівторку", "вівторком"),
+          2: ("середа", "середу", "середи", "середою"), 3: ("четвер", "четверга", "четвергу", "четвергом"),
+          4: ("пятниця", "пятницю", "пятниці", "пятницею"), 5: ("субота", "суботу", "суботи", "суботою"),
+          6: ("неділя", "неділю", "неділі", "неділею")}
+WEEKDAYS = {w: i for i, w in enumerate(("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"))}
+WEEKDAYS.update({f: i for i, forms in _UK_WD.items() for f in forms})
+_WD = "(?:" + "|".join(sorted((w.replace("пя", "п['ʼ’]?я") for w in WEEKDAYS), key=len, reverse=True)) + ")"
+# English months: the full name or a standard abbreviation (with or without a dot). Month first takes a day number or
+# "the" ("December 3", "Dec. 3rd", "May the 5th"); day first only a full name other than May ("3 December", "the
+# other 2 may slip" is no date) or with "of" ("the 2nd of May")
+_FULL = ("january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november",
+         "december")
+MONTHS = {m: i + 1 for i, m in enumerate(_FULL)}
+MONTHS.update({a: i + 1 for i, a in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct",
+                                                "nov", "dec"))})
+MONTHS["sept"] = 9
+_MON = "(?:" + "|".join(sorted(MONTHS, key=len, reverse=True)) + r")(?!\w)\.?"
+_ORD = r"\d{1,2}(?:st|nd|rd|th)?(?!\w)"
+_DAY_FIRST = r"(?:" + "|".join(m for m in _FULL if m != "may") + r")(?!\w)"
+_DM = r"(?:\d{1,2}[./]\d{1,2}(?:[./]\d{2,4})?|" + _ORD + r"\s+of\s+" + _MON + "|" + _ORD + r"\s+" + _DAY_FIRST + "|" + \
+      _MON + r"\s+(?:the\s+)?" + _ORD + ")"
 DAY_RX = re.compile(r"(?<!\w)(?:{}|{})(?!\w)".format(_WD, _DM), re.I)
 # "by Friday", "до п'ятниці", "until 12.12": a date the other side holds us to
 DATE_ASSERT_RX = re.compile(r"(?<!\w)(?:by|until|till|до|на)\s+(?:the\s+|this\s+|next\s+|цієї\s+|наступн\w+\s+)?"
@@ -44,11 +59,21 @@ DATE_ASSERT_RX = re.compile(r"(?<!\w)(?:by|until|till|до|на)\s+(?:the\s+|thi
                             .format(_WD, _DM), re.I)
 # a condition clause of an item's text; a hedge ("if possible", "якщо вийде") is no condition (identity.is_tentative)
 COND_RX = re.compile(r"(?<!\w)(?:if|provided(?:\s+that)?|as\s+long\s+as|on\s+condition\s+that|assuming|"
-                     r"as\s+soon\s+as|once\s+(?:we|you|they|he|she|the|our|your|their)|якщо|за\s+умови(?:,?\s+що)?|"
+                     r"as\s+soon\s+as|once\s+(?:we|you|they|he|she|the|our|your|their|(?-i:[A-Z][a-z]+))|якщо|за\s+умови(?:,?\s+що)?|"
                      r"при\s+умові(?:,?\s+що)?|як\s+тільки|щойно|після\s+того,?\s+як)\s+"
                      r"(?!possible\b|needed\b|necessary\b|вийде\b|можливо\b|треба\b)([^.;!?]{3,120})", re.I)
-# "check if the export works" is a question, not a condition: no "if" right after these verbs
-ASK_WORDS = {"check", "see", "ask", "know", "confirm", "out", "whether", "test", "verify", "find", "wonder", "sure"}
+# "check if the export works", "ask Mike and Emily if the budget is approved", "let us know if ...", "уточни в Майка,
+# якщо ..." are a question or a request, not a condition (review r10): no condition when one of these words is
+# anywhere between the start of the clause run (a dot, a semicolon, a colon, ! or ?) and the "if". When unsure the
+# condition is dropped: a missed card is safe, an invented condition is not.
+ASK_WORDS = {"check", "checks", "checked", "checking", "ask", "asks", "asked", "asking", "know", "knows", "knew",
+             "confirm", "confirms", "confirmed", "confirming", "whether", "verify", "verifies", "verifying", "find",
+             "finds", "finding", "wonder", "wonders", "wondered", "wondering", "unsure", "tell", "tells", "told",
+             "clarify", "figure", "inquire", "enquire", "doubt", "decide", "determine", "investigate", "curious"}
+# nouns and particles that are a question only right before the "if" ("see if", "find out if", "test if", "not sure if"):
+# "send out the invoice if ..." and "send the test report if ..." keep their condition
+ASK_NEXT = {"see", "out", "test", "sure", "question"}
+ASK_UK = ("спита", "запита", "уточн", "перевір", "дізна", "з'ясу", "зʼясу", "з’ясу")
 TARGET_RX = re.compile(r"(?<!\w)(?:aim(?:ing)?\s+(?:for|at|to)|target(?:ing)?\s+(?:date|is|for)|our\s+target\s+is|"
                        r"the\s+goal\s+is|ideally|hopefully|tentatively|орієнтовно|в\s+ідеалі|сподіва\w*)(?!\w)", re.I)
 STOP = {"the", "and", "for", "with", "from", "about", "this", "that", "our", "their", "them", "his", "her", "your",
@@ -243,24 +268,37 @@ def real_condition(cond: str) -> str:
     return "" if not c or is_courtesy(c) else c
 
 
-def split_condition(text: str) -> str:
-    """The "if ..." clause of an item's own words, "" when it has none (a hedge or a courtesy is none). A courtesy
-    clause does not hide a real condition after it ("if it helps, once we get the API credentials")."""
-    t = text or ""
-    pos = 0
+def _asked(before: str) -> bool:
+    """The words before a condition marker, back to the start of their clause run, hold an ask or check verb: the
+    "if" opens an indirect question or a request ("ask Mike if ...", "let us know if ..."), not a condition."""
+    words = WORD_RX.findall(re.split(r"[.;:!?]", before)[-1].lower())
+    return bool(words and words[-1] in ASK_NEXT) or any(w in ASK_WORDS or w.startswith(ASK_UK) for w in words)
+
+
+def conditions(text: str) -> List[str]:
+    """Every explicit condition clause of the text ("if ...", "once ...", "якщо ..."), never one of an indirect
+    question or a request, nor a hedge or a courtesy. A courtesy clause does not hide a real condition after it ("if
+    it helps, once we get the API credentials")."""
+    t, out, pos = text or "", [], 0
     while True:
         m = COND_RX.search(t, pos)
         if not m:
-            return ""
+            return out
         pos = m.start(1)
-        before = WORD_RX.findall(t[:m.start()].lower())
-        if before and before[-1] in ASK_WORDS:
+        if _asked(t[:m.start()]):
             continue
         cond = re.sub(r"\s+", " ", m.group(0)).strip(" ,.")
         if is_courtesy(re.split(r"\s*,\s*", cond, maxsplit=1)[0]):
             continue
         if stems(cond):
-            return cond
+            out.append(cond)
+
+
+def split_condition(text: str) -> str:
+    """The first explicit "if ..." clause of an item's own words, "" when it has none (a hedge, a courtesy, an
+    indirect question or a request is none)."""
+    found = conditions(text)
+    return found[0] if found else ""
 
 
 def kind_of(text: str, given: str = "") -> str:
@@ -274,12 +312,13 @@ def kind_of(text: str, given: str = "") -> str:
 def grounded(condition: str, lines: List[str], share: float = 0.6) -> bool:
     """A condition the call picture gave is kept only when one line of the call says 2+ of its words and most of them
     (a name alone, "Mike will join later", is not "if Mike approves"). A condition of one content word is never taken
-    from the call picture; the item's own words still give it (split_condition)."""
+    from the call picture; the item's own words still give it (split_condition). The words count only inside an
+    explicit condition clause of the line (review r10: "Ask Mike if the budget is approved" grounds no condition)."""
     want = stems(condition)
     if len(want) < 2:
         return False
     need = max(2, math.ceil(share * len(want)))
-    return any(len(want & stems(t)) >= need for t in lines)
+    return any(len(want & stems(" ".join(conditions(t)))) >= need for t in lines if COND_RX.search(t or ""))
 
 
 def day_of(text: str) -> Optional[tuple]:
@@ -306,22 +345,22 @@ def _dm(readings: set) -> Optional[tuple]:
 
 
 def _norm_day(s: str) -> Optional[tuple]:
-    s = s.lower().strip()
-    for k, v in WEEKDAYS.items():
-        if s.startswith(k):
-            return ("wd", v)
+    s = re.sub(r"['ʼ’]", "", s.lower().strip())
+    if s in WEEKDAYS:                                   # the exact form, never a prefix (review r10)
+        return ("wd", WEEKDAYS[s])
     m = re.match(r"(\d{1,2})([./])(\d{1,2})", s)
     if m:
         a, b = int(m.group(1)), int(m.group(3))
         # "5.12" is day.month (the Ukrainian and European way); "12/5" is month/day in the US and day/month elsewhere,
         # so a slash date keeps both readings and differs from another date only when no reading matches
         return _dm({(a, b), (b, a)} if m.group(2) == "/" else {(a, b)})
-    m = re.match(r"(\d{1,2})\s+([a-z]{3})", s) or re.match(r"([a-z]{3})\w*\s+(\d{1,2})", s)
+    m = (re.match(r"(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?([a-z]+)", s)
+         or re.match(r"([a-z]+)\.?\s+(?:the\s+)?(\d{1,2})", s))
     if m:
         a, b = m.groups()
         day, mon = (a, b) if a.isdigit() else (b, a)
-        if mon[:3] in MONTHS:
-            return _dm({(int(day), MONTHS[mon[:3]])})
+        if mon in MONTHS:                               # the exact name or abbreviation
+            return _dm({(int(day), MONTHS[mon])})
     return None
 
 
