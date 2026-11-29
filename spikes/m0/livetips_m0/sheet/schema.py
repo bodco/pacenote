@@ -21,7 +21,8 @@ LEVELS = ("green", "yellow", "red", "unknown")
 DIFFS = ("new", "changed", "gone")
 SOURCE_TYPES = ("file", "folder_file", "gdoc", "gsheet", "gslides", "drive_file", "notion", "web", "web_page",
                 "linkedin", "linkedin_manual", "text", "prev_call", "tracker", "web_search", "crm", "project_state",
-                "digest", "transcript", "folder")      # 0.10.0 (Meeting Sheet, folders): folder
+                "digest", "transcript", "folder",      # 0.10.0 (Meeting Sheet, folders): folder
+                "evidence", "evidence_item")           # PB-53 G3: related evidence (parent row and its items)
 ACCESS = ("ok", "denied", "unsupported", "pending")
 FIX_ACTIONS = ("confirm_google", "connect_notion", "connect_google", "open_in_browser", "save_as_pdf", "paste_text",
                "fill_by_hand", "retry")
@@ -245,6 +246,13 @@ def _source(v, s, p):
         for k in ("days", "recent", "in_window", "searchable", "over_budget", "tokens"):
             v.typ(fo, k, int, f"{p}.folder")
         v.typ(fo, "fallback", bool, f"{p}.folder")
+    rd = s.get("read")               # PB-116: what was read of the source (full / cut / none with a why)
+    if rd is not None and v.obj(rd, f"{p}.read"):
+        v.enum(rd, "state", ("full", "cut", "none"), f"{p}.read")
+        for k in ("read", "total", "hidden"):        # hidden: hidden sheets skipped (round 3, owner 26.11)
+            v.typ(rd, k, int, f"{p}.read")
+        for k in ("unit", "why"):
+            v.typ(rd, k, str, f"{p}.read")
     v.enum(s, "access", ACCESS, p)
     v.enum(s, "fix_action", FIX_ACTIONS, p)
     v.enum(s, "used", USED, p)

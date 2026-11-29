@@ -68,10 +68,10 @@ def _when(sheet: dict) -> str:
 
 WORDS = {"en": {"conflict": "sources disagree", "stale": "old", "needs_check": "check", "not_found": "Not found",
                 "goal": "Goal", "sources": "Sources", "owner": "owner", "lead": "lead", "none": "Not found yet.", "was": "was",
-                "questions": "Questions to ask", "verbatimFailed": "Not copied"},
+                "questions": "Questions to ask", "verbatimFailed": "Not copied", "ask_on_call": "Unknown, ask on the call"},
          "uk": {"conflict": "джерела розходяться", "stale": "застаріло", "needs_check": "перевірити", "not_found": "Не знайдено",
                 "goal": "Мета", "sources": "Джерела", "owner": "відповідальний", "lead": "веде", "none": "Поки нічого не знайдено.", "was": "було",
-                "questions": "Питання", "verbatimFailed": "Не скопійовано"}}
+                "questions": "Питання", "verbatimFailed": "Не скопійовано", "ask_on_call": "Невідомо, спитайте на дзвінку"}}
 _LANG = ["en"]
 
 
@@ -122,7 +122,10 @@ def render_md(sheet: dict, for_brief: bool = False) -> str:
             dec = [f for b in blocks if b["type"] == "best_outcome" for f in b.get("facts") or [] if _live(f)]
             if dec:
                 lines += ["", "**Decisions to obtain:** " + " ".join(f"({chr(97 + i)}) {f['text']}" for i, f in enumerate(dec[:6]))]
-        qs = [f for b in blocks if b["type"] == "questions" for f in b.get("facts") or [] if _live(f)]
+        # PB-112 (review round 1): the method's questions (q-method-*) stay out of this plain list, like the Gaps rows
+        # below: brief_covers() would take a client question as answered; the window has them from the sheet
+        qs = [f for b in blocks if b["type"] == "questions" for f in b.get("facts") or [] if _live(f)
+              and not str(f.get("id", "")).startswith("q-method-")]
         if qs and agenda_type(sheet) != "questions":      # 0.10.0 (hardening): already the checklist above
             # 0.10.0 (round 2): a plain list, not checkboxes: the window ticks them in the questions checklist only
             lines += ["", "## " + _w("questions")] + [f"- {f['text']}" for f in qs]
@@ -143,6 +146,13 @@ def render_md(sheet: dict, for_brief: bool = False) -> str:
             continue
         facts = b.get("facts") or []
         shown = [f for f in facts if _live(f) or f.get("status") == "not_found"]
+        if for_brief and b["type"] == "gaps":
+            # PB-112 (review round 1): the method's Gaps rows (with the question to ask) stay out of the live brief:
+            # brief_covers() would take a client question as answered when the brief holds only the question
+            rest = [f for f in shown if not str(f.get("id", "")).startswith("f-gap-crit-")]
+            if shown and not rest:
+                continue                 # only the method's rows: no empty "Gaps" heading (Sales off never gets here)
+            shown = rest
         if not shown and b.get("only_if_data"):
             continue
         if b["type"] == "header" and sheet.get("goal"):
@@ -167,6 +177,11 @@ def render_md(sheet: dict, for_brief: bool = False) -> str:
             # not "Budget: Not found: Not found".
             if nf and is_placeholder(txt):
                 nf, txt = _w("not_found"), ""
+            ask = (f.get("value") or {}).get("ask")
+            if nf and ask and not for_brief:
+                # PB-112 (SX5): a criterion of the call's method nobody knows yet is a question, never "Not found"
+                # (the PM's sheet; the live brief keeps the Sales-off line, without the question, see above)
+                nf, txt = _w("ask_on_call") + ": ", str(ask)
             lines.append(f"- {lab}{nf}{txt}{lvl}{own}{_mark(f.get('status', ''))}{_cite(sheet, f.get('source_ids') or [])}"
                          + ("" if for_brief else _was(sheet, f)))
     rd = sheet.get("readiness") or {}
@@ -296,23 +311,46 @@ def slides(sheet: dict) -> Optional[dict]:
     return res
 
 
+def _agenda(sheet: dict) -> List[dict]:
+    return [{"id": agenda_id(f), "text": f["text"], "label": f.get("label", ""), "owner": (f.get("value") or {}).get("owner", ""),
+             "kind": b["type"]} for b in sheet.get("blocks") or [] if b["type"] == agenda_type(sheet) and b.get("visible", True)
+            for f in b.get("facts") or [] if _live(f)]
+
+
+def _text(obj) -> str:
+    return obj if isinstance(obj, str) else json.dumps(obj, ensure_ascii=False, indent=1)
+
+
+def rewrite(sheet: dict, base: str, write) -> List[str]:
+    """PB-53 G3 S5: the derived files of a sheet whose facts were removed after a revoke, written again from the
+    cleaned sheet with `write(path, text)` (temp file and rename). Only files the build wrote are rewritten; an agenda
+    left empty is removed (the build writes none then). The slides come from the deck, not from facts: untouched."""
+    out = []
+    for suffix, obj in ((".brief.md", render_md(sheet, for_brief=True)), (".cards.json", cards(sheet)),
+                        (".facts.json", facts(sheet)), (".agenda.json", _agenda(sheet))):
+        p = CL.sidecar(base, suffix)
+        if not p.exists():
+            continue
+        if suffix == ".agenda.json" and not obj:
+            p.unlink()
+        else:
+            write(p, _text(obj))
+        out.append(str(p))
+    return out
+
+
 def derive(sheet: dict, base: str) -> List[str]:
     """Writes the live files next to the sheet; returns the paths written."""
     written = []
     def put(suffix, obj):
         p = str(CL.sidecar(base, suffix))
         Path(p).parent.mkdir(parents=True, exist_ok=True)
-        if isinstance(obj, str):
-            Path(p).write_text(obj, encoding="utf-8")
-        else:
-            Path(p).write_text(json.dumps(obj, ensure_ascii=False, indent=1), encoding="utf-8")
+        Path(p).write_text(_text(obj), encoding="utf-8")
         written.append(p)
     put(".brief.md", render_md(sheet, for_brief=True))
     put(".cards.json", cards(sheet))
     put(".facts.json", facts(sheet))
-    ag = [{"id": agenda_id(f), "text": f["text"], "label": f.get("label", ""), "owner": (f.get("value") or {}).get("owner", ""),
-           "kind": b["type"]} for b in sheet.get("blocks") or [] if b["type"] == agenda_type(sheet) and b.get("visible", True)
-          for f in b.get("facts") or [] if _live(f)]
+    ag = _agenda(sheet)
     if ag:
         put(".agenda.json", ag)
     sl = slides(sheet)

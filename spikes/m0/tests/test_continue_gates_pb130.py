@@ -143,7 +143,17 @@ def test_the_check_catches_main_gates_missing_on_continue():
         if let e = CallEngine.shared.continueCall(signInRequired: { self.gatedToSignIn() }, onReady: { _ in }) { _ = e }
     }
     '''
-    miss = missing_on_continue(main_like, (SRC / "CallEngineContinue.swift").read_text())
+    # this branch's Continue path before main was merged (fix round 9): only the module, sign-in and readiness gates
+    continue_before_merge = '''
+    @MainActor func continueCall(signInRequired: () -> Bool, onReady: @escaping (EngineStatus) -> Void) -> String? {
+        if let key = ResumableCall.startGate(liveTipsAllowed: ModuleGate.allow("live_tips"), signInRequired: signInRequired) {
+            return L(key)
+        }
+        switch readiness() { default: break }
+        return nil
+    }
+    '''
+    miss = missing_on_continue(main_like, continue_before_merge)
     assert [m.split(" (")[0] for m in miss] == ["CallStartState.shared.starting", "holdStart()", "MeetingCallLock.acquire"], miss
 
 

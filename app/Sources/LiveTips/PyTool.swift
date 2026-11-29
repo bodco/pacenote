@@ -6,15 +6,23 @@ import LiveTipsCore
 /// module prints one JSON object.
 @MainActor
 enum PyTool {
-    static func run(_ module: String, _ args: [String], notion: Bool = false, needsAI: Bool = true, done: @escaping ([String: Any]) -> Void) {
-        guard notion else { launch(module, args, notionToken: nil, needsAI: needsAI, done: done); return }
+    /// PB-64: `launcher` starts the process instead of `run()` (main thread, at the real launch, after the Notion token
+    /// check); false: not started, `done` gets ok false and stopped true.
+    /// With no `launcher` given, the one of `RegenerateLaunch.$scoped` (Regenerate's Notion page write), taken here, before the token check.
+    typealias Launcher = RegenerateLaunch.Launcher
+
+    static func run(_ module: String, _ args: [String], notion: Bool = false, needsAI: Bool = true, launcher: Launcher? = nil,
+                    done: @escaping ([String: Any]) -> Void) {
+        let launcher = RegenerateLaunch.resolve(launcher)
+        guard notion else { launch(module, args, notionToken: nil, needsAI: needsAI, launcher: launcher, done: done); return }
         // INT S3: the OAuth token is checked (and refreshed on a 401) before the child gets it
         NotionAuth.ensureFresh { tok in
-            MainActor.assumeIsolated { launch(module, args, notionToken: tok ?? "", needsAI: needsAI, done: done) }
+            MainActor.assumeIsolated { launch(module, args, notionToken: tok ?? "", needsAI: needsAI, launcher: launcher, done: done) }
         }
     }
 
-    private static func launch(_ module: String, _ args: [String], notionToken: String?, needsAI: Bool, done: @escaping ([String: Any]) -> Void) {
+    private static func launch(_ module: String, _ args: [String], notionToken: String?, needsAI: Bool, launcher: Launcher? = nil,
+                               done: @escaping ([String: Any]) -> Void) {
         let notion = notionToken != nil
         let c = AppConfig.load(from: AppPaths.config)
         guard !c.engine.sidecarPython.isEmpty, !c.engine.sidecarDir.isEmpty else {
@@ -52,7 +60,11 @@ enum PyTool {
                 ?? ["ok": false, "error": L("py.failed")]
             DispatchQueue.main.async { MainActor.assumeIsolated { done(obj) } }
         }
-        do { try p.run() } catch { done(["ok": false, "error": error.localizedDescription]) }
+        do {
+            if let launcher {
+                guard try launcher(p) else { done(["ok": false, "error": "", "stopped": true]); return }
+            } else { try p.run() }
+        } catch { done(["ok": false, "error": error.localizedDescription]) }
     }
 
     /// The core settings the recorder uses (me_label: how the PM's lines are labelled in the transcripts).

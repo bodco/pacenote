@@ -5,7 +5,8 @@ import re
 from pathlib import Path
 
 # 2026-11-18 (redesign block 1): the Classic values live in PNTheme.classic (PNTheme.swift): `pending: p(0xE8590C, 0xFFA940)`.
-THEME = Path(__file__).absolute().parents[2] / "app" / "Sources" / "LiveTips" / "PNTheme.swift"
+# PB-144: PNTheme.swift is in the PacenoteDesign package.
+THEME = Path(__file__).absolute().parents[2] / "Packages" / "PacenoteDesign" / "Sources" / "PacenoteDesign" / "PNTheme.swift"
 
 
 def colors(name):

@@ -1,0 +1,194 @@
+{
+  "_about": "PB-132: provider error bodies for no credit, quota reached, a rejected key and passing errors, run through each real provider (tests/test_no_credit_pb132.py). Two parts. 'recorded': the bodies and texts the providers really send, each with its source (provider docs, the providers' own SDK or CLI issue threads, Google's forum threads with the real body; checked by the orchestrator on 26.11 with web access) and 'verified': true; a field the source does not give is named in 'note'. 'regression': hand-written inputs that are NOT provider recordings and prove nothing about provider wording; they only pin rules the reviews asked for (a per-minute Gemini limit is a passing error, billing words in a 400 or 503 are not no credit, a Claude account rate limit is not the plan limit). Anything not in 'recorded' stays an unknown error: it never marks an AI out or shows a warning.",
+  "recorded": {
+    "anthropic": {
+      "credit_balance_too_low": {
+        "status": 400,
+        "body": {"type": "error", "error": {"type": "invalid_request_error", "message": "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."}},
+        "expect": "credit",
+        "verified": true,
+        "source": "https://github.com/anthropics/anthropic-sdk-typescript/issues/618 and https://github.com/anthropics/claude-code/issues/867 (the real 400 body); https://code.claude.com/docs/en/errors lists 'Credit balance is too low'"
+      },
+      "billing_error": {
+        "status": 402,
+        "body": {"type": "error", "error": {"type": "billing_error", "message": "Billing error."}},
+        "expect": "credit",
+        "verified": true,
+        "source": "https://platform.claude.com/docs/en/api/errors (402 billing_error)",
+        "note": "status and type from the docs; the message is not given there and is not read"
+      }
+    },
+    "openai": {
+      "insufficient_quota": {
+        "status": 429,
+        "body": {"error": {"message": "You exceeded your current quota, please check your plan and billing details.", "type": "insufficient_quota", "param": null, "code": "insufficient_quota"}},
+        "expect": "credit",
+        "verified": true,
+        "source": "https://developers.openai.com/api/docs/guides/error-codes and https://help.openai.com/en/articles/5955604"
+      },
+      "credit_balance_exhausted": {
+        "status": 429,
+        "body": {"error": {"message": "You exceeded your current quota, please check your plan and billing details.", "type": "insufficient_quota", "param": null, "code": "credit_balance_exhausted"}},
+        "expect": "credit",
+        "verified": true,
+        "source": "https://developers.openai.com/api/docs/guides/error-codes (type insufficient_quota, code credit_balance_exhausted: no prepaid credits)",
+        "note": "the message is the guide's quota text; only the type and code are read"
+      },
+      "organization_usage_limit_exceeded": {
+        "status": 429,
+        "body": {"error": {"message": "You exceeded your current quota, please check your plan and billing details.", "type": "insufficient_quota", "param": null, "code": "organization_usage_limit_exceeded"}},
+        "expect": "credit",
+        "verified": true,
+        "source": "https://developers.openai.com/api/docs/guides/error-codes (type insufficient_quota, code organization_usage_limit_exceeded)",
+        "note": "the message is the guide's quota text; only the type and code are read"
+      },
+      "rate_limit_exceeded": {
+        "status": 429,
+        "body": {"error": {"message": "Rate limit reached for requests", "type": "requests", "param": null, "code": "rate_limit_exceeded"}},
+        "expect": null,
+        "verified": true,
+        "source": "https://developers.openai.com/api/docs/guides/error-codes (a plain 429 rate_limit_exceeded is a rate limit, not no credit)",
+        "note": "only the code rate_limit_exceeded is verified; the message and the type are not from a source and are not read"
+      }
+    },
+    "gemini": {
+      "prepaid_credit_depleted": {
+        "status": 429,
+        "body": {"error": {"code": 429, "message": "Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay.", "status": "RESOURCE_EXHAUSTED"}},
+        "expect": "credit",
+        "verified": true,
+        "source": "https://discuss.ai.google.dev/t/169511, https://discuss.ai.google.dev/t/169541, https://discuss.ai.google.dev/t/185524 (the real body; the owner's case of 26.11)"
+      },
+      "prepaid_credit_depleted_402": {
+        "status": 402,
+        "body": {"error": {"code": 402, "message": "Your prepayment credits are depleted. Please go to AI Studio at https://ai.studio/projects to manage your project and billing. Learn more at https://ai.google.dev/gemini-api/docs/billing#prepay."}},
+        "expect": "credit",
+        "verified": true,
+        "source": "https://discuss.ai.google.dev/t/169511, /169541, /185524: some accounts get code 402 with the same message",
+        "note": "the threads give no status string for the 402"
+      },
+      "quota_exceeded": {
+        "status": 429,
+        "body": {"error": {"code": 429, "message": "You exceeded your current quota, please check your plan and billing details.", "status": "RESOURCE_EXHAUSTED"}},
+        "expect": "quota",
+        "verified": true,
+        "source": "https://discuss.ai.google.dev/t/169511, /169541, /185524: a RESOURCE_EXHAUSTED 429 with 'exceeded your current quota' is a quota limit, shown as 'quota reached', not 'no credit'",
+        "note": "the threads record the prepaid message; this quota rule and its wording are the orchestrator's verified facts of 26.11, not a body copied from a thread"
+      }
+    },
+    "claude_account": {
+      "credit_balance": {"text": "ClaudeCode: Credit balance is too low", "expect": "credit", "verified": true,
+                         "source": "https://code.claude.com/docs/en/errors ('Credit balance is too low')"},
+      "hit_usage_limit": {"text": "ClaudeCode: You've hit your usage limit", "expect": "limit", "verified": true,
+                          "source": "the installed Claude Code CLI 2.1.331 (its template \"You've hit your <name>\" called with \"usage limit\", found in its binary)"},
+      "hit_session_limit": {"text": "ClaudeCode: You've hit your session limit", "expect": "limit", "verified": true,
+                            "source": "the installed Claude Code CLI 2.1.331 (exact string, found in its binary)"},
+      "out_of_usage_credits": {"text": "ClaudeCode: You're out of usage credits", "expect": "limit", "verified": true,
+                               "source": "the installed Claude Code CLI 2.1.331 (exact string in its list of limit messages)"},
+      "org_out_of_usage": {"text": "ClaudeCode: Your org is out of usage · add funds to continue", "expect": "limit", "verified": true,
+                           "source": "the installed Claude Code CLI 2.1.331 (exact string in its list of limit messages)"}
+    }
+  },
+  "regression": {
+    "anthropic": {
+      "authentication_error": {
+        "status": 401,
+        "body": {"type": "error", "error": {"type": "authentication_error", "message": "invalid x-api-key"}},
+        "expect": "auth"
+      },
+      "rate_limit_error": {
+        "status": 429,
+        "body": {"type": "error", "error": {"type": "rate_limit_error", "message": "Number of request tokens has exceeded your per-minute rate limit"}},
+        "expect": null
+      },
+      "overloaded_error": {
+        "status": 529,
+        "body": {"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}},
+        "expect": null
+      },
+      "bad_request_naming_billing": {
+        "status": 400,
+        "body": {"type": "error", "error": {"type": "invalid_request_error", "message": "Billing is not set up for this org."}},
+        "expect": null
+      }
+    },
+    "openai": {
+      "invalid_api_key": {
+        "status": 401,
+        "body": {"error": {"message": "Incorrect API key provided", "type": "invalid_request_error", "param": null, "code": "invalid_api_key"}},
+        "expect": "auth"
+      }
+    },
+    "gemini": {
+      "daily_quota": {
+        "status": 429,
+        "body": {"error": {"code": 429, "message": "Quota exceeded.", "status": "RESOURCE_EXHAUSTED", "details": [{"@type": "type.googleapis.com/google.rpc.QuotaFailure", "violations": [{"quotaMetric": "generativelanguage.googleapis.com/generate_content_free_tier_requests", "quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]}]}},
+        "expect": "quota"
+      },
+      "per_minute_rate_limit": {
+        "status": 429,
+        "body": {"error": {"code": 429, "message": "You exceeded your current quota, please check your plan and billing details.", "status": "RESOURCE_EXHAUSTED", "details": [{"@type": "type.googleapis.com/google.rpc.QuotaFailure", "violations": [{"quotaMetric": "generativelanguage.googleapis.com/generate_content_paid_tier_input_token_count", "quotaId": "GenerateContentPaidTierInputTokensPerModelPerMinute"}]}]}},
+        "expect": null
+      },
+      "per_minute_with_reason": {
+        "status": 429,
+        "body": {"error": {"code": 429, "message": "Resource has been exhausted (e.g. check quota).", "status": "RESOURCE_EXHAUSTED", "details": [{"@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": "RESOURCE_QUOTA_EXCEEDED", "domain": "googleapis.com"}, {"@type": "type.googleapis.com/google.rpc.QuotaFailure", "violations": [{"quotaMetric": "generativelanguage.googleapis.com/generate_content_paid_tier_requests", "quotaId": "GenerateRequestsPerMinutePerProjectPerModel"}]}]}},
+        "expect": null
+      },
+      "per_minute_reason_quota_exceeded": {
+        "status": 429,
+        "body": {"error": {"code": 429, "message": "Quota exceeded for quota metric 'Generate Content requests' and limit 'per minute'.", "status": "RESOURCE_EXHAUSTED", "details": [{"@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": "QUOTA_EXCEEDED", "domain": "googleapis.com"}]}},
+        "expect": null
+      },
+      "per_minute_with_billing_words": {
+        "status": 429,
+        "body": {"error": {"code": 429, "message": "Check your billing account or prepaid plan.", "status": "RESOURCE_EXHAUSTED", "details": [{"@type": "type.googleapis.com/google.rpc.QuotaFailure", "violations": [{"quotaMetric": "generativelanguage.googleapis.com/generate_content_paid_tier_requests", "quotaId": "GenerateRequestsPerMinutePerProjectPerModel"}]}]}},
+        "expect": null
+      },
+      "daily_and_per_minute": {
+        "status": 429,
+        "body": {"error": {"code": 429, "message": "Quota exceeded.", "status": "RESOURCE_EXHAUSTED", "details": [{"@type": "type.googleapis.com/google.rpc.QuotaFailure", "violations": [{"quotaMetric": "generativelanguage.googleapis.com/generate_content_paid_tier_requests", "quotaId": "GenerateRequestsPerMinutePerProjectPerModel"}, {"quotaMetric": "generativelanguage.googleapis.com/generate_content_paid_tier_requests", "quotaId": "GenerateRequestsPerDayPerProjectPerModel"}]}]}},
+        "expect": "quota"
+      },
+      "zero_limit_per_minute": {
+        "status": 429,
+        "body": {"error": {"code": 429, "message": "Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 0, model: gemini-x", "status": "RESOURCE_EXHAUSTED", "details": [{"@type": "type.googleapis.com/google.rpc.QuotaFailure", "violations": [{"quotaMetric": "generativelanguage.googleapis.com/generate_content_free_tier_requests", "quotaId": "GenerateRequestsPerMinutePerProjectPerModel-FreeTier"}]}]}},
+        "expect": "quota"
+      },
+      "daily_named_daily": {
+        "status": 429,
+        "body": {"error": {"code": 429, "message": "Quota exceeded.", "status": "RESOURCE_EXHAUSTED", "details": [{"@type": "type.googleapis.com/google.rpc.QuotaFailure", "violations": [{"quotaMetric": "generativelanguage.googleapis.com/generate_content_requests", "quotaId": "GenerateRequestsDailyPerProjectPerModel"}]}]}},
+        "expect": "quota"
+      },
+      "billing_off": {
+        "status": 400,
+        "body": {"error": {"code": 400, "message": "Please enable billing on your project.", "status": "FAILED_PRECONDITION"}},
+        "expect": "credit"
+      },
+      "server_error_with_billing_words": {
+        "status": 503,
+        "body": {"error": {"code": 503, "message": "The service is unavailable. Check your billing account if this persists.", "status": "UNAVAILABLE"}},
+        "expect": null
+      },
+      "bad_argument_with_prepaid_words": {
+        "status": 400,
+        "body": {"error": {"code": 400, "message": "Invalid argument: prepayment credits are depleted field is not supported.", "status": "INVALID_ARGUMENT"}},
+        "expect": null
+      },
+      "permission_denied": {
+        "status": 403,
+        "body": {"error": {"code": 403, "message": "Method doesn't allow unregistered callers.", "status": "PERMISSION_DENIED"}},
+        "expect": "auth"
+      }
+    },
+    "claude_account": {
+      "usage_limit": {"text": "ClaudeCode: You've hit your limit · resets 3pm (Europe/Kyiv)", "expect": "limit"},
+      "rate_limit_429": {"text": "ClaudeCode: API Error: 429 rate limit exceeded", "expect": null},
+      "context_limit": {"text": "ClaudeCode: prompt is too long: context limit", "expect": null}
+    },
+    "chatgpt_account": {
+      "usage_limit": {"text": "Codex: usage limit reached (try again at 12:48 PM)", "expect": "limit"},
+      "rate_limit": {"text": "Codex: stream error: rate limit reached, retrying", "expect": null}
+    }
+  }
+}

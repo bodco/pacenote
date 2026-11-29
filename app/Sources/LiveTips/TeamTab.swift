@@ -147,12 +147,21 @@ struct TeamView: View {
     @ObservedObject var store = TeamStore.shared
     @ObservedObject var acct = PacenoteAccount.shared
     @ObservedObject var nav = HomeNav.shared
+    @Environment(\.pnTheme) private var t
 
     private var scr: String {
         store.mode == .overview ? "team_overview" : (store.hits != nil ? "team_search" : "team_calls")
     }
 
     var body: some View {
+        Group {
+            if t.style == .volya { volyaBody } else { standardBody }      // PB-77: Volya/VolyaTeam.swift
+        }
+        .task { await store.start() }
+        .trackScreen(scr, o: store.orgID)
+    }
+
+    private var standardBody: some View {
         VStack(alignment: .leading, spacing: 0) {
             header.padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 10)
             filters.padding(.horizontal, 20).padding(.bottom, 10)
@@ -171,8 +180,6 @@ struct TeamView: View {
             }
         }
         .background(PN.C.bg)
-        .task { await store.start() }
-        .trackScreen(scr, o: store.orgID)
     }
 
     private var header: some View {
@@ -195,9 +202,9 @@ struct TeamView: View {
         }
     }
 
-    private func reload() { Task { await store.reload() } }
+    func reload() { Task { await store.reload() } }
 
-    private var filters: some View {
+    var filters: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 Picker(L("team.f.period"), selection: $store.period) {
@@ -279,6 +286,9 @@ struct TeamView: View {
                 empty(L("team.empty"))
             } else {
                 List {
+                    // PB-113 (SX6): plan vs fact of the sales calls per rep, by week (from the loaded calls)
+                    let trend = TeamCalls.salesTrend(store.items)
+                    if !trend.isEmpty { TeamSalesTrendView(trend: trend) }
                     ForEach(store.items) { i in
                         TeamCallRow(item: i).contentShape(Rectangle())
                             .onTapGesture { open(i, section: "summary", from: "team_calls") }
@@ -322,7 +332,7 @@ struct TeamView: View {
         }
     }
 
-    private func open(_ i: TeamCalls.Item, section: String, from: String) {
+    func open(_ i: TeamCalls.Item, section: String, from: String) {
         AnalyticsTracker.shared.action("open_team_call", scr: from, o: store.orgID)
         nav.open(.teamCall(store.orgID, i.id, section))
     }
@@ -350,6 +360,9 @@ struct TeamCallRow: View {
             }
             Spacer()
             HStack(spacing: 6) {
+                if let s = item.salesShare {      // PB-113 (SX6)
+                    Text(L("team.sales.share", ["share": SalesScore.percent(s)])).help(L("team.sales.share.help"))
+                }
                 if item.hasSheet { Image(systemName: "doc.text").help(L("team.mark.sheet")).accessibilityLabel(L("team.mark.sheet")) }
                 if item.hasRecording { Image(systemName: "video").help(L("team.mark.rec")).accessibilityLabel(L("team.mark.rec")) }
                 if item.hasSummary { Image(systemName: "text.alignleft").help(L("team.mark.summary")).accessibilityLabel(L("team.mark.summary")) }
@@ -358,6 +371,27 @@ struct TeamCallRow: View {
             .font(PN.Font.caption).foregroundStyle(PN.C.text3)
         }
         .padding(.vertical, 3)
+    }
+}
+
+/// PB-113 (SX6): per rep, plan vs fact of the sales calls in the loaded list: the mean and the mean by week, oldest
+/// first. Facts of the calls against the method, not a rating of the person (rules/sales.yaml > after_call > team).
+struct TeamSalesTrendView: View {
+    let trend: [TeamCalls.SalesTrend]
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(L("team.sales.trend")).pnSection().foregroundStyle(PN.C.text)
+            ForEach(trend) { r in
+                HStack(spacing: 8) {
+                    Text(r.name.isEmpty ? L("team.someone") : r.name).font(PN.Font.body).foregroundStyle(PN.C.text)
+                    Text(L("team.sales.trend.row", ["share": SalesScore.percent(r.share), "calls": "\(r.calls)",
+                                                    "weeks": r.weeks.map { String($0.week.suffix(3)) + " " + SalesScore.percent($0.share) }.joined(separator: " > ")]))
+                        .font(PN.Font.caption).foregroundStyle(PN.C.text2)
+                }
+            }
+            Text(L("team.sales.trend.note")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.vertical, 6)
     }
 }
 
@@ -449,7 +483,10 @@ struct TeamCallPage: View {
     @State private var detail: TeamCalls.Detail?
     @State private var problem: String?
 
-    private let sections = ["summary", "decisions", "tasks", "risks", "sheet", "people"]
+    /// PB-113 (SX6): a sales call also has its scorecard
+    private func sections(_ d: TeamCalls.Detail) -> [String] {
+        ["summary", "decisions", "tasks", "risks", "sheet", "people"] + (d.sales == nil ? [] : ["sales"])
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -459,7 +496,7 @@ struct TeamCallPage: View {
                     Text(L("team.private.page")).font(PN.Font.body).foregroundStyle(PN.C.text2).padding(20)
                     Spacer()
                 } else {
-                    PNSegmented(selection: $section, options: sections.map { ($0, L("team.sec." + $0)) })
+                    PNSegmented(selection: $section, options: sections(d).map { ($0, L("team.sec." + $0)) })
                         .labelsHidden().padding(.horizontal, 20).padding(.bottom, 8)
                     Divider()
                     ScrollView { content(d).frame(maxWidth: .infinity, alignment: .leading).padding(20) }
@@ -524,6 +561,8 @@ struct TeamCallPage: View {
         case "risks": lines(d.risks)
         case "sheet": sheet(d.sheet)
         case "people": people(d)
+        case "sales":
+            if let c = d.sales { TeamSalesCard(card: c) } else { muted(L("team.none")) }
         default:
             if d.summary.isEmpty { muted(L("team.none")) } else {
                 Text((try? AttributedString(markdown: d.summary, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
@@ -582,6 +621,52 @@ struct TeamCallPage: View {
                     .font(PN.Font.caption).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+}
+
+/// PB-113 (SX6): the scorecard of a colleague's sales call, read only: each criterion's score 0/1/2 (N/A when
+/// skipped) with its short quote (at most 20 words, D49) and time, plan vs fact, the next step's state and the kinds
+/// of the deal risks.
+struct TeamSalesCard: View {
+    let card: SalesScore.Card
+    @ObservedObject private var sm = SalesMethods.shared
+    var body: some View {
+        let method = sm.methods.first { $0.key == card.method }
+        let p = card.plan
+        VStack(alignment: .leading, spacing: 8) {
+            Text(L("team.sales.method", ["method": method?.name ?? card.method.uppercased()])).pnSection()
+            ForEach(Array(card.rows.enumerated()), id: \.offset) { _, r in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(head(r, method)).font(PN.Font.body)
+                    if !r.quote.isEmpty {
+                        Text(quote(r)).font(PN.Font.caption).foregroundStyle(PN.C.text2).textSelection(.enabled)
+                    }
+                }
+            }
+            Divider()
+            Text(p.has ? L("sales.planFact", ["share": SalesScore.percent(p.share), "planned": "\(p.planned)", "covered": "\(p.covered)",
+                                             "partly": "\(p.partly)", "bonus": "\(p.bonus)"]) : L("sales.noPlan"))
+                .font(PN.Font.caption).foregroundStyle(PN.C.text2)
+            Text(L("team.sales.next." + (["set", "no_owner", "no_date"].contains(card.nextStep) ? card.nextStep : "none")))
+                .font(PN.Font.caption).foregroundStyle(card.nextStep == "set" ? PN.C.text2 : PN.C.onMe)
+            if !card.risks.isEmpty {        // kinds only: the part carries no names or texts with them
+                Text(L("team.sales.risks")).font(PN.Font.caption).foregroundStyle(PN.C.text)
+                ForEach(card.risks, id: \.self) { k in
+                    Text(L("team.sales.risk." + k)).font(PN.Font.caption).foregroundStyle(PN.C.onMe)
+                }
+            }
+        }
+        .onAppear { sm.load() }
+    }
+
+    private func head(_ r: SalesScore.Row, _ m: SalesMethods.Method?) -> String {
+        let name: String = m?.criteria.first(where: { $0.key == r.key })?.name ?? r.key
+        let score: String = r.score.map { L("sales.score", ["score": "\($0)"]) } ?? L("sales.score.na")
+        return name + ": " + score
+    }
+
+    private func quote(_ r: SalesScore.Row) -> String {
+        "\u{201C}" + r.quote + "\u{201D}" + (r.t.isEmpty ? "" : " " + String(r.t.prefix(8)))
     }
 }
 

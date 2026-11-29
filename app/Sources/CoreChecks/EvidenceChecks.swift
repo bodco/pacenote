@@ -387,3 +387,54 @@ func evidenceS5PB88() {
     }
     expect((en["mem.consent.noEstimate"] ?? "").contains("{provider}") && (en["mem.consent"] ?? "").contains("{range}"), "S5: the consent line names the provider and the cost")
 }
+
+/// PB-54 G4: the live tips engine gets the flag and the project's uid only with the flag on (spec section 2).
+func evidenceLivePB54() {
+    var reg = ProjectRegistry()
+    var p = Project(name: "Northpoint", slug: "northpoint", root: "/w/Northpoint"); p.evidenceUid = "uid-n"
+    reg.projects = [p, Project(name: "Globex", slug: "globex", root: "/w/Globex")]
+    expect(EvidenceLive.sidecarBlock(flagOn: false, registry: reg, root: "/w/Northpoint") == nil, "G4: flag off: the engine config is unchanged")
+    let on = EvidenceLive.sidecarBlock(flagOn: true, registry: reg, root: "/w/Northpoint/")
+    expect((on?["features"] as? [String: Bool]) == ["evidence_store": true] && (on?["evidence"] as? [String: String]) == ["uid": "uid-n"],
+           "G4: flag on: the flag and the uid of the call's project")
+    expect(EvidenceLive.sidecarBlock(flagOn: true, registry: reg, root: "/w/Globex") == nil, "G4: a project without a uid: unchanged")
+    expect(EvidenceLive.sidecarBlock(flagOn: true, registry: reg, root: "") == nil, "G4: no project folder: unchanged")
+}
+
+/// PB-55 G5: callnotes gets the project memory block only with the flag on, and the call page reads ### What changed.
+func evidenceAfterPB55() {
+    var reg = ProjectRegistry()
+    var p = Project(name: "Northpoint", slug: "northpoint", root: "/w/Northpoint"); p.evidenceUid = "uid-n"
+    reg.projects = [p, Project(name: "Globex", slug: "globex", root: "/w/Globex")]
+    expect(EvidenceLive.notesArgs(flagOn: false, registry: reg, root: "/w/Northpoint").isEmpty, "G5: flag off: callnotes runs with the same arguments")
+    expect(EvidenceLive.notesArgs(flagOn: true, registry: reg, root: "/w/Globex").isEmpty, "G5: a project without a uid: unchanged")
+    let on = EvidenceLive.notesArgs(flagOn: true, registry: reg, root: "/w/Northpoint")
+    expect(on == ["--evidence", "{\"evidence\":{\"uid\":\"uid-n\"},\"features\":{\"evidence_store\":true}}"], "G5: flag on: the block of the call's project (\(on))")
+    let notes = """
+    ## Meeting notes
+    ### TL;DR
+    Pilot.
+    ### Action items
+    - [11:01:12] **David**: send Sarah the updated invoice export mockup
+    ### What changed
+    - [11:01:12] Updated, not new: «send Sarah the updated invoice export mockup» is the task «send Sarah the invoice export mockup» of 2026-11-11. Source: commitments register, line 6.
+    - May replace the decision «Globex export is CSV only»: «Globex export is CSV only, no PDF.» (from notes). Source: live/x.notes.md, line 9.
+    ### Unclear
+    - Sarah's last name
+
+    ## Topics
+    """
+    let m = MeetingNotes.parse(notes)
+    expect(m?.changed.count == 2 && m?.changed.first?.t == "11:01:12" && (m?.changed.first?.text ?? "").hasPrefix("Updated, not new: «")
+           && m?.changed.last?.t == "" && m?.actions.count == 1 && m?.unclear.count == 1, "G5: ### What changed is read with its times, the rest as before")
+    expect(MeetingNotes.parse(notes.replacingOccurrences(of: "### What changed", with: "### Something else"))?.changed.isEmpty == true,
+           "G5: notes without the section have no changes (flag off)")
+    let base = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    func load(_ l: String) -> [String: String] {
+        guard let d = try? Data(contentsOf: base.appendingPathComponent("Resources/i18n/\(l).json")),
+              let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return [:] }
+        return o.compactMapValues { $0 as? String }
+    }
+    let en = load("en"), uk = load("uk")
+    expect(en["page.mn.changed"] == "What changed" && uk["page.mn.changed"] == "Що змінилося", "G5: the block title in both catalogs")
+}

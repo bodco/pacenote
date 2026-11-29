@@ -44,6 +44,7 @@ import sys
 import tempfile
 import threading
 import time
+import unicodedata
 import urllib.request
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -70,7 +71,13 @@ from livetips_m0.evidence import store as ES  # noqa: E402
 from livetips_m0.evidence import topics as TP  # noqa: E402
 from livetips_m0.sheet import build as B  # noqa: E402
 from livetips_m0.sheet import lookup as LK  # noqa: E402
+from livetips_m0.sheet import prompt as PRM  # noqa: E402
 from livetips_m0.sheet import tracker as TR  # noqa: E402
+
+try:    # PB-53 S1: the product's related evidence (walk, seeds, select); the bench uses it as soon as it is there
+    from livetips_m0.evidence import related as REL  # noqa: E402
+except ImportError:
+    REL = None
 
 FIX = HERE / "fixtures"
 PROJECT = FIX / "northpoint"
@@ -80,7 +87,7 @@ GOLD2 = HERE / "gold_v2.yaml"
 OVERLAY = FIX / "v2"                    # gold v2 files over the northpoint copy, the register additions, the Tracker
 REVISIONS = FIX / "revisions"           # the revision states of section 14.1 and revisions.yaml
 EXTRACT = FIX / "extract"               # C's extraction fixture, <seg_hash>.json (recorded in S3)
-V2_DIRS = ("v2", "revisions", "extract", "topics")   # outside fixture_sha, so the v1 columns keep their hash
+V2_DIRS = ("v2", "revisions", "extract", "topics", "prep")   # outside fixture_sha, so the v1 columns keep their hash
 READY = {"S2"}          # the sub-tasks whose code C has: S3 adds "S3" with the extraction, S4 adds "S4" with topics
 MANIFEST = EXTRACT / "manifest.json"    # the recorded extraction fixture: gold sha256, route, model, calibration
 TOPICS = FIX / "topics"                 # S4: C's topic summaries, <sha256 of the request text>.json (--record-topics)
@@ -325,6 +332,21 @@ class VariantC(VariantB):
     name = "C"
     kinds = ("snippet", "claim", "edge")
 
+    def after_call(self, live: Path, call: str, notes: str, aliases: List[str], sheet: Optional[dict] = None) -> List[dict]:
+        """PB-55 G5: A's record_notes, then the strict join against the previous state of a store of this copy
+        (ingested before the call's notes reach the register; scope from the sheet, the call's own sources excluded)."""
+        from livetips_m0.evidence import after as G5
+        root = live.parent
+        self.after_stores = getattr(self, "after_stores", 0) + 1
+        st = ES.Store.open(uid="g0-g5-{}".format(self.after_stores), root=str(root))
+        IG.ingest(st, str(root), embedder=None, voices={}, quiet_s=0)
+        path = str(st.path)
+        st.close()
+        events = super().after_call(live, call, notes, aliases, sheet)
+        res = G5.reconcile(live, call, store_path=path, scope=CS.from_sheet(sheet), root=str(root), people={})
+        self.after_lines = res["lines"]
+        return events + res["events"]
+
 
 def variant(name: str):
     if name == "A":
@@ -373,7 +395,27 @@ def run_prep(v, t: dict, gold: dict, root: Path, site: str) -> dict:
             "_sheet": got["sheet"]}
 
 
-def run_live(v, t: dict, gold: dict, root: Path, sheet: Optional[dict]) -> dict:
+def g4_memory(t: dict, gold: dict, root: Path, sheet: Optional[dict], prefix: str):
+    """PB-54 G4: the call's project memory as the live engine holds it: a store of this copy, the snapshot the G3
+    build writes for the target call (for_build and write_snapshot, no model), loaded by evidence.live."""
+    from livetips_m0.evidence import live as LV
+    from livetips_m0.evidence import related as REL
+    st = ES.Store.open(uid="g0-g4-" + t["id"], root=str(root))
+    IG.ingest(st, str(root), embedder=None, voices={}, quiet_s=0)
+    path = str(st.path)
+    st.close()
+    req = build_req(t, gold, root, "")
+    req.update(features={"evidence_store": True}, evidence={"store": path}, sources=req["sources"][:1])
+    req = CS.with_scope(req)
+    out = REL.for_build(req, [], None, [])
+    REL.write_snapshot(out, {"id": "g4-" + t["id"], "sources": [dict(c) for c in out["children"]]}, B.base_of(req), str(root))
+    mem = LV.LiveMemory(path, REL.call_stem(req), scope=CS.from_sheet(sheet) or req.get("_client_scope"),
+                        call_prefix=prefix, config={"features": {"evidence_store": True}})
+    mem.load()
+    return mem
+
+
+def run_live(v, t: dict, gold: dict, root: Path, sheet: Optional[dict], g4: bool = False) -> dict:
     prefix = t["call"][: -len(".md")] + "."
     t0 = time.perf_counter()
     index = v.lookup_index(root, prefix, sheet)
@@ -381,12 +423,31 @@ def run_live(v, t: dict, gold: dict, root: Path, sheet: Optional[dict]) -> dict:
     top = int(gold.get("top", 3))
     tags = other_tags(t["client"], gold)
     rows, samples = [], []
+    mem = g4_memory(t, gold, root, sheet, prefix) if g4 else None
+    g4s: List[float] = []       # the same lookup plus the snapshot match, timed in the same loop (paired)
+    g4m: List[float] = []       # the snapshot match alone
+    g4bg: List[float] = []      # the background search(mode="live"), never on the request path
+    g4rows = []
     for q in t["live_questions"]:
         hits = []
         for _ in range(LOOKUP_REPS):
             s = time.perf_counter()
             hits = v.lookup(q["q"], root, prefix, sheet, index)
-            samples.append((time.perf_counter() - s) * 1000)
+            d = (time.perf_counter() - s) * 1000
+            samples.append(d)
+            if mem is not None:
+                s = time.perf_counter()
+                got = mem.passages(q["q"])
+                m = (time.perf_counter() - s) * 1000
+                g4m.append(m)
+                g4s.append(d + m)
+        if mem is not None:
+            s = time.perf_counter()
+            found = mem.search(q["q"])
+            g4bg.append((time.perf_counter() - s) * 1000)
+            texts = [x.get("uri", "") + " " + x.get("text", "") for x in got + found]
+            g4rows.append({"q": q["q"], "memory_items": len(got), "search_items": len(found),
+                           "leaks": [x for x in texts if any(tag in x.lower() for tag in tags)]})
         paths = [rel(h.get("path") or "", root) if h.get("path") else h.get("src", "") for h in hits[:top]]
         ok = any(any(e in p for e in q["expect"]) for p in paths)
         answer = any(has_phrase(h.get("text", ""), [q["answer"]]) for h in hits[:top])
@@ -401,7 +462,7 @@ def run_live(v, t: dict, gold: dict, root: Path, sheet: Optional[dict]) -> dict:
             "answer_text_rate": pct(text_ok, len(rows)), "answer_text": text_ok,
             "leaks": sum(len(r["leaks"]) for r in rows), "p50_ms": quantile(samples, 0.5),
             "p95_ms": quantile(samples, 0.95), "index_build_ms": round(build_ms, 1), "cold_ms": round(cold_ms, 1),
-            "_samples": samples}
+            "_samples": samples, **({"_g4": {"with": g4s, "memory": g4m, "background": g4bg, "rows": g4rows}} if g4 else {})}
 
 
 def matching(items: List[dict], match: List[str], status: str) -> List[dict]:
@@ -720,10 +781,13 @@ def new_segments(ctx: dict) -> int:
     return n
 
 
-def build_v2(base: Path, gold: dict, gold2: dict, scale: bool, embedder=None, after_pass=None) -> dict:
+def build_v2(base: Path, gold: dict, gold2: dict, scale: bool, embedder=None, after_pass=None,
+             extra: Optional[dict] = None) -> dict:
     """The gold v2 project and its store, pass by pass (gold_v2.yaml header): the base pass, the decision sidecars
     (*.notion.json) in a pass of their own on notes already ingested (spec 14.2 item 4), the revision states in
-    time order, the move, the deletions, the supersede override and the state-only pass through the CLI."""
+    time order, the move, the deletions, the supersede override and the state-only pass through the CLI.
+    extra (PB-53 S2, the prep gold only): {"files": dir, "dates": {...}} copied over the project before the base pass;
+    None for every gold v2 row, so their project is unchanged."""
     base.mkdir(parents=True, exist_ok=True)
     root = base / gold2["project"]
     shutil.copytree(PROJECT, root)
@@ -735,6 +799,12 @@ def build_v2(base: Path, gold: dict, gold2: dict, scale: bool, embedder=None, af
             dst = root / p.relative_to(OVERLAY / "files")
             dst.parent.mkdir(parents=True, exist_ok=True)
             dst.write_bytes(p.read_bytes())
+    if extra:
+        for p in sorted(Path(extra["files"]).rglob("*")):
+            if p.is_file():
+                dst = root / p.relative_to(extra["files"])
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_bytes(p.read_bytes())
     with (root / "live" / CM.FILE).open("a", encoding="utf-8") as f:
         f.write((OVERLAY / "register-extra.jsonl").read_text(encoding="utf-8"))
     gen: Dict[str, dict] = {}
@@ -746,6 +816,7 @@ def build_v2(base: Path, gold: dict, gold2: dict, scale: bool, embedder=None, af
             p.write_text(text, encoding="utf-8")
     dates = {str(k): str(v) for k, v in (gold.get("file_dates") or {}).items()}
     dates.update({str(k): str(v) for k, v in (gold2.get("file_dates") or {}).items()})
+    dates.update({str(k): str(v) for k, v in ((extra or {}).get("dates") or {}).items()})
     set_dates(root, dates)
     tracker = base / "tracker.json"
     tracker.write_bytes((OVERLAY / "tracker.json").read_bytes())
@@ -802,13 +873,16 @@ def build_v2(base: Path, gold: dict, gold2: dict, scale: bool, embedder=None, af
     return ctx
 
 
-def replay_fixture(ctx: dict, fixture_dir: Path, small: bool) -> dict:
+def replay_fixture(ctx: dict, fixture_dir: Path, small: bool, trusted: frozenset = frozenset()) -> dict:
     """C's extraction (spec section 14.1): every segment of every revision to extract, keyed by its content-only
     seg_hash, replayed from fixture_dir/<seg_hash>.json through store.apply_extraction. Hits and misses are counted;
     a recorded fixture with a miss on the small set fails the run as "fixture stale" (a chunker, segmenter or client
-    label change moved seg_hash). No file at all = not recorded yet (S3 records it): C runs on its deterministic part."""
+    label change moved seg_hash). No file at all = not recorded yet (S3 records it): C runs on its deterministic part.
+    trusted (PB-53 S2): seg_hashes whose file the bench itself wrote from an authored source checked elsewhere (the
+    prep overlay); they need no gold manifest, and they alone do not make the fixture "recorded"."""
     st = ctx["store"]
-    recorded = fixture_dir.is_dir() and any(p.name != "manifest.json" for p in fixture_dir.glob("*.json"))
+    recorded = fixture_dir.is_dir() and any(p.name != "manifest.json" and p.stem not in trusted
+                                            for p in fixture_dir.glob("*.json"))
     manifest = fixture_dir / "manifest.json"
     gold_checked = False
     if recorded and manifest.is_file() and ctx.get("gold_sha256"):
@@ -839,7 +913,7 @@ def replay_fixture(ctx: dict, fixture_dir: Path, small: bool) -> dict:
             tokens += int(data.get("out_tokens") or 0)
             if "answers" in data:
                 # S3: raw model output (reviewed by deletion only) through the same validator as the worker
-                if not gold_checked:
+                if not gold_checked and seg["seg_hash"] not in trusted:
                     raise SystemExit("G0 C: gold unverifiable: the extraction fixture has recorded answers but no "
                                      "manifest.json with the gold v2 sha256; re-record it (run.py --extract <route>)")
                 view = EX.segment_view(st, r["id"], seg)
@@ -1061,10 +1135,26 @@ def own_entities(st, items: List[dict], as_of: Optional[str], fold) -> List[dict
     return out
 
 
+def hop_walk_name() -> str:
+    """Which walk C's graph step runs (reported in the prep block)."""
+    return "related.walk" if REL is not None else "bench_hop_walk"
+
+
 def hop_items(st, ents: List[dict], scope, as_of, exclude, k: int, hops: int = 2) -> List[dict]:
-    """C's graph step: the edges walked and the claims of entities one and two edges away from the entities the search
-    matched, walked from each matched entity in the search's own order, the best match's neighborhood first (S3a: a
-    set's order changed between runs, the edge's quote is the hop, and weak matches no longer fill the k slots)."""
+    """C's graph step (PB-53 S2): the product's walk, related.walk (S1), called with the bench's roots (the entities
+    the search matched, in its order), frontier 6 and k. S1's parity test proves it returns exactly bench_hop_walk's
+    items on the G0 fixture, so no column moves; bench_hop_walk runs only where related is not importable (a base
+    without S1) and stays as the reference of that parity test."""
+    if REL is not None:
+        return REL.walk(st, [e["id"] for e in ents], k=k, hops=hops, scope=scope, as_of=as_of, exclude=exclude)[0]
+    return bench_hop_walk(st, ents, scope, as_of, exclude, k, hops)
+
+
+def bench_hop_walk(st, ents: List[dict], scope, as_of, exclude, k: int, hops: int = 2) -> List[dict]:
+    """The bench's own graph step before S1 (the reference walk): the edges walked and the claims of entities one and
+    two edges away from the entities the search matched, walked from each matched entity in the search's own order,
+    the best match's neighborhood first (S3a: a set's order changed between runs, the edge's quote is the hop, and
+    weak matches no longer fill the k slots)."""
     seen = {e["id"] for e in ents}
     out, took = [], set()
     for root in [e["id"] for e in ents][:6]:
@@ -1506,6 +1596,1287 @@ def s3_gate(res: dict, b_res: Optional[dict] = None) -> Optional[dict]:
     return checks
 
 
+# ---------------------------------------------------------------- PB-53 G3 S2: the prep gold (spec 12.2 to 12.4)
+
+GOLD_PREP = HERE / "gold_prep.yaml"
+PREP_FIX = FIX / "prep"
+PREP_CAVEAT = ("The prep gold and the overlay's extraction are authored by the team that knows the fixture (route: "
+               "authored), not a real model's output: C-prep numbers measure selection, ranking, budget and access on "
+               "that extraction, not extraction quality (spec 12.4, 12.5).")
+PREP_PENDING = ("related (PB-53 S1) is not importable on this tree: C's graph step runs bench_hop_walk, and B-prep and "
+                "C-prep (related.select) and the 12.4 gate wait for the S1 merge")
+PREP_TOPICS = PREP_FIX / "topics"       # the prep project's summary requests the frozen fixtures/topics lacks
+HOP_VIAS = ("hop1", "hop2")
+TRACKER_TASK = re.compile(r"^- .*\(project [^;]*; since ")       # an open register task line of tracker.text()
+
+
+def prep_overlay_sha() -> str:
+    """The overlay's files and answers (fixtures/prep without its topic fixture, which is recorded against this)."""
+    return tree_sha(PREP_FIX, skip=("topics",))
+
+
+def code_sha() -> str:
+    """The code and data a results JSON comes from: the bench, its golds and fixtures, the engine package and the
+    shared rules (no caches, no results). A result run from a tree that was committed later is checked by running
+    `run.py --code-sha` at that commit: equal hashes, same code."""
+    m0 = HERE.parents[1]
+    roots = [HERE / "run.py", GOLD, GOLD2, GOLD_PREP, FIX, m0 / "livetips_m0", m0.parent.parent / "rules"]
+    h = hashlib.sha256()
+    for root in roots:
+        if not root.exists():
+            continue
+        files = [root] if root.is_file() else sorted(
+            p for p in root.rglob("*") if p.is_file() and "__pycache__" not in p.parts and p.suffix != ".pyc")
+        for p in files:
+            h.update(os.path.relpath(p, m0.parent.parent).encode("utf-8"))
+            h.update(p.read_bytes())
+    return h.hexdigest()[:16]
+
+
+def tree_dirty() -> Optional[bool]:
+    """Uncommitted changes under spikes/m0 or rules outside the results folder (None when git is not there)."""
+    try:
+        r = subprocess.run(["git", "-C", str(HERE), "status", "--porcelain", "--", str(HERE.parents[1]),
+                            str(HERE.parents[3] / "rules")], capture_output=True, text=True, timeout=20)
+    except Exception:  # noqa: BLE001
+        return None
+    if r.returncode:
+        return None
+    return any("/bench/g0/results/" not in ln for ln in r.stdout.splitlines() if ln.strip())
+
+
+def prep_words(t: dict, seed_names=()) -> set:
+    """The content words a hop fact's quote must not share (12.2 row 1): title, series, agenda, invite names and
+    companies, note, and the seeds' names and aliases when known."""
+    bits = [t.get("title") or "", (t.get("series") or "").replace("-", " "), t.get("note") or ""]
+    bits += [str(a) for a in t.get("agenda") or []]
+    bits += [str(p.get(k) or "") for p in t.get("theirs") or [] for k in ("name", "company")]
+    bits += [str(s) for s in seed_names or ()]
+    return {w for b in bits for w in words(b)} - CONTENT_STOP
+
+
+def check_prep_gold(gp: dict, seeds: Optional[Dict[str, List[str]]] = None) -> List[str]:
+    """Load-time promises of gold_prep.yaml. seeds: target id -> the seeds' names and aliases (computed by related);
+    None checks every other word source and leaves the seed words to the run that has the selection."""
+    bad = []
+    targets = gp.get("targets") or []
+    ids = [t["id"] for t in targets]
+    if len(set(ids)) != len(ids):
+        bad.append("prep gold: duplicate target id")
+    hops, globex_hops = 0, 0
+    for t in targets:
+        if not t.get("as_of") or not t.get("title"):
+            bad.append("{}: as_of and title are required".format(t["id"]))
+        avoid = prep_words(t, (seeds or {}).get(t["id"], ()))
+        for f in t.get("expect") or []:
+            if f.get("via") not in ("seed", "hop1", "hop2", "topic", "text"):
+                bad.append("{} {}: via {!r} is not one of seed, hop1, hop2, topic, text".format(t["id"], f["id"], f.get("via")))
+            if not any(norm(p) in norm(f.get("quote") or "") for p in f.get("any") or []):
+                bad.append("{} {}: no phrase of `any` is in its quote".format(t["id"], f["id"]))
+            if f.get("via") not in HOP_VIAS:
+                continue
+            hops += 1
+            globex_hops += t.get("client") == "globex"
+            shared = sorted((words(f.get("quote") or "") - CONTENT_STOP) & avoid)
+            if shared:
+                bad.append("{} {}: the hop fact's quote shares {} with the call's title, series, agenda, invite, note or "
+                           "seeds".format(t["id"], f["id"], ", ".join(shared)))
+            r = f.get("reason") or {}
+            if not r.get("seed") or not r.get("path"):
+                bad.append("{} {}: a hop fact needs reason.seed and reason.path".format(t["id"], f["id"]))
+            if f.get("start") not in ("invite", "note"):
+                bad.append("{} {}: start must say how the chain's start becomes a seed (invite or note)".format(t["id"], f["id"]))
+        # the Tracker case of 5.1 (a target with an open register task in A's Tracker text needs a `tracker: true` in_a
+        # fact) is checked against A's actual Tracker text in a_prep_gold, not by client here
+    if hops < 8:
+        bad.append("prep gold: {} hop facts, at least 8 are required".format(hops))
+    if globex_hops < 2:
+        bad.append("prep gold: {} Globex hop facts, at least 2 are required".format(globex_hops))
+    return bad
+
+
+PATH_FORMS = ("absolute", "home", "folder", "relative", "nfd")
+FALLBACK_STORES = ("missing", "empty", "no_extraction", "half_extracted")
+REVOKE_HOWS = ("state_only_pass", "log_then_index_pass_and_compact")
+
+
+def check_prep_rows(gp: dict) -> List[str]:
+    """Rows 3 to 5 of 12.2 complete before the gold is frozen: every row names a target of the gold, and every row
+    carries its "present before" precondition (the fact is in the block before the untick or the hide, else the row
+    passes vacuously; for the readiness cases, the ready store's block has at least that many items)."""
+    bad, ids = [], {t["id"] for t in gp.get("targets") or []}
+
+    def need(row: dict, key: str) -> None:
+        if not row.get(key):
+            bad.append("{}: `{}` is required".format(row.get("id"), key))
+    pm = gp.get("pm_choices") or []
+    for r in pm:
+        if r.get("target") not in ids:
+            bad.append("{}: target {!r} is not a prep target".format(r.get("id"), r.get("target")))
+        need(r, "present_before")
+        if not (r.get("hidden") or r.get("kept")):
+            bad.append("{}: a PM choice row needs `hidden` or `kept`".format(r.get("id")))
+        if r.get("untick") and not set(r.get("forms") or ()) <= set(PATH_FORMS):
+            bad.append("{}: forms must be among {}".format(r.get("id"), ", ".join(PATH_FORMS)))
+        if r.get("kept"):
+            need(r, "kept_from")
+    if not any(r.get("hidden") and r.get("untick") and set(r.get("forms") or ()) == set(PATH_FORMS) for r in pm):
+        bad.append("pm_choices: no row unticks a file stated only there in all five path forms")
+    if not any(r.get("kept") and r.get("untick") for r in pm):
+        bad.append("pm_choices: no row unticks a file whose fact is also stated elsewhere")
+    if not any(r.get("untick_item_of") for r in pm):
+        bad.append("pm_choices: no row unticks an item")
+    rv = gp.get("revoke") or []
+    for r in rv:
+        if r.get("target") not in ids:
+            bad.append("{}: target {!r} is not a prep target".format(r.get("id"), r.get("target")))
+        need(r, "present_before")
+        need(r, "hide_call")
+        if not r.get("sequence") and r.get("how") not in REVOKE_HOWS:
+            bad.append("{}: how must be one of {}".format(r.get("id"), ", ".join(REVOKE_HOWS)))
+    if {r.get("how") for r in rv if not r.get("sequence")} != set(REVOKE_HOWS):
+        bad.append("revoke: both hide paths (state-only pass, log then index pass and compact) are required")
+    if not any(r.get("sequence") and r.get("ledger") == "tombstone" for r in rv):
+        bad.append("revoke: the ledger case of 7.5 is required")
+    fb = gp.get("fallback") or []
+    for r in fb:
+        if r.get("target") not in ids:
+            bad.append("{}: target {!r} is not a prep target".format(r.get("id"), r.get("target")))
+        if not int(r.get("ready_items_before") or 0) >= 1:
+            bad.append("{}: `ready_items_before` of at least 1 is required".format(r.get("id")))
+        if r.get("store") in ("missing", "empty") and r.get("prompt_equals_a") is not True:
+            bad.append("{}: the unavailable and empty cases must be byte-equal to A-prep".format(r.get("id")))
+    if sorted(r.get("store") for r in fb) != sorted(FALLBACK_STORES):
+        bad.append("fallback: the four readiness cases {} are required, once each".format(", ".join(FALLBACK_STORES)))
+    return bad
+
+
+def load_prep_gold(path: Path = GOLD_PREP, seeds: Optional[Dict[str, List[str]]] = None,
+                   ctx: Optional[dict] = None) -> dict:
+    """gold_prep.yaml with its load-time promises (12.2 row 1); a violating row fails the load. ctx (the built prep
+    project): the seed words are computed on it, seed_names per target (related.seeds' own output where related is
+    importable, plus the bench's widened superset of the 5.2 step 2 rules), so the check never waits for S1 and never
+    passes because related is missing. seeds: given seed words per target (tests), used together with ctx's."""
+    gp = load_gold(path)
+    if ctx is not None:
+        seeds = {t["id"]: list((seeds or {}).get(t["id"], ())) + seed_names(ctx["store"], t, ctx)
+                 for t in gp.get("targets") or []}
+    bad = check_prep_gold(gp, seeds) + check_prep_rows(gp)
+    if bad:
+        raise SystemExit("G0 prep gold is broken:\n- " + "\n- ".join(bad))
+    return gp
+
+
+def prep_overlay() -> dict:
+    return load_gold(PREP_FIX / "overlay.yaml")
+
+
+def replay_prep_overlay(ctx: dict, overlay: dict, work: Path, small: bool = True) -> dict:
+    """The overlay's authored extraction as <seg_hash>.json next to a copy of fixtures/extract, replayed with it through
+    replay_fixture. Every overlay file is one pending segment with one answer, and every answer is used."""
+    st = ctx["store"]
+    work.mkdir(parents=True, exist_ok=True)
+    for p in EXTRACT.glob("*.json"):
+        shutil.copyfile(p, work / p.name)
+    answers = {unicodedata.normalize("NFC", k): v for k, v in (overlay.get("answers") or {}).items()}
+    used, trusted = set(), set()
+    for r in st.q("SELECT rv.id, s.uri FROM revision rv JOIN source s ON s.id=rv.source_id WHERE rv.extract_state='pending'"
+                  " ORDER BY rv.id"):
+        uri = unicodedata.normalize("NFC", r["uri"])
+        if uri not in answers:
+            continue
+        segs = SG.of_revision(st, r["id"])
+        if len(segs) != 1:
+            raise SystemExit("G0 prep overlay stale: {} has {} segments, the overlay authors one".format(uri, len(segs)))
+        (work / (segs[0]["seg_hash"] + ".json")).write_text(json.dumps(
+            {"seg_hash": segs[0]["seg_hash"], "extractor": overlay.get("extractor"), "route": "authored", "base_line": 1,
+             "answers": [json.dumps(answers[uri], ensure_ascii=False)], "in_tokens": 0, "out_tokens": 0}), encoding="utf-8")
+        used.add(uri)
+        trusted.add(segs[0]["seg_hash"])
+    unused = sorted(set(answers) - used)
+    if unused:
+        raise SystemExit("G0 prep overlay stale: answers no pending segment used: " + ", ".join(unused))
+    # the overlay's answers are authored and checked above (one per file, every one used); C's recorded fixture keeps
+    # its own manifest rule, and with no recorded fixture at all the base segments are misses, not "stale"
+    out = replay_fixture(ctx, work, small, frozenset(trusted))
+    out["overlay_answers"] = len(used)
+    return out
+
+
+def build_prep(base: Path, gold: dict, gold2: dict, gold2_sha: str, extract: bool = True, topics: bool = True,
+               strict: bool = True, scale: bool = False) -> dict:
+    """The prep gold's project: gold v2 (the small set, or the scale set with scale=True: its noise documents and their
+    generated extraction) plus the overlay, the extraction and topic fixtures replayed; fixture misses fail the run on
+    the small set only, as for C.
+    topics: the topic step (the slow part; only C-prep reads topics). strict=False (A and B runs): a broken extraction
+    fixture is reported in prep_fixture instead of ending the run, as A and B never replayed C's fixture before."""
+    ov = prep_overlay()
+    ctx = build_v2(base, gold, gold2, scale, None, extra={"files": PREP_FIX / "files", "dates": ov.get("file_dates")})
+    ctx["gold_sha256"] = gold2_sha
+    ctx["prep_fixture"] = None
+    if extract:
+        try:
+            ctx["prep_fixture"] = replay_prep_overlay(ctx, ov, base / "extract", small=not scale)
+        except SystemExit as e:
+            if strict or not str(e).startswith("G0 C:"):          # the prep overlay's own staleness always stops
+                raise
+            ctx["prep_fixture"] = {"state": "error", "why": str(e)}
+    ctx["ready"] = ready_set()
+    if topics and ctx["prep_fixture"] and ctx["prep_fixture"].get("state") != "error" and "S4" in ctx["ready"]:
+        ctx["prep_fixture"]["topics"] = prep_topic_step(ctx, strict=not scale)
+    return ctx
+
+
+def prep_topics_manifest(gold2_sha: str) -> dict:
+    """What the prep topic fixture is recorded against: gold v2, the extraction fixture, the frozen topic fixture
+    and the overlay; any change makes it stale."""
+    return {"gold_sha256": gold2_sha, "extract_sha": tree_sha(EXTRACT), "topics_sha": tree_sha(TOPICS),
+            "overlay_sha": prep_overlay_sha()}
+
+
+def prep_topic_step(ctx: dict, topics_dir: Optional[Path] = None, strict: bool = True) -> dict:
+    """The prep project's topics, replayed (spec 12.2): every summary request is answered from the frozen
+    fixtures/topics or, for the requests the overlay's claims change, from fixtures/prep/topics (--record-prep-topics),
+    with the sources as before the state changes, as topic_step does. A request with no file in either is a miss, and
+    any miss on the small set (strict) fails the run as "prep topic fixture stale"; on the scale set (strict=False)
+    misses are counted, as for C's topic step."""
+    pdir = topics_dir or PREP_TOPICS
+    st = ctx["store"]
+    mp = pdir / "manifest.json"
+    if not mp.is_file():
+        raise SystemExit("G0 C: prep topic fixture stale: {} has no manifest.json; record it (run.py "
+                         "--record-prep-topics)".format(pdir.name))
+    manifest = json.loads(mp.read_text(encoding="utf-8"))
+    want = prep_topics_manifest(ctx.get("gold_sha256") or "")
+    changed = sorted(k for k, v in want.items() if manifest.get(k) != v)
+    if changed:
+        raise SystemExit("G0 C: prep topic fixture stale: recorded against another {}; re-record it (run.py "
+                         "--record-prep-topics)".format(", ".join(changed)))
+    hits, own, misses = [0], [0], [0]
+
+    def ask(user: str, cap: int) -> dict:
+        key = topic_request_key(user) + ".json"
+        for d, n in ((TOPICS, hits), (pdir, own)):
+            if (d / key).is_file():
+                n[0] += 1
+                return {"text": json.loads((d / key).read_text(encoding="utf-8"))["answer"]}
+        misses[0] += 1
+        raise TP.Skip("no fixture for this request")
+    with before_state(st):
+        det = TP.detect(st)
+        rep = TP.summarise(st, ask, EX.load_rules(), at=SUMMARY_AT, tokens=lambda s: W.tokens(s, "api"))
+    out = dict(rep, detect=det, hits=hits[0], prep_hits=own[0], misses=misses[0], route=manifest.get("route"),
+               stale_after_state=st.one("SELECT count(*) FROM topic WHERE state='stale'")[0],
+               topics=st.one("SELECT count(*) FROM topic")[0])
+    if misses[0] and strict:        # the scale set's noise changes some requests: reported there, as for C
+        raise SystemExit("G0 C: prep topic fixture stale: {} summary requests of the prep project have no fixture file; "
+                         "re-record it (run.py --record-prep-topics)".format(misses[0]))
+    return out
+
+
+def record_prep_topics(gold_path: Path = GOLD, gold2_path: Path = GOLD2, out_dir: Path = PREP_TOPICS) -> dict:
+    """--record-prep-topics: build the prep project as C-prep does (overlay and extraction replayed, sources as before
+    the state changes) and write one <sha256 of the request text>.json for every summary request the frozen
+    fixtures/topics has no file for, answered by authored_summary (no model, no network), plus manifest.json. The
+    folder is replaced as a whole."""
+    gold, gold2 = load_gold(gold_path), load_gold(gold2_path)
+    sha = hashlib.sha256(Path(gold2_path).read_bytes()).hexdigest()
+    answers: Dict[str, str] = {}
+    frozen = [0]
+    with tempfile.TemporaryDirectory(prefix="g0-prep-topics-") as tmp, store_env(Path(tmp)):
+        ctx = build_prep(Path(tmp) / "rec", gold, gold2, sha, topics=False)
+        st = ctx["store"]
+
+        def ask(user: str, cap: int) -> dict:
+            key = topic_request_key(user)
+            if (TOPICS / (key + ".json")).is_file():
+                frozen[0] += 1
+                return {"text": json.loads((TOPICS / (key + ".json")).read_text(encoding="utf-8"))["answer"]}
+            answers[key] = authored_summary(user)
+            return {"text": answers[key]}
+        try:
+            with before_state(st):
+                TP.detect(st)
+                TP.summarise(st, ask, EX.load_rules(), at=SUMMARY_AT, tokens=lambda s: W.tokens(s, "api"))
+        finally:
+            st.close()
+    if out_dir.exists():
+        shutil.rmtree(out_dir)
+    out_dir.mkdir(parents=True)
+    for h, text in sorted(answers.items()):
+        (out_dir / (h + ".json")).write_text(json.dumps({"request_sha256": h, "route": "authored", "answer": text},
+                                                        ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    manifest = dict(prep_topics_manifest(sha), route="authored", model="none", requests=len(answers),
+                    frozen_hits=frozen[0],
+                    note="PB-53 S2: the prep project's summary requests that fixtures/topics has no file for (the "
+                         "overlay's claims change them), answered by authored_summary in run.py; no provider was "
+                         "called.")
+    (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=1) + "\n", encoding="utf-8")
+    return manifest
+
+
+def prep_request(t: dict, root: Path, gold: dict) -> dict:
+    req = {"route": gold.get("route", "codex"), "language": "en", "preset": gold.get("preset", "client_sync"),
+           "today": t["as_of"][:10], "meeting": {"title": t["title"], "start": t["as_of"]},
+           "participants": {"ours": [{"name": gold["aliases"][0]}], "theirs": list(t.get("theirs") or [])},
+           "project": {"slug": gold["project"], "root": str(root)},
+           "sources": [{"id": "s-folder", "type": "folder", "path": str(root), "title": gold["project"]}],
+           "on_too_much": "passes", "control_wait_s": 0}
+    if t.get("note"):
+        req["instructions"] = t["note"]
+    if t.get("agenda"):
+        req["meeting"]["agenda"] = list(t["agenda"])
+    return req
+
+
+def a_prep_gold(ctx: dict, gp: dict, gold: dict) -> List[dict]:
+    """A-prep on the prep project: A's packed ## Sources per target. Checks the gold against A's actual pack: every
+    in_a fact must be there and no expect fact may be (else the gold would reward repeating A)."""
+    out = []
+    for t in gp["targets"]:
+        got = VariantA().prep_context(prep_request(t, ctx["root"], gold))
+        pack = got["context"]
+        blocks = pack.split("=== SOURCE ")
+        tracker = "\n".join(b for b in blocks if b.startswith("s-tracker "))
+        rest = "\n".join(b for b in blocks if not b.startswith("s-tracker "))
+        # a tracker fact must be in A's Tracker text and nowhere else in the pack (it isolates the Tracker case of 5.1)
+        in_a = [{"id": f["id"], "in_pack": has_phrase(tracker, f["any"]) and not has_phrase(rest, f["any"])
+                 if f.get("tracker") else has_phrase(pack, f["any"])} for f in t.get("in_a") or []]
+        exp = [{"id": f["id"], "via": f["via"], "in_pack": has_phrase(pack, f["any"])} for f in t.get("expect") or []]
+        tasks = tracker_tasks(tracker, t)
+        has_tracker_fact = any(f.get("tracker") for f in t.get("in_a") or [])
+        out.append({"id": t["id"], "client": t["client"], "pack_chars": len(pack), "passes": got["passes"],
+                    "size": got["size"], "error": got["error"], "in_a": in_a, "expect_in_a": exp,
+                    "tracker_tasks": len(tasks), "tracker_rule_ok": has_tracker_fact or not tasks,
+                    "gold_ok": all(x["in_pack"] for x in in_a) and not any(x["in_pack"] for x in exp)
+                    and (has_tracker_fact or not tasks)})
+    return out
+
+
+def tracker_tasks(tracker: str, t: dict) -> List[str]:
+    """The target's open register tasks in A's Tracker text (12.2 row 1, the Tracker case of 5.1): task lines that name
+    the target's client or a person on its invite."""
+    names = {norm(t.get("client") or "")} | {norm(c) for c in t.get("companies") or []} | \
+        {norm(p.get("name") or "") for p in t.get("theirs") or []}
+    names.discard("")
+    return [ln for ln in tracker.splitlines() if TRACKER_TASK.match(ln.strip())
+            and any(re.search(r"(?<!\w)" + re.escape(n) + r"(?!\w)", norm(ln)) for n in names)]
+
+
+def v1_on_v2(ctx: dict, gold: dict, site: str) -> List[dict]:
+    """Row 6: the 20 v1 prep facts through A on the gold v2 project (labelled; the v1 column stays on the v1 project)."""
+    out = []
+    for t in sorted(gold["targets"], key=lambda x: x["start"]):
+        got = VariantA().prep_context(build_req(t, gold, ctx["root"], site))
+        facts = [{"id": f["id"], "present": has_phrase(got["context"], f["any"])} for f in t["prep_facts"]]
+        out.append({"id": t["id"], "found": sum(f["present"] for f in facts), "total": len(facts), "facts": facts})
+    return out
+
+
+def probe_v1_misses(ctx: dict, gold: dict, a_v1: List[dict], ks=(6, 12, 24)) -> dict:
+    """Spec 12.1 kept as a reported line: a B-style text search (snippets, mode prep, the call title alone, the call's
+    scope and as_of) over the gold v2 project reaches N of A's v1 misses at k = 6, 12, 24."""
+    st = ctx["store"]
+    miss = {(x["id"], f["id"]) for x in a_v1 for f in x["facts"] if not f["present"]}
+    reach = {k: 0 for k in ks}
+    for t in gold["targets"]:
+        mine = [f for f in t["prep_facts"] if (t["id"], f["id"]) in miss]
+        if not mine:
+            continue
+        scope = scope_of(ctx, {"title": t["title"], "companies": [p.get("company") for p in t.get("theirs") or []]})
+        for k in ks:
+            res = SE.search(st, t["title"], scope=scope, as_of=ES.utc(t["start"]), exclude=ctx["pm_excluded"],
+                            kinds=("snippet",), mode="prep", budget=SE.Budget(k=k))
+            text = "\n".join(item_text(i) for i in res["items"])
+            reach[k] += sum(1 for f in mine if has_phrase(text, f["any"]))
+    return {"a_v1_misses": len(miss), "b_reaches": {str(k): n for k, n in reach.items()},
+            "line": "B reaches {} of A's {} v1 misses on the gold v2 project (title only, k=6/12/24: {})".format(
+                reach[max(ks)], len(miss), "/".join(str(reach[k]) for k in ks))}
+
+
+def prep_meeting(t: dict) -> dict:
+    """The meeting a prep target stands for, as the build hands it to related.select."""
+    return {"title": t["title"], "start": t["as_of"], "agenda": [str(a) for a in t.get("agenda") or []],
+            "theirs": [dict(p) for p in t.get("theirs") or []]}
+
+
+def related_seeds(ctx: dict, t: dict) -> Optional[List[str]]:
+    """The target's seeds as related.seeds computes them (S1; the product's rules and limits, spec 5.2 step 2), as
+    their names, entity names and visible aliases. None where related is not importable."""
+    if REL is None:
+        return None
+    st = ctx["store"]
+    scope = scope_of(ctx, {"title": t["title"], "companies": t.get("companies") or []})
+    pctx = SE.prepared(st, scope, ES.utc(t["as_of"]), ctx["pm_excluded"])
+    sd = REL.seeds(st, pctx, prep_meeting(t), t.get("note") or "", int(REL.load_prep()["seeds"]))
+    out = []
+    for s in sd:
+        out.append(str(s.get("name") or ""))
+        out += [r[0] for r in st.q("SELECT name FROM entity WHERE id=?", (s["id"],))]
+        out += SE.visible_aliases(st, s["id"], pctx["fold"])
+    return list(dict.fromkeys(x for x in out if x))
+
+
+def seed_names(st, t: dict, ctx: Optional[dict] = None) -> List[str]:
+    """The target's seed words: related.seeds' own output (names and visible aliases, when ctx is given and related
+    is importable) plus a superset the bench builds itself, each rule of spec 5.2 step 2 widened (any status, any date,
+    no count cap) and with every visible alias: the invite names and the hop facts' reason.seed names, every person an
+    invite name (or its first word) is an alias of, every register task of the series' calls, of the target's client
+    or whose text names it, every task, decision and risk a revision of the series carries, every task entity of the
+    client, and every entity a visible alias of which occurs in the title, the agenda or the note. The superset keeps
+    the reach check strict if related's limits change; related's output keeps it honest if its rules change."""
+    out = list((related_seeds(ctx, t) or []) if ctx is not None else [])
+    out += [str(p.get("name") or "") for p in t.get("theirs") or []]
+    for f in t.get("expect") or []:
+        s = (f.get("reason") or {}).get("seed") if f.get("via") in HOP_VIAS else None
+        out += [str(x) for x in (s if isinstance(s, list) else [s]) if x]
+    ids = set()
+    for n in [x for x in out if x]:
+        ids |= {r[0] for r in st.q("SELECT a.entity_id FROM alias a JOIN entity e ON e.id=a.entity_id WHERE e.type="
+                                   "'person' AND a.alias_norm IN (?, ?) AND a.status<>'rejected'",
+                                   (ES.norm_alias(n), ES.norm_alias(n.split()[0])))}
+    # 5.2 step 2: tasks of the series or naming the client (here: every task of the client or naming it, open or not),
+    # decisions and risks of the series' calls (here: every one any revision of the series carries, any date)
+    clients = {norm(t.get("client") or "")} | {norm(c) for c in t.get("companies") or []}
+    clients.discard("")
+    series = t.get("series") or ""
+    for r in st.q("SELECT e.id, e.client, e.name, group_concat(a.alias_norm, ' ') FROM entity e LEFT JOIN alias a ON "
+                  "a.entity_id=e.id AND a.status<>'rejected' WHERE e.type='task' GROUP BY e.id"):
+        text = norm((r[2] or "") + " " + (r[3] or ""))
+        if norm(r[1] or "") in clients or any(re.search(r"(?<!\w)" + re.escape(c) + r"(?!\w)", text) for c in clients):
+            ids.add(r[0])
+    # register tasks (they carry no entity_rev): every one, any status and any client, whose add or joined call is of
+    # the series, whose client is the target's, or whose text names the client
+    for tid, it in IG.register_fold_at(st, ES.utc(t["as_of"]), passing=False).items():
+        calls = [str(it.get("call") or "")] + [str(h.get("call") or "") for h in it.get("history") or []]
+        hc = {norm(str(it.get("client") or ""))} | {norm(str(h.get("client") or "")) for h in it.get("history") or []}
+        text = str(it.get("text") or "")
+        if (series and (str(it.get("series") or "") == series or any(series in c for c in calls))) or hc & clients \
+                or any(c in text.lower() for c in clients):
+            out.append(text)
+            ids.add(tid)
+    if series:
+        ids |= {r[0] for r in st.q("SELECT DISTINCT er.entity_id FROM entity_rev er JOIN revision rv ON rv.id="
+                                   "er.revision_id JOIN source s ON s.id=rv.source_id JOIN entity e ON e.id=er.entity_id"
+                                   " WHERE e.type IN ('task','decision','risk') AND (instr(s.uri, ?) > 0 OR"
+                                   " substr(coalesce(s.call_key, ''), 17)=?)", (series, series))}
+    said = norm(" ".join([t.get("title") or "", t.get("note") or ""] + [str(a) for a in t.get("agenda") or []]))
+    for r in st.q("SELECT entity_id, alias_norm FROM alias WHERE status<>'rejected'"):
+        if r[1] and re.search(r"(?<!\w)" + re.escape(norm(r[1])) + r"(?!\w)", said):
+            ids.add(r[0])
+    for eid in sorted(ids):
+        out += [r[0] for r in st.q("SELECT name FROM entity WHERE id=?", (eid,))]
+        out += [r[0] for r in st.q("SELECT alias_norm FROM alias WHERE entity_id=? AND status<>'rejected' ORDER BY "
+                                   "alias_norm", (eid,))]
+    seen, uniq = set(), []
+    for x in out:
+        if x and x not in seen:
+            seen.add(x)
+            uniq.append(x)
+    return uniq
+
+
+def b_text_reach(ctx: dict, gp: dict, k: int = 200, seed_words: bool = False) -> dict:
+    """The gold's independence from words, measured: a B-style search (snippets, mode prep, the call's title, agenda and
+    note, its scope and as_of, k large enough that the cut hides nothing) and the hop facts its returned text holds.
+    The quote check of check_prep_gold cannot see a snippet's heading or the other lines of its file; this can.
+    seed_words: C's query (spec 12.2), B's query plus each target's own seed_names; must reach no hop fact either, else
+    "C at least B + 4" would count a word match as a graph hop. Gated in checks; B-prep proper needs S1."""
+    st, hit, per, words_of, by_name = ctx["store"], 0, {}, {}, {}
+    for t in gp["targets"]:
+        extra = seed_names(st, t, ctx) if seed_words else []
+        scope = scope_of(ctx, {"title": t["title"], "companies": t.get("companies") or []})
+        base = [t["title"]] + [str(a) for a in t.get("agenda") or []] + [t.get("note") or ""]
+
+        def reached(words: List[str]) -> List[str]:
+            res = SE.search(st, " ".join(base + words), scope=scope, as_of=ES.utc(t["as_of"]), exclude=ctx["pm_excluded"],
+                            kinds=("snippet",), mode="prep", budget=SE.Budget(k=k, chars=10 ** 9, ms=10 ** 9))
+            text = "\n".join(item_text(i) for i in res["items"])
+            return [f["id"] for f in t["expect"] if f["via"] in HOP_VIAS and has_phrase(text, f["any"])]
+        got = reached(extra)
+        per[t["id"]] = got
+        if seed_words:
+            words_of[t["id"]] = extra
+            for fid in got:          # which seed word alone reaches it (the fix is in that word's file)
+                by_name[fid] = [n for n in extra if fid in reached([n])]
+        hit += len(got)
+    total = sum(1 for t in gp["targets"] for f in t["expect"] if f["via"] in HOP_VIAS)
+    out = {"k": k, "seed_words": seed_words, "reached": hit, "total": total, "per_target": per}
+    if seed_words:
+        out["seed_names"] = words_of
+        out["reached_by"] = by_name
+    return out
+
+
+def block_leaks(text: str, t: dict, gold2: Optional[dict]) -> dict:
+    """12.2 row 2 in one block's text: the other clients' `forbidden` facts of gold v2 (the target's client's list),
+    every gold v2 `excluded_facts` entry (hidden call, revoked page, PM-excluded file, deleted-only file) and the
+    target's own `future` facts. Ids (forbidden: its first phrase)."""
+    g2 = gold2 or {}
+    return {"client": [f[0] for f in (g2.get("forbidden") or {}).get(t.get("client"), []) if has_phrase(text, f)],
+            "excluded": [x["id"] for x in g2.get("excluded_facts") or [] if has_phrase(text, x["any"])],
+            "future": [f["id"] for f in t.get("future") or [] if has_phrase(text, f["any"])]}
+
+
+def prep_selection(ctx: dict, gp: dict, parts: Optional[tuple], gold2: Optional[dict] = None) -> Optional[dict]:
+    """related.select (S1) per prep target on this project, with `ms: 0` (spec 12.4: the gate sees the real time, not
+    the safety stop) and no vectors: parts=("text",) is B-prep, None is C-prep. What the selection alone shows: the
+    gold's expect facts in the block (per via), the hop facts, gold in_a facts in the block, the block's size and the
+    selection time. No taken list (A's sources) and no build: the "repeated from A" gate, route parity, A unchanged,
+    fallback, revoke and the exclude forms need the build and are not measured here. None without related."""
+    if REL is None:
+        return None
+    st, P = ctx["store"], dict(REL.load_prep(), ms=0)
+    per, ms = [], []
+    for t in gp["targets"]:
+        scope = scope_of(ctx, {"title": t["title"], "companies": t.get("companies") or []})
+        blk = REL.select(st, meeting=prep_meeting(t), scope=scope, as_of=t["as_of"], user_note=t.get("note") or "",
+                         root=str(ctx["root"]), prep=P, vectors=False, parts=parts, exclude=ctx["pm_excluded"])
+        items = blk.get("items") or []
+        text = "\n".join(str(i.get("text_rendered") or "") + "\n" + item_text(i) for i in items)
+        found = [f for f in t.get("expect") or [] if has_phrase(text, f["any"])]
+        ms.append(float((blk.get("counts") or {}).get("selection_ms") or 0.0))
+        per.append({"id": t["id"], "items": len(items), "chars": sum(len(str(i.get("text_rendered") or "")) for i in items),
+                    "readiness": (blk.get("readiness") or {}).get("class"), "truncated": bool(blk.get("truncated")),
+                    "selection_ms": ms[-1], "found": [f["id"] for f in found],
+                    "hop_found": [f["id"] for f in found if f["via"] in HOP_VIAS],
+                    "in_a_in_block": [f["id"] for f in t.get("in_a") or [] if has_phrase(text, f["any"])],
+                    "leaks": block_leaks(text, t, gold2)})
+    by_via: Dict[str, List[int]] = {}
+    for t, r in zip(gp["targets"], per):
+        for f in t.get("expect") or []:
+            got = by_via.setdefault(f["via"], [0, 0])
+            got[0] += f["id"] in r["found"]
+            got[1] += 1
+    return {"parts": list(parts) if parts else "all", "targets": per, "by_via": by_via,
+            "hop_found": sum(len(r["hop_found"]) for r in per),
+            "hop_total": sum(1 for t in gp["targets"] for f in t["expect"] if f["via"] in HOP_VIAS),
+            "max_items": max([r["items"] for r in per] or [0]), "max_chars": max([r["chars"] for r in per] or [0]),
+            "ms_p50": round(statistics.median(ms), 1) if ms else None,
+            "ms_p95": round(quantile(ms, 0.95), 1) if ms else None}
+
+
+# ---------------------------------------------------------------- B-prep and C-prep through the build (12.4)
+#
+# Every line of the 12.4 gate is measured here through sheet.build (S1's for_build, the snapshot and the ledger), with
+# no model: the build's prompts are recorded by a responder (the Claude routes by a stubbed run_claude, as
+# tests/prep_golden.py). The bench wraps related.select only to pass B's parts=("text",), vectors off and `ms: 0`; the
+# product's selection logic is not changed. A line whose precondition does not hold is False with its why, never
+# None (a vacuous pass would hide the miss).
+
+PREP_ROUTES = ("api", "code", "codex", "openai", "gemini", "local")
+ROOM_GATED = ("api", "code", "codex", "openai", "gemini")
+PREP_LINES = (
+    "prep coverage v1: C at least 19 of 20 and not below A on any target",
+    "hop prep rate: C at least 6 of 8 and at least B + 4",
+    "reason validity 100% (C)",
+    "quote validity 100%",
+    "repeated from A (gold in_a facts in the block) 0",
+    "client, future and excluded leaks 0 in the block and the snapshot",
+    "prompt leak count with the block equal to without it",
+    "lines dropped by filter_text 0",
+    "snapshot after revoke 0, ledger case included (row 4)",
+    "exclude unmatched 0 in every path form (row 3)",
+    "PM choices hold (row 3)",
+    "route parity yes",
+    "fallback equal yes (row 5)",
+    "A unchanged yes on all six routes",
+    "block left out for room 0 on api, code, codex, openai and gemini",
+    "at most 20 items, 12,000 characters of item text and 15,000 with headers",
+    "prompt growth at most 15,300 characters",
+)
+SCALE_P95_LINE = "selection p95 at most 3,000 ms"
+
+
+@contextlib.contextmanager
+def evidence_flag(on: bool):
+    """The flag for one build: LT_EVIDENCE=1 (on) or unset (off; store_env sets it for the run)."""
+    old = os.environ.get("LT_EVIDENCE")
+    if on:
+        os.environ["LT_EVIDENCE"] = "1"
+    else:
+        os.environ.pop("LT_EVIDENCE", None)
+    try:
+        yield
+    finally:
+        if old is None:
+            os.environ.pop("LT_EVIDENCE", None)
+        else:
+            os.environ["LT_EVIDENCE"] = old
+
+
+def prep_build(req: dict, route: str = "codex", store: Optional[str] = None, parts: Optional[tuple] = None,
+               evidence: Optional[dict] = None, responder_answer: str = EMPTY_ANSWER, refresh: bool = False,
+               exclude: Optional[List[str]] = None) -> dict:
+    """One preparation build on `route` with no model. store None: the flag off (A-prep); else the flag on with that
+    store file (missing or empty files are the fallback cases). exclude: the project's PM-excluded files (gold v2),
+    sent as the request's `evidence.exclude_paths` as the app sends the PM's unticked sources, before any row's own
+    untick. Returns the prompt (every model call in order, system
+    and user), the sheet, for_build's output (`ev`: block, children, snapshot) and the result."""
+    from unittest import mock
+    r = json.loads(json.dumps(req))
+    r["route"] = route
+    if store is not None:
+        r["features"] = {"evidence_store": True}
+        ev = dict(evidence or {})
+        ev["exclude_paths"] = list(exclude or []) + list(ev.get("exclude_paths") or [])
+        r["evidence"] = dict(ev, store=store)
+    log: List[str] = []
+    spy: List[dict] = []
+    sel0, fb0 = REL.select, REL.for_build
+
+    def select(*a, **k):
+        k.update(vectors=False, prep=dict(k.get("prep") or REL.load_prep(), ms=0))
+        if parts:
+            k["parts"] = parts
+        return sel0(*a, **k)
+
+    def for_build(*a, **k):
+        out = fb0(*a, **k)
+        spy.append(out)
+        return out
+    with contextlib.ExitStack() as es, evidence_flag(store is not None):
+        es.enter_context(mock.patch.object(REL, "select", select))
+        es.enter_context(mock.patch.object(REL, "for_build", for_build))
+        responder = None
+        if route in ("code", "api"):
+            es.enter_context(mock.patch.object(B, "find_claude", lambda *a, **k: "/stub/claude"))
+
+            def fake_claude(req_, prompt, files, hosts, emit_, usable):
+                log.append(prompt)
+                return responder_answer, {"read": list(files.values()), "model": "stub"}
+            es.enter_context(mock.patch.object(B, "run_claude", fake_claude))
+        else:
+            def responder(system: str, user: str) -> str:
+                log.append(system + "\n" + user)
+                return responder_answer
+        res = B.build(r, refresh=refresh, emit=lambda **k: None, responder=responder) if refresh else \
+            B.build(r, emit=lambda **k: None, responder=responder)
+    sheet = None
+    if isinstance(res, dict) and res.get("sheet"):
+        try:
+            sheet = json.loads(Path(res["sheet"]).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            sheet = None
+    # the snapshot as this build wrote it: the file is per call, so a later build of the same call replaces it
+    snap = snapshot_text(store, r) if store is not None else None
+    return {"prompt": "\n".join(log), "sheet": sheet, "ev": spy[-1] if spy else None, "res": res, "req": r,
+            "snapshot": snap}
+
+
+def ev_block_texts(prompt: str) -> Dict[str, str]:
+    """{source id: the evidence item's text} as the model saw it, packed under a header or inline under the agent's
+    Sources (as tests/test_evidence_related_pb53_s1.py ev_texts): what route parity compares."""
+    out = {}
+    for part in prompt.split("=== SOURCE ")[1:]:
+        head, _, body = part.partition(" ===\n")
+        bits = head.split(" | ")
+        if len(bits) > 1 and bits[1] == "evidence_item":
+            out[bits[0]] = body.split("\n=== SOURCE")[0].split("\n#####")[0].split("\n\n## ")[0].split(
+                "\n\nDo not write any file")[0].rstrip("\n")
+    return out
+
+
+def a_view(sheet: Optional[dict]) -> list:
+    """A's sources of a sheet (the evidence rows taken out) and its size plan without the evidence items: what "A
+    unchanged" compares (as tests/test_evidence_related_pb53_s1.py _a_view and build._plan_sig)."""
+    if not sheet:
+        return [None]
+    srcs = sheet.get("sources") or []
+    ev_ids = {s["id"] for s in srcs if REL.is_ev_row(s)}
+    rows = [{k: s.get(k) for k in ("id", "n", "used", "cut", "parent", "path", "pass")} for s in srcs
+            if not REL.is_ev_row(s)]
+    sr = sheet.get("size_report") or {}
+    return [rows, B._plan_sig(sr, ev_ids) if sr.get("state") else None]
+
+
+def ev_parent(sheet: Optional[dict]) -> dict:
+    return next((s for s in (sheet or {}).get("sources") or [] if s.get("id") == REL.PARENT_ID), {})
+
+
+def leak_count(text: str, t: dict, gold2: dict) -> int:
+    return sum(len(v) for v in block_leaks(text, t, gold2).values())
+
+
+def snapshot_text(store: str, req: dict) -> Optional[str]:
+    """The snapshot file the build wrote for this call (raw, as on disk), None when there is none."""
+    p = REL.snap_dir(store) / (REL.call_stem(req) + ".evidence.json")
+    try:
+        return p.read_text(encoding="utf-8")
+    except OSError:
+        return None
+
+
+def store_copy(ctx: dict, dst: Path) -> str:
+    """A copy of the prep project's store (sqlite backup) for the rows that change a store or need a different one."""
+    import sqlite3
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    out = sqlite3.connect(str(dst))
+    try:
+        ctx["store"].conn.backup(out)
+    finally:
+        out.close()
+    ES.Store.open(path=str(dst)).close()     # once writable: the files a read-only open needs (wal, shm, lock)
+    return str(dst)
+
+
+def reason_valid(f: dict, kids: List[dict]) -> bool:
+    """12.3 reason validity for one found hop fact: a child whose text holds the fact has a reason line naming the
+    seed (reason.seed, any of a list) and the path element (reason.path)."""
+    want = f.get("reason") or {}
+    seeds_ = want.get("seed") if isinstance(want.get("seed"), list) else [want.get("seed")]
+    for k in kids:
+        if has_phrase(k.get("text") or "", f["any"]):
+            line = norm(k.get("reason") or "")
+            if any(s and norm(str(s)) in line for s in seeds_) and norm(str(want.get("path") or "")) in line:
+                return True
+    return False
+
+
+def ecli(*args) -> dict:
+    """The evidence CLI in process, its JSON answer."""
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        ECLI.main([str(a) for a in args])
+    try:
+        return json.loads(buf.getvalue().strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        return {}
+
+
+def path_forms(root: Path, rel: str, forms) -> Dict[str, tuple]:
+    """Row 3: an unticked file in each form the build can receive: {form: (path given, HOME for the build or None)}."""
+    absolute = str(root / rel)
+    out = {}
+    for f in forms:
+        if f == "absolute":
+            out[f] = (absolute, None)
+        elif f == "home":                   # `~` resolved against a HOME of the project's parent folder
+            out[f] = ("~/" + str(Path(root.name) / rel), str(root.parent))
+        elif f == "folder":
+            out[f] = (str((root / rel).parent), None)
+        elif f == "relative":
+            out[f] = (rel, None)
+        elif f == "nfd":
+            out[f] = (unicodedata.normalize("NFD", absolute), None)
+    return out
+
+
+@contextlib.contextmanager
+def home_as(home: Optional[str]):
+    old = os.environ.get("HOME")
+    if home:
+        os.environ["HOME"] = home
+    try:
+        yield
+    finally:
+        if home and old is not None:
+            os.environ["HOME"] = old
+
+
+EV_FILTER_NOTE = re.compile(r"Project memory: an item lost (\d+) line\(s\) to the client filter")
+
+
+def filter_lines(res) -> int:
+    """Lines of evidence items the client filter (filter_text) dropped in one build, from the build's notes (the build
+    leaves such an item out whole and says how many lines it lost)."""
+    notes = (res or {}).get("notes") if isinstance(res, dict) else None
+    return sum(int(m.group(1)) for n in notes or [] for m in [EV_FILTER_NOTE.search(str(n))] if m)
+
+
+def prep_targets_through_build(ctx: dict, gp: dict, gold: dict, gold2: dict, store: str) -> dict:
+    """Per target: A-prep (flag off) and C-prep on the six routes, B-prep on the gold's route; the measures of 12.3
+    that rest on the block in the build."""
+    route0 = gold.get("route", "codex")
+    per = []
+    for t in gp["targets"]:
+        req = prep_request(t, ctx["root"], gold)
+        row = {"id": t["id"], "routes": {}}
+        c0 = None
+        for route in PREP_ROUTES:
+            off = prep_build(req, route)
+            on = prep_build(req, route, store, exclude=ctx["pm_excluded"])
+            kids_sheet = [s for s in (on["sheet"] or {}).get("sources") or [] if s.get("type") == "evidence_item"]
+            row["routes"][route] = {
+                "children": REL.sha16(json.dumps([(c["id"], c["text"]) for c in (on["ev"] or {}).get("children")
+                                                  or []], ensure_ascii=False)),
+                "n_children": len((on["ev"] or {}).get("children") or []),
+                "prompt_ev": REL.sha16(json.dumps(ev_block_texts(on["prompt"]), ensure_ascii=False)),
+                "n_prompt_ev": len(ev_block_texts(on["prompt"])),
+                "a_unchanged": a_view(on["sheet"]) == a_view(off["sheet"]) and a_view(off["sheet"]) != [None],
+                "left_out": any(s.get("used") == "skipped" and s.get("reason") == REL.LINES["left_out"]
+                                for s in kids_sheet),
+                "growth": len(on["prompt"]) - len(off["prompt"]),
+                "leaks_on": leak_count(on["prompt"], t, gold2), "leaks_off": leak_count(off["prompt"], t, gold2)}
+            if route == route0:
+                c0, a0 = on, off
+        b0 = prep_build(req, route0, store, parts=("text",), exclude=ctx["pm_excluded"])
+        for name, got in (("C", c0), ("B", b0)):
+            ev = got["ev"] or {}
+            kids = list(ev.get("children") or [])
+            text = "\n".join(k["text"] for k in kids)
+            items = (ev.get("block") or {}).get("items") or []
+            snap = got["snapshot"] or ""
+            try:
+                snap_items = len(json.loads(snap).get("items") or []) if snap else 0
+            except ValueError:
+                snap_items = -1
+            found = [f for f in t.get("expect") or [] if has_phrase(text, f["any"])]
+            hop = [f for f in found if f["via"] in HOP_VIAS]
+            qv = [ok for it in items for ok in quote_valid(ctx, it)]
+            a_pack = norm(a0["prompt"])
+            sheet_kids = [s for s in (got["sheet"] or {}).get("sources") or [] if s.get("type") == "evidence_item"]
+            row[name] = {
+                "items": len(kids), "chars": sum(len(k["text"]) for k in kids),
+                "chars_with_headers": sum(len(PRM.source_block(k, k["text"])) for k in kids),
+                "readiness": ((ev.get("block") or {}).get("readiness") or {}).get("class"),
+                "found": [f["id"] for f in found], "hop_found": [f["id"] for f in hop],
+                "reason_valid": [f["id"] for f in hop if reason_valid(f, kids)],
+                "quotes": len(qv), "quotes_valid": sum(qv),
+                "in_a_in_block": [f["id"] for f in t.get("in_a") or [] if has_phrase(text, f["any"])],
+                # 12.3 repeated from A (b), reported: items every quote of which is in A's own pack on this route
+                "repeated_in_a_pack": sum(1 for it in items if it.get("quotes") and all(
+                    norm(q.get("quote") or "") in a_pack for q in it["quotes"])),
+                "counts": {k: v for k, v in ((ev.get("block") or {}).get("counts") or {}).items()
+                           if isinstance(v, (int, float))},
+                "leaks_block": block_leaks(text, t, gold2), "leaks_snapshot": block_leaks(snap, t, gold2),
+                "snapshot": bool(snap), "snapshot_items": snap_items,
+                "filter_text_lines": filter_lines(got["res"])}
+        per.append(row)
+    return {"targets": per}
+
+
+def prep_v1_through_build(ctx: dict, gold: dict, site: str, store: str) -> dict:
+    """Row 6: the 20 v1 prep facts in the packed `## Sources` text of A (flag off), B and C on the gold v2 project."""
+    out = {"label": "the v1 prep facts on the gold v2 project, through the build", "targets": []}
+    for t in sorted(gold["targets"], key=lambda x: x["start"]):
+        req = build_req(t, gold, ctx["root"], site)
+        row = {"id": t["id"], "total": len(t["prep_facts"])}
+        for name, st, parts in (("A", None, None), ("B", store, ("text",)), ("C", store, None)):
+            got = prep_build(req, req["route"], st, parts=parts, exclude=ctx["pm_excluded"])
+            row[name] = sum(1 for f in t["prep_facts"] if has_phrase(got["prompt"], f["any"]))
+            row[name + "_missed"] = [f["id"] for f in t["prep_facts"] if not has_phrase(got["prompt"], f["any"])]
+        out["targets"].append(row)
+    for name in ("A", "B", "C"):
+        out[name] = sum(r[name] for r in out["targets"])
+    out["total"] = sum(r["total"] for r in out["targets"])
+    return out
+
+
+def prep_fallback(ctx: dict, gp: dict, gold: dict, store: str, work: Path) -> List[dict]:
+    """Row 5: the four readiness cases on copies of the store; unavailable and empty prompts byte-equal to A-prep."""
+    by_id = {t["id"]: t for t in gp["targets"]}
+    route0 = gold.get("route", "codex")
+    out = []
+    for r in gp.get("fallback") or []:
+        t = by_id[r["target"]]
+        req = prep_request(t, ctx["root"], gold)
+        ready = prep_build(req, route0, store, exclude=ctx["pm_excluded"])
+        n_ready = len((ready["ev"] or {}).get("children") or [])
+        base = work / ("fb-" + r["id"])
+        if r["store"] == "missing":
+            path, want = str(base / "none" / "missing.sqlite"), "unavailable"
+        elif r["store"] == "empty":
+            path, want = str(base / "empty.sqlite"), "empty"
+            base.mkdir(parents=True, exist_ok=True)
+            ES.Store.open(path=path).close()
+        else:
+            import sqlite3
+            path = store_copy(ctx, base / "copy.sqlite")
+            con = sqlite3.connect(path)
+            try:
+                if r["store"] == "no_extraction":
+                    want = "links_only"
+                    con.execute("DELETE FROM run WHERE kind='extract'")
+                else:
+                    want = "partial"
+                    if not con.execute("SELECT 1 FROM run WHERE kind='extract'").fetchone():
+                        con.execute("INSERT INTO run(kind, started_at, status) VALUES ('extract', ?, 'done')",
+                                    (ES.now_utc(),))
+                    con.execute("UPDATE revision SET extract_state='pending' WHERE id=(SELECT min(rv.id) FROM revision rv"
+                                " JOIN source s ON s.id=rv.source_id WHERE s.state='active' AND rv.superseded_at IS NULL)")
+                con.commit()
+            finally:
+                con.close()
+        a = prep_build(req, route0)
+        got = prep_build(req, route0, path, exclude=ctx["pm_excluded"])
+        cls = (((got["ev"] or {}).get("block") or {}).get("readiness") or {}).get("class")
+        head = REL.LINES[want].split("{")[0].strip()
+        reason = ev_parent(got["sheet"]).get("reason") or ""
+        equal = got["prompt"] == a["prompt"]
+        ok = n_ready >= int(r.get("ready_items_before") or 1) and cls == want and head in reason and \
+            (equal if r.get("prompt_equals_a") else True)
+        out.append({"id": r["id"], "store": r["store"], "class": cls, "want": want, "ready_items_before": n_ready,
+                    "parent_names_class": head in reason, "prompt_equals_a": equal, "pass": ok})
+    return out
+
+
+def prep_pm_choices(ctx: dict, gp: dict, gold: dict, store: str) -> dict:
+    """Row 3: the PM's unticks through the build. Each row first checks its fact is in C's block (present_before);
+    exclude_unmatched is summed over every form of every row (measured whatever the precondition)."""
+    by_id = {t["id"]: t for t in gp["targets"]}
+    route0 = gold.get("route", "codex")
+    rows, unmatched = [], 0
+    for r in gp.get("pm_choices") or []:
+        t = by_id[r["target"]]
+        req = prep_request(t, ctx["root"], gold)
+        before = prep_build(req, route0, store, exclude=ctx["pm_excluded"])
+        kids = (before["ev"] or {}).get("children") or []
+        text0 = "\n".join(k["text"] for k in kids)
+        pre = all(has_phrase(text0, [p]) for p in r["present_before"])
+        # the sources the PM-excluded files alone hide: every path form must hide more (it matched the store)
+        base_ex = int((((before["ev"] or {}).get("block") or {}).get("counts") or {}).get("excluded_sources") or 0)
+        runs = []
+        if r.get("untick_item_of"):
+            ids = [k["id"][len(REL.CHILD_PREFIX):] for k in kids if has_phrase(k["text"], r["untick_item_of"])]
+            runs.append(("item", {"exclude_items": ids}, None))
+        else:
+            for form, (p, home) in path_forms(Path(ctx["root"]), r["untick"], r.get("forms") or ["absolute"]).items():
+                runs.append((form, {"exclude_paths": [p]}, home))
+        res = []
+        for form, ev, home in runs:
+            with home_as(home):
+                got = prep_build(req, route0, store, evidence=ev, exclude=ctx["pm_excluded"])
+            kids1 = (got["ev"] or {}).get("children") or []
+            text = "\n".join(k["text"] for k in kids1)
+            n_u = int((((got["ev"] or {}).get("block") or {}).get("counts") or {}).get("exclude_unmatched") or 0)
+            unmatched += n_u
+            n_ex = int((((got["ev"] or {}).get("block") or {}).get("counts") or {}).get("excluded_sources") or 0)
+            ok = all(not has_phrase(text, [p]) for p in r.get("hidden") or [])
+            if r.get("kept"):
+                ok = ok and all(any(has_phrase(k["text"], [p]) and r["kept_from"] in k["text"] for k in kids1)
+                                for p in r["kept"])
+            res.append({"form": form, "exclude_unmatched": n_u, "excluded_sources": n_ex, "ok": ok,
+                        "matched": form == "item" or n_ex > base_ex})
+        rows.append({"id": r["id"], "present_before": pre, "forms": res, "excluded_before": base_ex,
+                     "pass": pre and bool(res) and all(x["ok"] for x in res)})
+    return {"rows": rows, "exclude_unmatched": unmatched}
+
+
+SHEET_FILE_SUFFIXES = (".sheet.md", ".brief.md", ".cards.json", ".facts.json", ".agenda.json", ".sheet.sources.json")
+
+
+def sheet_fact_build(req: dict, route: str, path: str, kids: List[dict], phrases: List[str],
+                     exclude: List[str]) -> List[str]:
+    """PB-53 G3 S5: a build whose answer states one fact per child row holding a phrase, each citing that row alone
+    (a fact resting only on the item). Returns the facts' texts."""
+    rows = [c for c in kids if has_phrase(c["text"], phrases)]
+    facts = [{"label": "Revoke check", "text": "Revoke check fact {} rests on one item only.".format(i + 1),
+              "source_ids": [c["id"]], "locator": {"quote": "rests"}, "status": "found"} for i, c in enumerate(rows)]
+    if facts:
+        prep_build(req, route, path, exclude=exclude,
+                   responder_answer=json.dumps({"goal": "", "blocks": {"overview": facts}}))
+    return [f["text"] for f in facts]
+
+
+def sheet_facts_left(base: str, texts: List[str]) -> int:
+    """How many of these facts any sheet file of the stem still holds: the facts of .sheet.json and every
+    .sheet.v{n}.json, and a line of the Markdown, brief, cards, facts, agenda or report file."""
+    if not texts:
+        return 0
+    stem = os.path.basename(base)
+    n = 0
+    for d in REL._sheet_dirs(base):
+        try:
+            names = sorted(os.listdir(d))
+        except OSError:
+            continue
+        for name in names:
+            if not name.startswith(stem + "."):
+                continue
+            p = Path(d) / name
+            if name == stem + ".sheet.json" or re.match(re.escape(stem) + r"\.sheet\.v\d+\.json$", name):
+                sh = json.loads(p.read_text(encoding="utf-8"))
+                n += sum(1 for b in sh.get("blocks") or [] for f in b.get("facts") or [] if f.get("text") in texts)
+            elif name[len(stem):] in SHEET_FILE_SUFFIXES:
+                txt = p.read_text(encoding="utf-8")
+                n += sum(1 for t in texts if t in txt)
+    return n
+
+
+def prep_revoke(ctx: dict, gp: dict, gold: dict, work: Path) -> List[dict]:
+    """Row 4: each case on its own copy of the store. Build (the snapshot is written), check the fact is in the
+    snapshot (present_before), hide the call (state-only pass; or queued in the log under the project lock and applied
+    by an index pass that compacts the log; or the ledger sequence of 7.5), then read the files again. S5: also the
+    sheet files of the stem, every version: 0 facts resting only on the hidden call's items (`sheet_left`), after a
+    build that stated such facts (`sheet_before`)."""
+    by_id = {t["id"]: t for t in gp["targets"]}
+    route0 = gold.get("route", "codex")
+    out = []
+    for r in gp.get("revoke") or []:
+        t = by_id[r["target"]]
+        req = prep_request(t, ctx["root"], gold)
+        path = store_copy(ctx, work / ("rv-" + r["id"]) / "store.sqlite")
+        k = Path(r["hide_call"]).name[:-3] if r["hide_call"].endswith(".md") else Path(r["hide_call"]).name
+        got = prep_build(req, route0, path, exclude=ctx["pm_excluded"])
+        snap0 = snapshot_text(path, got["req"]) or ""
+        kids = (got["ev"] or {}).get("children") or []
+        pre = bool(snap0) and all(has_phrase(snap0, [p]) and any(has_phrase(c["text"], [p]) for c in kids)
+                                  for p in r["present_before"])
+        row = {"id": r["id"], "present_before": pre, "pass": False}
+        if not pre:
+            row["why"] = "present_before not in C's block and snapshot"
+            out.append(row)
+            continue
+        with evidence_flag(True):
+            if r.get("sequence"):
+                row.update(ledger_case(r, req, route0, path, kids, k, ctx["pm_excluded"]))
+            else:
+                texts = sheet_fact_build(req, route0, path, kids, r["gone"], ctx["pm_excluded"])
+                base = B.base_of(got["req"])
+                row["sheet_before"] = sheet_facts_left(base, texts)
+                st = ES.Store.open(path=path)
+                try:
+                    if r["how"] == "state_only_pass":
+                        IG.apply_state(st, hidden_calls=[k])
+                    else:
+                        lk = st.project_lock(1.0)
+                        try:
+                            row["queued"] = ecli("exclude", "--store", path, "--hidden-calls", k).get("status")
+                        finally:
+                            lk.close()
+                        row["ingest_ok"] = bool(ecli("ingest", "--store", path, "--root", ctx["root"],
+                                                     "--quiet-seconds", "0", "--no-embed").get("ok"))
+                        row["log_compacted"] = not st.log_path.exists() or not st.log_path.read_text().strip()
+                finally:
+                    st.close()
+                snap = snapshot_text(path, got["req"]) or ""
+                doc = json.loads(snap) if snap else {}
+                row["left"] = [p for p in r["gone"] if has_phrase(snap, [p])] + ([k] if k in snap else [])
+                row["removed"] = len(doc.get("removed") or [])
+                row["sheet_left"] = sheet_facts_left(base, texts)
+                row["pass"] = bool(snap) and not row["left"] and row["removed"] > 0 and \
+                    row["sheet_before"] > 0 and row["sheet_left"] == 0 and \
+                    (r["how"] == "state_only_pass" or (row.get("queued") == "queued" and row["ingest_ok"]
+                                                       and row["log_compacted"]))
+        out.append(row)
+    return out
+
+
+def ledger_case(r: dict, req: dict, route: str, path: str, kids: List[dict], k: str, exclude: List[str]) -> dict:
+    """7.5: build, a "Rebuilt only" refresh that does not select X but keeps its row through a cited fact, the hide of
+    X's call; the next written sheet's child rows hold no title or reason of that call, X's ledger entry a tombstone."""
+    x = next((c for c in kids if has_phrase(c["text"], r["x"])), None)
+    if x is None:
+        return {"why": "X not among the block's rows"}
+    iid = x["id"][len(REL.CHILD_PREFIX):]
+    fact = {"label": "X", "text": r["x"][0], "source_ids": [x["id"]], "locator": {"quote": r["x"][0]}, "status": "found"}
+    prep_build(req, route, path, exclude=exclude, responder_answer=json.dumps({"goal": "", "blocks": {"overview": [fact]}}))
+    refresh = dict(req, options={"blocks": ["agenda"]})
+    kept = prep_build(refresh, route, path, exclude=exclude, evidence={"exclude_items": [iid]}, refresh=True,
+                      responder_answer=json.dumps({"blocks": {}}))
+    base = B.base_of(kept["req"])
+    before = sheet_facts_left(base, [fact["text"]])
+    st = ES.Store.open(path=path)
+    try:
+        IG.apply_state(st, hidden_calls=[k])
+    finally:
+        st.close()
+    after = sheet_facts_left(base, [fact["text"]])          # S5: the reconcile cleaned every version, X unselected
+    got = prep_build(refresh, route, path, exclude=exclude, evidence={"exclude_items": [iid]}, refresh=True,
+                     responder_answer=json.dumps({"blocks": {}}))
+    rows = [s for s in (got["sheet"] or {}).get("sources") or [] if str(s.get("id") or "").startswith(REL.CHILD_PREFIX)]
+    blob = json.dumps(rows, ensure_ascii=False).lower()
+    left = [g for g in r.get("gone_from_child_rows") or [] if g.lower() in blob]
+    try:
+        led = json.loads((REL.ledger_dir(path) / (REL.call_stem(got["req"]) + ".json")).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        led = {}
+    tomb = bool(((led.get("items") or {}).get(iid) or {}).get("removed"))
+    after = max(after, sheet_facts_left(base, [fact["text"]]))
+    return {"left": left, "tombstone": tomb, "sheet_before": before, "sheet_left": after,
+            "pass": bool(rows) and not left and tomb and before > 0 and after == 0}
+
+
+def prep_build_set(ctx: dict, gp: dict, gold: dict, gold2: dict, site: str, work: Path) -> dict:
+    """The build-level part of one set's prep block (12.4 through the build)."""
+    t0 = time.time()
+    store = str(ctx["store"].path)
+    out = prep_targets_through_build(ctx, gp, gold, gold2, store)
+    out["v1"] = prep_v1_through_build(ctx, gold, site, store)
+    out["fallback"] = prep_fallback(ctx, gp, gold, store, work)
+    out["pm_choices"] = prep_pm_choices(ctx, gp, gold, store)
+    out["revoke"] = prep_revoke(ctx, gp, gold, work)
+    out["seconds"] = round(time.time() - t0, 2)
+    return out
+
+
+def build_lines(bd: dict) -> Dict[str, bool]:
+    """Each 12.4 line (PREP_LINES) from one set's build measures: True or False, never None."""
+    tg = bd.get("targets") or []
+    c = [x["C"] for x in tg]
+    b = [x["B"] for x in tg]
+    routes = [x["routes"] for x in tg]
+    v1 = bd.get("v1") or {}
+    c_hop, b_hop = sum(len(x["hop_found"]) for x in c), sum(len(x["hop_found"]) for x in b)
+    rv = bd.get("revoke") or []
+    pm = bd.get("pm_choices") or {}
+    fb = bd.get("fallback") or []
+    L = dict.fromkeys(PREP_LINES, False)
+    L[PREP_LINES[0]] = bool(v1.get("targets")) and v1.get("C", 0) >= 19 and all(
+        r["C"] >= r["A"] for r in v1["targets"])
+    L[PREP_LINES[1]] = bool(tg) and c_hop >= 6 and c_hop >= b_hop + 4
+    L[PREP_LINES[2]] = c_hop > 0 and all(len(x["reason_valid"]) == len(x["hop_found"]) for x in c)
+    L[PREP_LINES[3]] = sum(x["quotes"] for x in b + c) > 0 and all(x["quotes_valid"] == x["quotes"] for x in b + c)
+    L[PREP_LINES[4]] = bool(tg) and not any(x["in_a_in_block"] for x in b + c)
+    L[PREP_LINES[5]] = bool(tg) and all(x["snapshot"] for x in b + c) and not any(
+        v for x in b + c for k in ("leaks_block", "leaks_snapshot") for v in x[k].values())
+    L[PREP_LINES[6]] = bool(tg) and all(r["leaks_on"] == r["leaks_off"] for rr in routes for r in rr.values())
+    L[PREP_LINES[7]] = bool(tg) and all(x["filter_text_lines"] == 0 for x in b + c)
+    L[PREP_LINES[8]] = bool(rv) and all(r["pass"] for r in rv)
+    L[PREP_LINES[9]] = bool(pm.get("rows")) and pm.get("exclude_unmatched") == 0 and all(
+        f.get("matched") for r in pm["rows"] for f in r.get("forms") or [])
+    L[PREP_LINES[10]] = bool(pm.get("rows")) and all(r["pass"] for r in pm["rows"])
+    # the same block on every route (the children's bytes), and on every route that packs it the same item texts in the
+    # prompt, all of them (n_prompt_ev equals n_children)
+    L[PREP_LINES[11]] = bool(tg) and all(
+        len({r["children"] for r in rr.values()}) == 1 and
+        len({r["prompt_ev"] for r in rr.values() if not r["left_out"]}) <= 1 and
+        all(r["n_prompt_ev"] == r["n_children"] for r in rr.values() if not r["left_out"]) for rr in routes)
+    L[PREP_LINES[12]] = bool(fb) and all(r["pass"] for r in fb)
+    L[PREP_LINES[13]] = bool(tg) and all(r["a_unchanged"] for rr in routes for r in rr.values())
+    L[PREP_LINES[14]] = bool(tg) and not any(rr[k]["left_out"] for rr in routes for k in ROOM_GATED)
+    L[PREP_LINES[15]] = bool(tg) and all(x["items"] <= 20 and x["chars"] <= 12000 and x["chars_with_headers"] <= 15000
+                                         for x in b + c)
+    L[PREP_LINES[16]] = bool(tg) and all(r["growth"] <= 15300 for rr in routes for r in rr.values())
+    return L
+
+
+def build_summary(bd: dict) -> dict:
+    """The build measures of one set in a few numbers (for the results' reader and the docs)."""
+    tg = bd.get("targets") or []
+    out = {}
+    for name in ("B", "C"):
+        xs = [x[name] for x in tg]
+        out[name] = {"hop_found": sum(len(x["hop_found"]) for x in xs),
+                     "hop_ids": [i for x in xs for i in x["hop_found"]],
+                     "reason_valid": sum(len(x["reason_valid"]) for x in xs),
+                     "quotes_valid": "{}/{}".format(sum(x["quotes_valid"] for x in xs), sum(x["quotes"] for x in xs)),
+                     "in_a_in_block": [i for x in xs for i in x["in_a_in_block"]],
+                     "repeated_in_a_pack": sum(x["repeated_in_a_pack"] for x in xs),
+                     "max_items": max([x["items"] for x in xs] or [0]),
+                     "max_chars": max([x["chars"] for x in xs] or [0]),
+                     "max_chars_with_headers": max([x["chars_with_headers"] for x in xs] or [0]),
+                     "readiness": sorted({str(x["readiness"]) for x in xs})}
+    out["left_out_local"] = sum(1 for x in tg if x["routes"]["local"]["left_out"])
+    out["max_growth"] = max([r["growth"] for x in tg for r in x["routes"].values()] or [0])
+    out["v1"] = {k: (bd.get("v1") or {}).get(k) for k in ("A", "B", "C", "total")}
+    out["revoke"] = {r["id"]: r["pass"] for r in bd.get("revoke") or []}
+    out["pm_choices"] = {r["id"]: r["pass"] for r in (bd.get("pm_choices") or {}).get("rows") or []}
+    out["fallback"] = {r["id"]: r["pass"] for r in bd.get("fallback") or []}
+    return out
+
+
+def prep_set(v, gp: dict, gold: dict, gold2: dict, gold2_sha: str, tmp: Path, site: str, set_name: str) -> dict:
+    """One set's part of the prep block (spec 12.4: the gate runs on the small and the scale set). Both sets: the
+    fixture state, the word-reach checks (B's words, and C's words with the seeds) and related.select's B and C
+    selection with its time. The small set also: A-prep against the gold, the v1 prep facts on the gold v2 project and
+    the 12.1 probe line (fixed facts of the small project; the scale set's noise does not change A's gold)."""
+    c, scale = v.name == "C", set_name == "scale"
+    ctx = build_prep(tmp / ("prep-" + set_name), gold, gold2, gold2_sha, topics=c, strict=c, scale=scale)
+    out = {}
+    try:
+        # 12.2 row 1 with the seeds: the load fails here (SystemExit "G0 prep gold is broken") before anything is
+        # measured, on every set and every variant, with or without related
+        gp = load_prep_gold(ctx=ctx)
+        out["seed_check"] = {"at": "load", "seeds_from": ("related.seeds and the bench's superset" if REL is not None
+                                                          else "the bench's superset of 5.2 step 2 (related not importable)")}
+        out["fixture"] = ctx["prep_fixture"]
+        if not scale:
+            out["a_prep"] = a_prep_gold(ctx, gp, gold)
+            out["gold_matches_a"] = all(x["gold_ok"] for x in out["a_prep"])
+            v1 = v1_on_v2(ctx, gold, site)
+            out["v1_on_v2"] = {"label": "the v1 prep facts on the gold v2 project", "A": v1,
+                               "A_found": sum(x["found"] for x in v1), "total": sum(x["total"] for x in v1)}
+            out["probe_12_1"] = probe_v1_misses(ctx, gold, v1)
+        out["b_text_reach"] = b_text_reach(ctx, gp)
+        out["c_text_reach"] = b_text_reach(ctx, gp, seed_words=True)
+        if REL is not None:
+            out["seeds"] = {t["id"]: related_seeds(ctx, t) for t in gp["targets"]}
+            out["selection"] = {"B": prep_selection(ctx, gp, ("text",), gold2),
+                                "C": prep_selection(ctx, gp, None, gold2)}
+            # after every column above (they stay as on main): B-prep and C-prep through the build (12.4), on the
+            # B and C runs (the gate is theirs; an A run stays fast, tests/test_g0_bench.py's CPU budget)
+            if v.name in GATE_VARIANTS:
+                out["build"] = prep_build_set(ctx, gp, gold, gold2, site, tmp / ("rows-" + set_name))
+                out["build_summary"] = build_summary(out["build"])
+    finally:
+        ctx["store"].close()
+    fx = out.get("fixture") or {}
+    checks = {"fixture_ok": fx.get("state") != "error",
+              "words_reach_no_hop_fact": (out.get("b_text_reach") or {}).get("reached") == 0,
+              "seed_words_reach_no_hop_fact": (out.get("c_text_reach") or {}).get("reached") == 0}
+    if not scale:
+        checks["gold_matches_a"] = out.get("gold_matches_a") is True
+    out["checks"] = checks
+    return out
+
+
+GATE_VARIANTS = ("B", "C")
+
+
+def prep_gate(sets: Dict[str, dict], variant: str = "C") -> dict:
+    """The 12.4 gate per set: every line of PREP_LINES measured through the build (build_lines), and the scale set's
+    selection p95. pass is True or False, never None. `measured` says whether this run owns the gate: an A run does not
+    measure it (B-prep and C-prep run on the B and C runs), so measured False, no lines, pass False and the why; it
+    does not fail the run (exit_code). A B or C run without related (S1) is measured and fails: every line False."""
+    if variant not in GATE_VARIANTS:
+        return {"pass": False, "measured": False, "checks": {}, "checks_pass": False, "failed": [],
+                "why": "the 12.4 gate is measured on the B and C runs (B-prep and C-prep through the build)"}
+    if not sets:
+        return {"pass": False, "measured": False, "checks": {}, "checks_pass": False, "failed": [],
+                "why": "no gold v2 set was run"}
+    if REL is None:
+        checks = {name + ": " + k: False for name in sets for k in PREP_LINES}
+        return {"pass": False, "measured": True, "checks": checks, "checks_pass": False, "failed": sorted(checks),
+                "why": PREP_PENDING}
+    checks = {}
+    for name, blk in sets.items():
+        bd = blk.get("build")
+        lines = build_lines(bd) if bd else dict.fromkeys(PREP_LINES, False)
+        checks.update({name + ": " + k: bool(val) for k, val in lines.items()})
+        if name == "scale":
+            sel = blk.get("selection") or {}
+            p95 = [x.get("ms_p95") for x in (sel.get("B"), sel.get("C")) if x]
+            checks["scale: " + SCALE_P95_LINE] = len(p95) == 2 and None not in p95 and max(p95) <= 3000
+    ok = bool(checks) and all(checks.values())
+    return {"pass": ok, "measured": True, "checks": checks, "checks_pass": ok,
+            "failed": sorted(k for k, val in checks.items() if not val)}
+
+
+def run_prep_gold(v, gold: dict, gold2: dict, gold2_sha: str, tmp: Path, site: str, sets=("small",)) -> dict:
+    """The `prep` block of every results JSON (12.3), on each set of the run: the small set's results at the top level
+    (as before), the scale set's under `scale`. Checks of either set fail the run (exit 1, the result is still saved)."""
+    t0 = time.time()
+    gp = load_prep_gold()
+    out = {"gold_version": gp.get("version"), "gold_sha256": hashlib.sha256(GOLD_PREP.read_bytes()).hexdigest(),
+           "overlay_sha": prep_overlay_sha(), "topics_sha": tree_sha(PREP_TOPICS) if PREP_TOPICS.is_dir() else None,
+           "code_sha": code_sha(), "tree_dirty": tree_dirty(), "caveat": PREP_CAVEAT,
+           # the seed word check runs at load on every set (prep_set, load_prep_gold(ctx=...)); seeds_from_related
+           # says whether related.seeds' own output was part of the seed words or only the bench's superset
+           "seeds_checked": "at load", "seeds_from_related": REL is not None,
+           "hop_walk": hop_walk_name(), "sets": [s for s in SETS if s in sets],
+           "hop_facts": sum(1 for t in gp["targets"] for f in t["expect"] if f["via"] in HOP_VIAS)}
+    blocks, checks = {}, {}
+    for s in out["sets"]:
+        t1 = time.time()
+        blk = prep_set(v, gp, gold, gold2, gold2_sha, tmp, site, s)
+        blk["seconds"] = round(time.time() - t1, 2)
+        blocks[s] = blk
+        checks.update({(k if s == "small" else "scale_" + k): val for k, val in blk.pop("checks").items()})
+        if s == "small":
+            out.update(blk)
+        else:
+            out[s] = blk
+    if REL is None and v.name != "A":
+        out[v.name + "_prep"] = {"status": "not_run", "why": PREP_PENDING}
+    out["checks"] = checks
+    out["checks_pass"] = all(checks.values())
+    out["gate"] = prep_gate(blocks, v.name)
+    out["seconds"] = round(time.time() - t0, 2)
+    return out
+
+
 # ---------------------------------------------------------------- the whole run
 
 @contextlib.contextmanager
@@ -1526,7 +2897,7 @@ def store_env(tmp: Path):
                 os.environ[k] = val
 
 
-def run(variant_name: str = "A", gold_path: Path = GOLD, sets=SETS, gold2_path: Path = GOLD2) -> dict:
+def run(variant_name: str = "A", gold_path: Path = GOLD, sets=SETS, gold2_path: Path = GOLD2, g4: bool = False) -> dict:
     gold = load_gold(gold_path)
     bad = check_invariants(gold)
     if bad:
@@ -1542,20 +2913,34 @@ def run(variant_name: str = "A", gold_path: Path = GOLD, sets=SETS, gold2_path: 
            "commit": git_head(), "fixture_sha": tree_sha(FIX, skip=V2_DIRS), "gold_sha": tree_sha(gold_path),
            "route": gold.get("route", "codex"), "top": gold.get("top", 3), "lookup_reps": LOOKUP_REPS, "targets": []}
     samples: List[float] = []
+    g4 = {"without": [], "with": [], "memory": [], "background": [], "memory_questions": 0, "questions": 0, "leaks": 0} if g4 else None
     with offline() as blocked, site_server(FIX / "site") as site, tempfile.TemporaryDirectory(prefix="g0-") as tmp, \
             store_env(Path(tmp)):
         for t in sorted(gold["targets"], key=lambda x: x["start"]):
             root = fresh_copy(Path(tmp), gold)           # each target call on its own clean copy
             prep = run_prep(v, t, gold, root, site)
             sheet = prep.pop("_sheet")
-            live = run_live(v, t, gold, root, sheet)
+            live = run_live(v, t, gold, root, sheet, g4=g4 is not None)
+            if g4 is not None:
+                g = live.pop("_g4")
+                g4["without"] += live["_samples"]
+                g4["with"] += g["with"]
+                g4["background"] += g["background"]
+                g4["memory"] += g["memory"]
+                g4["questions"] += len(g["rows"])
+                g4["memory_questions"] += sum(1 for r in g["rows"] if r["memory_items"])
+                g4["leaks"] += sum(len(r["leaks"]) for r in g["rows"])
             samples += live.pop("_samples")
             after = run_after(v, t, gold, root, sheet)
             out["targets"].append({"id": t["id"], "client": t["client"], "prep": prep, "live": live, "after": after})
         if gold2:
             out["v2"] = run_v2(v, gold, gold2, gold2_path, Path(tmp), sets, mdir)
+            # PB-53 S2: the prep gold on every set of the run (its own project builds, after every existing column)
+            out["prep"] = run_prep_gold(v, gold, gold2, out["v2"]["gold_sha256"], Path(tmp), site, sets)
         out["blocked_connections"] = len(blocked)
     out["totals"] = totals(out["targets"], samples)
+    if g4 is not None:
+        out["g4"] = g4_report(g4)
     if "v2" in out:
         out["v2"]["gate"] = s2_gate(out)
         s3 = s3_gate(out)
@@ -1568,6 +2953,18 @@ def run(variant_name: str = "A", gold_path: Path = GOLD, sets=SETS, gold2_path: 
             out["v2"]["gate"]["open"] = s3_open(out)
     out["seconds"] = round(time.time() - t_all, 2)
     return out
+
+
+def g4_report(g: dict) -> dict:
+    """PB-54 G4 gate: the request path's p95 with the snapshot match at most 5% above the same lookup's p95 (paired
+    samples of one run), and no other client's text in the memory or the background search."""
+    p_without, p_with = quantile(g["without"], 0.95), quantile(g["with"], 0.95)
+    ratio = round(p_with / p_without, 4) if p_without else None
+    return {"lookup_p95_ms": p_without, "with_memory_p95_ms": p_with, "ratio": ratio,
+            "memory_p50_ms": quantile(g["memory"], 0.5), "memory_p95_ms": quantile(g["memory"], 0.95),
+            "background_p50_ms": quantile(g["background"], 0.5), "background_p95_ms": quantile(g["background"], 0.95),
+            "questions": g["questions"], "memory_questions": g["memory_questions"], "leaks": g["leaks"],
+            "gate": bool(ratio is not None and ratio <= 1.05 and g["leaks"] == 0)}
 
 
 def totals(targets: List[dict], samples: List[float]) -> dict:
@@ -1961,7 +3358,20 @@ def main(argv=None) -> int:
                     help="record C's extraction fixture on a real route (sends the invented fixture text to it)")
     ap.add_argument("--record-topics", action="store_true",
                     help="write C's topic summary fixture from authored answers (no model, no network)")
+    ap.add_argument("--record-prep-topics", action="store_true",
+                    help="write the prep project's topic summary fixture (fixtures/prep/topics) from authored answers")
+    ap.add_argument("--code-sha", action="store_true", help="print the code hash a results JSON records (prep.code_sha)")
+    ap.add_argument("--require-prep-gate", action="store_true",
+                    help="exit 3 unless the 12.4 prep gate passed as a whole (not evaluated is not a pass)")
+    ap.add_argument("--g4", action="store_true",
+                    help="PB-54: also time the live request path with the call's project memory (paired) and the background search")
     a = ap.parse_args(argv)
+    if a.code_sha:
+        print(code_sha())
+        return 0
+    if a.record_prep_topics:
+        print(json.dumps(record_prep_topics(), indent=1))
+        return 0
     if a.record_topics:
         print(json.dumps(record_topics(), indent=1))
         return 0
@@ -1975,10 +3385,12 @@ def main(argv=None) -> int:
     if a.compare:
         print(compare(newest(a.compare[0]), newest(a.compare[1])))
         return 0
-    res = run(a.variant, sets={"both": SETS, "none": ()}.get(a.set, (a.set,)))
+    res = run(a.variant, sets={"both": SETS, "none": ()}.get(a.set, (a.set,)), g4=a.g4)
     if a.tag:
         res["label"] = re.sub(r"[^\w.-]", "", a.tag)
     print(table(res))
+    if res.get("g4"):
+        print("\nG4 (PB-54): " + json.dumps(res["g4"]))
     m = misses(res)
     if m:
         print("\n" + m)
@@ -1987,10 +3399,71 @@ def main(argv=None) -> int:
         m = misses_v2(res)
         if m:
             print("\n" + m)
+    if res.get("prep"):
+        print("\n" + prep_lines(res["prep"]))
     if not a.no_save:
         print("\nwrote", save(res, a.tag).relative_to(HERE))
+    return exit_code(res, a.require_prep_gate)
+
+
+def exit_code(res: dict, require_prep_gate: bool = False) -> int:
+    """1: the S2 gate of gold v2 fails, a prep check fails, or the 12.4 gate fails on a run that measures it (B and C;
+    the result is still saved). An A run does not measure the 12.4 gate (measured False), so it alone never fails an A
+    run. 3 with require_prep_gate: the 12.4 gate as a whole has not passed (not measured counts as not passed), so a
+    merge check cannot read "not measured" as green."""
     gate = (res.get("v2") or {}).get("gate")
-    return 1 if gate and not gate["pass"] else 0      # a failing S2 gate fails the run (the result is still saved)
+    prep = res.get("prep") or {}
+    if (gate and not gate["pass"]) or (prep and not prep.get("checks_pass", True)):
+        return 1
+    pg = prep.get("gate") or {}
+    if pg.get("measured", bool(pg.get("checks"))) and pg.get("pass") is not True:
+        return 1
+    if require_prep_gate and pg.get("pass") is not True:
+        return 3
+    return 0
+
+
+def prep_lines(p: dict) -> str:
+    def fixture_line(name: str, blk: dict) -> str:
+        fx = blk.get("fixture") or {}
+        tp = fx.get("topics") or {}
+        return "  {}: fixture hits/misses/overlay {}/{}/{}{}".format(
+            name, fx.get("hits"), fx.get("misses"), fx.get("overlay_answers"),
+            "; topics frozen/prep/misses {}/{}/{}".format(tp.get("hits"), tp.get("prep_hits"), tp.get("misses"))
+            if tp else "")
+    out = ["Prep gold v{} (sha256 {}..., code {}{}), hop walk {}, sets {}".format(
+        p.get("gold_version"), (p.get("gold_sha256") or "")[:8], p.get("code_sha"),
+        ", uncommitted tree" if p.get("tree_dirty") else "", p.get("hop_walk"), "/".join(p.get("sets") or []))]
+    for name in p.get("sets") or []:
+        blk = p if name == "small" else p.get(name) or {}
+        out.append(fixture_line(name, blk))
+        if blk.get("v1_on_v2"):
+            out.append("  {}: v1 prep facts on the gold v2 project, A: {}/{}".format(
+                name, blk["v1_on_v2"]["A_found"], blk["v1_on_v2"]["total"]))
+        if blk.get("probe_12_1"):
+            out.append("  {}: {}".format(name, blk["probe_12_1"]["line"]))
+        for k in ("b_text_reach", "c_text_reach"):
+            if blk.get(k):
+                out.append("  {}: {}: {}/{} hop facts".format(name, k, blk[k]["reached"], blk[k]["total"]))
+        for vn, sel in ((blk.get("selection") or {}).items()):
+            if sel:
+                out.append("  {}: {}-prep selection: hop facts {}/{}, max {} items, {} chars, ms p50/p95 {}/{}".format(
+                    name, vn, sel["hop_found"], sel["hop_total"], sel["max_items"], sel["max_chars"], sel["ms_p50"],
+                    sel["ms_p95"]))
+        bs = blk.get("build_summary")
+        if bs:
+            out.append("  {}: through the build: hop facts B {}, C {} of {}; v1 prep facts A/B/C {}/{}/{} of {}; "
+                       "reason valid C {}/{}; quotes B {}, C {}; most growth {} chars".format(
+                           name, bs["B"]["hop_found"], bs["C"]["hop_found"], p.get("hop_facts"), bs["v1"]["A"],
+                           bs["v1"]["B"], bs["v1"]["C"], bs["v1"]["total"], bs["C"]["reason_valid"],
+                           bs["C"]["hop_found"], bs["B"]["quotes_valid"], bs["C"]["quotes_valid"], bs["max_growth"]))
+    g = p.get("gate") or {}
+    out.append("Prep checks: " + ("PASS" if p.get("checks_pass") else "FAIL: " + ", ".join(
+        k for k, x in (p.get("checks") or {}).items() if not x)) + "; 12.4 gate: " + (
+        "PASS" if g.get("pass") is True else
+        "not measured on this run ({})".format(g.get("why")) if g and g.get("measured") is False else
+        "FAIL" + (": " + "; ".join(g.get("failed") or []) if g.get("failed") else " ({})".format(g.get("why")))))
+    return "\n".join(out)
 
 
 if __name__ == "__main__":

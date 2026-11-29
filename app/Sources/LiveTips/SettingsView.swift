@@ -74,6 +74,8 @@ enum KeyTester {
             let (data, resp) = try await URLSession.shared.data(for: req)
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
             let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            // PB-13: this tests the pasted key; it speaks for the icon only when no OAuth connection is the one in use
+            if !NotionAuth.viaOAuth { IntegrationIssues.shared.record(.notion, status: code) }
             if code == 200 { return (true, "Works, integration: \(obj?["name"] as? String ?? "ok")") }
             return (false, (obj?["message"] as? String) ?? "HTTP \(code)")
         } catch {
@@ -1012,11 +1014,13 @@ struct SettingsView: View {
     var aiForm: some View {
         Form {
             KeyRejectedSection()          // PB-97: a rejected API key, on top, with Fix
+            NoCreditSection()             // PB-132: an AI with no credit or quota, with its billing page
             AIUsesSection(model: model)
             AIProviderCard(provider: "claude", model: model)
             AIProviderCard(provider: "chatgpt", model: model)
             AIProviderCard(provider: "gemini", model: model)
             if ProjectMemorySection.visible(model.config) { ProjectMemorySection(model: model) }   // PB-52 G2 (S5): flag evidence_store only
+            CompanyPlaybookSection(model: model)      // PB-118 (SX9): the organization's Company playbook
             SettingsAdvancedHeader("ai", summary: L("adv.sum.ai"))
             if aiAdv == "1" {
             Group {
@@ -1056,6 +1060,10 @@ struct SettingsView: View {
                     ModelPicker(title: L("set.classify"), selection: $model.config.models.classify, choices: model.modelChoices, provider: .claude).help(L("set.decidesIfATip"))
                     ModelPicker(title: L("set.tip"), selection: $model.config.models.tip, choices: model.modelChoices, provider: .claude).help(L("set.writesTheTipYou"))
                 }
+                Picker(L("set.tipFrequency"), selection: $model.config.tipFrequency) {
+                    ForEach(TipFrequency.levels, id: \.self) { Text(L("set.tipFrequency." + $0)).tag($0) }
+                }
+                .help(L("set.tipFrequency.help"))
                 Toggle(L("set.answerQuestionsToAnyone"), isOn: $model.config.answerAny)
                     .help(L("set.aQuestionAskedTo"))
                 if [AIRoute.api, AIRoute.code].contains(run("tips")) {      // Claude runs the tips
@@ -1080,11 +1088,6 @@ struct SettingsView: View {
                     LocalModelRow()
                 } else if !run("after").isEmpty {      // nothing connected for the job: no models to pick
                     ModelPicker(title: L("set.model"), selection: $model.config.models.analysis, choices: model.modelChoices, provider: .claude).help(L("set.summaryAndAnalysisNot"))
-                }
-                Toggle(L("set.rateTipsAfterEach"), isOn: $model.config.judgeAfterCall)
-                    .help(L("set.afterTheCallClaude"))
-                if !CallEngine.shared.judgeResult.isEmpty {
-                    Text(CallEngine.shared.judgeResult).font(PN.Font.caption).foregroundStyle(PN.C.text3)
                 }
             } header: { Text(L("ai.job.after")).settingsAnchor("ai.after") } footer: {
                 Text(L("ai.after.footer")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
@@ -1579,6 +1582,7 @@ struct SettingsView: View {
                 .help(L("floating.settingHelp"))
                 .onChange(of: model.config.floatingCallControls) { (NSApp.delegate as? AppDelegate)?.refresh() }
                 .settingsAnchor("gen.floating")
+                PromptsSettingsSection()       // PB-8: Calls > Prompts
             } header: { Text(L("gen.group.calls")) }
             Section {
                 ShortcutRow(action: .help)
@@ -1635,7 +1639,7 @@ struct SettingsView: View {
                 }
                 .onChange(of: model.config.usageLog) {
                     UsageLog.enabled = model.config.usageLog
-                    if !model.config.usageLog { model.config.shareUsage = false }
+                    if !model.config.usageLog { model.config.shareUsage = false; CallEngine.shared.stopJudge(why: "analytics_off") }
                 }
                 .settingsAnchor("gen.usage")
                 // 0.9.4 (owner, rules/usage.yaml > telemetry): the same log, sent to the author once a week
@@ -1649,9 +1653,20 @@ struct SettingsView: View {
                 .onChange(of: model.config.shareUsage) {
                     if model.config.shareUsage { model.config.usageLog = true }
                     TelemetrySender.setOn(model.config.shareUsage)
+                    if !model.config.shareUsage { CallEngine.shared.stopJudge(why: "analytics_off") }     // PB-92
                     if model.config.shareUsage { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { TelemetrySender.tick() } }
                 }
                 .settingsAnchor("gen.telemetry")
+                // PB-92 (CQ3): the judge v2 on some prepared calls, on the user's own After the call AI
+                Toggle(isOn: $model.config.shareQuality) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L("quality.toggle"))
+                        Text(L("quality.toggle.sub")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .disabled(!QualityJudge.analyticsOn(shareUsage: model.config.shareUsage, usageLog: model.config.usageLog))
+                .onChange(of: model.config.shareQuality) { if !model.config.shareQuality { CallEngine.shared.stopJudge(why: "off") } }
+                .settingsAnchor("gen.quality")
                 // 0.19.0 (D45): organizations that share usage for work there whatever this switch says, always named
                 ForEach(AnalyticsOrgLine.orgs, id: \.self) { name in
                     Label(L("telemetry.orgOn", ["org": name]), systemImage: "building.2")

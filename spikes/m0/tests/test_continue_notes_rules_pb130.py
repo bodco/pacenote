@@ -29,7 +29,7 @@ class FakeModel:
 
 
 def _call(tmp_path, monkeypatch):
-    monkeypatch.setattr(callnotes.call_layout, "place", lambda name, folder: folder / name)
+    monkeypatch.setattr(callnotes.call_layout, "place", lambda name, folder: Path(folder) / name)
     md = tmp_path / CALL
     md.write_text(TRANSCRIPT, encoding="utf-8")
     return md

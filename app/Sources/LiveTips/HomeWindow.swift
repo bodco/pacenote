@@ -40,7 +40,7 @@ enum InsightsWindow {
 }
 
 /// One call ahead: a calendar event (with its Up next setup, if any) or an Up next call without an event.
-private struct Ahead: Identifiable {
+struct Ahead: Identifiable {
     var id: String
     var event: CalendarService.CalEvent?
     var model: StartCallModel?
@@ -114,7 +114,7 @@ struct StatePill: View {
             .tracking(classic ? 0 : t.lblTrack * 11)
             .foregroundStyle(fg)
             .padding(.horizontal, nr && t.nrBg == nil && !classic ? 0 : 7).padding(.vertical, 2)
-            .background(bg, in: RoundedRectangle(cornerRadius: classic ? 99 : 0))
+            .background(bg, in: RoundedRectangle(cornerRadius: classic ? 99 : t.radiusChip))   // PB-74: round in Volya, 0 in Roadbook and Broadsheet
             .lineLimit(1).fixedSize()
     }
 }
@@ -128,21 +128,27 @@ struct HomeView: View {
     @ObservedObject var register = Register.shared
     @ObservedObject var ntasks = NotionTasks.shared
     @ObservedObject var auto = AutoStart.shared            // Pacenote 0.8: "Start tips for ...?" when a call begins
-    @State private var now = Date()
-    @State private var status = EngineStatus()
-    @State private var note = ""
-    @State private var pickCalendars = false
-    @State private var showAllCalls = false
-    @State private var hiddenNow: [String] = []           // 0.9.0: hidden in this session, for Undo
+    @ObservedObject var callStart = CallStartState.shared     // PB-99: Starting... on the Start button at once
+    @State var now = Date()
+    @State var status = EngineStatus()
+    @State var note = ""
+    @State var pickCalendars = false
+    @State var showAllCalls = false
+    @State var hiddenNow: [String] = []           // 0.9.0: hidden in this session, for Undo
     /// 0.9.0 (phase 3 adds Settings > Modules): the Tracker screen in the navigation; on until the module switch exists.
-    @AppStorage("moduleTracker") private var trackerOn = true
+    @AppStorage("moduleTracker") var trackerOn = true
     /// 0.17.0 (B6b, D39): the organization and project filters of Recent calls (shared with All past calls).
-    @AppStorage("callFilterOrg") private var filterOrg = ""
-    @AppStorage("callFilterProject") private var filterProject = ""
-    @ObservedObject private var acct = PacenoteAccount.shared
+    @AppStorage("callFilterOrg") var filterOrg = ""
+    @AppStorage("callFilterProject") var filterProject = ""
+    @ObservedObject var acct = PacenoteAccount.shared
+    /// PB-115 (SX1): My calls / Team / All for a team lead; the team's part stays in memory (HomeTeamStore).
+    @AppStorage("homeCallFilter") var callFilterRaw = TeamCalendar.Filter.mine.rawValue
+    @ObservedObject var homeTeam = HomeTeamStore.shared
+    @AppStorage(TeamCalendar.noticeKey) var teamCalNoticeSeenBy = ""     // the Home line goes once this account saw it
+    var callFilter: TeamCalendar.Filter { TeamCalendar.filter(callFilterRaw, lead: TeamStore.visible) }
 
-    private var live: Bool { CallEngine.shared.isRunning || ["recording", "standby", "loading_model"].contains(status.state) }
-    private var demo: Bool { ProcessInfo.processInfo.environment["LT_SUPPORT_DIR"] != nil }
+    var live: Bool { CallEngine.shared.isRunning || ["recording", "standby", "loading_model"].contains(status.state) }
+    var demo: Bool { ProcessInfo.processInfo.environment["LT_SUPPORT_DIR"] != nil }
     /// Shot mode (p090): "", "nocal", "noai" or "first", to picture the integration states on demo data.
     nonisolated(unsafe) static var shotState = ""
 
@@ -160,7 +166,7 @@ struct HomeView: View {
     // MARK: states (rules: what the PM has connected)
 
     /// Something can write a brief and tips: Claude Code signed in, a Claude API key, or the ChatGPT account route.
-    private var aiReady: Bool { Self.aiReadyNow() }
+    var aiReady: Bool { Self.aiReadyNow() }
 
     /// Something can write a brief and tips (shared with the call pages).
     @MainActor static func aiReadyNow() -> Bool {
@@ -174,27 +180,30 @@ struct HomeView: View {
         if [s.config.ai.prep, s.config.ai.tips, s.config.ai.after].contains(AIRoute.gemini) && runner.hasGeminiKey { return true }
         return runner.loggedIn == true || (runner.loggedIn == nil && PrepRunner.claudePath != nil)
     }
-    private var calendarOn: Bool { demo ? !["nocal", "first"].contains(Self.shotState) : cal.hasSource }
-    private var firstLaunch: Bool { demo ? Self.shotState == "first" : (!aiReady && !calendarOn && history.records.isEmpty) }
+    var calendarOn: Bool { demo ? !["nocal", "first"].contains(Self.shotState) : cal.hasSource }
+    var firstLaunch: Bool { demo ? Self.shotState == "first" : (!aiReady && !calendarOn && history.records.isEmpty) }
 
     // MARK: layout (0.24, R1: boards HM-Home, HS-HomeStates, HB-HomeBanners)
     // The header, then the banners, then the hero over a heavy line (the next call with the rest of the day on the
     // right, or the state of the day), then Recent calls next to This week. The same layout in every style.
 
-    @Environment(\.pnTheme) private var t
-    @ObservedObject private var updates = UpdateService.shared
+    @Environment(\.pnTheme) var t
+    @ObservedObject var updates = UpdateService.shared
 
     /// Something shows in the banner band over the hero (the hero then takes its short form, board HB).
-    private var bannersOn: Bool {
+    var bannersOn: Bool {
         if demo && Self.shotState == "banners" { return true }
         if !note.isEmpty || updates.newVersion != nil || (auto.suggestion != nil && !live) { return true }
         guard acct.signedIn else { return false }
-        if !acct.invites.isEmpty { return true }
+        if !acct.invites.isEmpty || (!TeamCalendar.noticeSeen(teamCalNoticeSeenBy, me: TeamCalendarSync.me) && TeamCalendarHomeLine.shows(acct)) { return true }
         let done = OrgSetupMemory.done
         return acct.me?.orgs.contains { OrgSetup.offered($0, done: done) } ?? false
     }
 
-    private var homeBody: some View {
+    var homeBody: some View {
+        Group {
+        if t.style == .volya { volyaHomeBody }      // PB-77 (Volya layouts, Sources/LiveTips/Volya/VolyaHome.swift): same state, its own layout
+        else {
         VStack(spacing: 0) {
             header
             Rectangle().fill(PN.C.rule).frame(height: 1)
@@ -209,30 +218,38 @@ struct HomeView: View {
             }
         }
         .background(PN.C.bg)
+        }
+        }
         .frame(minWidth: 680, minHeight: 560)
         .onAppear { tick(); cal.refresh(); history.scan(); upnext.pruneHeld(); upnext.adoptPreparedEvents(); register.importOnce(); ntasks.keepFresh()
                     runner.refreshAuth(); if acct.signedIn { Task { await acct.loadInvites() } }
                     if demo && Self.shotState == "coming" { showAllCalls = true }
-                    UpdateService.shared.maybePrompt() }      // 0.23.0: the update window, once Home is up
+                    UpdateService.shared.maybePrompt()       // 0.23.0: the update window, once Home is up
+                    PlatformHealthModel.shared.poll(); IntegrationHealthModel.shared.refresh() }     // PB-13
         .onDrop(of: [.fileURL], isTargeted: nil) { items in          // 0.8.6 (B): drop a recording on Home
             _ = items.first?.loadObject(ofClass: URL.self) { u, _ in
                 if let u = u, TranscribeWindow.accepts(u) { DispatchQueue.main.async { MainActor.assumeIsolated { TranscribeWindow.show(file: u) } } }
             }
             return true
         }
-        .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { _ in upnext.adoptPreparedEvents() }
+        .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { _ in
+            upnext.adoptPreparedEvents()
+            PlatformHealthModel.shared.poll(); IntegrationHealthModel.shared.refresh()     // PB-13: staff badge (15 min), fading rows
+        }
+        .task(id: callFilter) { if callFilter.showsTeam { await homeTeam.load(force: true) } }      // PB-115
         .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in tick() }
     }
 
-    private func tick() {
+    func tick() {
         now = Date()
         status = EngineStatus.load(path: CallEngine.shared.statusPath)
+        if callFilter.showsTeam { homeTeam.refreshIfDue(now) }       // PB-115 r7: every 5 minutes, at once after a clear
     }
 
     // MARK: header (HM): the mark, Home / Tracker / Team / Console, the organization filter, AI ok or the problems
     // pill, search, transcribe, refresh, Settings, Plan a call, Call now
 
-    private var header: some View {
+    var header: some View {
         HStack(alignment: .center, spacing: 12) {
             PacenoteSymbol(height: 26).accessibilityLabel(L("app.name"))
             HStack(spacing: 22) {
@@ -241,12 +258,19 @@ struct HomeView: View {
                 // 0.17.0: the console, for someone who runs something in an organization, or for staff
                 // 0.20.0 (B9, D47.2): the team's calls, for a team lead or C-level whose plan opens manager_view
                 if TeamStore.visible { navTab(L("team.tab"), selected: false) { nav.open(.team) } }
-                if acct.me?.showsConsole == true { navTab(L("console.tab"), selected: false) { nav.open(.console) } }
+                if acct.me?.showsConsole == true {
+                    // PB-13: staff see the Platform health check's Warning or Alarm as a dot after the title
+                    HStack(spacing: 5) {
+                        navTab(L("console.tab"), selected: false) { nav.open(.console) }
+                        if acct.me?.staff == true { PlatformHealthBadge() }
+                    }
+                }
             }
             .padding(.leading, 10)
             .frame(maxHeight: .infinity)
             orgFilter.padding(.leading, 10)
             Spacer(minLength: 8)
+            IntegrationHealthIcon()      // PB-13: Notion and HubSpot problems for this user, hidden while all is well
             statusPill
             ViewThatFits(in: .horizontal) { headerButtons(icons: false); headerButtons(icons: true) }
         }
@@ -255,7 +279,7 @@ struct HomeView: View {
     }
 
     /// A tab of the main navigation: the display face, a 3 pt line in the link colour under the open one.
-    private func navTab(_ title: String, selected: Bool, run: @escaping () -> Void) -> some View {
+    func navTab(_ title: String, selected: Bool, run: @escaping () -> Void) -> some View {
         Button(action: run) {
             Text(t.cased(title))
                 .font(t.style == .classic ? .system(size: 15, weight: selected ? .semibold : .regular) : t.font(.display, t.tabSize, selected ? .heavy : .semibold))
@@ -270,7 +294,7 @@ struct HomeView: View {
     }
 
     /// The organization filter of the boards sits in the header; it filters Recent calls (shared with All past calls).
-    @ViewBuilder private var orgFilter: some View {
+    @ViewBuilder var orgFilter: some View {
         if let me = acct.me, me.showsOrgFilter {
             Menu {
                 Button(L("org.filter.all")) { filterOrg = "" }
@@ -284,7 +308,7 @@ struct HomeView: View {
         }
     }
 
-    private func headerButtons(icons: Bool) -> some View {
+    func headerButtons(icons: Bool) -> some View {
         HStack(spacing: 8) {
         HStack(spacing: 2) {
             if history.records.isEmpty {
@@ -323,9 +347,9 @@ struct HomeView: View {
     }
 
     /// 0.9.0: what the old status line and Finish setup said, as one pill shown only when something needs the PM.
-    private struct Problem: Identifiable { var id: String; var text: String; var run: () -> Void }
+    struct Problem: Identifiable { var id: String; var text: String; var run: () -> Void }
 
-    private var problems: [Problem] {
+    var problems: [Problem] {
         if demo && Self.shotState == "pill" {
             return [Problem(id: "install", text: L("home.finish.install"), run: {}), Problem(id: "notion", text: L("home.status.notionStale"), run: {}),
                     Problem(id: "limit", text: L("home.status.limit"), run: {})]
@@ -355,7 +379,7 @@ struct HomeView: View {
     }
 
     /// "AI ok" (HM), or in its place the problems pill (HB row 2): one problem is a button, several open a menu.
-    @ViewBuilder private var statusPill: some View {
+    @ViewBuilder var statusPill: some View {
         let ps = problems
         if ps.isEmpty {
             HomeAIStatus()
@@ -370,7 +394,7 @@ struct HomeView: View {
 
     // MARK: banners (HB row 1): auto-start, the update, an invitation, an organization to set up
 
-    private var banners: some View {
+    var banners: some View {
         VStack(alignment: .leading, spacing: 10) {
             if demo && Self.shotState == "banners" { demoBanners }
             if let e = auto.suggestion, !live { autoBanner(e) }
@@ -378,22 +402,25 @@ struct HomeView: View {
             UpdateHomeLine()      // 0.23.0 (Bohdan 18.11): the update banner at the top
             InvitesHomeLine()     // 0.17.0 (B6b): "Mike invited you to Acme · Join…"
             OrgSetupHomeLine()    // 0.17.0 (5.3): "Acme is ready. Set it up…" for its owner
+            TeamCalendarHomeLine()   // PB-115: once, "Your team lead sees your calendar"
             if !note.isEmpty { Text(note).font(t.homeText(14)).foregroundStyle(PN.C.notreadyText) }
         }
         .padding(.horizontal, 32).padding(.top, 20)
     }
 
     /// Pacenote 0.8 (idea 08): "Start tips for Orbit weekly?" when a meeting app is on at a calendar call.
-    private func autoBanner(_ e: CalendarService.CalEvent) -> some View {
+    func autoBanner(_ e: CalendarService.CalEvent) -> some View {
         let m = auto.model(for: e)
+        let starting = callStart.starting != nil       // PB-99: Starting... with a spinner, no second click
         return HomeBanner(icon: "◉", title: L("auto.title", ["title": e.title]),
                           sub: m.target.isEmpty ? L("auto.chooseProject") : L("auto.body", ["project": m.targetName]),
                           edge: PN.C.rec, iconFill: PN.C.rec, iconInk: .white,
-                          later: (L("auto.notNow"), { auto.dismiss() }), go: L("home.startTips")) { auto.accept() }
+                          later: (L("auto.notNow"), { auto.dismiss() }), go: starting ? L("call.starting") : L("home.startTips"),
+                          goDisabled: starting, busy: starting) { auto.accept() }
     }
 
     /// Shot mode only: the four banners of the board, on demo data.
-    @ViewBuilder private var demoBanners: some View {
+    @ViewBuilder var demoBanners: some View {
         HomeBanner(icon: "◉", title: L("auto.title", ["title": "Northwind discovery call"]), sub: L("auto.body", ["project": "Northwind"]),
                    edge: PN.C.rec, iconFill: PN.C.rec, iconInk: .white, later: (L("auto.notNow"), {}), go: L("home.startTips")) {}
         HomeBanner(icon: "↑", title: L("upd.home.ready", ["v": "0.24.0"]), sub: L("upd.youHave", ["v": "0.23.0"]),
@@ -406,7 +433,7 @@ struct HomeView: View {
 
     // MARK: calls ahead
 
-    private var ahead: [Ahead] {
+    var ahead: [Ahead] {
         if demo && Self.shotState == "empty" { return [] }
         var rows: [Ahead] = []
         var used = Set<ObjectIdentifier>()
@@ -426,14 +453,14 @@ struct HomeView: View {
     }
 
     /// The next call: an Up next call, or an event that began less than 5 minutes ago.
-    private var nextCall: Ahead? { live ? nil : ahead.first { $0.event == nil || $0.start > now.addingTimeInterval(-5 * 60) } }
+    var nextCall: Ahead? { live ? nil : ahead.first { $0.event == nil || $0.start > now.addingTimeInterval(-5 * 60) } }
 
-    private func overlaps(_ r: Ahead, _ rows: [Ahead]) -> [CalendarService.CalEvent] {
+    func overlaps(_ r: Ahead, _ rows: [Ahead]) -> [CalendarService.CalEvent] {
         guard let e = r.event else { return [] }
         return rows.compactMap(\.event).filter { $0.id != e.id && e.overlaps($0) }
     }
 
-    private func platform(_ e: CalendarService.CalEvent?) -> String {
+    func platform(_ e: CalendarService.CalEvent?) -> String {
         guard let l = e?.link?.lowercased() else { return "" }
         if l.contains("zoom") { return "Zoom" }
         if l.contains("meet.google") { return "Google Meet" }
@@ -448,7 +475,7 @@ struct HomeView: View {
         return n.dropLast().joined(separator: ", ") + L("home.card.and") + (n.last ?? "")
     }
 
-    private func state(of r: Ahead) -> CallState {
+    func state(of r: Ahead) -> CallState {
         // 2026-11-06 (owner: "Get ready > Prepare closes the window and nothing happens"): a preparation running or
         // waiting for a call whose calendar time has already begun showed the plain "in progress" card, so the prep
         // was invisible. A running or queued preparation now wins over "in progress".
@@ -466,15 +493,15 @@ struct HomeView: View {
         }
     }
 
-    private func tag(_ r: Ahead, _ st: CallState) -> (HomeTag, String) {
+    func tag(_ r: Ahead, _ st: CallState) -> (HomeTag, String) {
         let s = SheetBadges.state(r.model, st)
         return (HomeTag.of(s), SheetBadges.text(r.model, st) ?? s.text)
     }
 
-    private static func hhmm(_ d: Date) -> String { let f = DateFormatter(); f.dateFormat = "HH:mm"; return f.string(from: d) }
+    static func hhmm(_ d: Date) -> String { let f = DateFormatter(); f.dateFormat = "HH:mm"; return f.string(from: d) }
 
     /// "Tue 17 Nov, 10:23"
-    private var todayLine: String {
+    var todayLine: String {
         let df = DateFormatter()
         df.locale = Locale(identifier: L10n.lang == "uk" ? "uk_UA" : "en_US")
         df.setLocalizedDateFormatFromTemplate("EEEdMMM")
@@ -483,7 +510,7 @@ struct HomeView: View {
 
     // MARK: hero (HM, HS): one state of the day over a heavy line
 
-    @ViewBuilder private var hero: some View {
+    @ViewBuilder var hero: some View {
         if live { heroGrid { liveHero } aside: { laterAside } }
         else if firstLaunch { welcome }
         else if !calendarOn { noCalendar }
@@ -494,7 +521,7 @@ struct HomeView: View {
     }
 
     /// The hero on the left, the rest of the day on the right (430 pt); in a narrow window the day goes under it.
-    private func heroGrid<A: View, B: View>(@ViewBuilder _ left: () -> A, @ViewBuilder aside: () -> B) -> some View {
+    func heroGrid<A: View, B: View>(@ViewBuilder _ left: () -> A, @ViewBuilder aside: () -> B) -> some View {
         let l = left(), r = aside()
         return VStack(spacing: 0) {
             ViewThatFits(in: .horizontal) {
@@ -515,11 +542,11 @@ struct HomeView: View {
         }
     }
 
-    private var heavyRule: some View { Rectangle().fill(PN.C.ruleStrong).frame(height: t.ruleHeavy) }
+    var heavyRule: some View { Rectangle().fill(PN.C.ruleStrong).frame(height: t.ruleHeavy) }
 
     /// "Next call in" + "37 min": in Roadbook one line as large as the number (theme pass, 19.11: scale, no yellow plate;
     /// the yellow belongs to the main button); in Classic a small line over a large number. A fill only for the live call.
-    private func countdownView(pre: String, num: String, unit: String, fill: Color? = nil, ink: Color? = nil, timer: Date? = nil) -> some View {
+    func countdownView(pre: String, num: String, unit: String, fill: Color? = nil, ink: Color? = nil, timer: Date? = nil) -> some View {
         let c = t.countdown
         let w = t.heroWeight
         let numFont = t.homeDisplay(c.num, w), unitFont = t.homeDisplay(c.unit, w)
@@ -547,7 +574,7 @@ struct HomeView: View {
         .accessibilityElement(children: .combine)
     }
 
-    private func heroTitle(_ text: String, help: String, size: CGFloat? = nil, run: @escaping () -> Void) -> some View {
+    func heroTitle(_ text: String, help: String, size: CGFloat? = nil, run: @escaping () -> Void) -> some View {
         let z = size ?? t.titleSize
         return Button(action: run) {
             Text(text).font(t.homeDisplay(z, size == nil ? t.titleWeight : t.heroWeight)).tracking(t.dTrack * z)
@@ -558,14 +585,14 @@ struct HomeView: View {
         .accessibilityAddTraits(.isHeader)
     }
 
-    private func heroPrimary(_ title: String, glyph: String = "↵", run: @escaping () -> Void) -> some View {
+    func heroPrimary(_ title: String, glyph: String = "↵", run: @escaping () -> Void) -> some View {
         Button(action: run) {
             HStack(spacing: 10) { Text(title); Text(glyph).font(t.homeMono(11)).textCase(nil) }
         }
         .buttonStyle(PNHeroButtonStyle()).fixedSize()
     }
 
-    private func countdown(_ r: Ahead) -> (pre: String, num: String, unit: String) {
+    func countdown(_ r: Ahead) -> (pre: String, num: String, unit: String) {
         let m = Int((r.start.timeIntervalSince(now) / 60).rounded())
         let at = Self.hhmm(r.start)
         if m <= 0 { return (L("home.hero.now"), at, "") }
@@ -578,13 +605,13 @@ struct HomeView: View {
     }
 
     /// "Tue 17 Nov, 10:23 · next: 11:00-11:30 · Orbit · Google Meet"
-    private func metaLine(_ r: Ahead) -> String {
+    func metaLine(_ r: Ahead) -> String {
         let times = Self.hhmm(r.start) + (r.end.map { "-" + Self.hhmm($0) } ?? "")
         let proj = r.model.map { $0.target.isEmpty ? "" : $0.targetName } ?? ""
         return [todayLine, L("home.meta.next", ["t": times]), proj, platform(r.event)].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
-    private func briefLine(_ r: Ahead, _ st: CallState) -> String {
+    func briefLine(_ r: Ahead, _ st: CallState) -> String {
         let fresh = r.model.flatMap { Freshness.check($0) }
         switch st {
         case .ready: return fresh?.stale == true ? fresh!.line : L("home.brief.ready")
@@ -597,7 +624,7 @@ struct HomeView: View {
         }
     }
 
-    private func overlapLines(_ r: Ahead) -> some View {
+    func overlapLines(_ r: Ahead) -> some View {
         ForEach(overlaps(r, ahead), id: \.id) { e in
             HStack(spacing: 10) {
                 HomeTagView(kind: .notReady, text: L("home.tag.overlap"))
@@ -610,7 +637,7 @@ struct HomeView: View {
 
     /// The next call (HM; HS row 1): when, how long until it, what it is, who is on it, whether it is ready,
     /// one big button, one bordered button and one link.
-    private func callHero(_ r: Ahead) -> some View {
+    func callHero(_ r: Ahead) -> some View {
         let st = state(of: r)
         let (k, txt) = tag(r, st)
         let c = countdown(r)
@@ -647,16 +674,32 @@ struct HomeView: View {
     /// begun, never the countdown. No brief: Prepare brief (opens Get ready, as before) + Start without prep. Preparing:
     /// the progress on the main button + Start call now (the brief joins the call when it is ready). Brief ready: View brief
     /// + Start call. The meeting has begun: Start call, labelled with what it opens. No AI: Start call + Connect AI.
-    private struct HeroActions {
+    struct HeroActions {
         var primary: String
         var busy: Double? = nil            // a running preparation: its progress, the button shows it and does nothing
         var run: () -> Void
         var second: String
         var secondPlay = false
         var secondRun: () -> Void
+        var secondBusy = false             // PB-99: the second button is a Start being started: Starting..., disabled
     }
 
-    private func heroActions(_ r: Ahead, _ st: CallState) -> HeroActions {
+    /// PB-99: while a call is being started, its Start button says Starting... and takes no click (a primary Start shows
+    /// like a running preparation, a second one is disabled with a spinner).
+    func heroActions(_ r: Ahead, _ st: CallState) -> HeroActions {
+        var a = heroActions0(r, st)
+        guard callStart.starting != nil else { return a }
+        switch st {
+        case .live where !live, .noBrief:
+            a.primary = L("call.starting"); a.busy = 0; a.run = {}
+        case .live: break                  // a live call: Switch asks first, nothing starts from the click
+        default:
+            a.secondBusy = true; a.secondRun = {}
+        }
+        return a
+    }
+
+    func heroActions0(_ r: Ahead, _ st: CallState) -> HeroActions {
         switch st {
         case .ready:
             return HeroActions(primary: L("home.viewBrief"), run: { openCall(r) }, second: L("home.startCall"), secondPlay: true, secondRun: { start(r) })
@@ -678,7 +721,7 @@ struct HomeView: View {
     }
 
     /// The main button: the accent fill; while a preparation runs, its progress in it and no action.
-    @ViewBuilder private func heroMain(_ a: HeroActions, height: CGFloat) -> some View {
+    @ViewBuilder func heroMain(_ a: HeroActions, height: CGFloat) -> some View {
         if let p = a.busy {
             Text(a.primary)
                 .font(height >= 44 ? t.heroFont : t.buttonFont).tracking(t.style == .classic ? 0 : t.bTrack * (height >= 44 ? t.bigBtn : t.bSize))
@@ -703,24 +746,27 @@ struct HomeView: View {
         }
     }
 
-    private func heroSecond(_ a: HeroActions, height: CGFloat) -> some View {
+    func heroSecond(_ a: HeroActions, height: CGFloat) -> some View {
         Button(action: a.secondRun) {
-            HStack(spacing: 8) {
-                if a.secondPlay { Image(systemName: "play").font(.system(size: height >= 44 ? 12 : 10, weight: .bold)) }
-                Text(a.second)
+            if a.secondBusy { CallStartLabel(title: a.second, busy: true) }     // PB-99
+            else {
+                HStack(spacing: 8) {
+                    if a.secondPlay { Image(systemName: "play").font(.system(size: height >= 44 ? 12 : 10, weight: .bold)) }
+                    Text(a.second)
+                }
             }
         }
-        .buttonStyle(PNOutlineButtonStyle(height: height)).fixedSize()
+        .buttonStyle(PNOutlineButtonStyle(height: height)).fixedSize().disabled(a.secondBusy)
     }
 
-    @ViewBuilder private func heroButtons(_ r: Ahead, _ st: CallState, link: Bool) -> some View {
+    @ViewBuilder func heroButtons(_ r: Ahead, _ st: CallState, link: Bool) -> some View {
         let a = heroActions(r, st)
         heroMain(a, height: 48)
         heroSecond(a, height: 48)
         if link { heroLink(r, st).padding(.leading, 8) }
     }
 
-    @ViewBuilder private func heroLink(_ r: Ahead, _ st: CallState) -> some View {
+    @ViewBuilder func heroLink(_ r: Ahead, _ st: CallState) -> some View {
         if st == .ready { HomeLink(L("talk.prepareAgain"), size: 15) { prepare(r) } }
         else if st == .preparing || st == .queued {
             HomeLink(L("common.cancel"), size: 15, color: PN.C.text2) { if st == .preparing { runner.cancel() } else if let m = r.model { upnext.unqueue(m) } }
@@ -729,24 +775,26 @@ struct HomeView: View {
     }
 
     /// The short hero (HB): over banners or with Coming up open, the next call on one line.
-    private func shortHero(_ r: Ahead) -> some View {
+    func shortHero(_ r: Ahead) -> some View {
         let st = state(of: r)
         let (k, txt) = tag(r, st)
         let c = countdown(r)
         let w = t.heroWeight
+        // PB-74 (Volya spec 4.2): no big numbers in Volya, the line takes the countdown's title size
+        let preSize: CGFloat = t.style == .volya ? t.countdown.pre : 44, numSize: CGFloat = t.style == .volya ? t.countdown.num : 56
         return VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 12) { HomeMeta(text: metaLine(r)); HomeTagView(kind: k, text: txt) }
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .firstTextBaseline, spacing: 14) {
-                        Text(t.cased(c.pre)).font(t.homeDisplay(44, w)).tracking(t.dTrack * 44).fixedSize()
-                        HomePlate(text: t.cased(c.num + (c.unit.isEmpty ? "" : " " + c.unit)), font: t.homeDisplay(56, w), tracking: t.numTrack * 56).fixedSize()
+                        Text(t.cased(c.pre)).font(t.homeDisplay(preSize, w)).tracking(t.dTrack * preSize).fixedSize()
+                        HomePlate(text: t.cased(c.num + (c.unit.isEmpty ? "" : " " + c.unit)), font: t.homeDisplay(numSize, w), tracking: t.numTrack * numSize).fixedSize()
                         heroTitleLine(r)
                     }
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(alignment: .firstTextBaseline, spacing: 14) {
-                            Text(t.cased(c.pre)).font(t.homeDisplay(44, w)).fixedSize()
-                            HomePlate(text: t.cased(c.num + (c.unit.isEmpty ? "" : " " + c.unit)), font: t.homeDisplay(56, w), tracking: t.numTrack * 56).fixedSize()
+                            Text(t.cased(c.pre)).font(t.homeDisplay(preSize, w)).fixedSize()
+                            HomePlate(text: t.cased(c.num + (c.unit.isEmpty ? "" : " " + c.unit)), font: t.homeDisplay(numSize, w), tracking: t.numTrack * numSize).fixedSize()
                         }
                         heroTitleLine(r)
                     }
@@ -767,7 +815,7 @@ struct HomeView: View {
         }
     }
 
-    private func heroTitleLine(_ r: Ahead) -> some View {
+    func heroTitleLine(_ r: Ahead) -> some View {
         Button { openCall(r) } label: {
             Text(r.title).font(t.homeText(24, .bold)).foregroundStyle(PN.C.text).lineLimit(1)
         }
@@ -775,7 +823,13 @@ struct HomeView: View {
     }
 
     /// The live call (HS row 2): the time on the call on the red plate, Show tips, the Meeting Sheet, End the call.
-    private var liveHero: some View {
+    /// What the live call's hero says (shared by every layout of Home).
+    struct LiveInfo {
+        var title: String, since: Date?, people: String, hasBrief: Bool, preparing: Bool, briefText: String
+        var waiting: Bool, meta: String, counts: String
+    }
+
+    var liveInfo: LiveInfo {
         let ce = CallEngine.shared
         let req = ce.callRequest
         let title = ce.renamed ?? (req["title"] as? String) ?? status.project ?? L("app.name")
@@ -793,6 +847,14 @@ struct HomeView: View {
         let waiting = status.state == "standby"
         let meta = [since.map { L("home.hero.started", ["t": Self.hhmm($0)]) } ?? "", project].filter { !$0.isEmpty }.joined(separator: " · ")
         let counts = status.lines > 0 ? " · " + L("home.live.counts", ["lines": "\(status.lines)", "tips": "\(status.tips)"]) : ""
+        return LiveInfo(title: title, since: since, people: people, hasBrief: hasBrief, preparing: preparing, briefText: briefText,
+                        waiting: waiting, meta: meta, counts: counts)
+    }
+
+    var liveHero: some View {
+        let li = liveInfo
+        let (title, since, people, hasBrief, preparing, briefText, waiting, meta, counts) =
+            (li.title, li.since, li.people, li.hasBrief, li.preparing, li.briefText, li.waiting, li.meta, li.counts)
         return VStack(alignment: .leading, spacing: 14) {
             if !meta.isEmpty { HomeMeta(text: meta) }
             if let s = since, status.state == "recording" {
@@ -806,15 +868,10 @@ struct HomeView: View {
             HStack(spacing: 12) {
                 heroPrimary(L("menubar.showTips")) { app.showTips() }.keyboardShortcut(.defaultAction)
                 if !preparing {
-                    Button(hasBrief ? L("home.hero.openSheet") : L("bb.prepareNow")) {
-                        AnalyticsTracker.shared.action("prepare_again", scr: "home", o: AnalyticsTracker.shared.callOrg)   // 0.19.0 (S4)
-                        if let e = LivePrep.openSheet() { note = e }      // 0.10.1 (A4): the Meeting Sheet in live mode
-                    }
+                    Button(hasBrief ? L("home.hero.openSheet") : L("bb.prepareNow")) { openLiveSheet() }
                     .buttonStyle(PNOutlineButtonStyle(height: 48)).fixedSize()
                 }
-                HomeLink(L("home.hero.endCall"), size: 15, color: PN.C.recText) {
-                    AnalyticsTracker.shared.action("end_call", scr: "home", o: AnalyticsTracker.shared.callOrg); app.askEndCall(from: .window)
-                }
+                HomeLink(L("home.hero.endCall"), size: 15, color: PN.C.recText) { endCall() }
                 .padding(.leading, 8)
             }
             .padding(.top, 4)
@@ -822,11 +879,9 @@ struct HomeView: View {
     }
 
     /// The rest of today and tomorrow, next to the hero (HM aside): time, title, state; See the whole week opens Coming up.
-    private var laterAside: some View {
-        let first = nextCall?.id
-        let rest = ahead.filter { $0.id != first }
-        let today = rest.filter { Calendar.current.isDateInToday($0.start) }
-        let tomorrow = rest.filter { Calendar.current.isDateInTomorrow($0.start) }
+    var laterAside: some View {
+        let ld = laterData
+        let (rest, today, tomorrow) = (ld.rest, ld.today, ld.tomorrow)
         return VStack(alignment: .leading, spacing: 0) {
             if today.isEmpty && tomorrow.isEmpty {
                 asideHead(L("home.laterToday"), notReady: 0, top: 0)
@@ -835,7 +890,7 @@ struct HomeView: View {
                     .overlay(alignment: .top) { Rectangle().fill(PN.C.rule).frame(height: 1) }
             }
             if !today.isEmpty {
-                asideHead(L("home.laterToday"), notReady: today.filter { [.notReady, .failed, .noBrief].contains(state(of: $0)) }.count, top: 0)
+                asideHead(L("home.laterToday"), notReady: ld.notReady, top: 0)
                 ForEach(today.prefix(4)) { r in asideRow(r) }
             }
             if !tomorrow.isEmpty {
@@ -850,7 +905,7 @@ struct HomeView: View {
         .accessibilityLabel(L("home.laterToday"))
     }
 
-    private func asideHead(_ title: String, notReady: Int, top: CGFloat) -> some View {
+    func asideHead(_ title: String, notReady: Int, top: CGFloat) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(title).pnSection().foregroundStyle(PN.C.text).accessibilityAddTraits(.isHeader)
             if notReady > 0 {
@@ -861,7 +916,7 @@ struct HomeView: View {
         .padding(.top, top).padding(.bottom, 8)
     }
 
-    private func asideRow(_ r: Ahead) -> some View {
+    func asideRow(_ r: Ahead) -> some View {
         let st = state(of: r)
         let (k, txt) = tag(r, st)
         return Button { openCall(r) } label: {
@@ -879,7 +934,7 @@ struct HomeView: View {
     }
 
     /// Nothing else today (HS row 3): a call can start without a calendar event.
-    private var emptyHero: some View {
+    var emptyHero: some View {
         let sync = cal.lastSync.map { L("home.empty.synced", ["t": Self.hhmm($0)]) } ?? ""
         return VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 14) {
@@ -905,7 +960,7 @@ struct HomeView: View {
     }
 
     /// No calendar (HS row 4): see your day here, connect a calendar or plan by hand; calls planned by hand on the right.
-    private var noCalendar: some View {
+    var noCalendar: some View {
         let planned = upnext.visible.sorted { $0.callDate < $1.callDate }
         let left = VStack(alignment: .leading, spacing: 14) {
             HomeMeta(text: todayLine + " · " + L("home.nocal.meta"))
@@ -939,7 +994,7 @@ struct HomeView: View {
         }
     }
 
-    private func plannedRow(_ r: Ahead) -> some View {
+    func plannedRow(_ r: Ahead) -> some View {
         let st = state(of: r)
         let (k, txt) = tag(r, st)
         let f = DateFormatter(); f.locale = Locale(identifier: L10n.lang == "uk" ? "uk_UA" : "en_US"); f.dateFormat = Calendar.current.isDateInToday(r.start) ? "HH:mm" : "EEE HH:mm"
@@ -957,7 +1012,7 @@ struct HomeView: View {
     }
 
     /// First launch (HS row 5): welcome, what Pacenote does, three steps; Recent calls and This week stay hidden.
-    private var welcome: some View {
+    var welcome: some View {
         let notion = SettingsWindow.model.notionConnected
         let done = [aiReady, calendarOn, notion]
         let firstOpen = done.firstIndex(of: false)
@@ -1004,7 +1059,7 @@ struct HomeView: View {
         .padding(.horizontal, 32).padding(.top, 32).padding(.bottom, 34)
     }
 
-    private func step(_ n: Int, _ title: String, _ sub: String, done: Bool, main: Bool, run: @escaping () -> Void) -> some View {
+    func step(_ n: Int, _ title: String, _ sub: String, done: Bool, main: Bool, run: @escaping () -> Void) -> some View {
         HStack(spacing: 14) {
             Text(done ? "✓" : "\(n)").font(t.homeDisplay(17, .heavy))
                 .foregroundStyle(done ? Color(pnHex: t.dark ? t.bg : t.ink) : (main ? PN.C.text : PN.C.text2))
@@ -1037,7 +1092,7 @@ struct HomeView: View {
 
     // MARK: Coming up (HB row 3): every call of today and tomorrow on a line, then the full list
 
-    private var comingUp: some View {
+    var comingUp: some View {
         let first = nextCall?.id
         let rest = ahead.filter { $0.id != first }
         let near = rest.filter { Calendar.current.isDateInToday($0.start) || Calendar.current.isDateInTomorrow($0.start) || $0.start < now }
@@ -1072,7 +1127,7 @@ struct HomeView: View {
         .overlay(alignment: .bottom) { Rectangle().fill(PN.C.rule).frame(height: 1) }
     }
 
-    private func timeline(_ rows: [Ahead]) -> some View {
+    func timeline(_ rows: [Ahead]) -> some View {
         let firstTomorrow = rows.firstIndex { Calendar.current.isDateInTomorrow($0.start) }
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(alignment: .top, spacing: 0) {
@@ -1096,7 +1151,7 @@ struct HomeView: View {
         .accessibilityLabel(L("home.comingUp"))
     }
 
-    private func node(_ r: Ahead) -> some View {
+    func node(_ r: Ahead) -> some View {
         let st = state(of: r)
         let (k, _) = tag(r, st)
         let proj = r.model.map { $0.target.isEmpty ? "" : $0.targetName } ?? ""
@@ -1119,14 +1174,14 @@ struct HomeView: View {
         .contextMenu { callMenuItems(r, st) }
     }
 
-    private func callMenu(_ r: Ahead, _ st: CallState) -> some View {
+    func callMenu(_ r: Ahead, _ st: CallState) -> some View {
         Menu { callMenuItems(r, st) } label: { Image(systemName: "ellipsis").foregroundStyle(PN.C.text2) }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
             .accessibilityLabel(L("home.more"))
     }
 
     /// "…": Get ready or Prepare again, Not my call (no Start here: a call starts from its card or its page).
-    @ViewBuilder private func callMenuItems(_ r: Ahead, _ st: CallState) -> some View {
+    @ViewBuilder func callMenuItems(_ r: Ahead, _ st: CallState) -> some View {
         if st == .ready { Button(L("talk.prepareAgain")) { prepare(r) } }
         else if st == .notReady || st == .failed { Button(L("home.getReady")) { prepare(r) } }
         if st == .queued, let m = r.model { Button(L("common.cancel")) { upnext.unqueue(m) } }
@@ -1137,7 +1192,7 @@ struct HomeView: View {
     }
 
     /// The full list of Coming up: when, the title with its project and people, the state, the "…" menu.
-    private func listRow(_ r: Ahead, first: Bool) -> some View {
+    func listRow(_ r: Ahead, first: Bool) -> some View {
         let st = state(of: r)
         let (k, txt) = tag(r, st)
         let f = DateFormatter(); f.locale = Locale(identifier: L10n.lang == "uk" ? "uk_UA" : "en_US")
@@ -1163,19 +1218,19 @@ struct HomeView: View {
         .contextMenu { callMenuItems(r, st) }
     }
 
-    private func hide(_ id: String) {
+    func hide(_ id: String) {
         cal.hidden.insert(id)
         hiddenNow.append(id)
     }
 
-    private func undoHide() {
+    func undoHide() {
         guard let id = hiddenNow.popLast() else { return }
         _ = cal.hidden.remove(id)
     }
 
     // MARK: Recent calls and This week (HM): two columns, one under the other in a narrow window
 
-    private var lower: some View {
+    var lower: some View {
         ViewThatFits(in: .horizontal) {
             HStack(alignment: .top, spacing: 40) {
                 recentCalls.frame(minWidth: 360, maxWidth: .infinity, alignment: .topLeading)
@@ -1186,18 +1241,41 @@ struct HomeView: View {
         .padding(.horizontal, 32).padding(.top, 26).padding(.bottom, 34)
     }
 
-    private var recentCalls: some View {
+    /// The data of Recent calls (shared by every layout of Home): the projects to filter by, the filter, the rows.
+    struct RecentData {
+        var projects: [Project]
+        var filter: TeamCalendar.Filter
+        var rows: [TeamCalendar.Either<CallHistory.Record, HomeTeamStore.Call>]
+    }
+
+    var recentData: RecentData {
         let projects = CallFilter.projects(in: history.visible)
         // A remembered project that is not among these calls (archived, another Mac) shows as All projects, so it
         // must not filter either: the list would be empty under "All projects".
         let project = projects.contains { $0.root == filterProject } ? filterProject : ""
         let org = acct.me?.org(filterOrg) != nil ? filterOrg : ""
-        let rs = Array(CallFilter.apply(history.visible, org: org, project: project).prefix(5))
+        let f = callFilter
+        let rs = TeamCalendar.recent(mine: Array(CallFilter.apply(history.visible, org: org, project: project).prefix(5)),
+                                     team: homeTeam.calls, filter: f, limit: 5, mineDate: { $0.start }, teamDate: { $0.item.start })
+        return RecentData(projects: projects, filter: f, rows: rs)
+    }
+
+    var recentCalls: some View {
+        let rd = recentData
+        let (projects, f, rs) = (rd.projects, rd.filter, rd.rows)
         return VStack(alignment: .leading, spacing: 0) {
+            if f.showsTeam { HomeTeamCalendar(rows: homeTeam.shared, failed: homeTeam.loadFailed, loaded: homeTeam.loaded).padding(.bottom, 24) }      // PB-115
             HStack(spacing: 14) {
                 Text(L("home.recentCalls")).pnSection().foregroundStyle(PN.C.text).accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)
-                if projects.count > 1 {
+                if TeamStore.visible {      // PB-115 (SX1): only a team lead or C-level has a team to show
+                    PNSegmented(selection: Binding(get: { f }, set: { callFilterRaw = $0.rawValue }), options: [
+                        (TeamCalendar.Filter.mine, L("teamcal.filter.mine")),
+                        (TeamCalendar.Filter.team, L("teamcal.filter.team")),
+                        (TeamCalendar.Filter.all, L("teamcal.filter.all"))
+                    ]).labelsHidden().fixedSize().accessibilityLabel(L("teamcal.filter"))
+                }
+                if projects.count > 1 && f.showsMine {
                     Menu {
                         Button(L("proj.filter.all")) { filterProject = "" }
                         Divider()
@@ -1215,22 +1293,69 @@ struct HomeView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .overlay(alignment: .top) { Rectangle().fill(PN.C.rule).frame(height: 1) }
             }
-            ForEach(rs) { r in HomeRecentRow(r: r) { history.hide(r) } }
+            ForEach(Array(rs.enumerated()), id: \.offset) { _, row in
+                switch row {
+                case .left(let r): HomeRecentRow(r: r) { history.hide(r) }
+                case .right(let c): HomeTeamCallRow(c: c)
+                }
+            }
         }
     }
 
     /// This week (HM): calls, hours on calls and prepared calls as three numbers, then AI spend this month,
     /// the account limits and the calls not transcribed yet.
-    private var thisWeek: some View {
+    /// The numbers of This week (shared by every layout of Home).
+    struct WeekData {
+        var calls: Int, hoursText: String, prepared: Int
+        var spendLine: String, limits: String, notTranscribed: [CallHistory.Record]
+    }
+
+    var weekData: WeekData {
         let recs = CallStats.calls(from: CallStats.weekStart(now), to: now.addingTimeInterval(1))
         let tot = CallStats.totals(recs)
         let mins = Int(tot.minutes.rounded())
         let cfg = AppConfig.load(from: AppPaths.config)
         let spent = SpendLedger.monthSpent()
         let limits = AIStatusModel.shared.rows.filter { $0.usage.contains("%") && $0.usage.count <= 24 }.map { $0.name + " " + $0.usage }.joined(separator: " · ")
-        let notTr = history.visible.filter { ($0.lines ?? 1) == 0 }
-        let stats: [(String, String)] = [("\(tot.calls)", L("home.week.calls")), (String(format: "%d:%02d", mins / 60, mins % 60), L("home.week.hoursOnCalls")),
-                                         ("\(tot.prepared)/\(tot.calls)", L("home.week.prepared"))]
+        return WeekData(calls: tot.calls, hoursText: String(format: "%d:%02d", mins / 60, mins % 60), prepared: tot.prepared,
+                        spendLine: L("home.week.preparedOf", ["x": String(format: "$%.2f", spent), "y": String(format: "$%.0f", cfg.budget.monthlyHardUSD)]),
+                        limits: limits, notTranscribed: history.visible.filter { ($0.lines ?? 1) == 0 })
+    }
+
+    /// The calls ahead split for the "later" list: today, tomorrow, and how many of today's are not ready (shared).
+    // PB-77: the actions of the live card, one place for both layouts (a layout only says where the button is).
+    /// The Meeting Sheet in live mode (0.10.1, A4); 0.19.0 (S4) counts it.
+    func openLiveSheet() {
+        AnalyticsTracker.shared.action("prepare_again", scr: "home", o: AnalyticsTracker.shared.callOrg)
+        if let e = LivePrep.openSheet() { note = e }
+    }
+
+    /// End the call: asks first, in this window (0.26.0).
+    func endCall() {
+        AnalyticsTracker.shared.action("end_call", scr: "home", o: AnalyticsTracker.shared.callOrg)
+        app.askEndCall(from: .window)
+    }
+
+    /// A new call now (the header's New call, Command-N) and a call planned for later.
+    func newCallNow() { StartCallWindow.startNow(delegate: app) }
+    func planCall() { StartCallWindow.show(delegate: app, planOnly: true) }
+
+    struct LaterData { var rest: [Ahead], today: [Ahead], tomorrow: [Ahead], notReady: Int }
+
+    var laterData: LaterData {
+        let first = nextCall?.id
+        let rest = ahead.filter { $0.id != first }
+        let today = rest.filter { Calendar.current.isDateInToday($0.start) }
+        let tomorrow = rest.filter { Calendar.current.isDateInTomorrow($0.start) }
+        return LaterData(rest: rest, today: today, tomorrow: tomorrow,
+                         notReady: today.filter { [.notReady, .failed, .noBrief].contains(state(of: $0)) }.count)
+    }
+
+    var thisWeek: some View {
+        let w = weekData
+        let (spent, limits, notTr) = (w.spendLine, w.limits, w.notTranscribed)
+        let stats: [(String, String)] = [("\(w.calls)", L("home.week.calls")), (w.hoursText, L("home.week.hoursOnCalls")),
+                                         ("\(w.prepared)/\(w.calls)", L("home.week.prepared"))]
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 14) {
                 Text(L("home.week")).pnSection().foregroundStyle(PN.C.text).accessibilityAddTraits(.isHeader)
@@ -1241,7 +1366,7 @@ struct HomeView: View {
             HStack(alignment: .top, spacing: 0) {
                 ForEach(stats, id: \.1) { s in
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(s.0).font(t.homeDisplay(t.style == .classic ? 44 : 60, t.heroWeight)).tracking(t.numTrack * 60)
+                        Text(s.0).font(t.homeDisplay(t.numSize(t.style == .classic ? 44 : 60), t.heroWeight)).tracking(t.numTrack * 60)
                             .foregroundStyle(PN.C.text).lineLimit(1).minimumScaleFactor(0.5)
                         Text(t.caps ? s.1.uppercased() : s.1).font(t.homeMono(12, t.labelWeight)).foregroundStyle(PN.C.text3)
                     }
@@ -1252,7 +1377,7 @@ struct HomeView: View {
             }
             .overlay(alignment: .top) { Rectangle().fill(PN.C.rule).frame(height: 1) }
             HomeFactRow(key: L("home.week.spend")) {
-                Text(L("home.week.preparedOf", ["x": String(format: "$%.2f", spent), "y": String(format: "$%.0f", cfg.budget.monthlyHardUSD)]))
+                Text(spent)
                     .font(t.homeMono(13, .semibold)).foregroundStyle(PN.C.text)
             }
             if !limits.isEmpty {
@@ -1271,10 +1396,10 @@ struct HomeView: View {
     // MARK: actions
 
     /// The call's page (0.9.0 phase 2): Setup, Brief, Tasks, Earlier calls; any upcoming call starts from there.
-    private func openCall(_ r: Ahead) { UpcomingPages.open(model(for: r)) }
+    func openCall(_ r: Ahead) { UpcomingPages.open(model(for: r)) }
 
     /// The Up next call behind a row; for a calendar event one is made (set up like the last call of its series).
-    private func model(for r: Ahead) -> StartCallModel {
+    func model(for r: Ahead) -> StartCallModel {
         if let m = r.model { return m }
         let m = StartCallModel()
         if let e = r.event { m.applyEvent(e) }       // also adopts a preparation not used yet
@@ -1283,20 +1408,20 @@ struct HomeView: View {
 
     /// Asks first: the project or workspace and what matters on this call (the call form in Prepare mode).
     /// 0.10.0 (Meeting Sheet, phase 4): a call with its project known opens Quick or Expert at once.
-    private func prepare(_ r: Ahead) {
+    func prepare(_ r: Ahead) {
         let m = model(for: r)
         StartCallWindow.getReady(m)      // A1: no old Prepare form, a call without a project opens Expert step 1
     }
 
-    private func start(_ r: Ahead) {
+    func start(_ r: Ahead) {
         let m = model(for: r)
         m.useDefaultTargetIfEmpty()     // 0.9.0 (owner): no project chosen: the app's own live folder
         m.startFrom = "home"            // PB-89: call_started.from
         if live {
             upnext.save(m)
             app.confirmSwitch(to: m, on: HomeWindow.window)
-        } else if let e = app.launch(m) {
-            note = e
+        } else {
+            app.launchAsync(m) { e in if let e { note = e } }     // PB-99: Starting... at once, the slow part off the main thread
         }
     }
 
@@ -1408,20 +1533,20 @@ struct RecentCard: View {
 /// and the state of its notes; on hover Summary, Follow-up and Series.
 struct PastCallsView: View {
     @ObservedObject var history = CallHistory.shared
-    @AppStorage("callFilterOrg") private var filterOrg = ""          // 0.17.0 (B6b, D39)
-    @AppStorage("callFilterProject") private var filterProject = ""
+    @AppStorage("callFilterOrg") var filterOrg = ""          // 0.17.0 (B6b, D39)
+    @AppStorage("callFilterProject") var filterProject = ""
     @ObservedObject private var acct = PacenoteAccount.shared
-    @State private var find = ""
+    @State var find = ""
     @Environment(\.pnTheme) private var t
 
-    private var shown: [CallHistory.Record] {
+    var shown: [CallHistory.Record] {
         let q = find.lowercased()
         return CallFilter.apply(history.visible, org: filterOrg, project: filterProject)
             .filter { q.isEmpty || $0.title.lowercased().contains(q) || $0.project.lowercased().contains(q) }
     }
 
     /// This week, Last week, then one group a month ("October 2026").
-    private var groups: [(String, [CallHistory.Record])] {
+    var groups: [(String, [CallHistory.Record])] {
         let cal = Calendar.current
         let now = Date()
         let weekStart = cal.dateInterval(of: .weekOfYear, for: now)?.start ?? now
@@ -1437,6 +1562,7 @@ struct PastCallsView: View {
 
     var body: some View {
         Group {
+        if t.style == .volya { volyaBody } else {      // PB-77: Volya/VolyaPastCalls.swift
         VStack(spacing: 0) {
             PageBackBar(crumb: L("past.crumb"))
             ScrollView {
@@ -1477,6 +1603,7 @@ struct PastCallsView: View {
             }
         }
         .background(PN.C.bg)
+        }
     }
         .trackScreen("past_calls")
     }
@@ -1490,7 +1617,10 @@ struct PastCallRow: View {
     @State private var hover = false
     @Environment(\.pnTheme) private var t
 
-    var body: some View {
+    /// PB-77: what a row says, for both layouts: the state, its word, project and length, what came out, the series size.
+    struct Facts { let transcribed: Bool; let kind: HomeTag; let tag: String; let sub: String; let outcome: String; let series: Int }
+
+    static func facts(_ r: CallHistory.Record) -> Facts {
         let transcribed = (r.lines ?? 1) > 0
         let o = OutcomeCache.shared.outcome(r.file)
         let notes = transcribed && RecentCard.summary(r.file) != nil
@@ -1501,6 +1631,24 @@ struct PastCallRow: View {
         let sub = [r.project, mins].filter { !$0.isEmpty }.joined(separator: " · ")
         let counts = RecentCard.counts(o)
         let outcome = !transcribed ? L("past.notTranscribed") : notes ? (counts.isEmpty ? L("past.noDecisions") : counts) : L("past.transcriptOnly")
+        return Facts(transcribed: transcribed, kind: kind, tag: tag, sub: sub, outcome: outcome, series: series)
+    }
+
+    /// The row's context menu, for both layouts.
+    @ViewBuilder static func menuItems(_ r: CallHistory.Record, series: Int, onHide: @escaping () -> Void) -> some View {
+        if let u = r.notionURL.flatMap({ URL(string: $0) }) { Button(L("home.recent.notion")) { NSWorkspace.shared.open(u) } }
+        Button(L("home.recent.transcript")) { TranscriptWindow.show(file: r.file) }
+        Button(L("call.page.followup")) { FollowUpWindow.show(file: r.file) }
+        if series > 1 { Button(L("call.page.series", ["n": "\(series)"])) { SeriesWindow.show(record: r) } }
+        Button(L("home.recent.finder")) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: r.file)]) }
+        Button(L("reassign.menu")) { ReassignPanel.show(file: r.file) }
+        Divider()
+        Button(L("home.recent.hide"), action: onHide)
+    }
+
+    var body: some View {
+        let f = Self.facts(r)
+        let (transcribed, kind, tag, series, sub, outcome) = (f.transcribed, f.kind, f.tag, f.series, f.sub, f.outcome)
         let df = CallPageView.fmt("EEEdMMMHHmm")
         HStack(alignment: .top, spacing: 14) {
             Text(df.string(from: r.start)).font(t.homeMono(12)).foregroundStyle(PN.C.text3).frame(width: 150, alignment: .leading).padding(.top, 3)
@@ -1535,16 +1683,7 @@ struct PastCallRow: View {
         .contentShape(Rectangle())
         .onHover { hover = $0 }
         .onTapGesture { CallPageWindow.show(file: r.file) }
-        .contextMenu {
-            if let u = r.notionURL.flatMap({ URL(string: $0) }) { Button(L("home.recent.notion")) { NSWorkspace.shared.open(u) } }
-            Button(L("home.recent.transcript")) { TranscriptWindow.show(file: r.file) }
-            Button(L("call.page.followup")) { FollowUpWindow.show(file: r.file) }
-            if series > 1 { Button(L("call.page.series", ["n": "\(series)"])) { SeriesWindow.show(record: r) } }
-            Button(L("home.recent.finder")) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: r.file)]) }
-            Button(L("reassign.menu")) { ReassignPanel.show(file: r.file) }
-            Divider()
-            Button(L("home.recent.hide"), action: onHide)
-        }
+        .contextMenu { Self.menuItems(r, series: series, onHide: onHide) }
         .accessibilityElement(children: .contain)
     }
 }

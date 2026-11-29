@@ -67,10 +67,15 @@ enum SheetFiles {
     }
 
     /// The newest sheet of the series before this call's day (Quick prep repeats its setup).
+    /// PB-99: kept for 3 seconds per call like `path`: Get ready asks on open and in every source check, each a walk of live/.
     static func earlier(for m: StartCallModel) -> String? {
         let day = dayFormat.string(from: m.callDate)
-        return seriesSheets(m).first { $0.day < day }?.path
+        if let r = recentEarlier[m.id], r.day == day, Date().timeIntervalSince(r.at) < 3 { return r.path }
+        let p = seriesSheets(m).first { $0.day < day }?.path
+        recentEarlier[m.id] = (Date(), day, p)
+        return p
     }
+    private static var recentEarlier: [UUID: (at: Date, day: String, path: String?)] = [:]
 
     /// <base>.sheet.v<N>.json, newest first.
     static func versions(of sheetPath: String) -> [(n: Int, path: String)] {
@@ -147,6 +152,7 @@ enum SheetCLI {
         p.currentDirectoryURL = URL(fileURLWithPath: c.engine.sidecarDir)
         var env = AIRoute.env(job: "prep", config: c)
         env["PYTHONDONTWRITEBYTECODE"] = "1"
+        EvidencePrep.env(&env, on: EvidenceFlag.on(c), support: AppPaths.support.path)     // PB-53 G3: the store's folder
         p.environment = env
         return p
     }
@@ -155,15 +161,33 @@ enum SheetCLI {
     /// `started`: the process, on the caller's thread before it runs, for a caller that must be able to end it.
     static func run(_ cmd: String, request: [String: Any]? = nil, args: [String] = [], started: ((Process) -> Void)? = nil, done: @escaping (Result) -> Void) {
         if SheetShots.active { return }      // 0.10.0 (Meeting Sheet, smoke): offscreen pictures never start the sidecar
-        var a = args
-        if let r = request {
-            let path = (stateDir as NSString).appendingPathComponent("\(cmd)-\(UUID().uuidString.prefix(8)).request.json")
-            guard writeRequest(r, to: path) else { done(Result(code: 3, json: nil, lines: [], text: "request")); return }
-            a = ["--request", path] + a
+        // PB-99: the request file, the config and the child's environment (Keychain reads) are made off the main thread,
+        // so Get ready opens at once; only a caller that must hold the process (`started`) gets it made here, as before
+        let noEngine = L("sheet.ui.err.noEngine")
+        func make() -> (Process?, Result?) {
+            var a = args
+            if let r = request {
+                let path = (stateDir as NSString).appendingPathComponent("\(cmd)-\(UUID().uuidString.prefix(8)).request.json")
+                guard writeRequest(r, to: path) else { return (nil, Result(code: 3, json: nil, lines: [], text: "request")) }
+                a = ["--request", path] + a
+            }
+            guard let p = process(cmd, a) else { return (nil, Result(code: 127, json: nil, lines: [], text: noEngine)) }
+            return (p, nil)
         }
-        guard let p = process(cmd, a) else { done(Result(code: 127, json: nil, lines: [], text: L("sheet.ui.err.noEngine"))); return }
-        started?(p)
+        var early: Process?
+        if let started {
+            let (p, failed) = make()
+            guard let p else { done(failed ?? Result(code: 127, json: nil, lines: [], text: noEngine)); return }
+            started(p)
+            early = p
+        }
         DispatchQueue.global().async {
+            let p: Process
+            if let e = early { p = e } else {
+                let (made, failed) = make()
+                guard let made else { DispatchQueue.main.async { done(failed ?? Result(code: 127, json: nil, lines: [], text: noEngine)) }; return }
+                p = made
+            }
             let o = Pipe(), e = Pipe()
             p.standardOutput = o; p.standardError = e
             var r = Result(code: 127, json: nil, lines: [], text: "")
@@ -224,6 +248,9 @@ final class SheetJob: ObservableObject, Identifiable {
     func start(_ req: [String: Any], requestPath: String) {
         // 0.10.0 (Meeting Sheet, round 2): the sidecar reads Retry / Skip from this job's control file
         var req = req
+        // PB-53 G3 (S3): a refresh from `.sheet.request.json` carries the flag only while it is on (one helper with
+        // SheetRunner, so the block is never dropped by a request sent without it, nor sent after the flag went off)
+        EvidenceService.shared.prepare(&req, choices: nil)
         _ = SheetCLI.writeRequest(["actions": [Any]()], to: ownControlPath)
         req["control"] = ownControlPath
         req["control_wait_s"] = 30
@@ -583,7 +610,10 @@ final class CustomBlockStore: ObservableObject {
 @MainActor
 final class SheetSeriesMemory {
     static let shared = SheetSeriesMemory()
-    struct Entry: Codable { var preset: String; var mode: String; var route: String; var sources: [[String: String]]; var language: String?; var savedAt: Date }
+    /// PB-53 G3 (S3): `evidence` is optional and nil with the flag off, so older files decode and a PM who never
+    /// touched the block writes nothing new.
+    struct Entry: Codable { var preset: String; var mode: String; var route: String; var sources: [[String: String]]; var language: String?; var savedAt: Date
+        var evidence: EvidencePrep.Choices? = nil }
     private var map: [String: Entry] = [:]
     private var path: URL { AppPaths.support.appendingPathComponent("sheet-series.json") }
 
@@ -625,6 +655,8 @@ enum SheetOpen {
 enum SheetLabels {
     static func status(_ f: SheetFact) -> (text: String, icon: String, color: Color)? {
         switch f.status {
+        case .notFound where f.askOnCall:      // PB-112 (SX5): Sales on, a criterion to ask about, not a dead end
+            return (L("sheet.ui.status.askOnCall"), "questionmark.bubble", PN.C.pending)
         case .notFound: return (L("sheet.ui.status.notFound"), "questionmark.circle", PN.C.pending)
         case .needsCheck: return (L("sheet.ui.status.check"), "exclamationmark.circle", PN.C.pending)
         case .conflict: return (L("sheet.ui.status.conflict"), "arrow.left.arrow.right.circle", PN.C.pending)
@@ -658,6 +690,14 @@ enum SheetLabels {
     }
 
     static func used(_ u: SourceUse) -> String { L("sheet.ui.used." + u.rawValue) }
+
+    /// PB-116: "Read in full" / "Cut: 2,000 of 5,310 rows read (size limit)" / "Not read: ..." for a source with a read state.
+    static func read(_ r: SourceRead?) -> String? {
+        guard let r else { return nil }
+        let l = r.line
+        // round 3 (owner 26.11): "Read in full · 2 hidden sheets skipped"
+        return ([L(l.key, l.args)] + [r.hiddenLine.map { L($0.key, $0.args) }].compactMap { $0 }).joined(separator: " · ")
+    }
 
     static func fix(_ a: FixAction) -> String { L("sheet.ui.fix." + a.rawValue) }
 

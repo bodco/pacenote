@@ -181,7 +181,9 @@ def test_only_the_first_streamer_feeds_the_caller():
     assert seen == ["x"]
     c = ask(hp, on_text=seen.append)
     assert c.text == "late" and c.hedge == "hedge" and hp.stats["hedge_won"] == 1
-    time.sleep(0.5)
+    end = time.time() + 10                      # wait for the loser, not a fixed 0.5 s (full-suite load)
+    while not extra and time.time() < end:
+        time.sleep(0.01)
     assert [x.error for x in extra] == ["Err: x"]
 
 
@@ -195,5 +197,7 @@ def test_bill_later_survives_a_failing_callback():
         calls.append(c)
         raise RuntimeError("x")
     race.bill_later(1, bad)
-    time.sleep(0.1)
+    end = time.time() + 10                      # wait for the callback, not a fixed 0.1 s (full-suite load)
+    while not calls and time.time() < end:
+        time.sleep(0.01)
     assert len(calls) == 1

@@ -1,0 +1,5 @@
+{
+ "request_sha256": "6c97a90a475c200d48d1db629de7eb5fd4014930c04908022057bd7d4ccb24e0",
+ "route": "authored",
+ "answer": "{\"sentences\": [{\"text\": \"2026-11-01: \\\"Kyle takes leave from November 24 to December 2.\\\"\", \"cites\": [\"f1\"]}, {\"text\": \"2026-11-01: \\\"Vendor support ends in February.\\\"\", \"cites\": [\"f2\"]}, {\"text\": \"2026-11-01: \\\"Kyle owns the warehouse connector.\\\"\", \"cites\": [\"f3\"]}, {\"text\": \"2026-11-06: \\\"Exports are PDF and spreadsheet.\\\"\", \"cites\": [\"f4\"]}, {\"text\": \"2026-11-06: \\\"The warehouse connector is due on December 1.\\\"\", \"cites\": [\"f5\"]}, {\"text\": \"2026-11-06: \\\"The reporting module needs the warehouse connector.\\\"\", \"cites\": [\"f6\"]}]}"
+}

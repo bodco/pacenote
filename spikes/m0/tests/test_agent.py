@@ -163,23 +163,46 @@ def test_background_count_limit_and_busy(tmp_path):
     a.close()
 
 
-def test_a_pm_question_interrupts_a_background_search(tmp_path):
+class SlowStartClient(FakeClient):
+    """A loaded machine: the reply stream starts late and the interrupt lands late (the full-suite race)."""
+
+    async def receive_response(self):
+        await asyncio.sleep(0.05)
+        async for m in super().receive_response():
+            yield m
+
+    async def interrupt(self):
+        await asyncio.sleep(0.3)
+        await super().interrupt()
+
+
+def _pm_interrupts_background(tmp_path, c):
+    # c has a long delay (30 s): only the interrupt ends the background search early
     import threading, time
-    c = FakeClient([ResultMessage(ANS, 0.02), ResultMessage(ANS, 0.03)], delay=3.0)
     a = make(tmp_path, c, proactive=True)
     box = {}
     t = threading.Thread(target=lambda: box.setdefault("bg", a.ask("bg q", [], "English", background=True)))
     t.start()
-    end = time.time() + 2
+    end = time.time() + 10
     while not a._bg_active and time.time() < end:
         time.sleep(0.01)
     assert a._bg_active
-    c.delay = 0.0
+    # Only the PM's interrupt may end the background search (FakeClient.interrupt drops the delay itself).
+    # Changing the fake's delay from this thread raced the reply stream under load: the search then finished
+    # with a real answer before the interrupt arrived.
     fg = a.ask("PM q", [], "English")
-    t.join(5)
+    t.join(10)
     a.close()
     assert c.interrupted == 1 and "error" in box["bg"]               # the background result is dropped
     assert fg.get("answered") is True and "BACKGROUND CHECK" not in c.prompts[-1]
+
+
+def test_a_pm_question_interrupts_a_background_search(tmp_path):
+    _pm_interrupts_background(tmp_path, FakeClient([ResultMessage(ANS, 0.02), ResultMessage(ANS, 0.03)], delay=30.0))
+
+
+def test_a_pm_question_interrupts_a_background_search_on_a_loaded_machine(tmp_path):
+    _pm_interrupts_background(tmp_path, SlowStartClient([ResultMessage(ANS, 0.02), ResultMessage(ANS, 0.03)], delay=30.0))
 
 
 def test_background_prompt():

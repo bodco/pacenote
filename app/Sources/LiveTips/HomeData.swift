@@ -1,5 +1,6 @@
 import AppKit
 import LiveTipsCore
+import PacenoteCallsCore
 
 /// 2026-10-27 (owner): a regular meeting remembers how it was set up last time (project, audience, type,
 /// languages, the "What matters on this call" text that drives the preparation, folders, role, model), so the
@@ -177,13 +178,17 @@ extension StartCallModel {
         let n = (base as NSString).lastPathComponent
         let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd-HHmm"; f.locale = Locale(identifier: "en_US_POSIX")
         guard n.hasPrefix("prep-"), n.count > 20, let pd = f.date(from: String(n.dropFirst(5).prefix(15))) else { return true }
-        if abs(pd.timeIntervalSince(callDate)) < 3 * 3600 { return true }
-        if pd > callDate { return false }
+        // PB-145 stage 2: the freshness rules live in the calls package (CallBriefFreshness), unchanged
+        switch CallBriefFreshness.occurrence(prepDate: pd, callDate: callDate) {
+        case .fits: return true
+        case .later: return false
+        case .earlier: break
+        }
         let key = EditLog.seriesKey(effectiveTitle)
         // 2026-10-29 (owner): a preparation that was finished before a held call of its series ended belongs to that
         // call (the PM started it early, the preparation joined it late). The next call of the series is not prepared by it.
         let made = (try? FileManager.default.attributesOfItem(atPath: CallLayout.sidecar(base, ".brief.md")))?[.modificationDate] as? Date
-        if PrepOwnership.belongsToHeld(prepDate: pd, made: made, held: CallHistory.shared.records.filter { EditLog.seriesKey($0.title) == key }
+        if CallBriefFreshness.belongsToHeld(prepDate: pd, made: made, held: CallHistory.shared.records.filter { EditLog.seriesKey($0.title) == key }
                                         .map { (start: $0.start, end: $0.end ?? $0.start.addingTimeInterval(($0.minutes ?? 120) * 60)) },
                                   before: callDate) { return false }
         let earlier = CalendarService.shared.upcoming().contains { e in
@@ -206,9 +211,9 @@ extension StartCallModel {
         for p in CallLayout.prepFiles(live: live, suffix: "-" + slug + ".brief.md") {
             let attrs = try? fm.attributesOfItem(atPath: p)
             guard let made = (attrs?[.creationDate] as? Date) ?? (attrs?[.modificationDate] as? Date) else { continue }
-            if let h = lastHeld, made <= h { continue }                     // written before the last call: old
+            // written before the last call, or older than 3 days with no held call: old (CallBriefFreshness, PB-145)
+            guard CallBriefFreshness.isCurrent(made: made, lastHeld: lastHeld, now: Date()) else { continue }
             guard prepFits(String(p.dropLast(".brief.md".count))) else { continue }   // made for another occurrence
-            if lastHeld == nil, Date().timeIntervalSince(made) > 3 * 86400 { continue }
             if best == nil || made > best!.1 { best = (p, made) }
         }
         guard let b = best else { return false }

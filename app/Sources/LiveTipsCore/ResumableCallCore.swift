@@ -269,6 +269,20 @@ public struct ResumableCall {
         return [.notesRewrite, page.map { .pageFill(page: $0) } ?? .pageWrite, .autoAdd(delay: 0), .judge]
     }
 
+    /// Merge with main's PB-92 judge: the rebuild's judge step queues the whole call only while part 1 has no judge
+    /// result yet (no `judge` section in <stem>.quality.json, or one still `queued`). A call is judged once: a part 1
+    /// already judged, skipped or failed is not judged again (the cap slot, the budget and its one call_quality stay).
+    public static func judgeWholeCall(quality: [String: Any]) -> Bool {
+        guard let j = quality["judge"] as? [String: Any], let state = j["state"] as? String, !state.isEmpty else { return true }
+        return state == "queued"
+    }
+
+    /// The whole call's minutes for the quality facts and the judge of a continued part (the short-call rule reads
+    /// them); call_ended keeps this part's minutes.
+    public static func wholeCallMinutes(partSeconds: Double, priorSeconds: Double?) -> Int {
+        min(Int((max(partSeconds, 0) + max(priorSeconds ?? 0, 0)) / 60), 1440)
+    }
+
     public static func entryKind(refused: Bool, partLines: Int) -> EntryKind {
         refused ? .heldOnlyNow : partLines == 0 ? .heldOnlyDelayed : .rebuild
     }

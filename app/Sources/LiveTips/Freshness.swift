@@ -1,5 +1,6 @@
 import AppKit
 import LiveTipsCore
+import PacenoteCallsCore
 
 /// Pacenote 0.8 (F5, idea 03, instead of overnight preparation): is the brief still fresh? rules/freshness.json:
 /// the files of the project folder (and the folders added in the call form) changed after the preparation was made.
@@ -23,15 +24,13 @@ struct BriefFreshness {
 
 @MainActor
 enum Freshness {
-    struct Rules { var ignore: [String]; var hidden: Bool; var maxFiles: Int; var staleHours: Double }
     private static var cache: [String: (Date, BriefFreshness?)] = [:]
 
-    static let rules: Rules = {
+    /// PB-145 stage 2: the rules and the stale rule live in the calls package (CallBriefFreshness), unchanged.
+    static let rules: CallBriefFreshness.Rules = {
         let p = Bundle.main.resourceURL?.appendingPathComponent("engine/rules/freshness.json")
         let o = p.flatMap { try? Data(contentsOf: $0) }.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] } ?? [:]
-        return Rules(ignore: (o["ignore"] as? [String]) ?? ["live/", ".livetips-index/", ".git/", "node_modules/", ".DS_Store", "Tools/"],
-                     hidden: (o["ignore_hidden"] as? Bool) ?? true, maxFiles: (o["max_files_scanned"] as? Int) ?? 4000,
-                     staleHours: (o["stale_after_hours"] as? Double) ?? 24)
+        return CallBriefFreshness.Rules(json: o)
     }()
 
     /// prepared_at from <base>.prep.json, else the brief file's creation time (an edit does not make it fresh).
@@ -56,35 +55,9 @@ enum Freshness {
 
     static func compute(brief: String, roots: [String], callDate: Date) -> BriefFreshness? {
         guard let at = preparedAt(brief: brief) else { return nil }
-        let fm = FileManager.default
-        let skipDirs = Set(rules.ignore.filter { $0.hasSuffix("/") }.map { String($0.dropLast()) })
-        let skipFiles = Set(rules.ignore.filter { !$0.hasSuffix("/") })
-        var changed: [(String, Date)] = [], scanned = 0, seen = Set<String>()
-        for root in roots where !root.isEmpty && seen.insert(root).inserted {
-            var isDir: ObjCBool = false
-            guard fm.fileExists(atPath: root, isDirectory: &isDir) else { continue }
-            if !isDir.boolValue {                               // a single file added in the call form
-                if let m = (try? fm.attributesOfItem(atPath: root))?[.modificationDate] as? Date, m > at { changed.append((root, m)) }
-                continue
-            }
-            let keys: [URLResourceKey] = [.contentModificationDateKey, .isDirectoryKey]
-            guard let en = fm.enumerator(at: URL(fileURLWithPath: root), includingPropertiesForKeys: keys,
-                                         options: rules.hidden ? [.skipsHiddenFiles, .skipsPackageDescendants] : [.skipsPackageDescendants]) else { continue }
-            for case let u as URL in en {
-                let v = try? u.resourceValues(forKeys: Set(keys))
-                if v?.isDirectory == true {
-                    if skipDirs.contains(u.lastPathComponent) { en.skipDescendants() }
-                    continue
-                }
-                if skipFiles.contains(u.lastPathComponent) { continue }
-                scanned += 1
-                if scanned > rules.maxFiles { break }
-                if let m = v?.contentModificationDate, m > at { changed.append((u.path, m)) }
-            }
-        }
-        changed.sort { $0.1 > $1.1 }
-        let old = Date().timeIntervalSince(at) > rules.staleHours * 3600 && !Calendar.current.isDate(at, inSameDayAs: callDate)
-        return BriefFreshness(preparedAt: at, changes: changed.map { $0.0 }, stale: !changed.isEmpty || old)
+        let changes = CallBriefFreshness.changes(since: at, roots: roots, rules: rules)
+        return BriefFreshness(preparedAt: at, changes: changes,
+                              stale: CallBriefFreshness.isStale(preparedAt: at, changes: changes, callDate: callDate, rules: rules))
     }
 
     /// For a planned call: its brief and the folders it reads.

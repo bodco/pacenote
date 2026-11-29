@@ -16,6 +16,12 @@
 @font-face{font-family:'JetBrains Mono';font-weight:600;font-style:normal;src:url('../Fonts/JetBrainsMono-SemiBold.ttf') format('truetype');}
 @font-face{font-family:'IBM Plex Mono';font-weight:400;font-style:normal;src:url('../Fonts/IBMPlexMono-Regular.ttf') format('truetype');}
 @font-face{font-family:'IBM Plex Mono';font-weight:500;font-style:normal;src:url('../Fonts/IBMPlexMono-Medium.ttf') format('truetype');}
+/* PB-74: Volya (Hanken Grotesk for headings, Inter for text) */
+@font-face{font-family:'Hanken Grotesk';font-weight:500;font-style:normal;src:url('../Fonts/HankenGrotesk-Medium.ttf') format('truetype');}
+@font-face{font-family:'Hanken Grotesk';font-weight:600;font-style:normal;src:url('../Fonts/HankenGrotesk-SemiBold.ttf') format('truetype');}
+@font-face{font-family:'Inter';font-weight:400;font-style:normal;src:url('../Fonts/Inter-Regular.ttf') format('truetype');}
+@font-face{font-family:'Inter';font-weight:500;font-style:normal;src:url('../Fonts/Inter-Medium.ttf') format('truetype');}
+@font-face{font-family:'Inter';font-weight:600;font-style:normal;src:url('../Fonts/Inter-SemiBold.ttf') format('truetype');}
 
 /* Pacenote, tips window, Concept A "Focus". Requires tokens.css. App copy of design/pacenote-0.8/tips-window (F2). */
 *{box-sizing:border-box}
@@ -577,6 +583,17 @@ h5.who{margin:10px 0 2px;font-size:12px;font-weight:600;color:var(--text-2, var(
 .projbar[hidden] { display: none; }
 .projbar .pb-t b { color: var(--text); font-weight: 600; }
 .projbar .lnk { border: 0; background: none; padding: 0; color: var(--accent); font-size: 12px; font-weight: 500; cursor: default; }
+/* PB-114 (SX7): the criteria map, one quiet row of chips under the header (Sales mode) */
+.critmap { padding: 4px 12px; border-bottom: 1px solid var(--separator); }
+.critmap[hidden] { display: none; }
+.critmap .cm-row { display: flex; flex-wrap: wrap; gap: 4px 6px; border: 0; background: none; padding: 0; margin: 0; width: 100%; text-align: left; cursor: default; font: inherit; color: inherit; }
+.cm-chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border: 1px solid var(--border, var(--separator)); border-radius: 999px; font-size: 11.5px; color: var(--text-2); white-space: nowrap; }
+.cm-chip .cm-m { font-size: 10px; line-height: 1; }
+.cm-chip.known { color: var(--k-turn); border-color: currentColor; }
+.cm-chip.partial { color: var(--k-onme); border-color: currentColor; }
+.cm-chip.skip { color: var(--text-3); text-decoration: line-through; }
+[data-style] .cm-chip { border-radius: 0; }
+[data-style="volya"] .cm-chip { border-radius: var(--pn-radius-chip); }
 
 /* 0.9.5: the call recording in the top bar */
 .recc{display:flex;align-items:center;gap:2px;position:relative}
@@ -797,6 +814,8 @@ h5.who{margin:10px 0 2px;font-size:12px;font-weight:600;color:var(--text-2, var(
 [data-style] .hero .src b{color:var(--pn-link);font-weight:600}
 /* Roadbook fills with yellow in both modes since the theme pass (19.11; dark since 0.23.0): text on it in on-accent, never white */
 [data-style="roadbook"] .btn1,[data-style="roadbook"] .icon-btn.pause.resume,[data-style="roadbook"] .menu button:hover,[data-style="roadbook"] .dk-b.pri,[data-style="roadbook"] .dk-card.cur .dk-head .dk-num{color:var(--pn-on-accent)}
+/* PB-74: Volya fills with turquoise (#39D1E8) in both modes: white on it is 1.83:1, so text on it in on-accent */
+[data-style="volya"] .btn1,[data-style="volya"] .menu button:hover,[data-style="volya"] .menu.langmenu .tipsin button[aria-checked=true],[data-style="volya"] .dk-b.pri,[data-style="volya"] .dk-card.cur .dk-head .dk-num{color:var(--pn-on-accent)}
 /* 0.26.0 (owner 19.11): one button family across the app in Roadbook and Broadsheet. Square corners, the face of On me
    (display, heavy, the style's capitals). A button filled with a colour gets no frame; a button on the page's own background
    is drawn by its frame (2 px, rule-strong), like Help and Start without prep. Links (.btn3) stay text. */
@@ -879,6 +898,9 @@ body.card .tcard{display:block;position:relative;margin:0;padding:14px 16px 12px
 .tc-src{margin-top:6px;display:flex;align-items:center;flex-wrap:wrap;gap:8px;font-size:14px;color:var(--pn-ink3,var(--text-3))}
 .tc-src b{color:var(--pn-link,var(--accent));font-weight:600}
 .tc-chip{font-size:12px;font-weight:700;text-transform:var(--pn-caps,none);letter-spacing:.03em;color:var(--pn-ink,var(--text));border:1px solid var(--pn-rule,var(--separator));border-radius:var(--pn-radius-button,4px);padding:1px 6px}
+/* PB-119 r6: the model's HELP NOW answer replaced the answer card in place: a quiet label, no motion (the window
+   redraws often, so an animation would replay) */
+.upd{font-size:11px;font-weight:600;line-height:16px;padding:0 6px;border-radius:4px;color:var(--text-2);background:var(--surface-2)}
 .tc-pager{display:flex;align-items:center;gap:8px;margin-top:10px;padding-top:8px;border-top:1px solid var(--pn-rule,var(--separator))}
 .tc-pager .spacer{flex:1}
 .tc-pager .tc-b{font-size:13px}
@@ -922,3 +944,92 @@ body.card .tcard{display:block;position:relative;margin:0;padding:14px 16px 12px
 .vb-text pre{white-space:pre-wrap;font-size:14px;margin:0 0 10px}
 .vb-text code{font-size:.9em}
 .vb-text:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+/* ================= PB-76 (Volya theme 3/4): tips window, compact card, after the call =================
+   Boards TipsLive, TipsReady, TipsPaused, TipsPresent, TipsColleague, TipsLight, CompactCard, AfterCall. Every rule starts with
+   [data-style="volya"], so Classic, Roadbook and Broadsheet do not change. Rounded shapes, 2 pt frames, white chips, the accent
+   for "selected", no blur (the window stays cheap during a call), no big numbers (time and counts are chips), End call is never red. */
+[data-style="volya"]{--v-frame:var(--pn-border,2px) solid var(--pn-frame)}
+/* the heading face is declared at 500 and 600 only: 800 would be a faux bold */
+[data-style="volya"] .empty .t1,[data-style="volya"] .hero .say,[data-style="volya"] .tc-key,[data-style="volya"] .tc-empty b,[data-style="volya"] .present .step,[data-style="volya"] .pm .step,[data-style="volya"] .after.full h2{font-family:var(--pn-font-display);font-weight:600;letter-spacing:0;text-transform:none}
+[data-style="volya"] .empty .t1{font-size:28px;line-height:1.15}
+[data-style="volya"] .kind{font-family:var(--pn-font-text);font-weight:600;text-transform:none}
+[data-style="volya"] .meta,[data-style="volya"] .row .m{font-family:var(--pn-font-text)}
+[data-style="volya"] .timer{font-family:var(--pn-font-text);font-size:12px;font-weight:600;line-height:1;padding:5px 10px;border:var(--v-frame);border-radius:var(--pn-radius-chip);background:var(--pn-surface);box-shadow:var(--pn-chip-shadow,none)}
+[data-style="volya"] .timer.paused{border-color:var(--pn-notready)}
+/* the tip: a rounded card on the focus surface, the current item; no mark bar */
+[data-style="volya"] .hero{border:var(--v-frame);border-left:var(--v-frame);border-radius:var(--pn-radius-card);background:var(--pn-focus);padding:16px 20px 12px}
+[data-style="volya"] .hero .kind{color:var(--pn-link)}
+[data-style="volya"] .hero .say{font-size:28px}
+[data-style="volya"] .hero.long .say{font-size:22px}
+[data-style="volya"] .hero.xlong .say,[data-style="volya"] .hero.finish .say{font-size:20px;font-weight:600}
+[data-style="volya"] .hero .why{font-family:var(--pn-font-text)}
+/* Dark: the focus surface is #2B6C86, where the accent and ink3 are under 4.5:1; the card's small text is ink and ink2 there */
+[data-style="volya"][data-theme="dark"] .hero .kind,[data-style="volya"][data-theme="dark"] .hero .src b{color:var(--pn-ink)}
+[data-style="volya"][data-theme="dark"] .hero .meta,[data-style="volya"][data-theme="dark"] .hero .q,[data-style="volya"][data-theme="dark"] .hero .src{color:var(--pn-ink2)}
+/* buttons: radius 16, text face, no capitals; primary = accent, the rest white with a 2 pt frame */
+[data-style="volya"] .langbtn,[data-style="volya"] .dk-b,[data-style="volya"] .btn1,[data-style="volya"] .btn2,[data-style="volya"] .sbtn,[data-style="volya"] .help,[data-style="volya"] .endcall,[data-style="volya"] .tc-b{border-radius:var(--pn-radius-button);font-family:var(--pn-font-text);font-weight:600;text-transform:none;letter-spacing:0;font-size:13px}
+[data-style="volya"] .btn1{background:var(--pn-accent);color:var(--pn-on-accent)}
+[data-style="volya"] .btn1:hover{background:var(--pn-accent);filter:brightness(.92)}
+[data-style="volya"] .btn2,[data-style="volya"] .help,[data-style="volya"] .endcall,[data-style="volya"] .tc-b,[data-style="volya"] .dk-b:not(.pri){background:var(--pn-surface);border:var(--v-frame);color:var(--pn-ink);box-shadow:var(--pn-chip-shadow,none)}
+[data-style="volya"] .btn2:hover,[data-style="volya"] .help:hover,[data-style="volya"] .endcall:hover,[data-style="volya"] .tc-b:hover,[data-style="volya"] .dk-b:not(.pri):not([aria-pressed="true"]):hover{background:var(--pn-surface);border-color:var(--pn-link);color:var(--pn-ink)}
+/* End call is never red: a white button like Help now; red stays for the recording dot and the record button */
+[data-style="volya"] .tc-end:hover,[data-style="volya"] .tc-link.tc-danger{color:var(--pn-ink)}
+/* the confirmation under the header (End call and every other ask with the danger role): a button in the text colour, not red */
+[data-style="volya"] .sys.ask .sbtn.danger,[data-style="volya"] .sys.ask .sbtn.danger:hover{background:var(--pn-ink);color:var(--pn-surface);border-color:var(--pn-ink)}
+[data-style="volya"] .tc-b.on,[data-style="volya"] .dk-b[aria-pressed="true"],[data-style="volya"] .dk-b.pri{background:var(--pn-accent);border-color:var(--pn-accent);color:var(--pn-on-accent)}
+/* header tools: states are a chip with a frame, never a filled plate */
+[data-style="volya"] .icon-btn{border-radius:var(--pn-radius-button)}
+[data-style="volya"] .icon-btn.pause.resume{background:transparent;border:2px solid var(--pn-notready);color:var(--pn-ink);font-family:var(--pn-font-text);font-weight:600;text-transform:none;letter-spacing:0}
+[data-style="volya"] .icon-btn.pause.resume:hover{background:var(--pn-surface2)}
+[data-style="volya"] .onme{border:2px solid var(--pn-notready);border-radius:var(--pn-radius-chip);color:var(--pn-ink);background:transparent;font-family:var(--pn-font-text);font-weight:600;text-transform:none;letter-spacing:0;font-size:13px}
+[data-style="volya"] .onme .n{border-radius:99px;background:var(--pn-notready);color:#111008;font-family:var(--pn-font-text);font-weight:600}
+/* menus, popovers, sheets */
+[data-style="volya"] .menu,[data-style="volya"] .popover,[data-style="volya"] .aipop{border:var(--v-frame);border-radius:var(--pn-radius-card);box-shadow:var(--pn-pop-shadow,none)}
+[data-style="volya"] .sheet{border-radius:var(--pn-radius-card)}
+[data-style="volya"] .menu button{border-radius:var(--pn-radius-field)}
+[data-style="volya"] .menu.langmenu .tipsin button{border-radius:var(--pn-radius-chip)}
+[data-style="volya"] .seg2{border:var(--v-frame);border-radius:var(--pn-radius-chip);background:var(--pn-surface);padding:2px}
+[data-style="volya"] .seg2 button,[data-style="volya"] .armcard .armseg button{border-radius:var(--pn-radius-segment);color:var(--pn-ink2)}
+[data-style="volya"] .seg2 button[aria-pressed="true"]{background:var(--pn-accent);color:var(--pn-on-accent)}
+[data-style="volya"] .seg{border-radius:99px}
+[data-style="volya"] .who-side button,[data-style="volya"] .who-chip,[data-style="volya"] .ratebox .chip,[data-style="volya"] .spk-chip,[data-style="volya"] .aist .aibtn{border-radius:var(--pn-radius-chip)}
+[data-style="volya"] .who-chip.on,[data-style="volya"] .ratebox .chip.on{background:var(--pn-accent);border-color:var(--pn-accent);color:var(--pn-on-accent);box-shadow:none}
+[data-style="volya"] .ratebox{border-radius:var(--pn-radius-card)}
+[data-style="volya"] .ratebox input{border-radius:var(--pn-radius-field)}
+/* the side pane: tabs are chips, the picked one is the accent */
+[data-style="volya"] .tabs{gap:6px;padding:8px 12px}
+[data-style="volya"] .tab{padding:5px 14px;border:var(--v-frame);border-radius:var(--pn-radius-chip);background:var(--pn-surface);color:var(--pn-ink2);font-family:var(--pn-font-text);font-size:13px;font-weight:600;text-transform:none}
+[data-style="volya"] .tab[aria-selected="true"]{background:var(--pn-accent);border-color:var(--pn-accent);color:var(--pn-on-accent);font-weight:600}
+[data-style="volya"] .tc-tip.xlong .tc-key{font-weight:600}
+[data-style="volya"] .spkbar .spks-h b{font-family:var(--pn-font-display);font-weight:600;text-transform:none;letter-spacing:0}
+/* presentation: the slide timer and the time left are chips, not big numbers; colleague slides in ink3, mine in the accent */
+[data-style="volya"] .present,[data-style="volya"] .after.full{background:var(--pn-surface);border:var(--v-frame);border-radius:var(--pn-radius-card);box-shadow:none}
+[data-style="volya"] .present .clock,[data-style="volya"] .pm-clock .clock,[data-style="volya"] .dk-rem{display:inline-block;flex:none;font-family:var(--pn-font-text);font-size:13px;line-height:1;font-weight:600;padding:5px 10px;border:var(--v-frame);border-radius:var(--pn-radius-chip);background:var(--pn-surface);color:var(--pn-ink);box-shadow:var(--pn-chip-shadow,none)}
+[data-style="volya"] .present .over,[data-style="volya"] .pm-clock .clock.over,[data-style="volya"] .dk-rem.warn,[data-style="volya"] .dk-rem.neg{color:var(--pn-ink);border-color:var(--pn-notready)}
+[data-style="volya"] .dk-num{border-radius:var(--pn-radius-tile)}
+[data-style="volya"] .dk-card.cur .dk-head .dk-num{background:var(--pn-accent);color:var(--pn-on-accent)}
+[data-style="volya"] .dk-card.other.cur .dk-head .dk-num{background:var(--pn-ink3);color:var(--pn-surface)}
+[data-style="volya"] .dk-seg{border-radius:99px}
+[data-style="volya"] .dk-seg.done,[data-style="volya"] .dk-seg.cur{background:var(--pn-accent)}
+[data-style="volya"] .dk-seg.o.done,[data-style="volya"] .dk-seg.o.cur{background:var(--pn-ink3)}
+/* the split view: the slide pane stays a rounded framed card, also with the panes swapped */
+[data-style="volya"] .app.pm-split .present.pm.dk,[data-style="volya"] .app.pm-split.pm-swap .present.pm.dk{border:var(--v-frame);border-radius:var(--pn-radius-card)}
+[data-style="volya"] .dk-who{border-radius:var(--pn-radius-chip)}
+[data-style="volya"] .dk-who.me{color:var(--pn-link);border-color:var(--pn-link)}
+[data-style="volya"] .dk-who.other{color:var(--pn-ink3);border-color:var(--pn-ink3)}
+[data-style="volya"] .dk-chip.bad,[data-style="volya"] .dk-chip.warn{color:var(--pn-ink);border-color:var(--pn-notready)}
+[data-style="volya"] .dk-txt p.nums{border-radius:var(--pn-radius-field)}
+/* after the call: Light = a white card; Dark = a glass card (nothing is darker than the page), no blur */
+[data-style="volya"] .after.full h2{font-size:20px}
+[data-style="volya"] .after.full .series{border-radius:var(--pn-radius-card)}
+[data-style="volya"] .after.full input,[data-style="volya"] .after.full textarea{border:var(--v-frame);border-radius:var(--pn-radius-field)}
+[data-style="volya"][data-theme="dark"] .after.full{background:var(--pn-glass-fill);border:1px solid var(--pn-glass-border);border-radius:var(--pn-radius-glass)}
+/* the compact card: a rounded card, the tip on the focus surface; Dark = glass */
+[data-style="volya"] body.card .tcard{border:var(--v-frame);border-radius:var(--pn-radius-card)}
+[data-style="volya"][data-theme="dark"] body.card .tcard{background:var(--pn-glass-fill);border:1px solid var(--pn-glass-border);border-radius:var(--pn-radius-glass)}
+[data-style="volya"] .tc-chip{border:var(--v-frame);border-radius:var(--pn-radius-chip);font-family:var(--pn-font-text);font-weight:600;text-transform:none;letter-spacing:0;padding:1px 8px}
+[data-style="volya"] .tc-time,[data-style="volya"] .tc-at{font-family:var(--pn-font-text)}
+[data-style="volya"] .tc-help{font-family:var(--pn-font-text);font-weight:600;font-size:13px}
+[data-style="volya"] .tc-rec.paused .dot{box-shadow:0 0 0 2px var(--pn-notready) inset}
+@media (prefers-reduced-motion:reduce){[data-style="volya"] .hero{animation:none}}

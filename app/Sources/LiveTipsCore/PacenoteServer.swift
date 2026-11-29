@@ -123,6 +123,14 @@ public enum PacenoteServer {
         public var defaultOrg: Org? { org(defaultOrgID) ?? personal }
         /// The organization filter on Home is shown only with more than one organization.
         public var showsOrgFilter: Bool { orgs.count > 1 }
+        /// PB-135: the one organization whose plan Settings shows as the current plan. Starting a team keeps the
+        /// personal space on Solo and does not move the default, so: the default organization when it is a team; else
+        /// the newest team (the last one in /v1/me, which lists personal first, then by creation); else the personal
+        /// space. The console must pick the same organization (server change in the PB-135 notes).
+        public var currentPlanOrg: Org? {
+            if let d = org(defaultOrgID), !d.isPersonal { return d }
+            return orgs.last { !$0.isPersonal } ?? personal ?? orgs.first
+        }
         /// 0.18.0 (B3): organization id -> `entitlements_etag` (empty from a server before 0.9.0).
         public var entitlementsETags: [String: String] {
             Dictionary(orgs.map { ($0.id.lowercased(), $0.entitlementsETag) }, uniquingKeysWith: { a, _ in a })
@@ -248,6 +256,12 @@ public enum PacenoteServer {
         guard let s = s as? String else { return nil }
         let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return f.date(from: s) ?? ISO8601DateFormatter().date(from: s)
+    }
+
+    /// PB-14: the body of GET /v1/invites as a list; nil when it is not a JSON array of objects (an unreadable answer
+    /// counts as no answer, so an invite link never says "no longer open" because of it).
+    public static func inviteList(_ body: Data) -> [[String: Any]]? {
+        (try? JSONSerialization.jsonObject(with: body)) as? [[String: Any]]
     }
 
     /// Expired invites are dropped here too (the server already leaves them out).

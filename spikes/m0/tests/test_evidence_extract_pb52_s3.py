@@ -421,7 +421,7 @@ def test_call_starting_during_a_slow_request_cancels_it(env):
     fired = call_file_when(lambda: len(tr.requests) >= 1)
     res = run_pass(st, root, tr)
     assert fired, ("the request never started", res)
-    assert time.monotonic() - fired[0] < 2.5 and tr.cancelled == 1, res
+    assert time.monotonic() - fired[0] < 2.5 and tr.cancelled == 1, (res, tr.cancelled)
     assert len(tr.requests) == 1 and res["status"] == "paused_call"
     assert st.one("SELECT count(*) FROM revision WHERE extract_state='pending'")[0] >= 1
     assert res["in_tokens"] > 0                 # the aborted request's input is counted as spent

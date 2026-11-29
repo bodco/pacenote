@@ -58,10 +58,12 @@ final class AnalyticsTracker {
         }
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: Analytics.sendEvery, repeats: true) { _ in
-            Task { @MainActor in await AnalyticsTracker.shared.flush(why: "hour") }
+            Task { @MainActor in AnalyticsTracker.shared.sweepQuality(); await AnalyticsTracker.shared.flush(why: "hour") }
         }
         // what waited from the last run goes a minute after launch (sign-in and plan info are loaded by then)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 60) { Task { @MainActor in await AnalyticsTracker.shared.flush(why: "launch") } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 60) {
+            Task { @MainActor in AnalyticsTracker.shared.sweepQuality(); await AnalyticsTracker.shared.flush(why: "launch") }
+        }
     }
 
     /// Schema 1 names that became one v2 event with a parameter.
@@ -354,12 +356,39 @@ final class AnalyticsTracker {
         callEndedAt = Date()          // the organization stays for the call's late events (orgFor), until the next call
     }
 
+    /// PB-93 (CQ4, spec PB-90 8), review round 7 (B1): the quality file becomes final some time after the call (CQ2 writes it once the tips engine
+    /// stops, the judge later), so at launch and every hour the recent calls of every project are swept and each final,
+    /// unsent file goes once. Also covers a quit before sending. Waits while the account is settling.
+    func sweepQuality(now: Date = Date()) {
+        if SheetShots.active || settling { return }
+        // loaded once per sweep; a call's organization comes from the project whose live folder holds it (a workspace: none)
+        let reg = ProjectRegistry.load(from: AppPaths.projects), qualityOn = AppConfig.load(from: AppPaths.config).shareQuality
+        let roots: [(String, Project?)] = reg.projects.filter { $0.status != "archived" }.map { ($0.root, $0) }
+            + reg.workspaces.map { ($0.root, nil) }
+        var seen = Set<String>()
+        for (root, project) in roots where !root.isEmpty && seen.insert(root).inserted {
+            for f in CallQualityEvents.recentFiles(live: (root as NSString).appendingPathComponent("live"), now: now) {
+                sendQuality(path: f, project: project, qualityOn: qualityOn)
+            }
+        }
+    }
+
+    private func sendQuality(path: String, project: Project?, qualityOn: Bool) {
+        let o = Self.orgFor(project: project)
+        let me = PacenoteAccount.shared.me
+        let may = Analytics.mayGo(o: o, defaultOrg: me?.defaultOrg?.isPersonal == false ? me?.defaultOrg?.id : nil,
+                                  personalOn: personalOn, orgPolicy: policy)
+        CallQualityEvents.sendOnce(path: path, personalOn: personalOn, qualityOn: qualityOn, mayGo: may, now: Date()) { e, p in
+            track(e, p, o: o)
+        }
+    }
+
     /// A line of the tips file reached the window: tip_shown for a finished card (never its text), first_tip once.
     /// Only cards count (review 17.11: the file also carries acks, the deal panel, notices, retractions and context
     /// resets); each card once, by its uid.
     static let notCards: Set<String> = ["retract", "context_reset", "notice"]
     func tipLine(_ d: [String: Any]) {
-        guard d["partial"] as? Bool != true, let raw = d["kind"] as? String, let uid = d["uid"] as? String, !uid.isEmpty else { return }
+        guard let raw = d["kind"] as? String, let uid = Analytics.shownTipUid(d) else { return }
         let kind = Analytics.snake(raw)
         guard (Analytics.catalog.values["tip_shown.kind"] ?? []).contains(kind), !Self.notCards.contains(kind),
               seenTips.insert(uid).inserted else { return }
@@ -436,17 +465,14 @@ final class AnalyticsTracker {
     }
 
     /// The personal switch is off but an organization keeps analytics on (D45): only that organization's events stay
-    /// (review 17.11: what was collected while the switch was on must not go after it is turned off).
+    /// (review 17.11: what was collected while the switch was on must not go after it is turned off). PB-93: the judge's
+    /// scores (tip_scored, a judged call_quality) never stay: only the personal switch allows them.
     private func keepOnlyOrgShared() {
         _ = queue.seal(header, now: Date())
         let on = Set(policy.filter { $0.value == "on" }.keys.map { $0.lowercased() })
         let me = PacenoteAccount.shared.me
         let def = me?.defaultOrg?.isPersonal == false ? me?.defaultOrg?.id.lowercased() : nil
-        queue.filter { route, ev in
-            guard route == "events" else { return false }
-            let o = (ev["o"] as? String)?.lowercased() ?? def
-            return o.map { on.contains($0) } ?? false
-        }
+        queue.filter { route, ev in CallQualityEvents.keptWhenSwitchedOff(route: route, ev, on: on, defaultOrg: def) }
     }
 
     /// Sign-out (review 17.11): what waits for this account goes now with its token; what could not go is dropped, so

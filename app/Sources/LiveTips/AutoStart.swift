@@ -92,12 +92,16 @@ final class AutoStart: NSObject, ObservableObject, UNUserNotificationCenterDeleg
     /// Start tips (the PM's click): straight away when the project is known, otherwise the call form asks for it.
     func accept() {
         guard let e = suggestion, let app = NSApp.delegate as? AppDelegate else { return }
-        suggestion = nil
+        guard CallStartState.shared.starting == nil else { return }     // PB-99: a start is running, the button is disabled
         let m = model(for: e)
         m.startFrom = "home"            // PB-89: the Home banner is the only caller
-        if m.target.isEmpty { StartCallWindow.show(delegate: app, prepared: m); return }
-        // the meeting is already on (that is why it asked): tips only, the meeting is not opened again
-        if let err = app.launch(m, openMeeting: false) { StartCallWindow.show(delegate: app, prepared: m); m.note = err }
+        if m.target.isEmpty { suggestion = nil; StartCallWindow.show(delegate: app, prepared: m); return }
+        // the meeting is already on (that is why it asked): tips only, the meeting is not opened again. PB-99: the
+        // banner stays with Starting... while the slow part of the start runs off the main thread
+        app.launchAsync(m, openMeeting: false) { [weak self] err in
+            if self?.suggestion?.id == e.id { self?.suggestion = nil }
+            if let err { StartCallWindow.show(delegate: app, prepared: m); m.note = err }
+        }
     }
 
     func dismiss() { suggestion = nil }

@@ -30,7 +30,7 @@ def test_every_event_is_logged_somewhere():
     """Each event of rules/usage.yaml has a call site in the app or the engine."""
     events = yaml.safe_load((ROOT / "rules/usage.yaml").read_text())["events"]
     code = "".join(p.read_text(encoding="utf-8") for p in list((ROOT / "app/Sources").rglob("*.swift"))
-                   + list((ROOT / "spikes/m0/livetips_m0").glob("*.py")) + list((ROOT / "app/Resources").rglob("*.js")))
+                   + list((ROOT / "spikes/m0/livetips_m0").rglob("*.py")) + list((ROOT / "app/Resources").rglob("*.js")))
     code = code.replace((ROOT / "app/Sources/LiveTipsCore/UsageLog.swift").read_text(), "")
     missing = [e for e in events if not re.search(r"""(?:UsageLog\.log|usage\.log|usage)\(\s*['"]%s['"]""" % e, code)]
     assert missing == [], missing

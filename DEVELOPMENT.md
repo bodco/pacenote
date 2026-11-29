@@ -19,6 +19,10 @@ place, [`rules/`](rules/), which both read.
 | `Fixtures/` | synthetic demo call used by the tests |
 | `telemetry/` | the Cloudflare Worker and D1 schema behind the optional Help improve Pacenote (see Telemetry below) |
 | `docs/` | the guide in English and Ukrainian (`docs/en`, `docs/uk`, kept in step) and the team design |
+| `design/themes/` | the theme source, the only copy (see Design package and themes below) |
+| `Packages/PacenoteDesign/` | the themes and the shared SwiftUI components as a versioned Swift package |
+| `Packages/PacenoteCalls/` | the call parts another Mac app uses too, as a versioned Swift package (see Calls package below) |
+| `Samples/HostSample/` | the smallest host app on the packages; built by `tools/tests/test_calls_package.py` |
 
 ## Names
 
@@ -40,7 +44,7 @@ Everything a person sees says Pacenote: the app name, the menu bar, windows, not
 
 ## The tips window (0.8)
 
-`app/Resources/tips/`: `index.html`, `tokens.css` (the design tokens, the same values as `PacenoteTheme.swift`),
+`app/Resources/tips/`: `index.html`, `tokens.css` (the design tokens, the same values as `PacenoteTheme.swift` in `Packages/PacenoteDesign`),
 `tips.css`, `tips.js` (the window: hero card, Earlier, agenda, On me, transcript, brief, presentation, compact mode)
 and `feed.js`. The recorder and the tips engine still write the item stream the skill's window reads
 (`<stem>.app.tips.jsonl`), and the app still pushes it with `addItems`, `setStatus`, `addTranscript`, `setSpeakers`,
@@ -83,11 +87,38 @@ memory, series), `Rehearsal.swift`; statistics in `HomeStats.swift` (`CallMetric
 
 Requirements: macOS 14.4 or newer on Apple silicon. Since 0.24.1 Setup downloads its own Python 3.13
 (python-build-standalone, pinned URL and SHA-256 in `app/Resources/setup.sh`, `PY_*`); a Python 3.10 to 3.14 already
-on the Mac is only the fallback. Expect rough edges: this is a beta.
+on the Mac is only the fallback when no own Python works yet. Expect rough edges: this is a beta.
 
 Python packages (0.24.1): `app/Resources/python/{recorder,tips,voices}.lock` hold exact versions with hashes, made from
 the `*.in` files by `app/buildtools/lock.sh` (needs uv); setup.sh installs them with `--require-hashes` and its `check`
 compares the installed versions with the lock, so a release with new locks updates every Mac at its next Install.
+
+### Python and package updates (release step, PB-131)
+
+After an app update Pacenote brings its own Python and packages in line by itself (`ComponentRefresher.swift`,
+`SetupModel.refreshAfterUpdate`): once per app version, in the background, never during a call or a transcription
+(including standby and a transcription waiting for a call), it checks `python`, `venv`, `recorder` and `tips` and
+installs again only what is out of date (a part never installed stays for Setup). `check python` is OK only when the own
+Python is exactly `PY_VERSION`; `install python` unpacks and checks the new one next to the old one and swaps them only
+then, so a failed download or check keeps the Python that works. A failure stops the run, keeps the version it had, shows
+the reason with Retry in Settings > Components and is tried again after `ComponentRefresh.retryAfter` (3 hours);
+`logs/setup.log` has the output. Other jobs on the own Python or venv (`ComponentRefresh.pythonJobs` over `ps`, the
+embedding server left out) also hold it. While a step installs, `AppDelegate.launch` refuses a call with `refresh.hold`
+and a transcription waits (`ComponentRefresh.startGate`); the run then stops at the next step, except that after a
+`venv` rebuild `recorder` and `tips` always follow. A swap cut short (`python.old` without `python`) checks as out of
+date and is repaired by `install python`. When the link downloader is installed, yt-dlp is upgraded at most once a
+week under the same rule; an attempt Setup was busy for does not use up the week.
+
+Every release (and out of turn for a security fix):
+
+1. Check [python-build-standalone releases](https://github.com/astral-sh/python-build-standalone/releases) and the
+   CPython security releases for the minor in `PY_VERSION`.
+2. A new patch: `app/buildtools/lock.sh python <3.13.x> <tag>` (downloads the archive, checks its SHA-256 against the
+   release's `SHA256SUMS`, writes `PY_VERSION`, `PY_TAG`, `PY_SHA`, `PY_SIZE` into `setup.sh`). It refuses another
+   minor: a new minor is a deliberate decision (the upper bound of `py_supported`, `--python-version` in `lock.sh`; a
+   CoreChecks test fails when they drift from `PY_VERSION`).
+3. New package versions: `app/buildtools/lock.sh` (needs uv), then commit the locks with the release.
+4. Say it in the CHANGELOG ("Python 3.13.x" or the packages and why).
 
 ## Using Pacenote: start a call
 
@@ -147,7 +178,7 @@ window, even at low opacity.
 - **Which "❓" cards are shown?** Only for a line that names you and asks something, a line with a work word (estimate, deadline, status, price, release…), or a question about time or amount ("when…?", "how much…?"). Rule: `rules/triggers.yaml` > `question_card`.
 - **What does it cost?** Usually $0.10 to $1.20 per hour of a call; the menu shows this call and this month against the limits from Settings.
 - **Does it write to Notion?** Yes, if Settings > General > "Write the call summary to Notion" is on and the Notion token in Keys can see the project's Meetings DB. After the call it appends a "Live Tips" section (wrap-up and the transcript file) to this meeting's page, found by `Date` within 20 min of the start, or creates the page. Menu bar > "Send last call to Notion" does it later. Details: docs, section 14.2.
-- **Can the app and the Cowork skill record the same call?** Yes. The app writes only `<call>.app.*` files with its own recorder, so nothing is shared; expect about twice the CPU. `livetips_m0.report` and `livetips_m0.judge` compare the two afterwards (docs, section 14.3).
+- **Can the app and the Cowork skill record the same call?** Yes. The app writes only `<call>.app.*` files with its own recorder, so nothing is shared; expect about twice the CPU. `livetips_m0.report` and `livetips_m0.judge` compare the two afterwards (docs, section 14.3). `livetips_m0.judge` (rubric v1, app and skill) is now a developer command only; the app runs the selective judge v2 `livetips_m0.quality_judge` (PB-92, `rules/quality.yaml`, tests `spikes/m0/tests/test_quality_judge_pb92.py` and CoreChecks `qualityJudgePB92`).
 - **Speakers?** As in the skill: the "Who is speaking?" card offers the project's people, names you give appear in tips and in the Notion summary and are remembered in `<app folder>/voices`. On or off: Settings > AI > Speakers.
 - **Interviews?** Start call > Meeting type Interview > Your role: Observer (someone else interviews a candidate), Interviewer (you ask) or Coach (you are the one being interviewed). Tips follow the role, as in the skill.
 - **A different model for one call?** Start call > Tip model. Settings > AI sets the default.
@@ -228,7 +259,7 @@ PM's edits survive a refresh, Google uses no restricted scope.
 
 | Part | Where | What |
 |---|---|---|
-| Sidecar package | `spikes/m0/livetips_m0/sheet/` | `schema.py` (validator), `presets.py` (rules + the PM's presets), `readiness.py` (rules, auto questions, stale), `merge.py` (`protect_edits`), `sources.py` (link kinds, access, fix actions, Move to Sources, candidates with "why"), `readers.py` (pdf, pptx in `presentation.xml` order, xlsx, docx, csv, md, txt, html; stdlib only), `size.py` (tokens per script, windows, plans), `prompt.py` (one contract for all routes), `build.py` (passes, merge, conflicts, refresh diff, the report), `derive.py` (files for the live layer), `web.py` + `linkedin.py` (crawl plan, robots.txt, captured pages, the profile parser), `lookup.py` (the folder search during a call: `FolderIndex` reads the folders once in the background at call start, refreshed lazily after 300 s; a search has `lookup_max_s`, default 1 s), `aftercheck.py` (questions and best outcome after the call) |
+| Sidecar package | `spikes/m0/livetips_m0/sheet/` | `schema.py` (validator), `presets.py` (rules + the PM's presets), `readiness.py` (rules, auto questions, stale), `method_gaps.py` (PB-112, Sales on only: a question and a Gaps row per open criterion of the call's method, `value.ask` for "Unknown, ask on the call"; words and places in `rules/sales.yaml > prep.gaps`), `merge.py` (`protect_edits`), `sources.py` (link kinds, access, fix actions, Move to Sources, candidates with "why"), `readers.py` (pdf, pptx in `presentation.xml` order, xlsx, docx, csv, md, txt, html; stdlib only), `size.py` (tokens per script, windows, plans), `prompt.py` (one contract for all routes), `build.py` (passes, merge, conflicts, refresh diff, the report), `derive.py` (files for the live layer), `web.py` + `linkedin.py` (crawl plan, robots.txt, captured pages, the profile parser), `lookup.py` (the folder search during a call: `FolderIndex` reads the folders once in the background at call start, refreshed lazily after 300 s; a search has `lookup_max_s`, default 1 s), `aftercheck.py` (questions and best outcome after the call) |
 | Rules | `rules/meeting-sheet.yaml` | The block library (title, fields, `only_if_data`, which live file a block feeds), the presets (blocks, quick or expert, readiness rules), the readiness rules, settings (`stale_months: 6`, `remind_minutes: 30`, `default_mode` rules, auto questions), the qualification methods (names from `rules/sales.yaml`) |
 | Windows | `rules/ai.yaml > windows` | Context window, output and reserve per route and model, from the providers' documentation; `pass_cap` 250,000 tokens per pass, `near_share` 0.8; unverified numbers are marked `unverified: true` |
 | Swift models | `LiveTipsCore/MeetingSheet.swift`, `SheetPipeline.swift`, `MeetingSheetOps.swift`, `BrowserCapture.swift` | Codable models with tolerant enums (an unknown value round-trips), the pure logic of Quick/Expert, diff counts, edits, export, the browser's plan and contact scrubber |
@@ -329,7 +360,11 @@ screen with every preset and format and writes `bench.json`.
 
 Audio and voice prints never leave the Mac, and a call recording leaves it only to the PM's own Google Drive when the
 PM uploads it. With a Pacenote account (optional) the server keeps the account and its devices; from B8 also
-summaries, decisions, tasks, call details and the Meeting Sheet, never audio, video or transcripts. Only text goes to the model API. Keys are read at
+summaries, decisions, tasks, call details and the Meeting Sheet, never audio, video or transcripts. In a team (PB-115)
+the events of the calendars the person ticked go too, each only as title, start, end, number of other people and call
+link (`LiveTipsCore/TeamCalendar.swift` decides which events, whether a request is made at all and builds the body,
+CoreChecks `teamCalendarSX1`;
+`LiveTips/TeamCalendarSync.swift` sends it and loads a lead's Home; contract in `docs/team/README.md`). Only text goes to the model API. Keys are read at
 runtime (Keychain in the app, an environment variable or a secrets file in the spike) and are
 never printed or logged.
 
@@ -381,6 +416,24 @@ section and the sheet; the QR is drawn with CoreImage on the Mac; Copy marks the
 screen offers Unlock (asked by itself once per start); nothing reaches the server before that. An item that is there
 but cannot be read counts as on. It is a screen lock: the session item in the Keychain has no Touch ID access control
 (the combined secrets item would then ask for every key); a follow-up if that is wanted. CoreChecks `twoFactorPB12`.
+
+### Service emails (PB-14, owner 25.11)
+
+The emails (invitation, 2FA recovery code, security notices, inactive account warnings, plan request, new device
+sign-in) are sent by the server (`pacenote_server/mail.py`: capture mode, suppression list, `mail_log`, the Platform >
+Style look, EN and UK templates) and are built in the server repository. **They are not in this branch.** The app part
+is the invitation's Accept link; the contract the server email must follow:
+
+| What | Contract the app uses |
+|---|---|
+| Link | `pacenote://invite/<invite id>`, the id the lower-case UUID of `GET /v1/invites` `id` (`LiveTipsCore/CallLink.swift`, `InviteLink.url`). One trailing `/` is accepted; the server builds the link without it. Anything else after `invite/` (not a UUID, a nested path, no id) is a damaged invite link: it waits the same way and gets the "no longer open" notice on Home, never the call link one (`InviteLink.pick`, `isInvite`). An invite link among the opened URLs wins over a call link |
+| In the email | Accept points to a console page that tries the link and, without the app, offers the console sign-up; the app link is never the only way |
+| What the app does | Waits for sign-in, a required 2FA setup, onboarding and Home like a call link (`pendingInviteLink`, `CallLink.stillWanted`, 3 minutes; `InviteLink.step`), then `GET /v1/invites` (`PacenoteAccount.inviteLinkProblem`) and Settings > Account, where the open invite is on top with Join... It never accepts: any web page can open a `pacenote://` link, so joining stays a click in the app |
+| After the server answers | The app checks again (`InviteLink.after`): a newer link (invite or call) came during the request: this answer is dropped, the newest link wins; the app left Home (sign-out, a required 2FA setup; a live call alone does not, like a call link): the link waits again, still dropped 3 minutes after it first came; else the screen opens |
+| Not open | The id is not among the open invites after a good load: Home with the notice `org.invite.link.notOpen` (expired after 14 days, answered, withdrawn or sent to another email; ask for a new one). No answer from the server, or a 200 answer that is not a JSON list (`PacenoteServer.inviteList`): Settings > Account, nothing is claimed |
+
+For the language of the emails the app sends `locale` (`en` or `uk`, the app language) only at register and forgot
+password; a later change of the app language does not reach the server. CoreChecks `inviteLinkPB14`.
 
 ## Plans and entitlements (0.19.0, B3; server 0.9.0, D41, D42)
 
@@ -549,6 +602,135 @@ by hand and never lists `live/` directly.
 - **Skill and tools.** `skill/SKILL.md` (section Call folders), `recorder/bin/lt` and the sidecars write into the call
   folder (`mkdir -p .work` first) and take paths only from `lt start` or `status.json`.
 - **Checks.** CoreChecks `callFolders`, `callFoldersB4`; pytest `spikes/m0/tests/test_call_folders.py`.
+
+## Prompts in Settings (PB-8)
+
+The PM's additions to a default prompt (Settings > General > Advanced > During calls > Prompts). The rules are in
+`rules/prompts.yaml`; `LiveTipsCore/PromptAdditions.swift` and `spikes/m0/livetips_m0/prompt_additions.py` implement it and
+are checked against it (CoreChecks `promptAdditionsPB8`, pytest `spikes/m0/tests/test_prompt_additions_pb8.py`).
+
+- **Store and transport.** `<app>/state/prompt-additions.json`; every engine child gets its path in `LT_PROMPT_ADDITIONS`
+  (`AIRoute.env`, `PrepRunner`, `SheetRunner`). A new spawn of the engine must set it too.
+- **Where it is added.** Always on the finished text (after `.format`), at the very end of the prompt, through
+  `prompt_additions.append` or `.block` (Swift: `PromptAdditions.append` for the Claude Code brief). A new prompt that a
+  user may change gets an id in `rules/prompts.yaml` and both twins.
+- **Stamp.** `<stem>.prompts.json` in `.work/` (`write_stamps` / `writeStamps`), copied with the prep files at the call
+  start (`CallEngine`, `lt adopt_prep`). A run loads the store once at its start (`PA.load()`) and passes that snapshot
+  to every `append` and to `write_stamps`, so an edit during a long run changes neither. **Log.**
+  `state/prompt-additions-log.jsonl`, never sent; both files are skipped by Export diagnostics. **Telemetry.**
+  `prompt_additions {prompt, has_additions}` only.
+- **Default text.** `python -m livetips_m0.prompt_additions --defaults` reads the live constants; Settings shows that.
+
+## Responsiveness (PB-99, owner 25.11)
+
+The target: a click shows something within 100 ms, and the main thread is not busy for more than 250 ms on Home and
+Get ready. How to check it on a real Mac: use those screens, then `grep "stall:" logs/app.log`.
+
+- **Measuring.** `MainThreadWatch` (`LiveTips/Responsiveness.swift`, started at launch, off in the shot harness) posts a
+  probe to the main thread every 0.1 s from a background queue, one at a time; a probe that waits more than 250 ms
+  (`StallMeter.budget`) writes `stall: main thread busy <ms> ms (screen <last screen_view name>)` to `logs/app.log`.
+  A stall from about 350 ms on is always caught, a shorter one sometimes; the number is a lower bound.
+- **Start call.** `AppDelegate.launchAsync` (Home hero, the Home auto-start banner, the upcoming call page, Get ready)
+  answers the refusals at once (module, sign-in, base set), then runs `CallEngine.preflight()` (core file check, audio
+  helper probe up to 4 s, Local AI wake up to 6 s) off the main thread and the rest of `launch` on it with
+  `start(preflighted: true)`. `CallStartState` (a `PendingGate`) shows Starting… on every Start button (a spinner on all
+  but the Home hero's primary button) and drops a second click until the start ends. The other callers (menu bar panel,
+  Start call form, the tips window's switch) keep the sync `launch`, which answers Starting… while an async start runs.
+  `adoptPrep` no longer waits for `lt prep-check` on the main thread: the tips window, the tips engine and the consent
+  come after it, in the old order; a check still running after 20 s is given up (`PrepDoneOnce`, one app.log line), so
+  the call goes on.
+- **Get ready.** A second Get ready on the same call (model id or calendar event) brings the open window forward
+  (`SheetPrepWindow.openWindow`): no second window, no second Up next entry. `SheetCLI.run` writes the request and
+  builds the process (config, Keychain environment) off the main thread unless the caller passes `started`.
+  `SheetFiles.earlier` is kept 3 s per call like `path`.
+- **Checks.** CoreChecks `responsivenessPB99` (the gate, the 250 ms budget, the log line, the prep completion running
+  once, no sync `launch` in Home, the auto-start banner, the call page and Get ready).
+
+## Design package and themes (PB-144)
+
+One source, one generator, one package. In Ukrainian: [Packages/PacenoteDesign/README.uk.md](Packages/PacenoteDesign/README.uk.md).
+
+- **Source.** `design/themes/` holds the themes, the only copy in git: `_themes.js` (Roadbook, Broadsheet),
+  `themes.volya.js` (Volya) and `_web.js` (Classic on the web, the web-only radii and type). Each style has Light and
+  Dark. Classic in the app is hand-written in `PNTheme.swift` (the look before the redesign) and is not generated.
+- **Generator.** `python3 scripts/gen-theme.py` writes `Packages/PacenoteDesign/Sources/PacenoteDesign/PNTheme+Tokens.swift`,
+  the generated block of `app/Resources/tips/tokens.css`, the web console theme `design/themes/web/theme.css` and
+  `design/themes/web/webtheme_tokens.py`, and `Packages/PacenoteDesign/themes.lock`. `--check` exits 1 when any of
+  them is out of date; `tools/tests/test_design_package.py` and `test_theme_volya.py` run it.
+- **Version.** The package version is `Packages/PacenoteDesign/VERSION` with a section per version in its
+  `CHANGELOG.md`. A changed source under an unchanged version stops the generator (exit 2): bump the version, add the
+  section, run it again. A bumped version without its `## VERSION` section in the package `CHANGELOG.md`, or a missing
+  or unreadable `themes.lock`, stops it too. So a new theme reaches a client app only with a new version.
+- **Package.** `Packages/PacenoteDesign` has `PNTheme`, `PNStyle`, `PNThemeModel`, `PN` (colours, radii, spacing,
+  type), the button styles, `PNBadge`, the cards (`ltCard`, `IconTile`, `WindowHeader`, `LTPrimaryButton`), the text
+  roles and the mark (`RouteMark`, `PacenoteSymbol`, `PacenoteWordmark`, `Brand`). The app depends on it by path
+  (`app/Package.swift`) and re-exports it once (`@_exported import PacenoteDesign` in `main.swift`), so app files need
+  no import. Still in the app: Pacenote screens, the spinner, the level bars, the menu bar icon, the own controls
+  (`PNControls.swift`) and the Volya component kit (`Volya/VolyaComponents.swift`, which uses the app's strings and
+  spinner; a later step). The package has no font files: the app's are in `app/Resources/Fonts`, and `main.swift` adds the sources'
+  folder to `PNFonts.directories` for runs outside the bundle.
+- **Tags.** A package release is tagged `design-vMAJOR.MINOR.PATCH` in this repo (the app's tags stay `vX.Y.Z`). A
+  client app pins a checkout of the repo at that tag and depends by path, or uses a mirror made with
+  `git subtree split --prefix Packages/PacenoteDesign` and tagged `MAJOR.MINOR.PATCH` (SwiftPM needs `Package.swift`
+  at a repository root for a URL dependency). Details in the package README.
+- **Server.** The server's `scripts/gen-web-theme.py` builds the same two web files from the same two sources. The
+  one-line change there: its source folder default becomes this repo's `design/themes`
+  (`REPO.parent / "app" / "design" / "themes"` in the workspace layout, or `PACENOTE_REDESIGN_SRC`). Its output then
+  equals `design/themes/web/` except the header comment; the alternative is to copy the two generated files.
+- **Boards.** The canvas board generator is `design/boards/build.py`. It embeds `design/themes/_themes.js` in every
+  board, and an `%%INCLUDE(name)%%` of a file that exists in `design/themes/` (the web boards include `_web.js`) is
+  read from the repo, not from the board sources:
+  `python3 design/boards/build.py --src <folder with NAME.src.html> --out <folder> NAME...`. The board sources stay
+  with the boards.
+
+## Calls package (PB-145)
+
+The call parts another Mac app uses with the same implementation. In Ukrainian:
+[Packages/PacenoteCalls/README.uk.md](Packages/PacenoteCalls/README.uk.md).
+
+- **Package.** `Packages/PacenoteCalls` (version in `VERSION`, sections in its `CHANGELOG.md`), library
+  `PacenoteCallsCore`, Foundation only. 0.1.0 has `CallHost` (what a host app provides: storage root, user, org,
+  server client, display name, log), `MeetingCallLock` and `CallStartPlan`. It imports nothing of the app and reads
+  no app state; `tools/tests/test_calls_package.py` checks that. The app (`LiveTipsCore`, `LiveTips` and
+  `CoreChecks`) depends on it by path in `app/Package.swift` and imports it where used.
+- **One call per meeting.** `AppDelegate.launchChecked` takes `MeetingCallLock.acquire` for the call's calendar event
+  before `CallEngine.start` (not when a call already runs here: `start` answers that as before; a lock the engine
+  still keeps from the last call is freed first, so Pacenote never refuses itself), frees it when the
+  start fails, and hands it to `CallEngine.meetingLock`, which frees it when the recorder ends. A host app holding the
+  same meeting refuses the start with `call.heldElsewhere` ("This meeting's call is already running in {app}"). The
+  key is the calendar event id (`MeetingCallLock.calendarEventID`, which `CalendarService` uses for its ids); a call
+  without a calendar event takes no lock. Only a held lock (`EWOULDBLOCK`) refuses; any other error gives no guard
+  rather than a refused call. The lock is a `flock` (freed by the system when an app quits or crashes)
+  in `~/Library/Application Support/LiveTips/call-locks`, opened with `O_CLOEXEC` so the recorder never inherits it.
+  An orphan recorder left by a quit app holds no lock. Checks: CoreChecks `callLockPB145` (a real second process
+  holds the lock).
+- **Start plan.** `CallStartPlan.plan(for:)`: `.hostApp` opens only the tips window; `.pacenote(openMeeting:)` is
+  what `launchChecked` uses and keeps the old behaviour.
+- **Sample host.** `Samples/HostSample` (a command line program, no window) depends on both packages by path and
+  starts a call the host way. The gate's `swift` step builds `app/`; the sample is built by the `tools` step
+  (`test_sample_host_builds`; `PN_SAMPLE_SCRATCH` points it at a cache).
+- **Tags.** A package release is tagged `calls-vMAJOR.MINOR.PATCH`. A host app pins a checkout at that tag and
+  depends by path, or uses a mirror made with `git subtree split --prefix Packages/PacenoteCalls`, as for the design
+  package. Details in the package README.
+- **0.2.0 (stage 2).** `CallHost` gains `calendar`, `aiRoutes` and `callEnded(_:)`, each with a default (a 0.1.0
+  host builds unchanged). Calendar: `CallCalendarSource`, `CallCalendarDay.events(on:from:)`, `CallCalendarEventID`
+  (`GoogleService` makes its "g:" ids with `CallCalendarEventID.google`, `CalEvent.fromGoogle` uses `isGoogle`).
+  Brief freshness: `CallBriefFreshness` holds the rules of `rules/freshness.json` (the scan and the stale rule,
+  used by `Freshness.compute`) and Home's "prepared" rules (used by `StartCallModel.prepFits` and
+  `adoptExistingPrep`); `LiveTipsCore.PrepOwnership` is gone (its checks in `prepOwnership` now call the package).
+  After the call: `CallSession` (lock, then one `callEnded` event) and `CallServerSync` (only relative paths below
+  the client's base URL, only through `CallServerClient`). Pacenote's own call end is unchanged (the engine frees its
+  `meetingLock` as before). AI routes: `CallAIRoutePlan` and `CallAIRouteReport`; `LiveTipsCore` now depends on the
+  package for `AIRouteAdapter`, which maps Pacenote's routes to kinds (`local` model on this Mac, `code`/`codex`
+  signed-in account, the keys) and gives `AppConfig.AIRoutes.order` (and so `AIRoute.order`) Pacenote's own order
+  (`AIChain.order`) through `.pacenote(order:)`, unchanged. The notes after a call log one route report line in
+  `logs/app.log` ("AI route: after_notes: answered by ..."). The account sign-in (PB-98) stays in the app. Checks:
+  CoreChecks `callsPackagePB145s2` (calendar ids and the day, every freshness boundary, the session with its lock and
+  event, the sync paths with a fake client, the route order and reports, and the adapter equal to `AIChain.order`
+  for every job, chain and choice).
+- **Not yet.** The Meeting Sheet views (Quick and Expert), the tips window (`PrompterController`, `Resources/tips/`)
+  and the call engine are still in the app: they reach nearly every app file (`StartCallModel`, `SheetDraft`,
+  `PrepRunner`, `AIRoute`, `CallEngine`), so they move in later slices behind `CallHost`.
 
 ## Build cache
 

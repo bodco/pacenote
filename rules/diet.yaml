@@ -8,7 +8,37 @@ live_topic_window_s: 60        # a tip topic must match the talk of the last N s
 one_tip_per_topic: true
 topic_similarity_min: 0.5      # token Jaccard at or above this = same topic
 stale_after_s: 20              # automatic tips older than N s are suppressed before streaming and final output; historical lines remain context
+# PB-119 (SX10): a late automatic tip (its line ended more than late_after_s ago, never less than stale_after_s, so
+# only a red tip or a co-driver card shown late today) is dropped when at least lines_min real lines of the other side
+# came after its line, one of them opens a new subject with a shift phrase, one of them is a new question (no
+# follow_up word anywhere, no follow_up_open word first: "And does it handle...", "those"), and no real line after it
+# (the PM's too) touches the tip's topic or its line (word forms of one Ukrainian word match: "ціна", "ціну"): the
+# talk moved on. Only the other side's lines are counted. A
+# gist already on screen stays; warnings, meeting-role tips and tips from the PM's own line are never dropped here.
+# Review r5: off by default. Word overlap cannot see the same subject in other words ("Let us talk about money" after
+# a pricing tip), so it dropped tips the PM still needed. Set enabled: true to try it; a shift right after a negation
+# such as "not", "never" or "не" ("We are not moving on yet") never counts.
+moved_on:
+  enabled: false
+  late_after_s: 20
+  lines_min: 2
+  follow_up: [it, its, that, those, these, this, them, they, same, це, цього, цим, цієї, воно, його, її, їх, ці, цей,
+              ця, той, ті]
+  follow_up_open: [and, also, plus, а, і, й, та, також, ще]
+  # review r4: a line of the other side must open a new subject in so many words, or the tip is kept. "Another
+  # question" is not in the list: it often opens a follow-up on the same subject.
+  shift: ["let us talk about", "let's talk about", "let us move on", "let's move on", "moving on", "next topic",
+          "another topic", "a different topic", "change the subject", "on another note", "давайте поговоримо про",
+          "давайте про інше", "давайте перейдемо", "перейдемо до", "інша тема", "наступна тема", "змінимо тему"]
 proactive_default: off
+# PB-121 (SX12): Settings > AI > Tips > Tip frequency. A factor on the gap above (active_rate_seconds) and on the co-driver
+# gaps (codriver_reflect_gap_s, codriver_primer_gap_s); normal is today's value, a missing or unknown level means normal.
+# Answers to live questions and red warnings keep their own timing. off = no automatic cards by default, red included
+# (the Tips switch of a call can turn them on); HELP NOW and typed asks always work.
+tip_frequency:
+  fewer: 2.0                    # 90 s between non-red tips that do not answer the live topic
+  normal: 1.0                   # 45 s
+  more: 0.5                     # 22.5 s
 # 2026-11-05 (owner): tips read like telegrams and needed re-reading. The gist is now a plain sentence about what is
 # happening, a new "why" line gives the context to build an answer, the phrase may be 2-3 natural sentences.
 # Theme pass stage 3 (2026-11-19): a tip reads as key / detail / source. The gist is the key line, "why" is now
@@ -26,6 +56,75 @@ limits:
 answer_in_primary:              # 0.9.2 (audit 04.11): a statement the prepared material answers
   per_10_min: 2                 # at most this many such tips in 10 minutes
   once_per_topic: true          # never twice on the same topic (topic_similarity_min)
+# PB-105 (owner 25.11): one answer per topic (livetips_m0/topic_gate.py). Applies to the automatic tips of the triggers
+# below (the streamed gist too), the heard card and the answers of the searches the engine starts by itself; never to
+# HELP NOW, a typed question, anything on an interview call (every role) or presentation Q&A tips, which have their
+# own limits.
+topic_gate:
+  enabled: true
+  # the cards that answer a question or a topic; a warning (new_requirement, pm_commitment, ...) and a tip from the
+  # PM's own line are never held, only remembered
+  triggers: [direct_question, red_direct_question, question_to_others, question_any, topic_primer, reflect, add_fact, none]
+  window_s: 180                 # same topic within 3 minutes of its last card (or of the last time it was asked)
+  topic_overlap_min: 0.5        # same topic: shared 5-letter stems (English endings folded) over the smaller topic (own
+                                # matcher, not topic_similarity_min); one shared word of two 2+ word topics is two topics;
+                                # a search's question or a gist must hold more than half of the topic's stems; a card is
+                                # judged on its one best matching topic
+  reask_max: 2                  # a re-ask may add at most 2 cards: 1 + 2 per topic while it stays alive; past that only a
+                                # direct question to the PM with a number or a name not seen on the topic (orange)
+  alive_on_repeat: true         # a held-back repeat keeps the topic alive (the window runs from it); a topic asked about
+                                # without a break still gets one card (orange) 3 minutes after its last shown one
+  new_ask_words_min: 2          # a re-ask: a question of the other side with 2+ stems the topic has not had
+                                # (a request worded as a command counts, "Please walk us through...", without its opener)
+  new_ask_short_max: 2          # a short question (1 or 2 stems: "How much does it cost?", "And the timeline?") with a "?"
+                                # or a wh-word opener needs 1 new stem; question words and a check ("Are you sure?", "Точно?") are no new wording
+  new_ask_share_min: 0.5        # and at least half of the question's stems new (or a number not seen on the topic)
+  cover_words_min: 6            # the PM's or a teammate's line of 6+ words
+  cover_overlap_min: 2          # a line with a word of the topic sharing 2+ stems with its cards covers it: follow-ups only
+                                # with a new number or name, or a new direct question to the PM in new words (orange)
+  contradiction_window_s: 60    # no card that says the opposite of one shown in the last 60 s on the same fact
+  contradiction_anchors_min: 2  # same fact: a number and a name in common
+  same_question_min: 0.6        # a yes and a no are opposite only on one question: 60% of the stems in common, no other name or number
+# PB-107 (owner 25.11): the brief guard (livetips_m0/brief_guard.py). The ready phrase of every tip and answer keeps the
+# brief's "do not say" and "do not promise" items, the dates and the "done" state of its facts and makes no date
+# promise for what the brief marks as waiting on others. A sentence that breaks a rule is cut; a card left with nothing
+# is not shown (timing outcome brief_rule). The gist of an answer (and of a tip whose phrase is gone) is checked too.
+# HELP NOW, a typed question and the wrap check only lose the sentence. "brief_guard: false" turns it off.
+# The brief's main goal is a card when the other side opens its topic. Text matching only, no model call.
+brief_guard:
+  enabled: true
+  goal_cooldown_s: 300          # the goal card at most once in 5 minutes
+  # words of one meaning in both languages (regex, whole words): the brief is often Ukrainian, the phrase English.
+  # date, price, hours, budget and free are what a rule forbids to name or promise; the others are topics.
+  lexicon:
+    # review round 7: "up to date", "to date", "out of date", "a later date" and "the date filter" name no date;
+    # "терміново" (urgently) and "термінал" are no "термін"
+    date: ['dates', '(?<!\bto )(?<!\bto-)(?<!\bout of )(?<!\blater )date(?!\s+(?:filters?|ranges?|fields?|formats?|pickers?|columns?)\b)',
+           'deadlines?', 'дат(?:а|и|у|і|ою|ами)?', 'термін(?:и|у|ів|ам|ами|ах|ом|і)?', 'строк(?:и|у|ів|ам|ами|ах|ом)?']
+    price: ['prices?', 'pricing', 'costs?', 'rates?', 'figures', 'цін(?:а|и|у|і|ою|ами|ам)?', 'вартіст\w*', 'ставк\w*', 'цифр\w*']
+    hours: ['hours?', 'годин\w*', 'год']
+    budget: ['budgets?', 'бюджет\w*']
+    free: ['for free', 'free of charge', 'at no (?:extra )?cost', 'at our (?:own )?(?:cost|expense)', 'no charge', 'безкоштовн\w*', 'за (?:наш|свій) рахунок']
+    phase: ['phases?', 'фаз\w*']
+    support: ['support', 'maintenance', 'підтримк\w*', 'саппорт\w*']
+    contract: ['contracts?', 'контракт\w*', 'договір', 'договор\w*']
+    hourly: ['hourly', 'per hour', 'погодинн\w*']
+    invoice: ['invoices?', 'інвойс\w*']
+    payment: ['payments?', 'оплат\w*', 'платіж\w*', 'платеж\w*']
+    estimate: ['estimates?', 'оцінк\w*', 'оцінок']
+    security: ['security', 'безпек\w*']
+    image: ['images?', 'образ\w*']
+    migration: ['migrat\w*', 'перехід', 'переход\w*']
+    update: ['updates?', 'upgrades?', 'оновлен\w*']
+    version: ['versions?', 'верс(?:ія|ії|ію|ій)']
+    patch: ['patch(?:es)?', 'патч\w*']
+    webhook: ['webhooks?', 'вебхук\w*']
+    scope: ['scope', 'скоуп\w*', 'обсяг\w*']
+  # our own message or document (regex, one word): "ready" said of it is our follow-up, no date for a party we wait on
+  # ("I will have the Bluebird reminder ready by Friday")
+  own_work: ['texts?', 'reminders?', 'drafts?', 'messages?', 'e-?mails?', 'mails?', 'letters?', 'notes?', 'recaps?',
+             'summary', 'summaries', 'follow', 'followup', 'templates?', 'agenda', 'slides', 'deck', 'текст\w*',
+             'нагадуван\w*', 'лист\w*', 'чернетк\w*', 'повідомлен\w*', 'підсум\w*', 'шаблон\w*']
 long_kinds: [speech, agenda, sos, catch_up, your_turn]   # may exceed the length limits
 forbidden:
   - long_dash                 # never the em dash

@@ -3,7 +3,7 @@
 'use strict';
 const assert = require('assert');
 const path = require('path');
-const { Feed, clean, hmsToMs, cardPage } = require(path.join(__dirname, '../Resources/tips/feed.js'));
+const { Feed, clean, hmsToMs, cardPage, cardNav, HOLD_MS } = require(path.join(__dirname, '../Resources/tips/feed.js'));
 
 let failures = 0, passed = 0;
 function test(name, fn) { try { fn(); passed++; } catch (e) { failures++; console.log('FAIL', name, '\n ', e.message); } }
@@ -514,6 +514,36 @@ test('S1 Sales: the Deal tab gets stakeholders, the mutual plan, competitors, pr
   assert.ok(/t\.deal\.stakeholders/.test(fn) && /t\.deal\.plan/.test(fn) && /t\.deal\.prices/.test(fn), 'the tab renders the blocks');
 });
 
+test('PB-114 Sales: the criteria map shows a chip per criterion (open, partly, covered, skipped) during the call', () => {
+  const { f, get } = make();
+  f.addItems([{ kind: 'deal', method: 'general', name: 'Essentials', chip: false, criteria: [
+    { key: 'budget', name: 'Budget', state: 'known' }, { key: 'need', name: 'Need', state: 'partial' },
+    { key: 'timeline', name: 'Timeline', state: 'unknown' }, { key: 'authority', name: 'Authority', state: 'unknown', skip: true }] }]);
+  const d = get().deal;
+  assert.deepStrictEqual(d.criteria.map((c) => c.skip), [false, false, false, true], 'skip reaches the window');
+  const src = require('fs').readFileSync(path.join(__dirname, '../Resources/tips/tips.js'), 'utf8');
+  const at = src.indexOf('function renderCritMap');
+  const body = src.slice(at, src.indexOf('\n  }\n', at) + 4);
+  const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  const bar = { hidden: true, dataset: {}, innerHTML: '' };
+  const S = { deal: d, call: { state: 'live' } };
+  const run = new Function('$', 'S', 'esc', 't', body + '\nrenderCritMap(t);');
+  const en = { deal: { map: 'Criteria', mapState: { unknown: 'open', partial: 'partly', known: 'covered', skip: 'skipped' }, mapOpen: 'Open the Deal tab' } };
+  run(() => bar, S, esc, en);
+  assert.strictEqual(bar.hidden, false, 'shown for a method without the header chip too');
+  assert.deepStrictEqual([...bar.innerHTML.matchAll(/cm-chip (\w+)/g)].map((m) => m[1]), ['known', 'partial', 'unknown', 'skip']);
+  assert.ok(/●<\/span>Budget/.test(bar.innerHTML) && /◐<\/span>Need/.test(bar.innerHTML) && /○<\/span>Timeline/.test(bar.innerHTML));
+  assert.ok(/aria-label="Criteria: Budget covered, Need partly, Timeline open, Authority skipped"/.test(bar.innerHTML));
+  assert.ok(/data-act="crit-map"/.test(bar.innerHTML) && /case 'crit-map': openTab\('deal'\)/.test(src), 'a click opens the Deal tab');
+  run(() => bar, { deal: d, call: { state: 'ended' } }, esc, en);
+  assert.strictEqual(bar.hidden, true, 'only while the call runs');
+  run(() => bar, { deal: null, call: { state: 'live' } }, esc, en);
+  assert.strictEqual(bar.hidden, true, 'no map without Sales mode');
+  assert.ok(/mapState: \{ unknown: 'відкрито', partial: 'частково', known: 'покрито', skip: 'пропущено' \}/.test(src), 'the uk texts');
+  const html = require('fs').readFileSync(path.join(__dirname, '../Resources/tips/index.html'), 'utf8');
+  assert.ok(/id="critMap"/.test(html), 'the row sits in the window');
+});
+
 test('0.8.7 first-call banner: once, not in the demo, remembered through a pref', () => {
   const src = require('fs').readFileSync(path.join(__dirname, '../Resources/tips/tips.js'), 'utf8');
   const fn = src.slice(src.indexOf('function firstCallHint'), src.indexOf('function showToast'));
@@ -756,6 +786,70 @@ test('card pager: a tip that arrives while paging back does not take the card, i
   assert.strictEqual(p.fresh, true); assert.strictEqual(p.latestId, 'd');
 });
 
+test('PB-120: a card shown less than 6 s ago stays, a newer tip waits marked new', () => {
+  const more = [C('d', NOW - 500)].concat(LIST3);
+  const p = cardPage(more, { shown: 'c', shownAt: NOW - 2000 }, NOW);
+  assert.strictEqual(p.card.id, 'c'); assert.strictEqual(p.held, true); assert.strictEqual(p.latest, false);
+  assert.strictEqual(p.fresh, true); assert.strictEqual(p.latestId, 'd');
+  assert.strictEqual(HOLD_MS, 6000);
+});
+
+test('PB-120: after 6 s the newer tip takes the card', () => {
+  const more = [C('d', NOW - 500)].concat(LIST3);
+  const p = cardPage(more, { shown: 'c', shownAt: NOW - 6000 }, NOW);
+  assert.strictEqual(p.card.id, 'd'); assert.strictEqual(p.held, false);
+  assert.strictEqual(cardPage(more, { shown: 'c', shownAt: NOW - 5999 }, NOW).card.id, 'c');
+});
+
+test('PB-120: a card under the pointer stays however long it has been shown', () => {
+  const more = [C('d', NOW - 500)].concat(LIST3);
+  assert.strictEqual(cardPage(more, { shown: 'c', shownAt: NOW - 90000, hover: true }, NOW).card.id, 'c');
+  assert.strictEqual(cardPage(more, { shown: 'c', shownAt: NOW - 90000, hover: false }, NOW).card.id, 'd');
+});
+
+test('PB-120: the shown card is the newest, or gone from the list: nothing is held', () => {
+  assert.strictEqual(cardPage(LIST3, { shown: 'c', shownAt: NOW, hover: true }, NOW).held, false);
+  assert.strictEqual(cardPage(LIST3, { shown: 'zz', shownAt: NOW, hover: true }, NOW).card.id, 'c');
+});
+
+test('PB-120: the hold wakes the card once at 6 s, not again while only the pointer holds it', () => {
+  const more = [C('d', NOW - 500)].concat(LIST3);
+  assert.strictEqual(cardPage(more, { shown: 'c', shownAt: NOW - 2000 }, NOW).wakeIn, 4000);
+  assert.strictEqual(cardPage(more, { shown: 'c', shownAt: NOW - 2000, hover: true }, NOW).wakeIn, 4000);
+  const hov = cardPage(more, { shown: 'c', shownAt: NOW - 6000, hover: true }, NOW);
+  assert.strictEqual(hov.held, true); assert.strictEqual(hov.wakeIn, null);
+  assert.strictEqual(cardPage(more, { shown: 'c', shownAt: NOW - 90000, hover: true }, NOW).wakeIn, null);
+  assert.strictEqual(cardPage(more, { shown: 'd', shownAt: NOW - 2000 }, NOW).wakeIn, null);   // nothing held
+});
+
+test('PB-120: "Latest tip" opens the waiting tip at once, under the pointer or inside 6 s, and restarts the hold', () => {
+  const more = [C('d', NOW - 500)].concat(LIST3);
+  for (const v of [{ shown: 'c', shownAt: NOW - 90000, hover: true }, { shown: 'c', shownAt: NOW - 1000 }]) {
+    const p = cardPage(more, v, NOW);
+    assert.strictEqual(p.card.id, 'c'); assert.strictEqual(p.held, true);
+    const ui = cardNav('latest', p, { pin: null, seen: null }, NOW);
+    assert.strictEqual(ui.pin, null); assert.strictEqual(ui.seen, null); assert.deepStrictEqual(ui.shown, { id: 'd', at: NOW });
+    const q = cardPage(more, { pin: ui.pin, seen: ui.seen, shown: ui.shown.id, shownAt: ui.shown.at, hover: v.hover }, NOW);
+    assert.strictEqual(q.card.id, 'd'); assert.strictEqual(q.held, false); assert.strictEqual(q.latest, true);
+  }
+  // a tip 1 s later waits behind the tip just opened
+  const later = [C('e', NOW + 1000), C('d', NOW - 500)].concat(LIST3);
+  const r = cardPage(later, { shown: 'd', shownAt: NOW }, NOW + 1000);
+  assert.strictEqual(r.card.id, 'd'); assert.strictEqual(r.held, true); assert.strictEqual(r.wakeIn, 5000);
+});
+
+test('PB-120: "Previous tip" during a hold keeps the waiting tip marked new', () => {
+  const more = [C('d', NOW - 500)].concat(LIST3);
+  const p = cardPage(more, { shown: 'c', shownAt: NOW - 1000 }, NOW);
+  const ui = cardNav('prev', p, { pin: null, seen: null }, NOW);
+  assert.strictEqual(ui.pin, 'b'); assert.strictEqual(ui.seen, 'c');
+  const q = cardPage(more, { pin: ui.pin, seen: ui.seen }, NOW);
+  assert.strictEqual(q.card.id, 'b'); assert.strictEqual(q.fresh, true);
+  // not held: paging back from the newest marks it seen, as before
+  const n = cardNav('prev', cardPage(LIST3, {}, NOW), { pin: null, seen: null }, NOW);
+  assert.strictEqual(n.pin, 'b'); assert.strictEqual(n.seen, 'c');
+});
+
 test('card pager: a hidden pinned tip falls back to the newest', () => {
   const p = cardPage(LIST3.filter((c) => c.id !== 'b'), { pin: 'b', seen: 'c' }, NOW);
   assert.strictEqual(p.card.id, 'c'); assert.strictEqual(p.latest, true);
@@ -878,6 +972,65 @@ test('PB-101: custom blocks travel with the verbatim ones and keep their custom 
   assert.strictEqual(v[2].ok, false); assert.strictEqual(v[2].error, 'No source says the budget');
   const { verbatimHtml } = require(path.join(__dirname, '../Resources/tips/feed.js'));
   assert.ok(verbatimHtml(v[1].text).includes('☐ SSO: Confirm Okta'));
+});
+
+// PB-119 r6 (owner 28.11): HELP NOW showed an answer card, then the model's answer takes its place, marked updated
+test('PB-119: the model answer replaces the HELP NOW card in place and is marked updated', () => {
+  const { f, get } = make();
+  f.addItems([{ t: '10:40:00', kind: 'tip', level: 'red', uid: 'h7-123', gist: '\u{1F198} Price is too high', phrase: 'Orbit pays back in 4 months.', source: 'Answer card: Price is too high' },
+    { t: '10:41:00', kind: 'tip', level: 'orange', gist: '\u{1F7E0} Room question: who tests the pilot?', phrase: 'Our QA.' }]);
+  const before = get().cards.map((c) => c.id);
+  assert.strictEqual(get().cards.find((c) => c.id === 'u:h7-123').updated, false);
+  f.addItems([{ t: '10:40:02', kind: 'tip', level: 'red', uid: 'h7-123', updated: true, gist: '\u{1F198} The pricing page is in English', phrase: 'Yes, in English and Ukrainian.' }]);
+  const cards = get().cards, c = cards.find((x) => x.id === 'u:h7-123');
+  assert.deepStrictEqual(cards.map((x) => x.id), before, 'same place, no new card');
+  assert.strictEqual(c.updated, true);
+  assert.strictEqual(c.say, 'Yes, in English and Ukrainian.');
+  assert.strictEqual(c.source, '');
+});
+
+// PB-119 r7: what the PM did to the card before the model's answer came wins: a hidden card stays hidden, an edit stays
+test('PB-119: an update keeps the PM hide and the PM edit of the HELP NOW card', () => {
+  const { f, get } = make();
+  const card = (uid) => ({ t: '10:40:00', kind: 'tip', level: 'red', uid, gist: '\u{1F198} Price is too high', phrase: 'Orbit pays back in 4 months.', source: 'Answer card: Price is too high' });
+  const upd = (uid) => ({ t: '10:40:02', kind: 'tip', level: 'red', uid, updated: true, gist: '\u{1F198} The pricing page is in English', phrase: 'Yes, in English.' });
+  f.addItems([card('h1-1'), card('h2-2')]);
+  f.mark('u:h1-1', { state: 'hidden' });
+  f.edit('u:h2-2', 'Mike will send the price sheet.');
+  f.addItems([upd('h1-1'), upd('h2-2')]);
+  const a = get().cards.find((x) => x.id === 'u:h1-1'), b = get().cards.find((x) => x.id === 'u:h2-2');
+  assert.strictEqual(a.state, 'hidden');
+  assert.strictEqual(a.updated, true);
+  assert.strictEqual(b.say, 'Mike will send the price sheet.');
+  assert.strictEqual(b.edited, true);
+});
+
+// PB-119 r10: a rating of the answer card is not carried over to the model answer that takes its place; a rating of
+// the update itself survives the next update of that row
+test('PB-119: a rating of the HELP NOW card does not carry over to its update', () => {
+  const { f, get } = make();
+  f.addItems([{ t: '10:40:00', kind: 'tip', level: 'red', uid: 'sos1-1', gist: '\u{1F198} Price is too high', phrase: 'Orbit pays back in 4 months.', source: 'Answer card: Price is too high' }]);
+  f.mark('u:sos1-1', { rating: { v: 'not_useful', reasons: ['off_topic'], comment: '' } });
+  const upd = { t: '10:40:02', kind: 'tip', level: 'red', uid: 'sos1-1', updated: true, gist: '\u{1F198} The pricing page is in English', phrase: 'Yes, in English.' };
+  f.addItems([upd]);
+  assert.strictEqual(get().cards[0].updated, true);
+  assert.strictEqual(get().cards[0].rating, undefined);
+  f.mark('u:sos1-1', { rating: { v: 'used', reasons: [], comment: '' } });
+  f.addItems([upd]);
+  assert.strictEqual(get().cards[0].rating.v, 'used');
+});
+
+// PB-107 review round 2: the window holds the same "card" name back for 10 minutes, so the engine names each goal
+// card by its line; a second goal card 6 minutes later is shown, a repeat of one name is not.
+test('PB-107: each goal card has its own name and passes', () => {
+  let t = NOW;
+  const f = new Feed({ setState: () => {}, tr, now: () => t });
+  const goal = (stamp) => ({ kind: 'card', card: 'brief-goal-' + stamp, uid: 'goal' + stamp, level: 'orange',
+    gist: '\u{1F3AF} Your ask: the support contract', t: '10:00:10', at: '10:00:10' });
+  assert.strictEqual(f.cardPasses(goal('100010')), true);
+  t += 6 * 60 * 1000;
+  assert.strictEqual(f.cardPasses(goal('100610')), true);
+  assert.strictEqual(f.cardPasses(goal('100610')), false);
 });
 
 console.log(`feed tests: ${passed} passed, ${failures} failed`);

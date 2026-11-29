@@ -258,8 +258,12 @@ const jsErrors = (b, s) => s.posts.filter((m) => m.action === 'jserror').map((m)
     });
     await openQ(1100, '?call_lang=uk+en');
     await test('a standalone Tips in pick that is never acknowledged is dropped after 4 s with a retry message and the radio reverts', async () => {
-      await b.evaluate(`document.getElementById('langBtn').click(); document.querySelector('#langMenu [data-l="en"]').click(); true`); await sleep(4500);
-      assert.ok(/did not\. Try again|Try again/.test(await b.evaluate(`document.getElementById('toast').textContent`)));
+      // the page drops the pick from a 4.1 s timer (tipsLangSet), so the toast lands a little after 4.1 s, later under load: wait for the state, not a fixed sleep
+      const t0 = Date.now(); let toastText = '';   // taken before the click, so the elapsed time can only over-read
+      await b.evaluate(`document.getElementById('langBtn').click(); document.querySelector('#langMenu [data-l="en"]').click(); true`);
+      while (Date.now() - t0 < 9000) { toastText = await b.evaluate(`document.getElementById('toast').textContent`); if (/Try again/.test(toastText)) break; await sleep(100); }
+      assert.ok(/Try again/.test(toastText), 'retry toast, got: ' + toastText);
+      assert.ok(Date.now() - t0 >= 4000,'the pick is dropped only after 4 s, took ' + (Date.now() - t0));
       await b.evaluate(`document.getElementById('langBtn').click(); true`); await sleep(100);
       assert.notStrictEqual(await b.evaluate(`document.querySelector('#langMenu [data-l="en"]').getAttribute('aria-checked')`), 'true', 'the unanswered pick is not shown as selected');
     });

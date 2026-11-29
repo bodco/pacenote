@@ -94,3 +94,28 @@ summary:
         f2 | 2026-03-09 | Report export -> depends_on -> Font license | statement | "export depends on the font license"
         f3 | 2026-03-12 | Report export: due = March 20 | proposal | "we will try to ship the export by March 20"
       output: '{"sentences": [{"text": "On March 2 the report export was blocked by the font license it depends on.", "cites": ["f1", "f2"]}, {"text": "On March 12 the team offered to try to ship it by March 20 (a proposal, not agreed).", "cites": ["f3"]}]}'
+# PB-53 G3 (spec 5.4): related evidence in call preparation. Fixed budget, the same on every AI route; every cut is
+# by count (items, characters, cards), ms is only a safety stop (0 = no limit). One table for the app and the skill.
+prep:
+  chars: 12000              # rendered item texts of the whole block
+  chars_with_headers: 15000 # the block measured through source_block() (the route's header per item)
+  items: 20
+  linked: 14                # seed claims and hops (10 until PB-53-S2B)
+  passages: 4               # text search snippets
+  topic_sentences: 6
+  topics: 2
+  seeds: 12
+  hops: 2                   # the walk's depth (Budget.hops)
+  nodes: 40                 # entity cards per selection
+  roots: 12                 # walk roots: every seed, invite people first (6 until PB-53-S2B)
+  frontier: 6
+  k: 40                     # text search candidate bound (B and C alike)
+  ms: 3000
+  per_source: 3             # items per store source across the block (2 until PB-53-S2B)
+  reason_chars: 160
+  quote_chars: 300
+  passage_chars: 900
+  source_chars: 100
+  sentence_chars: 400
+  stale_days: 3
+  embed_timeout_s: 2

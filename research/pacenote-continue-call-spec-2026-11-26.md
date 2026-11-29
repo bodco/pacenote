@@ -909,6 +909,7 @@ CoreChecks functions in `app/Sources/CoreChecks/` against `LiveTipsCore`.
 | F4.2 | T29 layout parity (`test_continue_layouts_pb130.py`) | pytest | (fix round 7) every menu bar panel layout (the standard body and, after main is merged, the Volya style's `volyaBody` in `Volya/VolyaMenuBar.swift`, PB-77) has the Continue row right under its not-live Start call row, and every call page header with Ask has the Continue button; fails on main's `VolyaMenuBar.swift` until the row is added there (merge note below) |
 | AC2, AC12, F6 | T30 `partOpen` | CoreChecks | (fix round 9) part 2 runs past 60 min from part 1's end: while the status of this call counts more continues than the state (or the app's own Continue of it is under way) the part is open, and neither the expiry cleanup nor the launch cleanup removes the state; another start and a hidden or deleted call still end the offer; after the part's end is written the expired offer goes as before; the kept state gives the whole call's snapshot (2 parts, part 1's request); the orphan finish runs once per part; at launch an open part with a stopped recorder is finished there, a live one is kept; the glue check in `test_continue_gates_pb130.py` reads `CallEngineContinue.swift` and fails on the round 8 code (no open part check in `offerEnds`, `continueOffer`, `continueCall`, `continueAtLaunch`, `orphanPartEnded`, `partEnded`) |
 | F4.1 | T31 gate parity (`test_continue_gates_pb130.py`) | pytest | (fix round 9) every known start gate on the start path of `MenuBar.swift` (`launch` and main's `launchRefusal`, `launchChecked`) is also on the Continue path (`AppDelegate.continueCall`, `CallEngine.continueCall`); a fixture of main's start path shows the check names the PB-99, PB-131 and PB-145 gates while Continue lacks them (merge note below) |
+| AC12, AC13 | T32 judge once, whole-call minutes (`ResumableCallChecks.swift`) | CoreChecks | (fix round 11, main's PB-91 and PB-92) `judgeWholeCall` queues the rebuild's judge only while part 1 has no judge result (none or `queued`); `wholeCallMinutes` sums the part and the earlier parts, capped at 1440 |
 | AC16 | T23 i18n and docs | gate | the i18n check (keys in en and uk), `em_dash_lines` lint on added lines, docs EN/UK both changed (manual review in the Review step) |
 
 ### Merge note (fix round 7): the Volya menu bar layout
@@ -953,6 +954,16 @@ before anything is held (F4.1). When main is merged:
 
 T31 fails on the merged tree until steps 1 to 3 are in. The fix round 9 step could not run `git merge` (it needs the
 owner's approval in this sandbox), so this wiring is written here and checked by T31 instead of being made now.
+Fix round 11 (main merged by the harness): steps 1 to 4 are in `CallEngine.continueCall` and `begin`, the Volya row
+above is in `VolyaMenuBar.swift`, and T31's self-test now checks a fixture of the Continue path before the merge.
+Merged with main's PB-92 judge queue (`runJudge(file:why:request:tips:)`): the rebuild's judge step queues the whole
+call only while part 1 has no judge result yet (`ResumableCall.judgeWholeCall`: no `judge` section in
+`<stem>.quality.json`, or one still `queued`); a part 1 already judged, skipped or failed is not judged again, so a call
+keeps one cap slot, one budget and one `call_quality`. The quality facts (PB-91) and the judge's `--minutes` of a
+continued part are the whole call's recorded minutes (`wholeCallMinutes`), `call_ended` keeps the part's; a refused
+Continue writes no quality facts. CoreChecks T32. Main's PB-114 qualify reminder fires on an adjacent topic, a pause
+or a time window, at most one per gap: a continued call keeps that pace (`SalesTracker.seed_qualify` from part 1's last
+qualify reminder in the tips file: the gap counts from it and the windows it had reached stay used up), T11.
 
 ## 3.2 Proof that the tests fail on the old code
 

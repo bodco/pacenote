@@ -161,6 +161,8 @@ public enum TeamCalls {
         public var hasRecording: Bool
         public var hasTranscript: Bool
         public var seriesKey: String
+        /// PB-113 (SX6): plan vs fact of a sales call (the server's copy of the sales part), nil for other calls
+        public var salesShare: Double? = nil
     }
 
     static func item(_ o: [String: Any]) -> Item? {
@@ -171,7 +173,8 @@ public enum TeamCalls {
                     callType: (o["call_type"] as? String) ?? "", isPrivate: (o["is_private"] as? Bool) == true,
                     hasSummary: (o["has_summary"] as? Bool) == true, hasSheet: (o["has_sheet"] as? Bool) == true,
                     hasRecording: (o["has_recording"] as? Bool) == true, hasTranscript: (o["has_transcript"] as? Bool) == true,
-                    seriesKey: (o["series_key"] as? String) ?? "")
+                    seriesKey: (o["series_key"] as? String) ?? "",
+                    salesShare: (o["sales_plan_share"] as? Double) ?? (o["sales_plan_share"] as? Int).map(Double.init))
     }
 
     private static func obj(_ d: Data) -> [String: Any]? { (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] }
@@ -347,10 +350,12 @@ public enum TeamCalls {
         public var sheet: Data?
         public var recording: URL?
         public var transcript: URL?
+        public var sales: SalesScore.Card? = nil      // PB-113 (SX6): the scorecard of a sales call
 
         public static func == (a: Detail, b: Detail) -> Bool {
             a.id == b.id && a.title == b.title && a.summary == b.summary && a.decisions == b.decisions && a.tasks == b.tasks
                 && a.risks == b.risks && a.sheet == b.sheet && a.recording == b.recording && a.transcript == b.transcript
+                && a.sales == b.sales
         }
     }
 
@@ -393,7 +398,44 @@ public enum TeamCalls {
                       participants: ((o["participants"] as? [[String: Any]]) ?? []).map {
                           (($0["display_name"] as? String) ?? "", ($0["speaker_seconds"] as? Int) ?? 0, ($0["is_internal"] as? Bool) == true)
                       },
-                      analysis: an, sheet: sheet, recording: driveURL(rec?["web_view_link"]), transcript: driveURL(tr?["web_view_link"]))
+                      analysis: an, sheet: sheet, recording: driveURL(rec?["web_view_link"]), transcript: driveURL(tr?["web_view_link"]),
+                      sales: (o["sales"] as? [String: Any]).flatMap(SalesScore.fromTeam))
+    }
+
+    // MARK: sales (PB-113, SX6)
+
+    public struct SalesTrend: Identifiable, Equatable {
+        public var id: String { ownerID }
+        public var ownerID: String
+        public var name: String
+        public var calls: Int
+        public var share: Double?                 // plan vs fact over the calls, nil when none had a plan
+        public var weeks: [(week: String, share: Double)]
+        public static func == (a: SalesTrend, b: SalesTrend) -> Bool {
+            a.ownerID == b.ownerID && a.calls == b.calls && a.share == b.share && a.weeks.map(\.week) == b.weeks.map(\.week)
+                && a.weeks.map(\.share) == b.weeks.map(\.share)
+        }
+    }
+
+    /// The ISO week of a date, "2026-W48".
+    public static func week(_ d: Date) -> String {
+        var c = Calendar(identifier: .iso8601); c.timeZone = TimeZone(identifier: "UTC") ?? .current
+        let x = c.dateComponents([.yearForWeekOfYear, .weekOfYear], from: d)
+        return String(format: "%04d-W%02d", x.yearForWeekOfYear ?? 0, x.weekOfYear ?? 0)
+    }
+
+    /// Per rep: the sales calls of the loaded list with plan vs fact (the mean share), and the mean by week, oldest
+    /// first, so a lead sees the trend. Calls without a share (no plan, not a sales call) are not counted.
+    public static func salesTrend(_ items: [Item]) -> [SalesTrend] {
+        var by: [String: [Item]] = [:]
+        for i in items where i.salesShare != nil { by[i.ownerID, default: []].append(i) }
+        func mean(_ l: [Item]) -> Double { (l.compactMap(\.salesShare).reduce(0, +) / Double(max(1, l.count)) * 100).rounded() / 100 }
+        return by.map { id, l in
+            let w = Dictionary(grouping: l.filter { $0.start != nil }) { week($0.start!) }
+            return SalesTrend(ownerID: id, name: l.first?.ownerName ?? "", calls: l.count, share: mean(l),
+                              weeks: w.keys.sorted().map { ($0, mean(w[$0] ?? [])) })
+        }
+        .sorted { ($0.name.lowercased(), $0.ownerID) < ($1.name.lowercased(), $1.ownerID) }
     }
 
     // MARK: words

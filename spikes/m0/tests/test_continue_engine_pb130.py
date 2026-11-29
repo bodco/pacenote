@@ -89,7 +89,7 @@ def _engine(call, tmp_path, **extra):
     eng, _ = build_engine(cfg, call.md, tmp_path / "out", lambda: clock["t"], FakeProvider(_tip_reply, 0.0, 0.0))
     started = []
     eng._maybe_situation = lambda *a, **k: None        # the test runs each call picture round itself
-    eng._start_deep = lambda q, kind: started.append((q, kind))
+    eng._start_deep = lambda q, kind, **k: started.append((q, kind))
     eng._maybe_proactive = lambda q, who="": started.append((q, "proactive")) or False
     return eng, clock, cfg, started
 
@@ -194,12 +194,13 @@ def test_context_prior_sales_and_situation_seeded(tmp_path):
                 pm_fixed=[fixed])
     n0 = _part1_tips(call, [
         {"kind": "tip", "sales": "objection", "uid": "sales-objection-Too expensive for us", "gist": "Too expensive for us"},
-        {"kind": "tip", "sales": "qualify", "uid": "sales-qualify-" + first, "gist": "Not clear yet"}, deal])
-    lr = LiveRun(cfg, eng, call.md, from_start=False, context_marker=1, context_prior=True)
-    eng.prior_seconds = 1200.0                     # part 1's recorded time: 40 % of 30 min is passed
+        {"kind": "tip", "sales": "qualify", "uid": "sales-qualify-" + first, "gist": "Not clear yet", "t": "14:35:00"}, deal])
+    eng.prior_seconds = 1200.0                     # part 1's recorded time: 40 % of 30 min is passed (live.run sets it
+    lr = LiveRun(cfg, eng, call.md, from_start=False, context_marker=1, context_prior=True)   # before LiveRun too)
     clock["t"] = hms_to_s("14:52:20")
     eng.t_started = clock["t"]
     _step_until(lr, eng, 23)
+    assert (eng.sales.q_last, eng.sales.q_window) == (960.0, 2)     # 1200 s - 4 min; past 25 and 50 % of 30 min
     seen = []
 
     def ask(ctx, new):
@@ -218,12 +219,19 @@ def test_context_prior_sales_and_situation_seeded(tmp_path):
     crit = {c["key"]: c for c in deal2["criteria"]}
     assert crit[fixed]["state"] == "known"                                         # the PM's fix holds
     assert deal2["objections"][0]["what"] == "Too expensive for us" and deal2["stakeholders"][0]["name"] == "Emily Carter"
-    # part 2 makes the first criterion known: the next one is asked once
+    # main's PB-114 pace holds across the continue: part 1's reminder came 4 min before its end (16 min into the call,
+    # past the 25 and 50 % windows), so part 2's first round at 20 min is inside its 5 min gap and those windows are
+    # used up: no qualify reminder now (before this seed every Continue fired the used windows again at once)
+    assert not [r for r in sales if r.get("sales") == "qualify"], sales
+    # part 2 makes the first criterion known; once the gap passed, the client on the next criterion's topic gets it once
     eng.sales.deal[first]["state"] = "known"
     before = len(call.tip_lines())
+    clock["t"] = hms_to_s("14:53:30")
     call.row("them", "14:53:00", "we have the budget for it")
     _step_until(lr, eng, 24)
-    eng._situation_ask = lambda ctx, new: {"topic": "Pricing", "deal": [{"criterion": first, "state": "known"}]}
+    # main's PB-114: a qualify reminder needs the client near the criterion's topic (or a pause or a time window)
+    eng._situation_ask = lambda ctx, new: {"topic": "Pricing", "deal": [{"criterion": first, "state": "known"}],
+                                           "adjacent": [second]}
     eng._situation_round()
     _wait(eng)
     q = [r for r in call.tip_lines()[before:] if r.get("sales") == "qualify"]

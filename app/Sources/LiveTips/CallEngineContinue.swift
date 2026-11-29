@@ -1,5 +1,6 @@
 import AppKit
 import LiveTipsCore
+import PacenoteCallsCore
 
 /// PB-130 (Calls > Continue an ended call with live tips). The rules are pure values in LiveTipsCore
 /// (ResumableCallCore.swift); this file only reads and writes the two state files and runs the steps they plan:
@@ -86,11 +87,14 @@ extension CallEngine {
             return L("continue.gone")
         }
         guard !isRunning, sidecar?.isRunning != true, loadRebuilds()[s.file] == nil, !continuedPartOpen(s) else { return nil }
+        if CallStartState.shared.starting != nil { return L("call.starting") }    // PB-99: a start from Home or Get ready is running
         // F4.1: the module and account gates of a normal start, before anything is held or changed
         if let key = ResumableCall.startGate(liveTipsAllowed: ModuleGate.allow("live_tips"), signInRequired: signInRequired) {
             AppLog.app("continue: not started, gate \(key)")
             return L(key)
         }
+        // PB-131: the background update installs a part of Python: the continue waits, as a new call does
+        if let hold = ComponentRefresher.shared.holdStart() { return hold }
         // the readiness check of a normal start; a transcript-only answer records the part without the tips engine
         var tips = s.apiAllowed
         switch readiness() {
@@ -105,6 +109,17 @@ extension CallEngine {
             startReady = false; tips = false
         case .ready: startReady = true
         }
+        // PB-145: one call per meeting on this Mac, as launchChecked; a refusal holds and changes nothing
+        var lock: MeetingCallLock?
+        if !isRunning, let key = MeetingCallLock.key(calendarEventID: s.liveEventID) {
+            meetingLock?.release(); meetingLock = nil          // no call runs here: a kept lock is stale
+            switch MeetingCallLock.acquire(key: key, holder: L("app.name")) {
+            case .success(let l): lock = l
+            case .failure(let held):
+                AppLog.app("continue: not started, the meeting's call runs in another app")
+                return held.holder.map { L("call.heldElsewhere", ["app": $0]) } ?? L("call.heldElsewhere.unnamed")
+            }
+        }
         // F4.7: the part 1 add is held (written first), then its 40 s timer is cancelled and its decisions stop waiting
         let hold = ResumableCall.holdOnContinue(s, timerPending: autoAddWork?.file == s.file,
                                                 waitingForNotes: NotionAutoAdd.isWaiting(file: s.file))
@@ -116,11 +131,13 @@ extension CallEngine {
         currentCallID = s.callID.flatMap(UUID.init(uuidString:)); liveEventID = s.liveEventID
         continueStarting = s.file
         AppLog.app("continue: pressed call=\(AppLog.stem(s.file))" + (s.heldAfterCall ? " (after-call add held)" : ""))
-        if let err = begin(request: s.request, apiAllowed: tips, resume: s, onReady: onReady) {
+        if let err = begin(request: s.request, apiAllowed: tips, preflighted: false, resume: s, onReady: onReady) {
+            lock?.release()
             (currentCallID, liveEventID) = before
             continueFailed(s, why: err)
             return nil
         }
+        if let lock { meetingLock?.release(); meetingLock = lock }     // released at the part's end (recorder exit)
         return nil
     }
 
@@ -304,8 +321,13 @@ extension CallEngine {
                 }
             }
         case .judge:
-            if judgeRunning?.isRunning == true { AppLog.app("continue: whole-call judge skipped, a judge is still running call=\(AppLog.stem(file))") }
-            runJudge(file: file, request: ctx.request, tips: CallPageEdit.tipsFile(file))
+            let qPath = CallLayout.sidecar(of: file, ".quality.json")
+            let q = (try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: qPath)))) as? [String: Any] ?? [:]
+            if ResumableCall.judgeWholeCall(quality: q) {
+                runJudge(file: file, request: ctx.request, tips: CallPageEdit.tipsFile(file))
+            } else {
+                AppLog.app("continue: part 1 already has a judge result, the call is judged once call=\(AppLog.stem(file))")
+            }
             next()
         }
     }

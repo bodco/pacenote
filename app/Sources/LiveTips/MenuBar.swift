@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import LiveTipsCore
+import PacenoteCallsCore
 import SwiftUI
 import Combine
 
@@ -20,6 +21,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var homeReady = false           // PB-117: the first screen is up (Home after the saved keys were read)
     var pendingCallLink: String?    // PB-117: a pacenote://call/<id> link waiting for sign-in and Home ("" = not a call link)
     var pendingCallLinkAt = Date.distantPast
+    var pendingInviteLink: String?  // PB-14: a pacenote://invite/<id> link (the invitation email) waiting the same way
     var aiRouteWatch: AnyCancellable?     // 0.24.1 (F3): the AI of every job follows the accounts' sign-in
 
     var config: AppConfig { AppConfig.load(from: AppPaths.config) }
@@ -28,15 +30,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSWindow.allowsAutomaticWindowTabbing = false      // 0.8.7 (A1): "Prefer tabs" never glues the windows together
         _ = PNFonts.once                                    // redesign block 1: Barlow, Inter Tight, JetBrains Mono, IBM Plex Mono (Resources/Fonts)
+        MainThreadWatch.start()                             // PB-99: a main-thread stall over 250 ms is a line in logs/app.log
         // 0.8.7 (M): the local usage log, on unless Settings > General > Privacy turned it off
         UsageLog.sink = LocalFileSink(dir: FeatureRegistry.usageDir)
         UsageLog.enabled = AppConfig.load(from: AppPaths.config).usageLog
+        MainActor.assumeIsolated { GoogleService.sweepDownloads() }  // PB-116: no Drive download outlives a quit or crash
         MainActor.assumeIsolated { AppSignature.shared.check() }     // 2026-10-29: onboarding and About show it
         MainActor.assumeIsolated { TelemetrySender.start() }         // 0.9.4: Help improve Pacenote (off by default)
         MainActor.assumeIsolated { EntitlementsStore.shared.start() } // 0.18.0 (B3): signed plan info, checked on every read
         MainActor.assumeIsolated { AnalyticsTracker.shared.start() }  // 0.19.0 (S4, D43): product analytics v2, hourly
         MainActor.assumeIsolated { AIStatusModel.shared.start() }    // 0.10.0 (status fix): limits known from launch
         MainActor.assumeIsolated { AIUsageProbe.shared.start() }     // 0.10.0 (owner 12.11): account usage numbers, 60 s after launch
+        // PB-132: the AIs of the jobs checked for credit 60 s after launch (the accounts' sign-in is known by then)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 60) { MainActor.assumeIsolated { AIRoute.checkCredit("launch") } }
         MainActor.assumeIsolated { EvidenceService.shared.start() }  // PB-52 G2 (S5): project memory, only with the flag evidence_store
         // 0.9.5: recordings that were on their way to Google Drive when the app quit go on (after the accounts load)
         DispatchQueue.main.asyncAfter(deadline: .now() + 20) { MainActor.assumeIsolated { DriveRecordings.shared.resumeQueue(); CallSyncService.shared.start(); CRMCallLogger.start() } }
@@ -45,7 +51,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { MainActor.assumeIsolated { CallEngine.shared.continueAtLaunch() } }     // PB-130
         // 0.26.2 (call folders, B6): flat calls move into their call folders, a few seconds after launch (move only)
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { CallMigration.runAtLaunch() }
+        // PB-92: calls a quit app left waiting for the judge go back to its queue (after the call folders moved)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 120) { CallEngine.shared.queueJudgeLeftovers() }
         SetupModel.repairEnginePaths()      // 0.8.3: the engine follows the app after a rename or a move
+        // PB-115 (SX1): the team calendar sync, after the accounts load
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { MainActor.assumeIsolated { TeamCalendarSync.shared.start() } }
         SetupModel.healEnginePython()       // 0.26.3: and runs a Python that has the engine's modules
         // 0.24.1 (F3, owner 18.11): the AI of each job follows what is connected: keys now, accounts once their
         // sign-in is checked (and again whenever it changes)
@@ -108,6 +118,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MainActor.assumeIsolated { SheetReminder.shared.start() }   // 0.10.0 (Meeting Sheet, phase 5): N minutes before a call with gaps
         UpdateService.shared.start()      // 0.16.0 (D3): Sparkle 2, at launch and twice a day, never during a call
         updateCoreIfNeeded()
+        MainActor.assumeIsolated { ComponentRefresher.shared.start() }   // PB-131: own Python and packages after an update
         // Up next (2026-10-27): the switch goes on when the old call's recorder has stopped.
         NotificationCenter.default.addObserver(forName: CallEngine.callEnded, object: nil, queue: .main) { [weak self] n in
             MainActor.assumeIsolated {
@@ -198,6 +209,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// After an app update the recorder core in the app folder is refreshed from the app by itself
     /// (setup.sh install core keeps config.json, voices and models), so a new dmg needs no Setup run.
+    /// PB-131: Python and the packages follow in the background (ComponentRefresher).
     func updateCoreIfNeeded() {
         guard let res = Bundle.main.resourcePath else { return }
         let root = appRoot
@@ -218,8 +230,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// 0.8.6 (B): an audio or video file dropped on the Dock icon (or opened with Pacenote) opens Transcribe a recording.
     func application(_ application: NSApplication, open urls: [URL]) {
+        // PB-14: the invitation email's pacenote://invite/<id> opens Settings > Account with the open invites (it waits
+        // for sign-in and Home like a call link; the pending time is shared, the newest link wins)
+        // (a damaged invite link waits the same way with an empty id and gets the invite notice, not the call one)
+        if let invite = InviteLink.pick(urls) {
+            pendingInviteLink = invite
+            pendingCallLink = nil
+            pendingCallLinkAt = Date()
+            AppLog.app("invite link: received\(invite.isEmpty ? " (not an invite id)" : "")")
+            MainActor.assumeIsolated { if !gatedToSignIn() { takePendingCallLink() } }
+            return
+        }
         // PB-117: a pacenote://call/<id> link opens that call page (never a recording to transcribe)
         if let link = urls.first(where: { CallLink.isPacenote($0) }) {
+            pendingInviteLink = nil
             pendingCallLink = CallLink.id(of: link) ?? ""
             pendingCallLinkAt = Date()
             AppLog.app("call link: received (\(pendingCallLink?.isEmpty == true ? "not a call link" : "call"))")
@@ -233,6 +257,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// PB-117: opens the call page of a waiting link once the app is in (signed in, onboarded, first screen up).
     /// A call this Mac does not have (unknown id, removed file, a colleague's call) gets a notice on Home, no alert.
     @MainActor func takePendingCallLink() {
+        if let invite = pendingInviteLink {
+            let a = PacenoteAccount.shared
+            // PB-14: the gate with the 2FA setup flag, like routeSignIn (the link waits through a required setup)
+            let gate: () -> PacenoteServer.Gate = {
+                let onboarded = UserDefaults.standard.bool(forKey: "onboardingDone") || UserDefaults.standard.bool(forKey: "onboarded")
+                return PacenoteServer.gate(sessionKnown: a.sessionKnown, signedIn: a.signedIn, onboarded: onboarded,
+                                           callLive: self.callIsLive, twoFactorSetup: a.twoFactorGate)
+            }
+            switch InviteLink.step(id: invite, receivedAt: pendingCallLinkAt, now: Date(), homeReady: homeReady, gate: gate()) {
+            case .wait: return
+            case .drop:
+                pendingInviteLink = nil; AppLog.app("invite link: dropped (waited too long for sign-in or Home)"); return
+            case .notice:
+                pendingInviteLink = nil
+                openHome()
+                NoticeCenter.shared.post(L("org.invite.link.notOpen"), level: .warning)
+                return
+            case .fetch:
+                pendingInviteLink = nil
+            }
+            let stamp = pendingCallLinkAt
+            Task { @MainActor in
+                // open: Settings > Account shows it on top with Join...; not open: Home with the notice (the
+                // organizations section with no invites sits under Advanced, where the line would not be seen)
+                let key = await a.inviteLinkProblem(invite)
+                // a newer link came during the request: it wins; the app left Home (sign-out, a required 2FA setup): wait
+                // again (routeSignIn takes it later, stillWanted still drops it after 3 minutes from the first arrival)
+                switch InviteLink.after(sameLink: self.pendingCallLinkAt == stamp, homeReady: self.homeReady, gate: gate(), problem: key) {
+                case .drop: AppLog.app("invite link: dropped (a newer link came during the request)")
+                case .waitAgain:
+                    self.pendingInviteLink = invite
+                    AppLog.app("invite link: waiting again (left Home during the request)")
+                case .notice(let k):
+                    self.openHome()
+                    NoticeCenter.shared.post(L(k), level: .warning)
+                case .settings: SettingsWindow.show(tab: "account")
+                }
+            }
+            return
+        }
         guard let id = pendingCallLink else { return }
         guard CallLink.stillWanted(receivedAt: pendingCallLinkAt, now: Date()) else {
             pendingCallLink = nil; AppLog.app("call link: dropped (waited too long for sign-in or Home)"); return
@@ -361,7 +425,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let s = AIStatusModel.shared
             if AIStatusModel.shot == nil && AIRoute.rejected() != s.rejected { s.refresh(force: true) }
             let rejected: NoticeLevel? = s.rejected.isEmpty ? nil : .error
-            return [unread, muted, rejected].compactMap { $0 }.max { $0.rank < $1.rank }
+            // PB-132: the notes or the tips would run on an AI with no credit or quota: red with no AI to take over
+            let credit: NoticeLevel? = s.creditWarnings.isEmpty ? nil : s.creditWarnings.contains { $0.fallback == nil } ? .error : .warning
+            return [unread, muted, rejected, credit].compactMap { $0 }.max { $0.rank < $1.rank }
         }
         item?.button?.image = Brand.menuBarImage(icon, notice: dot)
         item?.button?.contentTintColor = nil
@@ -398,9 +464,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         m.later = Array(calls.dropFirst().prefix(2))
         m.monthSpend = month
         m.monthCap = cfg.budget.monthlyHardUSD
-        // 2026-10-26 (owner): the last call's cost; the tip rating only when that developer check is on.
-        let judge = cfg.judgeAfterCall ? (ce.judgeRunning != nil ? "rating the tips…" : ce.judgeResult) : ""
-        m.lastCallLine = [ce.lastCallLine, judge].filter { !$0.isEmpty }.joined(separator: " · ")
+        // 2026-10-26 (owner): the last call's cost. PB-92: the tip scores are not shown to the PM (spec Q8).
+        m.lastCallLine = ce.lastCallLine
         m.lastCallDetail = ce.lastCallDetail
         m.thisCallSpend = st.callSpentUSD
         // 0.9.6 Б1: the economy switch shows when there is something to save: any API key (or the agent, or economy on)
@@ -575,6 +640,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         EvidenceService.callEnded()                    // PB-52 S5: no call-active.json outlives the app
         MainActor.assumeIsolated { AnalyticsTracker.shared.quit() }   // 0.19.0: app_quit, the queue sealed for next launch
         MainActor.assumeIsolated { LocalAIService.shared.stop() }
+        MainActor.assumeIsolated { GoogleService.sweepDownloads() }  // PB-116: a download cut by the quit is deleted
         tips?.setSplit(false, animate: false)          // keep the saved tips window at its normal width
     }
 
@@ -1043,8 +1109,41 @@ extension AppDelegate {
     /// being written joins the call when done. Returns an error line, or nil.
     @MainActor
     func launch(_ model: StartCallModel, openMeeting: Bool = true) -> String? {
+        if CallStartState.shared.starting != nil { return L("call.starting") }    // PB-99: a start from Home or Get ready is running
+        if let e = launchRefusal(model) { return e }
+        return launchChecked(model, openMeeting: openMeeting, preflighted: false)
+    }
+
+    /// PB-99 (owner 25.11): Start call from Home, its call page and Get ready. The refusals answer at once; the slow
+    /// part of the start (audio helper, Local AI) runs off the main thread while the button shows Starting, and a
+    /// second click meanwhile starts nothing. `done` gets the error line or nil, on the main thread.
+    @MainActor
+    func launchAsync(_ model: StartCallModel, openMeeting: Bool = true, done: @escaping (String?) -> Void) {
+        let state = CallStartState.shared
+        guard state.begin(model.id) else { return }
+        if let e = launchRefusal(model) { state.end(); done(e); return }
+        let engine = CallEngine.shared
+        let running = engine.isRunning || !engine.problems().isEmpty     // start() answers these itself, before its checks
+        DispatchQueue.global(qos: .userInitiated).async {
+            let err = running ? nil : engine.preflight()
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    let e = err ?? self.launchChecked(model, openMeeting: openMeeting, preflighted: true)
+                    state.end()
+                    done(e)
+                }
+            }
+        }
+    }
+
+    /// The answers that stop a start before anything runs: the module, the sign-in, the base set.
+    @MainActor
+    private func launchRefusal(_ model: StartCallModel) -> String? {
         guard ModuleGate.allow("live_tips") else { return L("lock.callClosed") }      // 0.18.0 (B3)
         if gatedToSignIn() { return L("gate.title") }      // 0.22.0 (D50): no new call without an account
+        // PB-131 fix round 1: the background update after an app update installs a part of Python (pip half done or an
+        // empty venv would fail the call): the call waits until that step is done; the update then gives way.
+        if let hold = ComponentRefresher.shared.holdStart() { return hold }
         // 0.24.1 (F6, decision 9): no call without the base set (no transcript, tips or notes would come); without any AI
         // a call is recording and transcript only. The same answer for every start point.
         let verdict = CallEngine.shared.readiness()
@@ -1062,6 +1161,11 @@ extension AppDelegate {
         case .ready:
             CallEngine.shared.startReady = true
         }
+        return nil
+    }
+
+    @MainActor
+    private func launchChecked(_ model: StartCallModel, openMeeting: Bool, preflighted: Bool) -> String? {
         model.useDefaultTargetIfEmpty()
         // H2 (PB-58, fix round 7): the prep picked below by title and time becomes chosenPrep too, but never pickedPrep, so
         // crm_chosen stays false on this and every retry; a failed start gives the window back its own choice
@@ -1077,22 +1181,39 @@ extension AppDelegate {
             model.chosenPrep = prepBefore
             return model.note.isEmpty ? L("call.cannotStart") : model.note
         }
+        // PB-145: one call per meeting on this Mac. A host app built on PacenoteCalls that runs this meeting's call holds
+        // its lock; the start is refused with that app's name. With a call already running here, start() answers as before.
+        var lock: MeetingCallLock?
+        if !CallEngine.shared.isRunning, let key = MeetingCallLock.key(calendarEventID: model.calEventID) {
+            // no call runs here: a lock still kept from the last call is stale and never refuses our own start
+            CallEngine.shared.meetingLock?.release(); CallEngine.shared.meetingLock = nil
+            switch MeetingCallLock.acquire(key: key, holder: L("app.name")) {
+            case .success(let l): lock = l
+            case .failure(let held):
+                model.chosenPrep = prepBefore
+                AppLog.app("call: not started, the meeting's call runs in another app")
+                return held.holder.map { L("call.heldElsewhere", ["app": $0]) } ?? L("call.heldElsewhere.unnamed")
+            }
+        }
         let before = CallEngine.shared.currentCallID
         CallEngine.shared.currentCallID = model.id
         CallEngine.shared.startFrom = model.startFrom          // PB-89: call_started.from, once (a kept model starts again
         model.startFrom = ""                                     // elsewhere without it)
-        let err = CallEngine.shared.start(request: req, apiAllowed: model.project?.apiAllowed ?? true) { [weak self] st in
+        let err = CallEngine.shared.start(request: req, apiAllowed: model.project?.apiAllowed ?? true, preflighted: preflighted) { [weak self] st in
             self?.openTips(for: CallFiles(tips: st.tipsFile ?? "", inbox: st.inboxFile ?? "",
                                           status: CallEngine.shared.statusPath,
                                           control: (CallEngine.shared.appRoot as NSString).appendingPathComponent("control")))
         }
-        if err != nil { CallEngine.shared.currentCallID = before; model.chosenPrep = prepBefore; return err }
+        if err != nil { lock?.release(); CallEngine.shared.currentCallID = before; model.chosenPrep = prepBefore; return err }
+        if let lock { CallEngine.shared.meetingLock?.release(); CallEngine.shared.meetingLock = lock }
         UpNext.shared.remove(model, keepPrep: true)
         UpNext.shared.removeMatching(model)          // 2026-10-28: no second entry of the call just started
         CallEngine.shared.liveEventID = model.calEventID
         SeriesMemory.shared.remember(model)          // the next call of this series starts from these settings
         // 0.9.6 (owner): the call's meeting opens too, in the place this series uses (or Pacenote asks once)
-        if openMeeting, let id = model.calEventID, let e = CalendarService.shared.event(id) { MeetingLauncher.shared.open(e) }
+        // PB-145: what opens comes from the shared start plan (a start from a host app opens only the tips window)
+        let plan = CallStartPlan.plan(for: .pacenote(openMeeting: openMeeting))
+        if plan.opensMeeting, let id = model.calEventID, let e = CalendarService.shared.event(id) { MeetingLauncher.shared.open(e) }
         return nil
     }
 

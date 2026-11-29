@@ -31,6 +31,10 @@ final class AIStatusModel: ObservableObject {
     /// PB-97: the API keys that were rejected (401 or 403) and the status (0: unknown). Home, Settings > AI and the
     /// menu bar icon show them; a change moves the jobs off a rejected key (AIRoute.autoAssign).
     @Published private(set) var rejected: [String: Int] = [:]
+    /// PB-132: the AIs out for no credit or quota (in the order of Settings > AI) and the warnings for the notes and
+    /// the tips (Get ready, the menu bar panel and its dot, Settings > AI).
+    @Published private(set) var noCredit: [String] = []
+    @Published private(set) var creditWarnings: [AICredit.Warning] = []
     private var lastRefresh = Date.distantPast
     private var codexCache: (at: Date, usage: AIAccountUsage.Usage?)?
     static var shot: (level: AIStatus.Level, rows: [RowText], recent: [String])?   // offscreen pictures only
@@ -83,6 +87,14 @@ final class AIStatusModel: ObservableObject {
                                    spend: SpendWatch.monthSpend(), limits: limits, now: Date().timeIntervalSince1970)
         let rs = AIStatus.rows(input)
         level = AIStatus.level(rs)
+        let outs = AIRoute.outStates()
+        let t = Date().timeIntervalSince1970
+        let nc = AICredit.outRoutes(outs, order: AIChain.defaultOrder, now: t).filter { connectedSet.contains($0) }
+        if nc != noCredit { noCredit = nc }
+        let cw = AICredit.warnings(chosen: ["tips": c.ai.tips, "after": c.ai.after], chain: c.ai.chain, connected: AIRoute.confirmed(),
+                                   auto: c.ai.autoSwitch, out: outs, rejected: Set(rej.keys),
+                                   capped: AIStatus.cappedRoutes(input), now: t)    // fix round 8: never a capped fallback
+        if cw != creditWarnings { creditWarnings = cw }
         let now = Date().timeIntervalSince1970
         rows = rs.map { r in
             // 0.10.0 (owner 12.11): the time of the account's last report, its own run or the usage probe
@@ -174,22 +186,28 @@ final class AIStatusModel: ObservableObject {
 
 /// The icon and its popover (Home's top bar). Hover or click shows the list.
 struct AIStatusIcon: View {
-    @ObservedObject private var m = AIStatusModel.shared
-    @State private var open = false
+    @ObservedObject var m = AIStatusModel.shared
+    @State var open = false
     @State private var hoverTask: DispatchWorkItem?
+    @Environment(\.pnTheme) private var t
 
     static func color(_ l: AIStatus.Level) -> Color {
         l == .out ? PN.C.rec : l == .warn ? PN.C.pendingFill : PN.C.text2
     }
 
     var body: some View {
-        Button { open.toggle() } label: {
-            Image(systemName: AIStatus.symbol(m.level))
-                .font(PN.sys(14, .semibold))
-                .foregroundStyle(Self.color(m.level))
-                .frame(width: 26, height: 26).contentShape(Rectangle())
+        Group {
+            if t.style == .volya { volyaTrigger }      // PB-77: Volya/VolyaNotices.swift; hover, popover and refresh stay here
+            else {
+                Button { open.toggle() } label: {
+                    Image(systemName: AIStatus.symbol(m.level))
+                        .font(PN.sys(14, .semibold))
+                        .foregroundStyle(Self.color(m.level))
+                        .frame(width: 26, height: 26).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
         }
-        .buttonStyle(.plain)
         .help(m.title)
         .accessibilityLabel(m.title)
         .onHover { inside in
@@ -209,7 +227,12 @@ struct AIStatusIcon: View {
 
 struct AIStatusList: View {
     @ObservedObject var m: AIStatusModel
+    @Environment(\.pnTheme) private var t
     var body: some View {
+        if t.style == .volya { volyaBody } else { standardBody }      // PB-77: Volya/VolyaNotices.swift
+    }
+
+    private var standardBody: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Image(systemName: AIStatus.symbol(m.level)).foregroundStyle(AIStatusIcon.color(m.level))
@@ -229,6 +252,7 @@ struct AIStatusList: View {
                     }
                     Text(r.jobs).font(PN.Font.caption).foregroundStyle(PN.C.text2)
                     Text(r.usage).font(PN.Font.caption).foregroundStyle(PN.C.text3)
+                    if m.noCredit.contains(r.id) { NoCreditBillingLink(route: r.id) }     // PB-132
                 }
                 .fixedSize(horizontal: false, vertical: true)
             }

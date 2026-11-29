@@ -222,24 +222,7 @@ enum AIRoute {
 
     /// Why a way is out (worth switching), from an error text; nil for a passing error. Same rules as
     /// livetips_m0.routing.out_reason.
-    static func outReason(_ r: String, _ text: String) -> String? {
-        let e = text.lowercased()
-        if e.contains("credit balance") || e.contains("billing") { return "credit" }
-        // 0.9.3: Gemini: 401 and 403 a bad key or no permission, 402 the prepaid credit is gone, quota_exceeded the day's quota,
-        // failed_precondition billing is off; a plain 429 (rate_limit_exceeded) passes. Same as livetips_m0.routing.
-        if r == gemini {
-            if e.contains("http 401") || e.contains("http 403") { return "auth" }
-            return e.contains("http 402") || e.contains("quota_exceeded") || e.contains("failed_precondition") ? "credit" : nil
-        }
-        if r == openai {      // 0.9.3: same as livetips_m0.routing: 401 and 403 a bad key, insufficient_quota no credit
-            if e.contains("http 401") || e.contains("http 403") { return "auth" }
-            return e.contains("insufficient_quota") ? "credit" : nil
-        }
-        if r == api { return e.contains("invalid api key") || e.contains("x-api-key") || e.contains("authentication_error") ? "auth" : nil }
-        if e.contains("usage limit") || e.contains("limit reached") || e.contains("hit your limit") || e.contains("limit will reset") { return "limit" }
-        if e.contains("/login") || e.contains("not logged in") || e.contains("oauth") || e.contains("authenticate") { return "auth" }
-        return nil
-    }
+    static func outReason(_ r: String, _ text: String) -> String? { AICredit.outReason(r, text) }    // PB-132 fix round 2
 
     static var hasKey: Bool {
         SecretStore(service: Bundle.main.bundleIdentifier ?? "io.github.example.livetips").has(.claudeAPIKey)     // 0.8.7.1: presence only
@@ -299,6 +282,7 @@ enum AIRoute {
             env["LT_AI_CHAIN"] = s
         }
         env["LT_AI_STATE"] = statePath
+        env[PromptAdditions.env] = PromptsFile.path      // PB-8 (rules/prompts.yaml): the PM's additions, read by every prompt
         // 0.9.6 (owner): the monthly limits per provider (livetips_m0.cost.ProviderCaps); none set, none sent
         let caps = ProviderLimits.caps(c.providerBudgets)
         if !caps.isEmpty, let d = try? JSONSerialization.data(withJSONObject: caps), let s = String(data: d, encoding: .utf8) {
@@ -308,6 +292,20 @@ enum AIRoute {
         if let cli = CodexAccount.cliPath { env["LT_CODEX_CLI"] = cli }
         env.removeValue(forKey: "ANTHROPIC_API_KEY")
         return env
+    }
+
+    /// PB-92 (CQ3, spec section 7): the judge v2 runs on the After the call route as Settings saved it (never
+    /// `effective` or `canRun`, which may move it to another AI), pinned to that one route (QualityJudge.pinEnv).
+    static func judgeEnv(config c: AppConfig) -> [String: String] {
+        QualityJudge.pinEnv(env(job: "after", config: c), route: c.ai.after, openaiModel: c.ai.openaiAfter, geminiModel: c.ai.geminiAfter)
+    }
+
+    /// PB-92: what the judge's rules 12, 13 and 15 need about the saved After the call route. A rejected key (PB-97) or
+    /// an AI that is out counts as no route.
+    @MainActor static func judgeRoute(config c: AppConfig) -> QualityJudge.Route {
+        let r = c.ai.after
+        let near = AIUsage.provider(route: r).map { SpendWatch.level($0, config: c) != .ok } ?? false
+        return QualityJudge.Route(route: r, available: available(r), due: due(r), rejected: rejected()[r] != nil, nearLimit: near)
     }
 
     /// For sidecar-config.json (the tips engine and the judge).
@@ -365,18 +363,83 @@ enum AIRoute {
         }
     }
 
+    // MARK: PB-132 (owner 26.11): no credit or quota
+
+    /// When each route was last checked for credit (this app run; a relaunch checks again, still at most one request).
+    @MainActor private static var creditCheckedAt: [String: Double] = [:]
+    @MainActor private static var creditChecking = Set<String>()
+
+    /// The cheap check of the AIs the jobs use: a one-word request each (the key check only reads a model list to confirm
+    /// the key; no free endpoint that tells a key with no credit is cited yet, PB-132), at most once per 30 minutes per
+    /// route (AICredit.checkDue); a check that got no answer or found the route out is not kept (AICredit.keepChecked), so
+    /// the next trigger checks again. Only an outage with a reason is written (`--precheck`), so an offline launch moves nothing. Called at launch, when Get ready opens, when a preparation starts or is queued (fix round 5) and when a call starts. Logs and telemetry name only the route,
+    /// the provider and the state.
+    @MainActor static func checkCredit(_ why: String) {
+        guard AIStatusModel.shot == nil, !SheetShots.active else { return }     // offscreen pictures: no requests
+        let c = AppConfig.load(from: AppPaths.config)
+        guard !c.engine.sidecarPython.isEmpty, !c.engine.sidecarDir.isEmpty else { return }
+        let e = effective(c), now = Date().timeIntervalSince1970
+        let before = outStates()
+        // fix round 6 (review, 50): each job's backups too (read here, on the main actor)
+        let avail = connected()
+        let orders = Dictionary(uniqueKeysWithValues: ["prep", "tips", "after"].map { ($0, e.ai.order($0, connected: avail)) })
+        // fix round 7 (review, 55): an AI marked out by a real request after its last passed check is due now. Fix
+        // round 8: a backup that is out is checked too, so its top-up is seen without Check now
+        let outNow = Set(before.keys.filter { AICredit.isOut(before[$0], now: now) })
+        let routes = AICredit.checkRoutes(chosen: ["prep": e.ai.prep, "tips": e.ai.tips, "after": e.ai.after],
+                                          connected: confirmed(), rejected: Set(rejected().keys), orders: orders, outNow: outNow)
+            .filter { AICredit.checkDue(last: creditCheckedAt[$0], now: now, out: outNow.contains($0))
+                && !creditChecking.contains($0) }
+        guard !routes.isEmpty else { return }
+        for r in routes { creditCheckedAt[r] = now; creditChecking.insert(r) }
+        DispatchQueue.global().async {
+            // fix round 5: an OpenAI or Gemini key is asked on the model of each job that uses it (Settings > AI), so
+            // a daily quota on the notes model is not cleared by a pass on a smaller one
+            let chosen = ["prep": e.ai.prep, "tips": e.ai.tips, "after": e.ai.after]
+            let status = Dictionary(uniqueKeysWithValues: routes.map { r in
+                (r, pingStatus(r, config: c, precheck: true, jobs: AICredit.checkJobs(route: r, chosen: chosen, orders: orders).map {
+                    "\($0)=" + (r == "gemini" ? c.ai.geminiModel($0) : r == "openai" ? c.ai.openaiModel($0) : "")
+                }))
+            })
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    let after = outStates()
+                    for r in routes {
+                        creditChecking.remove(r)
+                        let out = AICredit.isOut(after[r])
+                        // fix round 2: a check with no answer (offline at launch) is not kept; the next trigger checks
+                        // again. Fix round 4: nor is one that found the AI out, so a top-up clears the warning sooner
+                        creditCheckedAt[r] = AICredit.keepChecked(status: status[r] ?? nil, out: out, at: now)
+                        if out != AICredit.isOut(before[r]) || out {
+                            AppLog.app("AI credit check (\(why)): \(r) " + (out ? "no credit or quota" : "ok"))
+                        }
+                        if out && !AICredit.isOut(before[r]) {
+                            AnalyticsTracker.shared.error("ai", "quota", provider: Analytics.provider(route: r))
+                        }
+                    }
+                    AIStatusModel.shared.refresh(force: true)
+                }
+            }
+        }
+    }
+
     @discardableResult
-    private static func runPing(_ r: String, config c: AppConfig) -> Bool {
+    private static func runPing(_ r: String, config c: AppConfig) -> Bool { pingStatus(r, config: c, precheck: false, jobs: []) == 0 }
+
+    /// The exit status of `routing ping`, nil when it could not start. With `precheck`, AICredit.precheckNoAnswer
+    /// means the AI gave no answer; `jobs` ("after=<model>") the models the check asks on an OpenAI or Gemini key.
+    private static func pingStatus(_ r: String, config c: AppConfig, precheck: Bool, jobs: [String]) -> Int32? {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: c.engine.sidecarPython)
         p.arguments = ["-m", "livetips_m0.routing", "ping", "--route", r]
+            + (precheck ? ["--precheck"] + jobs.flatMap { ["--job", $0] } : [])
         p.currentDirectoryURL = URL(fileURLWithPath: c.engine.sidecarDir)
         var env = env(job: "after", config: c)
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         p.environment = env
         p.standardOutput = Pipe(); p.standardError = Pipe()
-        guard (try? p.run()) != nil else { return false }
+        guard (try? p.run()) != nil else { return nil }
         p.waitUntilExit()
-        return p.terminationStatus == 0
+        return p.terminationStatus
     }
 }

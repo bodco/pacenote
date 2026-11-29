@@ -170,7 +170,7 @@ struct AccountSettingsPane: View {
     }
 }
 
-/// 0.18.0 (B3, spec 6.3, 7, 11; D32, D42): Settings > Account > Plan. The plan of each organization from the signed
+/// 0.18.0 (B3, spec 6.3, 7, 11; D32, D42): Settings > Account > Plan. The current plan (PB-135: one organization, `currentPlanOrg`) from the signed
 /// entitlements (a hidden plan reads "Custom"), the beta mark (planned price struck through, 0, until further
 /// notice, 30 days' notice), a trial, the limits, Request plan for owner and admin, and a quiet line when the plan
 /// info is old. Nothing here is decided by the app: it shows what the server signed.
@@ -198,9 +198,12 @@ struct AccountPlanSection: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                ForEach(me.orgs) { o in orgRow(o, r.record(o.id), free: r.allPlansFree) }
+                if let o = me.currentPlanOrg {   // PB-135: one current plan, not one row per organization
+                    Text(L("plan.current")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
+                    orgRow(o, r.record(o.id), free: r.allPlansFree)
+                }
                 HStack {
-                    Button(L("plans.compare")) { PlansWindow.show(org: me.defaultOrg?.id, from: "account") }
+                    Button(L("plans.compare")) { PlansWindow.show(org: me.currentPlanOrg?.id, from: "account") }
                         .buttonStyle(.pnSecondary).help(L("plans.compare.help"))
                     Spacer()
                 }

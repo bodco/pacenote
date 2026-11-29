@@ -765,9 +765,15 @@ struct SheetSourcesTab: View {
                     Text(L("sheet.ui.sources.total", ["t": SheetLabels.tokens(t), "w": SheetLabels.tokens(r.window), "route": r.route.map { AIRoute.name($0) } ?? "-"]))
                         .font(PN.Font.caption).foregroundStyle(PN.C.text3).padding(.bottom, 8)
                 }
-                ForEach(Array(s.sources.sorted { $0.n < $1.n }.enumerated()), id: \.element.id) { i, src in
+                // PB-53 G3 (S3, spec 9.1): the block's rows are one parent row with its items under it, not in the list
+                let rows = EvidenceSourcesText.rows(s.sources, on: EvidenceService.shared.on)
+                ForEach(Array(rows.plain.enumerated()), id: \.element.id) { i, src in
                     if i > 0 { Divider() }
                     SheetSourceReportRow(source: src, onFix: { fix(src, $0) }).padding(.vertical, 8)
+                }
+                if let parent = rows.parent {
+                    Divider()
+                    SheetEvidenceReportRow(parent: parent, children: rows.children, root: root, base: doc.base).padding(.vertical, 8)
                 }
                 if !doc.note.isEmpty { Text(doc.note).font(PN.Font.caption).foregroundStyle(PN.C.pending).padding(.top, 6) }
                 if s.sources.isEmpty { Text(L("sheet.ui.sources.none")).font(PN.Font.body).foregroundStyle(PN.C.text3) }
@@ -812,7 +818,9 @@ struct SheetSourceReportRow: View {
                 }
                 Text([SheetLabels.kind(source.type), SheetLabels.tokens(source.sizeTokens), source.pass.map { L("sheet.ui.pass", ["n": "\($0)"]) }].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
                     .font(PN.Font.caption).foregroundStyle(PN.C.text3)
-                if let r = source.reason ?? source.accessReason { Text(r).font(PN.Font.caption).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true) }
+                // PB-116: a cut file says how much was read, a file not read says why, in the PM's language
+                if let rd = source.read, rd.worthSaying, let line = SheetLabels.read(rd) { Text(line).font(PN.Font.caption).foregroundStyle(PN.C.pending).fixedSize(horizontal: false, vertical: true) }
+                else if let r = source.reason ?? source.accessReason { Text(r).font(PN.Font.caption).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true) }
                 // 0.10.0 (Meeting Sheet, fix 2026-11-12): a source Pacenote added says why (Tracker, earlier calls, digest)
                 else if let w = source.why, !w.isEmpty { Text(w.joined(separator: " · ")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true) }
             }
@@ -825,6 +833,75 @@ struct SheetSourceReportRow: View {
                 if let f = source.fixAction { Button(SheetLabels.fix(f)) { onFix(f) }.buttonStyle(.pnSecondary).controlSize(.small).fixedSize().padding(.top, 4) }
             }
         }
+    }
+}
+
+/// PB-53 G3 (S3, spec 9.1): "Related evidence (project memory)" after the build: the readiness line, the count, and
+/// when they apply "left out", "changed" and "removed" (from the snapshot, loaded with every pending hide applied);
+/// the items collapsed under it with their reason, title and date. Opening an item shows its quote, read from the
+/// snapshot in Application Support, never from the sheet. Text only; Design shapes it later.
+struct SheetEvidenceReportRow: View {
+    let parent: SheetSource
+    let children: [SheetSource]
+    var root: String?
+    var base: String
+    @State private var snap: EvidenceSnapshot?
+    @State private var loaded = false
+    @State private var open = false
+    @State private var quoteOf: String?
+
+    var body: some View {
+        let lines = EvidenceSourcesText.parent(snap: loaded ? snap : nil, parent: parent, children: children, locale: L10n.lang)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: SheetLabels.icon(parent.type)).foregroundStyle(PN.C.text3).frame(width: 18)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(L("ev.src.title")).font(PN.Font.body.weight(.medium)).foregroundStyle(PN.C.text)
+                        PagePill(text: L("sheet.ui.src.auto"), color: PN.C.text3)
+                    }
+                    if loaded {
+                        ForEach(Array(lines.enumerated()), id: \.offset) { _, l in
+                            Text(L(l.key, l.vars)).font(PN.Font.caption).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+                Spacer(minLength: 8)
+                if !children.isEmpty {
+                    Button(L(open ? "ev.wiz.hide" : "ev.wiz.show")) { open.toggle() }.buttonStyle(.pnTertiary)
+                }
+            }
+            if open {
+                ForEach(children, id: \.id) { c in child(c) }
+            }
+        }
+        .onAppear(perform: load)
+    }
+
+    private func load() {
+        guard !loaded, let r = root, !r.isEmpty else { loaded = true; return }
+        EvidenceService.shared.snapshot(root: r, base: base) { s in snap = s; loaded = true }
+    }
+
+    @ViewBuilder private func child(_ c: SheetSource) -> some View {
+        let quotes = EvidenceSnapshot.quotes(for: c, in: snap)
+        VStack(alignment: .leading, spacing: 2) {
+            Button { quoteOf = quoteOf == c.id ? nil : c.id } label: {
+                Text(c.reason ?? "").font(PN.Font.caption).foregroundStyle(PN.C.text).multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }.buttonStyle(.plain).disabled(quotes.isEmpty)
+            Text(["[\(c.n)]", c.title, c.used == .skipped ? SheetLabels.used(c.used) : nil].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                .font(PN.Font.caption).foregroundStyle(PN.C.text3)
+            if quoteOf == c.id {
+                ForEach(Array(quotes.enumerated()), id: \.offset) { _, q in
+                    Text("\"\(q.quote)\"").font(PN.Font.caption).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
+                    Text([q.uri, q.lines.isEmpty ? nil : L("ev.src.lines", ["n": q.lines])].compactMap { $0 }.joined(separator: ", "))
+                        .font(PN.Font.caption).foregroundStyle(PN.C.text3)
+                }
+            }
+        }
+        .padding(.leading, 28)
+        .padding(.vertical, 4)
     }
 }
 

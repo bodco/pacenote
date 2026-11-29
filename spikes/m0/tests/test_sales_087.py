@@ -57,7 +57,9 @@ def test_qualify_after_40_percent_and_next_step_near_the_end():
     ns = [x for x in t.tips({}, 1800 - 240) if x["sales"] == "next_step"]
     assert ns
     t2 = tracker(planned=1800)
-    t2.update({"next_step": {"what": "Demo for Ann Lee", "due": "2026-11-05", "owner": "me"}})
+    t2.update({"next_step": {"what": "Demo for Ann Lee", "due": "2026-11-05", "owner": "me"},
+               # PB-114: the final card also lists open criteria, so all are known here
+               "deal": [{"criterion": k, "state": "known"} for k in ("budget", "authority", "need", "timeline")]})
     assert not [x for x in t2.tips({}, 1700) if x["sales"] == "next_step"]
 
 
@@ -107,7 +109,9 @@ def test_notion_wrapup_has_a_sales_section(tmp_path):
               "next_step": {"what": "Demo", "due": "2026-11-05"}})
     t.write(tmp_path / "2026-10-31-1000-orbit.app.sales.json")
     lines = sales_lines(md, TXT["en"])
-    assert "budget: known · 40k" in lines and any(l.startswith("Objection: price") for l in lines) and "Next step: Demo (2026-11-05)" in lines
+    # PB-113 (SX6): a file the tracker writes now is scored by its method (test_sales_score_pb113.py has the rest)
+    assert "budget: 2/2 known · 40k" in lines and any(l.startswith("Objection: price") for l in lines) \
+        and "Next step: Demo · due 2026-11-05 · no owner" in lines
     assert sales_lines(tmp_path / "other.md", TXT["en"]) == []
 
 

@@ -24,6 +24,11 @@ enum IntegrationRegistry {
     /// One line under the card's title and whether it is connected (nil = not set up).
     /// `short`: the list row shows "Connected" without the account name, so the row's description keeps its room.
     static func status(_ id: String, _ m: SettingsModel, short: Bool = false) -> (String, Bool?) {
+        // PB-13: an expired connection, a rate limit or an outage seen by the app says so here too (the Home icon)
+        if let s = IntegrationService(rawValue: id), let i = IntegrationIssues.shared.active().first(where: { $0.service == s }),
+           (s == .notion ? m.notionConnected : m.isSet(.hubspotKey)) {
+            return (L("inthealth.short." + i.problem.rawValue), false)
+        }
         switch id {
         case "notion":
             guard m.notionConnected else { return (L("int.notConnected"), nil) }
@@ -56,6 +61,7 @@ struct IntegrationsPane<NotionPage: View>: View {
     @ObservedObject var model: SettingsModel
     @ObservedObject var crm = CRMService.shared
     @ObservedObject var cal = CalendarService.shared
+    @ObservedObject var health = IntegrationHealthModel.shared     // PB-13: a row's problem shows as soon as it changes
     let notion: () -> NotionPage
 
     // 0.8.7 (A4): push navigation inside the pane. The path is model.integration, so SettingsWindow.show(tab:) and the

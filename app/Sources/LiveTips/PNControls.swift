@@ -15,6 +15,7 @@ enum PNSelect {
         case .classic: return PN.C.accent.opacity(0.14)
         case .roadbook: return PN.C.highlight
         case .broadsheet: return PN.C.text
+        case .volya: return PN.C.accentFill      // PB-74 (Volya spec 4.4): selected = turquoise with onAccent text
         }
     }
     static var ink: Color {
@@ -22,6 +23,7 @@ enum PNSelect {
         case .classic: return PN.C.text
         case .roadbook: return PN.C.onHighlight
         case .broadsheet: return PN.C.bg
+        case .volya: return PN.C.onAccent
         }
     }
     /// The icon colour of a selected sidebar row.
@@ -134,7 +136,7 @@ private struct PNSwitchBody: View {
             Toggle(isOn: configuration.$isOn) { configuration.label }.toggleStyle(.switch)
         } else {
             let on = configuration.isOn
-            let round = t.style == .broadsheet
+            let round = t.style == .broadsheet || t.style == .volya
             LabeledContent {
                 Button { configuration.isOn.toggle() } label: {
                     ZStack(alignment: on ? .trailing : .leading) {
@@ -175,7 +177,7 @@ private struct PNCheckboxBody: View {
             Toggle(isOn: configuration.$isOn) { configuration.label }.toggleStyle(.checkbox)
         } else {
             let on = configuration.isOn
-            let r: CGFloat = t.style == .broadsheet ? 3 : 0
+            let r: CGFloat = t.style == .broadsheet ? 3 : t.style == .volya ? t.radiusCheckbox : 0
             Button { configuration.isOn.toggle() } label: {
                 HStack(alignment: .firstTextBaseline, spacing: 7) {
                     ZStack {

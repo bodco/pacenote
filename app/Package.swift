@@ -12,11 +12,19 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.6.0"),
+        // PB-144: the themes and the shared SwiftUI components (Packages/PacenoteDesign), by path from this repo
+        .package(path: "../Packages/PacenoteDesign"),
+        // PB-145: the call parts another Mac app uses too (host protocol, meeting call lock, start plan, calendar, brief
+        // freshness, call end and sync, AI routes), by path
+        .package(path: "../Packages/PacenoteCalls"),
     ],
     targets: [
-        .target(name: "LiveTipsCore"),
-        .executableTarget(name: "LiveTips", dependencies: ["LiveTipsCore", .product(name: "Sparkle", package: "Sparkle")],
+        // PB-145 stage 2: the core uses the package's brief freshness and AI route order (AIRouteAdapter)
+        .target(name: "LiveTipsCore", dependencies: [.product(name: "PacenoteCallsCore", package: "PacenoteCalls")]),
+        .executableTarget(name: "LiveTips", dependencies: ["LiveTipsCore", .product(name: "Sparkle", package: "Sparkle"),
+                                                           .product(name: "PacenoteDesign", package: "PacenoteDesign"),
+                                                           .product(name: "PacenoteCallsCore", package: "PacenoteCalls")],
                           linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]),
-        .executableTarget(name: "CoreChecks", dependencies: ["LiveTipsCore"]),
+        .executableTarget(name: "CoreChecks", dependencies: ["LiveTipsCore", .product(name: "PacenoteCallsCore", package: "PacenoteCalls")]),
     ]
 )

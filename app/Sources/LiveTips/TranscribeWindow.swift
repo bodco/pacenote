@@ -77,12 +77,13 @@ final class TranscribeModel: ObservableObject {
     func start() {
         guard file != nil || !Self.source(link).isEmpty else { return }
         saveTarget = target
-        if duringCall {
+        // PB-131 fix round 1: also while the background update installs a part of Python (it gives way after that step).
+        if duringCall || ComponentRefresher.shared.holdStart() != nil {
             phase = .waiting
             waitTimer?.invalidate()
             waitTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] t in
                 MainActor.assumeIsolated {
-                    guard let self = self, !self.duringCall else { return }
+                    guard let self = self, !self.duringCall, ComponentRefresher.shared.installing == nil else { return }
                     t.invalidate(); self.run()
                 }
             }
@@ -632,7 +633,7 @@ struct TranscribeView: View {
             if m.phase == .waiting {
                 HStack {
                     Image(systemName: "clock").foregroundStyle(PN.C.onMe)
-                    Text(L("tr.afterCall")).font(PN.Font.body)
+                    Text(L(ComponentRefresher.shared.installing != nil && !m.duringCall ? "tr.afterUpdate" : "tr.afterCall")).font(PN.Font.body)
                     Spacer()
                     Button(L("tr.startNow")) {}.buttonStyle(.pnSecondary).disabled(true)
                 }

@@ -18,9 +18,13 @@
               pass's settings, ceilings and call pause: "Topic summaries: only when asked" (lazy) runs this
     global    S4: ask_global --query: topics found by topic_fts and aliases, their passing summary sentences and the
               dated timeline of their members (--as-of, --exclude, scope as search; never --mode live)
+    related   PB-53 G3: --preview --request-json (the block a build would select), --stem (the snapshot), --review
+              <stem> (G3 S4: prints the snapshot's items and records useful, not useful or wrong per item as counts
+              in g3-measure/<uid>.jsonl; --answers u,n,c,f,o,s instead of asking)
+    measure   PB-53 G3 S4: --report, the summary of the count-only measure log (spec 12.5 step 4)
     rebuild   derived tables again from the files; pm_override rows and source states are kept
     vacuum    purge revoked sources and superseded snippets nobody cites, then facts left without evidence
-    delete    the store file, its WAL, lock, log and snapshots
+    delete    the store file, its WAL, lock, log, snapshots and ledgers
 
 Refuses without --project-uid or --store (never derives a key from a path) and when the flag evidence_store is off.
 `exclude` and `override` wait at most 2 seconds for the project lock; while a pass holds it they append the request
@@ -99,6 +103,8 @@ def cmd_status(a) -> dict:
     if not st.fts:
         out["note"] = "FTS5 missing: search falls back to a word scan"
     out["topics"] = {r[0]: r[1] for r in st.q("SELECT state, count(*) FROM topic GROUP BY state")}    # S4
+    from .related import coverage
+    out["coverage"] = coverage(st)      # PB-53 G3 (8): current revisions of active sources, done or not needed
     return out
 
 
@@ -132,7 +138,8 @@ def cmd_ingest(a) -> dict:
                 # run row and no request; an unreadable setting still runs the worker, which ends the pass failed
                 if s.get("extract") is not False or s.get("limits_error"):
                     ext = W.extract_pass(st, a.root, _settings(a))
-            st.compact_log()                    # under both locks (section 13.1)
+            if IG._reconcile(st):               # PB-53 G3 (7.2): no log line is dropped before the snapshots
+                st.compact_log()                # under both locks (section 13.1)
     out = {"ok": True, "status": "done", "report": rep}
     if ext is not None:
         out.update(extract=ext, status=ext["status"])
@@ -170,6 +177,10 @@ def _state_request(a, kind: str, payload: dict) -> dict:
         if kind == "override" and a.root:
             IG.ingest_sidecars(st, a.root)
         applied = IG.apply_request(st, {"request_id": rid, "kind": kind, "payload": payload, "at": S.now_utc()})
+        if applied and not IG._reconcile(st):
+            # PB-53 G3 (13): the snapshots did not follow; the line in the log keeps the loader dropping it until the
+            # next writer reconciles (its request id is applied already, so that writer only reconciles and compacts)
+            st.append_request(kind, payload, rid)
     return {"ok": True, "status": "applied" if applied else "already applied", "request_id": rid}
 
 
@@ -218,7 +229,8 @@ def cmd_topics(a) -> dict:
         with S.held(pl):
             IG.apply_pending(st)
             run = W.topics_pass(st, a.root or st.meta("root_hint"), _settings(a))
-            st.compact_log()
+            if IG._reconcile(st):
+                st.compact_log()
     return {"ok": True, "status": run["status"], "run": run}
 
 
@@ -292,7 +304,10 @@ def vacuum(st: S.Store) -> dict:
         if st.fts:
             st.conn.execute("INSERT INTO snippet_fts(snippet_fts) VALUES ('rebuild')")
     st.conn.execute("VACUUM")
-    return {"revisions": n_rev, "snippets": n_sn, "claims": n_cl, "edges": n_ed}
+    from .related import vacuum_snapshots
+    snaps = vacuum_snapshots(st)        # PB-53 G3 (7.2, 7.5): snapshots after 30 days, ledgers of stems with no sheet
+    return {"revisions": n_rev, "snippets": n_sn, "claims": n_cl, "edges": n_ed, "snapshots": snaps["snapshots"],
+            "ledgers": snaps["ledgers"]}
 
 
 def cmd_rebuild(a) -> dict:
@@ -326,14 +341,79 @@ def cmd_delete(a) -> dict:
         if p.exists():
             p.unlink()
             gone.append(p.name)
-    snaps = path.parent / "snapshots" / path.stem
-    if snaps.is_dir():
-        shutil.rmtree(snaps)
-        gone.append("snapshots/" + path.stem)
+    for sub in ("snapshots", "ledger"):         # PB-53 G3: the ledger goes with the snapshots (7.5)
+        d = path.parent / sub / path.stem
+        if d.is_dir():
+            shutil.rmtree(d)
+            gone.append(sub + "/" + path.stem)
     return {"ok": True, "deleted": gone}
 
 
-COMMANDS = {"status": cmd_status, "ingest": cmd_ingest, "pass": cmd_ingest, "exclude": cmd_exclude,
+def cmd_related(a) -> dict:
+    """PB-53 G3 (9.2): the block a build of this request would select, read-only (the store is never written and the
+    project lock never taken). --request-json: the sheet request as the app sends it to the build."""
+    from .. import client_scope as CS
+    from ..sheet import build as BUILD
+    from . import related as REL
+    if a.review:
+        # PB-53 G3 S4 (12.5 step 3): the snapshot only (no store open, no network, no model); counts to the local log
+        from . import measure as M
+        ans = _list(a.answers) if a.answers else None
+        return M.review(a.project_uid or "", a.review, store_path=a.store or None, config=a.config or None,
+                        answers=ans, ask=None if ans is not None else M.stdin_ask)
+    if a.stem:
+        # the snapshot as G4 would load it (7.3): no store open, every log line counts
+        doc = REL.load_snapshot(a.project_uid or "", a.stem, config=a.config or None, store_path=a.store or None)
+        if doc is None:
+            return {"ok": False, "error": "no snapshot"}
+        out = {"ok": True, "snapshot": doc}
+        if a.changes:                   # PB-53 G3 S3 (7.4): items whose file has a newer revision, store read-only
+            out["changed"] = REL.changed_items(doc, a.store or None, a.project_uid or "")
+        return out
+    if not (a.preview and a.request_json):
+        return {"ok": False, "error": "related needs --stem, or --preview and --request-json"}
+    raw_req = Path(a.request_json[1:]).read_text(encoding="utf-8") if a.request_json.startswith("@") else a.request_json
+    req = CS.with_scope(json.loads(raw_req))
+    if a.store or a.project_uid:
+        req["evidence"] = dict(req.get("evidence") if isinstance(req.get("evidence"), dict) else {},
+                               store=str(a.store or S.store_path(a.project_uid)))
+    # the build's own source list (auto sources and auto_pick included), so the taken files and the ids are the build's
+    req["sources"] = [s for s in req.get("sources") or [] if not REL.is_ev_row(s)]
+    notes: list = []
+    # PB-101: the request's custom blocks with the build's ids, so their own sources are the build's too (throwaway)
+    blocks = BUILD.request_blocks(req, BUILD.P.load_rules().get("blocks") or {}) if req.get("blocks") else []
+    raw, tracker = BUILD.gather_sources(req, notes, digest=lambda _r: "", blocks=blocks)
+    raw = [s for s in raw if not REL.is_ev_row(s)]
+    out = REL.for_build(req, raw, tracker, notes)
+    block = out["block"]
+    rd = block.get("readiness") or {}
+    items = [{"item_id": i["item_id"], "n": i["n"], "section": i["section"], "reason": i["reason"],
+              "text": i["text_rendered"]} for i in block.get("items") or []]
+    res = {"ok": True, "readiness": rd.get("class"), "lines": REL.readiness_lines(rd, len(items), req.get("_client_scope"),
+                                                                                  bool(block.get("scope_stale"))),
+           "items": items, "counts": block.get("counts") or {}, "notes": notes,
+           # PB-53 G3 S3: the readiness as data, so the wizard says it in the PM's language
+           "readiness_info": dict({k: v for k, v in rd.items() if k != "lines"},
+                                  scope_stale=bool(block.get("scope_stale")))}
+    if not a.json:
+        res["text"] = "\n\n".join(i["text"] for i in items)
+    return res
+
+
+def cmd_measure(a) -> dict:
+    """PB-53 G3 S4 (12.5 step 4): the report of the measure log, counts only; reads one local file."""
+    from . import measure as M
+    if not a.report:
+        return {"ok": False, "error": "measure needs --report"}
+    if not a.project_uid and not a.store:
+        raise S.Refused("--project-uid or --store is required")
+    path = M.log_path(a.store or S.store_path(a.project_uid))
+    if not path.exists():
+        return {"ok": False, "error": "no measure log yet"}
+    return dict(M.report(M.read_log(path)), ok=True)
+
+
+COMMANDS = {"status": cmd_status, "measure": cmd_measure, "related": cmd_related, "ingest": cmd_ingest, "pass": cmd_ingest, "exclude": cmd_exclude,
             "override": cmd_override, "search": cmd_search, "card": cmd_card, "rebuild": cmd_rebuild,
             "vacuum": cmd_vacuum, "delete": cmd_delete, "estimate": cmd_estimate, "topics": cmd_topics,
             "global": cmd_global}
@@ -375,6 +455,16 @@ def parser() -> argparse.ArgumentParser:
     ap.add_argument("--scope-json", default="")
     ap.add_argument("--title", default="")
     ap.add_argument("--companies", action="append")
+    # PB-53 G3: evidence related --preview --request-json @req.json [--json]
+    ap.add_argument("--preview", action="store_true")
+    ap.add_argument("--request-json", default="")
+    ap.add_argument("--json", action="store_true")
+    ap.add_argument("--stem", default="")
+    ap.add_argument("--changes", action="store_true", help="with --stem: count items changed in their files (store read-only)")
+    # PB-53 G3 S4: evidence related --review <stem> [--answers u,n,...]; evidence measure --report
+    ap.add_argument("--review", default="", help="the call's stem: print its block and record the owner's answers")
+    ap.add_argument("--answers", action="append", help="with --review: one answer per item in order (u, n, c, f, o, s)")
+    ap.add_argument("--report", action="store_true", help="with measure: the summary of the measure log")
     return ap
 
 

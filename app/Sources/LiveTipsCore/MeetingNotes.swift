@@ -26,11 +26,25 @@ public enum MeetingNotes {
         public var topics: [Topic] = []
         public var unclear: [Item] = []
         public var risks: [Item] = []      // 0.12.2 (L1): "### Risks", written from notes schema 3 (L3)
+        /// PB-55 G5: "### What changed", written only with the flag evidence_store on (this call against the project memory)
+        public var changed: [Item] = []
+        /// PB-132: the AI route that made the notes (madeVia), "" when they do not say
+        public var madeVia = ""
         public init() {}
         public var isEmpty: Bool { tldr.isEmpty && decisions.isEmpty && actions.isEmpty && open.isEmpty && topics.isEmpty && risks.isEmpty }
     }
 
     public static let heading = "## Meeting notes"
+
+    /// PB-132: the AI route that made the notes, from their coverage line ("Made 2026-11-26 10:20 by gemini-3.5-flash via
+    /// gemini."; livetips_m0.callnotes.made_line); nil for notes written before PB-132 or by hand. The last match: the
+    /// coverage line closes the notes, so a note line such as "Made the fix via code." never wins (fix round 1).
+    public static func madeVia(_ text: String) -> String? {
+        guard let rx = try? NSRegularExpression(pattern: #"Made \d{4}-\d{2}-\d{2} \d{2}:\d{2} by [^\n]* via (api|code|openai|codex|gemini|local)\."#),
+              let m = rx.matches(in: text, range: NSRange(text.startIndex..., in: text)).last,
+              let r = Range(m.range(at: 1), in: text) else { return nil }
+        return String(text[r])
+    }
 
     /// 0.17.0 (smoke 16.11, "No notes yet." with notes there): the one sentence a Home card shows. A summary section
     /// ("Summary", "Підсумок", "Коротко") first, as before; else the TL;DR of "## Meeting notes", which is what the app's
@@ -94,9 +108,10 @@ public enum MeetingNotes {
     public static func parse(_ notes: String) -> Notes? {
         guard let lines = section(notes) else { return nil }
         var n = Notes()
+        n.madeVia = madeVia(notes) ?? ""
         var cur = ""
         let keys = ["tl;dr": "tldr", "recap": "recap", "decisions": "decisions", "action items": "actions", "open questions": "open",
-                    "topics": "topics", "unclear": "unclear", "risks": "risks", "ризики": "risks"]
+                    "topics": "topics", "unclear": "unclear", "risks": "risks", "ризики": "risks", "what changed": "changed"]
         for raw in lines {
             let l = raw.trimmingCharacters(in: .whitespaces)
             if l.isEmpty { continue }
@@ -136,6 +151,7 @@ public enum MeetingNotes {
             case "open": n.open.append(item(body))
             case "unclear": n.unclear.append(item(body))
             case "risks": n.risks.append(item(body))
+            case "changed": n.changed.append(item(body))
             default: continue
             }
         }

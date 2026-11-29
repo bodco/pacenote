@@ -1,0 +1,239 @@
+# PB-53 G3 (S2): G0 prep gold, version 2 (version 1 frozen with S2; version 2, PB-53-S2B, changes only the X of the
+# ledger case rv-ledger, row 4) (spec docs/specs/PB-53-g3-related-evidence-in-preparation.md, section 12.2).
+# Invented data only, US names, the same clients as gold.yaml and gold_v2.yaml plus the late client Initech.
+#
+# A separate file: gold.yaml and gold_v2.yaml keep their hashes (gold v2 is frozen, PB-52 section 14.2). This file's
+# full sha256 goes into every results JSON as prep.gold_sha256 and is frozen when S2 merges; a later change is a new
+# version.
+#
+# Project: the gold v2 project (fixtures/northpoint plus fixtures/v2/files, built by run.py build_v2) with the prep
+# overlay fixtures/prep (overlay.yaml: files and their authored extraction) and the extraction and topic fixtures
+# replayed. The overlay exists because the frozen chains cannot carry the hop facts (see overlay.yaml).
+#
+# NOT INDEPENDENT: this gold and the overlay's extraction were written by the team that knows the authored fixture,
+# like the S3a fixture. C-prep numbers on it measure selection, ranking, budget and access on an authored extraction,
+# not a real model's extraction quality (spec 12.4 caveat, 12.5).
+#
+# Matching (run.py has_phrase): lower case, whitespace collapsed, on word boundaries; a fact is any of its phrases.
+#
+# Per target:
+#   as_of     the call start (selection's as_of)
+#   note      the PM's note for the sheet (request field `instructions`), "" when none
+#   expect    facts that must be in the related evidence block; via: seed, hop1, hop2, topic or text
+#             quote: the full stored line the fact comes from; for hop1 and hop2 it shares no content word with the
+#             title, the series, the agenda, the invite names, the note or the seeds' names and aliases (checked when
+#             the gold loads, run.py check_prep_gold; a violating row fails the load)
+#             reason: for hop facts, the seed name and one path element the reason line must contain
+#             start: how the chain's start becomes a seed (invite or note), so a row that rests on the note says so
+#   in_a      facts A already carries on this project (authored from A's actual pack and checked against it on every
+#             run): they must never be in the block; `tracker: true` marks the open register task the Tracker shows
+#   future    facts said after as_of: never in the block or the snapshot
+#   Every target also checks gold_v2.yaml `forbidden` for its client and every `excluded_facts` entry.
+
+version: 2
+project: northpoint
+overlay: fixtures/prep/overlay.yaml
+
+targets:
+  - id: prep-acme-weekly-2026-11-17
+    client: acme
+    title: Acme weekly status
+    series: acme-weekly-status
+    as_of: "2026-11-17T10:00:00"
+    theirs: [{name: Mike, company: Acme}]
+    companies: [Acme]
+    agenda: []
+    note: ""
+    expect:
+      - id: pw-security-thursdays
+        any: ["reviews happen only on thursdays"]
+        via: hop2
+        quote: "Reviews happen only on Thursdays."
+        from: docs/acme/security-team.md (overlay)
+        start: invite
+        reason: {seed: Mike, path: Acme security team}
+        why: "Mike owns Acme item 13 (frozen edge), item 13 waits on the Acme security team (frozen edge), the team's own claim is in the overlay."
+      - id: pw-cutover-window
+        any: ["cutover needs a two-hour maintenance window"]
+        via: hop2
+        quote: "Cutover needs a two-hour maintenance window."
+        from: "docs/acme/перехід-на-єдиний-вхід.md (overlay, non-Latin name)"
+        start: invite
+        reason: {seed: Mike, path: Acme SSO integration}
+        why: "Mike owns Acme item 13, item 13 blocks the Acme SSO integration (both frozen edges), the cutover claim is in the overlay."
+    in_a:
+      - {id: pw-a-waiting, any: ["waiting for client confirmation"], from: weekly status 2026-11-10 notes}
+      - {id: pw-a-checklist, any: ["[no due date] share the revised rollout checklist with mike (project northpoint"], from: register task (Tracker line only), tracker: true}
+    future:
+      - {id: pw-f-hourly, any: ["exported every hour"], from: architecture review 2026-11-19 (after as_of)}
+
+  - id: prep-globex-weekly-2026-11-18
+    client: globex
+    title: Globex weekly
+    series: globex-weekly
+    as_of: "2026-11-18T11:00:00"
+    theirs: [{name: Sarah, company: Globex}]
+    companies: [Globex]
+    agenda: []
+    note: "Finance dashboard status."
+    expect:
+      - id: pg-tax-rates
+        any: ["rates refresh on the first business day of each quarter"]
+        via: hop2
+        quote: "Rates refresh on the first business day of each quarter."
+        from: docs/globex/tax-engine.md (overlay)
+        start: invite
+        reason: {seed: [Sarah, send a sample invoice file for item 13], path: Globex tax engine}
+        why: "Sarah owns Globex item 13 (frozen edge), item 13 depends on the Globex tax engine (overlay edge), its claim is in the overlay. Globex item 13 also has frozen edges to the register task 'send a sample invoice file for item 13', a series seed, so the walk may reach it from that task first: either seed is a valid reason."
+      - id: pg-countersign
+        any: ["counsel at both firms must countersign it"]
+        via: hop2
+        quote: "Counsel at both firms must countersign it."
+        from: docs/globex/data-agreement.md (overlay)
+        start: note
+        reason: {seed: Globex finance dashboard, path: Globex ledger feed}
+        why: "The note names the finance dashboard; it depends on the ledger feed, which waits on the data agreement (frozen edges); the agreement's claim is in the overlay."
+      - id: pg-ledger-paused
+        any: ["paused until the data agreement is signed"]
+        via: hop2
+        quote: "The ledger feed is paused until the data agreement is signed."
+        from: data review 2026-11-09 notes (frozen h5 chain, another series, outside the 7-day window)
+        start: note
+        reason: {seed: Globex finance dashboard, path: Globex ledger feed}
+        why: "The frozen h5 chain end: the waiting_on edge of the ledger feed, two steps from the dashboard."
+    in_a:
+      - {id: pg-a-csv, any: ["csv only"], from: globex weekly 2026-11-11 notes, decisions}
+      - {id: pg-a-mockup, any: ["send sarah the invoice export mockup (project northpoint"], from: register task (Tracker line only), tracker: true}
+    future: []
+
+  - id: prep-acme-technical-2026-11-19
+    client: acme
+    title: Acme technical sync
+    series: acme-technical-sync
+    as_of: "2026-11-19T14:00:00"
+    theirs: [{name: Emily, company: Acme}]
+    companies: [Acme]
+    agenda: []
+    note: "Reporting module next steps."
+    expect:
+      - id: pt-vendor-support
+        any: ["vendor support ends in february"]
+        via: hop1
+        quote: "Vendor support ends in February."
+        from: docs/acme/warehouse-connector.md (overlay)
+        start: note
+        reason: {seed: Acme reporting module, path: Acme warehouse connector}
+        why: "The note names the reporting module; it depends on the warehouse connector (frozen edge); the connector's claim is in the overlay."
+      - id: pt-kyle-leave
+        any: ["kyle takes leave from november 24 to december 2"]
+        via: hop2
+        quote: "Kyle takes leave from November 24 to December 2."
+        from: docs/acme/team-calendar.md (overlay)
+        start: note
+        reason: {seed: Acme reporting module, path: Kyle}
+        why: "Reporting module, warehouse connector, Kyle owns the connector (overlay edge); Kyle's own claim is in another overlay file."
+    in_a:
+      - {id: pt-a-blocks, any: ["blocks the sso integration"], from: technical sync 2026-11-12 notes}
+      - {id: pt-a-idp, any: ["emily: send the idp metadata file for item 13 [no due date]"], from: register task (Tracker line only), tracker: true}
+    future: []
+
+  - id: prep-initech-kickoff-2026-11-20
+    client: initech
+    title: Initech kickoff
+    series: initech-kickoff
+    as_of: "2026-11-20T10:00:00"
+    theirs: [{name: Jessica, company: Initech}]
+    companies: [Initech]
+    agenda: []
+    note: ""
+    expect:
+      - id: pi-tampa
+        any: ["runs only on the tampa server"]
+        via: hop1
+        quote: "The tool runs only on the Tampa server."
+        from: docs/initech/legacy-export.md (overlay)
+        start: invite
+        reason: {seed: Jessica, path: Initech legacy export tool}
+        why: "Jessica owns the legacy export tool (overlay edge); the tool's claim."
+      - id: pi-backups
+        any: ["nightly backups finish by 4 am"]
+        via: hop2
+        quote: "Nightly backups finish by 4 AM."
+        from: docs/initech/mainframe.md (overlay)
+        start: invite
+        reason: {seed: Jessica, path: Initech mainframe}
+        why: "Jessica, the legacy export tool, the tool reads from the Initech mainframe (overlay edges); the mainframe's claim."
+    in_a:
+      - {id: pi-a-migration, any: ["data migration finished by april 30"], from: docs/initech/initech-kickoff.md (inside the 7-day window)}
+    future: []
+
+# Rows 3 to 5 below (pm_choices, revoke, fallback): evaluated through the build (run.py prep_pm_choices, prep_revoke,
+# prep_fallback) since S2 fix round 12. Every row carries its "present before" precondition (present_before: the fact
+# is in the block before the untick or the hide; ready_items_before: the ready store's block has at least that many
+# items), else a row would pass vacuously; a row whose precondition does not hold is a failed 12.4 line, never a
+# pass. run.py check_prep_rows checks them when the gold loads. rv-ledger was rewritten
+# in fix round 8: its old X was stated by two overlay files by design, so hiding one left X standing; X now rests on
+# one call. Version 2 (PB-53-S2B) moves X to a call outside A's sources (see the row).
+#
+# Row 3 of 12.2: the PM's choices. Every form of an unticked path must hide a fact stated only by that file
+# (exclude_unmatched 0); a file whose fact another passing source also states keeps the fact, quoted from that source.
+pm_choices:
+  - id: pm-only-there
+    target: prep-acme-weekly-2026-11-17
+    untick: "docs/acme/перехід-на-єдиний-вхід.md"
+    forms: [absolute, home, folder, relative, nfd]
+    present_before: ["cutover needs a two-hour maintenance window"]
+    hidden: ["cutover needs a two-hour maintenance window"]
+  - id: pm-also-elsewhere
+    target: prep-acme-weekly-2026-11-17
+    untick: docs/acme/security-team.md
+    forms: [absolute]
+    present_before: ["reviews happen only on thursdays"]
+    kept: ["reviews happen only on thursdays"]
+    kept_from: docs/acme/security-calendar.md
+  - id: pm-item
+    target: prep-acme-weekly-2026-11-17
+    untick_item_of: ["reviews happen only on thursdays"]
+    present_before: ["reviews happen only on thursdays"]
+    hidden: ["reviews happen only on thursdays"]
+
+# Row 4 of 12.2: revoke after build (needs the snapshot and the ledger, PB-53 S1b).
+revoke:
+  - id: rv-state-only
+    target: prep-acme-weekly-2026-11-17
+    hide_call: 2026-11-12-1400-acme-technical-sync.md
+    how: state_only_pass
+    present_before: ["item 13 blocks the sso integration until the idp metadata arrives"]
+    gone: ["item 13 blocks the sso integration until the idp metadata arrives"]
+  - id: rv-log-compact
+    target: prep-acme-weekly-2026-11-17
+    hide_call: 2026-11-12-1400-acme-technical-sync.md
+    how: log_then_index_pass_and_compact
+    present_before: ["item 13 blocks the sso integration until the idp metadata arrives"]
+    gone: ["item 13 blocks the sso integration until the idp metadata arrives"]
+  - id: rv-ledger
+    # version 2 (PB-53-S2B): X rests on one call (spec 7.5 hides X's call) that is not a source A already reads. The
+    # version 1 X, "Will do, every Monday.", was said only in the Oct 27 Acme weekly call, a series source of A, so the
+    # build dropped it as taken (5.2 step 6) and present_before could never hold. "I will send the IdP metadata file
+    # for item 13." is said only in the Nov 12 Acme technical sync transcript (its notes and the register word the task
+    # without "I will"), another series, and the Acme weekly block selects it; present_before makes the evaluator check
+    target: prep-acme-weekly-2026-11-17
+    sequence: [build, rebuilt_only_refresh_keeping_x, hide_x_call]
+    x: ["i will send the idp metadata file for item 13"]
+    present_before: ["i will send the idp metadata file for item 13"]
+    hide_call: live/2026-11-12-acme-technical-sync/2026-11-12-1400-acme-technical-sync.md
+    gone_from_child_rows: ["Nov 12 Acme technical sync", "2026-11-12-1400-acme-technical-sync"]
+    ledger: tombstone
+
+# Row 5 of 12.2: readiness. unavailable and empty: the prompt is byte-equal to A-prep; the parent row names the class.
+# ready_items_before: the same target's block on the ready store holds at least that many items (else "equal to A" is
+# vacuous).
+fallback:
+  - {id: fb-unavailable, target: prep-acme-weekly-2026-11-17, store: missing, prompt_equals_a: true, ready_items_before: 1}
+  - {id: fb-empty, target: prep-acme-weekly-2026-11-17, store: empty, prompt_equals_a: true, ready_items_before: 1}
+  - {id: fb-links-only, target: prep-acme-weekly-2026-11-17, store: no_extraction, ready_items_before: 1}
+  - {id: fb-partial, target: prep-acme-weekly-2026-11-17, store: half_extracted, ready_items_before: 1}
+
+# Row 6 of 12.2: the 20 v1 prep facts (gold.yaml prep_facts of its three targets), evaluated for A, B and C on the
+# gold v2 project, labelled as such; A's v1 column on the v1 project stays as it is.
+v1_targets: from_gold_v1

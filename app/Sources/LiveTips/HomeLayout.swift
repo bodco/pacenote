@@ -19,13 +19,17 @@ extension PNTheme {
         style == .classic ? .system(size: size, weight: weight == .black ? .heavy : weight) : font(.display, size, weight)
     }
     /// Weight of the big numbers (board heroW: Roadbook 800, Broadsheet 900).
-    var heroWeight: Font.Weight { style == .broadsheet ? .black : style == .roadbook ? .heavy : .bold }
+    /// PB-74: Volya sets headings in Hanken Grotesk 600 and labels in 600 (Volya spec 3.5).
+    var heroWeight: Font.Weight { style == .broadsheet ? .black : style == .roadbook ? .heavy : style == .volya ? .semibold : .bold }
     /// Weight of the call title (board tW: Roadbook 700, Broadsheet 800).
-    var titleWeight: Font.Weight { style == .broadsheet ? .heavy : .bold }
+    var titleWeight: Font.Weight { style == .broadsheet ? .heavy : style == .volya ? .semibold : .bold }
     /// Weight of mono labels (board lblW: Roadbook 600, Broadsheet 400).
-    var labelWeight: Font.Weight { style == .roadbook ? .semibold : .regular }
+    var labelWeight: Font.Weight { style == .roadbook || style == .volya ? .semibold : .regular }
     /// Tracking of the big numbers in em (board numLS).
     var numTrack: CGFloat { style == .broadsheet ? -0.075 : style == .classic ? -0.02 : 0 }
+    /// Size of a number set in the display face. PB-74 (Volya spec 4.2): no big highlighted numbers, so Volya caps
+    /// every number at its bigNum (title size); the other styles keep the size the call site asks for.
+    func numSize(_ size: CGFloat) -> CGFloat { style == .volya ? min(size, bigNum) : size }
     /// Side padding of text on the highlight plate (board hlPad).
     var plateInset: CGFloat { hlBg != nil ? 10 : 0 }
 
@@ -37,6 +41,8 @@ extension PNTheme {
         case .roadbook: return Countdown(pre: 88, num: 88, unit: 88, preOwnLine: false)
         case .broadsheet: return Countdown(pre: 20, num: 220, unit: 44, preOwnLine: true)
         case .classic: return Countdown(pre: 20, num: 96, unit: 32, preOwnLine: true)
+        // PB-74 (Volya spec 4.2): no big highlighted numbers; the time is a title-sized line (display M)
+        case .volya: return Countdown(pre: 20, num: 30, unit: 30, preOwnLine: true)
         }
     }
 }
@@ -163,7 +169,7 @@ struct HomeTagView: View {
                 .tracking(big && t.style != .classic ? t.bTrack * 20 : 0)
                 .foregroundStyle(kind.text(t))
                 .padding(.horizontal, plate == nil ? 0 : 5)
-                .background(plate ?? .clear)
+                .background(plate ?? .clear, in: RoundedRectangle(cornerRadius: t.style == .volya ? t.radiusChip : 0))   // PB-74: round in Volya only
                 .lineLimit(1).fixedSize()
             if big && !sub.isEmpty {
                 Text(sub).font(t.homeText(15)).foregroundStyle(PN.C.text2).lineLimit(2)
@@ -303,28 +309,34 @@ struct HomeProblemPill: View {
         .font(t.homeMono(12, .semibold))
         .foregroundStyle(PN.C.notreadyText)
         .padding(.horizontal, 10).frame(height: 28)
-        .background(PN.C.notreadyPlate, in: RoundedRectangle(cornerRadius: t.style == .classic ? 14 : 0))
-        .overlay(RoundedRectangle(cornerRadius: t.style == .classic ? 14 : 0).strokeBorder(PN.C.notready, lineWidth: 1.5))
+        // PB-74: a status pill, round in Volya (radiusChip), square in Roadbook and Broadsheet (their radiusChip is 0)
+        .background(PN.C.notreadyPlate, in: RoundedRectangle(cornerRadius: t.style == .classic ? 14 : t.radiusChip))
+        .overlay(RoundedRectangle(cornerRadius: t.style == .classic ? 14 : t.radiusChip).strokeBorder(PN.C.notready, lineWidth: 1.5))
         .contentShape(Rectangle())
     }
 }
 
 /// "AI ok" in the header (board HM): a dot and a word; a click opens the limits of the AIs the jobs use.
 struct HomeAIStatus: View {
-    @ObservedObject private var m = AIStatusModel.shared
-    @State private var open = false
+    @ObservedObject var m = AIStatusModel.shared
+    @State var open = false
     @Environment(\.pnTheme) private var t
     var body: some View {
         let dot: Color = m.level == .out ? PN.C.rec : m.level == .warn ? PN.C.notready : PN.C.ready
         let word = L(m.level == .out ? "home.ai.out" : m.level == .warn ? "home.ai.warn" : "home.ai.ok")
-        Button { open.toggle() } label: {
-            HStack(spacing: 6) {
-                HomeDot(color: dot)
-                Text(t.caps ? word.uppercased() : word).font(t.homeMono(12, .semibold)).foregroundStyle(PN.C.text2).lineLimit(1)
+        Group {
+            if t.style == .volya { volyaTrigger }      // PB-77: Volya/VolyaNotices.swift; the popover and the refresh stay here
+            else {
+                Button { open.toggle() } label: {
+                    HStack(spacing: 6) {
+                        HomeDot(color: dot)
+                        Text(t.caps ? word.uppercased() : word).font(t.homeMono(12, .semibold)).foregroundStyle(PN.C.text2).lineLimit(1)
+                    }
+                    .frame(height: 32).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
-            .frame(height: 32).contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         .help(m.title).accessibilityLabel(m.title)
         .popover(isPresented: $open, arrowEdge: .bottom) { AIStatusList(m: m).frame(width: 380) }
         .onChange(of: open) { if open { AIUsageProbe.shared.popoverOpened() } }
@@ -389,14 +401,19 @@ struct HomeRecentRow: View {
     var onHide: () -> Void
     @Environment(\.pnTheme) private var t
 
-    var body: some View {
+    /// What a row says (shared with the Volya layout): the state of its notes, its word and the line under the title.
+    static func facts(_ r: CallHistory.Record) -> (kind: HomeTag, tag: String, sub: String) {
         let transcribed = (r.lines ?? 1) > 0
         let notes = transcribed && RecentCard.summary(r.file) != nil
         let kind: HomeTag = !transcribed ? .notReady : notes ? .ready : .neutral
         let tag = L(!transcribed ? "home.tag.notTranscribed" : notes ? "home.tag.notesReady" : "home.tag.transcriptOnly")
         let mins = r.minutes.map { L("call.page.minutes", ["n": "\(max(1, Int($0.rounded())))"]) } ?? ""
         let sub = [r.project, mins, RecentCard.counts(OutcomeCache.shared.outcome(r.file))].filter { !$0.isEmpty }.joined(separator: " · ")
-        let series = CallPageView.series(of: r).count
+        return (kind, tag, sub)
+    }
+
+    var body: some View {
+        let (kind, tag, sub) = Self.facts(r)
         Button { CallPageWindow.show(file: r.file) } label: {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(Self.day(r.start)).font(t.homeMono(12)).foregroundStyle(PN.C.text3).frame(width: 86, alignment: .leading)
@@ -419,16 +436,20 @@ struct HomeRecentRow: View {
         }
         .buttonStyle(.plain)
         .help(L("home.recent.help.page"))
-        .contextMenu {
-            if let u = r.notionURL.flatMap({ URL(string: $0) }) { Button(L("home.recent.notion")) { NSWorkspace.shared.open(u) } }
-            Button(L("home.recent.transcript")) { TranscriptWindow.show(file: r.file) }
-            Button(L("call.page.followup")) { FollowUpWindow.show(file: r.file) }
-            if series > 1 { Button(L("call.page.series", ["n": "\(series)"])) { SeriesWindow.show(record: r) } }
-            Button(L("home.recent.finder")) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: r.file)]) }
-            Button(L("reassign.menu")) { ReassignPanel.show(file: r.file) }
-            Divider()
-            Button(L("home.recent.hide"), action: onHide)
-        }
+        .contextMenu { Self.menuItems(r, onHide: onHide) }
+    }
+
+    /// The row's context menu (shared with the Volya layout).
+    @ViewBuilder static func menuItems(_ r: CallHistory.Record, onHide: @escaping () -> Void) -> some View {
+        let series = CallPageView.series(of: r).count
+        if let u = r.notionURL.flatMap({ URL(string: $0) }) { Button(L("home.recent.notion")) { NSWorkspace.shared.open(u) } }
+        Button(L("home.recent.transcript")) { TranscriptWindow.show(file: r.file) }
+        Button(L("call.page.followup")) { FollowUpWindow.show(file: r.file) }
+        if series > 1 { Button(L("call.page.series", ["n": "\(series)"])) { SeriesWindow.show(record: r) } }
+        Button(L("home.recent.finder")) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: r.file)]) }
+        Button(L("reassign.menu")) { ReassignPanel.show(file: r.file) }
+        Divider()
+        Button(L("home.recent.hide"), action: onHide)
     }
 
     /// "Mon 16 Nov"

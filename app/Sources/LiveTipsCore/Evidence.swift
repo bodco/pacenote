@@ -46,6 +46,27 @@ public enum EvidenceUID {
     }
 }
 
+/// PB-54 G4 (docs/specs/PB-54-g4-live.md section 2): what the live tips engine's config gets so it finds the call's
+/// project memory (the preparation's snapshot and the read-only store). Nil with the flag off or no project uid, so
+/// the config is then unchanged.
+public enum EvidenceLive {
+    public static func sidecarBlock(flagOn: Bool, registry: ProjectRegistry, root: String) -> [String: Any]? {
+        guard flagOn, !root.isEmpty,
+              let p = registry.projects.first(where: { ProjectRegistry.norm($0.root) == ProjectRegistry.norm(root) }),
+              let uid = p.evidenceUid, !uid.isEmpty else { return nil }
+        return ["features": [EvidenceFlag.key: true], "evidence": ["uid": uid]]
+    }
+
+    /// PB-55 G5: `callnotes --evidence <json>` (the same block), so the notes compare this call's tasks and decisions
+    /// with the project memory; [] with the flag off or without the project's uid (the notes then run as before).
+    public static func notesArgs(flagOn: Bool, registry: ProjectRegistry, root: String) -> [String] {
+        guard let b = sidecarBlock(flagOn: flagOn, registry: registry, root: root),
+              let d = try? JSONSerialization.data(withJSONObject: b, options: [.sortedKeys]),
+              let s = String(data: d, encoding: .utf8) else { return [] }
+        return ["--evidence", s]
+    }
+}
+
 /// `call-active.json` in the state folder next to ai-routes.json (spec section 8.5): written at call start, removed
 /// at the end; a file older than 6 hours or with a dead pid is stale and removed at the next launch.
 public enum CallActive {

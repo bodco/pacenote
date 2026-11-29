@@ -2840,6 +2840,11 @@ def normalize_hiring_role(v) -> str:
     return "coach" if r == "candidate" else r
 
 
+def tips_freq_off(cfg) -> bool:
+    """PB-121 (SX12): Settings > AI > Tips > Tip frequency = Off starts the call with the Tips switch off (the window can turn it on)."""
+    return _s(cfg.get("tip_frequency")).lower() == "off"
+
+
 def normalize_proactive(v) -> str:
     return "on" if _s(v).lower() in ("on", "true", "1", "yes") else "off"
 
@@ -5594,7 +5599,7 @@ def main() -> int:
               "proactive": normalize_proactive(cfg.get("proactive")),
               "hiring_role": normalize_hiring_role(cfg.get("hiring_role")), "req_id": cfg.get("req_id"), "seq": 0,
               "mic_stall_restarts": 0, "mic_stall_streak": 0, "mic_auto_switched": False,
-              "last_question": None, "tips_paused": "off", "tips": "off" if call_type == "transcript" else "on",
+              "last_question": None, "tips_paused": "off", "tips": "off" if call_type == "transcript" or tips_freq_off(cfg) else "on",
               "speakers": "loading" if cfg.get("speakers_enabled", True) not in (False, "false", "off", "0", 0) else "off",
               "speakers_reason": None, "speakers_rev": 0, "speaker_now": None,
               "people": clean_people(cfg.get("people") or []), "ui_lang": cfg.get("ui_lang") or None,
@@ -5660,7 +5665,7 @@ def main() -> int:
               f"- Канали: {cfg['me_label']} = мікрофон, {cfg['them_label']} = системний звук\n"
               f"- Мікрофон: {'вбудований мікрофон Мака' if cfg['mic_device'] == 'builtin' else 'системний вхід за замовчуванням (навушники або Мак)'}\n\n")
     # Speakers (v37): the model loads in the background; until it is ready lines have no [Sx] tag.
-    flags = {"tips_paused": False, "tips_off": call_type == "transcript"}   # rules/meeting.yaml > tips
+    flags = {"tips_paused": False, "tips_off": call_type == "transcript" or tips_freq_off(cfg)}   # rules/meeting.yaml > tips
     spk: dict = {"worker": None, "ready": False}
     tracker: SpeakerTracker | None = None
     if status["speakers"] == "loading":

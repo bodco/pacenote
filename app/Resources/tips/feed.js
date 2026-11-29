@@ -171,7 +171,8 @@
       items: kind === 'turn' ? items : items.slice(source === items[0] ? 1 : 0, 4),
       fulls: kind === 'turn' ? pts.map((p) => p.f) : [],
       at: hmsToMs(it.at || it.t, this.now()),
-      state: 'active', pinned: false, partial: !!it.partial, late: !!it.late, card: it.card || '', t: it.t || '',
+      // PB-119 r6: updated = the model's HELP NOW answer took the place of an answer card (same uid); the window marks it
+      state: 'active', pinned: false, partial: !!it.partial, late: !!it.late, updated: !!it.updated, card: it.card || '', t: it.t || '',
       raw: { kind: it.kind || 'tip', gist: it.gist || '', why: it.detail || it.why || '', phrase: it.phrase || '', items: it.items || [] }
     };
     keyLines(c, { gist, phrase, asked, answerKind, heard: it.trigger === 'heard' });
@@ -192,7 +193,11 @@
     if (old) {
       // An update (the full tip after its gist, an edit) keeps the place, the pin and the state.
       c.at = Math.min(old.at, c.at);
-      c.pinned = old.pinned; if (old.state !== 'active') c.state = old.state; if (old.rating && !c.rating) c.rating = old.rating;
+      c.pinned = old.pinned; if (old.state !== 'active') c.state = old.state;
+      if (c.updated && !old.updated) {
+        // PB-119 r10: a rating was given to the answer card, not to the answer that took its place
+        delete c.rating; if (this.local[c.id]) delete this.local[c.id].rating;
+      } else if (old.rating && !c.rating) c.rating = old.rating;
       this.cards[this.cards.indexOf(old)] = c;
     } else {
       this.cards.push(c);
@@ -256,7 +261,7 @@
           method: clean(it.method || ''), name: clean(it.method_name || it.name || it.method || ''), chip: !!it.chip,
           known: +it.known || 0, total: +it.total || (it.criteria || []).length,
           criteria: (it.criteria || []).map((c) => ({ key: clean(c.key), name: clean(c.name || c.key), state: ['known', 'partial'].includes(c.state) ? c.state : 'unknown',
-            what: clean(c.what || ''), quote: clean(c.quote || ''), t: clean(c.t || '') })),
+            what: clean(c.what || ''), quote: clean(c.quote || ''), t: clean(c.t || ''), skip: !!c.skip })),   // PB-114: skipped on purpose
           objections: (it.objections || []).map((o) => clean(typeof o === 'string' ? o : (o.what || ''))).filter(Boolean),
           nextStep: clean(typeof it.next_step === 'string' ? it.next_step : ((it.next_step || {}).what || '')),
           signals: (it.signals || []).map((o) => clean(typeof o === 'string' ? o : (o.what || ''))).filter(Boolean),
@@ -762,8 +767,11 @@
   /** Theme pass stage 4 (2026-11-19): the compact card shows one tip at a time.
    *  list: the visible cards, newest first (tips.js visibleCards). view: {pin, seen}: pin is the tip the PM paged back to
    *  (null follows the newest), seen is the newest tip when the PM paged back, so a tip that arrives later does not take
-   *  the card over, it only shows "new" and "Latest tip". The "N min left" card and quiet "Done?" cards are not paged.
+   *  the card over, it only shows "new" and "Latest tip". PB-120: the same hold for the card on screen (view.shown, shown at
+   *  view.shownAt) while the pointer is over it (view.hover) or it was put there less than 6 s ago (HOLD_MS): a newer tip waits.
+   *  The "N min left" card and quiet "Done?" cards are not paged.
    *  Returns {card, index (1 = the oldest), total, latest, fresh, prevId, latestId}. */
+  const HOLD_MS = 6000;
   function cardPage(list, view, now) {
     // 0.25 (owner, 19.11): a risk and "Decided earlier" reach the card too; "Done?" stays in the full window
     const tips = (list || []).filter((c) => c && c.kind !== 'finish' && (!c.quiet || c.pinned || c.kind === 'risk' || c.kind === 'decision_conflict'));
@@ -772,9 +780,30 @@
     const v = view || {}, t = now == null ? Date.now() : now;
     let i = v.pin ? tips.findIndex((c) => c.id === v.pin) : 0;   // tips[0] is the newest
     if (i < 0) i = 0;
+    let held = false;
+    if (!v.pin && v.shown && (v.hover || t - (v.shownAt || 0) < HOLD_MS)) {
+      const j = tips.findIndex((c) => c.id === v.shown);
+      if (j > 0) { i = j; held = true; }
+    }
     const newest = tips[0], latest = i === 0;
-    const fresh = latest ? t - newest.at < 60000 : newest.id !== v.seen;
-    return { card: tips[i], index: total - i, total, latest, fresh, prevId: i + 1 < total ? tips[i + 1].id : null, latestId: newest.id };
+    const fresh = held ? true : latest ? t - newest.at < 60000 : newest.id !== v.seen;
+    // wakeIn: ms until the 6 s hold ends (one timer); null once only the pointer holds the card (mouseleave releases it)
+    const left = held ? (v.shownAt || 0) + HOLD_MS - t : 0;
+    const wakeIn = left > 0 ? left : null;
+    return { card: tips[i], index: total - i, total, latest, fresh, held, wakeIn, prevId: i + 1 < total ? tips[i + 1].id : null, latestId: newest.id };
+  }
+
+  /** PB-120: the card's "Previous tip" / "Latest tip" buttons. page: the last cardPage result; ui: {pin, seen, shown}.
+   *  Returns the new {pin, seen, shown}. "Latest tip" opens the newest tip at once, past any hold, and starts its 6 s.
+   *  "Previous tip" during a hold keeps the waiting tip marked "new" (the PM has not seen it). */
+  function cardNav(act, page, ui, now) {
+    const p = page || {}, u = ui || {}, t = now == null ? Date.now() : now;
+    if (act === 'latest') return { pin: null, seen: null, shown: p.latestId ? { id: p.latestId, at: t } : u.shown };
+    if (act === 'prev' && p.prevId) {
+      const seen = u.pin ? u.seen : p.held && p.card ? p.card.id : p.latestId;
+      return { pin: p.prevId, seen, shown: u.shown };
+    }
+    return { pin: u.pin, seen: u.seen, shown: u.shown };
   }
 
   /** PB-102: a Verbatim block's Markdown as HTML for the tips window: headings, lists, quotes, code, bold, italic,
@@ -833,6 +862,6 @@
     return out.join('');
   }
 
-  if (typeof module !== 'undefined' && module.exports) module.exports = { Feed, clean, hmsToMs, cardPage, verbatimHtml };
-  else { root.PacenoteFeed = Feed; root.PacenoteCardPage = cardPage; root.PacenoteVerbatimHtml = verbatimHtml; }
+  if (typeof module !== 'undefined' && module.exports) module.exports = { Feed, clean, hmsToMs, cardPage, cardNav, HOLD_MS, verbatimHtml };
+  else { root.PacenoteFeed = Feed; root.PacenoteCardPage = cardPage; root.PacenoteCardNav = cardNav; root.PacenoteVerbatimHtml = verbatimHtml; }
 })(this);

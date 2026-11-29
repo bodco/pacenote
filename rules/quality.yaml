@@ -1,13 +1,13 @@
 # Call and tip quality (CQ, owner request 25.11, owner decisions 24.11, task PB-90). Spec: docs/specs/PB-90-cq1-call-quality.md.
-# STATUS: CQ1 draft. Nothing reads this file yet: CQ2 reads `local` and `sidecar`, CQ3 reads `eligibility`, `judge`
-# and `rubric`, CQ4 copies `events` into rules/analytics.yaml. Every number below is a PROPOSED default (spec section
+# STATUS: `eligibility`, `judge` and `rubric` are active since PB-92 (CQ3, livetips_m0/quality_judge.py, started by
+# CallEngine.runJudge). CQ2 reads `local` and `sidecar`, CQ4 copies `events` into rules/analytics.yaml. Every number below is a PROPOSED default (spec section
 # 13 lists the ones that need the owner or a measurement); none of them has been measured.
 #
 # Rule (the same as rules/analytics.yaml): what leaves the Mac is only event names, fixed codes and numbers. The judge
 # sends transcript excerpts and tip text to the user's own AI route (the provider they already use for after-call
 # work), never to Pacenote. The judge's reason text stays in quality.json on this Mac.
 schema_version: 1
-status: draft
+status: active                     # eligibility, judge and rubric (PB-92); CQ4 (PB-93) sends the events, judge scores only with judge.send_scores
 
 # --- the file next to the call (CQ2) -----------------------------------------------------------------------------------
 sidecar:
@@ -61,7 +61,22 @@ judge:
   window_before_s: 90              # transcript from 90 s before the trigger line
   window_after_s: 20               # to 20 s after the tip was shown
   max_output_tokens: 300
+  # Spec 4.5: the v1/v2 replay on 5 recorded calls (and the cost measurement) comes before any score leaves the Mac.
+  # Until it passed, every run writes quality.json judge.send false (judge.send_held not_validated): the scores stay on
+  # this Mac and CQ4 sends call_quality with the local numbers only, no tip_scored. The replay task turns this on.
+  send_scores: false
+  # PB-92 (owner request 25.11): one request per judged call for the moments where the PM needed a tip and none came
+  # within 60 s. It counts in the budget estimate and is the first thing dropped when the estimate does not fit.
+  # Written to quality.json judge.missed (time, need code, the reason text stays on this Mac).
+  missed:
+    enabled: true
+    max: 5                         # moments per call at most
+    max_chars: 24000               # the transcript sent for it, the oldest lines dropped to fit (about 6000 tokens)
+    needs: [fact, number, owner, date, answer, objection, next_step, other]
   # The model per route. Claude ids are mapped by the route (cc_model for code); OpenAI and Gemini take their own.
+  # The judge sends `api` to the route: code maps it with cc_model (sonnet), OpenAI and Gemini answer with the user's
+  # saved After the call model from the pinned environment (spec section 7). Only `api` is read; the code, openai,
+  # gemini and codex entries are reference values.
   # Analytics sends the model only when it matches the `model` type of rules/analytics.yaml; codex sends none.
   models:
     api: claude-sonnet-5-5

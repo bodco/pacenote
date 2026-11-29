@@ -1,27 +1,49 @@
 #!/usr/bin/env python3
-"""Pacenote theme token generator (redesign, block 1).
+"""Pacenote theme generator: the one place the themes are built from (PB-144).
 
-Reads the design source `research/redesign-src/_themes.js` (the Roadbook and Broadsheet palettes and style
-parameters, the same file the canvas boards are built from) and writes:
+Source (in git, the only copy): design/themes/
+  _themes.js        Roadbook and Broadsheet palettes and style parameters (the canvas boards embed this file)
+  themes.volya.js   Volya Light and Dark (PB-74, from the Volya handoff spec)
+  _web.js           Classic on the web and the web-only tokens (radii, borders, hero type)
 
-  app/Sources/LiveTips/PNTheme+Tokens.swift   PNTheme.roadbookDark / roadbookLight / broadsheetLight / broadsheetDark
+Writes:
+  Packages/PacenoteDesign/Sources/PacenoteDesign/PNTheme+Tokens.swift   PNTheme.roadbookDark / roadbookLight /
+                                              broadsheetLight / broadsheetDark / volyaLight / volyaDark
   app/Resources/tips/tokens.css               the block between the GENERATED markers (data-style x data-theme)
+  design/themes/web/theme.css                 the web console theme (scripts/gen_web_theme.py)
+  design/themes/web/webtheme_tokens.py        the same palettes as a dict, plus the email skin
+  Packages/PacenoteDesign/themes.lock         the package version and the hash of the source it was built from
+
+A changed source needs a new package version: the generator stops when the source hash differs from themes.lock while
+Packages/PacenoteDesign/VERSION is still the version in the lock (bump VERSION and add a CHANGELOG section first). It
+also stops when a bumped VERSION has no "## VERSION" section in Packages/PacenoteDesign/CHANGELOG.md, and when
+themes.lock is missing or unreadable (restore it from git).
+
+The tokens added with Volya (panel, glass, tile, shadows, the radii of spec 3.4) exist for every style; Roadbook and
+Broadsheet take the defaults of tok() below, which keep them as they were (square, no shadow).
 
 Classic is not generated: it is the look the app had (PNTheme.classic in PNTheme.swift and the :root block of
 tokens.css), so "Classic without regressions" stays true by construction.
 
-Usage:  python3 scripts/gen-theme.py [path/to/_themes.js] [--check]
-  --check  exit 1 when the generated files differ from what is on disk (for CI and for the ship checklist)
-Default source: <repo>/../research/redesign-src/_themes.js (the Bodco/Pacenote workspace layout), or
-$PACENOTE_THEMES_JS.
+Usage:  python3 scripts/gen-theme.py [--check]
+  --check  exit 1 when a generated file differs from what is on disk (CI, the ship checklist, tools/tests)
 """
-import os
+import hashlib
 import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gen_web_theme  # noqa: E402
+
 REPO = Path(__file__).resolve().parents[1]
-SWIFT_OUT = REPO / "app" / "Sources" / "LiveTips" / "PNTheme+Tokens.swift"
+THEMES_DIR = REPO / "design" / "themes"
+THEMES_SRC = THEMES_DIR / "_themes.js"
+VOLYA_SRC = THEMES_DIR / "themes.volya.js"
+WEB_SRC = THEMES_DIR / "_web.js"
+PACKAGE = REPO / "Packages" / "PacenoteDesign"
+SWIFT_OUT = PACKAGE / "Sources" / "PacenoteDesign" / "PNTheme+Tokens.swift"
+LOCK = PACKAGE / "themes.lock"
 CSS_OUT = REPO / "app" / "Resources" / "tips" / "tokens.css"
 BEGIN, END = "/* BEGIN GENERATED THEMES (scripts/gen-theme.py, do not edit) */", "/* END GENERATED THEMES */"
 
@@ -54,6 +76,47 @@ def hexv(s):
     return "0x" + s[1:].upper()
 
 
+def rgba(s):
+    """'#RRGGBB' or 'rgba(r,g,b,a)' -> ('0xRRGGBB', alpha)."""
+    if s.startswith("#"):
+        return hexv(s), 1.0
+    m = re.fullmatch(r"rgba\((\d+),(\d+),(\d+),([\d.]+)\)", s.replace(" ", ""))
+    assert m, s
+    r, g, b, a = int(m.group(1)), int(m.group(2)), int(m.group(3)), float(m.group(4))
+    return f"0x{r:02X}{g:02X}{b:02X}", a
+
+
+def shadow(s):
+    """'0 y blur rgba(...)' -> (y, blur, rgba string), or None for 'none'."""
+    if s == "none":
+        return None
+    x, y, blur, col = s.split(" ", 3)
+    assert x == "0", s
+    return int(y), int(blur), col
+
+
+def num(v):
+    f = float(v)
+    return str(int(f)) if f == int(f) else str(f)
+
+
+# Tokens added with Volya (PB-74). A style that does not set them keeps its look: the values below are what it draws
+# today (square corners, 1.5 pt control lines, the 3 pt heavy rule, no shadow) or come from its own palette.
+NEW_DEFAULTS = {"ruleHeavy": 3, "rButton": 0, "rCard": 0, "rGlass": 0, "rChip": 0, "rSegment": 0, "rField": 0, "rTile": 0,
+                "rCheckbox": 0, "rWindow": 0, "border": 1.5, "hairline": 1, "chipShadow": "none", "popShadow": "none"}
+
+
+def tok(t, k):
+    """A token added with Volya: the style's own value, else the default that keeps the style as it was."""
+    if k in t:
+        return t[k]
+    if k in NEW_DEFAULTS:
+        return NEW_DEFAULTS[k]
+    return {"panelBg": t["surface2"], "panelInk": t["ink"], "panelInk2": t["ink2"], "panelRule": t["rule"], "panelDecor": t["rule"],
+            "glassBorder": t["frame"], "glassTop": t["surface"], "glassBottom": t["surface"], "tileBg": t["surface2"],
+            "tileInk": t["link"], "darkFieldBg": t["surface2"], "placeholder": t["ink3"], "danger": t["recText"]}[k]
+
+
 def req(t, k):
     v = hexv(t[k])
     assert v, f"{k} must be a colour"
@@ -76,15 +139,32 @@ def derived(t):
     return sp
 
 
+def swift_rgba(v):
+    h, a = rgba(v)
+    return f"PNRGBA({h}, {num(a)})"
+
+
+def swift_shadow(v):
+    sh = shadow(v)
+    if sh is None:
+        return "nil"
+    h, a = rgba(sh[2])
+    return f"PNShadow(y: {sh[0]}, blur: {sh[1]}, color: PNRGBA({h}, {num(a)}))"
+
+
 def swift_theme(name, style, dark, t):
     rb = style == "roadbook"
     font = {"Barlow Condensed": ".barlowCondensed", "Barlow": ".barlow", "Inter Tight": ".interTight",
-            "JetBrains Mono": ".jetBrainsMono", "IBM Plex Mono": ".plexMono"}
+            "JetBrains Mono": ".jetBrainsMono", "IBM Plex Mono": ".plexMono", "Hanken Grotesk": ".hankenGrotesk",
+            "Inter": ".inter"}
+    panel = tok(t, "panelBg")
     face = lambda k: font[t[k].split(",")[0].strip()]
     nrbg = opt(t, "nrBg")
-    # legacy roles of PN.C: turn = ready text, on-me = not-ready text, danger = rec text
+    # legacy roles of PN.C: turn = ready text, on-me = not-ready text, danger = rec text (PB-74: also in Volya, because
+    # PN.C.danger is error TEXT in today's screens and Volya's #D92D20 is 4.47:1 on its page; the spec's danger for
+    # borders and icons is --pn-danger in tokens.css)
     lines = [
-        f"    static let {name} = PNTheme(",
+        f"    public static let {name} = PNTheme(",
         f"        style: .{style}, dark: {'true' if dark else 'false'},",
         f"        bg: {req(t,'bg')}, surface: {req(t,'surface')}, surface2: {req(t,'surface2')}, frame: {req(t,'frame')},",
         f"        ink: {req(t,'ink')}, ink2: {req(t,'ink2')}, ink3: {req(t,'ink3')},",
@@ -97,17 +177,40 @@ def swift_theme(name, style, dark, t):
         f"        rec: {req(t,'rec')}, recText: {req(t,'recText')},",
         f"        answer: {req(t,'answer')}, docs: {req(t,'docs')}, edge: {req(t,'edge')},",
         f"        turn: {req(t,'readyText')}, onMe: {req(t,'notreadyText')}, danger: {req(t,'recText')}, pending: {req(t,'notreadyText')}, pendingFill: {req(t,'notready')},",
-        f"        caps: {'true' if t['caps']=='uppercase' else 'false'}, radiusButton: 0, radiusCard: 0, ruleHeavy: 3, statusSquare: {'true' if t['stR']=='0' else 'false'},",
+        f"        caps: {'true' if t['caps']=='uppercase' else 'false'}, radiusButton: {num(tok(t,'rButton'))}, radiusCard: {num(tok(t,'rCard'))}, ruleHeavy: {num(tok(t,'ruleHeavy'))}, statusSquare: {'true' if t['stR']=='0' else 'false'},",
         f"        display: {face('fD')}, text: {face('fT')}, mono: {face('fM')},",
         f"        bSize: {t['bSize']}, bigBtn: {t['bigBtn']}, tabSize: {t['tabSize']}, secSize: {t['secSize']}, titleSize: {t['titleSize']}, bigNum: {t['bigNum']},",
         f"        bTrack: {em(t['bLS'])}, secTrack: {em(t['secLS'])}, lblTrack: {em(t['lblLS'])}, dTrack: {em(t['dLS'])},",
-        f"        ringSteps: {4 if rb else 'nil'}, drawSteps: {6 if rb else 'nil'}, barSteps: {3 if rb else 'nil'}, barRound: {'false' if rb else 'true'})",
+        f"        ringSteps: {4 if rb else 'nil'}, drawSteps: {6 if rb else 'nil'}, barSteps: {3 if rb else 'nil'}, barRound: {'false' if rb else 'true'},",
+        f"        panelBg: {'nil' if panel == 'glass' else hexv(panel)}, panelInk: {hexv(tok(t,'panelInk'))}, panelInk2: {hexv(tok(t,'panelInk2'))}, panelRule: {swift_rgba(tok(t,'panelRule'))}, panelDecor: {hexv(tok(t,'panelDecor'))},",
+        f"        glassBorder: {swift_rgba(tok(t,'glassBorder'))}, glassTop: {swift_rgba(tok(t,'glassTop'))}, glassBottom: {swift_rgba(tok(t,'glassBottom'))},",
+        f"        tileBg: {swift_rgba(tok(t,'tileBg'))}, tileInk: {hexv(tok(t,'tileInk'))}, darkFieldBg: {hexv(tok(t,'darkFieldBg'))}, placeholder: {hexv(tok(t,'placeholder'))},",
+        f"        chipShadow: {swift_shadow(tok(t,'chipShadow'))}, popShadow: {swift_shadow(tok(t,'popShadow'))},",
+        f"        radiusGlass: {num(tok(t,'rGlass'))}, radiusChip: {num(tok(t,'rChip'))}, radiusSegment: {num(tok(t,'rSegment'))}, radiusField: {num(tok(t,'rField'))}, radiusTile: {num(tok(t,'rTile'))}, radiusCheckbox: {num(tok(t,'rCheckbox'))}, radiusWindow: {num(tok(t,'rWindow'))},",
+        f"        border: {num(tok(t,'border'))}, hairline: {num(tok(t,'hairline'))})",
     ]
     return "\n".join(lines)
 
 
 CSS_FONT = {"Barlow Condensed": "'Barlow Condensed'", "Barlow": "'Barlow'", "Inter Tight": "'Inter Tight'",
-            "JetBrains Mono": "'JetBrains Mono'", "IBM Plex Mono": "'IBM Plex Mono'"}
+            "JetBrains Mono": "'JetBrains Mono'", "IBM Plex Mono": "'IBM Plex Mono'", "Hanken Grotesk": "'Hanken Grotesk'",
+            "Inter": "'Inter'"}
+
+
+def css_rgba(v):
+    h, a = rgba(v)
+    if a == 1:
+        return "#" + h[2:]
+    return f"rgba({int(h[2:4], 16)},{int(h[4:6], 16)},{int(h[6:8], 16)},{num(a)})"
+
+
+def css_shadow(v):
+    sh = shadow(v)
+    return "none" if sh is None else f"0 {sh[0]}px {sh[1]}px {css_rgba(sh[2])}"
+
+
+def px(v):
+    return "0" if float(v) == 0 else num(v) + "px"
 
 
 def css_block(style, mode, t):
@@ -124,13 +227,28 @@ def css_block(style, mode, t):
         add(re.sub(r"([A-Z])", lambda m: "-" + m.group(1).lower(), k), c(k))
     add("sp-dot", derived(t))
     add("nr-pad", t["nrPad"])
-    add("radius-button", "0"); add("radius-card", "0")
-    add("rule-heavy", "3px"); add("status-radius", "0" if t["stR"] == "0" else "50%")
+    add("radius-button", px(tok(t, "rButton"))); add("radius-card", px(tok(t, "rCard")))
+    add("rule-heavy", px(tok(t, "ruleHeavy"))); add("status-radius", "0" if t["stR"] == "0" else "50%")
     add("caps", t["caps"]); add("font-display", fam("fD") + fb["fD"]); add("font-text", fam("fT") + fb["fT"]); add("font-mono", fam("fM") + fb["fM"])
     add("d-track", t["dLS"] if t["dLS"] != "0" else "0"); add("l-track", t["lblLS"] if t["lblLS"] != "0" else "0")
     add("ring", "1.6s " + ("steps(4,end)" if rb else "cubic-bezier(.3,0,.2,1)"))
     add("draw", "1.6s " + ("steps(6,end)" if rb else "cubic-bezier(.45,0,.2,1)"))
     add("bar-ease", "steps(3,end)" if rb else "ease-in-out"); add("bar-radius", "0" if rb else "99px")
+    # PB-74: tokens added with Volya, written only for the styles that set them, so the Roadbook and Broadsheet blocks
+    # stay byte for byte as they were (CSS that uses these later gives a fallback)
+    if "panelBg" in t:
+        panel = tok(t, "panelBg")
+        add("panel-bg", "transparent" if panel == "glass" else panel)
+        add("panel-ink", tok(t, "panelInk")); add("panel-ink2", tok(t, "panelInk2")); add("panel-rule", css_rgba(tok(t, "panelRule")))
+        add("panel-decor", tok(t, "panelDecor")); add("glass-border", css_rgba(tok(t, "glassBorder")))
+        add("glass-fill", f"linear-gradient(160deg,{css_rgba(tok(t, 'glassTop'))},{css_rgba(tok(t, 'glassBottom'))})")
+        add("tile-bg", css_rgba(tok(t, "tileBg"))); add("tile-ink", tok(t, "tileInk"))
+        add("dark-field-bg", tok(t, "darkFieldBg")); add("placeholder", tok(t, "placeholder")); add("danger", tok(t, "danger"))
+        add("chip-shadow", css_shadow(tok(t, "chipShadow"))); add("pop-shadow", css_shadow(tok(t, "popShadow")))
+        for n, k in (("glass", "rGlass"), ("chip", "rChip"), ("segment", "rSegment"), ("field", "rField"), ("tile", "rTile"),
+                     ("checkbox", "rCheckbox"), ("window", "rWindow")):
+            add("radius-" + n, px(tok(t, k)))
+        add("border", px(tok(t, "border"))); add("hairline", px(tok(t, "hairline")))
     # the names tips.css already uses, so the tips window takes the style without a rewrite (block 3 refines it)
     leg = {"bg": "bg", "surface": "surface", "surface-2": "surface2", "border": "rule", "separator": "rule", "text": "ink",
            "text-2": "ink2", "text-3": "ink3", "accent": "link", "accent-fill": "accent", "brand": "markDot", "rec": "rec",
@@ -141,22 +259,51 @@ def css_block(style, mode, t):
     for n, k in (("accent-soft", "link"), ("danger-soft", "recText"), ("k-answer-soft", "answer"), ("k-turn-soft", "readyText"),
                  ("k-onme-soft", "notreadyText"), ("k-docs-soft", "docs"), ("k-neutral-soft", "ink2")):
         v.append(f"  --{n}:color-mix(in srgb,{t[k]} 14%,transparent);")
-    v.append("  --shadow-card:none;")
+    v.append(f"  --shadow-card:{css_shadow(tok(t, 'chipShadow'))};")
     return f'[data-style="{style}"][data-theme="{mode}"]{{\n' + "\n".join(v) + "\n}"
 
 
-def main():
-    args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    check = "--check" in sys.argv
-    src_path = Path(args[0]) if args else Path(os.environ.get("PACENOTE_THEMES_JS", REPO.parent / "research" / "redesign-src" / "_themes.js"))
-    c = parse_js(src_path.read_text())
-    sets = [("roadbookDark", "roadbook", True, "rbD"), ("roadbookLight", "roadbook", False, "rbL"),
-            ("broadsheetLight", "broadsheet", False, "bsL"), ("broadsheetDark", "broadsheet", True, "bsD")]
-    for _, _, _, k in sets:
-        assert k in c, f"{k} not found in {src_path}"
+def source_hash(paths) -> str:
+    """sha256 over the theme source files, in a fixed order (names included, so a renamed file counts)."""
+    h = hashlib.sha256()
+    for p in paths:
+        h.update(p.name.encode() + b"\0" + p.read_bytes() + b"\0")
+    return h.hexdigest()
 
-    swift = ["// GENERATED by scripts/gen-theme.py from research/redesign-src/_themes.js. Do not edit by hand:",
-             "// change the design source and run the script again (python3 scripts/gen-theme.py).",
+
+def lock_text(version: str, sha: str) -> str:
+    return f"version {version}\nsource-sha256 {sha}\n"
+
+
+def lock_problem(version: str, sha: str, lock: str, changelog: str = ""):
+    """None when the lock may be (re)written for this version and source hash, else the reason it may not.
+    A missing or unreadable lock (for example with merge conflict markers) stops the generator too: the lock is in
+    git, and writing a new one over it would turn the version guard off."""
+    m = re.fullmatch(r"version (\S+)\nsource-sha256 ([0-9a-f]{64})\n", lock or "")
+    if not m:
+        return ("Packages/PacenoteDesign/themes.lock is missing or unreadable: restore it from git (git checkout -- "
+                "Packages/PacenoteDesign/themes.lock), then run the generator again")
+    if m.group(1) == version and m.group(2) != sha:
+        return (f"the theme source changed but Packages/PacenoteDesign/VERSION is still {version}: bump it and add a "
+                "CHANGELOG section, then run the generator again")
+    if m.group(1) != version and not re.search(r"^## " + re.escape(version) + r"$", changelog, re.M):
+        return (f"Packages/PacenoteDesign/VERSION is {version} but Packages/PacenoteDesign/CHANGELOG.md has no "
+                f"'## {version}' section: add it, then run the generator again")
+    return None
+
+
+def main():
+    check = "--check" in sys.argv
+    c = parse_js(THEMES_SRC.read_text())
+    c.update(parse_js(VOLYA_SRC.read_text()))
+    sets = [("roadbookDark", "roadbook", True, "rbD"), ("roadbookLight", "roadbook", False, "rbL"),
+            ("broadsheetLight", "broadsheet", False, "bsL"), ("broadsheetDark", "broadsheet", True, "bsD"),
+            ("volyaLight", "volya", False, "vlL"), ("volyaDark", "volya", True, "vlD")]
+    for _, _, _, k in sets:
+        assert k in c, f"{k} not found in {THEMES_DIR}"
+
+    swift = ["// GENERATED by scripts/gen-theme.py from design/themes/_themes.js and design/themes/themes.volya.js.",
+             "// Do not edit by hand: change the design source and run the script again (python3 scripts/gen-theme.py).",
              "", "import SwiftUI", "", "extension PNTheme {"]
     swift += [swift_theme(n, s, d, c[k]) + "\n" for n, s, d, k in sets]
     swift.append("}\n")
@@ -174,16 +321,28 @@ def main():
     else:
         css_new = css.rstrip("\n") + "\n\n" + css_gen + "\n"
 
-    cur_swift = SWIFT_OUT.read_text() if SWIFT_OUT.exists() else ""
+    web = gen_web_theme.outputs(THEMES_SRC.read_text(), WEB_SRC.read_text())
+    version = (PACKAGE / "VERSION").read_text().strip()
+    sha = source_hash([THEMES_SRC, VOLYA_SRC, WEB_SRC])
+    lock_cur = LOCK.read_text() if LOCK.exists() else ""
+    files = [(SWIFT_OUT, swift_text), (CSS_OUT, css_new), (LOCK, lock_text(version, sha))] + list(web.items())
+
     if check:
-        if cur_swift != swift_text or css != css_new:
-            print("generated theme files are out of date: run python3 scripts/gen-theme.py")
+        stale = [str(p.relative_to(REPO)) for p, new in files if not p.exists() or p.read_text() != new]
+        if stale:
+            print("generated theme files are out of date (" + ", ".join(stale) + "): run python3 scripts/gen-theme.py")
             sys.exit(1)
         print("theme files are up to date")
         return
-    SWIFT_OUT.write_text(swift_text)
-    CSS_OUT.write_text(css_new)
-    print(f"wrote {SWIFT_OUT.relative_to(REPO)} and {CSS_OUT.relative_to(REPO)} from {src_path}")
+    changelog = (PACKAGE / "CHANGELOG.md").read_text() if (PACKAGE / "CHANGELOG.md").exists() else ""
+    problem = lock_problem(version, sha, lock_cur, changelog)
+    if problem:
+        print(problem)
+        sys.exit(2)
+    for p, new in files:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(new)
+    print("wrote " + ", ".join(str(p.relative_to(REPO)) for p, _ in files) + f" from {THEMES_DIR.relative_to(REPO)}")
 
 
 if __name__ == "__main__":

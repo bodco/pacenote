@@ -163,7 +163,9 @@ def test_hedged_provider_second_request_wins_when_first_is_slow():
     hp = HedgedProvider(Slow(), {"m": 0.15}, on_extra=extra.append)
     c = hp.complete(model="m", system=[], user="u", max_tokens=10, cache_ttl=None)
     assert c.text == "fast" and c.hedge == "hedge"
-    time.sleep(0.7)
+    end = time.time() + 10                      # wait for the slow request, not a fixed 0.7 s (full-suite load)
+    while not extra and time.time() < end:
+        time.sleep(0.01)
     assert [x.text for x in extra] == ["slow"]
     assert hp.stats == {"calls": 1, "hedged": 1, "hedge_won": 1}
     # fast enough: one request, no hedge
@@ -877,3 +879,122 @@ def test_deep_env_economy_has_no_key():
     env = deep_env({"api_key_env": "CLAUDE_API"}, {"CLAUDE_API": "sk-x", "ANTHROPIC_API_KEY": "sk-y", "PATH": "/bin"}, economy=True)
     assert "ANTHROPIC_API_KEY" not in env
     assert deep_env({"api_key_env": "CLAUDE_API"}, {"CLAUDE_API": "sk-x", "PATH": "/bin"})["ANTHROPIC_API_KEY"] == "sk-x"
+
+
+# ---------- PB-121 (SX12): Settings > Tips > Tip frequency ----------
+def _rate(tmp_path, **extra):
+    eng, _ = _meeting_engine(tmp_path, lambda m, u: '{"skip": true, "reason": "x"}', **extra)
+    return eng
+
+
+def test_tip_frequency_levels_scale_the_orange_gap(tmp_path):
+    assert _rate(tmp_path / "a").rate_s == 45                                     # absent: today's value
+    assert _rate(tmp_path / "b", tip_frequency="normal").rate_s == 45
+    assert _rate(tmp_path / "c", tip_frequency="fewer").rate_s == 90
+    assert _rate(tmp_path / "d", tip_frequency="more").rate_s == 22.5
+    assert _rate(tmp_path / "e", tip_frequency="nonsense").rate_s == 45          # unknown reads as normal
+    assert _rate(tmp_path / "f", tip_frequency="FEWER").rate_s == 90
+
+
+def test_tip_frequency_scales_the_orange_rate_gate(tmp_path):
+    """The rate gate itself: a second non-red tip on a new topic is held or let through by the level."""
+    def held(level, after):
+        eng = _rate(tmp_path / (level + str(after)), tip_frequency=level)
+        eng.last_nonred_emit = 1000.0
+        return eng._rate_diet({"level": "orange", "topic": "a new topic %s" % after}, 1000.0 + after) == "rate"
+    assert held("fewer", 60) and not held("normal", 60)
+    assert held("normal", 30) and not held("more", 30)
+
+
+def _codriver_engine(tmp_path, level):
+    eng, clock = _meeting_engine(tmp_path, lambda m, u: '{"skip": true, "reason": "x"}', answer_any=True, codriver=True,
+                                 tip_frequency=level)
+    assert eng.codriver
+    return eng, clock
+
+
+def test_tip_frequency_scales_the_reflect_gap(tmp_path):
+    """Co-driver reflection cards (not held by the orange rate) follow the level too: 90 s on Normal."""
+    from livetips_m0.transcript import parse_line
+    ln = parse_line("[10:00:10] Other (en): we are thinking about the rollout", 1, "Me")
+
+    def held(level, after):
+        eng, clock = _codriver_engine(tmp_path / (level + str(after)), level)
+        eng.cd_reflect_at, clock["t"] = 1000.0, 1000.0 + after
+        return eng._codriver_gate(ln, {}, {"trigger": "reflect", "topic": "a new topic"}) == "reflect_gap"
+    assert held("fewer", 120) and not held("normal", 120)
+    assert held("normal", 60) and not held("more", 60)
+
+
+def test_tip_frequency_scales_the_primer_gap_and_not_live_questions(tmp_path):
+    """Topic cards follow the level (60 s on Normal); a live question to anyone keeps its own path."""
+    from livetips_m0.transcript import parse_line
+    ln = parse_line("[10:00:10] Other (en): let us talk about pricing", 1, "Me")
+
+    def fired(level, after):
+        eng, clock = _codriver_engine(tmp_path / (level + str(after)), level)
+        eng._run_primer = lambda *a: None
+        eng.cd_primer_at, eng.cd_primer_topics, eng._cd_topic_seen = 1000.0, ["old topic"], "pricing plans"
+        clock["t"] = 1000.0 + after
+        with eng.lock:
+            eng._maybe_primer({"topic": "pricing plans"}, ln)
+        return eng.cd_primer_at == clock["t"]
+    assert not fired("fewer", 90) and fired("normal", 90)
+    assert not fired("normal", 45) and fired("more", 45)
+    eng, _ = _codriver_engine(tmp_path / "q", "fewer")
+    eng.last_nonred_emit = eng.clock()
+    assert eng._rate_diet({"trigger": "question_any", "level": "orange", "topic": "q"}, eng.clock()) != "rate"
+
+
+def test_tip_frequency_levels_change_the_cards_written_on_the_demo_call(tmp_path):
+    """The cards the engine writes, not an attribute: orange tips on new topics, the demo call through each level."""
+    import itertools
+
+    def counts(level):
+        n = itertools.count()
+
+        def resp(model, user):
+            i = next(n)
+            if "ROLE classify" in user:
+                return json.dumps({"need_tip": True, "level": "orange", "trigger": "add_fact", "topic": "topic%d zz%d" % (i, i), "reason": "f"})
+            return json.dumps({"gist": "Fact %d" % i, "level": "orange", "phrase": "Point %d." % i, "topic": "subject%d qq%d" % (i, i)})
+        _, _, tips, _ = run(tmp_path / level, dict(CFG, tip_frequency=level), FakeProvider(resp, ttft=0.01, total=0.02))
+        return len([t for t in tips if t.get("level") != "red"])
+    fewer, normal, more, off = (counts(lv) for lv in ("fewer", "normal", "more", "off"))
+    assert off == 0 < fewer <= normal < more, (fewer, normal, more, off)
+
+
+def test_tip_frequency_off_with_the_codriver_writes_no_card_for_a_question(tmp_path):
+    def resp(model, user):
+        return '{"gist": "Retries ship in 2.4", "phrase": "Retries ship in 2.4.", "level": "orange", "topic": "retries", "heard": "when do retries ship?"}'
+    for level, want in (("off", False), ("normal", True)):
+        eng, clock = _meeting_engine(tmp_path / level, resp, answer_any=True, codriver=True, situation=True, tip_frequency=level)
+        assert eng.codriver
+        _feed(eng, clock, "[10:00:10] Other (en): When do payment retries ship?", 1, 36010.0)
+        _feed(eng, clock, "[10:00:20] Other (en): And what does the rollout look like?", 2, 36020.0)
+        tips, _ = _out(tmp_path / level)
+        assert bool(tips) == want, (level, tips)
+
+
+def test_tip_frequency_off_shows_no_automatic_tips_and_normal_does(tmp_path):
+    _, _, tips, _ = run(tmp_path / "n", dict(CFG, tip_frequency="normal"))
+    assert tips
+    _, _, tips, _ = run(tmp_path / "o", dict(CFG, tip_frequency="off"))
+    assert tips == []
+
+
+def test_tip_frequency_off_still_answers_help_now_and_the_call_switch_wins(tmp_path):
+    def resp(model, user):
+        return '{"gist": "Retries ship in 2.4", "phrase": "Retries ship in 2.4.", "level": "info", "topic": "ask"}'
+    eng, clock = _meeting_engine(tmp_path, resp, situation=False, tip_frequency="off")
+    assert eng.tips_off()
+    eng.on_request("ask", "when do retries ship?")
+    eng.on_request("sos")                                                   # Help Now
+    end = time.monotonic() + 5
+    while time.monotonic() < end and any(not f.done() for f in eng.futures):
+        time.sleep(0.01)
+    tips, _ = _out(tmp_path)
+    assert [t for t in tips if t.get("kind") == "answer"]
+    assert len(tips) >= 2, tips                                             # the typed ask and Help Now both answered
+    eng.tips_set = True                                                    # the Tips switch of the call turns them on
+    assert not eng.tips_off()

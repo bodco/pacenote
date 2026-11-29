@@ -168,6 +168,18 @@ func continueCallPB130() {
     expect(R.pageGoneSteps == [.pageWrite], "PB-130 T13: page_gone gives one normal page write")
     expect(R.afterEndSteps(continued: true, refused: false, partLines: 12, held: true, page: "p", apiAllowed: false).isEmpty,
            "PB-130: a project without the AI permission runs nothing after the call, continued or not")
+    // T32 (merge with main's PB-92 judge and PB-91 quality facts): a call is judged once, the whole call's minutes count
+    expect(R.judgeWholeCall(quality: [:]) && R.judgeWholeCall(quality: ["call": ["minutes": 12]]),
+           "PB-130 T32: part 1 not judged yet (no judge section): the whole call is queued")
+    expect(R.judgeWholeCall(quality: ["judge": ["state": "queued", "stops": 1]]), "PB-130 T32: a part 1 judge cut off by part 2 is queued again")
+    expect(!R.judgeWholeCall(quality: ["judge": ["state": "done", "why": "judged"]])
+           && !R.judgeWholeCall(quality: ["judge": ["state": "not_eligible", "why": "day_cap"]])
+           && !R.judgeWholeCall(quality: ["judge": ["state": "failed"]]),
+           "PB-130 T32: part 1 already judged, skipped or failed: not judged again (one slot, one budget, one call_quality)")
+    expect(R.wholeCallMinutes(partSeconds: 5 * 60 + 30, priorSeconds: 20 * 60 + 40) == 26,
+           "PB-130 T32: a 5.5 min part 2 after 20.7 min of part 1 is a 26 min call for the short-call rule")
+    expect(R.wholeCallMinutes(partSeconds: 90, priorSeconds: nil) == 1 && R.wholeCallMinutes(partSeconds: 1e7, priorSeconds: 0) == 1440,
+           "PB-130 T32: no earlier parts known: this part only; capped at 1440")
 
     // T13c (AC10, 1.7): the fallback page write takes its settings from the snapshot of call A, never from call B
     let snapA = ended

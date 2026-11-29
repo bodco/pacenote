@@ -5,12 +5,13 @@
 """
 import argparse
 import json
+import re
 from pathlib import Path
 from . import call_layout
 
 import yaml
 
-from . import call_language, callinfo
+from . import call_language, callinfo, prompt_additions as PA
 from .oneshot import ask_json, emit
 from .rules import DEFAULT_RULES
 
@@ -46,8 +47,29 @@ def build_user(md: Path) -> str:
         parts.append("MUTUAL ACTION PLAN (sales call; put it in the email as a short list with owners and dates):\n" + "\n".join(plan))
     if open_:
         parts.append("FROM THE MEETING SHEET CHECK (ask or propose these in the email when they fit):\n" + "\n".join(open_))
+    changed = changed_lines(md)
+    if changed:      # PB-55 G5 (flag evidence_store only): the notes' ### What changed, without times and sources
+        parts.append("WHAT CHANGED AGAINST EARLIER CALLS (from project memory; write an update of an existing task as an "
+                     "update, not a new promise; nothing here is agreed unless the transcript says so):\n" + "\n".join(changed))
     parts.append("TRANSCRIPT:\n" + callinfo.transcript_text(md, 60000))
     return "\n\n".join(parts)
+
+
+def changed_lines(md: Path) -> list:
+    """PB-55 G5: the ### What changed lines of the call's notes as short statements, without the time and the Source
+    part (no locators in an email); [] when the notes have none (always with the flag evidence_store off)."""
+    from .callnotes import parse_meeting
+    p = call_layout.place(md.name[:-3].replace(".named", "") + ".notes.md", md.parent)
+    try:
+        notes = p.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    out = []
+    for it in parse_meeting(notes).get("changed") or []:
+        body = re.split(r"\s(?:Source|Джерело):\s", it.get("text") or "")[0].strip()
+        if body and not re.match(r"(?:Maybe the same as|Можливо, те саме)", body):   # a possible match is not for the email
+            out.append("- " + body)
+    return out
 
 
 def sales_plan_lines(md: Path) -> list:
@@ -79,23 +101,27 @@ def picture_lines(sit: dict) -> list:
              + a.get("what", "") for a in sit.get("asks") or [] if a.get("type") != "update"])
 
 
-def draft(md: Path, lang: str = "auto", model: str = "claude-sonnet-5-5", provider=None, lessons: str = "") -> dict:
+def draft(md: Path, lang: str = "auto", model: str = "claude-sonnet-5-5", provider=None, lessons: str = "",
+          store: dict = None) -> dict:
     lang = resolve_language(md, lang)
     r = rules()
     system = r.get("model_prompt", "Write a short follow-up email after a work call.").format(LANG=call_language.language_name(lang))
     if lessons.strip():                       # 0.8.5 (rules/learning.yaml): the PM's recurring corrections
         system += "\n\n" + lessons.strip()
+    system = PA.append(system, "followup", store)      # PB-8: the PM's additions last, after every rule
     obj, usd = ask_json(system, build_user(md), model, 1500, provider)
     obj = obj or {}
     body = str(obj.get("body") or "").replace(chr(0x2014), "-").strip()
     return {"subject": str(obj.get("subject") or "").replace(chr(0x2014), "-").strip(), "body": body, "lang": lang, "cost_usd": usd}
 
 
-def revise(md: Path, current: dict, instruction: str, lang: str = "auto", model: str = "claude-sonnet-5-5", provider=None) -> dict:
+def revise(md: Path, current: dict, instruction: str, lang: str = "auto", model: str = "claude-sonnet-5-5", provider=None,
+           store: dict = None) -> dict:
     """0.8.5: the PM's instruction applied to the current draft (rules/followup.yaml > revise)."""
     lang = resolve_language(md, lang)
     r = rules()
     system = r.get("revise_prompt", "Revise the email as the PM asks.").format(LANG=call_language.language_name(lang))
+    system = PA.append(system, "followup", store)      # PB-8
     user = "CURRENT DRAFT:\nSubject: {}\n\n{}\n\nTHE PM'S INSTRUCTION: {}\n\n{}".format(
         current.get("subject", ""), current.get("body", ""), instruction, build_user(md))
     obj, usd = ask_json(system, user, model, 1500, provider)
@@ -113,12 +139,16 @@ def main(argv=None) -> int:
     ap.add_argument("--draft", type=Path, help="JSON {subject, body}: the draft to revise")
     ap.add_argument("--instruction", default="")
     a = ap.parse_args(argv)
+    store = PA.load()      # PB-8: the additions this run starts with go into the prompt and the stamp
     try:
         if a.instruction and a.draft:
-            emit(dict(revise(a.md, json.loads(a.draft.read_text(encoding="utf-8")), a.instruction, a.lang, a.model), ok=True))
-            return 0
-        lessons = a.lessons.read_text(encoding="utf-8") if a.lessons and a.lessons.exists() else ""
-        emit(dict(draft(a.md, a.lang, a.model, lessons=lessons), ok=True))
+            res = revise(a.md, json.loads(a.draft.read_text(encoding="utf-8")), a.instruction, a.lang, a.model, store=store)
+        else:
+            lessons = a.lessons.read_text(encoding="utf-8") if a.lessons and a.lessons.exists() else ""
+            res = draft(a.md, a.lang, a.model, lessons=lessons, store=store)
+        if a.md.exists():
+            PA.write_stamps(a.md, ("followup",), store)      # PB-8: which prompt wrote the draft or its revision
+        emit(dict(res, ok=True))
     except Exception as e:  # noqa: BLE001
         emit({"ok": False, "error": str(e)[:300]})
         return 1

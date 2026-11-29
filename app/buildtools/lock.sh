@@ -2,8 +2,27 @@
 # Pacenote 0.24.1 (F1): regenerates Resources/python/*.lock (exact versions with SHA-256 hashes, Python 3.13, macOS
 # arm64, wheels only). Run when updating the libraries; the next app release then updates them on every Mac (setup.sh
 # check sees other versions than the lock and Install brings them in line). Needs uv. Python itself: setup.sh PY_*.
+# PB-131: `lock.sh python <3.13.x> <tag>` moves setup.sh's own Python to a new patch of the same minor (a new minor is a
+# deliberate decision, edited by hand with py_supported, the venv and this file's --python-version); the SHA-256 is
+# checked against the release's SHA256SUMS. After an app update every Mac installs it by itself (ComponentRefresher).
 set -eu
 cd "$(dirname "$0")/../Resources/python"
+if [ "${1:-}" = python ]; then
+  v="${2:?usage: lock.sh python <version> <tag>, e.g. lock.sh python 3.13.19 20261201}"; tag="${3:?usage: lock.sh python <version> <tag>}"
+  cur=$(grep -oE '^PY_VERSION="[0-9.]+"' ../setup.sh | cut -d'"' -f2)
+  [ "${v%.*}" = "${cur%.*}" ] || { echo "$v is not a patch of ${cur%.*}: a new minor is a deliberate decision (see the comment above)"; exit 1; }
+  name="cpython-$v+$tag-aarch64-apple-darwin-install_only_stripped.tar.gz"
+  base="https://github.com/astral-sh/python-build-standalone/releases/download/$tag"
+  f=$(mktemp); trap 'rm -f "$f"' EXIT
+  curl -fL --retry 3 -o "$f" "$base/${name//+/%2B}"
+  sha=$(shasum -a 256 "$f" | cut -d' ' -f1); size=$(stat -f%z "$f")
+  curl -fsL "$base/SHA256SUMS" | grep -q "^$sha  $name\$" || { echo "the SHA-256 of $name is not in the release's SHA256SUMS: refused"; exit 1; }
+  sed -i '' -e "s/^PY_VERSION=\"[0-9.]*\"; PY_TAG=\"[0-9]*\"/PY_VERSION=\"$v\"; PY_TAG=\"$tag\"/" \
+            -e "s/^PY_SHA=\"[0-9a-f]*\"; PY_SIZE=[0-9]*/PY_SHA=\"$sha\"; PY_SIZE=$size/" ../setup.sh
+  grep -q "^PY_VERSION=\"$v\"; PY_TAG=\"$tag\"" ../setup.sh && grep -q "^PY_SHA=\"$sha\"; PY_SIZE=$size" ../setup.sh || { echo "setup.sh was not updated"; exit 1; }
+  echo "setup.sh: Python $cur -> $v ($tag), SHA-256 $sha, $size bytes"
+  exit 0
+fi
 C=(--python-version 3.13 --python-platform aarch64-apple-darwin --only-binary :all: --generate-hashes --no-header)
 uv pip compile all.in "${C[@]}" -o /tmp/pacenote-all.lock
 for g in recorder tips voices; do
