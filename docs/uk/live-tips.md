@@ -1836,6 +1836,14 @@ End call? це панель, кнопки якої ніколи не черво�
 Сторінки дзвінків, підготовка, Settings і онбординг (групи 2 до 5) мають теперішні розкладки до своїх кроків. Roadbook
 і Broadsheet виглядають як раніше.
 
+**Стиль за замовчуванням залежить від збірки (0.28.0, PB-152).** Стандартна збірка Pacenote відкривається в Broadsheet;
+інша збірка може обрати свій стиль за замовчуванням (Roadbook, Broadsheet або Volya). Нова установка і конфіг без
+стилю починають зі стилю збірки, і саме біля нього в Settings > General > Appearance стоїть позначка "типовий". Один раз
+після оновлення до 0.28.0 конфіг на Roadbook переходить на стиль збірки, якщо це не Roadbook; стиль, обраний після
+цього (зокрема знову Roadbook), лишається. Mode (Same as the Mac, Light, Dark) не змінюється ніколи. Для розробників:
+`buildtools/bundle.sh` записує `PNDefaultStyle` в Info.plist зі змінної середовища `PACENOTE_DEFAULT_STYLE`
+(`roadbook`, `broadsheet` або `volya`); без неї, а також у `swift run`, це Broadsheet.
+
 **Settings.** Сайдбар має чотири групи: You (Account, General), Calls (Projects, Meeting Sheet, Call recording,
 Transcription), Connections (Integrations, AI) і More (Modules, Components, Usage, Help, About). З 0.25 кожна
 панель показує згори лише необхідне, а решту тримає в одному згорнутому **Advanced** унизу; кожна панель памʼятає,
