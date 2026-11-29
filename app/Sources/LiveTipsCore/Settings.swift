@@ -356,8 +356,8 @@ public struct AppConfig: Codable, Equatable {
     /// PB-121 (SX12): how often automatic tips come: fewer | normal | more | off (Help Now always works).
     public var tipFrequency = "normal"
     /// PB-149 (owner 29.11): Settings > AI > Tips > Agreement check, a card when the other side contradicts an earlier
-    /// agreement. Off by default; off, nothing of the check runs in a call.
-    public var agreementCheck = false
+    /// agreement. On by default; when turned off, nothing of the check runs in a call.
+    public var agreementCheck = true
     /// 2026-10-26 (owner): consent when a recording starts, both off by default. Say: macOS speaks the
     /// message through the speakers so the others hear it via the microphone. Chat: the message is copied
     /// for the meeting chat (paste it with Command-V).

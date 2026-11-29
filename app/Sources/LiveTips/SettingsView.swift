@@ -1064,7 +1064,7 @@ struct SettingsView: View {
                     ForEach(TipFrequency.levels, id: \.self) { Text(L("set.tipFrequency." + $0)).tag($0) }
                 }
                 .help(L("set.tipFrequency.help"))
-                Toggle(L("set.agreementCheck"), isOn: $model.config.agreementCheck)     // PB-149: off by default
+                Toggle(L("set.agreementCheck"), isOn: $model.config.agreementCheck)     // PB-149: on by default
                     .help(L("set.agreementCheck.help"))
                 Toggle(L("set.answerQuestionsToAnyone"), isOn: $model.config.answerAny)
                     .help(L("set.aQuestionAskedTo"))
