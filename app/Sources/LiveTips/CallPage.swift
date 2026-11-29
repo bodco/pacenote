@@ -999,6 +999,13 @@ struct CallPageView: View {
         HStack(spacing: 10) {
             Button("") { tab = "followup" }.keyboardShortcut("i", modifiers: [.command, .option])
                 .frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
+            // PB-130: Continue call, only on the page of the call that can be continued (refreshed every 2 s)
+            TimelineView(.periodic(from: .now, by: 2)) { _ in
+                if let o = CallEngine.shared.continueOffer(page: file, cleanup: false) {
+                    Button(MenuBarPanel.continueTitle(o)) { (NSApp.delegate as? AppDelegate)?.continueCall() }
+                        .buttonStyle(.pnBar).disabled(!MenuBarPanel.continueReady(o)).help(CallEngine.shared.continueTooltip())
+                }
+            }
             Button(L("page.ask")) { MemoryWindow.show(project: proj?.root ?? folderRoot) }
                 .buttonStyle(.pnBar)
             Button(L("page.export")) { exportOpen.toggle() }.buttonStyle(.pnPrimary)

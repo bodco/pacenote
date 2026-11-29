@@ -180,7 +180,10 @@ events:
                  org: org_kind, recording: bool, consent: bool, ready: bool}
   call_ended: {minutes: minutes, tips: count, rated: count, asks: count, cpu_peak: bucket_pct, recorded: bool,
                lines: count, stop_ms: ms,           # 0.24.1 (F7): lines 0 = nothing was recorded; End call to the end
-               brief: brief_kind}                   # PB-89: from the call's sidecar files at its end
+               brief: brief_kind,                   # PB-89: from the call's sidecar files at its end
+               resumed: small}                      # PB-130: parts 2 and later of a continued call (minutes of that part)
+  # PB-130 (Continue call): one per continue of an ended call (no second call_started); n = the continue count
+  call_resumed: {n: small, gap_min: minutes, end_reason: code}
   # 0.24.1 (F6, F7): a start refused by the readiness check, and the recorder's model load at the start of a call
   call_blocked: {reason: code, from: start_from}
   rec_model_load: {seconds: seconds, ok: bool}
@@ -330,6 +333,7 @@ values:
   practice_call.from: [onboarding]
   install_component.step: [python, core, venv, recorder, tips, whisper, localai, voices, claude, codex]
   call_blocked.reason: [base_missing, no_ai, account_tool]
+  call_resumed.end_reason: [end_call, meeting_end, up_next, orphan]     # PB-130: who ended the part before the continue
   org_register_changed.kind: [decision, task, risk]
   org_register_deleted.kind: [decision, task, risk]
   org_change_restored.entity: [card, state, source]

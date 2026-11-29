@@ -117,7 +117,9 @@ agreement_check: >-
   mismatch with what was agreed" only when one item is clearly about it (two content words in common and half of the
   item's; two items as close give no card) and the register says otherwise: its condition was not said and is not
   known as met, it was a target or a proposal while the line says it was agreed, or it names another day of the same
-  kind (a weekday against a weekday, a date against a date). The card has the agreed wording, the condition and its
+  kind (a weekday against a weekday, a date against a date; a slash date "12/5" keeps both readings, month/day
+  and day/month, a dotted one is day.month, and two dates differ only when no reading
+  matches). The card has the agreed wording, the condition and its
   known state (met or open only when exactly one other item is the condition: all of its content words and nothing
   else but handing it over or its owner's name; else not confirmed), a ready reply in the call's output language and
   the sources (the call and its date, the call notes). A line that only names a date and is a question or a request

@@ -249,9 +249,11 @@ def call_date(md: Optional[Path]) -> str:
     return dt.date.today().isoformat()
 
 
-def write_one(a, db: str, sc: dict, ids: dict, title: str, check: bool, by: str = "") -> dict:
+def write_one(a, db: str, sc: dict, ids: dict, title: str, check: bool, by: str = "", similar=()) -> dict:
     title = title.replace(chr(0x2014), "-").strip()[:200]
-    had = notion_links.get(a.call_file, "decisions", title)
+    # PB-130: a continued call's whole list (--from-call) also matches a reworded decision recorded before this run
+    # (similar: those keys); a normal call and a click stay exact
+    had = notion_links.get_similar(a.call_file, "decisions", title, similar)
     if had:
         return {"ok": True, "url": had.get("url"), "id": had.get("id"), "existing": True}
     d = {"date": a.date or call_date(Path(a.call_file) if a.call_file else None), "source": a.source}
@@ -340,7 +342,9 @@ def run(a) -> dict:
     if a.from_call:
         if not md:
             raise RuntimeError("--from-call needs --call-file")
-        done = [write_one(a, db, sc, ids, x["text"], False, x["by"]) for x in call_decisions(md)]
+        items = call_decisions(md)
+        before = notion_links.continued_pool(a.call_file, "decisions", [x["text"] for x in items])
+        done = [write_one(a, db, sc, ids, x["text"], False, x["by"], similar=before) for x in items]
         new = [d for d in done if not d.get("existing")]
         return {"ok": True, "added": len(new), "skipped": len(done) - len(new), "url": new[0]["url"] if new else None}
     if not a.title.strip():

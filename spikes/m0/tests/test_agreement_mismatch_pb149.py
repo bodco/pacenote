@@ -515,6 +515,58 @@ def test_a_line_that_holds_us_still_gives_a_card(line):
     assert ix.check(line)["reason"] == "condition"
 
 
+def test_one_day_in_two_date_formats_is_no_mismatch():
+    """Review r8: "by 12/5" (December 5 for an American client) against due "5.12" gave a "date" card. A slash date
+    keeps both readings (month/day and day/month), a dotted one is day.month: another date
+    is a mismatch only when no reading matches."""
+    def ix(due):
+        return A.Index([{"id": "c-1", "text": "share the pilot schedule with Emily", "status": "open", "call": CALL1,
+                         "due": due}])
+    dec5 = ix("5.12")
+    for same in ("You promised the pilot schedule by 12/5.", "You promised the pilot schedule by 5/12.",
+                 "You promised the pilot schedule by December 5.", "You promised the pilot schedule by 5.12."):
+        assert dec5.check(same) is None, same
+    assert dec5.check("You promised the pilot schedule by 12/6.")["reason"] == "date"
+    assert dec5.check("You promised the pilot schedule by 12.5.")["reason"] == "date"     # dotted: 12 May
+    # an ISO due names no day here: the item's own weekday stays the day ("by Tuesday" against "by Friday")
+    iso = A.Index([{"id": "c-2", "text": "send the API docs by Friday", "status": "open", "call": CALL1,
+                    "due": "2026-12-04"}])
+    assert iso.check("You promised the API docs by Tuesday.")["reason"] == "date"
+    assert ix("25.12").check("You promised the pilot schedule by 12/25.") is None
+    assert A.day_of("by 12/5, that is December 5") == A.day_of("12/5")                 # one day, not several
+    assert A.day_of("Friday") == ("wd", 4) and A.day_of("by 12/5 or 12/6") is None
+
+
+def test_two_copies_with_one_day_in_two_formats_merge(tmp_path):
+    """Review r8: copies of one agreement with due "5.12" and "12/5" on two calls of a series stay one item."""
+    live = tmp_path / "live"
+    for folder, due in (("2026-11-20-weekly-sync", "5.12"), ("2026-11-24-weekly-sync", "12/5")):
+        R.record_call(live / folder, call=folder + "-1000.md", project="orbit", title="Weekly sync", people={},
+                      theirs=[], actions=[{"what": "share the pilot schedule with Emily", "due": due}])
+    ix = A.Index(A.project_items(live))
+    assert len(ix) == 1
+    assert ix.check("You promised the pilot schedule by 12/6.")["reason"] == "date"
+    # a weekday due on one copy and an ISO due on the other: still one item (the text's "by Friday" is the day)
+    other = tmp_path / "b" / "live"
+    for folder, due in (("2026-11-20-weekly-sync", "Friday"), ("2026-11-24-weekly-sync", "2026-12-04")):
+        R.record_call(other / folder, call=folder + "-1000.md", project="orbit", title="Weekly sync", people={},
+                      theirs=[], actions=[{"what": "send the API docs by Friday", "due": due}])
+    assert len(A.Index(A.project_items(other))) == 1
+
+
+def test_a_continued_call_does_not_repeat_part_1s_card(tmp_path):
+    """Review r8 (PB-130 merge): part 2's engine reads part 1's tips file; an agreement card shown in part 1 does not
+    come again for the same item (once a call)."""
+    live = _register(tmp_path)
+    eng, clock = _engine(tmp_path, live)
+    item = next(i for i in R.load(live) if i["text"] == "send the API docs by Friday")
+    part1 = tmp_path / "part1_tips.jsonl"
+    part1.write_text(json.dumps({"kind": "agreement_mismatch", "commitment": item["id"], "topic": item["text"]}) + "\n")
+    eng.seed_from_tips(part1)
+    _feed(eng, clock, "[10:00:05] Other (en): We agreed the API docs would be ready by Friday.", 1, 36005.0)
+    assert _cards(tmp_path)[0] == []
+
+
 def test_a_dotted_date_still_holds_us():
     ix = A.Index([{"id": "c-1", "text": "send the API docs by 12.12", "condition": "if we get the API credentials",
                    "status": "open", "call": CALL1, "due": "12.12"}])

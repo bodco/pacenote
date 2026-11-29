@@ -864,6 +864,44 @@ the system audio (music, videos). One of the three ways above is required.
 
 By hand, without the skill: `touch ~/work/Tools/live-transcriber/control/stop`.
 
+### 6.1 Continue an ended call (the app)
+
+Ended a call too early (End call by mistake, Meet dropped you and Pacenote stopped the call by itself, or a switch
+to Up next did not start the next call)? **Continue call** goes on with the same call and live tips:
+
+- **Where.** In the menu bar panel, under Start a call now, and on the call page of that call, next to Ask. The
+  tooltip says until when. It is offered for 60 minutes after the end and only while no other call has started; any
+  other start (Start call, Up next, a calendar start, End and restart) ends the offer. After an app restart within
+  the 60 minutes it is there only when the call's state could be restored; otherwise it is hidden. A call that was
+  still recording when the app quit or restarted (and was never continued) is not offered. No notice, banner
+  or sound comes from it after any end, also after an automatic stop: only the button. Continue needs the same as a
+  new call: you are signed in (with two-factor setup done when your organization requires it), live tips are in
+  your plan and the Setup parts a call needs are there. It also waits, as a new call does, while another start is
+  running or a background update installs a part of Python, and it is refused when another app on this Mac runs that
+  meeting's call. The Sales qualify reminders keep part 1's pace (none again at once after Continue), and the tip
+  rating of a continued call runs once, over the whole call's minutes.
+- **"Finishing the call…"** (disabled) while the ended part's tips engine finishes (at most 25 s) or while the
+  rebuild of an earlier continue still runs. **"Continuing…"** after the click, until the recorder answers.
+- **One transcript.** Part 2 goes into the same transcript file after one line `--- call continued 14:52:07 ---`
+  (in the window language); the tips file and the other call files continue. The tips window opens on the same call;
+  its call timer counts from the start of part 2.
+- **Tips on part 2 only.** The tips engine reads part 1 as context (what was said, the cards, the Sales state), but
+  no tip, card or answer is started by a part 1 line again.
+- **One result at the second end.** The notes are written again over the whole call; the Notion meeting page is
+  updated in place (one Pacenote section, one transcript sub-page with the whole transcript; the old sub-page goes to
+  the Notion trash); decisions, risks and tasks of part 1 are not added again, also when part 2 words them a little
+  differently (a normal call keeps the exact match, so two different decisions never merge; one part 1 item is matched
+  to one item only, so a new part 2 decision that looks like a part 1 one still gets its own page); the server keeps one call
+  with the recorded time of both parts (without the gap). If the Notion page of part 1 was deleted or is in the trash,
+  one new page is written as for a normal call.
+- **Recording.** A recording made during part 2 is a separate file, named "(part 2)" in Drive (for example
+  `2026-11-26 14.52 Weekly sync (part 2).mp4`, the time its recording started). Parts are never stitched.
+- The automatic add of part 1's tasks, risks and decisions waits when you continue before it ran, and runs once
+  after the whole call.
+- **A long part 2 or a restart.** Part 2 may run past the 60 minutes: part 1 is kept until part 2 has ended, so the
+  second end still covers the whole call. If part 2 stopped while Pacenote was closed, its second end runs when
+  Pacenote starts again.
+
 ---
 
 ## 7. What happens after the call
@@ -1343,7 +1381,8 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   ("share the API credentials", done or still open); an item that only shares its words ("rotate the API
   credentials on staging") says nothing, and the card says not confirmed. It comes when the condition was not said
   and is not known as met, when the item was only a target or a "we will try" while they say it was agreed, or
-  when they name another weekday or date than the register with "by" or "until" ("by Tuesday"). A question or a
+  when they name another weekday or date than the register with "by" or "until" ("by Tuesday"). One day written two ways is no mismatch: "12/5"
+  reads as December 5 or 12 May, so it matches "5.12" and "December 5"; "5.12" with a dot is day.month. A question or a
   request ("Can you send the API docs by Friday?") gives no card, nor does their own promise or someone else's ("I'll
   review the API docs by Friday", "Emily will review it by Friday"): a date without "we agreed" counts only when it
   is on you (addressed to you, needed, expected or due: "We need the API docs by Friday"). "We agreed" holds you only
@@ -1360,7 +1399,7 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   (the earliest one that said the condition, else the day, else the earliest). Where the call writes its own
   tasks and ticks does not change. Another client's agreement never
   shows: an item of a known client counts only on that client's call. The card keeps the brief's rules (a reply the
-  brief would cut in part is left out whole) and Tip frequency (Off: no card) and comes at most once per item a call. Setting `agreement_check: false` in the
+  brief would cut in part is left out whole) and Tip frequency (Off: no card) and comes at most once per item a call, also over both parts of a continued call. Setting `agreement_check: false` in the
   engine config turns it off.
 - **One task across calls (GraphRAG G1, PB-51).** When the notes of a later call name a task the register already
   holds, the engine joins it to the older item instead of adding a new one, in this order: the same Notion page or

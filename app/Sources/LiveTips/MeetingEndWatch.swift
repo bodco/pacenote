@@ -89,6 +89,7 @@ final class MeetingEndWatch {
         done = true
         UsageLog.log("meeting_end", ["action": "stop"])
         AppLog.app("meeting end: stopping the call")
+        CallEngine.shared.endReason = "meeting_end"     // PB-130: the call can be continued (no notice from this)
         CallEngine.shared.stop()
     }
 

@@ -223,13 +223,26 @@ def grounded(condition: str, lines: List[str], share: float = 0.6) -> bool:
 
 
 def day_of(text: str) -> Optional[tuple]:
-    """("wd", 0..6) for a weekday, ("dm", day, month) for a date, None when the text names neither or several."""
-    found = set()
-    for m in DAY_RX.finditer(text or ""):
-        d = _norm_day(m.group(0))
-        if d:
-            found.add(d)
-    return next(iter(found)) if len(found) == 1 else None
+    """("wd", 0..6) for a weekday, ("dm", {(day, month), ...}) for a date with every reading it can have, None when
+    the text names neither or several days."""
+    found: List[tuple] = []
+    for d in (_norm_day(m.group(0)) for m in DAY_RX.finditer(text or "")):
+        if d and not any(same_day(d, f) for f in found):
+            found.append(d)
+    return found[0] if len(found) == 1 else None
+
+
+def same_day(a: Optional[tuple], b: Optional[tuple]) -> bool:
+    """The same weekday, or two dates with a reading in common: "12/5" (December 5 in the US, 12 May elsewhere) is the
+    same day as "5.12" and as "December 5", never another day than either."""
+    if not a or not b or a[0] != b[0]:
+        return False
+    return a[1] == b[1] if a[0] == "wd" else bool(a[1] & b[1])
+
+
+def _dm(readings: set) -> Optional[tuple]:
+    ok = frozenset((d, m) for d, m in readings if 1 <= d <= 31 and 1 <= m <= 12)
+    return ("dm", ok) if ok else None
 
 
 def _norm_day(s: str) -> Optional[tuple]:
@@ -237,15 +250,18 @@ def _norm_day(s: str) -> Optional[tuple]:
     for k, v in WEEKDAYS.items():
         if s.startswith(k):
             return ("wd", v)
-    m = re.match(r"(\d{1,2})[./](\d{1,2})", s)
+    m = re.match(r"(\d{1,2})([./])(\d{1,2})", s)
     if m:
-        return ("dm", int(m.group(1)), int(m.group(2)))
+        a, b = int(m.group(1)), int(m.group(3))
+        # "5.12" is day.month (the Ukrainian and European way); "12/5" is month/day in the US and day/month elsewhere,
+        # so a slash date keeps both readings and differs from another date only when no reading matches
+        return _dm({(a, b), (b, a)} if m.group(2) == "/" else {(a, b)})
     m = re.match(r"(\d{1,2})\s+([a-z]{3})", s) or re.match(r"([a-z]{3})\w*\s+(\d{1,2})", s)
     if m:
         a, b = m.groups()
         day, mon = (a, b) if a.isdigit() else (b, a)
         if mon[:3] in MONTHS:
-            return ("dm", int(day), MONTHS[mon[:3]])
+            return _dm({(int(day), MONTHS[mon[:3]])})
     return None
 
 
@@ -336,7 +352,7 @@ def _merge_copies(items: List[dict]) -> List[dict]:
     for _nc, _nd, _w, it, cond, day, kind, key in rows:
         kept = None
         if key[2]:
-            kept = next((g for g in groups.get(key, ()) if _fits(g[1], cond) and _fits(g[2], day)
+            kept = next((g for g in groups.get(key, ()) if _fits(g[1], cond) and (not g[2] or not day or same_day(g[2], day))
                          and _fits(g[3], kind)), None)
         if kept is None:
             merged = dict(it)
@@ -436,7 +452,7 @@ class Index:
             reason = "condition"
         elif agreed and (e["kind"] == "target" or it.get("modality") == "tentative" or it.get("status") == "proposal"):
             reason = "target"
-        elif said_day and e["day"] and said_day[0] == e["day"][0] and said_day != e["day"]:
+        elif said_day and e["day"] and said_day[0] == e["day"][0] and not same_day(said_day, e["day"]):
             reason = "date"
         if not reason:
             return None

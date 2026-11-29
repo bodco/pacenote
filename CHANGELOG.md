@@ -12,18 +12,39 @@ Pacenote. Earlier versions are described in the commit messages and in
   one card "Possible mismatch with what was agreed" ("Можлива розбіжність з домовленістю"): the agreed wording, the
   condition and whether it is known as met, a ready reply in the call's output language and the sources (the call
   and its date, the call notes). It comes for an unsaid condition, a target or "we will try" taken as a promise, or
-  another weekday or date ("by Tuesday"); no card for a question or a request, for their own promise or someone
+  another weekday or date ("by Tuesday"; one day in two formats, "12/5" and "5.12", is the same day); no card for a question or a request, for their own promise or someone
   else's ("I'll review the API docs by Friday", "As agreed, I will send you the API docs": a date alone counts only
   when it is on you), for a plain "you said" with nothing binding ("You said the API docs look fine"), for an opinion ("We agreed the API docs are useful") or a denied agreement ("I don't think we agreed ..."), when it matches or nothing is found,
   never an invented condition. A condition is written only when the call said most of its words, and it shows as met
   or not met yet only when one register item is that condition (else "not confirmed"). The lookup is on your Mac
-  with no AI request; the card keeps the brief's rules and Tip frequency and comes once per item a call, and cards
+  with no AI request; the card keeps the brief's rules and Tip frequency and comes once per item a call (also over both parts of a continued call), and cards
   about two different items both show. The check reads every register of the project (`live/commitments.jsonl` and
   each call folder's), so with call folders an item of an earlier call is found too, and an item done or dropped in
   any of them gives no card; the same agreement recorded on two calls of a series counts once, so it still gives its
   card; where a call writes its tasks and ticks is unchanged.
   Analytics counts it as `agreement_mismatch` (shown, Said it, rated). Not yet: project memory documents as a source
   and the condition in the evidence store.
+- **Continue an ended call with live tips (PB-130).** A call ended too early (End call by mistake, Meet dropped you
+  and Pacenote stopped it by itself, or an Up next switch that did not start the next call) can be continued for 60
+  minutes, while no other call has started: Continue call in the menu bar panel and on that call's page. Part 2 goes
+  into the same transcript after a `--- call continued HH:MM:SS ---` line, the tips engine reads part 1 as context
+  only (no tip again on a part 1 line), the recorder does not repeat part 1's window commands (a pause, a language
+  switch, SOS), a fresh tips window opens with part 1's tips as history (part 1's ended window is not
+  reused), the tips window timer counts from part 2, and the second end rebuilds once
+  over the whole call: one set of notes, the same Notion page updated in place (one section, one transcript sub-page,
+  the old one to the Notion trash), decisions, risks and tasks not added twice (a new part 2 decision that looks like
+  a part 1 one still gets its own page), one server call with the recorded time
+  of both parts, analytics with `call_resumed`. A part 2 recording is a separate "(part 2)" file in Drive. No notice
+  after any end, only the button; after an app restart within the hour it is offered when the call's state could be
+  restored (not for a call that was still recording when the app quit or restarted). A restart during part 2 still
+  sends the server the recorded time of both parts. A part 2 that runs past the hour keeps part 1 for the rebuild,
+  and one that stopped while the app was closed is finished at the next launch. Continue asks for the same as a new call: signed in (with two-factor setup when the organization
+  requires it) and the live tips plan open; otherwise it is refused with the same reason. Like a new call it also
+  waits while another start or a background Python update runs, and it is refused when another app on this Mac runs
+  that meeting's call. The Volya menu bar panel has the button too. The Sales qualify reminders keep part 1's pace
+  (no reminder again at once after Continue), and the tip rating of a continued call runs once, over the whole
+  call's minutes. A call that is never
+  continued works as before.
 - **The standard build opens in Broadsheet (PB-152).** The default style is now a build setting: the standard Pacenote
   build starts on Broadsheet, another build can start on Roadbook or Volya. A fresh install and a config without a
   style take the build's style, and the default tag in Settings > General > Appearance sits on it. Once, after this

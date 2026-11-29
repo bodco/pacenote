@@ -128,6 +128,9 @@ public struct RecordingMeta: Codable, Equatable {
         /// 0.11.0 (B7b): the Drive folder the copy went to and "my_drive" | "shared_drive" (from the file's driveId).
         public var driveFolderID: String = ""
         public var driveKind: String = ""
+        /// PB-130: the call part (2, 3, ...) of a recording made after Continue call; nil for a call never continued and in
+        /// older metas. The Drive name follows it (RecordingNames).
+        public var callPart: Int? = nil
         public init(file: String, kind: String, source: String = "", started: Date) {
             self.file = file; self.kind = kind; self.source = source; self.started = started
         }
@@ -143,6 +146,7 @@ public struct RecordingMeta: Codable, Equatable {
             bytes = (try? c.decodeIfPresent(Int64.self, forKey: .bytes)) ?? nil ?? 0
             driveID = s(.driveID); driveLink = s(.driveLink); driveAccount = s(.driveAccount); driveError = s(.driveError)
             driveFolderID = s(.driveFolderID); driveKind = s(.driveKind)
+            callPart = (try? c.decodeIfPresent(Int.self, forKey: .callPart)) ?? nil
         }
         /// driveError value when the saved Drive folder is gone (deleted, in the trash, no access): the call page offers
         /// Create a new folder instead of a retry.

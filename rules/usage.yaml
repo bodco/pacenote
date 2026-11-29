@@ -15,6 +15,7 @@ setting:
 events:
   call_started: [type, sales, has_brief]
   call_ended: [minutes]
+  call_resumed: [n]               # PB-130: an ended call continued
   prepare_run: [type, source, seconds]
   prepare_again: []
   presentation_mode_on: []

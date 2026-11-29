@@ -43,9 +43,11 @@ def call_risks(md: Path) -> list:
     return read(md)["risks"]
 
 
-def write_one(a, db: str, sc: dict, ids: dict, title: str) -> dict:
+def write_one(a, db: str, sc: dict, ids: dict, title: str, similar=()) -> dict:
     title = title.replace(chr(0x2014), "-").strip()[:200]
-    had = notion_links.get(a.call_file, "risks", title)
+    # PB-130: a continued call's whole list (--from-call) also matches a reworded risk recorded before this run
+    # (similar: those keys); a normal call and a click stay exact
+    had = notion_links.get_similar(a.call_file, "risks", title, similar)
     if had:
         return {"ok": True, "url": had.get("url"), "id": had.get("id"), "existing": True}
     props = risk_props(sc, title, ids, a.project_name, a.workspace_value)
@@ -81,7 +83,8 @@ def main(argv=None) -> int:
             return 0
         sc = risk_schema(db)
         if a.from_call:
-            done = [write_one(a, db, sc, ids, t) for t in titles]
+            before = notion_links.continued_pool(a.call_file, "risks", titles)
+            done = [write_one(a, db, sc, ids, t, similar=before) for t in titles]
             new = [d for d in done if not d.get("existing")]
             res.update(ok=True, added=len(new), skipped=len(done) - len(new), url=new[0]["url"] if new else None)
         else:

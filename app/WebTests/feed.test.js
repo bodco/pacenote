@@ -936,6 +936,14 @@ test('0.27.2: the call is ending from End call until the recorder stops', () => 
   assert.strictEqual(c.ending, false); assert.strictEqual(c.state, 'ended');
 });
 
+test('PB-130: the call timer of a continued call counts from resumed_at, a normal call from started_at', () => {
+  const { f } = make();
+  f.status = { state: 'recording', started_at: '2026-11-26T14:30:00+00:00' };
+  assert.strictEqual(f.state().call.startedAt, Date.parse('2026-11-26T14:30:00+00:00'));
+  f.status = { state: 'recording', started_at: '2026-11-26T14:30:00+00:00', resumed_at: '2026-11-26T15:10:00+00:00' };
+  assert.strictEqual(f.state().call.startedAt, Date.parse('2026-11-26T15:10:00+00:00'));
+});
+
 // PB-102: the Meeting Sheet's Verbatim blocks reach the window as one list, the text exactly as copied
 test('PB-102: verbatim blocks replace the earlier list, keep the text exactly and never become cards', () => {
   const { f, get } = make();

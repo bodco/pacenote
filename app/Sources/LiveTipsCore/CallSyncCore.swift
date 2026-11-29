@@ -145,6 +145,13 @@ public enum CallSync {
     public static func statePath(transcript t: String) -> String { CallLayout.sidecar(stem(t), ".sync.json") }
     public static func sheetPath(transcript t: String) -> String { CallLayout.sidecar(stem(t), ".sheet.json") }
 
+    /// PB-130: the call's duration for the server. A continued call sends its recorded time (the parts without the gaps,
+    /// kept in CallHistory so every later sync sends the same); any other call keeps today's first-to-last-line span.
+    public static func durationS(recordedSeconds: Double?, minutes: Double?, start: Date, end: Date?) -> Int {
+        if let r = recordedSeconds { return Int(r.rounded()) }
+        return minutes.map { Int($0 * 60) } ?? end.map { Int($0.timeIntervalSince(start)) } ?? 0
+    }
+
     /// "<device>-<file stem>": the same call from two Macs stays two calls, a repeat from one Mac stays one.
     public static func clientCallID(device: String, transcript: String) -> String {
         let base = ((stem(transcript) as NSString).lastPathComponent)
