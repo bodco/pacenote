@@ -110,6 +110,12 @@ OPINION_RX = re.compile(r"(?<!\w)(?:is|are|was|were|looks?|seems?|sounds?)\s+(?:
 SELF_AFTER_UK_RX = re.compile(r"(?<!\w)(?:я\s+(?!(?:чекаю|очікую|хочу|потребую|прошу|отримаю)\b)\w+[ую]|"
                               r"ми\s+(?!(?:чекаємо|очікуємо|хочемо|потребуємо|просимо|отримаємо)\b)"
                               r"\w+(?:емо|ємо|имо|їмо))(?!\w)", re.I)
+# a denied marker ("I don't think we agreed ...", "We did not agree ...", "Не думаю, що ми домовлялись", "ми не
+# домовлялись"): a negation right before it, with only "think", "that", "we" and the like between ("The API docs are
+# not ready and you promised them" is no denial)
+NEG_BEFORE_RX = re.compile(r"(?<!\w)(?:don['ʼ’]t|do\s+not|doesn['ʼ’]t|does\s+not|didn['ʼ’]t|did\s+not|not|never|не|ніколи)"
+                           r"(?:\s+(?:think|believe|recall|remember|that|we|you|ever|really|думаю|пам['ʼ’]ятаю|що|ми|ви),?)"
+                           r"{0,3}\s+$", re.I)
 THANKS_RX = re.compile(r"(?<!\w)(?:thank\s+you|thanks|дякую(?:\s+вам)?)(?!\w)", re.I)
 # the words around a condition's own when another register item IS that condition ("share the API credentials" is
 # the condition "if we get the API credentials"): handing it over, nothing else
@@ -166,6 +172,8 @@ def _agreed(text: str) -> bool:
         for m in ASSERT_RX.finditer(s):
             if SELF_AGREED_RX.match(s, m.start()) or any(o.start() <= m.start() < o.end()
                                                          for o in SELF_AGREED_RX.finditer(s)):
+                continue
+            if NEG_BEFORE_RX.search(s[:m.start()]):
                 continue
             rest = s[m.end():]
             if WEAK_RX.match(s, m.start()) and not (DATE_ASSERT_RX.search(s) or BIND_RX.search(rest)):

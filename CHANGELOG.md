@@ -14,13 +14,22 @@ Pacenote. Earlier versions are described in the commit messages and in
   and its date, the call notes). It comes for an unsaid condition, a target or "we will try" taken as a promise, or
   another weekday or date ("by Tuesday"); no card for a question or a request, for their own promise or someone
   else's ("I'll review the API docs by Friday", "As agreed, I will send you the API docs": a date alone counts only
-  when it is on you), for a plain "you said" with nothing binding ("You said the API docs look fine"), for an opinion ("We agreed the API docs are useful"), when it matches or nothing is found,
+  when it is on you), for a plain "you said" with nothing binding ("You said the API docs look fine"), for an opinion ("We agreed the API docs are useful") or a denied agreement ("I don't think we agreed ..."), when it matches or nothing is found,
   never an invented condition. A condition is written only when the call said most of its words, and it shows as met
   or not met yet only when one register item is that condition (else "not confirmed"). The lookup is on your Mac
   with no AI request; the card keeps the brief's rules and Tip frequency and comes once per item a call, and cards
   about two different items both show.
-  Analytics counts it as `agreement_mismatch` (shown, Said it, rated). Not yet: project memory documents as a source
+  Analytics counts it as `agreement_mismatch` (shown, Said it, rated). Fixed on the way: with call folders the live
+  run read and wrote the commitments register inside the call's folder, so it found no earlier items (open
+  commitments in the prompt included); it now uses the project's `live/commitments.jsonl`, the one Tracker shows.
+  Items a call wrote into its own folder since the call folders came stay there. Not yet: project memory documents as a source
   and the condition in the evidence store.
+- **The standard build opens in Broadsheet (PB-152).** The default style is now a build setting: the standard Pacenote
+  build starts on Broadsheet, another build can start on Roadbook or Volya. A fresh install and a config without a
+  style take the build's style, and the default tag in Settings > General > Appearance sits on it. Once, after this
+  update, a config on Roadbook moves to the build's style (Broadsheet in the standard build); pick Roadbook again and
+  it stays. Light, Dark or Same as the Mac never changes. Each style looks as before. For builders:
+  `PACENOTE_DEFAULT_STYLE` (roadbook, broadsheet, volya) in `bundle.sh` writes `PNDefaultStyle` into Info.plist.
 - **Calls package 0.2.0: calendar, brief freshness, call end and sync, AI routes (PB-145 stage 2).** The shared
   package another Mac app builds on now also has: the calendar of the day a host app gives, with meeting ids in
   Pacenote's format (a Google event is "g:" + its id + "@" + its start), so both apps see and lock the same meeting;
@@ -32,6 +41,15 @@ Pacenote. Earlier versions are described in the commit messages and in
   AI order (Settings > AI), its brief freshness and its Home "prepared" rules now come from the package unchanged,
   and the notes after a call write one line to the app log saying which AI wrote them. The sample host app uses the
   calendar, the routes and the call end. The package README (English and Ukrainian) and its CHANGELOG describe 0.2.0.
+- **Project memory in call preparation: an optional rerank, off by default (PB-150).** Behind the flag
+  `evidence_store`. With the team setting `rules/evidence.yaml` `prep.rerank: true` (a preparation request's
+  `features.evidence_rerank`, true or false, wins over it; the app does not send that key yet) the related evidence
+  is ordered by how close each item is to the call before the block is cut to its size, on your Mac with the bundled
+  embedding model and the vectors already stored, with no AI request and never during a call. Without the model or
+  the vectors the order stays as before. On the G0/G3 benchmark with vectors it did not help (hop facts 9 of 9
+  became 8 of 9, v1 stayed 19 of 20, 5.8 ms p95 for the step; one unsaved run per side), so it is off by default
+  and nothing changes for you. The rerank moves an item by at most 0.45 of a rank point, so items more than 0.9
+  apart never swap; closer ones can, whatever their kind. The benchmark has `--prep-vectors` and `--rerank on|off` to measure it.
 - **Calls package, first slice: one call per meeting also across apps (PB-145 stage 1).** A new versioned Swift
   package, `Packages/PacenoteCalls` (version 0.1.0, its own CHANGELOG, README in English and Ukrainian), holds the
   call parts another Mac app uses with the same implementation: what a host app provides (storage root, user, org,

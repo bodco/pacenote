@@ -505,12 +505,18 @@ class LiveRun:
                 "spent_usd": round(eng.budget.call_spent, 4) if eng.budget else None}
 
 
+def register_dir_for(md) -> Path:
+    """The project's commitments register is live/commitments.jsonl (rules/call_layout.yaml > stays_in_live, Tracker),
+    also when the transcript sits in a call folder live/<YYYY-MM-DD>-<slug>/ (PB-149: it was read and written there)."""
+    return call_layout.live_folder(md)
+
+
 def run(cfg, md: Path, out: Path, status: Path = None, idle_min: float = 6.0, poll_s: float = 0.15,
         from_start: bool = False, provider=None, max_s: float = None, inbox: Path = None, state_dir: Path = None):
     out.mkdir(parents=True, exist_ok=True)
     wait_for(md)
     if cfg.get("variant") == "app":           # Pacenote 0.8: the register next to the transcript
-        cfg.setdefault("register_dir", str(md.parent))
+        cfg.setdefault("register_dir", str(register_dir_for(md)))
     cfg.setdefault("call_md", str(md))         # 0.8.7: the Sales summary goes next to the transcript
     eng, stem = build_engine(cfg, md, out, now_sod, provider)
     (call_layout.sidecar(out / stem, ".app.run.json")).write_text(json.dumps(run_info(

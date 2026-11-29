@@ -270,9 +270,28 @@ public struct AppConfig: Codable, Equatable {
     public var stealthDefault = true
     public var showInDock = true
     public var appearance = "system"       // 0.9.6 (owner): system | light | dark, Settings > General (the mode)
-    /// Redesign block 1 (2026-11-18): roadbook | broadsheet | volya (PB-74), Settings > General > Appearance. The Pacenote build
-    /// starts on Roadbook; an unknown value reads as the default (PNStyle in the app); "classic" reads as Roadbook (theme pass, 19.11).
-    public var appearanceStyle = "roadbook"
+    /// Redesign block 1 (2026-11-18): roadbook | broadsheet | volya (PB-74), Settings > General > Appearance.
+    /// PB-152 (0.28.0): a fresh config, a config without a style and "classic" (theme pass, 19.11) read as the build's
+    /// default (PNDefaultStyle in Info.plist, AppConfig.buildDefaultStyle).
+    public var appearanceStyle = AppConfig.buildDefaultStyle
+    /// PB-152 (0.28.0): the one-time move from Roadbook to the build default ran on this config (an older config has no key).
+    public var appearanceStyleBuildPass = true
+    /// PB-152: the styles a build may default to (bundle.sh PACENOTE_DEFAULT_STYLE).
+    public static let buildStyles = ["roadbook", "broadsheet", "volya"]
+    /// PB-152: the Info.plist value read as a default style; missing or unknown (swift run, CoreChecks) is Broadsheet.
+    public static func defaultStyle(plist value: Any?) -> String {
+        if let s = value as? String, buildStyles.contains(s) { return s }
+        return "broadsheet"
+    }
+    /// PB-152: this build's default style (Info.plist PNDefaultStyle, written by bundle.sh).
+    public static let buildDefaultStyle = defaultStyle(plist: Bundle.main.object(forInfoDictionaryKey: "PNDefaultStyle"))
+    /// PB-152: the style a decoded config ends on. nil (no key) and "classic" take the build default; once per config
+    /// (passDone false) Roadbook moves to the build default when that is not Roadbook. Any other value is kept as is.
+    public static func resolvedStyle(stored: String?, passDone: Bool, buildDefault: String) -> String {
+        guard let s = stored, s != "classic" else { return buildDefault }
+        if !passDone && s == "roadbook" { return buildDefault }
+        return s
+    }
     public var floatingCallControls = true
     /// Theme pass stage 4 (2026-11-19): how live tips show during a call. "window" is the tips window as before,
     /// "card" is the compact card under the camera (one tip at a time, Expand opens the window). Unknown reads as "window".
@@ -383,10 +402,14 @@ public struct AppConfig: Codable, Equatable {
         stealthDefault = (try? c.decode(Bool.self, forKey: .stealthDefault)) ?? d.stealthDefault
         showInDock = (try? c.decode(Bool.self, forKey: .showInDock)) ?? d.showInDock
         appearance = (try? c.decode(String.self, forKey: .appearance)) ?? d.appearance
-        appearanceStyle = (try? c.decode(String.self, forKey: .appearanceStyle)) ?? d.appearanceStyle
-        // Theme pass (19.11, owner): Classic left the style picker; whoever was on it moves to Roadbook at the next start.
+        // Theme pass (19.11, owner): Classic left the style picker; whoever was on it moves to the default at the next start.
         // The Classic look itself stays in the code (PNStyle.classic) for the shot modes.
-        if appearanceStyle == "classic" { appearanceStyle = d.appearanceStyle }
+        // PB-152 (0.28.0): once per config, Roadbook moves to the build default (Broadsheet in the standard build); a style
+        // picked after that is kept. The mode (appearance) is never touched.
+        appearanceStyle = AppConfig.resolvedStyle(stored: try? c.decode(String.self, forKey: .appearanceStyle),
+                                                  passDone: (try? c.decode(Bool.self, forKey: .appearanceStyleBuildPass)) == true,
+                                                  buildDefault: d.appearanceStyle)
+        appearanceStyleBuildPass = true
         floatingCallControls = (try? c.decode(Bool.self, forKey: .floatingCallControls)) ?? d.floatingCallControls
         tipsWindowMode = (try? c.decode(String.self, forKey: .tipsWindowMode)) ?? d.tipsWindowMode
         if !AppConfig.tipsWindowModes.contains(tipsWindowMode) { tipsWindowMode = d.tipsWindowMode }

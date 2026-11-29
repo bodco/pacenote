@@ -6,6 +6,10 @@ HERE="$(cd "$(dirname "$0")/.." && pwd)"
 VER="${1:-0.0.1}"; BUILD="${2:-1}"; IDENT="${3:--}"
 BUNDLE_ID="${LIVETIPS_BUNDLE_ID:-io.github.example.livetips}"
 SCRATCH="${LIVETIPS_SCRATCH:-$HOME/Library/Caches/livetips-build}"
+# PB-152 (0.28.0): the style a fresh install opens in (Settings > General > Appearance); the standard build is Broadsheet,
+# another build sets PACENOTE_DEFAULT_STYLE (roadbook | broadsheet | volya). The app reads PNDefaultStyle.
+DEFAULT_STYLE="${PACENOTE_DEFAULT_STYLE:-broadsheet}"
+case "$DEFAULT_STYLE" in roadbook|broadsheet|volya) ;; *) echo "PACENOTE_DEFAULT_STYLE must be roadbook, broadsheet or volya, not '$DEFAULT_STYLE'"; exit 1;; esac
 cd "$HERE" && swift build -c release --scratch-path "$SCRATCH"
 APP="${LIVETIPS_APP_OUT:-$SCRATCH}/LiveTips.app"
 rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
@@ -105,6 +109,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <key>CFBundleShortVersionString</key><string>$VER</string>
 <key>CFBundleVersion</key><string>$BUILD</string>
 <key>LSMinimumSystemVersion</key><string>14.4</string>
+<key>PNDefaultStyle</key><string>$DEFAULT_STYLE</string>
 $SPARKLE_KEYS
 <key>NSCalendarsFullAccessUsageDescription</key><string>Pacenote reads your calendars to suggest and prepare the right call. It never changes them.</string>
 <key>NSCalendarsUsageDescription</key><string>Pacenote reads your calendars to suggest and prepare the right call. It never changes them.</string>

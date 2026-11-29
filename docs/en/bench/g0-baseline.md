@@ -576,6 +576,53 @@ facts in the block) stays 0.
 No hop chain was reworked: every chain starts at a person on the invite or at an entity the call's note names, which
 a real request would rank as a seed.
 
+## PB-150: rerank of the related evidence before the cut (2026-11-28, off by default)
+
+`related.select` can now reorder its candidates between its sort and its cut (`evidence/rerank.py`): each item moves
+by the cosine of the call's query vector with the stored bge-m3 vectors of its snippets (a claim or an edge takes the
+best of all its passing quotes, also ones the block does not show), by at most half of `rerank_weight` (0.9) up or down. The selection's ranks are not
+tiered (seed, hop1 and hop2 start at 3, 2 and 1 and get recency, open, confirmation and derived bonuses on top), so
+two items more than 0.9 apart never swap, and closer items can, whatever their kind: a hop1 item can pass a seed
+claim that was less than 0.9 above it. It runs locally, makes no new model call (it reuses the text search's query vector) and keeps the order
+when there is no query vector, no stored vectors or an error. Setting: `rules/evidence.yaml` `prep.rerank` (false) and
+a request's `features.evidence_rerank` (true or false), which wins (the app does not send that key yet).
+
+The gate numbers are measured without vectors, so the rerank has nothing to work with there and changes nothing. To
+measure it, `--prep-vectors` builds the prep project with bge-m3 vectors (`G0_BGE_M3_DIR`) and selects with the query
+vector on; `--rerank on|off` sets the rerank for that run. Both runs below were made one after the other in one
+session, `--variant C --set small --prep-vectors`, and were not saved, so the table is not backed by a results file
+yet. The bench needs the bge-m3 folder, which is not under the app's support folder on every machine; to reproduce
+and save both runs:
+
+```
+G0_BGE_M3_DIR=<folder with model_quantized.onnx and tokenizer.json> python3 bench/g0/run.py --variant C --set small --prep-vectors --rerank off --tag pb150-off
+G0_BGE_M3_DIR=<same folder> python3 bench/g0/run.py --variant C --set small --prep-vectors --rerank on --tag pb150-on
+```
+
+The numbers, one run per side:
+
+| Rerank | C hop facts (build) | v1 prep facts A/B/C | B hop facts (build) | C selection hop facts | C selection p95 ms | Rerank step p95 ms | 12.4 gate |
+|---|---:|---:|---:|---:|---:|---:|---|
+| off | 9/9 | 16/19/19 of 20 | 3 | 4/9 | 145.5 | - | PASS |
+| on | 8/9 | 16/19/19 of 20 | 3 | 3/9 | 157.8 | 5.8 | FAIL: PM choices hold (row 3) |
+
+The rerank lowers the hop line (9 to 8), and v1 stays at 19, so it fails the rule for turning it on (no drop, at least
+one gain). It stays **off by default**. The step itself cost 5.8 ms p95 (one run), well within +30% of the
+selection. The failed PM line is coverage, not privacy: in `pm-only-there` the fact is no longer in the block before
+the untick (its precondition), and in `pm-also-elsewhere` the copy that should stay from `security-calendar.md` is
+cut. Every "hidden" check held, and the item untick (`pm-item`) passes. Why it does not help here: the gold's hop
+facts are built so the call's words never reach them (`words_reach_no_hop_fact`), and a similarity to the call's
+words works against facts that are related only through the graph. A snippet vector also covers a whole passage, not
+the one claim. Measured on the small set only, one run per side, with one weight (0.9); the scale set with vectors
+was not run. Ideas not tested yet: a cross-encoder that scores the claim text itself, or a rerank of the passages
+section only. Neither is bundled (follow-up).
+
+Found on the way: this is the first run on this machine with the bge-m3 model, and the gold v2 "vectors" rows (the
+live search with vectors) fail the S2 gate: 15 of 39 rows, hop rate 0%, 20 client leaks ("data migration"), evidence
+recall 25%. Before, the model folder was missing and that mode was recorded as skipped. This change does not touch
+that code path, but the run was not repeated on main; it may be a broken vectors run rather than real leaks. It needs
+its own task to check.
+
 ## PB-73: client scope after the call (variant A, 2026-11-25)
 
 The register written from the after-call notes now takes the call's client from the client scope its Meeting Sheet
@@ -701,6 +748,7 @@ python3 bench/g0/run.py --variant A          # the table, and results/A-<date>.j
 python3 bench/g0/run.py --variant A --tag x  # the same, saved as results/A-<date>-x.json (--label x too); never overwritten
 python3 bench/g0/run.py --compare A C        # the newest result of each variant, metric by metric
 python3 -m pytest -q tests/test_g0_bench.py  # runs the harness, checks the fixture (not the scores)
+python3 bench/g0/run.py --variant C --prep-vectors --rerank on   # PB-150: the prep project with vectors, rerank on
 ```
 
 A run takes about 15 seconds for A, 20 for B and 45 for C at a moderate load (the v1 targets in about 2, then gold v2

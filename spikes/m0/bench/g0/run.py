@@ -1811,7 +1811,8 @@ def build_prep(base: Path, gold: dict, gold2: dict, gold2_sha: str, extract: boo
     topics: the topic step (the slow part; only C-prep reads topics). strict=False (A and B runs): a broken extraction
     fixture is reported in prep_fixture instead of ending the run, as A and B never replayed C's fixture before."""
     ov = prep_overlay()
-    ctx = build_v2(base, gold, gold2, scale, None, extra={"files": PREP_FIX / "files", "dates": ov.get("file_dates")})
+    ctx = build_v2(base, gold, gold2, scale, PREP_OPTS["embedder"],
+                   extra={"files": PREP_FIX / "files", "dates": ov.get("file_dates")})
     ctx["gold_sha256"] = gold2_sha
     ctx["prep_fixture"] = None
     if extract:
@@ -2118,6 +2119,22 @@ def block_leaks(text: str, t: dict, gold2: Optional[dict]) -> dict:
             "future": [f["id"] for f in t.get("future") or [] if has_phrase(text, f["any"])]}
 
 
+# PB-150: the prep project with vectors (--prep-vectors: the bge-m3 embedder on loopback, the store's snippet vectors
+# and the query vector on) and the rerank setting (--rerank on|off; None: prep.rerank of rules/evidence.yaml). The
+# default run is unchanged: no vectors, the rules' rerank (which then has no query vector and keeps the order).
+PREP_OPTS: Dict[str, object] = {"embedder": None, "rerank": None}
+
+
+def prep_select_opts() -> dict:
+    emb = PREP_OPTS["embedder"]
+    out: dict = {"vectors": emb is not None}
+    if emb is not None:
+        out["embed_port"] = emb.port
+    if PREP_OPTS["rerank"] is not None:
+        out["rerank"] = bool(PREP_OPTS["rerank"])
+    return out
+
+
 def prep_selection(ctx: dict, gp: dict, parts: Optional[tuple], gold2: Optional[dict] = None) -> Optional[dict]:
     """related.select (S1) per prep target on this project, with `ms: 0` (spec 12.4: the gate sees the real time, not
     the safety stop) and no vectors: parts=("text",) is B-prep, None is C-prep. What the selection alone shows: the
@@ -2127,15 +2144,18 @@ def prep_selection(ctx: dict, gp: dict, parts: Optional[tuple], gold2: Optional[
     if REL is None:
         return None
     st, P = ctx["store"], dict(REL.load_prep(), ms=0)
-    per, ms = [], []
+    per, ms, rr_ms, rr_used = [], [], [], 0
     for t in gp["targets"]:
         scope = scope_of(ctx, {"title": t["title"], "companies": t.get("companies") or []})
         blk = REL.select(st, meeting=prep_meeting(t), scope=scope, as_of=t["as_of"], user_note=t.get("note") or "",
-                         root=str(ctx["root"]), prep=P, vectors=False, parts=parts, exclude=ctx["pm_excluded"])
+                         root=str(ctx["root"]), prep=P, parts=parts, exclude=ctx["pm_excluded"], **prep_select_opts())
         items = blk.get("items") or []
         text = "\n".join(str(i.get("text_rendered") or "") + "\n" + item_text(i) for i in items)
         found = [f for f in t.get("expect") or [] if has_phrase(text, f["any"])]
         ms.append(float((blk.get("counts") or {}).get("selection_ms") or 0.0))
+        rr = blk.get("rerank") or {}
+        rr_used += bool(rr.get("used"))
+        rr_ms.append(float(rr.get("ms") or 0.0))
         per.append({"id": t["id"], "items": len(items), "chars": sum(len(str(i.get("text_rendered") or "")) for i in items),
                     "readiness": (blk.get("readiness") or {}).get("class"), "truncated": bool(blk.get("truncated")),
                     "selection_ms": ms[-1], "found": [f["id"] for f in found],
@@ -2148,7 +2168,8 @@ def prep_selection(ctx: dict, gp: dict, parts: Optional[tuple], gold2: Optional[
             got = by_via.setdefault(f["via"], [0, 0])
             got[0] += f["id"] in r["found"]
             got[1] += 1
-    return {"parts": list(parts) if parts else "all", "targets": per, "by_via": by_via,
+    return {"parts": list(parts) if parts else "all", "targets": per, "by_via": by_via, "rerank_used": rr_used,
+            "rerank_ms_p95": round(quantile(rr_ms, 0.95), 1) if rr_ms else None,
             "hop_found": sum(len(r["hop_found"]) for r in per),
             "hop_total": sum(1 for t in gp["targets"] for f in t["expect"] if f["via"] in HOP_VIAS),
             "max_items": max([r["items"] for r in per] or [0]), "max_chars": max([r["chars"] for r in per] or [0]),
@@ -2226,7 +2247,7 @@ def prep_build(req: dict, route: str = "codex", store: Optional[str] = None, par
     sel0, fb0 = REL.select, REL.for_build
 
     def select(*a, **k):
-        k.update(vectors=False, prep=dict(k.get("prep") or REL.load_prep(), ms=0))
+        k.update(prep=dict(k.get("prep") or REL.load_prep(), ms=0), **prep_select_opts())
         if parts:
             k["parts"] = parts
         return sel0(*a, **k)
@@ -2856,6 +2877,8 @@ def run_prep_gold(v, gold: dict, gold2: dict, gold2_sha: str, tmp: Path, site: s
            # says whether related.seeds' own output was part of the seed words or only the bench's superset
            "seeds_checked": "at load", "seeds_from_related": REL is not None,
            "hop_walk": hop_walk_name(), "sets": [s for s in SETS if s in sets],
+           "vectors": PREP_OPTS["embedder"] is not None,
+           "rerank": "rules" if PREP_OPTS["rerank"] is None else "on" if PREP_OPTS["rerank"] else "off",
            "hop_facts": sum(1 for t in gp["targets"] for f in t["expect"] if f["via"] in HOP_VIAS)}
     blocks, checks = {}, {}
     for s in out["sets"]:
@@ -3365,6 +3388,10 @@ def main(argv=None) -> int:
                     help="exit 3 unless the 12.4 prep gate passed as a whole (not evaluated is not a pass)")
     ap.add_argument("--g4", action="store_true",
                     help="PB-54: also time the live request path with the call's project memory (paired) and the background search")
+    ap.add_argument("--prep-vectors", action="store_true",
+                    help="PB-150: build the prep project with bge-m3 vectors and select with the query vector on")
+    ap.add_argument("--rerank", choices=("on", "off"),
+                    help="PB-150: the prep selection's rerank (default: prep.rerank of rules/evidence.yaml)")
     a = ap.parse_args(argv)
     if a.code_sha:
         print(code_sha())
@@ -3385,7 +3412,15 @@ def main(argv=None) -> int:
     if a.compare:
         print(compare(newest(a.compare[0]), newest(a.compare[1])))
         return 0
-    res = run(a.variant, sets={"both": SETS, "none": ()}.get(a.set, (a.set,)), g4=a.g4)
+    PREP_OPTS["rerank"] = None if a.rerank is None else a.rerank == "on"
+    with embed_server(model_dir() if a.prep_vectors else None) as emb:
+        if a.prep_vectors and emb is None:
+            raise SystemExit("--prep-vectors: no bge-m3 model folder (G0_BGE_M3_DIR) or the embed server did not come up")
+        PREP_OPTS["embedder"] = emb
+        try:
+            res = run(a.variant, sets={"both": SETS, "none": ()}.get(a.set, (a.set,)), g4=a.g4)
+        finally:
+            PREP_OPTS["embedder"] = None
     if a.tag:
         res["label"] = re.sub(r"[^\w.-]", "", a.tag)
     print(table(res))
@@ -3447,9 +3482,11 @@ def prep_lines(p: dict) -> str:
                 out.append("  {}: {}: {}/{} hop facts".format(name, k, blk[k]["reached"], blk[k]["total"]))
         for vn, sel in ((blk.get("selection") or {}).items()):
             if sel:
-                out.append("  {}: {}-prep selection: hop facts {}/{}, max {} items, {} chars, ms p50/p95 {}/{}".format(
+                out.append("  {}: {}-prep selection: hop facts {}/{}, max {} items, {} chars, ms p50/p95 {}/{}{}".format(
                     name, vn, sel["hop_found"], sel["hop_total"], sel["max_items"], sel["max_chars"], sel["ms_p50"],
-                    sel["ms_p95"]))
+                    sel["ms_p95"], "; reranked {} of {} targets, rerank ms p95 {}".format(
+                        sel.get("rerank_used"), len(sel.get("targets") or []), sel.get("rerank_ms_p95"))
+                    if p.get("rerank") != "rules" or sel.get("rerank_used") else ""))
         bs = blk.get("build_summary")
         if bs:
             out.append("  {}: through the build: hop facts B {}, C {} of {}; v1 prep facts A/B/C {}/{}/{} of {}; "

@@ -178,6 +178,24 @@ def test_golden_conditional_agreement_gives_one_card(tmp_path):
     assert any(t.get("outcome") == "agreement_card" for t in timing)
 
 
+def test_live_run_reads_the_projects_register_from_a_call_folder(tmp_path):
+    """Review r5 (blocker): with the call-folder layout (live/<date>-<slug>/) the live run took the call folder as the
+    register and found 0 items. The register is live/commitments.jsonl for a flat and a foldered transcript."""
+    from livetips_m0 import live as LV
+    live = _register(tmp_path)                                   # live/commitments.jsonl, an item of the 20.11 call
+    folder = live / "2026-11-29-weekly-sync"
+    (folder / ".work").mkdir(parents=True)
+    md = folder / "2026-11-29-1000-weekly-sync.md"
+    assert LV.register_dir_for(live / "2026-11-29-1000-weekly-sync.md") == live
+    assert LV.register_dir_for(md) == live
+    assert LV.register_dir_for(folder / ".work" / "x.timing.jsonl") == live
+    eng, clock = _engine(tmp_path, LV.register_dir_for(md))
+    assert len(eng.agreement_index) == 3
+    _feed(eng, clock, "[10:00:05] Other (en): We agreed the API docs would be ready by Friday.", 1, 36005.0)
+    cards, _ = _cards(tmp_path)
+    assert len(cards) == 1 and cards[0]["items"][0] == "Agreed 20.11: send the API docs by Friday"
+
+
 def test_two_items_give_two_cards_with_production_repeat_settings(tmp_path):
     """Review r0: the same gist and the reply's template are not a repeat when the card is about another item."""
     live = tmp_path / "live"
@@ -310,6 +328,12 @@ HOLDS += ["You said the API docs would be ready by Friday.", "You said you'd sen
           "We agreed I would get the API docs by Friday.",
           "Ви казали, що API docs будуть до пʼятниці.", "As agreed, you will send the API docs by Friday.",
           "Ми домовились про API docs до пʼятниці."]
+# review r5: a denied marker holds nobody; a "not" before a "but" does not deny it
+NO_HOLD += ["I don't think we agreed the API docs by Friday.", "We did not agree the API docs by Friday.",
+            "Не думаю, що ми домовлялись про API docs до пʼятниці.", "Ми не домовлялись про API docs до пʼятниці."]
+HOLDS += ["You know, we agreed the API docs would be ready by Friday.",
+          "Not to argue, but we agreed the API docs would be ready by Friday.",
+          "The API docs are not ready and you promised them.", "This is still not done, we agreed the API docs."]
 
 
 @pytest.mark.parametrize("line", NO_HOLD)
