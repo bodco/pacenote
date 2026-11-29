@@ -24,7 +24,7 @@ from pathlib import Path
 
 from . import call_language, call_layout, prompt_additions as PA
 from .transcript import hms_to_s, muted_spans
-from typing import List
+from typing import Dict, List, Optional
 
 PART_CHARS = 25_000
 LANGS = call_language.NAMES
@@ -194,10 +194,11 @@ def _item(s: str) -> dict:
 
 def parse_meeting(notes: str) -> dict:
     """The section as data: tldr, decisions, actions, open, risks (schema 3), topics [{title, t, outcome, points}],
-    unclear. The same reading as the app's MeetingNotes.parse (LiveTipsCore)."""
-    out = {"tldr": "", "recap": [], "recap_note": "", "decisions": [], "actions": [], "open": [], "risks": [], "topics": [], "unclear": []}
+    unclear, changed (PB-55 G5: ### What changed). The same reading as the app's MeetingNotes.parse (LiveTipsCore)."""
+    out = {"tldr": "", "recap": [], "recap_note": "", "decisions": [], "actions": [], "open": [], "risks": [], "topics": [], "unclear": [],
+           "changed": []}
     keys = {"tl;dr": "tldr", "recap": "recap", "decisions": "decisions", "action items": "actions", "open questions": "open",
-            "risks": "risks", "ризики": "risks", "topics": "topics", "unclear": "unclear"}
+            "risks": "risks", "ризики": "risks", "topics": "topics", "unclear": "unclear", "what changed": "changed"}
     cur = None
     for raw in meeting_text(notes).split("\n")[1:]:
         l = raw.strip()
@@ -229,7 +230,7 @@ def parse_meeting(notes: str) -> dict:
                 tp["outcome"] = body[m.end():].strip()
             else:
                 tp["points"].append(_item(body))
-        elif cur in ("decisions", "actions", "open", "risks", "unclear"):
+        elif cur in ("decisions", "actions", "open", "risks", "unclear", "changed"):
             out[cur].append(_item(body))
     return out
 
@@ -489,7 +490,7 @@ def names_block(aliases: List[str], config: str) -> str:
 
 
 def make_meeting_only(md: Path, model: str, lang: str, provider=None, aliases: List[str] = None, config: str = "",
-                      meta: dict = None) -> dict:
+                      meta: dict = None, evidence: str = "") -> dict:
     """0.9.5.2: Make meeting notes for a call whose notes have no ## Meeting notes section (one request, about $0.05)."""
     from .oneshot import provider_from_env
     from .cost import cost_usd
@@ -510,10 +511,11 @@ def make_meeting_only(md: Path, model: str, lang: str, provider=None, aliases: L
     notes = out.read_text(encoding="utf-8")
     store = PA.load()      # PB-8: the additions this run starts with go into the prompt and the stamp
     notes = take_register(md, put_meeting(notes, make_meeting(md, notes, text, lang, ask, names_block(aliases or [], config), store)))
-    _write_then_check(out, md, notes, text, lang, ask)
+    checked = _write_then_check(out, md, notes, text, lang, ask)
     _written_in(md, "meeting_notes", lang)
     PA.write_stamps(md, ("summary", "recap"), store)      # PB-8: which prompt wrote them
     _register_tasks(md, notes, aliases)
+    _what_changed(out, md, checked, lang, evidence)         # PB-55 G5: flag evidence_store only
     return {"ok": True, "path": str(out), "coverage": None, "cost_usd": round(usd[0], 4), "parts": 0, "error": None}
 
 
@@ -537,6 +539,141 @@ def _register_tasks(md: Path, notes: str, aliases: List[str], rewrite: bool = Fa
         commitments.record_notes(md.parent, call=call, notes=notes, aliases=aliases or [], client=_sheet_client(md))
     except Exception as e:  # noqa: BLE001
         print("register from notes: " + str(e)[:200], file=sys.stderr)
+
+
+def _what_changed(out: Path, md: Path, notes: str, lang: str, evidence: str) -> str:
+    """PB-55 GraphRAG G5 (docs/specs/PB-55-g5-after-call.md): only when the app passed --evidence with the flag
+    evidence_store on. This call's tasks against the previous state of the project memory (read-only, no model, no
+    network): a task that repeats one earlier open task joins it in the register, and ### What changed goes into the
+    Meeting notes. Without --evidence nothing of the store is imported; any failure keeps the notes as they are."""
+    if not evidence:
+        return notes
+    try:
+        cfg = json.loads(evidence)
+        from .evidence import after as G5
+        if not G5.store_file(cfg) or not os.path.isfile(G5.store_file(cfg)):
+            return notes                                    # no store: no section and no register write
+        call = md.name.replace(".named.md", ".md")
+        # the project's register (live/commitments.jsonl), the one the store, the Tracker and the call page read; a call
+        # in a call folder brings its own register there first (window items and ticks, the notes' tasks), also when
+        # the notes have no ## Meeting notes section (review PB-55 round 6); without the section no join and no lines
+        reg = call_layout.live_folder(md)
+        _carry_register(md, call, reg)
+        if MEETING_HEAD not in notes:
+            return notes
+        from . import client_scope as CS
+        from .sheet import aftercheck
+        try:
+            scope = CS.from_sheet(aftercheck.load(aftercheck.sheet_for(md)))
+        except Exception:  # noqa: BLE001
+            scope = None
+        res = G5.reconcile(reg, call, cfg=cfg, scope=scope, root=str(reg.parent),
+                           md=call_layout.place(call, md.parent), lang=lang, replaces=decision_register(md))
+        if not res.get("store"):
+            return notes
+        sec = meeting_text(notes)
+        new = notes.replace(sec, G5.with_changes(sec, res["lines"]), 1)
+        if new != notes:
+            _write(out, new)
+        return new
+    except Exception as e:  # noqa: BLE001
+        print("what changed: " + str(e)[:200], file=sys.stderr)
+        return notes
+
+
+def _carry_register(md: Path, call: str, reg: Path) -> int:
+    """PB-55 G5 (flag evidence_store only): a call kept in a call folder has its own register next to the transcript
+    (the call window writes it during the call and _register_tasks adds the notes' tasks to it, both as on main). This
+    call's events of that register (and of the call folder when the app passed the .named.md from .work/) are copied
+    into the project's register, the one G5, the store and the Tracker read, so the window's items and ticks and the
+    notes' tasks are one task there. Idempotent: an event already in the project's register is never written twice;
+    the call folder's register is left as it is. A notes due edit is left out when the item there already has a due
+    or the PM edited its due, a Rewrite notes owner edit when the PM edited its owner there (call page), so a rerun
+    never replaces what the PM set by hand (review PB-55 round 4). Any other change from the call folder (a server
+    due or done, a call-page edit made there) is not copied over a later hand change of the same kind in the project's
+    register: a due, owner or text edit, or a done, drop or reopen, compared by time (review PB-55 round 5). Returns
+    the number of events copied."""
+    from . import commitments as CM
+    dirs = [md.parent] + ([md.parent.parent] if md.parent.name == call_layout.WORK_DIR else [])
+
+    def key(e: dict) -> str:
+        return json.dumps(dict({"v": 1}, **e), ensure_ascii=False, sort_keys=True)
+
+    before = CM.read_events(reg)
+    have = {key(e) for e in before}
+    items = {str(x): it for it in CM.fold(before) for x in (it.get("ids") or [it.get("id")])}
+    hand: Dict[str, set] = {}               # id -> fields the PM edited by hand in the project's register
+    for e in before:
+        if e.get("op") == "edit" and e.get("source") not in ("notes", "rewrite", "g5"):
+            hand.setdefault(str(e.get("id")), set()).update(f for f in ("due", "owner") if e.get(f) is not None)
+
+    def kept_there(e: dict) -> bool:
+        if e.get("op") != "edit" or e.get("source") not in ("notes", "rewrite"):
+            return False
+        it = items.get(str(e.get("id")))
+        if not it:
+            return False                     # first run: the item is new there, the call folder's value goes in
+        ids = [str(x) for x in (it.get("ids") or [it.get("id")])]
+        set_by_hand = set().union(*(hand.get(x, set()) for x in ids))
+        return ((e.get("due") is not None and (bool(it.get("due")) or "due" in set_by_hand))
+                or (e.get("owner") is not None and "owner" in set_by_hand))
+
+    # review PB-55 round 5: the latest hand change per item and kind in the project's register (a call-page or
+    # Tracker edit of due, owner or text; a done, drop or reopen); an older event of the same kind from the call
+    # folder (a server change, a call-page edit made there) is not copied over it, the project's register wins a tie
+    status = ("done", "drop", "reopen")
+    latest: Dict[tuple, float] = {}
+    for e in before:
+        if e.get("source") in ("notes", "rewrite", "g5"):
+            continue
+        kinds = [f for f in ("due", "owner", "text") if e.get(f) is not None] if e.get("op") == "edit" else \
+            (["status"] if e.get("op") in status else [])
+        for k in kinds:
+            latest[(str(e.get("id")), k)] = max(latest.get((str(e.get("id")), k), -1.0), _at_seconds(e.get("at")))
+
+    def newer_there(e: dict, k: str) -> bool:
+        it = items.get(str(e.get("id")))
+        ids = [str(x) for x in (it.get("ids") or [it.get("id")])] if it else [str(e.get("id"))]
+        mine = _at_seconds(e.get("at"))
+        return any(latest.get((x, k), -2.0) >= mine for x in ids)
+
+    def unless_newer_there(e: dict) -> Optional[dict]:
+        if e.get("op") in status:
+            return None if newer_there(e, "status") else e
+        if e.get("op") != "edit":
+            return e
+        gone = [f for f in ("due", "owner", "text") if e.get(f) is not None and newer_there(e, f)]
+        if not gone:
+            return e
+        rest = {k: v for k, v in e.items() if k not in gone}
+        return rest if any(rest.get(f) is not None for f in ("due", "owner", "text")) else None
+
+    new: List[dict] = []
+    for d in dirs:
+        if CM.path_for(d).resolve() == CM.path_for(reg).resolve():
+            continue
+        evs = CM.read_events(d)
+        ids = {str(e.get("id")) for e in evs if e.get("op") == "add" and CM.call_key(e.get("call")) == CM.call_key(call)}
+        for e in evs:
+            if not (str(e.get("id")) in ids or str(e.get("to") or "") in ids) or kept_there(e):
+                continue
+            e = unless_newer_there(e)
+            if e is not None and key(e) not in have:
+                have.add(key(e))
+                new.append(e)
+    CM.append(reg, new)
+    return len(new)
+
+
+def _at_seconds(at) -> float:
+    """An event's time as seconds (the Python side writes a local offset, Swift ISO 8601 with Z or an offset); -1 when
+    it is missing or unreadable, so such an event counts as the oldest."""
+    import datetime as _dt
+    try:
+        d = _dt.datetime.fromisoformat(str(at).strip().replace("Z", "+00:00"))
+        return (d if d.tzinfo else d.astimezone()).timestamp()
+    except (TypeError, ValueError):
+        return -1.0
 
 
 def _sheet_client(md: Path) -> str:
@@ -583,7 +720,7 @@ def made_line(model: str, used: dict) -> str:
 
 
 def make_notes(md: Path, model: str, lang: str, provider=None, aliases: List[str] = None, config: str = "",
-               rewrite: bool = False, meta: dict = None) -> dict:
+               rewrite: bool = False, meta: dict = None, evidence: str = "") -> dict:
     from .oneshot import provider_from_env
     from .cost import cost_usd
     prov = provider or provider_from_env()
@@ -632,12 +769,13 @@ def make_notes(md: Path, model: str, lang: str, provider=None, aliases: List[str
         print("meeting notes: " + str(e)[:200], file=sys.stderr)
         failed.append("meeting_notes")
     out = call_layout.place(md.name[:-3].replace(".named", "") + ".notes.md", md.parent)
-    _write_then_check(out, md, notes, text, lang, ask)
+    checked = _write_then_check(out, md, notes, text, lang, ask)
     _written_in(md, "notes", lang)
     if "meeting_notes" not in failed:      # recorded only once written: a failed step stays "out of date" and can be retried
         _written_in(md, "meeting_notes", lang)
     PA.write_stamps(md, ("notes", "summary") + (() if "meeting_notes" in failed else ("recap",)), store)   # PB-8
     _register_tasks(md, notes, aliases, rewrite)
+    _what_changed(out, md, checked, lang, evidence)         # PB-55 G5: flag evidence_store only
     return {"ok": True, "path": str(out), "coverage": coverage_line(c), "cost_usd": round(usd[0], 4), "parts": len(ps),
             "error": None, "failed_steps": failed}
 
@@ -653,10 +791,14 @@ def main(argv=None) -> int:
                     help="0.9.5.2: only the ## Meeting notes section when the notes exist (else the full notes)")
     ap.add_argument("--rewrite", action="store_true",
                     help="0.26.2: the full notes again over the existing ones (the speakers changed), owners migrated")
+    ap.add_argument("--evidence", default="",
+                    help="PB-55 G5: the project memory block the app passes with the flag evidence_store on")
     a = ap.parse_args(argv)
     notes_file = call_layout.place(Path(a.md).name[:-3].replace(".named", "") + ".notes.md", Path(a.md).parent)
     fn = make_meeting_only if a.meeting and not a.rewrite and notes_file.exists() else make_notes
     kw = {"rewrite": True} if a.rewrite else {}
+    if a.evidence:
+        kw["evidence"] = a.evidence
     try:
         res = fn(Path(a.md), a.model, a.lang, aliases=[x.strip() for x in a.aliases.split(",") if x.strip()],
                          config=a.project_config, **kw)

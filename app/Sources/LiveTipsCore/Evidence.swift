@@ -56,6 +56,15 @@ public enum EvidenceLive {
               let uid = p.evidenceUid, !uid.isEmpty else { return nil }
         return ["features": [EvidenceFlag.key: true], "evidence": ["uid": uid]]
     }
+
+    /// PB-55 G5: `callnotes --evidence <json>` (the same block), so the notes compare this call's tasks and decisions
+    /// with the project memory; [] with the flag off or without the project's uid (the notes then run as before).
+    public static func notesArgs(flagOn: Bool, registry: ProjectRegistry, root: String) -> [String] {
+        guard let b = sidecarBlock(flagOn: flagOn, registry: registry, root: root),
+              let d = try? JSONSerialization.data(withJSONObject: b, options: [.sortedKeys]),
+              let s = String(data: d, encoding: .utf8) else { return [] }
+        return ["--evidence", s]
+    }
 }
 
 /// `call-active.json` in the state folder next to ai-routes.json (spec section 8.5): written at call start, removed

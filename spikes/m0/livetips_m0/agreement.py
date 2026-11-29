@@ -63,6 +63,27 @@ STOP = {"the", "and", "for", "with", "from", "about", "this", "that", "our", "th
 WORD_RX = re.compile(r"[^\W\d_][\w'ʼ’]*", re.U)
 # a request or a question names a date without holding us to it ("Can you send the API docs by Friday?")
 REQUEST_RX = re.compile(r"\?\s*$|^\s*(?:can|could|would|will)\s+you\b|^\s*(?:please|чи|можете|могли\s+б)\b", re.I)
+# A line with a date but no "we agreed" holds us to it only on positive evidence: it is addressed to us or says it is
+# needed, expected or due ("We need the API docs by Friday", "you said ... by Friday", "should be ready by Friday").
+HOLD_RX = re.compile(r"(?<!\w)(?:you|your|yours|need\w*|expect\w*|want\w*|would\s+like|(?:i|we)['ʼ’]d\s+like|requir\w*|should|"
+                     r"supposed|due|must|ha(?:s|ve)\s+to|мус\w*|waiting|wait\s+for|ready|receiv\w*|get\s+(?:the|it|them|this|that)|"
+                     r"have\s+(?:the|it|them)|arriv\w*|deadline|ви|вам|вас|ваш\w*|потрібн\w*|треба|чека\w*|очіку\w*|"
+                     r"має\s+бути|мали\s+б|мають\s+бути|повинн\w*|маєте|отрима\w*|готов\w*)(?!\w)", re.I)
+# The speaker or a third person takes the dated action on themselves ("I'll review the API docs by Friday", "I think
+# we'll review it by Friday", "Emily will review it by Friday", "Let's review it by Friday", "я перегляну до пʼятниці"):
+# it holds nobody to anything. A receiving or wanting verb is not taking it on ("we'll need it", "I'd like it", "we'll
+# get it"), and a condition in the sentence ("we can only start if ...") is not either.
+_NOT_DOING = r"(?:need|want|expect|require|like|love|get(?!\s+you\b)(?![^.!?]*\bto\s+you\b)|receive|be|wait|only|start|begin)"
+SELF_RX = re.compile(
+    # a doer: I, we, or a capitalized name (not "You", "It", "This", "That": those are us or the thing itself)
+    r"(?<!\w)(?:(?:[Ii]|[Ww]e|(?!(?:You|It|This|That|There|Here|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b)[A-Z][a-z]+)"
+    r"(?i:['ʼ’]ll|['ʼ’]d|\s+will|\s+shall|\s+can|\s+plan\s+to|\s+(?:am|are|is)\s+going\s+to|['ʼ’](?:m|re|s)\s+going\s+to)"
+    r"(?i:\s+try\s+to)?\s+(?!(?i:" + _NOT_DOING + r")\b)[A-Za-z]+|(?i:let['ʼ’]s|let\s+(?:me|us)))(?!\w)|"
+    r"(?i:^\s*(?:(?:добре|гаразд|так|окей|тоді|отже)[,\s]+)*(?:я\s+(?!(?:чекаю|очікую|хочу|потребую|прошу)\b)\w+[ую]|"
+    r"ми\s+(?!(?:чекаємо|очікуємо|хочемо|потребуємо|просимо)\b)\w+(?:емо|ємо|имо|їмо)))(?!\w)")
+COND_WORDS_RX = re.compile(r"(?<!\w)(?:if|once|unless|only|after|якщо|тільки|лише|після)(?!\w)", re.I)
+# "I agreed to review it by Friday": the speaker's own promise, not an agreement they hold us to
+SELF_AGREED_RX = re.compile(r"(?<!\w)i\s+(?:had\s+|have\s+)?agreed\s+to(?!\w)", re.I)
 # the words around a condition's own when another register item IS that condition ("share the API credentials" is
 # the condition "if we get the API credentials"): handing it over, nothing else
 DELIVER = {"share", "sends", "sent", "provi", "give", "gives", "grant", "deliv", "надіс", "надат", "надав", "дати",
@@ -85,10 +106,24 @@ def asserts(text: str) -> bool:
     return bool(ASSERT_RX.search(t) or DATE_ASSERT_RX.search(t))
 
 
-def _asks_date(text: str) -> bool:
-    """Every sentence that names the date is a question or a request ("We need it by Friday. Is that okay?" holds)."""
-    parts = [p for p in re.findall(r"[^.!?]+[.!?]*", text or "") if DATE_ASSERT_RX.search(p)]
-    return bool(parts) and all(REQUEST_RX.search(p.strip()) for p in parts)
+def _date_holds(text: str) -> bool:
+    """One sentence that names the date holds us to it ("We need it by Friday. Is that okay?" holds; "Can you send it
+    by Friday?" and "I'll review it by Friday" hold nobody). Sentences end at a dot followed by a space, so "12.12" stays."""
+    return any(_holds(p.strip()) for p in re.split(r"(?<=[.!?])\s+", text or "") if DATE_ASSERT_RX.search(p))
+
+
+def _holds(sentence: str) -> bool:
+    """A sentence with a date holds us to it: not a question or a request, not the speaker's (or a third person's)
+    own dated action, and it says the date is on us (addressed to us, needed, expected, due). The own action is read
+    in the clause that names the date ("I'll review it by Friday if you send the link" is still their promise; "we
+    can only start if the docs arrive by Friday" is not)."""
+    if REQUEST_RX.search(sentence):
+        return False
+    cut = COND_WORDS_RX.search(sentence)
+    main = sentence[:cut.start()] if cut else sentence
+    if DATE_ASSERT_RX.search(main) and SELF_RX.search(main):
+        return False
+    return bool(HOLD_RX.search(sentence))
 
 
 def split_condition(text: str) -> str:
@@ -235,8 +270,8 @@ class Index:
         if e is None or e["item"].get("status") == "done":
             return None
         it = e["item"]
-        agreed = bool(ASSERT_RX.search(text))
-        if not agreed and _asks_date(text):   # "can you send it by Friday?" asks, it does not hold us to it
+        agreed = any(not SELF_AGREED_RX.match(text, m.start()) for m in ASSERT_RX.finditer(text))
+        if not agreed and not _date_holds(text):   # "can you send it by Friday?" asks, "I'll review it" takes it on
             return None
         by_day = DATE_ASSERT_RX.search(text)     # the day they hold us to: "by Friday", not "we agreed on Monday that"
         said_day = day_of(by_day.group(0)) if by_day else None

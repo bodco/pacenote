@@ -351,7 +351,10 @@ def judged_items(tip_recs: List[dict], lines, max_tips: int) -> List[dict]:
         if not shown_tip(t, retracted, "skill"):
             continue
         key = t.get("uid") or "{}|{}|{}".format(t.get("kind"), t.get("src"), t.get("gist"))
-        if key in seen:
+        if key in seen and t.get("updated"):
+            # PB-119 review r8: the model's answer that replaced a HELP NOW card (same uid) is judged, not the card
+            items = [i for i in items if i["uid"] != key]
+        elif key in seen:
             continue
         seen.add(key)
         try:

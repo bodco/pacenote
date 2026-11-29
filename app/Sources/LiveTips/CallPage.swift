@@ -591,6 +591,12 @@ struct CallPageView: View {
                 }
             }
         }
+        if !m.changed.isEmpty {   // PB-55 G5 (flag evidence_store only): this call against the project memory; text only, Design later
+            VStack(alignment: .leading, spacing: 0) {
+                PageSectionHead(title: L("page.mn.changed")) { EmptyView() }
+                ForEach(Array(m.changed.enumerated()), id: \.offset) { _, it in timedRow(it) }
+            }
+        }
         if !m.topics.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
                 PageSectionHead(title: L("page.mn.topics")) { HomeLink(L("page.mn.seeDiscussed")) { tab = "discussed" } }

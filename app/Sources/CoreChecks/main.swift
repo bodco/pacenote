@@ -3,6 +3,7 @@
 import CryptoKit
 import Foundation
 import LiveTipsCore
+import PacenoteCallsCore     // PB-145 stage 2: CallBriefFreshness (was LiveTipsCore PrepOwnership)
 
 var failures = 0
 var passed = 0
@@ -412,10 +413,10 @@ func prepOwnership() {
     let d = { (s: String) in ISO8601DateFormatter().date(from: s)! }
     let held = [(start: d("2026-10-29T08:58:00Z"), end: d("2026-10-29T09:50:00Z"))]
     let friday = d("2026-10-30T09:00:00Z")
-    expect(PrepOwnership.belongsToHeld(prepDate: d("2026-10-29T09:00:00Z"), made: d("2026-10-29T09:25:00Z"), held: held, before: friday), "made during the held call")
-    expect(PrepOwnership.belongsToHeld(prepDate: d("2026-10-29T15:00:00Z"), made: d("2026-10-29T09:40:00Z"), held: held, before: friday), "finished before the held call ended")
-    expect(!PrepOwnership.belongsToHeld(prepDate: d("2026-10-30T09:00:00Z"), made: d("2026-10-29T16:00:00Z"), held: held, before: friday), "made after the call, for Friday")
-    expect(!PrepOwnership.belongsToHeld(prepDate: d("2026-10-29T09:00:00Z"), made: nil, held: held, before: d("2026-10-29T09:30:00Z")), "the held call itself is not 'before'")
+    expect(CallBriefFreshness.belongsToHeld(prepDate: d("2026-10-29T09:00:00Z"), made: d("2026-10-29T09:25:00Z"), held: held, before: friday), "made during the held call")
+    expect(CallBriefFreshness.belongsToHeld(prepDate: d("2026-10-29T15:00:00Z"), made: d("2026-10-29T09:40:00Z"), held: held, before: friday), "finished before the held call ended")
+    expect(!CallBriefFreshness.belongsToHeld(prepDate: d("2026-10-30T09:00:00Z"), made: d("2026-10-29T16:00:00Z"), held: held, before: friday), "made after the call, for Friday")
+    expect(!CallBriefFreshness.belongsToHeld(prepDate: d("2026-10-29T09:00:00Z"), made: nil, held: held, before: d("2026-10-29T09:30:00Z")), "the held call itself is not 'before'")
 }
 
 /// 0.8.8: all secrets in one Keychain item (one prompt after an update at most): pack, unpack, names, migration plan.
@@ -574,6 +575,12 @@ func usage087() {
     expect(UsageLog.line("tip_shown", ["kind": "risk"]) != nil, "a known event")
     expect(UsageLog.line("tip_shown", ["kind": String(repeating: "x", count: 81)]) == nil, "no text over 80 characters")
     expect(UsageLog.line("tip_shown", ["text": "Emily said"]) == nil, "no parameter outside the list")
+    // PB-119 review r8: a HELP NOW card and its update (uid "sos...") are no tip_shown, as on main (no uid there)
+    expect(Analytics.shownTipUid(["kind": "tip", "uid": "h12-345"]) == "h12-345", "pb119 r8: a line tip counts")
+    expect(Analytics.shownTipUid(["kind": "tip", "uid": "sos12-345"]) == nil
+           && Analytics.shownTipUid(["kind": "tip", "uid": "sos12-345", "updated": true]) == nil
+           && Analytics.shownTipUid(["kind": "tip"]) == nil
+           && Analytics.shownTipUid(["kind": "tip", "uid": "h1", "partial": true]) == nil, "pb119 r8: HELP NOW rows are no tip_shown")
     expect(UsageLog.line("nope") == nil, "no unknown event")
     let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("pn-usage-\(UUID().uuidString)")
     let sink = LocalFileSink(dir: dir)
@@ -7836,6 +7843,7 @@ func tailReaderPB30() {
 tailReaderPB30()
 evidenceS5PB88()
 evidenceLivePB54()
+evidenceAfterPB55()
 evidencePrepS3PB53()
 
 /// PB-91 (CQ2): the call's quality file and the window's hide/pin list are service files of the call: in .work/ of a
@@ -8648,5 +8656,6 @@ func refreshRunPB131() async {
 }
 await refreshRunPB131()
 callLockPB145()
+callsPackagePB145s2()
 print("core checks: \(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

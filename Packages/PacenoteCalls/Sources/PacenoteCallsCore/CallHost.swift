@@ -15,6 +15,20 @@ public protocol CallHost: AnyObject {
     var displayName: String { get }
     /// One line for the host's log. The package never logs a key, a token or a transcript line.
     func log(_ line: String)
+    /// 0.2.0: the calendar the host reads (ids made with `CallCalendarEventID`), nil without one.
+    var calendar: CallCalendarSource? { get }
+    /// 0.2.0: the ways to an AI the host has now: a model on this Mac, the accounts the person signed in to in the host
+    /// (Claude, ChatGPT; the sign-in stays with the host), the saved API keys. `CallAIRoutePlan` orders them per job.
+    var aiRoutes: [CallAIRoute] { get }
+    /// 0.2.0: a call ended (`CallSession.end`): the host runs its after-call flow and syncs the call through `server`.
+    func callEnded(_ event: CallEndedEvent)
+}
+
+/// A host written for 0.1.0 builds unchanged: no calendar, no AI routes, nothing done when a call ends.
+public extension CallHost {
+    var calendar: CallCalendarSource? { nil }
+    var aiRoutes: [CallAIRoute] { [] }
+    func callEnded(_ event: CallEndedEvent) {}
 }
 
 public struct CallUser: Equatable, Sendable {

@@ -9,6 +9,7 @@ import json
 import time
 from pathlib import Path
 
+import pytest
 import yaml
 
 from livetips_m0 import agreement as A
@@ -273,6 +274,54 @@ def test_a_request_or_a_question_is_no_assertion():
     assert ix.check("We need the API docs by Friday.")["reason"] == "condition"     # a plain "by Friday" still holds us
     assert ix.check("We need the API docs by Friday. Is that okay?")["reason"] == "condition"   # a later question
     assert ix.check("You promised the API docs by Friday?")["reason"] == "condition"  # "you promised" asserts
+
+
+# review r1: a line that holds nobody to anything gives no card (the speaker's or a third person's own dated action,
+# a date with nothing that puts it on us); a line that needs, expects or is addressed to us still does
+NO_HOLD = ["I'll review the API docs by Friday.", "No problem, I'll review the API docs by Friday.",
+           "I think we'll review the API docs by Friday.", "On our side, I'll check the API docs by Friday.",
+           "Emily will review the API docs by Friday.", "Let's review the API docs by Friday.",
+           "I plan to review the API docs by Friday.", "I'll try to review the API docs by Friday.",
+           "We will send the API docs by Friday.", "I agreed to review the API docs by Friday.",
+           "I'll have the API docs ready by Friday.", "I'll get you the API docs by Friday.",
+           "We'll get the API docs to you by Friday.", "I'll review the API docs by Friday if you send me the link.",
+           "I'll review the API docs by Friday if you want.",
+           "Перегляну API docs до пятниці.", "Я перегляну API docs до пятниці.", "Ми переглянемо API docs до пятниці."]
+HOLDS = ["I'd like the API docs by Friday.", "We'll get the API docs by Friday.", "The API docs must be delivered by Friday.",
+         "The API docs have to be done by Friday.",
+         "I'll be expecting the API docs by Friday.", "We can only start if the API docs arrive by Friday.",
+         "The API docs should be ready by Friday.", "Mike will need the API docs by Friday.",
+         "Я сказав, що нам потрібні API docs до пятниці.", "Ми чекаємо API docs до пятниці."]
+
+
+@pytest.mark.parametrize("line", NO_HOLD)
+def test_a_line_that_holds_nobody_gives_no_card(line):
+    ix = A.Index([{"id": "c-1", "text": "send the API docs by Friday", "condition": "if we get the API credentials",
+                   "status": "open", "call": CALL1, "due": "Friday"}])
+    assert ix.check(line) is None
+
+
+@pytest.mark.parametrize("line", HOLDS)
+def test_a_line_that_holds_us_still_gives_a_card(line):
+    ix = A.Index([{"id": "c-1", "text": "send the API docs by Friday", "condition": "if we get the API credentials",
+                   "status": "open", "call": CALL1, "due": "Friday"}])
+    assert ix.check(line)["reason"] == "condition"
+
+
+def test_a_dotted_date_still_holds_us():
+    ix = A.Index([{"id": "c-1", "text": "send the API docs by 12.12", "condition": "if we get the API credentials",
+                   "status": "open", "call": CALL1, "due": "12.12"}])
+    assert ix.check("We need the API docs by 12.12.")["reason"] == "condition"
+    assert ix.check("I'll review the API docs by 12.12.") is None
+
+
+def test_golden_own_promise_gives_no_card(tmp_path):
+    """Review r1: the other side's own promise with a date ("I'll review the API docs by Friday") is no mismatch."""
+    live = _register(tmp_path)
+    eng, clock = _engine(tmp_path, live)
+    _feed(eng, clock, "[10:00:05] Other (en): I'll review the API docs by Friday.", 1, 36005.0)
+    _feed(eng, clock, "[10:01:05] Other (en): Emily will review the API docs by Friday.", 2, 36065.0)
+    assert _cards(tmp_path)[0] == []
 
 # ---------- 4) EN and UK copy; the reply follows the call's output language ----------
 
