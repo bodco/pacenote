@@ -1372,8 +1372,9 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   There is no tracker integration: Copy is the export.
 - **What was really agreed (PB-149).** The register also keeps the kind of an agreement (a decision, an assumption
   or a target, "we aim for Friday") and its condition when one was said ("if we get the API credentials"); a
-  condition is kept only when a line of the call says most of its words, not just a name. Older items stay as they
-  were. When the other side holds you to an agreement or a date on a later call ("we agreed this would be ready by
+  condition is kept only when a line of the call says most of its words, not just a name. A courtesy or a hedge is
+  no condition ("send the deck if it helps", "if you'd like", "if time permits", "якщо хочете"), so a matching line
+  gives no card for it. Older items stay as they were. When the other side holds you to an agreement or a date on a later call ("we agreed this would be ready by
   Friday", "you promised", "by Friday", "домовились", "до п'ятниці") and the register says otherwise, the tips
   window shows one quiet card "Possible mismatch with what was agreed" ("Agreed earlier"): the agreed wording, the
   condition and what is known about it, a ready reply in the call's output language and the sources (the call and

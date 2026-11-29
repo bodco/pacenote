@@ -3935,10 +3935,12 @@ class Engine:
 
     @staticmethod
     def _grounded(items: List[dict], said: List[str]) -> List[dict]:
-        """PB-149: a condition of the call picture goes to the register only when a line of the call says it."""
+        """PB-149: a condition of the call picture goes to the register only when a line of the call says it and it is
+        more than a courtesy ("if it helps", "якщо хочете": review r9)."""
         out = []
         for a in items:
-            if isinstance(a, dict) and a.get("condition") and not agreement.grounded(str(a["condition"]), said):
+            cond = str(a.get("condition") or "") if isinstance(a, dict) else ""
+            if cond and not (agreement.real_condition(cond) and agreement.grounded(cond, said)):
                 a = {k: v for k, v in a.items() if k != "condition"}
             out.append(a)
         return out

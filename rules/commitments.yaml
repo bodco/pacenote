@@ -104,7 +104,10 @@ kind_and_condition: >-
   takes "target" from its own words when they aim ("we aim for Friday", "the target date is", "орієнтовно") and its
   condition from its own "if ..." clause ("if", "provided", "as soon as", "once we", "якщо", "за умови",
   "як тільки"); that reading is never written into the file. A hedge such as "if possible" or "якщо вийде", a
-  question ("check if the export works") and a frequency ("once a quarter") are no condition.
+  courtesy ("if it helps", "if you'd like", "if they are interested", "if time permits", "якщо хочете", "якщо буде
+  корисно"), a question ("check if the export works") and a frequency ("once a quarter") are no condition, in the
+  item's words, in the register's condition and in the call picture's (a real condition after a courtesy still
+  counts: "if it helps, once we get the API credentials").
 agreement_check: >-
   PB-149: during the call, a line of the other side that holds us to an agreement or a date ("we agreed", "you
   promised", "you said", "by Friday", "домовились", "обіцяли", "до п'ятниці") is looked up in the register items

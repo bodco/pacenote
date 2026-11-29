@@ -82,6 +82,79 @@ def test_condition_from_the_items_own_words_and_a_hedge_is_none():
     assert A.kind_of("send the deck", "guess") == "" and A.kind_of("send the deck", "Assumption") == "assumption"
 
 
+# review r9: a courtesy after "if" is no condition, in the item's words, in the register's field and in the call
+# picture's condition; a real condition next to it is still read
+COURTESY = ["share the deck if it helps", "send the recording if you want", "send the notes if useful",
+            "send the case study if relevant", "share the deck if they are interested", "send the recording if you'd like",
+            "share it if that's useful for you", "send it if it would help the team", "send it if you don't mind",
+            "send it if time permits", "send it if you have time", "send it if applicable", "send it if we can",
+            "надіслати запис, якщо хочете", "надіслати презентацію, якщо буде корисно", "надіслати, якщо зможемо",
+            "надіслати запис, якщо вам цікаво",
+            # a noun subject, time and chance, more Ukrainian forms (the count, not a phrase list, catches them)
+            "share the deck if the client is interested", "send the recording if Emily wants it",
+            "send it if the team needs it", "send it if there's time", "send it if I get a chance",
+            "send it if we find time", "send it as soon as we get a chance", "надіслати, якщо знадобиться",
+            "надіслати, якщо буде потреба", "надіслати, якщо є час", "надіслати, якщо зможете", "надіслати, якщо можна",
+            "надіслати, якщо не складно", "надіслати, якщо клієнт захоче",
+            # pinned on the safe side: one content word next to a "works" or "allows" is a hedge (no card)
+            "send it if it works on staging", "send it if the budget allows"]
+REAL = [("send it if work on the API finishes", "if work on the API finishes"),
+        ("send it if any of the tests fail", "if any of the tests fail"),
+        ("send it if required documents arrive", "if required documents arrive"),
+        ("send it if they help with the data migration", "if they help with the data migration"),
+        ("send it if the client wants a discount", "if the client wants a discount"),
+        ("send it if Mike approves", "if Mike approves"),
+        ("send it if the budget is approved", "if the budget is approved"),
+        ("надіслати, якщо клієнт підпише договір", "якщо клієнт підпише договір"),("send the budget by Friday if Mike approves the scope", "if Mike approves the scope"),
+        ("надіслати кошторис до п'ятниці, якщо отримаємо доступи", "якщо отримаємо доступи"),
+        ("send the docs once we get the API credentials", "once we get the API credentials"),
+        ("send the docs if we get access", "if we get access"),
+        ("send the contract if the client signs the NDA", "if the client signs the NDA"),
+        ("send it if we can get the API credentials", "if we can get the API credentials"),
+        ("share it if it helps, once we get the API credentials", "once we get the API credentials")]
+
+
+@pytest.mark.parametrize("text", COURTESY)
+def test_a_courtesy_clause_is_no_condition(text):
+    clause = text[text.rfind("if"):] if " if " in text else text[text.rfind("якщо"):]
+    assert A.split_condition(text) == "" and A.real_condition(clause) == ""
+    assert A.Index([{"id": "c-1", "text": text, "status": "open", "call": CALL1}]).items[0]["cond"] == ""
+
+
+@pytest.mark.parametrize("text,cond", REAL)
+def test_a_real_condition_next_to_a_courtesy_is_kept(text, cond):
+    assert A.split_condition(text) == cond and A.real_condition(cond) == cond
+
+
+def test_a_stored_or_model_given_courtesy_is_no_condition():
+    """The register's own condition field and the call picture's condition go through the same check."""
+    from livetips_m0.engine import Engine
+    ix = A.Index([{"id": "c-1", "text": "share the deck", "condition": "if it helps", "status": "open", "call": CALL1}])
+    assert ix.items[0]["cond"] == "" and ix.check("You promised to share the deck.") is None
+    said = ["Mike: we can share the deck if they are interested in the deck."]
+    kept = Engine._grounded([{"what": "share the deck", "condition": "if they are interested in the deck"}], said)
+    assert "condition" not in kept[0]
+
+
+def test_golden_matching_line_with_a_courtesy_item_gives_no_card(tmp_path):
+    """Review r9 blocker: "Share the deck if it helps" and "You promised to share the deck." match: no card."""
+    live = tmp_path / "live"
+    R.record_call(live, call=CALL1, project="orbit", title="Weekly sync", people={}, actions=[
+        {"what": "Share the deck if it helps"},
+        {"what": "send the recording", "condition": "if you want"},
+        {"what": "надіслати запис демо, якщо хочете"}], theirs=[])
+    eng, clock = _engine(tmp_path, live)
+    _feed(eng, clock, "[10:00:05] Other (en): You promised to share the deck.", 1, 36005.0)
+    _feed(eng, clock, "[10:01:05] Other (en): You promised to send the recording.", 2, 36065.0)
+    _feed(eng, clock, "[10:02:05] Other (uk): Ви обіцяли надіслати запис демо.", 3, 36125.0)
+    assert _cards(tmp_path)[0] == []
+    # the control: the same lines against real conditions do give the condition check its hit
+    for text, line in (("share the deck if we get the API credentials", "You promised to share the deck."),
+                       ("надіслати запис демо, якщо отримаємо доступи", "Ви обіцяли надіслати запис демо.")):
+        hit = A.Index([{"id": "c-1", "text": text, "status": "open", "call": CALL1}]).check(line)
+        assert hit and hit["reason"] == "condition", (text, hit)
+
+
 def test_a_condition_nobody_said_is_not_written(tmp_path):
     """Never invents: the call picture's condition goes to the register only when a line of the call says it."""
     from livetips_m0.engine import Engine

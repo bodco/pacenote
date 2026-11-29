@@ -337,6 +337,19 @@ test('PB-149: an agreement mismatch is one quiet card with the reply to say, the
   assert.strictEqual(get().cards.filter((c) => c.kind === 'agreement_mismatch').length, 4);
 });
 
+test('PB-149: when the brief rule drops the reply, the agreement card still shows the gist and the facts', () => {
+  const { f, get } = make();
+  const items = ['Agreed 20.11: send the API docs by Friday', 'Condition: if we get the API credentials (not confirmed)'];
+  f.addItems([{ kind: 'agreement_mismatch', level: 'info', t: '10:00:05', who: 'Mike', commitment: 'c-1',
+    gist: 'Possible mismatch with what was agreed', items }]);
+  const cs = get().cards.filter((c) => c.kind === 'agreement_mismatch');
+  assert.strictEqual(cs.length, 1);
+  assert.strictEqual(cs[0].question, 'Possible mismatch with what was agreed');
+  assert.ok(!cs[0].say);
+  assert.deepStrictEqual(cs[0].items, items);
+  assert.strictEqual(cardPage(cs, {}, Date.now()).total, 1);
+});
+
 // 0.8.5 (rules/presentation.yaml): the recorder writes the time line and the advice once; the window shows the advice
 // text verbatim. The cases are the shared fixture the recorder's tests use (rules/fixtures/presentation-advice.json).
 const FIX = require(path.join(__dirname, '../../rules/fixtures/presentation-advice.json'));

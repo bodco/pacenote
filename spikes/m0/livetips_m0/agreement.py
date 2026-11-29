@@ -197,17 +197,70 @@ def _agreed_at(s: str):
     return None
 
 
+# PB-149 review r9: a courtesy or a hedge after "if" is no condition ("if it helps", "if that's useful for you", "if
+# the client is interested", "if Emily wants it", "if there's time", "if I get a chance", "якщо хочете", "якщо буде
+# корисно", "якщо клієнт захоче"). Counted, not matched as whole phrases, so the next wording of the same courtesy is
+# caught too: drop the helper words and the wish, benefit, need, ability and time words; a clause that had one of
+# them is a condition only when 2+ content words are left ("if the client wants a discount", "if we can get the API
+# credentials"), any other clause when 1+ is left ("if Mike approves", "if we get access"). When unsure the condition
+# is dropped: a missed card is safe, an invented condition is not.
+_MARK = re.compile(r"^\s*(?:if|provided(?:\s+that)?|as\s+long\s+as|on\s+condition\s+that|assuming|as\s+soon\s+as|once|"
+                   r"якщо|за\s+умови(?:,?\s+що)?|при\s+умові(?:,?\s+що)?|як\s+тільки|щойно|після\s+того,?\s+як)\s+", re.I)
+_FILLER = {"it", "that", "this", "these", "those", "you", "they", "he", "she", "we", "i", "me", "us", "them", "there",
+           "everyone", "anyone", "someone", "people", "would", "will", "is", "are", "be", "was", "were", "do", "does",
+           "did", "don", "doesn", "didn", "won", "not", "still", "really", "also", "ever", "find", "feel", "get", "got",
+           "have", "has", "a", "an", "the", "for", "to", "of", "with", "on", "in", "out", "turns", "seems", "proves",
+           "вам", "ви", "вас", "це", "вони", "йому", "їм", "їй", "буде", "не", "дуже", "справді", "є", "нам", "ми", "я"}
+_COURTESY = {"help", "helps", "helped", "helpful", "useful", "relevant", "want", "wants", "wanted", "wish", "wishes",
+             "like", "likes", "prefer", "prefers", "preferred", "interested", "interest", "interesting", "need", "needs",
+             "needed", "necessary", "require", "requires", "required", "requested", "possible", "applicable",
+             "appropriate", "convenient", "ok", "okay", "fine", "work", "works", "suit", "suits", "mind", "permit",
+             "permits", "allow", "allows", "desired", "valuable", "so", "any", "time", "chance", "can", "could",
+             "manage", "may", "might", "sense", "makes", "make", "use",
+             "треба", "можна", "можливо", "вийде", "варто", "проти", "час", "змога", "потреба", "складно"}
+_COURTESY_UK = ("хоч", "захоч", "корисн", "цікав", "зручн", "потрібн", "потреб", "необхідн", "можлив", "актуальн", "бажа",
+                "доречн", "змож", "змог", "встиг", "вдас", "знадоб", "складн")
+
+
+def is_courtesy(cond: str) -> bool:
+    """A condition that is only a courtesy or a hedge ("if it helps", "якщо хочете"): no condition at all."""
+    rest = _MARK.sub("", re.sub(r"\s+", " ", str(cond or "")).strip(" ,."), count=1)
+    polite, keep = False, []
+    for w in WORD_RX.findall(rest.lower()):
+        w = re.sub(r"['ʼ’](?:s|re|d|ll|m|t|ve)$", "", w)
+        if w in _FILLER:
+            continue
+        if w in _COURTESY or w.startswith(_COURTESY_UK):
+            polite = True
+            continue
+        keep.append(w)
+    return len(stems(" ".join(keep))) < (2 if polite else 1)
+
+
+def real_condition(cond: str) -> str:
+    """The condition as given, "" when it is a courtesy or a hedge (the register's field, the call picture's)."""
+    c = re.sub(r"\s+", " ", str(cond or "")).strip()
+    return "" if not c or is_courtesy(c) else c
+
+
 def split_condition(text: str) -> str:
-    """The "if ..." clause of an item's own words, "" when it has none (a hedge is none)."""
+    """The "if ..." clause of an item's own words, "" when it has none (a hedge or a courtesy is none). A courtesy
+    clause does not hide a real condition after it ("if it helps, once we get the API credentials")."""
     t = text or ""
-    for m in COND_RX.finditer(t):
+    pos = 0
+    while True:
+        m = COND_RX.search(t, pos)
+        if not m:
+            return ""
+        pos = m.start(1)
         before = WORD_RX.findall(t[:m.start()].lower())
         if before and before[-1] in ASK_WORDS:
             continue
         cond = re.sub(r"\s+", " ", m.group(0)).strip(" ,.")
+        if is_courtesy(re.split(r"\s*,\s*", cond, maxsplit=1)[0]):
+            continue
         if stems(cond):
             return cond
-    return ""
 
 
 def kind_of(text: str, given: str = "") -> str:
@@ -349,7 +402,7 @@ def _merge_copies(items: List[dict]) -> List[dict]:
     rows = []
     for it in items:
         text = str(it.get("text") or "")
-        cond = " ".join(sorted(stems(it.get("condition") or split_condition(text))))
+        cond = " ".join(sorted(stems(real_condition(it.get("condition")) or split_condition(text))))
         day = day_of(str(it.get("due") or "")) or day_of(text)
         rows.append((not cond, day is None, _when(it), it, cond, day, low(it, "kind"),
                      (low(it, "owner") or "me", low(it, "client"), frozenset(stems(text)))))
@@ -382,7 +435,7 @@ class Index:
             if not isinstance(it, dict) or it.get("status") == "dropped" or not it.get("text"):
                 continue
             text = str(it.get("text") or "")
-            cond = str(it.get("condition") or "") or split_condition(text)
+            cond = real_condition(it.get("condition")) or split_condition(text)   # review r9: no courtesy
             # the words that are the condition's own (not the item's: "API" in "send the API docs if we get the API
             # credentials"), so a line that names the item does not count as naming its condition
             own = stems(cond) - stems(text.replace(cond, " ")) if cond else set()
