@@ -567,6 +567,74 @@ def test_a_continued_call_does_not_repeat_part_1s_card(tmp_path):
     assert _cards(tmp_path)[0] == []
 
 
+def test_the_topic_and_the_day_come_from_the_sentence_that_holds_us():
+    """Review r8: the marker was found in one sentence and the item and the day were taken from the whole line, so
+    "You promised the API docs. We also need the invoice by Monday." said the API docs were due Monday. Now the item,
+    the day and the "agreed" flag come from the one sentence that holds us; the condition said anywhere in the line
+    still means no condition card (it only ever hides a card)."""
+    plain = A.Index([{"id": "c-1", "text": "send the API docs by Friday", "status": "open", "call": CALL1, "due": "Friday"}])
+    cond = A.Index([{"id": "c-1", "text": "send the API docs by Friday", "condition": "if we get the API credentials",
+                     "status": "open", "call": CALL1, "due": "Friday"}])
+    other_day = ["You promised the API docs. We also need the invoice by Monday.",
+                 "We agreed on the API docs. Can we meet by Monday?"]
+    for line in other_day:
+        assert plain.check(line) is None, line              # the Monday is about something else
+        hit = cond.check(line)
+        assert hit["reason"] == "condition" and hit["said_day"] is None, line   # the condition card stays, no day
+    # the marker is about a discount, the item's words are in the next sentence
+    assert cond.check("You promised a discount. The API docs are confusing.") is None
+    assert plain.check("You promised a discount. The API docs are confusing.") is None
+    # the condition named in the next sentence: they know it, no condition card
+    assert cond.check("We agreed the API docs by Friday. I know that depends on the API credentials.") is None
+    # inside one sentence, "and" opens the invoice's clause: its Monday is not the API docs' day
+    assert plain.check("You promised the API docs and we need the invoice by Monday.") is None
+    assert plain.check("The API docs are late and you promised the API docs by Monday.")["reason"] == "date"
+    # the same with a comma, an "and" or a question: the clause that holds us, a question gives no day
+    for line in ("You promised the API docs, we also need the invoice by Monday.",
+                 "We agreed on the API docs, can we meet by Monday?", "You promised the API docs by Monday?"):
+        assert plain.check(line) is None, line
+    for line in ("You promised a discount and the API docs are confusing.",
+                 "You promised a discount, the API docs are confusing."):
+        assert cond.check(line) is None, line
+    # a clause with no topic of its own reads its sentence; another sentence it does not (accepted miss)
+    assert cond.check("The API docs are not ready and you promised them.")["reason"] == "condition"
+    assert cond.check("As agreed, the API docs by Friday.")["reason"] == "condition"
+    assert cond.check("The API docs are late. You promised them.") is None
+    # one sentence still holds as before
+    assert plain.check("You promised the API docs by Monday.")["reason"] == "date"
+    assert plain.check("As agreed, the API docs by Monday.")["reason"] == "date"
+    assert plain.check("Fine. You promised the API docs by Monday.")["reason"] == "date"
+
+
+def test_the_other_sentence_gives_no_card_on_the_engine_path(tmp_path):
+    live = _register(tmp_path)
+    eng, clock = _engine(tmp_path, live)
+    _feed(eng, clock, "[10:00:05] Other (en): You promised a discount. The API docs are confusing.", 1, 36005.0)
+    _feed(eng, clock, "[10:01:05] Other (en): We agreed on the pilot schedule. Can we meet by Tuesday?", 2, 36065.0)
+    _feed(eng, clock, "[10:02:05] Other (en): You promised the pilot schedule. We need the invoice by Tuesday.", 3, 36125.0)
+    assert _cards(tmp_path)[0] == []
+
+
+def test_an_items_own_condition_does_not_hide_it_from_the_match():
+    """Review r8 (non-blocking): "send the pricing page if Mike approves the budget" was scored on all its words, so
+    "You promised the pricing page." (2 of 5) found nothing: the own-condition card was silent exactly when the
+    condition was not said."""
+    ix = A.Index([{"id": "c-1", "text": "send the pricing page if Mike approves the budget", "status": "open",
+                   "call": CALL1}])
+    hit = ix.check("You promised the pricing page.")
+    assert hit["reason"] == "condition" and hit["condition"] == "if Mike approves the budget"
+    assert ix.check("You promised the pricing page if Mike approves the budget.") is None   # the condition was said
+
+
+def test_skill_section_matches_the_rules():
+    """Review r8: skill/SKILL.md kept an older copy of the register section; --compare must be clean."""
+    import subprocess
+    import sys
+    r = subprocess.run([sys.executable, "tools/gen_skill_section.py", "--compare", "skill/SKILL.md"], cwd=ROOT,
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
 def test_a_dotted_date_still_holds_us():
     ix = A.Index([{"id": "c-1", "text": "send the API docs by 12.12", "condition": "if we get the API credentials",
                    "status": "open", "call": CALL1, "due": "12.12"}])

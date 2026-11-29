@@ -139,14 +139,9 @@ def asserts(text: str) -> bool:
     return bool(ASSERT_RX.search(t) or DATE_ASSERT_RX.search(t))
 
 
-def _date_holds(text: str) -> bool:
-    """One sentence that names the date holds us to it ("We need it by Friday. Is that okay?" holds; "Can you send it
-    by Friday?" and "I'll review it by Friday" hold nobody). Sentences end at a dot followed by a space, so "12.12" stays."""
-    return any(_holds(p.strip()) for p in re.split(r"(?<=[.!?])\s+", text or "") if DATE_ASSERT_RX.search(p))
-
-
 def _holds(sentence: str) -> bool:
-    """A sentence with a date holds us to it: not a question or a request, not the speaker's (or a third person's)
+    """A sentence with a date holds us to it ("We need it by Friday. Is that okay?" holds in its first sentence; "Can
+    you send it by Friday?" and "I'll review it by Friday" hold nobody): not a question or a request, not the speaker's (or a third person's)
     own dated action, and it says the date is on us (addressed to us, needed, expected, due). The own action is read
     in the clause that names the date ("I'll review it by Friday if you send the link" is still their promise; "we
     can only start if the docs arrive by Friday" is not)."""
@@ -164,30 +159,42 @@ def _sentences(text: str) -> List[str]:
     return [p.strip() for p in re.split(r"(?<=[.!?])\s+", text or "") if p.strip()]
 
 
-def _agreed(text: str) -> bool:
-    """A sentence holds us to an agreement: an agreement marker that is not the speaker's own or a third party's, a weak
-    marker ("you said") only with a date or a "would" form, and no own action of the speaker after the marker ("As
-    agreed, I will send you the API docs by Friday" is their promise)."""
-    for s in _sentences(text):
-        for m in ASSERT_RX.finditer(s):
-            if SELF_AGREED_RX.match(s, m.start()) or any(o.start() <= m.start() < o.end()
-                                                         for o in SELF_AGREED_RX.finditer(s)):
-                continue
-            if NEG_BEFORE_RX.search(s[:m.start()]):
-                continue
-            rest = s[m.end():]
-            if WEAK_RX.match(s, m.start()) and not (DATE_ASSERT_RX.search(s) or BIND_RX.search(rest)):
-                continue
-            cut = COND_WORDS_RX.search(rest)
-            clause = rest[:cut.start()] if cut else rest
-            if SELF_RX.search(clause) or SELF_AFTER_UK_RX.search(clause) or SELF_DONE_RX.search(clause):
-                continue
-            if re.match(r"[^\x00-\x7f]", m.group(0)) and UK_OWN_LEAD_RX.match(rest):
-                continue
-            if OPINION_RX.search(rest) and not (DAY_RX.search(s) or DATE_ASSERT_RX.search(s)):
-                continue
-            return True
-    return False
+# a comma, a semicolon, "and" or "but" open another clause ("You promised a discount, the API docs are confusing";
+# "You promised the API docs and we need the invoice by Monday": the Monday is the invoice's). Transcript punctuation
+# is loose, so a run-on with none of them stays one clause.
+CLAUSE_RX = re.compile(r"\s*[,;]\s*|\s+(?:and|but|while|та|і|й|а|але)\s+", re.I)
+
+
+def _clause(sentence: str, m) -> str:
+    """The clause of the sentence that holds the match m."""
+    starts = [c.end() for c in CLAUSE_RX.finditer(sentence) if c.end() <= m.start()]
+    ends = [c.start() for c in CLAUSE_RX.finditer(sentence) if c.start() >= m.end()]
+    return sentence[(starts[-1] if starts else 0):(ends[0] if ends else len(sentence))]
+
+
+def _agreed_at(s: str):
+    """The agreement marker that holds us in one sentence, None when none does: a marker that is not the speaker's own
+    or a third party's, a weak marker ("you said") only with a date or a "would" form, and no own action of the
+    speaker after the marker ("As agreed, I will send you the API docs by Friday" is their promise)."""
+    for m in ASSERT_RX.finditer(s):
+        if SELF_AGREED_RX.match(s, m.start()) or any(o.start() <= m.start() < o.end()
+                                                     for o in SELF_AGREED_RX.finditer(s)):
+            continue
+        if NEG_BEFORE_RX.search(s[:m.start()]):
+            continue
+        rest = s[m.end():]
+        if WEAK_RX.match(s, m.start()) and not (DATE_ASSERT_RX.search(s) or BIND_RX.search(rest)):
+            continue
+        cut = COND_WORDS_RX.search(rest)
+        clause = rest[:cut.start()] if cut else rest
+        if SELF_RX.search(clause) or SELF_AFTER_UK_RX.search(clause) or SELF_DONE_RX.search(clause):
+            continue
+        if re.match(r"[^\x00-\x7f]", m.group(0)) and UK_OWN_LEAD_RX.match(rest):
+            continue
+        if OPINION_RX.search(rest) and not (DAY_RX.search(s) or DATE_ASSERT_RX.search(s)):
+            continue
+        return m
+    return None
 
 
 def split_condition(text: str) -> str:
@@ -380,7 +387,11 @@ class Index:
             # credentials"), so a line that names the item does not count as naming its condition
             own = stems(cond) - stems(text.replace(cond, " ")) if cond else set()
             clients = {str(x.get("client") or "").strip().lower() for x in [it] + list(it.get("history") or [])} - {""}
-            self.items.append({"item": it, "stems": stems(text), "cond": cond, "cond_stems": stems(cond),
+            # the words a line is matched on: the item's outside its own "if" clause ("You promised the pricing page"
+            # is "send the pricing page if Mike approves the budget"), all of them when fewer than 2 are left
+            body = stems(text.replace(cond, " ")) if cond and cond in text else set()
+            self.items.append({"item": it, "stems": stems(text), "match": body if len(body) >= 2 else stems(text),
+                               "cond": cond, "cond_stems": stems(cond),
                                "cond_own": own or stems(cond), "clients": clients,
                                "kind": kind_of(text, it.get("kind", "")), "day": day_of(str(it.get("due") or "")) or day_of(text)})
 
@@ -403,9 +414,9 @@ class Index:
         for e in self.items:
             if not self.visible(e, client):
                 continue
-            common = len(said & e["stems"])
-            if common >= 2 and common / max(1, len(e["stems"])) >= 0.5:
-                scored.append((common / max(1, len(e["stems"])) + common / 100.0, e))
+            common = len(said & e["match"])
+            if common >= 2 and common / max(1, len(e["match"])) >= 0.5:
+                scored.append((common / max(1, len(e["match"])) + common / 100.0, e))
         if not scored:
             return None
         scored.sort(key=lambda x: -x[0])
@@ -433,22 +444,41 @@ class Index:
         return ("met" if st == "done" else "open" if st in ("open", "proposal") else "unknown"), found[0]["item"]
 
     def check(self, text: str, client: str = "") -> Optional[dict]:
-        """client: the call's known client in lower case ("" = not known)."""
+        """client: the call's known client in lower case ("" = not known). The item, the day and "agreed" come from the
+        clause that holds us (the marker's, else the date's), never from another sentence or clause of the line ("You
+        promised the API docs. We also need the invoice by Monday." says nothing about the API docs' day; "You promised
+        a discount, the API docs are confusing" is about a discount). A clause with no topic of its own ("you promised
+        them", "as agreed") reads its sentence. The condition said anywhere in the line still means no condition card
+        (it only ever hides one)."""
         if not self.items or not asserts(text):
             return None
-        said = stems(text)
-        e = self._best(said, client)
+        line_said = stems(text)
+        for s in _sentences(text):
+            m = _agreed_at(s)
+            d = DATE_ASSERT_RX.search(s)
+            if m is None and not (d and _holds(s)):   # "can you send it by Friday?" asks
+                continue
+            anchor = m if m is not None else d
+            span = _clause(s, anchor)
+            if not stems(span) - stems(anchor.group(0)):
+                span = s
+            hit = self._check_clause(span, m is not None, bool(REQUEST_RX.search(s)), line_said, client)
+            if hit:
+                return hit
+        return None
+
+    def _check_clause(self, s: str, agreed: bool, asks: bool, line_said: set, client: str) -> Optional[dict]:
+        e = self._best(stems(s), client)
         if e is None or e["item"].get("status") == "done":
             return None
         it = e["item"]
-        agreed = _agreed(text)
-        if not agreed and not _date_holds(text):   # "can you send it by Friday?" asks, "I'll review it" takes it on
-            return None
-        by_day = DATE_ASSERT_RX.search(text)     # the day they hold us to: "by Friday", not "we agreed on Monday that"
-        said_day = day_of(by_day.group(0)) if by_day else None
+        by_day = DATE_ASSERT_RX.search(s)        # the day they hold us to: "by Friday", not "we agreed on Monday that"
+        # a question never gives the day ("You promised the API docs by Monday?"), and the day counts only in a clause
+        # that names the item ("... and we need the invoice by Monday" is the invoice's)
+        said_day = day_of(by_day.group(0)) if by_day and not asks and stems(_clause(s, by_day)) & e["match"] else None
         state, by = self.condition_state(e, client) if e["cond"] else ("", None)
         reason = ""
-        if e["cond"] and not (e["cond_own"] & said) and state != "met":
+        if e["cond"] and not (e["cond_own"] & line_said) and state != "met":
             reason = "condition"
         elif agreed and (e["kind"] == "target" or it.get("modality") == "tentative" or it.get("status") == "proposal"):
             reason = "target"

@@ -1389,7 +1389,14 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   when it is not their own action ("As agreed, I will send you the API docs" gives no card), and a plain "you said"
   only with a date or a "would" ("You said the API docs look fine" gives no card; "You said they would be ready by
   Friday" does). An opinion is no agreement ("We agreed the API docs are useful" gives no card), nor is a denied one ("I don't
-  think we agreed the API docs by Friday"). No card when it matches, when nothing is found or
+  think we agreed the API docs by Friday"). The item and the day come from the part of the sentence that holds you (a
+  comma, "and" or "but" start another part), the day only from a part that names the item and never from a
+  question: "You promised the API docs. We also need the invoice by Monday.", "You promised the API docs, we need
+  the invoice by Monday" and "You promised the API docs by Monday?" say nothing about the API docs' day, and "You
+  promised a discount, the API docs are confusing" is about a discount. "The API docs are late. You promised them."
+  gives no card (the item and the promise are in two sentences). "You promised
+  the pricing page" finds "send the pricing page if Mike approves the budget" (the item's own "if" part is not
+  needed to find it). No card when it matches, when nothing is found or
   the item is done, and never a condition the register does not hold. Cards about two different items both show;
   the same gist does not make the second one a repeat. The lookup
   runs on your Mac in the items read when the call starts, with no AI request. It reads every register of the project:

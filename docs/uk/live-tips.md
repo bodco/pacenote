@@ -1400,7 +1400,12 @@ Google і Microsoft працюють одночасно, і нічого не т
   власна дія ("As agreed, I will send you the API docs" картки не дає), а просте "ви казали" лише з датою або "буде"
   ("You said the API docs look fine" картки не дає; "You said they would be ready by Friday" дає). Думка не є
   домовленістю ("We agreed the API docs are useful" картки не дає), як і заперечена ("I don't think we agreed the
-  API docs by Friday"). Картки немає, коли все збігається, коли нічого не знайдено або пункт уже зроблено, і
+  API docs by Friday"). Пункт і день беруться з тієї частини речення, яка вас тримає (кома, "and" чи
+  "but" починають іншу частину), а день лише з частини, що називає пункт, і ніколи з питання: "You promised the API
+  docs. We also need the invoice by Monday.", "You promised the API docs, we need the invoice by Monday" і "You
+  promised the API docs by Monday?" нічого не кажуть про день API docs, а "You promised a discount, the API docs are
+  confusing" про знижку. "The API docs are late. You promised them." картки не дає (пункт і обіцянка у двох реченнях). "You promised the pricing page" знаходить "send
+  the pricing page if Mike approves the budget" (власна частина пункту з "if" для пошуку не потрібна). Картки немає, коли все збігається, коли нічого не знайдено або пункт уже зроблено, і
   ніколи немає умови, якої реєстр не має. Картки про два різні пункти показуються обидві: той самий заголовок не
   робить другу повтором. Пошук іде на вашому Mac у пунктах, прочитаних на
   початку дзвінка, без запиту до AI. Він читає всі реєстри проєкту:

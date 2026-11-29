@@ -128,7 +128,15 @@ agreement_check: >-
   (addressed to us, needed, expected or due). An agreement marker holds us only when it is not the speaker's own
   promise or a third party's ("As agreed, I will send you ...", "I agreed to", "They agreed", "Обіцяю"), and a plain
   "you said" only with a date or a "would" in the same sentence; an opinion with no day ("We agreed the API docs
-  are useful") holds nobody, nor does a denied marker ("I don't think we agreed ..."). A condition from the call picture is written only when one line of
+  are useful") holds nobody, nor does a denied marker ("I don't think we agreed ..."). The item, the day and the
+  "agreed" come from the clause that holds us (the marker's, else the date's; a comma, a semicolon, "and" or "but"
+  open another clause), and the day only from a clause that names the item and never from a question ("You promised
+  the API docs. We also need the invoice by Monday.", "You promised the API docs, we need the invoice by Monday" and
+  "You promised the API docs by Monday?" say nothing about the API docs' day; "You promised a discount, the API docs
+  are confusing" is about a discount). A clause with no topic of its own ("you promised them", "as agreed") reads its
+  sentence; an item named in one sentence and held in the next gives no card, and a run-on with no punctuation stays
+  one clause. An item is matched on
+  its words outside its own "if" clause; a condition said anywhere in the line means no condition card. A condition from the call picture is written only when one line of
   the call says 2+ of its content words and most of them. No card when it matches, when nothing is found or the item
   is done; never a condition the register does not hold. Two cards about different items are not a repeat of each
   other (the gist and the phrase repeat filters skip them). Never another
