@@ -148,7 +148,8 @@ public struct AppConfig: Codable, Equatable {
         /// after-call AI is switched by itself (keepingIndexing). It steps only to the model on this Mac.
         public var evidence: String? = nil
         public func order(_ job: String, connected: Set<String>) -> [String] {
-            AIChain.order(job: job, chosen: route(job), chain: chain, connected: connected, auto: autoSwitch)
+            // PB-145 stage 2: through the calls package's route plan, with Pacenote's own order (no change)
+            AIRouteAdapter.order(job: job, chosen: route(job), chain: chain, connected: connected, auto: autoSwitch)
         }
         public init() {}
         public init(from decoder: Decoder) throws {

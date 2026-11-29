@@ -36,7 +36,7 @@ final class CalendarService: ObservableObject {
         /// PB-115: the calendars this meeting is in (its folded copies too), as TeamCalendar keys; an event goes to the
         /// team lead when one of them is ticked in Settings > Integrations > Calendars > Team.
         var calKeys: [String] = []
-        var fromGoogle: Bool { id.hasPrefix("g:") }
+        var fromGoogle: Bool { CallCalendarEventID.isGoogle(id) }      // PB-145: the id format of PacenoteCalls
         /// This row or one of the copies folded into it (a plan saved before 0.9.6 may keep a copy's id).
         func has(_ other: String?) -> Bool { other.map { $0 == id || copies.contains($0) } ?? false }
 

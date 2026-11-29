@@ -332,6 +332,21 @@ class VariantC(VariantB):
     name = "C"
     kinds = ("snippet", "claim", "edge")
 
+    def after_call(self, live: Path, call: str, notes: str, aliases: List[str], sheet: Optional[dict] = None) -> List[dict]:
+        """PB-55 G5: A's record_notes, then the strict join against the previous state of a store of this copy
+        (ingested before the call's notes reach the register; scope from the sheet, the call's own sources excluded)."""
+        from livetips_m0.evidence import after as G5
+        root = live.parent
+        self.after_stores = getattr(self, "after_stores", 0) + 1
+        st = ES.Store.open(uid="g0-g5-{}".format(self.after_stores), root=str(root))
+        IG.ingest(st, str(root), embedder=None, voices={}, quiet_s=0)
+        path = str(st.path)
+        st.close()
+        events = super().after_call(live, call, notes, aliases, sheet)
+        res = G5.reconcile(live, call, store_path=path, scope=CS.from_sheet(sheet), root=str(root), people={})
+        self.after_lines = res["lines"]
+        return events + res["events"]
+
 
 def variant(name: str):
     if name == "A":

@@ -325,6 +325,14 @@ public enum Analytics {
         return String(out.prefix(40))
     }
 
+    /// The uid by which a line of the tips file counts as a shown card for tip_shown and first_tip, or nil: a finished
+    /// row with a uid. PB-119 review r8: HELP NOW rows (answer card and its update, uid "sos...") are left out, as on
+    /// main, where HELP NOW rows had no uid.
+    public static func shownTipUid(_ d: [String: Any]) -> String? {
+        guard d["partial"] as? Bool != true, let uid = d["uid"] as? String, !uid.isEmpty, !uid.hasPrefix("sos") else { return nil }
+        return uid
+    }
+
     /// The call type of rules/meeting.yaml (auto, presentation, interview, coach, transcript) as v2 names it.
     public static func callType(_ raw: String?) -> String {
         let v = (raw ?? "auto").lowercased()

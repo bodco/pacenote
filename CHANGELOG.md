@@ -5,6 +5,17 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Calls package 0.2.0: calendar, brief freshness, call end and sync, AI routes (PB-145 stage 2).** The shared
+  package another Mac app builds on now also has: the calendar of the day a host app gives, with meeting ids in
+  Pacenote's format (a Google event is "g:" + its id + "@" + its start), so both apps see and lock the same meeting;
+  the rules that say whether a call's brief is still fresh and which call it belongs to (moved from the app, the same
+  rules); a "call ended" event the host app handles after a call, with the call's sync going only through the host's
+  own server client (nothing tied to one server); and the AI routes, where a host app's job tries a model on this Mac
+  first (when the job can run on it), then a signed-in Claude or ChatGPT account, then an API key, with a report of
+  which route answered. The account sign-in stays in the host app. **Nothing changes in Pacenote:** it keeps its own
+  AI order (Settings > AI), its brief freshness and its Home "prepared" rules now come from the package unchanged,
+  and the notes after a call write one line to the app log saying which AI wrote them. The sample host app uses the
+  calendar, the routes and the call end. The package README (English and Ukrainian) and its CHANGELOG describe 0.2.0.
 - **Project memory in call preparation: an optional rerank, off by default (PB-150).** Behind the flag
   `evidence_store`. With the team setting `rules/evidence.yaml` `prep.rerank: true` (a preparation request's
   `features.evidence_rerank`, true or false, wins over it; the app does not send that key yet) the related evidence
@@ -25,6 +36,65 @@ Pacenote. Earlier versions are described in the commit messages and in
   `Samples/HostSample`, builds against the package on every tools test run; the README says how a host app uses a
   tagged version (`calls-vMAJOR.MINOR.PATCH`). The Meeting Sheet views, the tips window and the call engine are not
   in the package yet (next slices).
+- **Project memory after the call: what changed, and a repeated task updates the old one (GraphRAG G5, PB-55).**
+  Behind the flag `evidence_store` (off by default); with it off the notes, the task register and the follow-up email
+  are exactly as before. With it on, once the notes are written Pacenote compares the call with what project memory
+  knew before it, on this Mac with no AI request and no network, only within the call's client and without the
+  call's own files. A task that repeats exactly one open task of an earlier call (same person, same client, close text
+  or the same reference such as "item 13", same "agreed" or "we will try") joins that task instead of becoming a new
+  one and takes this call's due date unless you set one by hand (the latest due you set on either task wins, also
+  after a later text or owner change of this call's task, and a due you cleared stays clear); a "we will try" never
+  becomes an agreement. The
+  meeting notes get a **What changed** section on the call page: updated tasks, new tasks, possible matches that were
+  not joined and why, and decisions that may replace earlier ones, each with a quote and its source; a line that rests
+  only on notes says "(from notes)". The follow-up email gets the same changes as short sentences. The app's Tracker
+  window does not show the join yet (same as G1's joins). On the G0 benchmark (variant C) duplicates fall from 5 to 2
+  and wrong task identities from 4 to 1, with 0 false agreements and 0 other-client items. An earlier task with no
+  client that only shares the meeting title (such as "Weekly sync", which two clients can share) is joined only
+  when project memory puts it on this call's client; otherwise the section lists it as a possible match. A call with
+  no client is joined only in a project with at most one client folder (ordinary folders such as docs or src do not
+  count) that project memory has already indexed; before the first index nothing is joined. With the flag on, the
+  tasks of a call kept in its own call folder (the call window's tasks and ticks and the notes' action items) are
+  also copied into the project's task register, so What changed sees them, a task ticked done in the window stays
+  done, and the Tracker lists them; writing the notes again never replaces a due date or an owner you set by hand
+  there, and never brings back an older change from the call folder (a due date, a done, a reopen or a text edit) over one you
+  made later; this copy runs also when the notes have no Meeting notes section; with the flag off they stay next to
+  the transcript as before. In What changed, "(was ...)" is the
+  earlier task's due date just before this call, also when a later notes edit gave it.
+- **HELP NOW answers from your answer cards at once (PB-119).** In Sales mode, when the other side's latest line is a
+  question and an answer card clearly matches it (one of its subject tags, its whole title, or a competitor's name:
+  "Is Northwind Analytics cheaper than you?" and the card "Northwind Analytics", "Чому ціна зависока?" and the card
+  "Ціна зависока"; forms of a Ukrainian word that differ only in the ending count, so "плата" is not "план"), HELP NOW shows the card's answer right
+  away, with its "We win", "They win", "Ask" or "Limit" lines and "Answer card: <title>" as the
+  source: no model and no folder search, so it comes in well under the 2 second target instead of waiting for the
+  search and the model. A card can still miss the question, even on its whole title ("pricing" in "Is your pricing
+  page in English?", "Northwind Analytics" in "We use Northwind Analytics today, can you import our dashboards?"), so
+  the model still answers as before: its answer takes the card's place, marked "updated", with no sound and no move
+  of the window; a model with no answer, or with the card's own sentence, leaves the card unmarked, and a card you
+  hid or edited stays so. In Coach mode the card starts with "Seller:". Without a clear card, when you or a colleague
+  spoke last, on a second press on the same question, or with Sales mode off, HELP NOW works as before. The card
+  itself costs nothing, so it comes even when the app's API limit is reached (then the card alone stays). As every
+  HELP NOW answer before, the card and its update are never taken away by a later answer that says otherwise, are not
+  counted as shown tips in the usage analytics, and the saved-call topic-gate audit keeps both as written. A new rule,
+  off by default (`enabled: true` in
+  `rules/diet.yaml > moved_on` turns it on), hides a tip that would be shown late (more
+  than 20 seconds after its line: a red answer or a co-driver card) when the talk has already moved
+  on: the other side said 2 or more lines after it, one of them opens a new subject in so many words ("Let us talk
+  about...", "Moving on...", "Перейдемо до..."), one of them is a new question (not a follow-up like "And does it
+  handle..."), and no line after it, yours included, is on its topic (other forms of a Ukrainian word count as the
+  same word: "ціна", "ціну"). Without such a phrase the tip is shown as before, since other words on the same subject ("What does a seat
+  cost?" after a price tip) do not mean the talk moved on. Only the other side's lines count toward the 2 lines,
+  the phrase and the new question. A tip within
+  20 seconds, a first line already on screen and warnings are never dropped this way, and "We are not moving on yet"
+  is not a new subject. It is off because it compares words: the same subject in other words ("Let us talk about
+  money" after a pricing tip) still counts as a new one. The latency audit now reports HELP NOW from the moment the engine reads the press to the answer written for
+  the window as p50 and p95, for card and model answers apart (the model's answer that replaces a card is not a
+  second press, and a model that kept the card is left out). A broken `help_now_card` rule no longer stops the tips engine: HELP NOW goes to the model.
+  When the brief check (PB-107) cuts the model's whole answer, the answer card stays as it was, not marked "updated".
+  The answer card goes through the same brief check as the model's answer: a sentence of the card that breaks a "do
+  not" rule of the brief is cut, and a card whose whole answer breaks it is not shown (the model answers). A card that
+  could not be written is never shown as one: HELP NOW goes to the model as before, and the next press can show it.
+  A rating you gave the card is not carried over to the answer that replaces it.
 - **Project memory in call preparation: a fact goes with its removed source (GraphRAG G3 S5, PB-53).** Still behind
   the flag `evidence_store` (off by default); with it off nothing changes. With it on, when a call is hidden, a
   document loses access, a file is deleted or you reject an item after a Meeting Sheet was built, every fact of the

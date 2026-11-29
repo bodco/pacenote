@@ -898,6 +898,9 @@ body.card .tcard{display:block;position:relative;margin:0;padding:14px 16px 12px
 .tc-src{margin-top:6px;display:flex;align-items:center;flex-wrap:wrap;gap:8px;font-size:14px;color:var(--pn-ink3,var(--text-3))}
 .tc-src b{color:var(--pn-link,var(--accent));font-weight:600}
 .tc-chip{font-size:12px;font-weight:700;text-transform:var(--pn-caps,none);letter-spacing:.03em;color:var(--pn-ink,var(--text));border:1px solid var(--pn-rule,var(--separator));border-radius:var(--pn-radius-button,4px);padding:1px 6px}
+/* PB-119 r6: the model's HELP NOW answer replaced the answer card in place: a quiet label, no motion (the window
+   redraws often, so an animation would replay) */
+.upd{font-size:11px;font-weight:600;line-height:16px;padding:0 6px;border-radius:4px;color:var(--text-2);background:var(--surface-2)}
 .tc-pager{display:flex;align-items:center;gap:8px;margin-top:10px;padding-top:8px;border-top:1px solid var(--pn-rule,var(--separator))}
 .tc-pager .spacer{flex:1}
 .tc-pager .tc-b{font-size:13px}

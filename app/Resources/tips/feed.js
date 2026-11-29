@@ -171,7 +171,8 @@
       items: kind === 'turn' ? items : items.slice(source === items[0] ? 1 : 0, 4),
       fulls: kind === 'turn' ? pts.map((p) => p.f) : [],
       at: hmsToMs(it.at || it.t, this.now()),
-      state: 'active', pinned: false, partial: !!it.partial, late: !!it.late, card: it.card || '', t: it.t || '',
+      // PB-119 r6: updated = the model's HELP NOW answer took the place of an answer card (same uid); the window marks it
+      state: 'active', pinned: false, partial: !!it.partial, late: !!it.late, updated: !!it.updated, card: it.card || '', t: it.t || '',
       raw: { kind: it.kind || 'tip', gist: it.gist || '', why: it.detail || it.why || '', phrase: it.phrase || '', items: it.items || [] }
     };
     keyLines(c, { gist, phrase, asked, answerKind, heard: it.trigger === 'heard' });
@@ -192,7 +193,11 @@
     if (old) {
       // An update (the full tip after its gist, an edit) keeps the place, the pin and the state.
       c.at = Math.min(old.at, c.at);
-      c.pinned = old.pinned; if (old.state !== 'active') c.state = old.state; if (old.rating && !c.rating) c.rating = old.rating;
+      c.pinned = old.pinned; if (old.state !== 'active') c.state = old.state;
+      if (c.updated && !old.updated) {
+        // PB-119 r10: a rating was given to the answer card, not to the answer that took its place
+        delete c.rating; if (this.local[c.id]) delete this.local[c.id].rating;
+      } else if (old.rating && !c.rating) c.rating = old.rating;
       this.cards[this.cards.indexOf(old)] = c;
     } else {
       this.cards.push(c);

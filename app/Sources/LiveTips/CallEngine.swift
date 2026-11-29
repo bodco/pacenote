@@ -612,9 +612,11 @@ final class CallEngine {
         p.executableURL = URL(fileURLWithPath: c.engine.sidecarPython)
         p.arguments = ["-m", "livetips_m0.callnotes", "--md", file, "--model", "claude-sonnet-5-5",
                        "--lang", "auto", "--aliases", c.nameAliases.joined(separator: ",")]
-            + (hasConfig ? ["--project-config", projectConfig] : [])
+            + (hasConfig ? ["--project-config", projectConfig] : []) + Self.evidenceArgs(file: file, config: c)
         p.currentDirectoryURL = URL(fileURLWithPath: c.engine.sidecarDir)
         var env = AIRoute.env(job: "after", config: c)
+        // PB-55 G5: the project memory store lives under Application Support, never under the app root LT_AI_STATE names
+        EvidencePrep.env(&env, on: p.arguments?.contains("--evidence") == true, support: AppPaths.support.path)
         env["LT_AI_STAGE"] = "after_notes"
         env["LT_CALL"] = CallTag.of(file)        // PB-127: the call's tag in the spend ledger (a hash, never the name)
         env["PYTHONDONTWRITEBYTECODE"] = "1"
@@ -625,13 +627,17 @@ final class CallEngine {
         p.standardError = log
         // S5: perf notes_after, the end of the call to its notes on disk; error ai with the exit status as a code
         let t0 = Date(), prov = Analytics.provider(route: c.ai.after)
+        let ran = AIRoute.effective(c).ai.after       // PB-145 stage 2: the route env(job: "after") starts the notes on
         p.terminationHandler = { proc in
             Self.notesInWork.remove(notes)
             EvidenceService.notesWritten(file: file)          // PB-52 G2 (S5): a project memory pass after the notes
             let ok = proc.terminationStatus == 0 && FileManager.default.fileExists(atPath: notes)
             let ms = Int(Date().timeIntervalSince(t0) * 1000), code = proc.terminationReason == .uncaughtSignal ? "crashed" : "other"
             // 0.24.1 (F7): the AI that really wrote the notes (after a switch), the chosen one as fallback_to's origin
-            let actual = AIRoute.switchedTo(job: "after_notes", since: t0).map { Analytics.provider(route: $0) }
+            let switched = AIRoute.switchedTo(job: "after_notes", since: t0)
+            let actual = switched.map { Analytics.provider(route: $0) }
+            // PB-145 stage 2: which route wrote the notes, as the calls package's route report (route names only)
+            AppLog.app("AI route: " + AIRouteAdapter.report(job: "after_notes", chosen: ran, switchedTo: switched, ok: ok).line)
             AnalyticsTracker.onMain {
                 AnalyticsTracker.shared.perf("notes_after", ms: ms, provider: actual ?? prov, ok: ok)
                 if !ok { AnalyticsTracker.shared.error("ai", code, provider: prov, fallbackTo: actual) }
@@ -718,6 +724,14 @@ final class CallEngine {
         return " ai_calls=\(n)" + (by.isEmpty ? "" : " (" + by.joined(separator: ", ") + ")")
     }
 
+    /// PB-55 G5: the project memory block for callnotes, only with the flag evidence_store on and the call's project
+    /// known with its uid; [] otherwise.
+    nonisolated static func evidenceArgs(file: String, config c: AppConfig) -> [String] {
+        guard EvidenceFlag.on(c) else { return [] }
+        let root = (CallLayout.liveFolder(of: file) as NSString).deletingLastPathComponent      // as PyTool.project(of:)
+        return EvidenceLive.notesArgs(flagOn: true, registry: ProjectRegistry.load(from: AppPaths.projects), root: root)
+    }
+
     /// 0.26.0 (review 2): the .notes.md files being written now (the termination handler runs off the main thread).
     static let notesInWork = LockedSet()
 
@@ -735,9 +749,11 @@ final class CallEngine {
         if let cfg = PyTool.project(of: file).project?.config, !cfg.isEmpty, FileManager.default.fileExists(atPath: cfg) {
             args += ["--project-config", cfg]
         }
-        p.arguments = args
+        p.arguments = args + Self.evidenceArgs(file: file, config: c)
         p.currentDirectoryURL = URL(fileURLWithPath: c.engine.sidecarDir)
         var env = AIRoute.env(job: "after", config: c)
+        // PB-55 G5: the project memory store lives under Application Support, never under the app root LT_AI_STATE names
+        EvidencePrep.env(&env, on: p.arguments?.contains("--evidence") == true, support: AppPaths.support.path)
         env["LT_AI_STAGE"] = "after_notes"
         env["LT_CALL"] = CallTag.of(file)        // PB-127: the call's tag in the spend ledger
         env["PYTHONDONTWRITEBYTECODE"] = "1"
@@ -781,8 +797,11 @@ final class CallEngine {
         p.executableURL = URL(fileURLWithPath: c.engine.sidecarPython)
         p.arguments = CallSpeakers.rewriteArgs(md: file, model: "claude-sonnet-5-5", aliases: c.nameAliases,
                                                config: cfg.flatMap { FileManager.default.fileExists(atPath: $0) ? $0 : nil })
+            + Self.evidenceArgs(file: file, config: c)
         p.currentDirectoryURL = URL(fileURLWithPath: c.engine.sidecarDir)
         var env = AIRoute.env(job: "after", config: c)
+        // PB-55 G5: the project memory store lives under Application Support, never under the app root LT_AI_STATE names
+        EvidencePrep.env(&env, on: p.arguments?.contains("--evidence") == true, support: AppPaths.support.path)
         env["LT_AI_STAGE"] = "after_notes"
         env["LT_CALL"] = CallTag.of(file)        // PB-127: the call's tag in the spend ledger
         env["PYTHONDONTWRITEBYTECODE"] = "1"

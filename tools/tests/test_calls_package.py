@@ -39,7 +39,8 @@ def test_package_reads_no_app_state():
 def test_app_uses_the_package_for_the_lock_and_the_start_plan():
     manifest = (ROOT / "app" / "Package.swift").read_text()
     assert '.package(path: "../Packages/PacenoteCalls")' in manifest
-    assert manifest.count('.product(name: "PacenoteCallsCore", package: "PacenoteCalls")') == 2   # the app and CoreChecks
+    # the core (stage 2: AIRouteAdapter), the app and CoreChecks
+    assert manifest.count('.product(name: "PacenoteCallsCore", package: "PacenoteCalls")') == 3
     menu = (APP_SRC / "MenuBar.swift").read_text()
     launch = menu[menu.index("private func launchChecked"):menu.index("func confirmSwitch")]
     assert "MeetingCallLock.acquire(" in launch and "CallStartPlan.plan(for: .pacenote(" in launch
@@ -54,12 +55,78 @@ def test_app_uses_the_package_for_the_lock_and_the_start_plan():
         assert not re.search(r"\b(class|struct|enum) (MeetingCallLock|CallStartPlan)\b|protocol CallHost\b", f.read_text()), f.name
 
 
+CORE_SRC = ROOT / "app" / "Sources" / "LiveTipsCore"
+STAGE2_TYPES = ("CallCalendarEvent", "CallCalendarEventID", "CallCalendarDay", "CallBriefFreshness", "CallSession",
+                "CallEndedEvent", "CallServerSync", "CallAIRoute", "CallAIRoutePlan", "CallAIRouteReport", "CallAIJob",
+                "PrepOwnership")
+
+
+def _code(path):
+    return re.sub(r"//.*", "", path.read_text())
+
+
+def test_package_0_2_0_has_the_stage_2_parts():
+    assert (PKG / "VERSION").read_text().strip() == "0.2.0"
+    s = "".join(_code(p) for p in PKG_SRC.glob("*.swift"))
+    for decl in ("var calendar: CallCalendarSource?", "var aiRoutes: [CallAIRoute]", "func callEnded(_ event: CallEndedEvent)",
+                 "public protocol CallCalendarSource", "public enum CallBriefFreshness", "public final class CallSession",
+                 "public enum CallServerSync", "public enum CallAIRoutePlan", "public struct CallAIRouteReport"):
+        assert decl in s, decl
+    # a 0.1.0 host builds unchanged: every new CallHost member has a default
+    ext = s[s.index("public extension CallHost"):]
+    for d in ("var calendar: CallCalendarSource? { nil }", "var aiRoutes: [CallAIRoute] { [] }", "func callEnded(_ event: CallEndedEvent) {}"):
+        assert d in ext, d
+    # the sync goes only through the host's client: the package opens no connection of its own
+    for bad in ("URLSession", "NSURLConnection", "Network.framework", "import Network"):
+        assert bad not in s, bad
+    # the route kinds in the owner's order: model on this Mac, signed-in account, API key
+    kinds = s[s.index("public enum Kind"):]
+    assert kinds.index("case localModel") < kinds.index("case signedInAccount") < kinds.index("case apiKey")
+
+
+def test_app_uses_the_package_for_calendar_ids_freshness_and_ai_routes():
+    google = (APP_SRC / "GoogleService.swift").read_text()
+    assert "CallCalendarEventID.google(eventID: e.id, start: e.start)" in google
+    assert '"g:" + e.id' not in google                          # no second way to make the id
+    assert "CallCalendarEventID.isGoogle(id)" in (APP_SRC / "CalendarService.swift").read_text()
+    home = (APP_SRC / "HomeData.swift").read_text()
+    for call in ("CallBriefFreshness.occurrence(", "CallBriefFreshness.belongsToHeld(", "CallBriefFreshness.isCurrent("):
+        assert call in home, call
+    assert "3 * 86400" not in home and "3 * 3600" not in home    # the windows live in the package
+    fresh = (APP_SRC / "Freshness.swift").read_text()
+    assert "CallBriefFreshness.changes(" in fresh and "CallBriefFreshness.isStale(" in fresh and "CallBriefFreshness.Rules(json:" in fresh
+    assert "enumerator(at:" not in fresh and "staleHours * 3600" not in fresh
+    # the AI order of every job goes through the package, with Pacenote's own order (no behaviour change)
+    settings = _code(CORE_SRC / "Settings.swift")
+    order = settings[settings.index("public func order(_ job: String, connected: Set<String>)"):][:400]
+    assert "AIRouteAdapter.order(" in order and "AIChain.order(" not in order
+    adapter = _code(CORE_SRC / "AIRouteAdapter.swift")
+    assert "import PacenoteCallsCore" in adapter and "origin: .pacenote(order: own)" in adapter
+    assert "let own = AIChain.order(" in adapter
+    engine = (APP_SRC / "CallEngine.swift").read_text()
+    assert 'AIRouteAdapter.report(job: "after_notes"' in engine and ".line)" in engine
+    # no second implementation in the app or its core
+    for f in list(APP_SRC.rglob("*.swift")) + list(CORE_SRC.rglob("*.swift")):
+        for t in STAGE2_TYPES:
+            assert not re.search(r"\b(class|struct|enum|protocol) " + t + r"\b", f.read_text()), (f.name, t)
+    assert not (CORE_SRC / "Presentation.swift").read_text().count("func belongsToHeld")
+
+
+def test_sample_host_uses_the_calendar_the_routes_and_the_call_end():
+    main = _code(SAMPLE / "Sources" / "HostSample" / "main.swift")
+    for part in ("CallCalendarSource", "CallCalendarEventID.google(", "CallCalendarDay.events(", "CallSession.start(",
+                 "session.end()", "func callEnded(_ event: CallEndedEvent)", "CallServerSync.send(", "CallAIRoutePlan.order(",
+                 "CallAIRouteReport.run(", ".signedInAccount", ".localModel", ".apiKey"):
+        assert part in main, part
+
+
 def test_sample_host_depends_on_the_packages_by_path():
     manifest = (SAMPLE / "Package.swift").read_text()
     assert '.package(path: "../../Packages/PacenoteCalls")' in manifest
     assert '.package(path: "../../Packages/PacenoteDesign")' in manifest
     main = (SAMPLE / "Sources" / "HostSample" / "main.swift").read_text()
-    assert "CallHost" in main and "MeetingCallLock.acquire(" in main and ".hostApp" in main
+    # stage 2: the lock is taken through CallSession (MeetingCallLock.acquire inside the package)
+    assert "CallHost" in main and "CallSession.start(" in main and ".hostApp" in main
     assert "import AppKit" not in main and "import SwiftUI" not in main     # building or running it opens no window
 
 
@@ -80,6 +147,12 @@ def test_docs_describe_the_package_in_english_and_ukrainian():
         assert "calls-vMAJOR.MINOR.PATCH" in s and "git subtree split --prefix Packages/PacenoteCalls" in s
         assert "Samples/HostSample" in s and "CallHost" in s
     assert "## Версії і теги" in uk
+    assert "### New in 0.2.0" in en and "### Нове в 0.2.0" in uk
+    for s in (en, uk):
+        for t in ("CallCalendarEventID.google", "CallBriefFreshness", "CallSession", "CallServerSync", "CallAIRoutePlan",
+                  "CallAIRouteReport", ".signedInAccount", 'from: "0.2.0"'):
+            assert t in s, t
+    assert "## 0.2.0" in (PKG / "CHANGELOG.md").read_text() and "callsPackagePB145s2" in dev
 
 
 def test_package_and_sample_stay_neutral():

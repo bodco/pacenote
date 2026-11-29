@@ -378,7 +378,7 @@ final class AnalyticsTracker {
     /// resets); each card once, by its uid.
     static let notCards: Set<String> = ["retract", "context_reset", "notice"]
     func tipLine(_ d: [String: Any]) {
-        guard d["partial"] as? Bool != true, let raw = d["kind"] as? String, let uid = d["uid"] as? String, !uid.isEmpty else { return }
+        guard let raw = d["kind"] as? String, let uid = Analytics.shownTipUid(d) else { return }
         let kind = Analytics.snake(raw)
         guard (Analytics.catalog.values["tip_shown.kind"] ?? []).contains(kind), !Self.notCards.contains(kind),
               seenTips.insert(uid).inserted else { return }

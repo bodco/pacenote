@@ -1431,6 +1431,33 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   as prepared, with its date; the folder passages next to it carry the current text. With the flag off, or with no
   saved copy, HELP NOW and questions work exactly as before. The app's preparation saves the copy from a later G3
   step on; until then only the background lookup is used.
+- **Project memory after the call (GraphRAG G5, PB-55; same flag).** Once the call's notes are written, Pacenote
+  compares the call's tasks and decisions with what project memory knew before the call (on this Mac, with no AI
+  request and no network, only what the call's client may see, the call's own files left out). A task that repeats
+  exactly one open task of an earlier call (the same person, the same client, a close text or the same reference such
+  as "item 13", both agreed or both "we will try"; an earlier task with no client that only shares the meeting title,
+  such as "Weekly sync", counts only when project memory puts it on this call's client) becomes that task instead of a new one, and takes the due date said
+  on this call (unless you set a due date by hand: the latest one you set on either task wins, also after a later
+  text or owner change of this call's task, and a due date you cleared stays clear). When the call has no client (no client scope), tasks are joined
+  only in a project with at most one client folder (ordinary folders such as docs or src do not count) that project
+  memory has already indexed. A "we will try" never becomes an agreement. The meeting notes get
+  a **What changed** section (on the call page under What happened): updated tasks, new tasks, possible matches that
+  were not joined (several similar tasks, a different modality, an unknown client, or only the meeting title in
+  common), and decisions that may replace
+  earlier ones, each line with a quote and its source (a line of the task register, or a file and line). A line that
+  rests only on notes is marked "(from notes)": generated notes never count as a confirmation. The follow-up email gets
+  the same changes as short sentences, without sources. The join is written to the register as a G1 `same` event
+  (`by: app-auto`, `source: g5`), so like G1's joins it applies to the engine's register, preparation and the skill;
+  the app's Tracker window does not read `same` yet and still lists both tasks. To undo a join:
+  `python -m livetips_m0.commitments split <live folder> <id>`, after which the pair is never joined again. A call
+  kept in its own call folder has its tasks (the call window's tasks and ticks and the notes' action items) next to
+  the transcript; with the flag on they are also copied into the project's register `live/commitments.jsonl`, so the
+  comparison sees them and a task ticked done in the window stays done (also when the notes have no Meeting notes
+  section); writing the notes again never replaces a
+  due date or an owner you set by hand, and never brings back an older change from the call folder (a due date, a
+  done, a reopen or a text edit) over one you made later in the project's register. "(was ...)" in a due line is
+  the earlier task's due date just before this call. With the flag off, the notes, the register
+  and the email are the same as before.
 - **Measuring project memory in preparation (GraphRAG G3 S4, PB-53; same flag).** For the first real index, every
   Meeting Sheet build with the flag on adds one line to
   `~/Library/Application Support/LiveTips/evidence/g3-measure/<id>.jsonl` (`<id>` is the project memory's id; folder
@@ -3900,6 +3927,8 @@ versions and the components (not your prompt additions or their log); the home f
 that looks like a key is cut.
 Since PB-99 app.log also notes a moment the app could not answer a click for more than about 350 ms (often from 250 ms), as
 `stall: main thread busy 412 ms (screen home)` (the screen's name only, never a call title).
+Since PB-145 stage 2 the notes after a call add one line saying which AI wrote them, as
+`AI route: after_notes: answered by api (API key); tried before: code (switched)` (route names only).
 
 **Start call answers at once.** Start call (on Home, in its "Start tips for this call" banner, on a call's page and in
 Get ready) shows Starting… (with a small spinner on most of these buttons) the moment it is clicked and takes no second
@@ -4622,6 +4651,50 @@ brings the old agenda back with its states. In an interview the interviewer stil
 other side asks them something; only an automatic statement that would answer for the interviewee is held back.
 A late red warning is still shown (up to 40 s after the speech, marked late). The same non-red tip within 5 minutes
 is shown once.
+
+**HELP NOW speed (PB-119).** In Sales mode, when the latest line of the other side is a question (a dropped "?"
+still counts) and an answer card clearly matches it (the question has one of its subject tags, not a tag naming a
+kind of card such as "competitor" or "objection", its whole title of at least 2 content words, or for a competitor
+card the competitor's name, the first word of a card title of up to 3 words, said with a capital letter (a card with the tag "конкурент" counts as a competitor card here); "Use when"
+only ranks the matches; words match whole, an English ending dropped ("price", "pricing") and forms of a
+Ukrainian word that differ only in the ending count as the same word ("ціна", "ціну"; "плата" is not "план"); some words of the title alone do not match,
+`rules/sales.yaml > help_now_card`), HELP NOW shows that card at once: 🆘 with the card's title, its answer as the sentence to say, its
+"We win", "They win", "Ask" or "Limit" lines, and "Answer card: <title>" as the source. No model and no folder search
+run for it, so it comes in milliseconds, well under the 2 second target. A card can still miss what was asked, even
+on its whole title ("pricing" in "Is your pricing page in English?", "Northwind Analytics" in "We use Northwind
+Analytics today, can you import our dashboards?"), so the model still answers as before HELP NOW had cards, with the
+same passages, Company playbook and Help now additions in Settings: its answer takes the card's place, marked
+"updated" next to the card's kind, with no sound and no move of the window. A model with no answer, or one that gives
+the card's own sentence back, or whose whole answer the brief check cuts, leaves the card as it is with no mark; with the app's API limit reached the card alone
+stays. A card you hid or edited before the answer came stays hidden or keeps your edit. In Coach mode its title
+starts with "Seller:". Without such a card, when you or a teammate spoke last, on a second press on the same
+question, or with Sales mode off, HELP NOW works as before. The card itself costs nothing, so it comes even when the
+app's API limit is reached. As every HELP NOW answer before, the card and its update are never taken away by a later
+answer that says otherwise, are not counted as shown tips in the usage analytics, and the saved-call topic-gate audit
+(`python -m livetips_m0.topic_gate --md <call>.app.md`) keeps both as written. The card goes through the brief check
+as every answer: a sentence of it that breaks a "do not" rule of the brief is cut, and a card whose whole answer
+breaks one is not shown (the model answers). A card that could not be written to the tips file is not counted as
+shown: HELP NOW goes to the model as before and the next press can show the card. A rating you gave the card is not
+carried over to the answer that takes its place.
+
+A second rule drops a late tip when the talk has already moved on from its topic. It is off by default, and turned
+on with `enabled: true` in `rules/diet.yaml > moved_on`: a tip that would be shown late
+(more than `late_after_s` after its line, 20 s and never less than `stale_after_s`: so only a red answer or a
+co-driver card, the tips still shown late) is not shown when the talk has moved on: at least 2 real lines of the other
+side came after its line, one of them opens a new subject in so many words (a `shift` phrase such as "Let us talk
+about", "Moving on", "Перейдемо до"; without one the tip is shown as before, since other words on the same
+subject, "What does a seat cost?" after a price tip, do not mean the talk moved on), one of them is a new question (not a follow-up such as "And does it handle..." or "those",
+the `follow_up` words), and no real line after it, yours and your teammates' included, touches its topic
+(`rules/diet.yaml > moved_on`; other forms of a Ukrainian word count as the same word: "ціна", "ціну"). Only the
+other side's lines count toward the 2 lines, the phrase and the new question. A tip within 20 s, a first line already on screen,
+warnings and tips on your own line are never dropped this way. A phrase right after a negation such as "not", "never" or "не" ("We are
+not moving on yet") does not count. The rule compares words, so the same subject in other words ("Let us talk about
+money" after a pricing tip) still counts as a new one; that is why it is off. `latency_audit` reports HELP NOW from the moment the engine reads the press to the
+answer written for the window, as p50 and p95, per route (card, model), with the 2 s target for card answers; the
+model's answer that replaces a card is reported apart (update, without the presses where the model kept the card)
+and is not counted as a second press. The time
+from the click to the engine reading it (the engine checks for new presses every 0.15 s) and the window's paint are
+not in it.
 
 ### Agenda continuity and diagnostic audits
 
