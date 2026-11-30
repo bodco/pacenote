@@ -1,0 +1,357 @@
+{
+ "anchors": {
+  "pct_per_request": 0.5,
+  "tokens_per_pct": 62500.0
+ },
+ "local_tokens_per_second": 277,
+ "rows": {
+  "repo first read": {
+   "api": {
+    "parts": 2856,
+    "tokens_in": 13780459,
+    "tokens_out": 1428000,
+    "pct_5h_per_request": 1428.0,
+    "pct_5h_per_token": 243.3,
+    "usd_typical": 2.22,
+    "usd_cap": 4.36
+   },
+   "openai": {
+    "parts": 2856,
+    "tokens_in": 11742213,
+    "tokens_out": 1428000,
+    "pct_5h_per_request": 1428.0,
+    "pct_5h_per_token": 210.7,
+    "usd_typical": 1.99,
+    "usd_cap": 4.13
+   },
+   "codex": {
+    "parts": 2856,
+    "tokens_in": 11742213,
+    "tokens_out": 1428000,
+    "pct_5h_per_request": 1428.0,
+    "pct_5h_per_token": 210.7,
+    "usd_typical": null,
+    "usd_cap": null
+   },
+   "code": {
+    "parts": 2856,
+    "tokens_in": 13780459,
+    "tokens_out": 1428000,
+    "pct_5h_per_request": 1428.0,
+    "pct_5h_per_token": 243.3,
+    "usd_typical": null,
+    "usd_cap": null
+   },
+   "local_hours": 13.4
+  },
+  "bench first read": {
+   "api": {
+    "parts": 61,
+    "tokens_in": 236147,
+    "tokens_out": 30500,
+    "pct_5h_per_request": 30.5,
+    "pct_5h_per_token": 4.3,
+    "usd_typical": 0.04,
+    "usd_cap": 0.09
+   },
+   "openai": {
+    "parts": 61,
+    "tokens_in": 209578,
+    "tokens_out": 30500,
+    "pct_5h_per_request": 30.5,
+    "pct_5h_per_token": 3.8,
+    "usd_typical": 0.04,
+    "usd_cap": 0.08
+   },
+   "codex": {
+    "parts": 61,
+    "tokens_in": 209578,
+    "tokens_out": 30500,
+    "pct_5h_per_request": 30.5,
+    "pct_5h_per_token": 3.8,
+    "usd_typical": null,
+    "usd_cap": null
+   },
+   "code": {
+    "parts": 61,
+    "tokens_in": 236147,
+    "tokens_out": 30500,
+    "pct_5h_per_request": 30.5,
+    "pct_5h_per_token": 4.3,
+    "usd_typical": null,
+    "usd_cap": null
+   },
+   "local_hours": 0.24
+  },
+  "repo median day (2026-11-23)": {
+   "api": {
+    "parts": 288,
+    "tokens_in": 1404644,
+    "tokens_out": 144000,
+    "pct_5h_per_request": 144.0,
+    "pct_5h_per_token": 24.8,
+    "usd_typical": 0.23,
+    "usd_cap": 0.44
+   },
+   "openai": {
+    "parts": 288,
+    "tokens_in": 1182523,
+    "tokens_out": 144000,
+    "pct_5h_per_request": 144.0,
+    "pct_5h_per_token": 21.2,
+    "usd_typical": 0.2,
+    "usd_cap": 0.42
+   },
+   "codex": {
+    "parts": 288,
+    "tokens_in": 1182523,
+    "tokens_out": 144000,
+    "pct_5h_per_request": 144.0,
+    "pct_5h_per_token": 21.2,
+    "usd_typical": null,
+    "usd_cap": null
+   },
+   "code": {
+    "parts": 288,
+    "tokens_in": 1404644,
+    "tokens_out": 144000,
+    "pct_5h_per_request": 144.0,
+    "pct_5h_per_token": 24.8,
+    "usd_typical": null,
+    "usd_cap": null
+   },
+   "local_hours": 1.35
+  },
+  "repo busiest day (2026-11-27)": {
+   "api": {
+    "parts": 662,
+    "tokens_in": 3304099,
+    "tokens_out": 331000,
+    "pct_5h_per_request": 331.0,
+    "pct_5h_per_token": 58.2,
+    "usd_typical": 0.53,
+    "usd_cap": 1.02
+   },
+   "openai": {
+    "parts": 662,
+    "tokens_in": 2764868,
+    "tokens_out": 331000,
+    "pct_5h_per_request": 331.0,
+    "pct_5h_per_token": 49.5,
+    "usd_typical": 0.46,
+    "usd_cap": 0.96
+   },
+   "codex": {
+    "parts": 662,
+    "tokens_in": 2764868,
+    "tokens_out": 331000,
+    "pct_5h_per_request": 331.0,
+    "pct_5h_per_token": 49.5,
+    "usd_typical": null,
+    "usd_cap": null
+   },
+   "code": {
+    "parts": 662,
+    "tokens_in": 3304099,
+    "tokens_out": 331000,
+    "pct_5h_per_request": 331.0,
+    "pct_5h_per_token": 58.2,
+    "usd_typical": null,
+    "usd_cap": null
+   },
+   "local_hours": 3.16
+  },
+  "bench call day (1.2 calls)": {
+   "api": {
+    "parts": 1.8,
+    "tokens_in": 6968,
+    "tokens_out": 900,
+    "pct_5h_per_request": 0.9,
+    "pct_5h_per_token": 0.1,
+    "usd_typical": 0.0012,
+    "usd_cap": 0.0027
+   },
+   "openai": {
+    "parts": 1.8,
+    "tokens_in": 6184,
+    "tokens_out": 900,
+    "pct_5h_per_request": 0.9,
+    "pct_5h_per_token": 0.1,
+    "usd_typical": 0.0012,
+    "usd_cap": 0.0024
+   },
+   "codex": {
+    "parts": 1.8,
+    "tokens_in": 6184,
+    "tokens_out": 900,
+    "pct_5h_per_request": 0.9,
+    "pct_5h_per_token": 0.1,
+    "usd_typical": null,
+    "usd_cap": null
+   },
+   "code": {
+    "parts": 1.8,
+    "tokens_in": 6968,
+    "tokens_out": 900,
+    "pct_5h_per_request": 0.9,
+    "pct_5h_per_token": 0.1,
+    "usd_typical": null,
+    "usd_cap": null
+   },
+   "local_hours": 0.01
+  },
+  "one call, 45,000 chars": {
+   "api": {
+    "parts": 8,
+    "tokens_in": 48427,
+    "tokens_out": 4000,
+    "pct_5h_per_request": 4.0,
+    "pct_5h_per_token": 0.8,
+    "usd_typical": 0.01,
+    "usd_cap": 0.01
+   },
+   "openai": {
+    "parts": 8,
+    "tokens_in": 41029,
+    "tokens_out": 4000,
+    "pct_5h_per_request": 4.0,
+    "pct_5h_per_token": 0.7,
+    "usd_typical": 0.01,
+    "usd_cap": 0.01
+   },
+   "codex": {
+    "parts": 8,
+    "tokens_in": 41029,
+    "tokens_out": 4000,
+    "pct_5h_per_request": 4.0,
+    "pct_5h_per_token": 0.7,
+    "usd_typical": null,
+    "usd_cap": null
+   },
+   "code": {
+    "parts": 8,
+    "tokens_in": 48427,
+    "tokens_out": 4000,
+    "pct_5h_per_request": 4.0,
+    "pct_5h_per_token": 0.8,
+    "usd_typical": null,
+    "usd_cap": null
+   },
+   "local_hours": 0.05
+  },
+  "one call, 60,000 chars": {
+   "api": {
+    "parts": 11,
+    "tokens_in": 65837,
+    "tokens_out": 5500,
+    "pct_5h_per_request": 5.5,
+    "pct_5h_per_token": 1.1,
+    "usd_typical": 0.01,
+    "usd_cap": 0.02
+   },
+   "openai": {
+    "parts": 11,
+    "tokens_in": 55835,
+    "tokens_out": 5500,
+    "pct_5h_per_request": 5.5,
+    "pct_5h_per_token": 1.0,
+    "usd_typical": 0.01,
+    "usd_cap": 0.02
+   },
+   "codex": {
+    "parts": 11,
+    "tokens_in": 55835,
+    "tokens_out": 5500,
+    "pct_5h_per_request": 5.5,
+    "pct_5h_per_token": 1.0,
+    "usd_typical": null,
+    "usd_cap": null
+   },
+   "code": {
+    "parts": 11,
+    "tokens_in": 65837,
+    "tokens_out": 5500,
+    "pct_5h_per_request": 5.5,
+    "pct_5h_per_token": 1.1,
+    "usd_typical": null,
+    "usd_cap": null
+   },
+   "local_hours": 0.06
+  }
+ },
+ "days": [
+  {
+   "day": "2026-11-23",
+   "changed_files": 161,
+   "documents": 40,
+   "parts": 288,
+   "tokens_in": 1404644,
+   "usd_typical": 0.23,
+   "usd_cap": 0.44
+  },
+  {
+   "day": "2026-11-24",
+   "changed_files": 136,
+   "documents": 94,
+   "parts": 218,
+   "tokens_in": 1037464,
+   "usd_typical": 0.17,
+   "usd_cap": 0.33
+  },
+  {
+   "day": "2026-11-25",
+   "changed_files": 172,
+   "documents": 71,
+   "parts": 253,
+   "tokens_in": 1331809,
+   "usd_typical": 0.21,
+   "usd_cap": 0.4
+  },
+  {
+   "day": "2026-11-26",
+   "changed_files": 179,
+   "documents": 37,
+   "parts": 309,
+   "tokens_in": 1599055,
+   "usd_typical": 0.25,
+   "usd_cap": 0.48
+  },
+  {
+   "day": "2026-11-27",
+   "changed_files": 216,
+   "documents": 58,
+   "parts": 662,
+   "tokens_in": 3304099,
+   "usd_typical": 0.53,
+   "usd_cap": 1.02
+  },
+  {
+   "day": "2026-11-28",
+   "changed_files": 156,
+   "documents": 56,
+   "parts": 295,
+   "tokens_in": 1461017,
+   "usd_typical": 0.23,
+   "usd_cap": 0.45
+  },
+  {
+   "day": "2026-11-29",
+   "changed_files": 96,
+   "documents": 29,
+   "parts": 182,
+   "tokens_in": 955186,
+   "usd_typical": 0.15,
+   "usd_cap": 0.29
+  }
+ ],
+ "median_day_parts": 288,
+ "repo_tokens_in_split": {
+  "text": 2924803,
+  "catalog": 5712000,
+  "prefix": 5143656
+ },
+ "budget_3pct": {
+  "parts_per_request_anchor": 6.0,
+  "tokens_per_token_anchor": 187500.0
+ }
+}

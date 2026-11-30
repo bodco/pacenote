@@ -1,0 +1,136 @@
+{
+ "45000": {
+  "api": {
+   "model": "haiku-5-5",
+   "segments": 8,
+   "documents": 1,
+   "chars": 44936,
+   "tokens_in": 48427,
+   "tokens_out_typical": 4000,
+   "tokens_out_cap": 16000,
+   "usd_typical": 0.01,
+   "usd_cap": 0.01,
+   "typical_out": 500,
+   "catalog_tokens": 2000
+  },
+  "openai": {
+   "model": "gpt-6-luna",
+   "segments": 8,
+   "documents": 1,
+   "chars": 44936,
+   "tokens_in": 41029,
+   "tokens_out_typical": 4000,
+   "tokens_out_cap": 16000,
+   "usd_typical": 0.01,
+   "usd_cap": 0.01,
+   "typical_out": 500,
+   "catalog_tokens": 2000
+  },
+  "code": {
+   "model": "haiku",
+   "segments": 8,
+   "documents": 1,
+   "chars": 44936,
+   "tokens_in": 48427,
+   "tokens_out_typical": 4000,
+   "tokens_out_cap": 16000,
+   "usd_typical": null,
+   "usd_cap": null,
+   "typical_out": 500,
+   "catalog_tokens": 2000
+  },
+  "codex": {
+   "model": "codex/default",
+   "segments": 8,
+   "documents": 1,
+   "chars": 44936,
+   "tokens_in": 41029,
+   "tokens_out_typical": 4000,
+   "tokens_out_cap": 16000,
+   "usd_typical": null,
+   "usd_cap": null,
+   "typical_out": 500,
+   "catalog_tokens": 2000
+  },
+  "local": {
+   "model": "gemma4:26b",
+   "segments": 8,
+   "documents": 1,
+   "chars": 44936,
+   "tokens_in": 41671,
+   "tokens_out_typical": 4000,
+   "tokens_out_cap": 16000,
+   "usd_typical": null,
+   "usd_cap": null,
+   "typical_out": 500,
+   "catalog_tokens": 2000
+  }
+ },
+ "60000": {
+  "api": {
+   "model": "haiku-5-5",
+   "segments": 11,
+   "documents": 1,
+   "chars": 59914,
+   "tokens_in": 65837,
+   "tokens_out_typical": 5500,
+   "tokens_out_cap": 22000,
+   "usd_typical": 0.01,
+   "usd_cap": 0.02,
+   "typical_out": 500,
+   "catalog_tokens": 2000
+  },
+  "openai": {
+   "model": "gpt-6-luna",
+   "segments": 11,
+   "documents": 1,
+   "chars": 59914,
+   "tokens_in": 55835,
+   "tokens_out_typical": 5500,
+   "tokens_out_cap": 22000,
+   "usd_typical": 0.01,
+   "usd_cap": 0.02,
+   "typical_out": 500,
+   "catalog_tokens": 2000
+  },
+  "code": {
+   "model": "haiku",
+   "segments": 11,
+   "documents": 1,
+   "chars": 59914,
+   "tokens_in": 65837,
+   "tokens_out_typical": 5500,
+   "tokens_out_cap": 22000,
+   "usd_typical": null,
+   "usd_cap": null,
+   "typical_out": 500,
+   "catalog_tokens": 2000
+  },
+  "codex": {
+   "model": "codex/default",
+   "segments": 11,
+   "documents": 1,
+   "chars": 59914,
+   "tokens_in": 55835,
+   "tokens_out_typical": 5500,
+   "tokens_out_cap": 22000,
+   "usd_typical": null,
+   "usd_cap": null,
+   "typical_out": 500,
+   "catalog_tokens": 2000
+  },
+  "local": {
+   "model": "gemma4:26b",
+   "segments": 11,
+   "documents": 1,
+   "chars": 59914,
+   "tokens_in": 56702,
+   "tokens_out_typical": 5500,
+   "tokens_out_cap": 22000,
+   "usd_typical": null,
+   "usd_cap": null,
+   "typical_out": 500,
+   "catalog_tokens": 2000
+  }
+ }
+}

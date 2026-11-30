@@ -1,0 +1,209 @@
+{
+ "root": "spikes/m0/runs/pb157/bench/bench/northpoint",
+ "sources": {
+  "active": 58,
+  "by_kind": {
+   "file": 28,
+   "link_sidecar": 2,
+   "notes": 15,
+   "project_state": 2,
+   "register": 1,
+   "tracker": 1,
+   "transcript": 9
+  },
+  "to_read": 60
+ },
+ "estimate": {
+  "api": {
+   "model": "haiku-5-5",
+   "segments": 61,
+   "documents": 54,
+   "chars": 10864,
+   "tokens_in": 236147,
+   "tokens_out_typical": 30500,
+   "tokens_out_cap": 122000,
+   "usd_typical": 0.04,
+   "usd_cap": 0.09,
+   "typical_out": 500,
+   "catalog_tokens": 2000
+  },
+  "openai": {
+   "model": "gpt-6-luna",
+   "segments": 61,
+   "documents": 54,
+   "chars": 10864,
+   "tokens_in": 209578,
+   "tokens_out_typical": 30500,
+   "tokens_out_cap": 122000,
+   "usd_typical": 0.04,
+   "usd_cap": 0.08,
+   "typical_out": 500,
+   "catalog_tokens": 2000
+  },
+  "code": {
+   "model": "haiku",
+   "segments": 61,
+   "documents": 54,
+   "chars": 10864,
+   "tokens_in": 236147,
+   "tokens_out_typical": 30500,
+   "tokens_out_cap": 122000,
+   "usd_typical": null,
+   "usd_cap": null,
+   "typical_out": 500,
+   "catalog_tokens": 2000
+  },
+  "codex": {
+   "model": "codex/default",
+   "segments": 61,
+   "documents": 54,
+   "chars": 10864,
+   "tokens_in": 209578,
+   "tokens_out_typical": 30500,
+   "tokens_out_cap": 122000,
+   "usd_typical": null,
+   "usd_cap": null,
+   "typical_out": 500,
+   "catalog_tokens": 2000
+  },
+  "local": {
+   "model": "gemma4:26b",
+   "segments": 61,
+   "documents": 54,
+   "chars": 10864,
+   "tokens_in": 211874,
+   "tokens_out_typical": 30500,
+   "tokens_out_cap": 122000,
+   "usd_typical": null,
+   "usd_cap": null,
+   "typical_out": 500,
+   "catalog_tokens": 2000
+  }
+ },
+ "breakdown": {
+  "docs/": {
+   "documents": 28,
+   "segments": 31,
+   "chars": 2815,
+   "text_tokens": 1050
+  },
+  "calls (notes)": {
+   "documents": 15,
+   "segments": 15,
+   "chars": 3757,
+   "text_tokens": 1506
+  },
+  "calls (transcript)": {
+   "documents": 9,
+   "segments": 9,
+   "chars": 3936,
+   "text_tokens": 1589
+  },
+  "_notion/": {
+   "documents": 1,
+   "segments": 3,
+   "chars": 187,
+   "text_tokens": 73
+  },
+  "pacenote/": {
+   "documents": 1,
+   "segments": 3,
+   "chars": 169,
+   "text_tokens": 68
+  }
+ },
+ "calls_by_day": {
+  "by_day": {
+   "2026-10-20": {
+    "calls": 1,
+    "parts": 2,
+    "chars": 969,
+    "text_tokens": 385
+   },
+   "2026-10-27": {
+    "calls": 1,
+    "parts": 2,
+    "chars": 760,
+    "text_tokens": 304
+   },
+   "2026-11-03": {
+    "calls": 1,
+    "parts": 2,
+    "chars": 867,
+    "text_tokens": 348
+   },
+   "2026-11-04": {
+    "calls": 1,
+    "parts": 2,
+    "chars": 693,
+    "text_tokens": 278
+   },
+   "2026-11-05": {
+    "calls": 1,
+    "parts": 1,
+    "chars": 397,
+    "text_tokens": 161
+   },
+   "2026-11-06": {
+    "calls": 2,
+    "parts": 2,
+    "chars": 297,
+    "text_tokens": 118
+   },
+   "2026-11-07": {
+    "calls": 2,
+    "parts": 3,
+    "chars": 471,
+    "text_tokens": 192
+   },
+   "2026-11-09": {
+    "calls": 1,
+    "parts": 1,
+    "chars": 144,
+    "text_tokens": 57
+   },
+   "2026-11-10": {
+    "calls": 1,
+    "parts": 2,
+    "chars": 1105,
+    "text_tokens": 438
+   },
+   "2026-11-11": {
+    "calls": 1,
+    "parts": 2,
+    "chars": 701,
+    "text_tokens": 287
+   },
+   "2026-11-12": {
+    "calls": 2,
+    "parts": 3,
+    "chars": 1016,
+    "text_tokens": 414
+   },
+   "2026-11-14": {
+    "calls": 1,
+    "parts": 1,
+    "chars": 135,
+    "text_tokens": 56
+   },
+   "2026-11-19": {
+    "calls": 1,
+    "parts": 1,
+    "chars": 138,
+    "text_tokens": 57
+   }
+  },
+  "last_days": 7,
+  "last_days_mean": {
+   "calls": 0.0,
+   "parts": 0.0,
+   "text_tokens": 0.0
+  },
+  "call_day_mean": {
+   "calls": 1.2,
+   "parts": 1.8,
+   "text_tokens": 238.1
+  },
+  "call_days": 13
+ }
+}
