@@ -39,33 +39,65 @@ func supportFolderPB155() {
     expect(SupportFolder.url(applicationSupport: base, bundleID: "io.github.example.livetips", envDir: nil).path == "/Users/example/Library/Application Support/LiveTips",
            "PB-155: nil LT_SUPPORT_DIR uses LiveTips for default build")
 
-    // Source wiring checks
+    // Project memory env passes the resolved support folder only when enabled
+    let ownSupport = SupportFolder.url(applicationSupport: base, bundleID: "io.github.bodco.pacenote", envDir: nil)
+    var liveEnvOn: [String: String] = ["PATH": "/usr/bin"]
+    EvidencePrep.env(&liveEnvOn, on: true, support: ownSupport.path)
+    expect(liveEnvOn["LT_SUPPORT_DIR"] == "/Users/example/Library/Application Support/LiveTips-pacenote",
+           "PB-155: project memory env passes own build support folder when enabled")
+    var liveEnvOff: [String: String] = ["PATH": "/usr/bin"]
+    EvidencePrep.env(&liveEnvOff, on: false, support: ownSupport.path)
+    expect(liveEnvOff["LT_SUPPORT_DIR"] == nil,
+           "PB-155: project memory env leaves LT_SUPPORT_DIR unset when disabled")
+
+    // Settings footer i18n substitutes the build's support folder name in both EN and UK
     let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent()
-    let appSources = repo.appendingPathComponent("app/Sources")
-    let settingsView = (try? String(contentsOf: appSources.appendingPathComponent("LiveTips/SettingsView.swift"), encoding: .utf8)) ?? ""
-    expect(settingsView.contains("SupportFolder.url(") && settingsView.contains("Bundle.main.bundleIdentifier") && settingsView.contains("LT_SUPPORT_DIR"),
-           "PB-155: AppPaths.support resolves through SupportFolder.url with bundle id and LT_SUPPORT_DIR")
-    let callEngine = (try? String(contentsOf: appSources.appendingPathComponent("LiveTips/CallEngine.swift"), encoding: .utf8)) ?? ""
-    expect(callEngine.contains("EvidencePrep.env(&env, on: sc[\"evidence\"] != nil, support: AppPaths.support.path)"),
-           "PB-155: live tips engine gets AppPaths.support when project memory is enabled")
+    let i18nDir = repo.appendingPathComponent("app/Resources/i18n")
+    for lang in ["en", "uk"] {
+        let data = (try? Data(contentsOf: i18nDir.appendingPathComponent("\(lang).json"))) ?? Data()
+        let catalog = (try? JSONSerialization.jsonObject(with: data)) as? [String: String] ?? [:]
+        let text = catalog["set.settingsSaveAutomaticallyAnd"] ?? ""
+        expect(text.contains("Application Support/{folder}") && !text.contains("Application Support/LiveTips"),
+               "PB-155: set.settingsSaveAutomaticallyAnd (\(lang)) uses {folder} placeholder instead of hardcoded LiveTips")
+        let renderedOwn = text.replacingOccurrences(of: "{folder}", with: SupportFolder.name(bundleID: "io.github.bodco.pacenote"))
+        let renderedDefault = text.replacingOccurrences(of: "{folder}", with: SupportFolder.name(bundleID: SupportFolder.defaultBundleID))
+        expect(renderedOwn.contains("Application Support/LiveTips-pacenote") && renderedDefault.contains("Application Support/LiveTips"),
+               "PB-155: set.settingsSaveAutomaticallyAnd (\(lang)) renders the right folder per bundle id")
+    }
 
-    // No non-comment hard-coded "Application Support/LiveTips" in app Swift sources
+    // No non-comment hard-coded "Application Support/LiveTips" in Swift sources outside the one intentional
+    // cross-app lock folder in MeetingCallLock.swift (shared across builds and host apps so two apps never start
+    // calls for the same meeting). Also no direct .applicationSupportDirectory outside SettingsView.swift.
+    let sharedLockRel = "Packages/PacenoteCalls/Sources/PacenoteCallsCore/MeetingCallLock.swift"
     var hardcoded: [String] = []
-    for target in ["LiveTips", "LiveTipsCore"] {
-        let dir = appSources.appendingPathComponent(target)
+    var sawSharedLockException = false
+    var directAppSupport: [String] = []
+    for relRoot in ["app/Sources/LiveTips", "app/Sources/LiveTipsCore", "Packages", "Samples"] {
+        let dir = repo.appendingPathComponent(relRoot)
         if let e = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil) {
             for case let u as URL in e where u.pathExtension == "swift" {
+                let rel = u.path.hasPrefix(repo.path + "/") ? String(u.path.dropFirst(repo.path.count + 1)) : u.path
+                if rel.contains("/.build/") || rel.hasPrefix(".build/") { continue }
                 let text = (try? String(contentsOf: u, encoding: .utf8)) ?? ""
                 for (idx, line) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
                     let trimmed = line.trimmingCharacters(in: .whitespaces)
                     if trimmed.hasPrefix("//") { continue }
                     if line.contains("Application Support/LiveTips") {
-                        hardcoded.append("\(target)/\(u.lastPathComponent):\(idx + 1)")
+                        if rel == sharedLockRel && line.contains("Application Support/LiveTips/call-locks") {
+                            sawSharedLockException = true
+                        } else {
+                            hardcoded.append("\(rel):\(idx + 1)")
+                        }
+                    }
+                    if line.contains(".applicationSupportDirectory") && rel != "app/Sources/LiveTips/SettingsView.swift" {
+                        directAppSupport.append("\(rel):\(idx + 1)")
                     }
                 }
             }
         }
     }
-    expect(hardcoded.isEmpty, "PB-155: no hard-coded Application Support/LiveTips in app Swift code (\(hardcoded.joined(separator: ", ")))")
+    expect(hardcoded.isEmpty, "PB-155: no hard-coded Application Support/LiveTips in Swift code (\(hardcoded.joined(separator: ", ")))")
+    expect(sawSharedLockException, "PB-155: documented shared call-locks exception still present in \(sharedLockRel)")
+    expect(directAppSupport.isEmpty, "PB-155: only AppPaths.support resolves .applicationSupportDirectory (\(directAppSupport.joined(separator: ", ")))")
 }

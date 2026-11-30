@@ -4,6 +4,7 @@ import LiveTipsCore
 import SwiftUI
 
 enum AppPaths {
+    static var folderName: String { SupportFolder.name(bundleID: Bundle.main.bundleIdentifier) }
     static var support: URL {
         // Screenshot mode (--shots) runs on demo data in its own folder, never on the PM's projects.
         // PB-155: another bundle id keeps its own folder (LiveTips-<last id part>) so side-by-side builds stay apart.
@@ -1554,7 +1555,7 @@ struct SettingsView: View {
                     .settingsAnchor("gen.theme")
             } footer: {
                 HStack {
-                    Text(L("set.settingsSaveAutomaticallyAnd"))
+                    Text(L("set.settingsSaveAutomaticallyAnd", ["folder": AppPaths.folderName]))
                     Button(L("home.recent.finder")) { NSWorkspace.shared.activateFileViewerSelecting([AppPaths.config]) }.buttonStyle(.pnTertiary)
                 }
                 .font(PN.Font.caption).foregroundStyle(PN.C.text3)

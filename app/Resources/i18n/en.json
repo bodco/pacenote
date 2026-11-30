@@ -597,7 +597,7 @@
  "set.showThisWeekS": "Show this week's numbers on Home",
  "set.callsTimeOnCalls": "Calls, time on calls, Claude spend, the chart and the monthly spend. Turn off to show Home to colleagues without your numbers.",
  "set.behaviour": "Behaviour",
- "set.settingsSaveAutomaticallyAnd": "Settings save automatically and survive updates: options in Application Support/LiveTips, keys in the Keychain.",
+ "set.settingsSaveAutomaticallyAnd": "Settings save automatically and survive updates: options in Application Support/{folder}, keys in the Keychain.",
  "set.yourCorrectionsCardsOn": "Your corrections (cards, On me, preparations, titles) are logged in edits.jsonl; each new preparation learns from them.",
  "set.showLog": "Show log",
  "set.playAnAudioConsent": "Play an audio consent message",

@@ -597,7 +597,7 @@
  "set.showThisWeekS": "Показувати цифри тижня на Home",
  "set.callsTimeOnCalls": "Дзвінки, час на дзвінках, витрати Claude, графік і витрати за місяць. Вимкніть, щоб показати Home колегам без своїх цифр.",
  "set.behaviour": "Поведінка",
- "set.settingsSaveAutomaticallyAnd": "Налаштування зберігаються автоматично й переживають оновлення: параметри в Application Support/LiveTips, ключі в Keychain.",
+ "set.settingsSaveAutomaticallyAnd": "Налаштування зберігаються автоматично й переживають оновлення: параметри в Application Support/{folder}, ключі в Keychain.",
  "set.yourCorrectionsCardsOn": "Ваші виправлення (картки, На мені, підготовки, назви) записуються в edits.jsonl; кожна нова підготовка вчиться на них.",
  "set.showLog": "Показати журнал",
  "set.playAnAudioConsent": "Програвати аудіоповідомлення про згоду",

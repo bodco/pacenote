@@ -9,7 +9,10 @@ Pacenote. Earlier versions are described in the commit messages and in
   `~/Library/Application Support` from the app's bundle id (`SupportFolder` in `LiveTipsCore`): the default bundle id
   `io.github.example.livetips` (or an empty id) keeps `LiveTips`, while any other bundle id uses
   `LiveTips-<last part of the id>` (for example `io.github.bodco.pacenote` uses `LiveTips-pacenote`). `LT_SUPPORT_DIR`
-  still takes precedence. Nothing is moved or deleted on disk; an existing `LiveTips-pacenote` folder is used as is.
+  still takes precedence, and the Settings > General footer displays the build's actual folder name. The live tips
+  engine also receives `LT_SUPPORT_DIR` from `AppPaths.support` when project memory is enabled, so it reads the project
+  memory store from Application Support instead of the app root. Nothing is moved or deleted on disk; an existing
+  `LiveTips-pacenote` folder is used as is.
 
 ## 0.28.0 (2026-11-30)
 
