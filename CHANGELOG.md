@@ -3,6 +3,17 @@
 Pacenote. Earlier versions are described in the commit messages and in
 [docs/en/live-tips.md](docs/en/live-tips.md), section 14.
 
+## Unreleased
+
+- **Live tips: the "moved on" rule now checks meaning, not only words (PB-139).** The rule that hides a late tip
+  when the talk has moved to another topic (still off by default, `rules/diet.yaml > moved_on`) used to treat the same
+  subject in other words ("Let us talk about money" after a pricing tip) as a new topic. Now, before it hides a tip,
+  the built-in local AI on your Mac compares the tip with what was said after it; if any line is still on the same
+  subject, the tip is shown. No API cost, nothing leaves the Mac, and if the local AI does not answer within half a
+  second the tip is shown as before. The rule stays off until it is measured on real calls: a new bench
+  (`python -m livetips_m0.moved_on_bench`) counts wrongly hidden tips, late tips still shown, the check's time and
+  its cost per call hour. Nothing changes in a call while the rule is off.
+
 ## 0.28.0 (2026-11-30)
 
 ### The big one: project memory

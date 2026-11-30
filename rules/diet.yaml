@@ -30,6 +30,15 @@ moved_on:
   shift: ["let us talk about", "let's talk about", "let us move on", "let's move on", "moving on", "next topic",
           "another topic", "a different topic", "change the subject", "on another note", "давайте поговоримо про",
           "давайте про інше", "давайте перейдемо", "перейдемо до", "інша тема", "наступна тема", "змінимо тему"]
+  # PB-139: before a drop, the built-in local embedding model (bge-m3 on 127.0.0.1, no API cost) compares the tip's
+  # topic, gist and line with each real line after it. One line at or above same_topic_min means the same subject in
+  # other words: the tip is kept. No answer within timeout_s also keeps it. This check never drops a tip.
+  # same_topic_min is not calibrated yet: measure with python -m livetips_m0.moved_on_bench before turning moved_on on.
+  meaning:
+    enabled: true
+    same_topic_min: 0.6
+    timeout_s: 0.5
+    port: 11435
 proactive_default: off
 # PB-121 (SX12): Settings > AI > Tips > Tip frequency. A factor on the gap above (active_rate_seconds) and on the co-driver
 # gaps (codriver_reflect_gap_s, codriver_primer_gap_s); normal is today's value, a missing or unknown level means normal.

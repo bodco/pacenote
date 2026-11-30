@@ -4781,7 +4781,16 @@ the `follow_up` words), and no real line after it, yours and your teammates' inc
 other side's lines count toward the 2 lines, the phrase and the new question. A tip within 20 s, a first line already on screen,
 warnings and tips on your own line are never dropped this way. A phrase right after a negation such as "not", "never" or "не" ("We are
 not moving on yet") does not count. The rule compares words, so the same subject in other words ("Let us talk about
-money" after a pricing tip) still counts as a new one; that is why it is off. `latency_audit` reports HELP NOW from the moment the engine reads the press to the
+money" after a pricing tip) still counts as a new one; that is why it is off. Since PB-139 a meaning check stands
+between the words and the drop (`rules/diet.yaml > moved_on > meaning`, on by default, acts only when the rule is on):
+the built-in local embedding model (bge-m3 on your Mac, no API cost, nothing leaves the Mac) compares the tip's topic,
+gist and line with each real line after it, and one line at or above `same_topic_min` keeps the tip as the same
+subject in other words. When the model does not answer within `timeout_s` (0.5 s), the tip is kept too: the check
+never drops a tip. The timing row of a judged tip carries `moved_on_meaning` (verdict, similarity, time in ms).
+`same_topic_min` is not calibrated on real calls yet, so the rule stays off until
+`python -m livetips_m0.moved_on_bench` (labeled cases in `Fixtures/moved-on-cases.jsonl`, the real model, optional
+replay timing files) shows false drops near zero; the bench reports false drops (same subject, dropped), late tips
+kept, the check's time p50 and p95, checks per call hour and cost per call hour. `latency_audit` reports HELP NOW from the moment the engine reads the press to the
 answer written for the window, as p50 and p95, per route (card, model), with the 2 s target for card answers; the
 model's answer that replaces a card is reported apart (update, without the presses where the model kept the card)
 and is not counted as a second press. The time

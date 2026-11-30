@@ -316,12 +316,18 @@ def test_latency_audit_help_now_p50_p95_per_route():
     assert summarize([])["help_now"]["card_target_met"] is None
 
 
+def unrelated(texts):
+    """PB-139: a fake embedder whose vectors share nothing, so the word rule alone decides (no real port is used)."""
+    return [[1.0 if i == j else 0.0 for j in range(len(texts))] for i in range(len(texts))]
+
+
 def moved_on_engine(tmp_path):
     cfg = dict(CFG, budget=dict(CFG["budget"], ledger=str(tmp_path / "s.json")))
     clock = {"t": 36000.0}
     eng, _ = build_engine(cfg, FIX / "demo-call.md", tmp_path / "o", lambda: clock["t"],
                           FakeProvider(sos_answer))
     eng.moved_on = dict(eng.moved_on, enabled=True)    # review r5: off in rules/diet.yaml; these tests try it on
+    eng.topic_meaning.embedder = unrelated            # PB-139: the meaning check sees no same subject here
     q = parse_line("[10:00:00] Other (en): We need the export to work with the billing system.", 1, "Me")
     eng.history.append(q)
     return eng, clock, q
@@ -508,6 +514,7 @@ def test_moved_on_tip_through_the_tip_run_to_its_timing_row(tmp_path):
         out = tmp_path / "o{}".format(enabled)
         eng, _ = build_engine(cfg, FIX / "demo-call.md", out, lambda: clock["t"], FakeProvider(tip))
         eng.moved_on = dict(eng.moved_on, enabled=enabled)
+        eng.topic_meaning.embedder = unrelated
         q = parse_line("[10:00:00] Other (en): We need the export to work with the billing system.", 1, "Me")
         eng.history.append(q)
         say(eng, "[10:00:06] Other (en): Let us talk about the hiring plan for next quarter.", 2)
