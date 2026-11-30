@@ -39,16 +39,30 @@ func supportFolderPB155() {
     expect(SupportFolder.url(applicationSupport: base, bundleID: "io.github.example.livetips", envDir: nil).path == "/Users/example/Library/Application Support/LiveTips",
            "PB-155: nil LT_SUPPORT_DIR uses LiveTips for default build")
 
-    // Project memory env passes the resolved support folder only when enabled
+    // Project memory env passes the resolved support folder only when enabled (with EvidenceLive.sidecarBlock)
     let ownSupport = SupportFolder.url(applicationSupport: base, bundleID: "io.github.bodco.pacenote", envDir: nil)
-    var liveEnvOn: [String: String] = ["PATH": "/usr/bin"]
-    EvidencePrep.env(&liveEnvOn, on: true, support: ownSupport.path)
+    var reg = ProjectRegistry()
+    var withMemory = Project(name: "Northwind", slug: "northwind", root: "/Users/example/work/Northwind")
+    withMemory.evidenceUid = "uid-northwind"
+    reg.projects = [withMemory, Project(name: "Acme", slug: "acme", root: "/Users/example/work/Acme")]
+
+    let evOn = EvidenceLive.sidecarBlock(flagOn: true, registry: reg, root: "/Users/example/work/Northwind")
+    var liveEnvOn: [String: String] = ["PATH": "/usr/bin", "LT_AI_STATE": "/Users/example/work/Tools/LiveTips/state/ai-routes.json"]
+    EvidencePrep.env(&liveEnvOn, on: evOn?["evidence"] != nil, support: ownSupport.path)
     expect(liveEnvOn["LT_SUPPORT_DIR"] == "/Users/example/Library/Application Support/LiveTips-pacenote",
-           "PB-155: project memory env passes own build support folder when enabled")
+           "PB-155: project memory env passes own build support folder when enabled even with a work folder LT_AI_STATE")
+
+    let evFlagOff = EvidenceLive.sidecarBlock(flagOn: false, registry: reg, root: "/Users/example/work/Northwind")
     var liveEnvOff: [String: String] = ["PATH": "/usr/bin"]
-    EvidencePrep.env(&liveEnvOff, on: false, support: ownSupport.path)
+    EvidencePrep.env(&liveEnvOff, on: evFlagOff?["evidence"] != nil, support: ownSupport.path)
     expect(liveEnvOff["LT_SUPPORT_DIR"] == nil,
-           "PB-155: project memory env leaves LT_SUPPORT_DIR unset when disabled")
+           "PB-155: project memory env leaves LT_SUPPORT_DIR unset when flag is disabled")
+
+    let evNoUid = EvidenceLive.sidecarBlock(flagOn: true, registry: reg, root: "/Users/example/work/Acme")
+    var liveEnvNoUid: [String: String] = ["PATH": "/usr/bin"]
+    EvidencePrep.env(&liveEnvNoUid, on: evNoUid?["evidence"] != nil, support: ownSupport.path)
+    expect(liveEnvNoUid["LT_SUPPORT_DIR"] == nil,
+           "PB-155: project memory env leaves LT_SUPPORT_DIR unset when project has no evidence uid")
 
     // Settings footer i18n substitutes the build's support folder name in both EN and UK
     let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -66,6 +80,22 @@ func supportFolderPB155() {
                "PB-155: set.settingsSaveAutomaticallyAnd (\(lang)) renders the right folder per bundle id")
     }
 
+    // Wiring checks: live tips sidecar passes AppPaths.support for project memory, and SettingsView wires AppPaths
+    let callEngineSrc = (try? String(contentsOf: repo.appendingPathComponent("app/Sources/LiveTips/CallEngine.swift"), encoding: .utf8)) ?? ""
+    if let liveStart = callEngineSrc.range(of: "\"-m\", \"livetips_m0.live\""),
+       let liveEnd = callEngineSrc.range(of: "p.environment = env", range: liveStart.upperBound..<callEngineSrc.endIndex) {
+        let liveLaunchBlock = callEngineSrc[liveStart.lowerBound..<liveEnd.upperBound]
+        expect(liveLaunchBlock.contains("EvidencePrep.env(&env, on: sc[\"evidence\"] != nil, support: AppPaths.support.path)"),
+               "PB-155: CallEngine live tips launch wires AppPaths.support into EvidencePrep.env")
+    } else {
+        expect(false, "PB-155: CallEngine live tips launch block found")
+    }
+    let settingsSrc = (try? String(contentsOf: repo.appendingPathComponent("app/Sources/LiveTips/SettingsView.swift"), encoding: .utf8)) ?? ""
+    expect(settingsSrc.contains("SupportFolder.name(bundleID: Bundle.main.bundleIdentifier)")
+           && settingsSrc.contains("SupportFolder.url(")
+           && settingsSrc.contains("L(\"set.settingsSaveAutomaticallyAnd\", [\"folder\": AppPaths.folderName])"),
+           "PB-155: SettingsView wires AppPaths.folderName, AppPaths.support and footer i18n through SupportFolder")
+
     // No non-comment hard-coded "Application Support/LiveTips" in Swift sources outside the one intentional
     // cross-app lock folder in MeetingCallLock.swift (shared across builds and host apps so two apps never start
     // calls for the same meeting). Also no direct .applicationSupportDirectory outside SettingsView.swift.
@@ -73,7 +103,7 @@ func supportFolderPB155() {
     var hardcoded: [String] = []
     var sawSharedLockException = false
     var directAppSupport: [String] = []
-    for relRoot in ["app/Sources/LiveTips", "app/Sources/LiveTipsCore", "Packages", "Samples"] {
+    for relRoot in ["app/Sources/LiveTips", "app/Sources/LiveTipsCore", "app/Helpers", "Packages", "Samples", "recorder/src"] {
         let dir = repo.appendingPathComponent(relRoot)
         if let e = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil) {
             for case let u as URL in e where u.pathExtension == "swift" {
