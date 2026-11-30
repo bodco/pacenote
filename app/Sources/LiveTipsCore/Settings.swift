@@ -211,16 +211,18 @@ public struct AppConfig: Codable, Equatable {
         /// PB-156: a path inside another app copy (an older Pacenote.app left in another folder) is replaced too, even
         /// when it exists, so the running app runs its own engine; a path outside any app (a developer checkout, the
         /// PM's own Python) stays. Only when what replaces it exists (`bundleEngine`, `defaultPython`), so a working
-        /// path is never swapped for a missing one.
+        /// path is never swapped for a missing one. A Python counts as another app copy's only when that app has a
+        /// Pacenote engine (Contents/Resources/engine), so a Python inside an unrelated app (Xcode.app) stays.
         public func resolved(defaultPython: String, bundleEngine: String, exists: (String) -> Bool) -> Engine? {
             let own = Self.appBundle(of: bundleEngine)
-            func foreign(_ p: String, _ replacement: String) -> Bool {
+            func foreign(_ p: String, _ replacement: String, pacenoteOnly: Bool = false) -> Bool {
                 guard let b = Self.appBundle(of: p), b != own else { return false }
+                if pacenoteOnly && !exists((b as NSString).appendingPathComponent("Contents/Resources/engine")) { return false }
                 return exists(replacement)
             }
             var e = self
-            if e.python.isEmpty || !exists(e.python) || foreign(e.python, defaultPython) { e.python = defaultPython }
-            if e.sidecarPython.isEmpty || !exists(e.sidecarPython) || foreign(e.sidecarPython, defaultPython) { e.sidecarPython = defaultPython }
+            if e.python.isEmpty || !exists(e.python) || foreign(e.python, defaultPython, pacenoteOnly: true) { e.python = defaultPython }
+            if e.sidecarPython.isEmpty || !exists(e.sidecarPython) || foreign(e.sidecarPython, defaultPython, pacenoteOnly: true) { e.sidecarPython = defaultPython }
             if e.sidecarDir.isEmpty || !exists(e.sidecarDir) || foreign(e.sidecarDir, bundleEngine) { e.sidecarDir = bundleEngine }
             return e == self ? nil : e
         }

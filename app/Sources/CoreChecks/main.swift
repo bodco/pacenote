@@ -348,6 +348,14 @@ func engineFollowsTheRunningApp() {
     expect(sp.resolved(defaultPython: venv, bundleEngine: own, exists: all)?.sidecarPython == venv, "pb156 r6: sidecarPython inside another app copy moves")
     let ownPy = "/Applications/Pacenote.app/Contents/Resources/python/bin/python3"
     expect(eng(ownPy, own).resolved(defaultPython: venv, bundleEngine: own, exists: all) == nil, "pb156 r6: a Python inside the running app stays")
+    // a Python inside an unrelated app (no Pacenote engine in it) is the PM's own choice and stays
+    let xcodePy = "/Applications/Xcode.app/Contents/Developer/usr/bin/python3"
+    let noXcodeEngine: (String) -> Bool = { $0 != "/Applications/Xcode.app/Contents/Resources/engine" }
+    var xc = eng(xcodePy, own); xc.sidecarPython = xcodePy
+    expect(xc.resolved(defaultPython: venv, bundleEngine: own, exists: noXcodeEngine) == nil,
+           "pb156 r9: a Python inside an app that is not a Pacenote copy stays")
+    expect(eng(otherPy, own).resolved(defaultPython: venv, bundleEngine: own, exists: noXcodeEngine)?.python == venv,
+           "pb156 r9: a Python inside another Pacenote copy (it has an engine) still moves")
     // a running binary without its own engine (a dev build) never swaps a working engine for a missing one
     let devBin = "/Users/example/code/pacenote/app/.build/debug/engine/spikes/m0"
     expect(eng(venv, other).resolved(defaultPython: venv, bundleEngine: devBin, exists: { $0 != devBin }) == nil,

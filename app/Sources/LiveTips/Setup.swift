@@ -337,11 +337,14 @@ final class SetupModel: ObservableObject {
         guard let e = c.engine.resolved(defaultPython: (root as NSString).appendingPathComponent(".venv/bin/python"),
                                         bundleEngine: ((Bundle.main.resourcePath ?? "") as NSString).appendingPathComponent("engine/spikes/m0"),
                                         exists: { fm.fileExists(atPath: $0) }) else { return }
-        if e.sidecarDir != c.engine.sidecarDir || e.python != c.engine.python || e.sidecarPython != c.engine.sidecarPython {
-            AppLog.app("engine paths: now the running app's (\(c.engine.sidecarDir == e.sidecarDir ? "python" : "engine folder") changed)")
-        }
+        let what = c.engine.sidecarDir == e.sidecarDir ? "python" : "engine folder"
         c.engine = e
-        try? c.save(to: AppPaths.config)
+        do {
+            try c.save(to: AppPaths.config)
+            AppLog.app("engine paths: now the running app's (\(what) changed)")
+        } catch {
+            AppLog.app("engine paths: could not save the running app's (\(what)): \(error.localizedDescription)")
+        }
     }
 
     /// PB-156: the engine's version against the app's ("<version>-<build>", the VERSION file bundle.sh writes). Nil
