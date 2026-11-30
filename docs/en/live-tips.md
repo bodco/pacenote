@@ -1228,6 +1228,11 @@ What it does:
 - Python 3.10 or newer. The **Setup** window checks it and installs the rest (Python modules,
   the speech model, the local AI model; about 2.5 GB in total) with a tick next to each step.
   Nothing needs an administrator password.
+- Settings, projects and local app data live in `~/Library/Application Support/LiveTips` for the standard
+  build (`io.github.example.livetips` or an empty bundle id). A side-by-side build with another bundle id keeps
+  its own folder `~/Library/Application Support/LiveTips-<last part of the id>` (for example
+  `io.github.bodco.pacenote` uses `LiveTips-pacenote`), and `LT_SUPPORT_DIR` still overrides it. Existing folders
+  are kept as is; nothing is moved or deleted on disk.
 - Expect rough edges, and report them with log lines, never with transcripts.
 
 ### 14.1 App or skill

@@ -34,7 +34,7 @@ inside the code on purpose: renaming it would reset macOS permissions, move the 
 | `live-tips` skill (`skill/`) | the Cowork skill that runs the same loop in a chat; Pacenote's other half | skill names are what people type and what other skills call |
 | `LiveTips.app`, the `LiveTips` executable, `io.github.example.livetips` | the app's file, binary and bundle id | macOS ties the microphone and screen recording permissions to them |
 | `LiveTipsCore`, `Sources/LiveTips/` | Swift module and folder names | internal only |
-| `~/Library/Application Support/LiveTips`, `<work>/Tools/LiveTips`, `Library/Logs/LiveTips`, `.livetips-index/` | where settings, the recorder core, logs and the local search index live | moving them would lose the users' data; the skill reads the same folders |
+| `~/Library/Application Support/LiveTips` (or `LiveTips-<last bundle id part>` for another bundle id), `<work>/Tools/LiveTips`, `Library/Logs/LiveTips`, `.livetips-index/` | where settings, the recorder core, logs and the local search index live | moving them would lose the users' data; the skill reads the same folders; another bundle id keeps its own settings folder (`SupportFolder` in `LiveTipsCore`, e.g. `io.github.bodco.pacenote` -> `LiveTips-pacenote`, and `LT_SUPPORT_DIR` still wins) |
 | `livetips_m0` (Python), the prompts ("You are Live Tips, ...") | the tips engine and its model prompts | a prompt change is a behaviour change: it goes through `rules/`, not through a rename |
 | `window.LiveTips`, the `liveTips` message handler | the bridge between Swift and the tips window | internal API name |
 | `live-transcriber`, `recorder/` | the recorder the skill uses and the app copies | not changed without the owner |

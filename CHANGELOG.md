@@ -3,6 +3,14 @@
 Pacenote. Earlier versions are described in the commit messages and in
 [docs/en/live-tips.md](docs/en/live-tips.md), section 14.
 
+## Unreleased
+
+- **Own build keeps its settings folder (PB-155).** `AppPaths.support` now picks its folder under
+  `~/Library/Application Support` from the app's bundle id (`SupportFolder` in `LiveTipsCore`): the default bundle id
+  `io.github.example.livetips` (or an empty id) keeps `LiveTips`, while any other bundle id uses
+  `LiveTips-<last part of the id>` (for example `io.github.bodco.pacenote` uses `LiveTips-pacenote`). `LT_SUPPORT_DIR`
+  still takes precedence. Nothing is moved or deleted on disk; an existing `LiveTips-pacenote` folder is used as is.
+
 ## 0.28.0 (2026-11-30)
 
 ### The big one: project memory
