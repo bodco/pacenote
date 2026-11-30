@@ -3655,6 +3655,8 @@
  "cl.state.waiting": "Waiting",
  "cl.state.failed": "Failed",
  "cl.state.checking": "Checking…",
+ "cl.state.mismatch": "Version mismatch",
+ "cl.engine.mismatch": "The engine is version {engine}, the app is {app}: tips, notes and project memory may fail. Click Repair, or quit and open the app again.",
  "cl.opt.head": "OPTIONAL · NOTHING TICKED BY DEFAULT",
  "cl.note.model": "Runs in the free Ollama app; Pacenote opens its download page if it is missing.",
  "cl.note.model.ollama": "Runs in Ollama, which is already on this Mac.",

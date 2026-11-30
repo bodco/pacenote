@@ -3,6 +3,14 @@
 Pacenote. Earlier versions are described in the commit messages and in
 [docs/en/live-tips.md](docs/en/live-tips.md), section 14.
 
+## Unreleased
+
+- **The app runs its own engine, not an older copy's (PB-156).** When the settings pointed at the engine of another
+  Pacenote.app left in another folder, a new version kept running the old engine: project memory stayed Not indexed
+  yet, the Notion page was not written and new engine features did not run. At launch Pacenote now replaces an engine
+  or Python inside another app copy with its own (a developer checkout stays), checks the engine's version against the
+  app's, logs a mismatch to `logs/app.log` and shows Version mismatch in Settings > Components.
+
 ## 0.28.0 (2026-11-30)
 
 ### The big one: project memory

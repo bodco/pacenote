@@ -17,12 +17,13 @@ struct RequiredGroup: Identifiable {
         RequiredGroup(id: "engine", steps: ["python", "core", "venv", "tips", "voices"], measured: ["core", "venv", "voices"]),
     ]
 
-    enum Status { case installed, installing, waiting, failed, checking }
+    /// PB-156: mismatch = installed, but the engine is not the running app's version (Settings > Components shows it).
+    enum Status { case installed, installing, waiting, failed, checking, mismatch }
 
     @MainActor func status(_ setup: SetupModel, checking: Bool = false) -> Status {
         let s = setup.steps.filter { steps.contains($0.id) }
         if checking && s.allSatisfy({ $0.state == .unknown }) { return .checking }
-        if !s.isEmpty && s.allSatisfy({ $0.state == .ok }) { return .installed }
+        if !s.isEmpty && s.allSatisfy({ $0.state == .ok }) { return id == "engine" && setup.engineVersionMismatch != nil ? .mismatch : .installed }
         if s.contains(where: { $0.state == .failed }) { return .failed }
         if s.contains(where: { $0.state == .installing || $0.state == .checking }) { return .installing }
         return .waiting
@@ -51,6 +52,7 @@ struct ComponentStatePill: View {
             case .waiting: return (L("cl.state.waiting"), PN.C.onMe)
             case .failed: return (L("cl.state.failed"), PN.C.danger)
             case .checking: return (L("cl.state.checking"), PN.C.text3)
+            case .mismatch: return (L("cl.state.mismatch"), PN.C.onMe)
             }
         }()
         Text(t).font(PN.Font.caption.weight(.semibold)).foregroundStyle(c)

@@ -208,12 +208,46 @@ public struct AppConfig: Codable, Equatable {
         /// 0.8.3: the engine follows the app. An empty or vanished path (the app was renamed or moved) points at what
         /// setup installed (`defaultPython`) and at the app's own engine (`bundleEngine`); a working path, the PM's own
         /// choice included, stays. nil when nothing changes.
+        /// PB-156: a path inside another app copy (an older Pacenote.app left in another folder) is replaced too, even
+        /// when it exists, so the running app runs its own engine; a path outside any app (a developer checkout, the
+        /// PM's own Python) stays. Only when what replaces it exists (`bundleEngine`, `defaultPython`), so a working
+        /// path is never swapped for a missing one.
         public func resolved(defaultPython: String, bundleEngine: String, exists: (String) -> Bool) -> Engine? {
+            let own = Self.appBundle(of: bundleEngine)
+            func foreign(_ p: String, _ replacement: String) -> Bool {
+                guard let b = Self.appBundle(of: p), b != own else { return false }
+                return exists(replacement)
+            }
             var e = self
-            if e.python.isEmpty || !exists(e.python) { e.python = defaultPython }
-            if e.sidecarPython.isEmpty || !exists(e.sidecarPython) { e.sidecarPython = defaultPython }
-            if e.sidecarDir.isEmpty || !exists(e.sidecarDir) { e.sidecarDir = bundleEngine }
+            if e.python.isEmpty || !exists(e.python) || foreign(e.python, defaultPython) { e.python = defaultPython }
+            if e.sidecarPython.isEmpty || !exists(e.sidecarPython) || foreign(e.sidecarPython, defaultPython) { e.sidecarPython = defaultPython }
+            if e.sidecarDir.isEmpty || !exists(e.sidecarDir) || foreign(e.sidecarDir, bundleEngine) { e.sidecarDir = bundleEngine }
             return e == self ? nil : e
+        }
+
+        /// PB-156: the app bundle (".../Name.app") a path lies inside, nil outside any app. Standardized first, so
+        /// "Pacenote.app.bak" or "Pacenote 2.app" is its own bundle, never the same as "Pacenote.app".
+        public static func appBundle(of path: String) -> String? {
+            let c = ((path as NSString).standardizingPath as NSString).pathComponents
+            guard let i = c.indices.dropLast().first(where: { c[$0].hasSuffix(".app") && c[$0 + 1] == "Contents" }) else { return nil }
+            return NSString.path(withComponents: Array(c[...i]))
+        }
+
+        /// PB-156: the engine's version file, written by bundle.sh at the engine's root
+        /// (<app>/Contents/Resources/engine/VERSION, next to spikes/m0). nil outside an app.
+        public static func versionFile(sidecarDir: String) -> String? {
+            guard let b = appBundle(of: sidecarDir) else { return nil }
+            return (b as NSString).appendingPathComponent("Contents/Resources/engine/VERSION")
+        }
+
+        /// PB-156: the engine's version when it is not the app's (`appVersion` is "<version>-<build>", as in the
+        /// VERSION file), "unknown" when an engine inside an app has no version file (built before PB-156). nil when
+        /// they match, and when nothing can be compared: a developer checkout, a dev binary without a version, no engine.
+        public static func versionMismatch(sidecarDir: String, appVersion: String, read: (String) -> String?) -> String? {
+            guard !appVersion.isEmpty, let f = versionFile(sidecarDir: sidecarDir) else { return nil }
+            let v = read(f)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if v.isEmpty { return "unknown" }
+            return v == appVersion ? nil : v
         }
 
         /// 0.26.3: the app folder moved from `old` to `new`: the paths inside the old folder follow it; a path outside it
