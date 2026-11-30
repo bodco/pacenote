@@ -4785,12 +4785,15 @@ money" after a pricing tip) still counts as a new one; that is why it is off. Si
 between the words and the drop (`rules/diet.yaml > moved_on > meaning`, on by default, acts only when the rule is on):
 the built-in local embedding model (bge-m3 on your Mac, no API cost, nothing leaves the Mac) compares the tip's topic,
 gist and line with each real line after it, and one line at or above `same_topic_min` keeps the tip as the same
-subject in other words. When the model does not answer within `timeout_s` (0.5 s), the tip is kept too: the check
-never drops a tip. The timing row of a judged tip carries `moved_on_meaning` (verdict, similarity, time in ms).
+subject in other words. When the model does not answer within `timeout_s` (0.5 s per check, the engine does not wait
+longer), the tip is kept too: the check never drops a tip. The timing row of a judged tip carries `moved_on_meaning` (verdict, similarity, time in ms).
 `same_topic_min` is not calibrated on real calls yet, so the rule stays off until
-`python -m livetips_m0.moved_on_bench` (labeled cases in `Fixtures/moved-on-cases.jsonl`, the real model, optional
-replay timing files) shows false drops near zero; the bench reports false drops (same subject, dropped), late tips
-kept, the check's time p50 and p95, checks per call hour and cost per call hour. `latency_audit` reports HELP NOW from the moment the engine reads the press to the
+`python -m livetips_m0.moved_on_bench` shows false drops near zero. On the labeled cases in
+`Fixtures/moved-on-cases.jsonl` with the real model it reports false drops (same subject, dropped), late tips kept
+and the check's time p50 and p95. Replays carry no labels: with `--timing` and the timing files of replays run with
+the rule on (`python -m livetips_m0.replay --moved-on`, `run.json` says `moved_on`), it reports checks per call hour
+(hours added up per file), their verdicts (same, moved, unavailable: the model was down or late) and their live time
+p50 and p95. Cost per call hour is $0 (local model). `latency_audit` reports HELP NOW from the moment the engine reads the press to the
 answer written for the window, as p50 and p95, per route (card, model), with the 2 s target for card answers; the
 model's answer that replaces a card is reported apart (update, without the presses where the model kept the card)
 and is not counted as a second press. The time

@@ -161,7 +161,8 @@ def set_path(cfg: dict, kv: str) -> None:
     cur[parts[-1]] = json.loads(v)
 
 
-def replay(cfg: dict, md: Path, out: Path, minutes=None, start_min=0.0, speed=1.0, provider=None, verbose=True):
+def replay(cfg: dict, md: Path, out: Path, minutes=None, start_min=0.0, speed=1.0, provider=None, verbose=True,
+           moved_on=False):
     sel, t0 = select_lines(load_call(md, cfg["me_label"]), minutes, start_min)
     if sel is None:
         raise SystemExit("no transcript lines in " + str(md))
@@ -177,10 +178,14 @@ def replay(cfg: dict, md: Path, out: Path, minutes=None, start_min=0.0, speed=1.
         if p.exists():
             p.write_text("", encoding="utf-8")
     eng, stem = build_engine(cfg, md, out, clock, provider)
+    if moved_on:
+        # PB-139 fix r1: --moved-on turns the late-tip "moved on" rule on for this replay only (off in rules/diet.yaml),
+        # so its meaning checks land in the timing rows for python -m livetips_m0.moved_on_bench --timing
+        eng.moved_on = dict(eng.moved_on, enabled=True)
     (call_layout.sidecar(out / stem, ".app.run.json")).write_text(json.dumps(run_info(
         eng.provider, cfg, md=md.name, variant=cfg.get("variant"), cache_ttl=cfg.get("cache_ttl"),
         direct_route=cfg.get("direct_route", True), speed=speed, start_min=start_min,
-        minutes=minutes, lines=len(sel), started=time.strftime("%Y-%m-%d %H:%M:%S")), ensure_ascii=False, indent=1))
+        minutes=minutes, lines=len(sel), moved_on=bool(eng.moved_on.get("enabled")), started=time.strftime("%Y-%m-%d %H:%M:%S")), ensure_ascii=False, indent=1))
     for ln in sel:
         wait = (ln.written - t0) / speed - (time.monotonic() - mono0)
         if wait > 0:
@@ -206,11 +211,13 @@ def main(argv=None):
     ap.add_argument("--start-min", type=float, default=0.0)
     ap.add_argument("--speed", type=float, default=1.0, help="1 = real time (required for latency numbers)")
     ap.add_argument("--set", action="append", default=[], help="override config: key=json, e.g. cache_ttl=\"5m\"")
+    ap.add_argument("--moved-on", action="store_true",
+                    help="PB-139: turn the late-tip moved-on rule on for this replay (measure it with moved_on_bench)")
     a = ap.parse_args(argv)
     cfg = json.loads(Path(a.config).read_text(encoding="utf-8"))
     for kv in a.set:
         set_path(cfg, kv)
-    replay(cfg, a.md, a.out, a.minutes, a.start_min, a.speed)
+    replay(cfg, a.md, a.out, a.minutes, a.start_min, a.speed, moved_on=a.moved_on)
     return 0
 
 

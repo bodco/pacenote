@@ -10,9 +10,11 @@ Pacenote. Earlier versions are described in the commit messages and in
   subject in other words ("Let us talk about money" after a pricing tip) as a new topic. Now, before it hides a tip,
   the built-in local AI on your Mac compares the tip with what was said after it; if any line is still on the same
   subject, the tip is shown. No API cost, nothing leaves the Mac, and if the local AI does not answer within half a
-  second the tip is shown as before. The rule stays off until it is measured on real calls: a new bench
-  (`python -m livetips_m0.moved_on_bench`) counts wrongly hidden tips, late tips still shown, the check's time and
-  its cost per call hour. Nothing changes in a call while the rule is off.
+  second the tip is shown at once, without waiting for it. The rule stays off until it is measured: a new bench
+  (`python -m livetips_m0.moved_on_bench`) counts wrongly hidden tips and late tips still shown on labeled cases, and
+  on replays run with the rule on (`python -m livetips_m0.replay --moved-on`) it counts checks per call hour, how
+  many found the local AI down or late, and the check's time. Its cost is zero (local model). Nothing changes in a
+  call while the rule is off.
 
 ## 0.28.0 (2026-11-30)
 

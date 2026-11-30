@@ -15,9 +15,13 @@ import math
 import socket
 import time
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from typing import Callable, List, Optional, Sequence
 
 DEFAULTS = {"enabled": True, "same_topic_min": 0.6, "timeout_s": 0.5, "port": 11435}
+# shared, never closed by a with-block (its exit would wait for a slow model); 2 workers so one stuck request does
+# not queue the next check behind it
+_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="topic-meaning")
 
 
 def loopback_embedder(port: int, timeout: float) -> Callable[[List[str]], Optional[list]]:
@@ -56,11 +60,15 @@ class MeaningCheck:
         self.clock = clock
 
     def same_subject(self, key: str, lines: List[str]) -> dict:
+        """Waits at most timeout_s in all (fix r1: urlopen's timeout is per socket read and the --model-dir model had
+        none): the model runs on a worker thread and a late answer is left behind, the tip kept."""
         t0 = self.clock()
+        fut = _POOL.submit(self.embedder, [key] + list(lines)) if lines else None
         try:
-            vecs = self.embedder([key] + list(lines)) if lines else None
-        except Exception:                  # an embedder that breaks never drops a tip
+            vecs = fut.result(timeout=self.timeout_s) if fut else None
+        except Exception:                  # slow (TimeoutError) or broken: an embedder never drops a tip
             vecs = None
+            fut.cancel()                   # still queued behind a stuck request: never run it
         ms = round((self.clock() - t0) * 1000, 1)
         if not vecs or len(vecs) != len(lines) + 1:
             return {"verdict": "unavailable", "sim": None, "ms": ms}

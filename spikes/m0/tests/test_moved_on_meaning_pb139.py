@@ -194,3 +194,71 @@ def test_bench_counts_false_drops_and_kept_late_tips():
     assert rep["meaning_available"] == 16 and rep["latency_ms"]["p95"] is not None
     none = moved_on_bench.run_bench(cases, lambda t: None, [0.6])
     assert none["meaning"] is None and none["meaning_unavailable"] == 16, "no model: no made-up false-drop number"
+
+
+def test_slow_model_is_not_waited_for(tmp_path):
+    """Fix r1: the live check waits timeout_s in all, whatever the embedder does (urlopen's timeout is per socket
+    read, --model-dir had none). A model slower than timeout_s: the tip is judged at once and kept."""
+    import threading
+    gate = threading.Event()
+
+    def slow(texts):
+        gate.wait(5)                                                 # held until the check has answered
+        return [[1.0, 0.0]] + [[0.0, 1.0] for _ in texts[1:]]      # would say "moved" if it were waited for
+    try:
+        chk = topic_meaning.MeaningCheck({"timeout_s": 0.05}, embedder=slow)
+        got = chk.same_subject("pricing", ["hiring plan"])
+        assert got["verdict"] == "unavailable" and not gate.is_set(), "answered while the model is still busy"
+        eng, clock, q = moved_on_engine(tmp_path)
+        with_meaning(eng, slow, timeout_s=0.05)
+        say(eng, "[10:00:06] Other (en): Let us talk about the hiring plan for next quarter.", 2)
+        say(eng, "[10:00:12] Other (en): Who joins the team in January?", 3)
+        clock["t"] = LATE
+        r = run_of(q, CODRIVER)
+        assert eng._tip_stale(r) is None, "late answer: the tip is kept"
+        assert r.span["moved_on_meaning"]["verdict"] == "unavailable" and not gate.is_set()
+    finally:
+        gate.set()
+
+
+def test_checks_per_hour_sums_each_replay(tmp_path):
+    """Fix r1: two replays of one hour each (both clocks start near 36000) are 2 hours, not 1."""
+    paths = []
+    for i in range(2):
+        p = tmp_path / "c{}.app.timing.jsonl".format(i)
+        check = {"verdict": ("moved", "unavailable")[i], "ms": 40.0}
+        p.write_text(json.dumps({"available_at": 36000.0}) + "\n"
+                     + json.dumps({"available_at": 39600.0, "moved_on_meaning": check}) + "\n")
+        paths.append(p)
+    got = moved_on_bench.checks_per_hour(paths)
+    assert got["hours"] == 2.0 and got["per_hour"] == 1.0 and got["files"] == 2
+    assert got["verdicts"] == {"same": 0, "moved": 1, "unavailable": 1} and got["ms_p95"] == 40.0
+    (tmp_path / "c0.app.summary.json").write_text(json.dumps({"call_span_s": 7200}))
+    assert moved_on_bench.checks_per_hour(paths)["hours"] == 3.0, "the summary's call span wins over the tip rows"
+
+
+def test_replay_flag_turns_the_rule_on(tmp_path, monkeypatch):
+    """Fix r1: python -m livetips_m0.replay --moved-on, so replays record meaning checks; run.json says so. The model
+    is faked (the shared machine's port is never touched)."""
+    from livetips_m0 import replay as rp
+    emb = Concepts()
+    monkeypatch.setattr(topic_meaning, "loopback_embedder", lambda port, timeout: emb)
+    real = rp.replay
+    seen = {}
+
+    def fast(cfg, md, out, minutes, start_min, speed, **k):
+        k.update(provider=FakeProvider(sos_answer), verbose=False)
+        seen["eng"] = real(cfg, md, out, minutes, start_min, 10000, **k)
+        return seen["eng"]
+    monkeypatch.setattr(rp, "replay", fast)
+    cfg = dict(CFG, budget=dict(CFG["budget"], ledger=str(tmp_path / "s.json")))
+    (tmp_path / "cfg.json").write_text(json.dumps(cfg))
+    for flag, on in (([], False), (["--moved-on"], True)):
+        out = tmp_path / ("on" if on else "off")
+        rp.main(["--config", str(tmp_path / "cfg.json"), "--md", str(FIX / "demo-call.md"), "--out", str(out),
+                 "--minutes", "1"] + flag)
+        assert seen["eng"].moved_on["enabled"] is on
+        assert json.loads((out / "demo-call.app.run.json").read_text())["moved_on"] is on
+        span = json.loads((out / "demo-call.app.summary.json").read_text())["call_span_s"]
+        got = moved_on_bench.checks_per_hour([out / "demo-call.app.timing.jsonl"])
+        assert got["hours"] == round(span / 3600.0, 3), "the bench finds the replay's own summary"

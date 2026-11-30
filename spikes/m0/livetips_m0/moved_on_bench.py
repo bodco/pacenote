@@ -7,7 +7,10 @@ Engine._moved_on 28 s after its line, once with the words alone and once per sam
   false drops   "same" cases dropped (must be near zero before the rule is turned on)
   kept late     "moved" cases kept (late tips still shown; the cost of a high threshold)
   latency       time of one meaning check (p50, p95, max), cost per call hour (local model: $0)
-  checks/hour   with --timing: the meaning checks written to replay timing rows (moved_on_meaning) per call hour
+  replays       with --timing: timing files of replays run with the rule on (python -m livetips_m0.replay
+                --moved-on): meaning checks per call hour (hours summed per file), verdicts (same, moved,
+                unavailable) and the live check time p50, p95. Replays have no labels: false drops and kept
+                late tips are measured on the labeled cases only.
 
   python -m livetips_m0.moved_on_bench --cases ../../Fixtures/moved-on-cases.jsonl \
       [--port 11435 | --model-dir <dir with model_quantized.onnx>] [--min 0.5 0.55 0.6 0.65 0.7] \
@@ -72,26 +75,52 @@ def judge(case: dict, tmp: Path, meaning: Optional[topic_meaning.MeaningCheck]) 
     return eng._moved_on(run, run.obj)
 
 
-def checks_per_hour(paths: List[Path]) -> Optional[dict]:
-    rows = [json.loads(x) for p in paths for x in p.read_text(encoding="utf-8").splitlines() if x.strip()]
+def _file_hours(path: Path, rows: List[dict]) -> float:
+    """One replay's length: call_span_s from its <stem>.app.summary.json when there is one (timing rows cover only
+    the tip runs), else the spread of its own timing rows. Every replay clock starts near the same value, so the
+    files are never pooled (fix r1: pooled max minus min undercounted the hours of two or more files)."""
+    name = path.name
+    if name.endswith(".app.timing.jsonl"):
+        try:
+            span = json.loads(path.with_name(name[:-len(".app.timing.jsonl")] + ".app.summary.json")
+                              .read_text(encoding="utf-8")).get("call_span_s")
+            if isinstance(span, (int, float)) and span > 0:
+                return float(span) / 3600.0
+        except (OSError, ValueError):
+            pass
     times = [float(r[k]) for r in rows for k in ("available_at", "seg_end", "emit_at") if isinstance(r.get(k), (int, float))]
-    hours = (max(times) - min(times)) / 3600.0 if len(times) > 1 else 0.0
-    checks = [r["moved_on_meaning"] for r in rows if isinstance(r.get("moved_on_meaning"), dict)]
-    if hours <= 0:
-        return {"checks": len(checks), "hours": 0.0, "per_hour": None}
-    return {"checks": len(checks), "hours": round(hours, 3), "per_hour": round(len(checks) / hours, 2),
-            "ms_p95": _pct([float(c["ms"]) for c in checks if c.get("ms") is not None], 0.95)}
+    return (max(times) - min(times)) / 3600.0 if len(times) > 1 else 0.0
 
 
-def run_bench(cases: List[dict], embedder: Callable, mins: List[float], timeout_s: float = 0.5) -> dict:
-    # every check sends the live request ([tip] + lines in one call): the model quantizes a request as a whole
+def checks_per_hour(paths: List[Path]) -> Optional[dict]:
+    """Replays run with the rule on (python -m livetips_m0.replay --moved-on): how many meaning checks a call hour
+    makes, their verdicts (an "unavailable" one kept its tip because the model was down or late) and their live time.
+    Replays carry no labels: false drops and kept late tips come only from the labeled cases."""
+    hours, checks = 0.0, []
+    for p in paths:
+        rows = [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines() if x.strip()]
+        hours += _file_hours(p, rows)
+        checks += [r["moved_on_meaning"] for r in rows if isinstance(r.get("moved_on_meaning"), dict)]
+    verdicts = {v: sum(c.get("verdict") == v for c in checks) for v in ("same", "moved", "unavailable")}
+    ms = [float(c["ms"]) for c in checks if c.get("ms") is not None]
+    return {"files": len(paths), "checks": len(checks), "hours": round(hours, 3),
+            "per_hour": round(len(checks) / hours, 2) if hours > 0 else None, "verdicts": verdicts,
+            "ms_p50": _pct(ms, 0.5), "ms_p95": _pct(ms, 0.95)}
+
+
+def run_bench(cases: List[dict], embedder: Callable, mins: List[float], timeout_s: float = 0.5,
+              wait_s: float = 5.0) -> dict:
+    # every check sends the live request ([tip] + lines in one call): the model quantizes a request as a whole.
+    # The bench waits up to wait_s (a cold model) so every case gets a verdict; a check over timeout_s would keep
+    # its tip live, and over_live_timeout counts those.
     emb = embedder
+    wait = max(timeout_s, wait_s)
     with tempfile.TemporaryDirectory() as td:
         words = {c["id"]: judge(c, Path(td) / ("w-" + c["id"]), None) for c in cases}
         lat, avail = [], set()
         for c in cases:                       # first pass: the latency of one check per case
             judge(c, Path(td) / ("l-" + c["id"]), topic_meaning.MeaningCheck(
-                {"same_topic_min": 1.1, "timeout_s": timeout_s}, embedder=emb))
+                {"same_topic_min": 1.1, "timeout_s": wait}, embedder=emb))
             m = c["_span"].get("moved_on_meaning")
             if m and m.get("verdict") != "unavailable":
                 avail.add(c["id"])
@@ -99,7 +128,7 @@ def run_bench(cases: List[dict], embedder: Callable, mins: List[float], timeout_
         per_min = []
         for t in mins:
             got = {c["id"]: judge(c, Path(td) / "m{}-{}".format(t, c["id"]), topic_meaning.MeaningCheck(
-                {"same_topic_min": t, "timeout_s": timeout_s}, embedder=emb)) for c in cases}
+                {"same_topic_min": t, "timeout_s": wait}, embedder=emb)) for c in cases}
             per_min.append(dict(_score(cases, got), same_topic_min=t))
     sims = {c["id"]: (c["_span"].get("moved_on_meaning") or {}).get("sim") for c in cases}
     return {"cases": len(cases), "same": sum(c["label"] == "same" for c in cases),
