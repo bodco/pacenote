@@ -11,7 +11,9 @@ struct ProjectMemorySection: View {
     @State private var deleting: Project?
     @State private var deletingOrphans = false              // spec section 13.4: orphan stores go only after the PM confirms
 
-    static func visible(_ c: AppConfig) -> Bool { EvidenceFlag.on(c) }
+    /// 0.28.0 (release): the section and its switch show also with the flag off, so project memory can be turned on
+    /// here (turning it on is the consent) and back on after it was turned off.
+    static func visible(_ c: AppConfig) -> Bool { true }
 
     private var prefs: Binding<EvidencePrefs> {
         Binding(get: { model.config.evidencePrefs ?? EvidencePrefs() }, set: { model.config.evidencePrefs = $0 })
@@ -37,6 +39,7 @@ struct ProjectMemorySection: View {
                                                         EvidenceFlag.set(&model.config, on: on)
                                                         // PB-53 G3 (spec 7.2): no snapshot outlives a time hides were not recorded
                                                         if !on { EvidenceService.flagTurnedOff() }
+                                                        else { EvidenceService.shared.startWorker() }   // 0.28.0: on from Settings starts the worker without a relaunch
                                                     }))
             Text(L("mem.help")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
             Text(text(EvidenceText.consent(provider: EvidenceText.provider(route: route), local: route == AIRoute.local,
