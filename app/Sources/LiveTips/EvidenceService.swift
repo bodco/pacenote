@@ -42,7 +42,7 @@ final class EvidenceService: ObservableObject {
         startWorker()
     }
 
-    /// With the flag on, at launch (config.json is read once at launch and Settings can only turn the flag off): uids, requests not yet applied, the idle check. Every
+    /// With the flag on, at launch (and when Settings turns the flag on): uids, requests not yet applied, the idle check. Every
     /// project with a store also gets one fresh `exclude` with its current hidden and revoked lists: a pass the app
     /// left running when it quit may have applied older lists, and nothing else would send them again.
     func startWorker() {

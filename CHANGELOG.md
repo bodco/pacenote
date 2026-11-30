@@ -14,6 +14,58 @@ Pacenote. Earlier versions are described in the commit messages and in
   A proposal gets its own ready reply, and a date card shows the due date the notes recorded. The setting and its
   default stay as they were.
 
+## 0.28.0 (2026-11-30)
+
+### The big one: project memory
+
+Pacenote now keeps a map of each project, not just an index of text pieces. This changes how it finds context for
+your calls.
+
+**Before 0.28.0.** Call preparation looked through the project's sources (files, Google Drive, Notion, earlier call
+transcripts) for pieces whose words matched the meeting, and handed them to the AI. Each piece stood alone: a fact
+that did not use the client's name or the meeting's words did not make it into the brief. During the call, HELP NOW
+saw only the brief and the live conversation.
+
+**Now:**
+
+1. **A project map on your Mac.** Pacenote reads the sources and transcripts once and builds a map of people (every
+   way their name is written, so two Mikes are not mixed up), companies, projects, tasks, decisions, risks and dates,
+   and who said or promised what. Every fact and every link keeps its source, the exact quote, when it was first and
+   last said, and how sure the reading is.
+2. **Search by meaning and by links.** Pacenote first finds pieces by words and by meaning, then follows the links up
+   to two steps: client, project, release, integration, open risk. A fact that never names the client or the
+   meeting's topic, but bears on it, now reaches your brief. An optional rerank by closeness to the meeting is
+   included; it did not help on the benchmark, so it is off by default.
+3. **Search knows time.** Documents keep versions: when a file changes, the old statement is marked replaced, and
+   preparation does not present yesterday's agreement as current. A fact that rested on a removed or hidden source
+   goes with it.
+4. **Clients do not mix.** When one project folder holds several clients, one client's facts never reach another
+   client's preparation.
+5. **You see and choose.** The Meeting Sheet shows the related facts with their source and date: keep, remove or
+   open the source. Nothing enters the brief silently.
+6. **During the call.** HELP NOW and typed questions answer from project memory too: what was decided last time, who
+   owns it, which date was named. The lookup runs over the prepared context with no new AI request, so answers are
+   not slower (lookup p95 about 93 ms). When the other side says "we agreed" and the agreement was different (with a
+   condition, for another date, or a target rather than a promise), a quiet card shows what was agreed, whether the
+   condition holds, a ready reply and the sources. This agreement check is on by default; turn it off in Settings >
+   AI > Tips > Agreement check.
+7. **After the call.** The notes are compared with what is already known: what is new, what changed, what
+   contradicts something said before.
+8. **One task across calls.** A task named on several calls stays one record with its history. Topic summaries and
+   questions over the whole project history are there too.
+9. **Measured.** On three real calls: 9 of 9 facts that can be found only through links, 19 of 20 on the general
+   set. The benchmark is small; your own calls are the real test.
+10. **Private, capped, your choice.** The map lives only on your Mac. The cheapest model of your route reads the
+    sources, with ceilings per pass, per day and for all projects; a cloud AI is never swapped for another one, only
+    for the model on your Mac. Project memory is off until you turn it on in Settings > AI > Project memory: turning
+    it on is the consent to index, and off means nothing is indexed.
+
+### All changes in 0.28.0
+
+- **Project memory is turned on in Settings (release).** Settings > AI > Project memory now shows also while project
+  memory is off, so Use project memory turns it on there (before, only `"features": {"evidence_store": true}` in
+  `config.json` did) and back on after it was turned off. Turning it on starts the worker at once, without a relaunch.
+  It stays off by default: turning it on is the consent to index.
 - **A quiet card when the other side contradicts an earlier agreement (PB-149).** On by default; turn it off in
   Settings > AI > Tips > Agreement check (with it off nothing of the check runs in a call). The commitments register now keeps
   the kind of an agreement (a decision, an assumption or a target) and its condition when one was said ("if we get

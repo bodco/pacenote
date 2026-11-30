@@ -1464,12 +1464,12 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   (PB-70, PB-73) is not applied to it, it is never searched as a project folder and never goes to Project memory, so
   put there only what you would show any client. The server only stores the playbook and sends nothing to an AI.
   Without a playbook, or with an empty one, nothing changes.
-- **Project memory (GraphRAG G2, PB-52; behind a flag, off by default).** A local store per project in
+- **Project memory (GraphRAG G2, PB-52; off by default, turn it on in Settings > AI > Project memory).** A local store per project in
   `~/Library/Application Support/LiveTips/evidence/` (never in the project folder, never synced, never sent to the
   Pacenote server) that keeps who and what your calls, notes, files, the commitments register, the Tracker items and
-  the stored site pages of your Meeting Sheets mention, with quotes. It is off until the feature `evidence_store` is
-  on in `config.json` (`"features": {"evidence_store": true}`); with it off nothing runs, nothing is written and
-  Settings shows nothing new. With it on, Settings > AI > Project memory says in one line that project text will be
+  the stored site pages of your Meeting Sheets mention, with quotes. It is off until you turn on Use project memory
+  in Settings > AI > Project memory (since 0.28.0 the section shows also while it is off; the switch writes
+  `"features": {"evidence_store": true}` in `config.json`); with it off nothing runs and nothing is written. With it on, Settings > AI > Project memory says in one line that project text will be
   sent to the AI provider chosen for indexing and the estimated cost of the first index (for now: "not available
   yet"; the numbers come once extraction is calibrated). Turning the feature on is the consent: there is no extra
   question before the first index (owner decision 24.11). The row has the off switch, "Use for indexing" (by

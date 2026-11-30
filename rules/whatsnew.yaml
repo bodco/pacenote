@@ -303,3 +303,33 @@ items:
     title_uk: "End call показує, що працює"
     body_en: "After End call the button reads Ending… with a spinner until the call has ended. The Speakers chevron in the side panel is no longer under the close button."
     body_uk: "Після End call кнопка показує Завершую… зі спінером, доки дзвінок не завершиться. Шеврон Speakers у бічній панелі більше не ховається під кнопкою закриття."
+  - id: project_memory
+    version: 0.28.0
+    title_en: "Project memory"
+    title_uk: "Пам'ять проєкту"
+    body_en: "Turn it on in Settings > AI > Project memory: Pacenote keeps a map of who promised what, what was decided and what changed, finds related facts even without shared words, and answers from it during the call."
+    body_uk: "Увімкніть у Налаштування > AI > Пам'ять проєкту: Pacenote тримає карту того, хто що обіцяв, що вирішили і що змінилося, знаходить пов'язані факти навіть без спільних слів і відповідає з цієї карти під час дзвінка."
+  - id: agreement_check
+    version: 0.28.0
+    title_en: "A quiet card when an agreement was different"
+    title_uk: "Тиха картка, коли домовленість була іншою"
+    body_en: "When the other side says “we agreed” and the agreement had a condition or another date, the tips window shows what was agreed and a ready reply. Settings > AI > Tips > Agreement check."
+    body_uk: "Коли співрозмовник каже «ми ж домовлялися», а домовленість мала умову чи іншу дату, вікно підказок показує, що саме домовлено, і готову відповідь. Налаштування > AI > Підказки > Agreement check."
+  - id: continue_call
+    version: 0.28.0
+    title_en: "Continue an ended call"
+    title_uk: "Продовжити завершений дзвінок"
+    body_en: "Ended too early? For 60 minutes, Continue call brings the tips back; the notes are rebuilt once for the whole call."
+    body_uk: "Завершили зарано? Протягом 60 хвилин Continue call повертає підказки, а нотатки перебудовуються один раз на весь дзвінок."
+  - id: tip_frequency
+    version: 0.28.0
+    title_en: "Tip frequency"
+    title_uk: "Частота підказок"
+    body_en: "Settings > AI > Tips: Fewer, Normal, More or Off for automatic tips."
+    body_uk: "Налаштування > AI > Підказки: Менше, Нормально, Більше або Вимкнено для автоматичних підказок."
+  - id: brief_guard
+    version: 0.28.0
+    title_en: "Tips keep the brief's rules"
+    title_uk: "Підказки тримаються правил брифу"
+    body_en: "Ready phrases no longer name dates, hours or facts that are not in the preparation."
+    body_uk: "Готові фрази більше не називають дат, годин і фактів, яких немає в підготовці."
