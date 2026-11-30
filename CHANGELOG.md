@@ -3,6 +3,20 @@
 Pacenote. Earlier versions are described in the commit messages and in
 [docs/en/live-tips.md](docs/en/live-tips.md), section 14.
 
+## Unreleased
+
+- **Project memory: free by default, AI only when needed, one simple line in Settings (PB-158).** The background
+  update of project memory no longer asks an AI: it keeps the vectors (bge-m3 on this Mac) and the links Pacenote
+  finds itself (calls, tasks, the Tracker, people, dates), at no cost. Facts from calls come from the after-call notes
+  and the commitments register, with no extra AI request. Before a preparation the AI reads only the few documents
+  memory finds for that meeting (at most 4), once; a document read is not sent again, and transcripts and notes are
+  never sent. Everything stays under one fixed daily allowance Pacenote sets for all projects and all AIs together;
+  over it, memory works without AI until the next day. Settings > AI > Project memory is now one line (on or off, how
+  many projects are up to date, today's use such as "today 1% of your limit"), the projects collapsed with a "..."
+  menu (Update now, Delete memory) and the progress of an update; the ceiling fields, units and topic choices are
+  gone, the rest is under Advanced, and the words index and indexing are no longer used. Problems are said in plain
+  words. The allowance numbers are provisional until the cost is measured.
+
 ## 0.28.0 (2026-11-30)
 
 ### The big one: project memory

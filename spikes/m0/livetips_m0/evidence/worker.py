@@ -108,6 +108,14 @@ def app_settings(env: Optional[dict] = None) -> dict:
     except ValueError as e:
         out.update(extract=False, limits_error="LT_EVIDENCE_LIMITS unreadable: {}".format(e))
         return out
+    if lim.get("mode") == "on_demand":
+        # PB-158: the app's default. The background pass sends nothing; a preparation reads its few documents under
+        # the fixed daily allowance (rules/evidence.yaml daily_allowance). Ceilings a PM saved before are ignored, the
+        # pass never spills to another AI by choice, and topic summaries wait until asked.
+        out.update(mode="on_demand", topics="lazy", local_overflow=False)
+        if "extract" in lim:
+            out["extract"] = lim["extract"] is not False
+        return out
     ceilings: Dict[str, dict] = {}
     for scope, name in _LIMIT_SCOPES.items():
         for unit, kind in _LIMIT_UNITS.items():
@@ -263,6 +271,49 @@ def all_projects_today(route: str, kind: str) -> float:
     return total
 
 
+ALLOWANCE_UNITS = (("usd", "usd", 1.0), ("pct", "pct", 1.0), ("minutes", "seconds", 60.0))
+
+
+def allowance(rules: Optional[dict] = None) -> Dict[str, float]:
+    """PB-158: the fixed daily allowance of project memory per unit (rules/evidence.yaml daily_allowance)."""
+    a = (rules if rules is not None else X.load_rules()).get("daily_allowance") or {}
+    out = {}
+    for k, _f, _d in ALLOWANCE_UNITS:
+        v = a.get(k)
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0:
+            out[k] = float(v)
+    return out
+
+
+def day_use(rules: Optional[dict] = None, day: Optional[str] = None, path: Optional[Path] = None) -> dict:
+    """PB-158: today's AI use of project memory, every project and every AI together, from the shared ledger:
+    {"usd", "pct", "minutes", "share", "allowance"}. `share` sums each unit's spend as its part of the allowance
+    (0.5 = half of today's allowance used); a unit without an allowance counts as fully used once it has any spend."""
+    al = allowance(rules)
+    used = {k: 0.0 for k, _f, _d in ALLOWANCE_UNITS}
+    try:
+        lines = Path(path or ledger_path()).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        lines = []
+    day = day or today_local()
+    for ln in lines:
+        try:
+            o = json.loads(ln)
+        except ValueError:
+            continue
+        if not isinstance(o, dict) or o.get("job") != "evidence" or not str(o.get("at", "")).startswith(day):
+            continue
+        for k, field, div in ALLOWANCE_UNITS:
+            if k == "minutes" and o.get("route") != "local":
+                continue                # every row carries its seconds; only the model on this Mac is paid in minutes
+            try:
+                used[k] += float(o.get(field) or 0) / div
+            except (TypeError, ValueError):
+                pass
+    share = sum((used[k] / al[k]) if k in al else (1.0 if used[k] > 0 else 0.0) for k in used)
+    return dict({k: round(v, 6) for k, v in used.items()}, share=round(share, 6), allowance=al)
+
+
 def project_today(store: S.Store, route: str, kind: str) -> float:
     """Today's spend of this project on the route, summed over today's extract run rows."""
     day = _dt.datetime.now().astimezone().date()
@@ -388,6 +439,12 @@ class Pass:
     def ceilings(self) -> dict:
         kind = ceiling_kind(self.route)
         d = dict((self.rules.get("ceilings") or {}).get(kind) or {})
+        if self.set.get("mode") == "on_demand":
+            # PB-158: the fixed daily allowance only; no ceiling a PM saved before (check_ceiling adds the share check)
+            a = allowance(self.rules).get(kind)
+            if a is not None:
+                d.update({"pass": a, "day": a, "all_projects_day": a})
+            return d
         d.update({k: v for k, v in (self.set.get("ceilings") or {}).get(kind, {}).items() if v is not None})
         return d
 
@@ -449,6 +506,14 @@ class Pass:
         """Before every request: stop when this request, answering at the full cap, would cross the pass, the
         project-day or the all-projects-day cap; plan routes also stop above stop_above of the 5-hour window."""
         c = self.ceilings()
+        if self.set.get("mode") == "on_demand":
+            # PB-158: one allowance for every project and every AI together: the shares of today's spend in each
+            # unit (the ledger holds every request of this pass too) plus this request's share of its own unit
+            a = allowance(self.rules).get(self.kind)
+            share = day_use(self.rules)["share"]
+            nxt = (next_cost / a) if a else 0.0
+            if share + nxt > 1.0 + 1e-9 or share >= 1.0 - 1e-9:
+                raise Stop("ceiling", "daily_allowance")
         this = self.spent_pass()
         # this run's row is written at its end, so today's rows hold earlier passes only; the shared ledger already
         # holds every request of this pass too
@@ -674,7 +739,9 @@ class Pass:
         return rep
 
     # ---- the whole pass
-    def run(self, topics_only: bool = False) -> dict:
+    def run(self, topics_only: bool = False, only: Optional[List[int]] = None, max_segments: Optional[int] = None) -> dict:
+        """only (PB-158): read just these revisions (the meeting read), at most `max_segments` parts in all; a
+        revision cut by the cap stays pending and its parts already read come from the segment cache next time."""
         self._run_start()
         try:
             if self.set.get("limits_error"):         # the app's settings could not be read: no request at all
@@ -692,7 +759,27 @@ class Pass:
             if call_active():
                 raise Stop("paused_call", "a call is in progress")
             revs = [] if topics_only else pending_revisions(self.st, extractor=self.ex)
+            if only is not None:
+                order = {rid: i for i, rid in enumerate(only)}
+                revs = sorted((r for r in revs if r["id"] in order), key=lambda r: order[r["id"]])
             plan = [(r, SG.of_revision(self.st, r["id"])) for r in revs]
+            whole = {r["id"]: len(segs) for r, segs in plan}
+            if max_segments is not None:
+                # only parts that need a request count: a part in the segment cache is free, so a long document read
+                # in several preparations moves on to its next parts and then to the next document
+                left, cut = max(0, int(max_segments)), []
+                for r, segs in plan:
+                    take = []
+                    for sg in segs:
+                        if not self.st.one("SELECT 1 FROM segment_cache WHERE seg_hash=? AND extractor=?",
+                                           (sg["seg_hash"], self.ex)):
+                            if left <= 0:
+                                break                    # a prefix: the part numbers stay those of the revision
+                            left -= 1
+                        take.append(sg)
+                    if take:
+                        cut.append((r, take))
+                plan = cut
             with self.st.conn:
                 self.st.conn.execute("UPDATE run SET segments_plan=? WHERE id=?", (sum(len(s) for _r, s in plan),
                                                                                    self.run_id))
@@ -717,7 +804,7 @@ class Pass:
                             continue
                     if st in ("done", "cached", "invalid"):
                         settled += 1
-                if settled == len(segs):
+                if settled == whole[r["id"]]:          # a revision cut by max_segments stays pending
                     with self.st.conn:
                         self.st.conn.execute("UPDATE revision SET extract_state='done', extractor=? WHERE id=?",
                                              (self.ex, r["id"]))
@@ -790,6 +877,38 @@ def topics_pass(store: S.Store, root: str, settings: Optional[dict] = None, tran
     """S4 "only when asked": detect topics and summarise the pending and stale ones now, with no extraction, under
     the same settings, ceilings and call pause as a pass (G3 preparation or the PM's global question calls it)."""
     return Pass(store, root, settings, transport, **kw).run(topics_only=True)
+
+
+def meeting_docs(store: S.Store, query: str, scope: Optional[dict] = None, rules: Optional[dict] = None,
+                 query_vec=None, exclude=()) -> List[int]:
+    """PB-158: the pending revisions of the few documents closest to a meeting (bge-m3 vectors when the query vector
+    is given, else words), of the kinds rules/evidence.yaml meeting_read allows (never a transcript or notes), the
+    closest first, at most meeting_read.sources. Read-only on the store's content (search's temp tables only)."""
+    from . import search as SE
+    mr = (rules if rules is not None else X.load_rules()).get("meeting_read") or {}
+    kinds = set(mr.get("kinds") or ("file", "web_page", "project_state"))
+    cap = int(mr.get("sources", 4))
+    if not query.strip() or cap <= 0:
+        return []
+    res = SE.search(store, query, scope=scope, kinds=("snippet",), mode="prep", query_vec=query_vec, exclude=exclude,
+                    budget=SE.Budget(k=10 ** 6, chars=0, ms=0), keep=lambda it: it.get("skind") in kinds)
+    pending = {r["sid"]: r["id"] for r in pending_revisions(store, extractor=X.extractor_id(rules or X.load_rules()))
+               if r["kind"] in kinds}
+    found: List[int] = []                   # the closest `cap` documents, read or not
+    for it in res["items"]:
+        for sid in it.get("source_ids") or []:
+            if sid not in found and len(found) < cap:
+                found.append(sid)
+    return [pending[sid] for sid in found if sid in pending]
+
+
+def meeting_pass(store: S.Store, root: str, revisions: List[int], settings: Optional[dict] = None, transport=None,
+                 **kw) -> dict:
+    """PB-158: the AI reads the documents a preparation found for its meeting, once (a read revision is done, its
+    parts cached), at most meeting_read.segments parts, under the same ceilings, allowance and call pause as a pass."""
+    p = Pass(store, root, settings, transport, **kw)
+    cap = int((p.rules.get("meeting_read") or {}).get("segments", 12))
+    return p.run(only=list(revisions), max_segments=cap)
 
 
 # ---------------------------------------------------------------- the estimate shown before a pass (sections 9 and 10)

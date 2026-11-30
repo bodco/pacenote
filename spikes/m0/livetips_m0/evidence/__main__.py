@@ -18,6 +18,8 @@
               pass's settings, ceilings and call pause: "Topic summaries: only when asked" (lazy) runs this
     global    S4: ask_global --query: topics found by topic_fts and aliases, their passing summary sentences and the
               dated timeline of their members (--as-of, --exclude, scope as search; never --mode live)
+    meeting   PB-158: --request-json: before a preparation, the AI reads the few documents closest to the meeting,
+              once (cached), under the fixed daily allowance; never a transcript or notes
     related   PB-53 G3: --preview --request-json (the block a build would select), --stem (the snapshot), --review
               <stem> (G3 S4: prints the snapshot's items and records useful, not useful or wrong per item as counts
               in g3-measure/<uid>.jsonl; --answers u,n,c,f,o,s instead of asking)
@@ -95,7 +97,7 @@ def cmd_status(a) -> dict:
            # S3: segments a model answer could not fill (invalid twice, or one snippet still cut at the output cap)
            "segments_invalid": c("SELECT count(DISTINCT seg_hash) FROM run_item WHERE status='invalid'"),
            "segments_truncated": c("SELECT count(DISTINCT seg_hash) FROM run_item WHERE error LIKE 'truncated%'"),
-           "last_extract": dict(st.one("SELECT id, status, route, model, usd, pct_before, pct_after, seconds, error FROM run"
+           "last_extract": dict(st.one("SELECT id, status, route, model, usd, pct_before, pct_after, seconds, error, ended_at FROM run"
                                        " WHERE kind='extract' ORDER BY id DESC LIMIT 1") or {}),
            "applied_requests": sorted(st.applied_ids()), "pending_requests": [r["request_id"] for r in st.pending_requests()]}
     if a.request_id:
@@ -105,6 +107,8 @@ def cmd_status(a) -> dict:
     out["topics"] = {r[0]: r[1] for r in st.q("SELECT state, count(*) FROM topic GROUP BY state")}    # S4
     from .related import coverage
     out["coverage"] = coverage(st)      # PB-53 G3 (8): current revisions of active sources, done or not needed
+    from . import worker as W
+    out["today"] = W.day_use()          # PB-158: today's AI use of project memory, every project and AI together
     return out
 
 
@@ -127,22 +131,73 @@ def cmd_ingest(a) -> dict:
                             revoked=_list(a.revoked) if a.revoked is not None else None, web_dirs=_list(a.web_dirs),
                             valid_from=S.utc(a.valid_from) if a.valid_from else None,
                             embedder=None if a.no_embed else IG.LoopbackEmbedder(), tracker_path=a.tracker,
-                            quiet_s=float(a.quiet_seconds), slug=a.slug or "")
+                            quiet_s=float(a.quiet_seconds), slug=a.slug or "",
+                            progress=_progress if a.progress else None)
             with st.conn:
                 st.conn.execute("UPDATE run SET status='done', ended_at=? WHERE id=?", (S.now_utc(), run))
             ext = None
             if a.cmd == "pass" and not a.no_extract:
                 from . import worker as W
                 s = dict(W.app_settings(), **_settings(a))
+                with st.conn:               # PB-158: readiness in a build (no app env) knows the app's mode
+                    st.set_meta("ai_mode", s.get("mode") or "always")
                 # "Use AI to read sources" off in the app (LT_EVIDENCE_LIMITS extract: false): like --no-extract, no
                 # run row and no request; an unreadable setting still runs the worker, which ends the pass failed
-                if s.get("extract") is not False or s.get("limits_error"):
+                # PB-158: the app's default (mode on_demand) sends nothing in the background: memory is the vectors
+                # and the links ingest just wrote; documents are read before a preparation (`meeting`)
+                if (s.get("extract") is not False or s.get("limits_error")) and s.get("mode") != "on_demand":
                     ext = W.extract_pass(st, a.root, _settings(a))
+                elif s.get("mode") == "on_demand":
+                    from . import topics as T
+                    T.detect(st)                # free and deterministic; summaries are not written in this mode
             if IG._reconcile(st):               # PB-53 G3 (7.2): no log line is dropped before the snapshots
                 st.compact_log()                # under both locks (section 13.1)
     out = {"ok": True, "status": "done", "report": rep}
     if ext is not None:
         out.update(extract=ext, status=ext["status"])
+    return out
+
+
+def _progress(done: int, total: int) -> None:
+    """PB-158 (--progress): one JSON line per file while a pass ingests; the result stays the last line."""
+    print(json.dumps({"progress": round(done / total, 3) if total else 1.0}), flush=True)
+
+
+def cmd_meeting(a) -> dict:
+    """PB-158: before a preparation, the AI reads the few documents closest to its meeting (rules/evidence.yaml
+    meeting_read), once: a read document is done and its parts cached, so the next preparation sends nothing for it.
+    Never a transcript or notes. Busy locks, no AI chosen, AI reading off or the daily allowance used: nothing is
+    sent and the preparation goes on with the memory as it is."""
+    from . import related as REL
+    from . import worker as W
+    if not a.request_json:
+        return {"ok": False, "error": "meeting needs --request-json"}
+    raw_req = Path(a.request_json[1:]).read_text(encoding="utf-8") if a.request_json.startswith("@") else a.request_json
+    req = CS.with_scope(json.loads(raw_req))
+    inp = REL.build_inputs(req, [], None)
+    m = inp["meeting"]
+    names = [str(p.get("name") if isinstance(p, dict) else p or "") for p in m.get("theirs") or []]
+    query = " ".join([m.get("title") or ""] + list(m.get("agenda") or []) + [inp["user_note"] or ""] + names).strip()
+    s = dict(W.app_settings(), **_settings(a))
+    if s.get("extract") is False:
+        return {"ok": True, "status": "off", "documents": 0, "today": W.day_use()}
+    st = _store(a, create=False)
+    wl = st.worker_lock(0.0)
+    if not wl:
+        return {"ok": True, "status": "busy", "documents": 0, "today": W.day_use()}
+    with S.held(wl):
+        pl = st.project_lock(2.0)
+        if not pl:
+            return {"ok": True, "status": "busy", "documents": 0, "today": W.day_use()}
+        with S.held(pl):
+            IG.apply_pending(st)
+            qvec = REL.query_vector(query) if query else None
+            revs = W.meeting_docs(st, query, scope=inp["scope"], query_vec=qvec)
+            out = {"ok": True, "status": "done", "documents": len(revs), "vectors": qvec is not None}
+            if revs:
+                run = W.meeting_pass(st, a.root or st.meta("root_hint") or "", revs, _settings(a))
+                out.update(status=run["status"], read=run.get("segments_done", 0), requests=run.get("requests", 0))
+    out["today"] = W.day_use()
     return out
 
 
@@ -416,7 +471,7 @@ def cmd_measure(a) -> dict:
 COMMANDS = {"status": cmd_status, "measure": cmd_measure, "related": cmd_related, "ingest": cmd_ingest, "pass": cmd_ingest, "exclude": cmd_exclude,
             "override": cmd_override, "search": cmd_search, "card": cmd_card, "rebuild": cmd_rebuild,
             "vacuum": cmd_vacuum, "delete": cmd_delete, "estimate": cmd_estimate, "topics": cmd_topics,
-            "global": cmd_global}
+            "global": cmd_global, "meeting": cmd_meeting}
 
 
 def parser() -> argparse.ArgumentParser:
@@ -435,6 +490,7 @@ def parser() -> argparse.ArgumentParser:
     ap.add_argument("--quiet-seconds", default="600")
     ap.add_argument("--no-embed", action="store_true")
     ap.add_argument("--no-extract", action="store_true")
+    ap.add_argument("--progress", action="store_true", help="pass: a JSON line {progress} per file (PB-158)")
     ap.add_argument("--route", default="", choices=("", "api", "code", "local", "openai", "codex", "gemini"))
     ap.add_argument("--model", default="")
     ap.add_argument("--settings-json", default="")

@@ -12,6 +12,9 @@ final class EvidenceService: ObservableObject {
     /// Per project uid: the last `evidence status`, and whether a pass of it runs now.
     @Published private(set) var status: [String: [String: Any]] = [:]
     @Published private(set) var running: Set<String> = []
+    /// PB-158: the share done of each running update (0...1), and the projects whose last update did not finish.
+    @Published private(set) var progress: [String: Double] = [:]
+    @Published private(set) var failed: Set<String> = []
     /// Stores of projects no longer in Pacenote, listed when Settings opens and after a delete (not in the view body).
     @Published private(set) var orphanUIDs: [String] = []
     private var timer: Timer?
@@ -129,7 +132,22 @@ final class EvidenceService: ObservableObject {
         }
     }
 
-    func indexNow(_ p: Project) { request(p, .indexNow) }
+    func updateNow(_ p: Project) { request(p, .indexNow) }
+
+    private func lastPass(_ uid: String) -> Date? {
+        lastPassAt[uid] ?? (status[uid]?["last_pass"] as? String).flatMap { ISO8601DateFormatter().date(from: $0) }
+    }
+
+    /// PB-158: a folder change or a queued update waits.
+    func waiting(_ uid: String) -> Bool {
+        queue.entries.contains { $0.uid == uid } || lastChange[uid].map { c in lastPass(uid).map { c > $0 } ?? true } == true
+    }
+
+    /// PB-158: updated at least once, no update runs and none waits (EvidenceText.upToDate).
+    func upToDate(_ uid: String) -> Bool {
+        EvidenceText.upToDate(lastPass: lastPass(uid), lastChange: lastChange[uid], running: running.contains(uid))
+            && !queue.entries.contains { $0.uid == uid }
+    }
 
     private func tick() {
         mirrorFinished()                      // a mirror the PM runs with their own job is picked up within 10 minutes
@@ -164,9 +182,16 @@ final class EvidenceService: ObservableObject {
         var env = AIRoute.env(job: AIChain.evidenceJob, config: c)
         if let d = try? JSONSerialization.data(withJSONObject: (c.evidencePrefs ?? EvidencePrefs()).limits),
            let s = String(data: d, encoding: .utf8) { env["LT_EVIDENCE_LIMITS"] = s }
-        run(args, env: env, uid: next.uid, nice: true) { [weak self] o in
+        progress[next.uid] = 0
+        run(args, env: env, uid: next.uid, nice: true, line: { [weak self] l in
+            if let v = (l["progress"] as? NSNumber)?.doubleValue { self?.progress[next.uid] = v }
+        }) { [weak self] o in
             guard let self = self else { return }
             self.running.remove(next.uid)
+            self.progress[next.uid] = nil
+            // PB-158: an update that did not finish says so in plain words until one does (busy is not a failure)
+            if (o["ok"] as? Bool) == true || !EvidenceSchedule.countsAsPass(o) { self.failed.remove(next.uid) }
+            else { self.failed.insert(next.uid) }
             // the hourly idle pass counts from here, except when the engine was busy (its worker lock held, e.g. by the
             // skill): then nothing ran and the next idle check tries again
             if EvidenceSchedule.countsAsPass(o) { self.lastPassAt[next.uid] = Date() }
@@ -415,6 +440,31 @@ final class EvidenceService: ObservableObject {
         }
     }
 
+    /// PB-158: before a preparation, the AI reads the few documents project memory finds for this meeting, once
+    /// (cached by the engine), under the fixed daily allowance. Never during a call, never in the offscreen pictures.
+    /// `done` runs once: when the read ends, after `wait` seconds (the read goes on and serves the next preparation),
+    /// or at once when memory is off or the project has no memory yet.
+    func readForMeeting(_ req: [String: Any], root: String, wait: TimeInterval = 60, done: @escaping @MainActor () -> Void) {
+        guard on, !SheetShots.active, !Self.callActiveNow, let uid = uid(root: root),
+              let p = projects().first(where: { $0.evidenceUid == uid }), let t = target(p),
+              FileManager.default.fileExists(atPath: storePath(uid)) else { done(); return }
+        var r = req
+        prepare(&r, choices: nil)
+        let path = (SheetCLI.stateDir as NSString).appendingPathComponent("evidence-meeting-\(UUID().uuidString.prefix(8)).request.json")
+        guard SheetCLI.writeRequest(r, to: path) else { done(); return }
+        var called = false
+        let finish: @MainActor () -> Void = { if !called { called = true; done() } }
+        var env = AIRoute.env(job: AIChain.evidenceJob, config: config)
+        if let d = try? JSONSerialization.data(withJSONObject: (config.evidencePrefs ?? EvidencePrefs()).limits),
+           let s = String(data: d, encoding: .utf8) { env["LT_EVIDENCE_LIMITS"] = s }
+        run(EvidenceCommand.meeting(t, requestPath: path), env: env, uid: uid, nice: false) { [weak self] _ in
+            try? FileManager.default.removeItem(atPath: path)
+            self?.refreshStatus(p)
+            finish()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { MainActor.assumeIsolated { finish() } }
+    }
+
     /// The snapshot of a sheet as the loader gives it (every pending hide applied) with the changed count; nil with the
     /// flag off or when there is none. The quotes Sources opens come from here, never from the sheet (spec 9.1).
     func snapshot(root: String, base: String, done: @escaping @MainActor (EvidenceSnapshot?) -> Void) {
@@ -502,7 +552,7 @@ final class EvidenceService: ObservableObject {
 
     /// One CLI run off the main thread; the last JSON line of its output comes back on the main thread.
     private func run(_ args: [String], env extra: [String: String], uid: String, nice: Bool, engine e0: AppConfig.Engine? = nil,
-                     done: @escaping @MainActor ([String: Any]) -> Void) {
+                     line onLine: (@MainActor ([String: Any]) -> Void)? = nil, done: @escaping @MainActor ([String: Any]) -> Void) {
         let e = e0 ?? config.engine
         guard on, !e.sidecarPython.isEmpty, !e.sidecarDir.isEmpty else { done([:]); return }
         let base = extra.isEmpty ? ProcessInfo.processInfo.environment : extra
@@ -519,12 +569,28 @@ final class EvidenceService: ObservableObject {
             .appendingPathComponent("logs/evidence.log"))
         do { try p.run() } catch { done([:]); return }
         // The output is read while the process runs, so a long one (a status with many request ids) never fills the
-        // pipe and blocks the process.
+        // pipe and blocks the process. PB-158: each line goes to `onLine` as it comes (an update's progress); the last
+        // line is the result.
         DispatchQueue.global(qos: .utility).async {
-            let data = out.fileHandleForReading.readDataToEndOfFile()
+            let fh = out.fileHandleForReading
+            var buf = Data(), last = Data()
+            while true {
+                let chunk = fh.availableData
+                if chunk.isEmpty { break }
+                buf.append(chunk)
+                while let nl = buf.firstIndex(of: 10) {
+                    let l = Data(buf[buf.startIndex..<nl])
+                    buf.removeSubrange(buf.startIndex...nl)
+                    guard !l.isEmpty else { continue }
+                    last = l
+                    if let onLine = onLine, let o = (try? JSONSerialization.jsonObject(with: l)) as? [String: Any] {
+                        DispatchQueue.main.async { MainActor.assumeIsolated { onLine(o) } }
+                    }
+                }
+            }
+            if !buf.isEmpty { last = buf }
             p.waitUntilExit()
-            let line = String(data: data, encoding: .utf8)?.split(separator: "\n").last.map(String.init) ?? ""
-            let o = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] ?? [:]
+            let o = (try? JSONSerialization.jsonObject(with: last)) as? [String: Any] ?? [:]
             DispatchQueue.main.async { MainActor.assumeIsolated { done(o) } }
         }
     }

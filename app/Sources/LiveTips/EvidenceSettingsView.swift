@@ -1,10 +1,11 @@
 import LiveTipsCore
 import SwiftUI
 
-/// PB-52 G2 (S5): Settings > AI > Project memory, only while the flag `evidence_store` is on (spec section 10; text only,
-/// Design shapes it later). Owner decision 24.11 (option b): no consent prompt before the first index; the row says
-/// in one plain line where the text goes and what the first index is estimated to cost. Cost numbers come only from
-/// an estimate the engine marks calibrated (S3); until then the line says the estimate is not available yet.
+/// Settings > AI > Project memory. PB-158 (owner 30.11): one simple line. The switch, then on or off, how many
+/// projects are up to date and today's AI use; the projects collapsed, each with a "..." menu (Update now, Delete
+/// memory); the rest under Advanced. No ceilings, units or technical choices: the background update is free (vectors
+/// on this Mac and the links Pacenote finds itself), an AI reads only a meeting's few documents before its
+/// preparation, under a fixed daily allowance Pacenote sets. The texts are LiveTipsCore EvidenceText.
 struct ProjectMemorySection: View {
     @ObservedObject var model: SettingsModel
     @ObservedObject private var service = EvidenceService.shared
@@ -20,60 +21,46 @@ struct ProjectMemorySection: View {
     }
 
     private var route: String { model.config.ai.route(AIChain.evidenceJob) }
+    private var on: Bool { EvidenceFlag.on(model.config) }
 
-    private func text(_ r: EvidenceText.Ranged) -> String {
-        var vars = r.line.vars
-        if let rg = r.range { vars["range"] = L(rg.key, rg.vars) }
-        return L(r.line.key, vars)
+    private func text(_ l: EvidenceText.Line) -> String { L(l.key, l.vars) }
+
+    /// Today's use, every project and AI together (each project's status carries the same ledger reading).
+    private var today: EvidenceText.Today? {
+        service.status.values.compactMap { EvidenceText.Today.parse($0["today"]) }.max { $0.share < $1.share }
     }
 
-    /// The estimate of the first index the engine reports (none before S3's calibration).
-    private var firstEstimate: EvidenceText.Estimate? {
-        service.status.values.compactMap { EvidenceText.Estimate.parse($0["estimate"]) }.first
+    private var summary: String {
+        let ps = service.projects()
+        let done = ps.filter { p in p.evidenceUid.map(service.upToDate) ?? false }.count
+        let s = EvidenceText.summary(on: on, upToDate: done, total: ps.count,
+                                     today: EvidenceText.today(today, unit: EvidenceText.unit(route: route)))
+        var vars = s.line.vars
+        if let t = s.today { vars["today"] = text(t) }
+        return L(s.line.key, vars)
     }
 
     var body: some View {
         Section {
-            Toggle(L("mem.switch"), isOn: Binding(get: { EvidenceFlag.on(model.config) },
-                                                    set: { on in
-                                                        EvidenceFlag.set(&model.config, on: on)
+            Toggle(L("mem.switch"), isOn: Binding(get: { on },
+                                                    set: { v in
+                                                        EvidenceFlag.set(&model.config, on: v)
                                                         // PB-53 G3 (spec 7.2): no snapshot outlives a time hides were not recorded
-                                                        if !on { EvidenceService.flagTurnedOff() }
-                                                        else { EvidenceService.shared.startWorker() }   // 0.28.0: on from Settings starts the worker without a relaunch
+                                                        if !v { EvidenceService.flagTurnedOff() }
+                                                        else { EvidenceService.shared.startWorker() }   // 0.28.0: starts without a relaunch
                                                     }))
+            Text(summary).font(PN.sys(12, .semibold)).fixedSize(horizontal: false, vertical: true)
             Text(L("mem.help")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
-            Text(text(EvidenceText.consent(provider: EvidenceText.provider(route: route), local: route == AIRoute.local,
-                                           estimate: firstEstimate)))
-                .font(PN.sys(12, .semibold)).fixedSize(horizontal: false, vertical: true)
-            let prepProv = EvidenceText.provider(route: model.config.ai.prep), memProv = EvidenceText.provider(route: route)
-            if !memProv.isEmpty && memProv != prepProv {
-                Text(L("mem.prepProvider", ["prep": prepProv.isEmpty ? AIRoute.name(AIRoute.local) : prepProv, "index": memProv]))
-                    .font(PN.Font.caption).foregroundStyle(PN.C.onMe).fixedSize(horizontal: false, vertical: true)
-            }
-            Picker(L("mem.route"), selection: Binding(get: { model.config.ai.evidence ?? "" },
-                                                      set: { model.config.ai.evidence = $0.isEmpty ? nil : $0 })) {
-                Text(L("mem.route.same")).tag("")
-                ForEach(AIChain.defaultOrder, id: \.self) { r in      // PB-97: a rejected key cannot be chosen
-                    let rej = AIRoute.rejected()
-                    Text(AIRoute.name(r) + AIRoute.rejectedNote(r, rej)).tag(r).selectionDisabled(rej[r] != nil)
+            if on {
+                ForEach(service.projects().filter { p in p.evidenceUid.map { service.running.contains($0) } ?? false }, id: \.slug) { p in
+                    Text(L("mem.updating", ["project": p.name,
+                                            "pct": EvidenceText.percent((p.evidenceUid.flatMap { service.progress[$0] } ?? 0) * 100)]))
+                        .font(PN.Font.caption).foregroundStyle(PN.C.onMe)
                 }
-            }
-            ceilings
-            Picker(L("mem.topics"), selection: prefs.topicsEager) {
-                Text(L("mem.topics.eager")).tag(true)
-                Text(L("mem.topics.lazy")).tag(false)
-            }
-            Toggle(L("mem.useAI"), isOn: prefs.useAI)
-            if !prefs.wrappedValue.useAI {
-                Text(L("mem.useAI.off")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
-            }
-            Button(prefs.wrappedValue.paused ? L("mem.resume") : L("mem.pause")) { prefs.wrappedValue.paused.toggle() }
-            ForEach(service.projects(), id: \.slug) { p in projectRow(p) }
-            if !service.orphanUIDs.isEmpty {
-                HStack {
-                    Text(L("mem.orphans", ["count": "\(service.orphanUIDs.count)"])).font(PN.Font.caption).foregroundStyle(PN.C.text3)
-                    Button(L("mem.orphans.delete")) { deletingOrphans = true }
+                DisclosureGroup(L("mem.projects", ["count": "\(service.projects().count)"])) {
+                    ForEach(service.projects(), id: \.slug) { p in projectRow(p) }
                 }
+                DisclosureGroup(L("mem.advanced")) { advanced }
             }
         } header: { Text(L("mem.title")).settingsAnchor("ai.memory") }
         .onAppear {
@@ -89,52 +76,54 @@ struct ProjectMemorySection: View {
         }
     }
 
-    /// The ceilings in the unit of the indexing AI: USD on keys, percent of the 5-hour limit on plans, minutes on this Mac.
-    @ViewBuilder private var ceilings: some View {
-        let unit = EvidenceText.unit(route: route)
-        let kp: (WritableKeyPath<EvidencePrefs, Double>, WritableKeyPath<EvidencePrefs, Double>, WritableKeyPath<EvidencePrefs, Double>) =
-            unit == .usd ? (\.passUSD, \.dayUSD, \.allUSD) : unit == .pct ? (\.passPct, \.dayPct, \.allPct) : (\.passMin, \.dayMin, \.allMin)
-        ForEach([("mem.ceiling.pass", kp.0), ("mem.ceiling.day", kp.1), ("mem.ceiling.all", kp.2)], id: \.0) { item in
+    @ViewBuilder private var advanced: some View {
+        Toggle(L("mem.useAI"), isOn: prefs.useAI)
+        Text(prefs.wrappedValue.useAI ? text(EvidenceText.who(route: route)) : L("mem.useAI.off"))
+            .font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
+        if prefs.wrappedValue.useAI {
+            Picker(L("mem.route"), selection: Binding(get: { model.config.ai.evidence ?? "" },
+                                                      set: { model.config.ai.evidence = $0.isEmpty ? nil : $0 })) {
+                Text(L("mem.route.same")).tag("")
+                ForEach(AIChain.defaultOrder, id: \.self) { r in      // PB-97: a rejected key cannot be chosen
+                    let rej = AIRoute.rejected()
+                    Text(AIRoute.name(r) + AIRoute.rejectedNote(r, rej)).tag(r).selectionDisabled(rej[r] != nil)
+                }
+            }
+        }
+        Button(prefs.wrappedValue.paused ? L("mem.resume") : L("mem.pause")) { prefs.wrappedValue.paused.toggle() }
+        if !service.orphanUIDs.isEmpty {
             HStack {
-                Text(L(item.0))
-                Spacer()
-                TextField("", value: Binding(get: { prefs.wrappedValue[keyPath: item.1] }, set: { prefs.wrappedValue[keyPath: item.1] = max(0, $0) }),
-                          format: .number).frame(width: 70).multilineTextAlignment(.trailing)
-                Text(L("mem.unit." + unit.rawValue)).font(PN.Font.caption).foregroundStyle(PN.C.text3)
+                Text(L("mem.orphans", ["count": "\(service.orphanUIDs.count)"])).font(PN.Font.caption).foregroundStyle(PN.C.text3)
+                Button(L("mem.orphans.delete")) { deletingOrphans = true }
             }
         }
     }
 
     @ViewBuilder private func projectRow(_ p: Project) -> some View {
-        let st = p.evidenceUid.flatMap { service.status[$0] } ?? [:]
-        VStack(alignment: .leading, spacing: 4) {
-            Text(p.name).font(PN.sys(13, .semibold))
-            Text(statusLine(p, st)).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
-            if let pending = st["pending_extraction"] as? Int, pending > 0 {
-                Text(text(EvidenceText.before(pending: pending, estimate: EvidenceText.Estimate.parse(st["estimate"]))))
-                    .font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
-            }
-            if let run = EvidenceText.Run.parse(st["last_run"]) {
-                let l = EvidenceText.after(run)
-                Text(L(l.key, l.vars)).font(PN.Font.caption).foregroundStyle(PN.C.text3)
-            }
-            let passRunning = p.evidenceUid.map { service.running.contains($0) } ?? true
-            HStack {
-                Button(L("mem.indexNow")) { service.indexNow(p) }.disabled(passRunning)
-                Button(L("mem.delete")) { deleting = p }.disabled(passRunning)   // not under a running pass
-            }
+        let uid = p.evidenceUid ?? ""
+        let st = service.status[uid] ?? [:]
+        let running = service.running.contains(uid)
+        let when = (st["last_pass"] as? String).flatMap { ISO8601DateFormatter().date(from: $0) }.map { d -> String in
+            let f = DateFormatter(); f.dateStyle = .medium; f.timeStyle = .short
+            return f.string(from: d)
         }
-    }
-
-    private func statusLine(_ p: Project, _ st: [String: Any]) -> String {
-        if let uid = p.evidenceUid, service.running.contains(uid) { return L("mem.status.running") }
-        guard !st.isEmpty else { return L("mem.status.none") }
-        let sources = ((st["sources"] as? [String: Any]) ?? [:]).values.compactMap { ($0 as? NSNumber)?.intValue }.reduce(0, +)
-        let parts = (st["snippets"] as? Int) ?? 0
-        guard let when = (st["last_pass"] as? String).flatMap({ ISO8601DateFormatter().date(from: $0) }) else {
-            return L("mem.status.never", ["sources": "\(sources)", "parts": "\(parts)"])
+        HStack(alignment: .top) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(p.name).font(PN.sys(13, .semibold))
+                Text(text(EvidenceText.project(running: running, progress: service.progress[uid], lastPass: when,
+                                               waiting: service.waiting(uid))))
+                    .font(PN.Font.caption).foregroundStyle(PN.C.text3)
+                if !running, let problem = EvidenceText.problem(lastExtract: st["last_extract"] as? [String: Any],
+                                                                 updateFailed: service.failed.contains(uid)) {
+                    Text(text(problem)).font(PN.Font.caption).foregroundStyle(PN.C.onMe).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer()
+            Menu {
+                Button(L("mem.updateNow")) { service.updateNow(p) }.disabled(running)
+                Button(L("mem.delete"), role: .destructive) { deleting = p }.disabled(running)   // not under a running update
+            } label: { Image(systemName: "ellipsis.circle") }
+                .menuStyle(.borderlessButton).fixedSize().accessibilityLabel(L("mem.more"))
         }
-        let f = DateFormatter(); f.dateStyle = .medium; f.timeStyle = .short
-        return L("mem.status", ["sources": "\(sources)", "parts": "\(parts)", "when": f.string(from: when)])
     }
 }

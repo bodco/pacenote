@@ -1464,22 +1464,29 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
 - **Project memory (GraphRAG G2, PB-52; off by default, turn it on in Settings > AI > Project memory).** A local store per project in
   `~/Library/Application Support/LiveTips/evidence/` (never in the project folder, never synced, never sent to the
   Pacenote server) that keeps who and what your calls, notes, files, the commitments register, the Tracker items and
-  the stored site pages of your Meeting Sheets mention, with quotes. It is off until you turn on Use project memory
+  the stored site pages of your Meeting Sheets mention, with quotes. It is off until you turn on Remember my projects
   in Settings > AI > Project memory (since 0.28.0 the section shows also while it is off; the switch writes
-  `"features": {"evidence_store": true}` in `config.json`); with it off nothing runs and nothing is written. With it on, Settings > AI > Project memory says in one line that project text will be
-  sent to the AI provider chosen for indexing and the estimated cost of the first index (for now: "not available
-  yet"; the numbers come once extraction is calibrated). Turning the feature on is the consent: there is no extra
-  question before the first index (owner decision 24.11). The row has the off switch, "Use for indexing" (by
-  default the AI of after the call; it falls back only to the model on this Mac, never to another cloud AI; when
-  indexing runs on the model on this Mac and that model is removed or missing, it stays set to it, also when after
-  the call moves to a cloud AI; once AI reading lands, that pass stops with "Local model not installed"; when the AI
-  of after the call changes by itself, for example a key removed or another account connected, indexing stays on
-  the AI it used, and you move it in "Use for indexing"), the
-  ceilings per pass, per project and day and for all projects a day (in USD, percent of the 5-hour limit or minutes
-  on this Mac), topic summaries after each pass or only when asked, "Use AI to read sources", Pause, and per project
-  its status, "Index now" and "Delete this project's memory" (both unavailable while its pass runs). A pass runs after a call's notes are written, 10
-  minutes after the project folder last changed, at most once an hour while the Mac is idle and on power, and on
-  "Index now"; never during a call (the app keeps `call-active.json` next to `ai-routes.json` for the whole call).
+  `"features": {"evidence_store": true}` in `config.json`); with it off nothing runs and nothing is written.
+  Since PB-158 project memory is free by default and Settings has one simple line: Remember my projects, then "On.
+  3 of 4 projects up to date, today 1% of your limit." (on a key "today $0.02", with the model on this Mac "today
+  only the model on this Mac"). Below it, while a project updates, "Updating Northpoint: 40%"; the projects,
+  collapsed, each with its state (Up to date, Changes waiting, Not ready yet, or what went wrong in plain words) and
+  a "..." menu with Update now and Delete memory (both unavailable while it updates); and Advanced, collapsed: "Let
+  AI read the documents for a meeting before its preparation" (on by default) with the AI that reads them (by
+  default the AI of after the call; the line says which company gets the documents, or that they stay on this Mac),
+  Pause updates, and the memories of projects no longer in Pacenote. There are no ceilings, units or topic choices
+  to set. How it works: the background update never asks an AI (vectors from bge-m3 on this Mac and the links
+  Pacenote finds itself: calls, tasks, the Tracker, people, dates); a call's facts come from its after-call notes
+  (decisions, risks) and the commitments register (tasks, agreements), with no extra AI request; before a preparation
+  the AI reads only the few documents bge-m3 and the meeting's words find for that meeting (at most 4 documents and 12
+  parts; never a transcript or notes), once: a document read is not sent again. The build waits for it at most a
+  minute ("Reading the documents for this meeting"). All of it stays under one fixed daily allowance Pacenote sets
+  for all projects and all AIs together (`rules/evidence.yaml` `daily_allowance`, for now about 3% of a plan's limit,
+  $0.25 on keys or 30 minutes on this Mac, each AI counted as its share; provisional until the cost is measured).
+  Over it, memory keeps working without AI until the next day. Ceilings saved before PB-158 are ignored. An update
+  runs after a call's notes are written, 10 minutes after the project folder last changed, at most once an hour while
+  the Mac is idle and on power, and on Update now; never during a call (the app keeps `call-active.json` next to
+  `ai-routes.json` for the whole call).
   Hiding a call on Home, a Google document a Meeting Sheet can no longer read, a Notion page the Notion mirror can no
   longer read (its database stopped sharing with Pacenote, or a full mirror run found the page deleted or unshared and
   moved it to `_notion/_archived/`; it counts again once the mirror reads it), and the supersede click on
@@ -1491,11 +1498,10 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   searchable. A pass that was waiting when a call began starts after the call. Deleting a
   project's memory keeps its list of documents that lost access. The Tracker items come from what the app already holds (the Notion mirror and the
   HubSpot tasks last loaded, a HubSpot task in the project of its linked commitment), with no new request. Memories
-  of projects no longer in Pacenote are listed in the row and deleted only after you confirm. With "Use AI to read
-  sources" off, a pass is the free part only (no AI request). With AI reading, a pass also groups what it
-  read into topics (one client per topic) and writes a short dated summary of each new or changed topic with the
-  after-call model, inside the same ceilings and never during a call; with "only when asked" the summaries wait for a
-  preparation or a question about a topic over all time. Each summary sentence names the facts it comes from and is
+  of projects no longer in Pacenote are listed in the row and deleted only after you confirm. With "Let AI read
+  the documents for a meeting" off, no AI request is ever sent for project memory. Each update also groups what it
+  holds into topics (one client per topic), with no AI; since PB-158 the app writes no new topic summary (that would be
+  an extra AI request), and summaries written before stay shown under the rules below. Each summary sentence names the facts it comes from and is
   shown only when every one of them is still allowed for that call: hiding a call, losing access to a document or
   deleting a file hides the sentences written from it until the topic is summarised again. A call for one client
   never gets another client's topic, nor a summary written from a line about another client of that call (a new
@@ -2936,7 +2942,7 @@ suggestions come last. What can go in:
   memory in section 14.1d; with it off this row, its CLI calls and its request fields do not exist). Expert step 3 shows
   one row **Related evidence (project memory)** with how ready the memory is ("Project memory covers 412 of 678
   parts; older files may be missing.", "Project memory was last updated Nov 20, 14:10. Newer changes are in the
-  usual sources only.", "Project memory is not indexed yet.", "Project memory has links from the task register
+  usual sources only.", "Project memory is not ready yet.", "Project memory has links from the task register
   only.") and how many items the build would add, found locally with no AI and no network. Show items lists each
   item with the line that says why it is there; every item is ticked, untick the ones you do not want, or untick the
   row to leave project memory out of this sheet. Every source you untick in Expert step 3 is also kept out of the

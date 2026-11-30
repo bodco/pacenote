@@ -333,41 +333,77 @@ func evidenceS5PB88() {
     expect(saved.after == "codex" && saved.evidence == "api",
            "S5 (spec 8.6): saved switch of the after-call AI (a newly connected account) keeps indexing on the old AI: \(saved.after) \(String(describing: saved.evidence))")
 
-    // 6. Cost text: a range typical to cap from S3's calibrated estimate; until then "not available yet"
+    // 6. PB-158 (owner 30.11): one simple line, no ceilings for the PM, words without "index"
     typealias T = EvidenceText
-    expect(T.Estimate.parse(nil) == nil && T.Estimate.parse(["typical": 0.15, "cap": 0.19, "unit": "usd"]) == nil,
-           "S5: no calibrated estimate (S3 not on main): no number")
-    let est = T.Estimate.parse(["typical": 0.19, "cap": 0.15, "unit": "usd", "parts": 48, "calibrated": true])
-    expect(est == T.Estimate(typical: 0.15, cap: 0.19, unit: .usd, parts: 48), "S5: a calibrated estimate is a range typical to cap")
-    expect(T.consent(provider: "Anthropic", local: false, estimate: nil) == T.Ranged(T.Line("mem.consent.noEstimate", ["provider": "Anthropic"])),
-           "S5: the consent line without an estimate")
-    expect(T.consent(provider: "Anthropic", local: false, estimate: est)
-           == T.Ranged(T.Line("mem.consent", ["provider": "Anthropic"]), range: T.Line("mem.range.usd", ["from": "$0.15", "to": "$0.19"])),
-           "S5: the consent line with the estimate")
-    expect(T.consent(provider: "", local: true, estimate: est).line.key == "mem.consent.local", "S5: this Mac only: nothing leaves the Mac")
-    expect(T.before(pending: 12, estimate: nil) == T.Ranged(T.Line("mem.before.noEstimate", ["parts": "12"])), "S5: before a pass without an estimate")
-    expect(T.before(pending: 12, estimate: est).range == T.Line("mem.range.usd", ["from": "$0.15", "to": "$0.19"])
-           && T.before(pending: 12, estimate: est).line.vars["parts"] == "48", "S5: before a pass with the estimate")
-    expect(T.range(T.Estimate(typical: 5, cap: 6, unit: .pct)) == T.Line("mem.range.pct", ["from": "5%", "to": "6%"])
-           && T.range(T.Estimate(typical: 30, cap: 30.2, unit: .min)) == T.Line("mem.range.min.one", ["v": "30"]), "S5: plan and local units")
     expect(T.provider(route: "code") == "Anthropic" && T.provider(route: "codex") == "OpenAI" && T.provider(route: "gemini") == "Google"
-           && T.provider(route: "local").isEmpty, "S5: the provider the consent line names")
-    expect(T.unit(route: "codex") == .pct && T.unit(route: "local") == .min && T.unit(route: "gemini") == .usd, "S5: the unit of each route")
-    let done = T.Run.parse(["status": "done", "segments_done": 230, "in_tokens": 700_000, "cached_tokens": 100_000, "out_tokens": 100_000,
-                            "usd": 0.29, "est_usd": 0.31])
-    expect(done.map(T.after) == T.Line("mem.after.doneEst", ["parts": "230", "tokens": "0.9M", "cost": "$0.29", "est": "$0.31"]),
-           "S5: after a pass: the run row against its estimate: \(String(describing: done.map(T.after)))")
-    expect(T.Run.parse(["status": "ceiling", "ceiling_kind": "usd", "ceiling_value": 1.0]).map(T.after) == T.Line("mem.after.ceiling", ["v": "$1.00"])
-           && T.Run.parse(["status": "ceiling", "ceiling_kind": "usd_day", "ceiling_value": 3.0]).map(T.after) == T.Line("mem.after.ceilingDay", ["v": "$3.00"])
-           && T.Run.parse(["status": "paused_call"]).map(T.after) == T.Line("mem.after.pausedCall")
-           && T.Run.parse(["status": "off"]).map(T.after) == T.Line("mem.after.off"), "S5: a stopped pass says why")
-    expect(T.Run.parse(["status": "done", "segments_done": 3]).map(T.after) == T.Line("mem.after.done", ["parts": "3", "tokens": "0"]),
-           "S5: a deterministic pass shows no cost")
-    let limits = EvidencePrefs().limits
-    expect((limits["pass"] as? [String: Double])?["usd"] == 1.0 && (limits["all_day"] as? [String: Double])?["pct"] == 30.0
-           && (limits["day"] as? [String: Double])?["min"] == 360.0, "S5: team default ceilings (spec 9.1)")
+           && T.provider(route: "local").isEmpty, "PB-158: the provider the privacy line names")
+    expect(T.unit(route: "codex") == .pct && T.unit(route: "local") == .min && T.unit(route: "gemini") == .usd, "PB-158: the unit of each route")
+    expect(T.percent(1.2) == "1%" && T.percent(0.4) == "0.4%" && T.percent(0) == "0%" && T.percent(40) == "40%", "PB-158: percent words")
+    let today = T.Today.parse(["usd": 0.0, "pct": 1.2, "minutes": 0.0, "share": 0.4])
+    expect(today == T.Today(pct: 1.2, share: 0.4), "PB-158: today's use from evidence status")
+    expect(T.today(today, unit: .pct) == T.Line("mem.today.pct", ["v": "1%"]), "PB-158: \"today 1% of your limit\" on a plan")
+    expect(T.today(T.Today(usd: 0.02, share: 0.08), unit: .usd) == T.Line("mem.today.usd", ["v": "$0.02"]), "PB-158: a key shows USD")
+    expect(T.today(T.Today(minutes: 3, share: 0.1), unit: .min) == T.Line("mem.today.local"), "PB-158: the model on this Mac")
+    expect(T.today(nil, unit: .pct) == T.Line("mem.today.none") && T.today(T.Today(), unit: .usd) == T.Line("mem.today.none"),
+           "PB-158: nothing spent today")
+    expect(T.today(T.Today(usd: 0.25, share: 1.0), unit: .usd) == T.Line("mem.today.full"), "PB-158: the allowance is used")
+    expect(T.today(T.Today(usd: 0.05, share: 0.2), unit: .pct) == T.Line("mem.today.usd", ["v": "$0.05"])
+           && T.today(T.Today(pct: 2, share: 0.66), unit: .usd) == T.Line("mem.today.pct", ["v": "2%"])
+           && T.today(T.Today(minutes: 4, share: 0.1), unit: .pct) == T.Line("mem.today.local"),
+           "PB-158: spent on another AI than the one chosen now: said in the unit actually spent")
+    let on = T.summary(on: true, upToDate: 3, total: 4, today: T.Line("mem.today.none"))
+    expect(on.line == T.Line("mem.line.on", ["done": "3", "total": "4"]) && on.today == T.Line("mem.today.none"), "PB-158: the one line, on")
+    expect(T.summary(on: false, upToDate: 0, total: 4, today: T.Line("mem.today.none")) == (T.Line("mem.line.off"), nil), "PB-158: the one line, off")
+    let t1 = Date(timeIntervalSince1970: 1_800_000_000)
+    expect(T.upToDate(lastPass: t1, lastChange: nil, running: false) && T.upToDate(lastPass: t1, lastChange: t1.addingTimeInterval(-60), running: false),
+           "PB-158: updated after the last change: up to date")
+    expect(!T.upToDate(lastPass: nil, lastChange: nil, running: false) && !T.upToDate(lastPass: t1, lastChange: t1.addingTimeInterval(60), running: false)
+           && !T.upToDate(lastPass: t1, lastChange: nil, running: true), "PB-158: never updated, a change waits, or updating: not up to date")
+    expect(T.project(running: true, progress: 0.4, lastPass: "Nov 30", waiting: false) == T.Line("mem.p.updating", ["pct": "40%"])
+           && T.project(running: false, progress: nil, lastPass: nil, waiting: false) == T.Line("mem.p.none")
+           && T.project(running: false, progress: nil, lastPass: "Nov 30", waiting: true) == T.Line("mem.p.waiting")
+           && T.project(running: false, progress: nil, lastPass: "Nov 30", waiting: false) == T.Line("mem.p.ready", ["when": "Nov 30"]),
+           "PB-158: a project's line")
+    let noon = ISO8601DateFormatter().date(from: "2026-11-30T12:00:00Z")!
+    var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(identifier: "UTC")!
+    func prob(_ st: String, _ err: String = "", ended: String? = "2026-11-30T11:00:00Z", at: Date = noon) -> T.Line? {
+        var r: [String: Any] = ["status": st, "error": err]
+        if let e = ended { r["ended_at"] = e }
+        return T.problem(lastExtract: r, updateFailed: false, now: at, calendar: utc)
+    }
+    expect(T.problem(lastExtract: nil, updateFailed: true) == T.Line("mem.err.update")
+           && prob("failed", "3 errors in a row: HTTP 500") == T.Line("mem.err.read")
+           && prob("ceiling", "daily_allowance") == T.Line("mem.err.allowance")
+           && prob("ceiling", "plan window above 80%") == T.Line("mem.err.limit")
+           && prob("ceiling", "monthly limit of the provider") == T.Line("mem.err.limit")
+           && prob("paused_call") == T.Line("mem.err.call")
+           && prob("off", "no route chosen for the evidence job") == T.Line("mem.err.noAI")
+           && prob("off", "the model on this Mac is not installed or not running") == T.Line("mem.err.local")
+           && prob("off", "the model gpt-x has no price (livetips_m0/cost.py PRICES)") == T.Line("mem.err.read"),
+           "PB-158: errors in plain words, never the engine's text")
+    expect(prob("off", "AI reading of sources is off in Settings") == nil && prob("done") == nil
+           && T.problem(lastExtract: nil, updateFailed: false) == nil,
+           "PB-158: no problem line when all is well or AI reading is off by choice")
+    let tomorrow = noon.addingTimeInterval(13 * 3600)
+    expect(prob("ceiling", "daily_allowance", at: tomorrow) == nil && prob("paused_call", at: noon.addingTimeInterval(3 * 3600)) == nil
+           && prob("failed", at: noon.addingTimeInterval(2 * 86400)) == nil && prob("failed", ended: nil) == nil,
+           "PB-158: an old stop is not shown: the allowance only on its day, a call for 2 hours, the rest for a day")
+    expect(T.who(route: "code") == T.Line("mem.ai.who", ["provider": "Anthropic"]) && T.who(route: "local") == T.Line("mem.ai.local"),
+           "PB-158: which AI reads a meeting's documents")
+    // the engine gets the mode, never a ceiling the PM saved before
+    var pb158Prefs = EvidencePrefs(); pb158Prefs.passPct = 90; pb158Prefs.useAI = false
+    let limits = pb158Prefs.limits
+    expect(limits["mode"] as? String == "on_demand" && limits["extract"] as? Bool == false && limits["topics"] as? String == "lazy"
+           && limits["pass"] == nil && limits["day"] == nil && limits["all_day"] == nil, "PB-158: no PM ceilings go to the engine")
+    expect((try? JSONDecoder().decode(EvidencePrefs.self, from: Data(#"{"passPct": 10, "topicsEager": true, "paused": true}"#.utf8)))?.paused == true,
+           "PB-158: a saved config with the old keys still decodes")
+    let tg2 = EvidenceCommand.Target(uid: "uid-1", root: "/w/Northpoint", slug: "northpoint", config: "/c.json")
+    let meet = EvidenceCommand.meeting(tg2, requestPath: "/s/r.json")
+    expect(meet[2] == "meeting" && Array(meet.suffix(2)) == ["--request-json", "@/s/r.json"]
+           && EvidenceCommand.pass(tg2, hidden: [], revoked: [], webDirs: [], tracker: nil).contains("--progress"),
+           "PB-158: a pass streams its progress")
 
-    // every key the texts use is in both catalogs, with no long dash
+    // every key the texts use is in both catalogs, with no long dash and no "index"
     let base = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     func load(_ l: String) -> [String: String] {
         guard let d = try? Data(contentsOf: base.appendingPathComponent("Resources/i18n/\(l).json")),
@@ -379,13 +415,19 @@ func evidenceS5PB88() {
     expect(keys.count >= 20, "S5: the project memory texts are in en.json (\(keys.count))")
     expect(Set(keys) == Set(uk.keys.filter { $0.hasPrefix("mem.") }), "S5: en and uk carry the same project memory keys")
     expect(keys.allSatisfy { !(en[$0] ?? "").contains("\u{2014}") && !(uk[$0] ?? "").contains("\u{2014}") }, "S5: no long dash")
-    for k in ["mem.consent", "mem.consent.noEstimate", "mem.consent.local", "mem.before", "mem.before.noEstimate", "mem.after.done",
-              "mem.after.doneEst", "mem.after.doneCost", "mem.after.donePct", "mem.after.ceiling", "mem.after.ceilingDay",
-              "mem.after.pausedCall", "mem.after.off", "mem.after.failed", "mem.range.usd", "mem.range.usd.one", "mem.range.pct",
-              "mem.range.pct.one", "mem.range.min", "mem.range.min.one"] {
-        expect(en[k] != nil && uk[k] != nil, "S5: \(k) in both catalogs")
+    let memoryKeys = keys + en.keys.filter { $0.hasPrefix("ev.src.") } + ["sheet.st.memory"]
+    let indexWord = memoryKeys.filter { k in (en[k] ?? "").lowercased().contains("index") || (uk[k] ?? "").lowercased().contains("індекс") }
+    expect(indexWord.isEmpty && !(en["sheet.st.memory"] ?? "index").lowercased().contains("index"),
+           "PB-158: no \"index\" or \"indexing\" in the project memory texts: \(indexWord)")
+    for k in ["mem.line.on", "mem.line.off", "mem.today.none", "mem.today.pct", "mem.today.usd", "mem.today.local", "mem.today.full",
+              "mem.updating", "mem.projects", "mem.p.ready", "mem.p.waiting", "mem.p.none", "mem.p.updating", "mem.more", "mem.updateNow",
+              "mem.delete", "mem.err.update", "mem.err.read", "mem.err.noAI", "mem.err.allowance", "mem.err.call", "mem.err.local",
+              "mem.advanced", "mem.ai.who", "mem.ai.local", "sheet.st.memory"] {
+        expect(en[k] != nil && uk[k] != nil, "PB-158: \(k) in both catalogs")
     }
-    expect((en["mem.consent.noEstimate"] ?? "").contains("{provider}") && (en["mem.consent"] ?? "").contains("{range}"), "S5: the consent line names the provider and the cost")
+    expect((en["mem.line.on"] ?? "").contains("{today}") && (uk["mem.line.on"] ?? "").contains("{today}")
+           && (en["mem.today.pct"] ?? "").contains("of your limit"), "PB-158: the one line carries today's use")
+    expect(!keys.contains { (en[$0] ?? "").contains("5-hour") }, "PB-158: no 5-hour limit words")
 }
 
 /// PB-54 G4: the live tips engine gets the flag and the project's uid only with the flag on (spec section 2).
