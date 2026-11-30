@@ -337,7 +337,9 @@ final class SetupModel: ObservableObject {
         guard let e = c.engine.resolved(defaultPython: (root as NSString).appendingPathComponent(".venv/bin/python"),
                                         bundleEngine: ((Bundle.main.resourcePath ?? "") as NSString).appendingPathComponent("engine/spikes/m0"),
                                         exists: { fm.fileExists(atPath: $0) }) else { return }
-        let what = c.engine.sidecarDir == e.sidecarDir ? "python" : "engine folder"
+        let dirChanged = c.engine.sidecarDir != e.sidecarDir
+        let pyChanged = c.engine.python != e.python || c.engine.sidecarPython != e.sidecarPython
+        let what = dirChanged && pyChanged ? "engine folder and python" : dirChanged ? "engine folder" : "python"
         c.engine = e
         do {
             try c.save(to: AppPaths.config)
