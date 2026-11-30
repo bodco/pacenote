@@ -102,6 +102,57 @@ def test_field_mismatches_target_and_date(tmp_path):
     assert idx.check("You promised the invoice draft by 27.11, we need it.") is None
 
 
+def _cond_item(tmp_path, what, cond):
+    return _index(_live(tmp_path, [{"what": what, "due": ""}],
+                        {1: {"kind": "decision", "condition": cond, "due_date": "", "quote": what}}))
+
+
+@pytest.mark.parametrize("cond", ["If we get the API credentials", "if we get  the API credentials.",
+                                  "if we get the api credentials"])
+def test_condition_in_the_item_text_in_another_case_or_spacing(tmp_path, cond):
+    # fail-before: the condition was cut from the item's text only when it was an exact, case-sensitive substring, so
+    # its words stayed in the match (the item was not found) and none were its own (saying it hid nothing)
+    idx = _cond_item(tmp_path, "send the API docs if we get the API credentials", cond)
+    hit = idx.check("You promised the API docs by Friday, we need them.")
+    assert hit is not None and hit["reason"] == "condition", hit
+    assert idx.check("You promised the API docs by Friday once we get the API credentials.") is None
+
+
+def test_condition_in_the_item_text_under_another_connector(tmp_path):
+    idx = _cond_item(tmp_path, "send the API docs once we get the API credentials", "if we get the API credentials")
+    assert idx.check("You promised the API docs by Friday, we need them.")["reason"] == "condition"
+    assert idx.check("You promised the API docs by Friday once we get the API credentials.") is None
+
+
+def test_condition_not_in_the_item_text_still_gives_its_card(tmp_path):
+    idx = _cond_item(tmp_path, "send the API docs", "if we get the API credentials")
+    assert idx.check("You promised the API docs by Friday, we need them.")["reason"] == "condition"
+    assert idx.check("You promised the API docs by Friday once we get the API credentials.") is None
+
+
+def test_proposal_reply_and_recorded_due_on_the_card(tmp_path):
+    live = _live(tmp_path, [{"what": "ship the beta release build", "due": ""},
+                            {"what": "send the invoice draft", "due": ""}],
+                 {1: {"kind": "proposal", "condition": "", "due_date": "", "quote": "we could ship the beta release"},
+                  2: {"kind": "decision", "condition": "", "due_date": "2026-11-27", "quote": "invoice draft by Friday"}})
+    idx = _index(live)
+    hit = idx.check("We agreed the beta release build would ship.")
+    assert hit["reason"] == "target" and hit["kind"] == "proposal"
+    assert "as a proposal" in A.reply(hit, "en") and "як пропозицію" in A.reply(hit, "uk")
+    hit = idx.check("You promised the invoice draft by Monday, we need it.")
+    assert "2026-11-27" in A.reply(hit, "en")
+    c = A.card(hit, t="00:00:05", src="00:00:05", who="Other", ui_lang="en", call_lang="en", uid="u1")
+    assert "(2026-11-27)" in c["items"][0], c
+
+
+def test_take_terms_stops_at_coverage():
+    notes = ("## Meeting notes\n### Action items\n- [10:00:01] **Me**: send the API docs\n### Agreement terms\n"
+             '- {"n": 1, "kind": "decision", "condition": "", "due": "", "quote": "send the API docs"}\n'
+             "Coverage: 100%\n")
+    out, terms = C.take_terms(notes, "[10:00:01] Me: I'll send the API docs.")
+    assert "Coverage: 100%" in out and 1 in terms
+
+
 def test_take_terms_validates_and_leaves_the_notes():
     notes = ("## Meeting notes\n### Action items\n- [10:00:01] **Me**: send the API docs\n### Agreement terms\n"
              '- {"n": 1, "kind": "decision", "condition": "if we get the API credentials", "due": "2026-11-27", '

@@ -1,4 +1,4 @@
-root = '/Users/knubisoft/PacenoteTeam/wt/PB-153-agreement-structured-fields/'
+root = './'
 
 
 def edit(path, old, new):

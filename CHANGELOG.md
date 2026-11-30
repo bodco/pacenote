@@ -10,9 +10,11 @@ Pacenote. Earlier versions are described in the commit messages and in
   the due date and the transcript quote they rest on, and keep them in the commitments register. During a call the
   check only compares these fields with what the other side says: no card from a misread word ("ask Mike if the
   budget is approved", "середовищі", "четвертого", "by 3 decisions"). Items recorded before this version give no card.
-  The setting and its default stay as they were.
+  A condition the notes wrote in another case or spacing than the action item still counts as that item's condition.
+  A proposal gets its own ready reply, and a date card shows the due date the notes recorded. The setting and its
+  default stay as they were.
 
-- **A quiet card when the other side contradicts an earlier agreement (PB-149).** Off by default: turn it on in
+- **A quiet card when the other side contradicts an earlier agreement (PB-149).** On by default; turn it off in
   Settings > AI > Tips > Agreement check (with it off nothing of the check runs in a call). The commitments register now keeps
   the kind of an agreement (a decision, an assumption or a target) and its condition when one was said ("if we get
   the API credentials"); older items read as before. When the other side says "we agreed this would be ready by

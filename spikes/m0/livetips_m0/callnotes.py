@@ -210,6 +210,8 @@ def take_terms(notes: str, transcript: str) -> tuple:
     said = _norm_quote(transcript)
     for l in lines:
         s = l.strip()
+        if s.startswith("Coverage: "):          # the trailing coverage line is the notes', as in take_register()
+            on = False
         if s.startswith("#"):
             on = s.lower().rstrip(":") == TERMS_HEAD.lower()
             if on:

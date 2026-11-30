@@ -258,6 +258,26 @@ def terms_of(it: dict) -> dict:
             "quote": str(t.get("quote") or "")}
 
 
+def _words(s: str) -> List[str]:
+    """The words of s in lower case with one apostrophe form, for finding the recorded condition in the item's text."""
+    return [w.replace("’", "'").replace("ʼ", "'") for w in WORD_RX.findall((s or "").lower())]
+
+
+def _without(text: str, cond: str) -> Optional[str]:
+    """PB-153 review r2: the item's text with its recorded condition cut out, found as the same words in a row (case,
+    spaces, punctuation and apostrophe forms aside); None when the text does not hold the condition. When the text says
+    it after another connector ("once we get ..." for "if we get ..."), the leading words are dropped one at a time
+    while 2+ content words are left. A plain word search, nothing here decides what a condition is: the notes recorded
+    it."""
+    c, t = _words(cond), _words(text)
+    while c and t and len(stems(" ".join(c))) >= 2:
+        for i in range(len(t) - len(c) + 1):
+            if t[i:i + len(c)] == c:
+                return " ".join(t[:i] + t[i + len(c):])
+        c = c[1:]
+    return None
+
+
 def iso_day(s) -> Optional[tuple]:
     """("iso", date) for a YYYY-MM-DD date, None for anything else."""
     import datetime as _dt
@@ -394,11 +414,12 @@ class Index:
             # the words that are the condition's own (not the item's: "API" in "send the API docs if we get the API
             # credentials"), so a line that names the item does not count as naming its condition; none left: only
             # the condition said again in other words would hide the card, and that is not read, so it shows
-            own = stems(cond) - stems(text.replace(cond, " ")) if cond else set()
+            rest = _without(text, cond)
+            own = stems(cond) - stems(rest if rest is not None else text) if cond else set()
             clients = {str(x.get("client") or "").strip().lower() for x in [it] + list(it.get("history") or [])} - {""}
-            # the words a line is matched on: the item's outside its own "if" clause ("You promised the pricing page"
-            # is "send the pricing page if Mike approves the budget"), all of them when fewer than 2 are left
-            body = stems(text.replace(cond, " ")) if cond and cond in text else set()
+            # the words a line is matched on: the item's outside its recorded condition ("You promised the pricing
+            # page" is "send the pricing page if Mike approves the budget"), all of them when fewer than 2 are left
+            body = stems(rest) if rest is not None else set()
             self.items.append({"item": it, "stems": stems(text), "match": body if len(body) >= 2 else stems(text),
                                "cond": cond, "cond_stems": stems(cond),
                                "cond_own": own, "clients": clients,
@@ -509,6 +530,8 @@ TEXT = {
            "say_unknown": " Can we check together whether that is in place?",
            "say_target": "Just to be precise: on {dm} we set \"{text}\" as a target, not a firm promise. "
                          "Let's agree on the date now.",
+           "say_proposal": "Just to be precise: on {dm} we discussed \"{text}\" as a proposal, not a firm promise. "
+                           "Let's agree on it now.",
            "say_date": "My notes from {dm} say \"{text}\". Let's check which date we both have."},
     "uk": {"gist": "Можлива розбіжність з домовленістю", "agreed": "Домовились", "said": "Казали", "condition": "Умова",
            "met": "виконана", "open": "ще не виконана: {} ще відкрито", "unknown": "не підтверджено",
@@ -519,8 +542,19 @@ TEXT = {
            "say_unknown": " Давайте разом перевіримо, чи вона вже виконана?",
            "say_target": "Уточню: {dm} ми поставили \"{text}\" як орієнтир, а не тверду обіцянку. "
                          "Давайте зараз узгодимо дату.",
+           "say_proposal": "Уточню: {dm} ми обговорили \"{text}\" як пропозицію, а не тверду обіцянку. "
+                           "Давайте зараз про це домовимось.",
            "say_date": "У моїх нотатках від {dm}: \"{text}\". Давайте звіримо, яка дата у нас обох."},
 }
+
+
+def _due(it: dict) -> str:
+    """The item's due as the register says it, else the due date the notes recorded (YYYY-MM-DD)."""
+    due = str(it.get("due") or "").strip()
+    if due:
+        return due
+    d = terms_of(it).get("due")
+    return d[1].isoformat() if d else ""
 
 
 def reply(hit: dict, lang: str) -> str:
@@ -533,8 +567,8 @@ def reply(hit: dict, lang: str) -> str:
         out = tx["say_condition"].format(dm=dm, text=text, cond=hit["condition"])
         return out + (tx["say_open"] if hit["state"] == "open" else tx["say_unknown"])
     if hit["reason"] == "target":
-        return tx["say_target"].format(dm=dm, text=text)
-    due = str(hit["item"].get("due") or "").strip()
+        return tx["say_proposal" if hit.get("kind") == "proposal" else "say_target"].format(dm=dm, text=text)
+    due = _due(hit["item"])
     if due and due.lower() not in text.lower():
         text = "{} ({})".format(text, due)
     return tx["say_date"].format(dm=dm, text=text)
@@ -548,8 +582,9 @@ def card(hit: dict, *, t: str, src: str, who: str, ui_lang: str, call_lang: str,
     dm, title = _call_label(it)
     head = tx["said"] if hit["reason"] == "target" else tx["agreed"]      # a target was said, not agreed
     agreed = "{}{}: {}".format(head, (" " + dm) if dm else "", str(it.get("text") or "").strip())
-    if it.get("due") and str(it["due"]).lower() not in agreed.lower():
-        agreed += " ({})".format(it["due"])
+    due = _due(it)
+    if due and due.lower() not in agreed.lower():
+        agreed += " ({})".format(due)
     items = [agreed]
     if hit["reason"] == "target":
         items.append(tx["kind_proposal"] if hit["kind"] != "target" else tx["kind_target"])

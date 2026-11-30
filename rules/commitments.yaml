@@ -139,16 +139,20 @@ agreement_check: >-
   are confusing" is about a discount). A clause with no topic of its own ("you promised them", "as agreed") reads its
   sentence; an item named in one sentence and held in the next gives no card, and a run-on with no punctuation stays
   one clause. An item is matched on
-  its words outside its own "if" clause; a condition said anywhere in the line means no condition card. A condition from the call picture is written only when one line of
-  the call says 2+ of its content words and most of them. No card when it matches, when nothing is found or the item
+  its words outside its recorded condition (found in its text as the same words in a row, case, spaces and
+  punctuation aside, its leading words dropped one at a time while two content words are left, so "once we get the
+  API credentials" holds "if we get the API credentials"); the condition's own words said anywhere in the line mean no condition card. A target or a
+  proposal has its own reply ("as a target" or "as a proposal, not a firm promise"), and a date card shows the due
+  date the notes recorded when the item has no due of its own. No card when it matches, when nothing is found or the item
   is done; never a condition the register does not hold. Two cards about different items are not a repeat of each
   other (the gist and the phrase repeat filters skip them). Never another
   client's agreement: an item of a known client counts only on that client's call, and with the call's client not
   known only while the register knows at most one client. It keeps the brief's rules (a reply with a part the brief
   cuts is left out whole, the facts stay) and the tip frequency (Off: no card), and comes at most once per item a
-  call. Off by default (owner 29.11): it runs only with agreement_check true in the engine config, which the app
-  sends from Settings > AI > Tips > Agreement check; off, there is no index, the call picture is not asked for a kind
-  or a condition and none is written to the register.
+  call. On by default in the app (owner 29.11): the app sends agreement_check true from Settings > AI > Tips >
+  Agreement check unless turned off; when the key is missing from the engine config the engine default stays false.
+  When false, there is no index and the after-call notes write no terms (the call picture is never asked for a kind
+  or a condition).
 closing: >-
   A detected close is only a proposal: the window shows a quiet card "Done? <item>" with Mark done;
   only the PM's click closes it (done, source detected). Nothing closes by itself.

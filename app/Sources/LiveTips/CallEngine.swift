@@ -821,14 +821,14 @@ final class CallEngine {
         return " ai_calls=\(n)" + (by.isEmpty ? "" : " (" + by.joined(separator: ", ") + ")")
     }
 
-    /// PB-55 G5: the project memory block for callnotes, only with the flag evidence_store on and the call's project
-    /// known with its uid; [] otherwise.
     /// PB-153: with Settings > AI > Tips > Agreement check on, the after-call notes also record each action item's
     /// terms (kind, condition, due date, quote) into the commitments register; off: nothing of the check is written.
     nonisolated static func agreementArgs(config c: AppConfig) -> [String] {
         c.agreementCheck ? ["--agreements"] : []
     }
 
+    /// PB-55 G5: the project memory block for callnotes, only with the flag evidence_store on and the call's project
+    /// known with its uid; [] otherwise.
     nonisolated static func evidenceArgs(file: String, config c: AppConfig) -> [String] {
         guard EvidenceFlag.on(c) else { return [] }
         let root = (CallLayout.liveFolder(of: file) as NSString).deletingLastPathComponent      // as PyTool.project(of:)
