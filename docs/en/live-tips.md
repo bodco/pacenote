@@ -237,16 +237,16 @@ written in the last minutes waits for the next launch; a clashing file stays whe
 ## 4. Installing from scratch
 
 1. **Put the tool on the Mac.** Copy `recorder/` from this repository to
-   `~/work/Tools/live-transcriber` (another path is fine, then change it in `settings.yaml`):
+   `~/code/Tools/live-transcriber` (another path is fine, then change it in `settings.yaml`):
    ```
-   mkdir -p ~/work/Tools
-   cp -R "<repo clone>/recorder" ~/work/Tools/
+   mkdir -p ~/code/Tools
+   cp -R "<repo clone>/recorder" ~/code/Tools/
    ```
 2. **LaunchAgent name.** Default `com.pm-control-tower.live-transcriber`. For your own
    prefix change `launchd_label` in `config.json` before installing.
 3. **Install:**
    ```
-   bash ~/work/Tools/live-transcriber/install.sh
+   bash ~/code/Tools/live-transcriber/install.sh
    ```
    Takes 5-10 minutes, mostly the model download. During the permissions test macOS asks
    to let Terminal use the microphone and record system audio: allow both. When the script
@@ -255,17 +255,17 @@ written in the last minutes waits for the next launch; a clashing file stays whe
    and `sys: ... peak` should be above zero. `sys: 0.0 s, peak 0.0000` means one of two
    things: nothing was playing during the test (most common) or the permission is missing.
    Check: play YouTube and run
-   `~/work/Tools/live-transcriber/bin/audiocap --source system --seconds 5 | wc -c`.
+   `~/code/Tools/live-transcriber/bin/audiocap --source system --seconds 5 | wc -c`.
    A number above zero (~330,000 for 5 s) means it works. Zero: see section 10.
 4a. **Speaker identification (optional).** `install.sh` offers it at the end, or run
-   `bash ~/work/Tools/live-transcriber/bin/install-voices.sh` (safe to re-run). It installs
+   `bash ~/code/Tools/live-transcriber/bin/install-voices.sh` (safe to re-run). It installs
    `sherpa-onnx`, downloads the WeSpeaker model (~26 MB) into `models/` and runs a
    self-test. Without it everything works, with one label for the whole other side.
 4b. **Semantic layer (optional).** Install Ollama (`brew install ollama` or the app from
    ollama.com; it must be running during calls) and the model: `ollama pull bge-m3`
    (~1.2 GB). Then pre-index each project once, so the recorder has little to do during a call:
    ```
-   ~/work/Tools/live-transcriber/bin/lt index "$HOME/work/Acme Portal"
+   ~/code/Tools/live-transcriber/bin/lt index "$HOME/work/Acme Portal"
    ```
    Later runs only re-embed new or changed files, and in a changed file only the parts whose text changed.
    Details: section 5, "Local semantic layer".
@@ -291,7 +291,7 @@ written in the last minutes waits for the next launch; a clashing file stays whe
    and the team and client tables give the full names the window offers for speakers.
 8. **A test recording without the skill** (checks everything except Cowork):
    ```
-   cd ~/work/Tools/live-transcriber
+   cd ~/code/Tools/live-transcriber
    .venv/bin/python src/transcriber.py --project-dir ~/work/Test --title "Test" --me-lang en --langs en+uk
    ```
    Talk for a minute, stop with Ctrl+C, open `~/work/Test/live/…-test.md`.
@@ -617,7 +617,7 @@ The layout since 1.8.0, top to bottom (hover any control for a hint):
   and close it (red button or Cmd+W). Closing it does not stop the recording. It remembers
   its position and size.
 - **Closed it by accident?** Write "відкрий суфлер" (open the prompter) in the chat, or run
-  `touch ~/work/Tools/live-transcriber/control/prompter` in Terminal. The window opens again
+  `touch ~/code/Tools/live-transcriber/control/prompter` in Terminal. The window opens again
   within a second with every tip since the start of the call.
 - **Stealth and screen sharing.** ⚙ Display, Stealth is on by default: the window asks macOS
   to keep it out of screen sharing and screenshots (`sharingType = none`). Turn it off when
@@ -629,7 +629,7 @@ The layout since 1.8.0, top to bottom (hover any control for a hint):
   share a window or a tab, not the entire screen.
 - **Where tips go** is set by `tips.output` in `settings.yaml`: `window` (the template
   default), `chat` or `both` (when the key is missing). The chat stays as a fallback.
-- **Demo without a call:** `python3 ~/work/Tools/live-transcriber/bin/demo_prompter.py`
+- **Demo without a call:** `python3 ~/code/Tools/live-transcriber/bin/demo_prompter.py`
   opens the real window with a scripted call (about 2 minutes). `bin/prompter --demo` shows
   only three static tips.
 
@@ -862,7 +862,7 @@ Three equivalent ways. Each closes the transcript with a
 Important (the skill): **closing Zoom/Meet does not stop the recording** (the app stops by itself, see "Stop the call when the meeting ends"). The tool keeps listening to
 the system audio (music, videos). One of the three ways above is required.
 
-By hand, without the skill: `touch ~/work/Tools/live-transcriber/control/stop`.
+By hand, without the skill: `touch ~/code/Tools/live-transcriber/control/stop`.
 
 ### 6.1 Continue an ended call (the app)
 
@@ -1052,7 +1052,7 @@ layers are tuned there too: `speakers_enabled`, `speaker_join` (0.45), `speaker_
 | `lt start` prints `BUSY` | Another project is being recorded. Stop it first (`lt stop`); the skill never mixes two calls |
 | `@@STATUS stale` | The recorder stopped updating `status.json` (Terminal window closed, the Mac asleep, a crash). `lt status` and the tail of `logs/transcriber.log` say which |
 | Two pages for one meeting in the Meetings DB | An older skill version created a page without looking for the Notion AI one. Current versions search first; merge the two by hand once |
-| Closed the tips window by accident during a call | Write "відкрий суфлер" (open the prompter) in the chat, or `touch ~/work/Tools/live-transcriber/control/prompter`. It reopens within a second with every tip so far; the recording never stopped |
+| Closed the tips window by accident during a call | Write "відкрий суфлер" (open the prompter) in the chat, or `touch ~/code/Tools/live-transcriber/control/prompter`. It reopens within a second with every tip so far; the recording never stopped |
 | The tips window did not open | `bin/prompter` is not built: re-run `install.sh` and check the `build prompter` block in `logs/install.log`; launch errors are in `logs/prompter.log`. Tips go to the chat meanwhile |
 | Participants see the window while you share the entire screen | The meeting app captures the screen in a way that ignores `sharingType = none`. Share a window or a tab instead of the entire screen, or minimise the window while sharing |
 | `start.json` is there but the recording does not start within 60 s | The LaunchAgent is not loaded or the install was never run. `launchctl list \| grep live-transcriber`; if empty, run `install.sh`. The skill then renames the file to `start.json.pending` so the recording does not start by surprise later |
@@ -1107,7 +1107,7 @@ codes (14.1z10, PB-93). The AI's written reasons always stay on this Mac.
 ## 12. Checklist for a colleague
 
 1. Apple Silicon Mac, macOS 14.2+, Python 3.10+, Xcode CLT.
-2. `recorder` → `~/work/Tools/live-transcriber`, `bash install.sh`, both
+2. `recorder` → `~/code/Tools/live-transcriber`, `bash install.sh`, both
    permissions for Terminal, both peaks above zero in `install.log`.
 3. The `live-tips` skill from the release (with its `references/` folder),
    `live-tips/settings.yaml` filled in, including `user.name_aliases`.

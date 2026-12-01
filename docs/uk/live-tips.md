@@ -236,16 +236,16 @@ Runtime-папки (не в git): `.venv/`, `bin/audiocap`, `logs/`, `state/`, `
 ## 4. Встановлення з нуля
 
 1. **Покласти інструмент на Мак.** Скопіюй `recorder/` з цього репозиторію в
-   `~/work/Tools/live-transcriber` (шлях можна інший, тоді виправ його в `settings.yaml`):
+   `~/code/Tools/live-transcriber` (шлях можна інший, тоді виправ його в `settings.yaml`):
    ```
-   mkdir -p ~/work/Tools
-   cp -R "<клон репозиторію>/recorder" ~/work/Tools/
+   mkdir -p ~/code/Tools
+   cp -R "<клон репозиторію>/recorder" ~/code/Tools/
    ```
 2. **Назва LaunchAgent.** За замовчуванням `com.pm-control-tower.live-transcriber`. Якщо
    хочеш свій префікс, зміни `launchd_label` у `config.json` до встановлення.
 3. **Встановити:**
    ```
-   bash ~/work/Tools/live-transcriber/install.sh
+   bash ~/code/Tools/live-transcriber/install.sh
    ```
    Займає 5-10 хвилин, найдовше качається модель. Під час тесту дозволів macOS спитає
    доступ для Terminal до мікрофона і до запису системного звуку: обидва треба дозволити.
@@ -254,17 +254,17 @@ Runtime-папки (не в git): `.venv/`, `bin/audiocap`, `logs/`, `state/`, `
    `mic: ... peak` і `sys: ... peak` обидва піки більші за нуль. `sys: 0.0 s, peak 0.0000`
    означає одне з двох: під час тесту нічого не грало (найчастіше) або немає дозволу.
    Перевірка: увімкни YouTube і запусти
-   `~/work/Tools/live-transcriber/bin/audiocap --source system --seconds 5 | wc -c`.
+   `~/code/Tools/live-transcriber/bin/audiocap --source system --seconds 5 | wc -c`.
    Число більше нуля (~330 000 за 5 с) означає, що все гаразд. Нуль: див. розділ 10.
 4a. **Розпізнавання спікерів (необов'язково).** `install.sh` пропонує його наприкінці, або
-   запусти `bash ~/work/Tools/live-transcriber/bin/install-voices.sh` (можна повторно). Він
+   запусти `bash ~/code/Tools/live-transcriber/bin/install-voices.sh` (можна повторно). Він
    ставить `sherpa-onnx`, качає модель WeSpeaker (~26 МБ) у `models/` і робить самоперевірку.
    Без нього все працює, просто вся інша сторона має одну мітку.
 4b. **Смисловий шар (необов'язково).** Встанови Ollama (`brew install ollama` або застосунок з
    ollama.com; під час дзвінків вона має працювати) і модель: `ollama pull bge-m3` (~1.2 ГБ).
    Потім один раз проіндексуй кожен проєкт, щоб під час дзвінка записувачу лишалось мало роботи:
    ```
-   ~/work/Tools/live-transcriber/bin/lt index "$HOME/work/Acme Portal"
+   ~/code/Tools/live-transcriber/bin/lt index "$HOME/work/Acme Portal"
    ```
    Наступні запуски перераховують лише нові й змінені файли, а в зміненому файлі лише ті частини,
    текст яких змінився. Подробиці: розділ 5,
@@ -291,7 +291,7 @@ Runtime-папки (не в git): `.venv/`, `bin/audiocap`, `logs/`, `state/`, `
    а таблиці команди і клієнта дають повні імена, які вікно пропонує для спікерів.
 8. **Пробний запис без скіла** (перевіряє все, крім Cowork):
    ```
-   cd ~/work/Tools/live-transcriber
+   cd ~/code/Tools/live-transcriber
    .venv/bin/python src/transcriber.py --project-dir ~/work/Test --title "Тест" --me-lang uk --langs uk+en
    ```
    Поговори хвилину, зупини через Ctrl+C, відкрий `~/work/Test/live/…-тест.md`.
@@ -613,7 +613,7 @@ live tips до <дзвінок>". Скіл у субагенті читає вс
   Cmd+M) і закрити (червона кнопка або Cmd+W). Закриття вікна запис не зупиняє. Позицію і
   розмір воно запам'ятовує.
 - **Закрив випадково?** Напиши в чат "відкрий суфлер" або в Terminal
-  `touch ~/work/Tools/live-transcriber/control/prompter`. За секунду вікно відкриється знову
+  `touch ~/code/Tools/live-transcriber/control/prompter`. За секунду вікно відкриється знову
   з усіма підказками від початку дзвінка.
 - **Невидимість і демонстрація екрана.** ⚙ Display, невидимість (Stealth) за замовчуванням
   увімкнена: вікно просить macOS не потрапляти в показ екрана і знімки екрана
@@ -626,7 +626,7 @@ live tips до <дзвінок>". Скіл у субагенті читає вс
   екран, а окреме вікно чи вкладку.
 - **Куди йдуть підказки** задає `tips.output` у `settings.yaml`: `window` (так у шаблоні),
   `chat` або `both` (коли ключа немає). Чат лишається запасним варіантом.
-- **Демо без дзвінка:** `python3 ~/work/Tools/live-transcriber/bin/demo_prompter.py`
+- **Демо без дзвінка:** `python3 ~/code/Tools/live-transcriber/bin/demo_prompter.py`
   відкриває справжнє вікно зі сценарієм дзвінка (близько 2 хвилин). `bin/prompter --demo`
   показує лише три статичні підказки.
 
@@ -866,7 +866,7 @@ ACME-123?"). Скіл відповідає коротко з брифу і тр�
 Важливо (скіл): **закриття Zoom/Meet запис не зупиняє** (застосунок зупиняється сам, див. "Зупинити дзвінок, коли мітинг закінчився"). Інструмент далі слухає системний звук
 (музику, відео). Треба один із трьох способів вище.
 
-Вручну без скіла: `touch ~/work/Tools/live-transcriber/control/stop`.
+Вручну без скіла: `touch ~/code/Tools/live-transcriber/control/stop`.
 
 ### 6.1 Продовжити завершений дзвінок (застосунок)
 
@@ -1058,7 +1058,7 @@ Meeting Notes через API не записуються: специфікаці
 | `lt start` пише `BUSY` | Пишеться інший проєкт. Спершу зупини його (`lt stop`); скіл ніколи не змішує два дзвінки |
 | `@@STATUS stale` | Записувач перестав оновлювати `status.json` (закрили вікно Terminal, Мак заснув, збій). `lt status` і кінець `logs/transcriber.log` скажуть, що саме |
 | Дві сторінки одного мітингу в Meetings DB | Стара версія скіла створила сторінку, не пошукавши сторінку Notion AI. Поточні шукають спершу; один раз злий дві вручну |
-| Випадково закрив вікно-суфлер під час дзвінка | Напиши в чат "відкрий суфлер" або `touch ~/work/Tools/live-transcriber/control/prompter`. Воно відкриється за секунду з усіма підказками від початку; запис увесь час тривав |
+| Випадково закрив вікно-суфлер під час дзвінка | Напиши в чат "відкрий суфлер" або `touch ~/code/Tools/live-transcriber/control/prompter`. Воно відкриється за секунду з усіма підказками від початку; запис увесь час тривав |
 | Вікно-суфлер не відкрилось | `bin/prompter` не зібраний: перезапусти `install.sh` і подивись блок `build prompter` у `logs/install.log`; помилки запуску в `logs/prompter.log`. Підказки тим часом ідуть у чат |
 | Вікно видно учасникам під час демонстрації всього екрана | Програма для дзвінків захоплює екран способом, що ігнорує `sharingType = none`. Показуй окреме вікно чи вкладку замість усього екрана або згорни суфлер на час демонстрації |
 | `start.json` лежить, а запис за 60 с не стартує | LaunchAgent не завантажений або інсталяцію не запускали. `launchctl list \| grep live-transcriber`; якщо порожньо, запусти `install.sh`. Скіл у такому разі перейменовує файл на `start.json.pending`, щоб запис не стартував несподівано пізніше |
@@ -1115,7 +1115,7 @@ judge.send_scores`), Pacenote отримуватиме лише оцінки у 
 ## 12. Чекліст для колеги
 
 1. Мак на Apple Silicon, macOS 14.2+, Python 3.10+, Xcode CLT.
-2. `recorder` → `~/work/Tools/live-transcriber`, `bash install.sh`, обидва
+2. `recorder` → `~/code/Tools/live-transcriber`, `bash install.sh`, обидва
    дозволи для Terminal, у `install.log` обидва піки більші за нуль.
 3. Скіл `live-tips` з релізу (разом з папкою `references/`), заповнений
    `live-tips/settings.yaml`, зокрема `user.name_aliases`.

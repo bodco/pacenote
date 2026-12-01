@@ -7,7 +7,7 @@ the interaction with Whisper (MLX) running at the same time: ASR time per segmen
 embeddings, and embedding latency alone vs with ASR.
 
   python -m livetips_m0.embed_bench --texts runs/sem/candidates.jsonl --onnx-dir models/bge-m3-onnx \
-      --whisper-python ~/work/Tools/live-transcriber/.venv/bin/python --out runs/bench
+      --whisper-python ~/code/Tools/live-transcriber/.venv/bin/python --out runs/bench
 """
 import argparse
 import json
