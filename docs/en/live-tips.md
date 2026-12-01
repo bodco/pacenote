@@ -4781,7 +4781,25 @@ the `follow_up` words), and no real line after it, yours and your teammates' inc
 other side's lines count toward the 2 lines, the phrase and the new question. A tip within 20 s, a first line already on screen,
 warnings and tips on your own line are never dropped this way. A phrase right after a negation such as "not", "never" or "не" ("We are
 not moving on yet") does not count. The rule compares words, so the same subject in other words ("Let us talk about
-money" after a pricing tip) still counts as a new one; that is why it is off. `latency_audit` reports HELP NOW from the moment the engine reads the press to the
+money" after a pricing tip) still counts as a new one; that is why it is off. Since PB-139 a meaning check stands
+between the words and the drop (`rules/diet.yaml > moved_on > meaning`, on by default, acts only when the rule is on):
+the built-in local embedding model (bge-m3 on your Mac, no API cost, nothing leaves the Mac) compares the tip's topic,
+gist and line with each real line after it, and one line at or above `same_topic_min` keeps the tip as the same
+subject in other words. When the model does not answer within `timeout_s` (0.5 s per check, the engine does not wait
+longer), the tip is kept too: the check never drops a tip. The timing row of a judged tip carries `moved_on_meaning` (verdict, similarity, time in ms).
+`python -m livetips_m0.moved_on_bench` on the labeled cases in
+`Fixtures/moved-on-cases.jsonl` with the real model reports false drops (same subject, dropped), late tips kept
+(EN apart from UK, and the first 16 cases apart from the 32 added later) and the check's time p50 and p95. False drops
+are counted on labeled cases only, because replays carry no labels. Measured on bge-m3 int8 (48 cases, 24 same
+subject and 24 moved on): a threshold of 0.6 dropped 23 same-subject tips; 0.5, the best value on the first 16 cases,
+dropped 9 of the 16 same-subject cases added later; 0.4 dropped none and kept 10 of the 24 tips whose talk had moved
+on. A check takes 78.5 ms p50 and 104.8 ms p95 (model in process, `--model-dir`, no HTTP), none over 0.5 s. So
+`same_topic_min` is 0.4, picked on all 48 cases: no unseen case is left to confirm it. The two labels overlap in
+similarity (same subject 0.437 to 0.624, moved on 0.271 to 0.531) and the cases are hand-written, not real calls, so
+the rule stays off. Replays carry no labels: with `--timing` and the timing files of replays run with
+the rule on (`python -m livetips_m0.replay --moved-on`, `run.json` says `moved_on`), it reports checks per call hour
+(hours added up per file), their verdicts (same, moved, unavailable: the model was down or late) and their live time
+p50 and p95. Cost per call hour is $0 (local model). `latency_audit` reports HELP NOW from the moment the engine reads the press to the
 answer written for the window, as p50 and p95, per route (card, model), with the 2 s target for card answers; the
 model's answer that replaces a card is reported apart (update, without the presses where the model kept the card)
 and is not counted as a second press. The time
