@@ -65,6 +65,13 @@ public enum EvidenceLive {
               let s = String(data: d, encoding: .utf8) else { return [] }
         return ["--evidence", s]
     }
+
+    /// PB-54/PB-155: the live tips engine gets `LT_SUPPORT_DIR` from `AppPaths.support` only when `sidecarBlock`
+    /// turned project memory on in `sidecar-config.json`, so it opens `<support>/evidence/<uid>.sqlite` even when
+    /// `LT_AI_STATE` points to a work folder.
+    public static func env(_ e: inout [String: String], sidecarConfig: [String: Any], support: String) {
+        EvidencePrep.env(&e, on: sidecarConfig["evidence"] != nil, support: support)
+    }
 }
 
 /// `call-active.json` in the state folder next to ai-routes.json (spec section 8.5): written at call start, removed

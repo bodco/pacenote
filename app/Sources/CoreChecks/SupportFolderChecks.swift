@@ -57,13 +57,49 @@ func supportFolderPB155() {
                "PB-155: set.settingsSaveAutomaticallyAnd (\(lang)) renders the right folder per bundle id")
     }
 
+    // Live tips engine environment passes SupportFolder.url only when EvidenceLive.sidecarBlock turned memory on
+    var reg = ProjectRegistry()
+    var withMemory = Project(name: "Northpoint", slug: "northpoint", root: "/w/Northpoint")
+    withMemory.evidenceUid = "uid-n"
+    reg.projects = [withMemory, Project(name: "Globex", slug: "globex", root: "/w/Globex")]
+    let workState = "/Users/example/work/Tools/LiveTips/state/ai-routes.json"
+    for (bundleID, expectedFolder) in [("io.github.bodco.pacenote", "LiveTips-pacenote"),
+                                       (SupportFolder.defaultBundleID, "LiveTips")] {
+        let support = SupportFolder.url(applicationSupport: base, bundleID: bundleID, envDir: nil).path
+        var scOn: [String: Any] = ["variant": "app"]
+        if let ev = EvidenceLive.sidecarBlock(flagOn: true, registry: reg, root: "/w/Northpoint") {
+            for (k, v) in ev { scOn[k] = v }
+        }
+        var envOn = ["LT_AI_STATE": workState]
+        EvidenceLive.env(&envOn, sidecarConfig: scOn, support: support)
+        expect(envOn["LT_SUPPORT_DIR"] == "/Users/example/Library/Application Support/\(expectedFolder)"
+               && envOn["LT_AI_STATE"] == workState,
+               "PB-155: EvidenceLive.env sets LT_SUPPORT_DIR to \(expectedFolder) when project memory is on")
+    }
+    var scOff: [String: Any] = ["variant": "app"]
+    if let ev = EvidenceLive.sidecarBlock(flagOn: false, registry: reg, root: "/w/Northpoint") {
+        for (k, v) in ev { scOff[k] = v }
+    }
+    var envOff = ["LT_AI_STATE": workState]
+    EvidenceLive.env(&envOff, sidecarConfig: scOff, support: "/Users/example/Library/Application Support/LiveTips-pacenote")
+    expect(envOff["LT_SUPPORT_DIR"] == nil && envOff["LT_AI_STATE"] == workState,
+           "PB-155: EvidenceLive.env leaves env unchanged when project memory is off")
+    var scNoUid: [String: Any] = ["variant": "app"]
+    if let ev = EvidenceLive.sidecarBlock(flagOn: true, registry: reg, root: "/w/Globex") {
+        for (k, v) in ev { scNoUid[k] = v }
+    }
+    var envNoUid = ["LT_AI_STATE": workState]
+    EvidenceLive.env(&envNoUid, sidecarConfig: scNoUid, support: "/Users/example/Library/Application Support/LiveTips-pacenote")
+    expect(envNoUid["LT_SUPPORT_DIR"] == nil && envNoUid["LT_AI_STATE"] == workState,
+           "PB-155: EvidenceLive.env leaves env unchanged when project has no evidenceUid")
+
     // Structural wiring invariants (LiveTips is an executable target so CoreChecks cannot import it directly)
     let callEngineSrc = (try? String(contentsOf: repo.appendingPathComponent("app/Sources/LiveTips/CallEngine.swift"), encoding: .utf8)) ?? ""
     if let liveStart = callEngineSrc.range(of: "\"-m\", \"livetips_m0.live\""),
        let liveEnd = callEngineSrc.range(of: "p.environment = env", range: liveStart.upperBound..<callEngineSrc.endIndex) {
         let liveLaunchBlock = callEngineSrc[liveStart.lowerBound..<liveEnd.upperBound]
-        expect(liveLaunchBlock.contains("EvidencePrep.env(") && liveLaunchBlock.contains("AppPaths.support"),
-               "PB-155: CallEngine live tips launch passes AppPaths.support through EvidencePrep.env")
+        expect(liveLaunchBlock.contains("EvidenceLive.env(") && liveLaunchBlock.contains("AppPaths.support"),
+               "PB-155: CallEngine live tips launch passes AppPaths.support through EvidenceLive.env")
     } else {
         expect(false, "PB-155: CallEngine live tips launch block found")
     }
