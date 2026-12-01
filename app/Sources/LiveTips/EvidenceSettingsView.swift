@@ -14,7 +14,7 @@ struct ProjectMemorySection: View {
     @State private var deletingOrphans = false              // spec section 13.4: orphan stores go only after the PM confirms (inline)
 
     /// 0.28.0 (release): the section and its switch show also with the flag off, so project memory can be turned on
-    /// here (turning it on is the consent) and back on after it was turned off.
+    /// here and back on after it was turned off. PB-158 (owner 01.12): on by default, this switch turns it off.
     static func visible(_ c: AppConfig) -> Bool { true }
 
     private var prefs: Binding<EvidencePrefs> {

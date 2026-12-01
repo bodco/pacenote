@@ -5,7 +5,17 @@ import LiveTipsCore
 func evidenceS5PB88() {
     // 1. Flag off: nothing in config.json or projects.json changes, the setting is hidden, the AI picker keeps three jobs
     var cfg = AppConfig()
-    expect(!EvidenceFlag.on(cfg), "S5: the flag is off by default")
+    // PB-158 (owner 01.12): on by default; a missing key reads as on and is written once, an explicit false stays off
+    expect(EvidenceFlag.on(cfg), "PB-158: the flag is on by default")
+    var def = AppConfig()
+    expect(EvidenceFlag.applyDefault(&def) && def.features == ["evidence_store": true], "PB-158: the default is written once into config.json")
+    expect(!EvidenceFlag.applyDefault(&def), "PB-158: the default is not written twice")
+    var offCfg = AppConfig()
+    EvidenceFlag.set(&offCfg, on: false)
+    expect(!EvidenceFlag.applyDefault(&offCfg) && !EvidenceFlag.on(offCfg), "PB-158: a PM who turned it off stays off")
+    if let d = try? JSONEncoder().encode(offCfg), let back = try? JSONDecoder().decode(AppConfig.self, from: d) {
+        expect(!EvidenceFlag.on(back), "PB-158: off survives a save and load")
+    } else { expect(false, "PB-158: config round trip with the flag off") }
     let cfgJSON = String(data: (try? JSONEncoder().encode(cfg)) ?? Data(), encoding: .utf8) ?? ""
     expect(!cfgJSON.contains("\"features\"") && !cfgJSON.contains("\"evidence\"") && !cfgJSON.contains("evidencePrefs"), "S5: flag off: config.json gets no features key and no evidence route")
     let p0 = Project(name: "Northpoint", slug: "northpoint", root: "/w/Northpoint")

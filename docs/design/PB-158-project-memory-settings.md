@@ -84,6 +84,8 @@ Percent: "1%" from 1 up, "0.4%" under 1. USD: "$0.02".
 
 ## Open for the owner
 
-- The switch stays off until the PM turns it on (0.28.0 decision: turning it on is the consent). AC1 says "with no
-  setting"; turning it on by default for everyone is a product decision this task does not take on its own.
+- Decided (owner 01.12, option b): project memory is on by default for everyone, also after an update for people who
+  never turned it on; this replaces the 0.28.0 rule "turning it on is the consent". The switch stays in Settings >
+  AI > Project memory and only turns it off; a PM who turned it off before stays off. Off still means nothing is
+  updated and nothing is sent (Delete memory removes what was kept). The privacy policy and the terms say what goes to the PM's own AI and how to turn it off.
 - The allowance numbers are provisional (see 4).

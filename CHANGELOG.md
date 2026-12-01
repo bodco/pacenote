@@ -17,7 +17,37 @@ Pacenote. Earlier versions are described in the commit messages and in
   menu (Update now, Delete memory, asked inline under the project) and the progress of an update; a visible line
   says which company gets a meeting's documents, or that they stay on this Mac; the ceiling fields, units and topic
   choices are gone, the rest is under Advanced, and the words index and indexing are no longer used. Problems are
-  said in plain words. The allowance numbers are provisional until the cost is measured.
+  said in plain words. The allowance numbers are provisional until the cost is measured. Project memory is now on by
+  default for everyone, also after an update for people who never turned it on (it used to be off until you turned
+  it on); if you turned it off before, it stays off. With it on, what goes out goes only to the AI you use (Claude,
+  ChatGPT, your API key) under your own account or key, never to Pacenote: the few documents found for a meeting,
+  read before its preparation, and the facts and quotes memory found, added to the preparation, tips and questions
+  that AI already gets; with the model on this Mac nothing leaves the Mac. To stop it, turn off Remember my projects
+  in Settings > AI > Project memory: then nothing is updated and nothing is sent (Delete memory removes what was
+  kept). The
+  privacy policy and the terms say the same.
+- **Live tips: the "moved on" rule now checks meaning, not only words (PB-139).** The rule that hides a late tip
+  when the talk has moved to another topic (still off by default, `rules/diet.yaml > moved_on`) used to treat the same
+  subject in other words ("Let us talk about money" after a pricing tip) as a new topic. Now, before it hides a tip,
+  the built-in local AI on your Mac compares the tip with what was said after it; if any line is still on the same
+  subject, the tip is shown. No API cost, nothing leaves the Mac, and if the local AI does not answer within half a
+  second the tip is shown at once, without waiting for it. The rule stays off until it is measured: a new bench
+  (`python -m livetips_m0.moved_on_bench`) counts wrongly hidden tips and late tips still shown on labeled cases, and
+  on replays run with the rule on (`python -m livetips_m0.replay --moved-on`) it counts checks per call hour, how
+  many found the local AI down or late, and the check's time. Its cost is zero (local model). Nothing changes in a
+  call while the rule is off. Measured on the real local AI with 48 labeled cases in English and Ukrainian: the first
+  threshold (0.6) would have hidden 23 of 24 same-subject tips; the new one (0.4) hides none of them and still hides
+  14 of the 24 tips whose talk really moved on, in about 0.1 s per check. The rule stays off: 0.4 was picked on these
+  same cases, and they are hand-written, not real calls.
+- **The agreement card reads only what the call notes recorded (PB-153).** With Agreement check on, the after-call
+  notes now record for each action item its kind (decision, assumption, target or proposal), the condition as said,
+  the due date and the transcript quote they rest on, and keep them in the commitments register. During a call the
+  check only compares these fields with what the other side says: no card from a misread word ("ask Mike if the
+  budget is approved", "середовищі", "четвертого", "by 3 decisions"). Items recorded before this version give no card.
+  A condition the notes wrote in another case or spacing than the action item still counts as that item's condition.
+  A proposal gets its own ready reply, and a date card shows the due date the notes recorded. A one-word condition
+  ("if approved") said again hides the card, and the recorded fields survive linking a task to one from an earlier
+  call and the same task kept in two registers. The setting and its default stay as they were.
 
 ## 0.28.0 (2026-11-30)
 

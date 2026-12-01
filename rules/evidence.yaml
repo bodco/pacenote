@@ -1,6 +1,6 @@
 # The evidence store's extraction contract (PB-52 GraphRAG G2, S3; docs/specs/PB-52-g2-evidence-store.md sections
 # 7.2, 8.3, 8.4, 8.6 and 9.1). Shared by the app's evidence worker (livetips_m0/evidence/extract.py) and the live-tips
-# skill (rules/generated/skill_evidence.md). Behind the flag evidence_store (off by default).
+# skill (rules/generated/skill_evidence.md). Behind the flag evidence_store (on by default since PB-158).
 schema_version: 1
 # Bumped when the prompt, the enums or a validation rule change. The extractor of a request is
 # "<rules_version>:<sha256 of the prompt prefix>:10", so a change sends every segment again (spec section 8.2).

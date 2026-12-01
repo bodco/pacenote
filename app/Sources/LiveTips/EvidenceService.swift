@@ -2,8 +2,8 @@ import AppKit
 import LiveTipsCore
 
 /// PB-52 G2 (S5): project memory, the app side (docs/specs/PB-52-g2-evidence-store.md, section 17 S5). Runs
-/// `python -m livetips_m0.evidence` for each project; the pure rules are LiveTipsCore/Evidence.swift. With the flag
-/// `evidence_store` off nothing here starts a process, writes a file or shows a row; the one exception is removing a
+/// `python -m livetips_m0.evidence` for each project; the pure rules are LiveTipsCore/Evidence.swift. The flag
+/// `evidence_store` is on by default since PB-158 (owner 01.12); turned off, nothing here starts a process, writes a file or shows a row; the one exception is removing a
 /// `call-active.json` left over from a time the flag was on.
 @MainActor
 final class EvidenceService: ObservableObject {
@@ -36,6 +36,9 @@ final class EvidenceService: ObservableObject {
     /// requests not yet applied are sent again and the idle check starts.
     func start() {
         Self.cleanCallActive()
+        // PB-158 (owner 01.12): on by default; the model's didSet saves config.json, so the engine sees it on too
+        var c = SettingsWindow.model.config
+        if EvidenceFlag.applyDefault(&c) { SettingsWindow.model.config = c }
         NotificationCenter.default.addObserver(forName: CallEngine.callEnded, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
                 Self.callEnded()

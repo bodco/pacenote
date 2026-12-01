@@ -10,7 +10,18 @@ import Foundation
 public enum EvidenceFlag {
     public static let key = "evidence_store"
 
-    public static func on(_ c: AppConfig) -> Bool { c.features?[key] == true }
+    /// PB-158 (owner 01.12): on by default. Only an explicit `false` (the PM turned it off) is off.
+    public static func on(_ c: AppConfig) -> Bool { c.features?[key] != false }
+
+    /// PB-158: writes the default (`true`) once when the key is missing, so the engine, which reads config.json and
+    /// treats a missing key as off, sees the same state as the app. An explicit `false` is never changed. Returns
+    /// whether the config changed (the caller saves it).
+    @discardableResult
+    public static func applyDefault(_ c: inout AppConfig) -> Bool {
+        guard c.features?[key] == nil else { return false }
+        set(&c, on: true)
+        return true
+    }
 
     /// Turning the flag off writes `false` and keeps any other flag; nothing else in the config changes.
     public static func set(_ c: inout AppConfig, on: Bool) {

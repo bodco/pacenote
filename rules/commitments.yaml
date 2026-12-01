@@ -6,7 +6,8 @@ format: >-
   JSON lines, append only. Each line is an event; the register is the events folded by id.
   Never rewrite or delete lines: a later event wins.
 events:
-  add: '{"v":1,"op":"add","id":"<id>","text":"<what, max 120 chars>","owner":"me|<name>","project":"<slug>","series":"<series key>","call":"<transcript file name>","t":"HH:MM:SS","created":"<ISO time>","due":"<day or date, or empty>","by":"app|skill|page","from":"<id of the item this one replaces, optional>","client":"<client, optional>","modality":"tentative, optional","kind":"decision|assumption|target, optional","condition":"<the condition said, optional>"}'
+  add: '{"v":1,"op":"add","id":"<id>","text":"<what, max 120 chars>","owner":"me|<name>","project":"<slug>","series":"<series key>","call":"<transcript file name>","t":"HH:MM:SS","created":"<ISO time>","due":"<day or date, or empty>","by":"app|skill|page","from":"<id of the item this one replaces, optional>","client":"<client, optional>","modality":"tentative, optional"}'
+  terms: '{"v":1,"op":"terms","id":"<id>","at":"<ISO time>","source":"notes","kind":"decision|assumption|target|proposal or empty","condition":"<the condition as said, or empty>","due_date":"<YYYY-MM-DD or empty>","quote":"<the transcript words it rests on>"}'
   done: '{"v":1,"op":"done","id":"<id>","at":"<ISO time>","source":"manual|detected|notion","call":"<transcript file name, when closed on a call>"}'
   reopen: '{"v":1,"op":"reopen","id":"<id>","at":"<ISO time>"}'
   drop: '{"v":1,"op":"drop","id":"<id>","at":"<ISO time>"}'
@@ -37,7 +38,8 @@ identity: >-
   same explicit reference ("item 13", "task #13", "пункт 13"; a bare "#1" is not one) for the same person in the same
   project AND the same known client. An item's client is read from every mention joined into it, not only the
   oldest one: an item that holds an Acme mention is Acme's, and one that holds mentions of two clients takes no
-  automatic link to a named client. Then the register appends op same: the older item keeps its id, owner and status,
+  automatic link to a named client. Then the register appends op same: the older item keeps its id, owner and status
+  (and takes the newer one's agreement terms when it has none, PB-153),
   the newer id stays its alias, every event on either id applies to the one item, and its history lists every call
   that mentioned it. 3) Otherwise it is only a suggestion ("Looks like the task from 12.11, is it the same?"): the same
   reference or a similar task of the same person from an earlier call of the same client, or of the same meeting
@@ -89,43 +91,34 @@ model_rule_not_commitments: >-
   "I sent the list", "передав доступи", "did the release" are not actions or theirs; when such a report is about an
   OPEN COMMITMENT, it goes to done_commitments instead. "I will finish it on prod tomorrow" / "Завтра закінчу на проді"
   is a commitment with its due date.
-model_rule_kind: >-
-  PB-149: an item of actions or theirs may also carry "kind": "decision" (agreed aloud as decided), "assumption" (what
-  both sides take as given) or "target" (a date or a goal we aim for, not promised), and "condition": the condition
-  said aloud for it, in the speaker's words ("if we get the API credentials", "якщо отримаємо доступи"). Only what was
-  said: no kind when unsure, never a condition nobody said.
 model_rule_done: >-
   done_commitments = ids of OPEN COMMITMENTS that someone said on this call are done, sent or finished
   ("done", "sent", "зроблено", "надіслав"), about that same item.
-kind_and_condition: >-
-  PB-149: the register keeps the kind and the condition of an agreement on its add, only when there is one (older lines
-  without them fold as before, an older app ignores the keys). The add carries the call picture's kind, and its
-  condition only when a line of the call says most of its words inside an explicit condition clause of that line.
-  When the register is read, an item without them
-  takes "target" from its own words when they aim ("we aim for Friday", "the target date is", "орієнтовно") and its
-  condition from its own "if ..." clause ("if", "provided", "as soon as", "once we", "once Mike", "якщо", "за умови",
-  "як тільки"); that reading is never written into the file. A hedge such as "if possible" or "якщо вийде", a
-  courtesy ("if it helps", "if you'd like", "if they are interested", "if time permits", "якщо хочете", "якщо буде
-  корисно"), an indirect question or a request (an ask or check verb anywhere before the "if" in its clause run:
-  "check if the export works", "ask Mike and Emily if the budget is approved", "let us know if ...", "уточни в Майка,
-  якщо ..."; "чи" is never a condition) and a frequency ("once a quarter") are no condition, in the
-  item's words, in the register's condition and in the call picture's (a real condition after a courtesy still
-  counts: "if it helps, once we get the API credentials"). When unsure, no condition.
+agreement_terms: >-
+  PB-153: with the Agreement check on, the after-call notes request (the one that writes the decisions and the action
+  items; callnotes --agreements) also writes ### Agreement terms: per action item its kind (decision, assumption,
+  target or proposal), the condition as said or none, the due date as YYYY-MM-DD or none (copied from a calendar of
+  the call day and the next 21 days), and the quote it rests on. The app keeps a line only when its quote is in the
+  transcript (case, spaces and quote marks aside), a kind outside the four is none and a due that is not a real date
+  is none; the section never stays in the notes file. Each goes onto its register item as op terms, only when it
+  changed (the latest wins). No regular expression decides a kind or a condition; the call picture is not asked for
+  them. Records without terms (older ones, or a kind or condition on an add line from PB-149) stay readable and never
+  give a card.
 agreement_check: >-
   PB-149: during the call, a line of the other side that holds us to an agreement or a date ("we agreed", "you
   promised", "you said", "by Friday", "домовились", "обіцяли", "до п'ятниці") is looked up in the register items
   read at the call start (open, proposals and done; no model call, no file read per line). It reads every register
   of the project, live/commitments.jsonl and each call folder's live/<YYYY-MM-DD>-<slug>/commitments.jsonl, each
-  folded on its own and merged by id (an item done or dropped in any copy is done); copies of the same agreement
+  folded on its own and merged by id (an item done or dropped in any copy is done, the notes' terms come from a copy that has them); copies of the same agreement
   recorded on two calls (other ids, the same owner, client and content words, no other day, condition or kind) are
-  one item: one copy kept whole (the earliest with a condition, else with a day, else the earliest), a close in any
+  one item: one copy kept whole (the earliest with a condition, else with a day, else with a kind, else the earliest), a close in any
   copy wins; where a call writes is unchanged. One quiet card "Possible
   mismatch with what was agreed" only when one item is clearly about it (two content words in common and half of the
-  item's; two items as close give no card) and the register says otherwise: its condition was not said and is not
-  known as met, it was a target or a proposal while the line says it was agreed, or it names another day of the same
-  kind (a weekday against a weekday, a date against a date; a slash date "12/5" keeps both readings, month/day
-  and day/month, a dotted one is day.month, and two dates differ only when no reading
-  matches). Weekdays and months are whole words from a closed list of forms, never a prefix: Ukrainian weekdays in
+  item's; two items as close give no card) and its recorded terms (agreement_terms, PB-153) say otherwise: the
+  condition was not said and is not known as met, the kind is target or proposal while the line says it was agreed,
+  or the line names another day than the due date (a weekday that is not the due date's weekday, a date with no
+  reading equal to it; a slash date "12/5" keeps both readings, month/day and day/month, a dotted one is day.month).
+  An item without terms gives no card. Weekdays and months are whole words from a closed list of forms, never a prefix: Ukrainian weekdays in
   their deadline cases (середа, середу, середи, середою; четвер, четверга, четвергу, четвергом; п'ятниця with any
   apostrophe or none; and so on), English full month names and standard abbreviations followed by a day number or
   "the" ("December 3", "Dec. 3rd", "May the 5th"), a day first only before a full name other than May or with "of"
@@ -147,8 +140,11 @@ agreement_check: >-
   are confusing" is about a discount). A clause with no topic of its own ("you promised them", "as agreed") reads its
   sentence; an item named in one sentence and held in the next gives no card, and a run-on with no punctuation stays
   one clause. An item is matched on
-  its words outside its own "if" clause; a condition said anywhere in the line means no condition card. A condition from the call picture is written only when one line of
-  the call says 2+ of its content words and most of them. No card when it matches, when nothing is found or the item
+  its words outside its recorded condition (found in its text as the same words in a row, case, spaces and
+  punctuation aside, its leading words dropped one at a time while two content words are left, so "once we get the
+  API credentials" holds "if we get the API credentials"); the condition's own words said anywhere in the line mean no condition card. A target or a
+  proposal has its own reply ("as a target" or "as a proposal, not a firm promise"), and a date card shows the due
+  date the notes recorded when the item has no due of its own. No card when it matches, when nothing is found or the item
   is done; never a condition the register does not hold. Two cards about different items are not a repeat of each
   other (the gist and the phrase repeat filters skip them). Never another
   client's agreement: an item of a known client counts only on that client's call, and with the call's client not
@@ -156,8 +152,8 @@ agreement_check: >-
   cuts is left out whole, the facts stay) and the tip frequency (Off: no card), and comes at most once per item a
   call. On by default in the app (owner 29.11): the app sends agreement_check true from Settings > AI > Tips >
   Agreement check unless turned off; when the key is missing from the engine config the engine default stays false.
-  When false, there is no index, the call picture is not asked for a kind or a condition and none is written to the
-  register.
+  When false, there is no index and the after-call notes write no terms (the call picture is never asked for a kind
+  or a condition).
 closing: >-
   A detected close is only a proposal: the window shows a quiet card "Done? <item>" with Mark done;
   only the PM's click closes it (done, source detected). Nothing closes by itself.
