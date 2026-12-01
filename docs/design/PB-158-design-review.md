@@ -2,35 +2,35 @@
 
 ## Screenshots
 
-Not judged. `~/code/Bodco/Pacenote/private/team/shots/` is not readable from this worktree session. Listing is blocked, and Glob finds no PNG for PB-158 under it or in the worktree. I have not seen the gate screenshots or diffs, so the visual states below are unverified.
+Not judged. `~/code/Bodco/Pacenote/private/team/shots/` has no PNG I can reach from this session. Glob returns nothing under it, and `Read` on the folder only says it is a directory. I have not seen the gate screenshots or diffs, so every visual state below is unverified.
 
-## Review from the spec and the SwiftUI source
-
-Compared `docs/design/PB-158-project-memory-settings.md` with `EvidenceSettingsView.swift` and the i18n strings.
+## Review from the spec and the SwiftUI source (HEAD e8d1ed2)
 
 | Owner rule | Result |
 |---|---|
-| Square buttons | No custom shapes or button styles in the diff (no `cornerRadius`, `Capsule` or `RoundedRectangle`). Standard buttons are used. Not confirmed visually. |
-| No NSAlert | No NSAlert in the code. Delete confirmations use SwiftUI `.confirmationDialog` (lines 71 and 74), which macOS can draw as an alert-style sheet. Check this in the screenshot. |
-| No red for actions | `Button(..., role: .destructive)` is used for "Delete memory" (line 72) and "Delete them" (line 75). It is used inside a menu and a confirmation dialog. On macOS this can draw red text. Check this in the screenshot. |
-| US example names | Checks use Northpoint and Globex. Both are fine. |
+| Square buttons | No `cornerRadius`, `Capsule` or custom button style in `EvidenceSettingsView.swift`. Standard buttons only. Not confirmed visually. |
+| No NSAlert | Fixed. No `.confirmationDialog`, `.alert` or NSAlert remains. Delete confirmations are now inline (`confirmRow`, lines 101 and 147): the question, a plain button and Cancel. |
+| No red for actions | Fixed. No `.destructive` role and no `.red` in the file. Not confirmed visually. |
+| US example names | Northpoint and Globex in the checks. Fine. |
 | EN/UK | The spec copy table has both languages. A CoreChecks check bans "index" in `mem.*` strings. |
+
+The previous round's blockers 2 and 3 are closed in code. Blocker 1 (no screenshots) is still open.
 
 ## Layout against the mockup
 
-- The spec drops the three ceiling fields, Topic summaries, the cost-range consent line and "Index now". This is simpler and fits the owner's 30.11 request.
+- The spec drops the three ceiling fields, Topic summaries, the cost-range consent line and "Index now". This is simpler and matches the owner's 30.11 request.
 - The collapsed Projects and Advanced groups keep the block short.
-- States not verified without screenshots:
+- The "where documents go" line is now visible (latest commit). Its wording and wrap are unchecked.
+- Not verified without screenshots:
   - an empty list (0 projects)
   - a long project name or long UK strings (for example `mem.err.read`) in a narrow window
   - dark mode
   - the orphans line
+  - the inline confirm row at narrow width (question text plus two buttons)
 
 ## Verdict
 
 Verdict: CHANGES
 
 Blocking:
-1. The gate screenshots could not be read, so I could not check the visual states (long text, narrow window, dark mode, empty list). Re-run the review with `shots/` accessible.
-2. In the screenshots, check that `.destructive` does not show as red text on "Delete memory" or "Delete them". If it does, use a neutral role.
-3. In the screenshots, check that `.confirmationDialog` does not look like an NSAlert. If it does, use an inline confirm.
+1. I could not open the gate screenshots, so the visual states (long text, narrow window, dark mode, empty list, inline confirm row) are unchecked. Re-run this review with the newest gate folder readable. If it shows no problems, the verdict becomes PASS.
