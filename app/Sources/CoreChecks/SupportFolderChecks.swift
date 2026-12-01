@@ -53,8 +53,16 @@ func supportFolderPB155() {
                "PB-155: set.settingsSaveAutomaticallyAnd (\(lang)) uses {folder} placeholder instead of hardcoded LiveTips")
         let renderedOwn = text.replacingOccurrences(of: "{folder}", with: SupportFolder.name(bundleID: "io.github.bodco.pacenote"))
         let renderedDefault = text.replacingOccurrences(of: "{folder}", with: SupportFolder.name(bundleID: SupportFolder.defaultBundleID))
-        expect(renderedOwn.contains("Application Support/LiveTips-pacenote") && renderedDefault.contains("Application Support/LiveTips"),
-               "PB-155: set.settingsSaveAutomaticallyAnd (\(lang)) renders the right folder per bundle id")
+        let hasExactFolder: (String, String) -> Bool = { rendered, folder in
+            guard let r = rendered.range(of: "Application Support/\(folder)") else { return false }
+            if r.upperBound == rendered.endIndex { return true }
+            let next = rendered[r.upperBound]
+            return !next.isLetter && !next.isNumber && next != "-" && next != "_"
+        }
+        expect(hasExactFolder(renderedOwn, "LiveTips-pacenote") && !renderedOwn.contains("{folder}")
+               && hasExactFolder(renderedDefault, "LiveTips") && !renderedDefault.contains("Application Support/LiveTips-")
+               && !renderedDefault.contains("{folder}"),
+               "PB-155: set.settingsSaveAutomaticallyAnd (\(lang)) renders the exact folder per bundle id")
     }
 
     // Live tips engine environment passes SupportFolder.url only when EvidenceLive.sidecarBlock turned memory on
@@ -94,18 +102,29 @@ func supportFolderPB155() {
            "PB-155: EvidenceLive.env leaves env unchanged when project has no evidenceUid")
 
     // Structural wiring invariants (LiveTips is an executable target so CoreChecks cannot import it directly)
+    let stripLineComments: (Substring) -> String = { block in
+        block.split(separator: "\n", omittingEmptySubsequences: false).map { line -> Substring in
+            if let c = line.range(of: "//") { return line[..<c.lowerBound] }
+            return line
+        }.joined(separator: "\n")
+    }
     let callEngineSrc = (try? String(contentsOf: repo.appendingPathComponent("app/Sources/LiveTips/CallEngine.swift"), encoding: .utf8)) ?? ""
     if let liveStart = callEngineSrc.range(of: "\"-m\", \"livetips_m0.live\""),
        let liveEnd = callEngineSrc.range(of: "p.environment = env", range: liveStart.upperBound..<callEngineSrc.endIndex) {
-        let liveLaunchBlock = callEngineSrc[liveStart.lowerBound..<liveEnd.upperBound]
-        expect(liveLaunchBlock.contains("EvidenceLive.env(") && liveLaunchBlock.contains("AppPaths.support"),
-               "PB-155: CallEngine live tips launch passes AppPaths.support through EvidenceLive.env")
+        let liveLaunchCode = stripLineComments(callEngineSrc[liveStart.lowerBound..<liveEnd.upperBound])
+        let callsEvidenceLive = liveLaunchCode.split(separator: "\n").contains { line in
+            line.contains("EvidenceLive.env(") && line.contains("support: AppPaths.support.path")
+        }
+        expect(callsEvidenceLive,
+               "PB-155: CallEngine live tips launch passes AppPaths.support.path through EvidenceLive.env")
     } else {
         expect(false, "PB-155: CallEngine live tips launch block found")
     }
     let settingsSrc = (try? String(contentsOf: repo.appendingPathComponent("app/Sources/LiveTips/SettingsView.swift"), encoding: .utf8)) ?? ""
-    expect(settingsSrc.contains("SupportFolder.name(") && settingsSrc.contains("SupportFolder.url(")
-           && settingsSrc.contains("set.settingsSaveAutomaticallyAnd"),
+    let settingsCode = stripLineComments(settingsSrc[...])
+    expect(settingsCode.contains("SupportFolder.name(bundleID: Bundle.main.bundleIdentifier)")
+           && settingsCode.contains("SupportFolder.url(")
+           && settingsCode.contains("L(\"set.settingsSaveAutomaticallyAnd\", [\"folder\": AppPaths.folderName])"),
            "PB-155: SettingsView resolves AppPaths and footer folder through SupportFolder")
 
     // No non-comment hard-coded "Application Support/LiveTips" in Swift sources outside the one intentional
