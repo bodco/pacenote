@@ -210,9 +210,30 @@ def measure(name: str, root: Path, st=None) -> dict:
         st.close()
 
 
+def files_changed_by_day(root: Path, days: int = 7, today: dt.date = None) -> dict:
+    """Files of the project folder last modified on each of the last `days` days before `today` (modification date
+    only: a file changed on two days counts on the later one). Hidden folders are skipped; names are not kept."""
+    today = today or dt.date.today()
+    lo = today - dt.timedelta(days=days)
+    by = {(lo + dt.timedelta(days=i)).isoformat(): 0 for i in range(days)}
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+        for f in filenames:
+            if f.startswith("."):
+                continue
+            try:
+                day = dt.date.fromtimestamp(os.stat(os.path.join(dirpath, f)).st_mtime).isoformat()
+            except OSError:
+                continue
+            if day in by:
+                by[day] += 1
+    return {"by_day": by, "mean": round(sum(by.values()) / days, 1)}
+
+
 def size(root: str = "") -> dict:
     if root:
-        return {"given": measure("given", Path(root).expanduser().resolve())}
+        p = Path(root).expanduser().resolve()
+        return {"given": dict(measure("given", p), files_changed_by_day=files_changed_by_day(p))}
     head = git("rev-parse", "--short", "HEAD").strip()
     snap = RUNS / "repo"
     export("HEAD", snap)
