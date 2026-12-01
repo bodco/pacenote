@@ -160,15 +160,19 @@ func supportFolderPB155() {
         return out
     }
     let scanSupportPaths: (String, String) -> (hardcoded: [String], sawSharedLock: Bool, directAppSupport: [String]) = { rel, text in
+        let codeLines = text.split(separator: "\n", omittingEmptySubsequences: false).map(stripCodeOnly)
+        let fileHasAppSupport = codeLines.contains {
+            $0.contains(".applicationSupportDirectory") || $0.contains("Application Support\"") || $0.contains("Application Support/\"")
+        }
         var bad: [String] = []
         var sawLock = false
         var direct: [String] = []
-        for (idx, line) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
-            let code = stripCodeOnly(line)
+        for (idx, code) in codeLines.enumerated() {
             if code.trimmingCharacters(in: .whitespaces).isEmpty { continue }
             let hasLiteral = code.contains("Application Support/LiveTips")
             let hasSplitAppSupport = code.contains("Application Support\"") || code.contains("Application Support/\"")
-            let hasSplitLiveTips = code.range(of: splitLiveTipsPattern, options: .regularExpression) != nil
+            let hasLiveTipsAppend = code.range(of: splitLiveTipsPattern, options: .regularExpression) != nil
+            let hasSplitLiveTips = hasLiveTipsAppend && (fileHasAppSupport || code.lowercased().contains("support"))
             if hasLiteral || hasSplitAppSupport || hasSplitLiveTips {
                 if hasLiteral && !hasSplitAppSupport && !hasSplitLiveTips
                     && rel == sharedLockRel && code.contains("Application Support/LiveTips/call-locks") {
@@ -184,17 +188,27 @@ func supportFolderPB155() {
         return (bad, sawLock, direct)
     }
 
-    // Verify the scanner catches both literal and split-component paths, while allowing non-LiveTips and shared-lock paths
+    // Verify the scanner catches literal and split Application Support/LiveTips paths, while allowing Logs/Tools, Chrome and shared-lock paths
     expect(!scanSupportPaths("Foo.swift", #"let u = base.appendingPathComponent("Application Support/LiveTips")"#).hardcoded.isEmpty,
            "PB-155: scanner catches literal Application Support/LiveTips")
     expect(!scanSupportPaths("Foo.swift", #"let u = base.appendingPathComponent("Application Support").appendingPathComponent("LiveTips")"#).hardcoded.isEmpty,
            "PB-155: scanner catches split appendingPathComponent(Application Support) + appendingPathComponent(LiveTips)")
-    expect(!scanSupportPaths("Foo.swift", #"let u = base.appendingPathComponent("LiveTips", isDirectory: true)"#).hardcoded.isEmpty,
-           "PB-155: scanner catches standalone appendingPathComponent(LiveTips)")
-    expect(!scanSupportPaths("Foo.swift", #"let u = base.appending(component: "LiveTips")"#).hardcoded.isEmpty,
-           "PB-155: scanner catches URL.appending(component: LiveTips)")
+    expect(!scanSupportPaths("Foo.swift", #"let u = appSupport.appendingPathComponent("LiveTips", isDirectory: true)"#).hardcoded.isEmpty,
+           "PB-155: scanner catches appSupport.appendingPathComponent(LiveTips)")
+    expect(!scanSupportPaths("Foo.swift", #"let u = supportDir.appending(component: "LiveTips")"#).hardcoded.isEmpty,
+           "PB-155: scanner catches supportDir.appending(component: LiveTips)")
+    let multiLineAppSupport = """
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let u = base.appendingPathComponent("LiveTips")
+        """
+    expect(!scanSupportPaths("app/Sources/LiveTips/SettingsView.swift", multiLineAppSupport).hardcoded.isEmpty,
+           "PB-155: scanner catches appendingPathComponent(LiveTips) in a file using .applicationSupportDirectory")
     expect(!scanSupportPaths("Foo.swift", #"let u = home.appendingPathComponent("Library/Application Support")"#).hardcoded.isEmpty,
            "PB-155: scanner catches standalone Library/Application Support component")
+    expect(scanSupportPaths("Foo.swift", #"let u = logsDir.appendingPathComponent("LiveTips", isDirectory: true)"#).hardcoded.isEmpty,
+           "PB-155: scanner allows Logs path appendingPathComponent(LiveTips)")
+    expect(scanSupportPaths("Foo.swift", #"let u = toolsDir.appending(component: "LiveTips")"#).hardcoded.isEmpty,
+           "PB-155: scanner allows Tools path appending(component: LiveTips)")
     expect(scanSupportPaths("Foo.swift", #"let u = home.appendingPathComponent("Library/Application Support/Google/Chrome")"#).hardcoded.isEmpty,
            "PB-155: scanner allows Chrome path under Application Support")
     expect(scanSupportPaths("Foo.swift", #"let u = AppPaths.support // Application Support/LiveTips"#).hardcoded.isEmpty,
