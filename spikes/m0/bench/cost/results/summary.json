@@ -5,6 +5,123 @@
  },
  "local_tokens_per_second": 277,
  "rows": {
+  "owner project first read": {
+   "api": {
+    "parts": 1230,
+    "tokens_in": 5492643,
+    "tokens_out": 615000,
+    "pct_5h_per_request": 615.0,
+    "pct_5h_per_token": 97.7,
+    "usd_typical": 0.91,
+    "usd_cap": 1.83
+   },
+   "openai": {
+    "parts": 1230,
+    "tokens_in": 4738989,
+    "tokens_out": 615000,
+    "pct_5h_per_request": 615.0,
+    "pct_5h_per_token": 85.7,
+    "usd_typical": 0.82,
+    "usd_cap": 1.75
+   },
+   "codex": {
+    "parts": 1230,
+    "tokens_in": 4738989,
+    "tokens_out": 615000,
+    "pct_5h_per_request": 615.0,
+    "pct_5h_per_token": 85.7,
+    "usd_typical": null,
+    "usd_cap": null
+   },
+   "code": {
+    "parts": 1230,
+    "tokens_in": 5492643,
+    "tokens_out": 615000,
+    "pct_5h_per_request": 615.0,
+    "pct_5h_per_token": 97.7,
+    "usd_typical": null,
+    "usd_cap": null
+   },
+   "local_hours": 5.44
+  },
+  "owner project call day (1 call)": {
+   "api": {
+    "parts": 10.8,
+    "tokens_in": 68121,
+    "tokens_out": 5375,
+    "pct_5h_per_request": 5.4,
+    "pct_5h_per_token": 1.2,
+    "usd_typical": 0.01,
+    "usd_cap": 0.018
+   },
+   "openai": {
+    "parts": 10.8,
+    "tokens_in": 55610,
+    "tokens_out": 5375,
+    "pct_5h_per_request": 5.4,
+    "pct_5h_per_token": 1.0,
+    "usd_typical": 0.0086,
+    "usd_cap": 0.0167
+   },
+   "codex": {
+    "parts": 10.8,
+    "tokens_in": 55610,
+    "tokens_out": 5375,
+    "pct_5h_per_request": 5.4,
+    "pct_5h_per_token": 1.0,
+    "usd_typical": null,
+    "usd_cap": null
+   },
+   "code": {
+    "parts": 10.8,
+    "tokens_in": 68121,
+    "tokens_out": 5375,
+    "pct_5h_per_request": 5.4,
+    "pct_5h_per_token": 1.2,
+    "usd_typical": null,
+    "usd_cap": null
+   },
+   "local_hours": 0.06
+  },
+  "owner project last 7 days mean (calls)": {
+   "api": {
+    "parts": 3.6,
+    "tokens_in": 22397,
+    "tokens_out": 1786,
+    "pct_5h_per_request": 1.8,
+    "pct_5h_per_token": 0.4,
+    "usd_typical": 0.0033,
+    "usd_cap": 0.006
+   },
+   "openai": {
+    "parts": 3.6,
+    "tokens_in": 18309,
+    "tokens_out": 1786,
+    "pct_5h_per_request": 1.8,
+    "pct_5h_per_token": 0.3,
+    "usd_typical": 0.0028,
+    "usd_cap": 0.0055
+   },
+   "codex": {
+    "parts": 3.6,
+    "tokens_in": 18309,
+    "tokens_out": 1786,
+    "pct_5h_per_request": 1.8,
+    "pct_5h_per_token": 0.3,
+    "usd_typical": null,
+    "usd_cap": null
+   },
+   "code": {
+    "parts": 3.6,
+    "tokens_in": 22397,
+    "tokens_out": 1786,
+    "pct_5h_per_request": 1.8,
+    "pct_5h_per_token": 0.4,
+    "usd_typical": null,
+    "usd_cap": null
+   },
+   "local_hours": 0.02
+  },
   "repo first read": {
    "api": {
     "parts": 2856,
@@ -43,45 +160,6 @@
     "usd_cap": null
    },
    "local_hours": 13.4
-  },
-  "bench first read": {
-   "api": {
-    "parts": 61,
-    "tokens_in": 236147,
-    "tokens_out": 30500,
-    "pct_5h_per_request": 30.5,
-    "pct_5h_per_token": 4.3,
-    "usd_typical": 0.04,
-    "usd_cap": 0.09
-   },
-   "openai": {
-    "parts": 61,
-    "tokens_in": 209578,
-    "tokens_out": 30500,
-    "pct_5h_per_request": 30.5,
-    "pct_5h_per_token": 3.8,
-    "usd_typical": 0.04,
-    "usd_cap": 0.08
-   },
-   "codex": {
-    "parts": 61,
-    "tokens_in": 209578,
-    "tokens_out": 30500,
-    "pct_5h_per_request": 30.5,
-    "pct_5h_per_token": 3.8,
-    "usd_typical": null,
-    "usd_cap": null
-   },
-   "code": {
-    "parts": 61,
-    "tokens_in": 236147,
-    "tokens_out": 30500,
-    "pct_5h_per_request": 30.5,
-    "pct_5h_per_token": 4.3,
-    "usd_typical": null,
-    "usd_cap": null
-   },
-   "local_hours": 0.24
   },
   "repo median day (2026-11-23)": {
    "api": {
@@ -161,6 +239,45 @@
    },
    "local_hours": 3.16
   },
+  "bench first read": {
+   "api": {
+    "parts": 61,
+    "tokens_in": 236147,
+    "tokens_out": 30500,
+    "pct_5h_per_request": 30.5,
+    "pct_5h_per_token": 4.3,
+    "usd_typical": 0.04,
+    "usd_cap": 0.09
+   },
+   "openai": {
+    "parts": 61,
+    "tokens_in": 209578,
+    "tokens_out": 30500,
+    "pct_5h_per_request": 30.5,
+    "pct_5h_per_token": 3.8,
+    "usd_typical": 0.04,
+    "usd_cap": 0.08
+   },
+   "codex": {
+    "parts": 61,
+    "tokens_in": 209578,
+    "tokens_out": 30500,
+    "pct_5h_per_request": 30.5,
+    "pct_5h_per_token": 3.8,
+    "usd_typical": null,
+    "usd_cap": null
+   },
+   "code": {
+    "parts": 61,
+    "tokens_in": 236147,
+    "tokens_out": 30500,
+    "pct_5h_per_request": 30.5,
+    "pct_5h_per_token": 4.3,
+    "usd_typical": null,
+    "usd_cap": null
+   },
+   "local_hours": 0.24
+  },
   "bench call day (1.2 calls)": {
    "api": {
     "parts": 1.8,
@@ -199,84 +316,6 @@
     "usd_cap": null
    },
    "local_hours": 0.01
-  },
-  "one call, 45,000 chars": {
-   "api": {
-    "parts": 8,
-    "tokens_in": 48427,
-    "tokens_out": 4000,
-    "pct_5h_per_request": 4.0,
-    "pct_5h_per_token": 0.8,
-    "usd_typical": 0.01,
-    "usd_cap": 0.01
-   },
-   "openai": {
-    "parts": 8,
-    "tokens_in": 41029,
-    "tokens_out": 4000,
-    "pct_5h_per_request": 4.0,
-    "pct_5h_per_token": 0.7,
-    "usd_typical": 0.01,
-    "usd_cap": 0.01
-   },
-   "codex": {
-    "parts": 8,
-    "tokens_in": 41029,
-    "tokens_out": 4000,
-    "pct_5h_per_request": 4.0,
-    "pct_5h_per_token": 0.7,
-    "usd_typical": null,
-    "usd_cap": null
-   },
-   "code": {
-    "parts": 8,
-    "tokens_in": 48427,
-    "tokens_out": 4000,
-    "pct_5h_per_request": 4.0,
-    "pct_5h_per_token": 0.8,
-    "usd_typical": null,
-    "usd_cap": null
-   },
-   "local_hours": 0.05
-  },
-  "one call, 60,000 chars": {
-   "api": {
-    "parts": 11,
-    "tokens_in": 65837,
-    "tokens_out": 5500,
-    "pct_5h_per_request": 5.5,
-    "pct_5h_per_token": 1.1,
-    "usd_typical": 0.01,
-    "usd_cap": 0.02
-   },
-   "openai": {
-    "parts": 11,
-    "tokens_in": 55835,
-    "tokens_out": 5500,
-    "pct_5h_per_request": 5.5,
-    "pct_5h_per_token": 1.0,
-    "usd_typical": 0.01,
-    "usd_cap": 0.02
-   },
-   "codex": {
-    "parts": 11,
-    "tokens_in": 55835,
-    "tokens_out": 5500,
-    "pct_5h_per_request": 5.5,
-    "pct_5h_per_token": 1.0,
-    "usd_typical": null,
-    "usd_cap": null
-   },
-   "code": {
-    "parts": 11,
-    "tokens_in": 65837,
-    "tokens_out": 5500,
-    "pct_5h_per_request": 5.5,
-    "pct_5h_per_token": 1.1,
-    "usd_typical": null,
-    "usd_cap": null
-   },
-   "local_hours": 0.06
   }
  },
  "days": [
@@ -345,6 +384,19 @@
   }
  ],
  "median_day_parts": 288,
+ "owner_tokens_in_split": {
+  "text": 817413,
+  "catalog": 2460000,
+  "prefix": 2215230
+ },
+ "owner_research_share": {
+  "documents": 181,
+  "documents_total": 202,
+  "parts": 1151,
+  "parts_total": 1230,
+  "text_tokens": 694183,
+  "text_tokens_total": 817413
+ },
  "repo_tokens_in_split": {
   "text": 2924803,
   "catalog": 5712000,
