@@ -18,6 +18,15 @@ Pacenote. Earlier versions are described in the commit messages and in
   threshold (0.6) would have hidden 23 of 24 same-subject tips; the new one (0.4) hides none of them and still hides
   14 of the 24 tips whose talk really moved on, in about 0.1 s per check. The rule stays off: 0.4 was picked on these
   same cases, and they are hand-written, not real calls.
+- **The agreement card reads only what the call notes recorded (PB-153).** With Agreement check on, the after-call
+  notes now record for each action item its kind (decision, assumption, target or proposal), the condition as said,
+  the due date and the transcript quote they rest on, and keep them in the commitments register. During a call the
+  check only compares these fields with what the other side says: no card from a misread word ("ask Mike if the
+  budget is approved", "середовищі", "четвертого", "by 3 decisions"). Items recorded before this version give no card.
+  A condition the notes wrote in another case or spacing than the action item still counts as that item's condition.
+  A proposal gets its own ready reply, and a date card shows the due date the notes recorded. A one-word condition
+  ("if approved") said again hides the card, and the recorded fields survive linking a task to one from an earlier
+  call and the same task kept in two registers. The setting and its default stay as they were.
 
 ## 0.28.0 (2026-11-30)
 

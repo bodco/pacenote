@@ -1041,8 +1041,9 @@ class Engine:
         # 0.8.8 (rules/decisions.yaml): the project's active decisions from the local snapshot, never from Notion live
         self.active_decisions = load_active_decisions(cfg.get("project_dir") or "")
         self.conflicts_shown: set = set()
-        # PB-149: Settings > AI > Tips > Agreement check (owner 29.11: off by default). Off: no index, no kind rule in the
-        # call picture's prompt, no kind or condition to the register; nothing of the check runs on the live path.
+        # PB-149: Settings > AI > Tips > Agreement check (owner 29.11: off by default). Off: no index; nothing of the check
+        # runs on the live path. PB-153: the call picture is never asked for a kind or a condition; the after-call notes
+        # record the terms (callnotes --agreements), the live path only compares them.
         self.agreement_on = bool(cfg.get("agreement_check", False) and cfg.get("commitments", True) and self.register_dir)
         # the register's items for the agreement check, read once here (never per line); None = off
         self.agreement_index = self._load_agreements(cfg)
@@ -3724,8 +3725,6 @@ class Engine:
         if self.agenda_items:
             keys += ['"agenda_now": <number or -1>', '"agenda_done": [<numbers>]']
             rules.append("- " + ag.get("model_rule", "agenda_now = the AGENDA item discussed now; agenda_done = items discussed."))
-        if cm.get("model_rule_kind") and getattr(self, "agreement_on", False):   # PB-149: only with the check on
-            rules.append("- " + " ".join(str(cm["model_rule_kind"]).split()))
         if self.open_commitments:
             keys.append('"done_commitments": ["<id>"]')
             rules.append("- " + cm.get("model_rule_done", "done_commitments = ids of OPEN COMMITMENTS said to be done."))
@@ -3954,31 +3953,11 @@ class Engine:
             client = str((self._client_scope() or {}).get("client") or "")
         except Exception:  # noqa: BLE001
             client = ""
-        said = [h.text for h in list(getattr(self, "history", None) or [])]    # the call is over: a plain copy
-        actions, theirs = (self._grounded(sit.get(k) or [], said) if getattr(self, "agreement_on", False)
-                           else self._no_kind(sit.get(k) or []) for k in ("actions", "theirs"))
         return register.record_call(self.register_dir, call=self.cfg["call_file"], project=m.get("project", ""),
-                                    title=self.cfg.get("title") or m.get("title", ""), actions=actions,
-                                    theirs=theirs, ticked=self.onme_ticked, by="app",
+                                    title=self.cfg.get("title") or m.get("title", ""), actions=sit.get("actions") or [],
+                                    theirs=sit.get("theirs") or [], ticked=self.onme_ticked, by="app",
                                     replaces={"mine{}".format(m["n"]): m["from_id"] for m in getattr(self, "onme_mine", []) if m.get("from_id")},
                                     client=client)
-
-    @staticmethod
-    def _no_kind(items: List[dict]) -> List[dict]:
-        """PB-149: with the agreement check off the register gets no kind or condition, even one the model gave unasked."""
-        return [{k: v for k, v in a.items() if k not in ("kind", "condition")} if isinstance(a, dict) else a for a in items]
-
-    @staticmethod
-    def _grounded(items: List[dict], said: List[str]) -> List[dict]:
-        """PB-149: a condition of the call picture goes to the register only when a line of the call says it and it is
-        more than a courtesy ("if it helps", "якщо хочете": review r9)."""
-        out = []
-        for a in items:
-            cond = str(a.get("condition") or "") if isinstance(a, dict) else ""
-            if cond and not (agreement.real_condition(cond) and agreement.grounded(cond, said)):
-                a = {k: v for k, v in a.items() if k != "condition"}
-            out.append(a)
-        return out
 
     def final_wrapup(self) -> Optional[dict]:
         """P2 (26.10): at the end, the window gets what the call picture holds: decisions, what is on the PM,
