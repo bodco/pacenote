@@ -142,6 +142,40 @@ final class AIRouteCache: @unchecked Sendable {
         cliChecked = true
         lock.unlock()
     }
+
+    // PB-164 (fix round 2): the main-thread lookups (CLI paths, local models, routes) are empty until a first read.
+    // AIRoute.autoAssign must not decide on them before that, or it saves changed AI routes at launch.
+    private var gate = PrimeGate<@MainActor () -> Void>()
+
+    var primed: Bool { lock.lock(); defer { lock.unlock() }; return gate.isOpen }
+
+    /// Reads everything the main-thread lookups need, on the calling (background) queue, then runs the waiters on main.
+    func prime() {
+        let cfg = AppConfig.load(from: AppPaths.config)
+        let stateDir = ((cfg.effectiveAppRoot(appSupport: AppPaths.support.path)) as NSString).appendingPathComponent("state")
+        let routes = AIRoute.readFromDisk(statePath: (stateDir as NSString).appendingPathComponent("ai-routes.json"))
+        let econ = Economy.isOn(stateDir: stateDir)
+        let models = LocalLLM.downloaded()
+        let claude = PrepRunner.findClaudePath(), codex = CodexAccount.findCLIPath()
+        lock.lock()
+        routesRaw = routes
+        economyOn = econ
+        localModels = models
+        claudePathValue = claude
+        codexPathValue = codex
+        cliChecked = true
+        let ready = gate.open()
+        lock.unlock()
+        DispatchQueue.main.async { MainActor.assumeIsolated { for w in ready { w() } } }
+    }
+
+    /// Runs `f` now when primed, else once `prime()` has finished.
+    @MainActor func whenPrimed(_ f: @escaping @MainActor () -> Void) {
+        lock.lock()
+        let now = gate.enter(f)
+        lock.unlock()
+        if now { f() }
+    }
 }
 
 /// Snapshot of background-polled live state shared by the menu bar, Home, call pages, and Transcribe window.

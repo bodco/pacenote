@@ -273,6 +273,51 @@ final class SheetCache: ObservableObject {
         }
     }
 
+    /// PB-164 (fix round 2): what Get ready needs before its wizard is built, read fresh off the main thread: the call's
+    /// sheet (Verbatim and custom blocks come back from it), the series' earlier sheet (the preset of a repeat sales
+    /// call) and the remembered series setup (preset, mode, sources). The caches are seeded before `done` runs, so
+    /// SheetDraft's lookups answer from memory with fresh values.
+    struct Preload {
+        var path: String?
+        var sheet: MeetingSheet?
+        var earlier: String?
+        var earlierSheet: MeetingSheet?
+    }
+
+    func preload(for m: StartCallModel, done: @escaping @MainActor (Preload) -> Void) {
+        let id = m.id
+        let prepBase = m.prepBase, live = SheetFiles.liveFolder(m), title = m.effectiveTitle
+        let day = SheetFiles.dayFormat.string(from: m.callDate)
+        let needSeries = !SheetSeriesMemory.shared.loaded
+        BackgroundIO.sheetQueue.async {
+            let fm = FileManager.default
+            let mtime: (String) -> Date? = { (try? fm.attributesOfItem(atPath: $0))?[.modificationDate] as? Date }
+            let path = SheetFiles.findPathOnDisk(prepBase: prepBase, live: live, effectiveTitle: title, day: day)
+            let pathM = path.flatMap(mtime)
+            let sheet = path.flatMap { try? MeetingSheetIO.load($0) }
+            let versions = path.map { SheetFiles.versionsOnDisk(of: $0) } ?? []
+            let earlier = SheetFiles.findEarlierOnDisk(live: live, effectiveTitle: title, day: day)
+            let earlierM = earlier.flatMap(mtime)
+            let earlierSheet = earlier.flatMap { try? MeetingSheetIO.load($0) }
+            let series = needSeries ? SheetSeriesMemory.readDisk() : nil
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    let now = Date()
+                    self.pathCache[id] = (now, path)
+                    self.earlierCache[id] = (now, day, earlier)
+                    if let p = path, let pm = pathM {
+                        self.map[p] = (pm, now, sheet)
+                        self.versionsCache[p] = (now, versions)
+                    }
+                    if let e = earlier, let em = earlierM { self.map[e] = (em, now, earlierSheet) }
+                    if let series { SheetSeriesMemory.shared.seed(series) }
+                    self.version += 1
+                    done(Preload(path: path, sheet: sheet, earlier: earlier, earlierSheet: earlierSheet))
+                }
+            }
+        }
+    }
+
     /// 0.10.0 (Meeting Sheet, hardening): the file changed outside the cache (a version swapped in).
     func forget(_ path: String) {
         map[path] = nil
@@ -788,18 +833,41 @@ final class SheetSeriesMemory {
         var evidence: EvidencePrep.Choices? = nil }
     private var map: [String: Entry] = [:]
     private var path: URL { AppPaths.support.appendingPathComponent("sheet-series.json") }
+    /// PB-164 (fix round 2): the file is read off the main thread by SheetCache.preload (Get ready); a lookup before
+    /// that (the screenshot mode, a sheet run) still reads it once, as before.
+    private(set) var loaded = false
 
-    private init() {
+    private init() {}
+
+    nonisolated static func readDisk() -> [String: Entry] {
         let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
-        if let d = try? Data(contentsOf: path), let m = try? dec.decode([String: Entry].self, from: d) { map = m }
+        let url = AppPaths.support.appendingPathComponent("sheet-series.json")
+        guard let d = try? Data(contentsOf: url), let m = try? dec.decode([String: Entry].self, from: d) else { return [:] }
+        return m
     }
 
-    func lookup(_ m: StartCallModel) -> Entry? { SeriesMemory.shared.keys(for: m).lazy.compactMap { self.map[$0] }.first }
+    /// The preloaded file; ignored once loaded (a remember() made since then is newer than the read).
+    func seed(_ m: [String: Entry]) {
+        guard !loaded else { return }
+        map = m
+        loaded = true
+    }
+
+    private func ensureLoaded() { if !loaded { seed(Self.readDisk()) } }
+
+    func lookup(_ m: StartCallModel) -> Entry? {
+        ensureLoaded()
+        return SeriesMemory.shared.keys(for: m).lazy.compactMap { self.map[$0] }.first
+    }
 
     func remember(_ m: StartCallModel, _ e: Entry) {
+        ensureLoaded()
         for k in SeriesMemory.shared.keys(for: m) { map[k] = e }
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601; enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        if let d = try? enc.encode(map) { try? d.write(to: path, options: .atomic) }
+        if let d = try? enc.encode(map) {
+            let url = path
+            BackgroundIO.sheetQueue.async { try? d.write(to: url, options: .atomic) }    // PB-164: serial queue keeps the order
+        }
     }
 }
 

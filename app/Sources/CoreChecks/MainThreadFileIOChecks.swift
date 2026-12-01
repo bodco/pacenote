@@ -302,6 +302,9 @@ func mainThreadFileIOPB164() {
             ("MeetingSheetView.swift", "func reload()", "SheetDoc.reload"),
             ("MeetingSheetView.swift", "struct SheetVersionsTab: View", "SheetVersionsTab"),
             ("Prompter.swift", "@objc func tick()", "PrompterController.tick"),
+            ("Prompter.swift", "@objc func afterTick()", "PrompterController.afterTick"),
+            ("Prompter.swift", "func drainAfterCall()", "PrompterController.drainAfterCall"),
+            ("MeetingSheetDraft.swift", "func restoreVerbatim(", "SheetDraft.restoreVerbatim"),
             ("TranscribeWindow.swift", "var duringCall: Bool", "TranscribeModel.duringCall"),
             ("TranscribeWindow.swift", "private var input: some View", "TranscribeView.input"),
             ("TranscribeWindow.swift", "private var speakersCard: some View", "TranscribeView.speakersCard"),
@@ -325,6 +328,77 @@ func mainThreadFileIOPB164() {
         expect(prompterSrc.contains("PrompterTickPolicy.shouldTick("), "PB-164 guard: PrompterController.tick enforces idle policy")
         expect(prompterSrc.contains("func showCallEnded(") && prompterSrc.contains("ticker?.invalidate(); ticker = nil"),
                "PB-164 guard: showCallEnded stops prompter ticker")
+
+    // 8. PB-164 fix round 2: one check per review blocker
+    do {
+        // Blocker 1: the after-call screen keeps refreshing once the live tick stopped (every 10 s), the feeds every tick
+        expect(PrompterTickPolicy.afterCallInterval == 2, "PB-164 r2: after-call timer runs every 2 s")
+        expect(PrompterTickPolicy.afterCallStep(tick: 0, afterShown: true) == (true, false),
+               "PB-164 r2: first after-call tick drains the feeds (showCallEnded already pushed the screen)")
+        expect(PrompterTickPolicy.afterCallStep(tick: 5, afterShown: true) == (true, true),
+               "PB-164 r2: the after-call screen refreshes every 10 s (decisions, On me, the Notion link)")
+        expect((1...4).allSatisfy { !PrompterTickPolicy.afterCallStep(tick: $0, afterShown: true).pushAfter },
+               "PB-164 r2: no after-call screen push between the 10 s marks")
+        expect(PrompterTickPolicy.afterCallStep(tick: 10, afterShown: false) == (true, false),
+               "PB-164 r2: an unsaved call drains the last lines but has no after-call screen")
+        let pSrc = readSource("Prompter.swift")
+        let ended = extractMainThreadCode(in: pSrc, from: "func showCallEnded(")
+        expect(ended.contains("startAfterCallRefresh()"), "PB-164 r2: showCallEnded starts the after-call refresh")
+        let closeCode = extractMainThreadCode(in: pSrc, from: "func windowWillClose(")
+        expect(closeCode.contains("afterTicker?.invalidate()") && closeCode.contains("windowClosed = true"),
+               "PB-164 r2: closing the window stops the after-call timer")
+        expect(!PrompterTickPolicy.afterCallRuns(windowClosed: true) && PrompterTickPolicy.afterCallRuns(windowClosed: false),
+               "PB-164 r2: a call ending after its tips window closed starts no after-call timer")
+        let startCode = extractMainThreadCode(in: pSrc, from: "func startAfterCallRefresh()")
+        expect(startCode.contains("PrompterTickPolicy.afterCallRuns(windowClosed: windowClosed)"),
+               "PB-164 r2: the after-call timer checks the window is still open")
+
+        // Blocker 2: autoAssign waits for the first background read of the AI lookups
+        var gate = PrimeGate<Int>()
+        expect(!gate.enter(1) && !gate.enter(2), "PB-164 r2: work before the first read is queued")
+        expect(gate.open() == [1, 2], "PB-164 r2: queued work runs once primed, in order")
+        expect(gate.open().isEmpty, "PB-164 r2: queued work runs only once")
+        expect(gate.enter(3) && gate.isOpen, "PB-164 r2: after priming the work runs at once")
+        let routeSrc = readSource("AIRoute.swift")
+        let assign = extractMainThreadCode(in: routeSrc, from: "@MainActor static func autoAssign()")
+        expect(assign.contains("guard AIRouteCache.shared.primed else"), "PB-164 r2: autoAssign never decides on empty lookups")
+        let menuSrc2 = readSource("MenuBar.swift")
+        expect(menuSrc2.contains("AIRouteCache.shared.prime()"), "PB-164 r2: the AI lookups are primed off the main thread at launch")
+        let prepSrc = readSource("PrepRunner.swift")
+        // (a "{" literal inside refreshAuth defeats the brace extractor, so this one checks the lines themselves)
+        expect(!prepSrc.contains("guard !checking, let claude = Self.claudePath else") && prepSrc.contains("guard let claude = Self.findClaudePath() else"),
+               "PB-164 r2: the Claude sign-in check does not depend on the main-thread cache")
+
+        // Blocker 3: Get ready starts with the sheet, the earlier sheet and the remembered setup, read off the main thread
+        func preset(sales: Bool, earlier: Bool, asked: inout Bool) -> String {
+            var a = false
+            let r = SheetPresetRule.suggested(callType: "", title: "Acme pilot", salesActive: sales,
+                                              hasEarlierSheet: { a = true; return earlier }, audience: "client")
+            asked = a
+            return r
+        }
+        var asked = false
+        expect(preset(sales: true, earlier: true, asked: &asked) == "repeat_call", "PB-164 r2: a repeat sales call gets the repeat preset")
+        expect(preset(sales: true, earlier: false, asked: &asked) == "sales_intro", "PB-164 r2: a first sales call gets the intro preset")
+        expect(preset(sales: false, earlier: true, asked: &asked) == "client_sync" && !asked,
+               "PB-164 r2: the earlier sheet is asked only for a sales call")
+        expect(SheetPresetRule.suggested(callType: "interview", title: "x", salesActive: true, hasEarlierSheet: { true }, audience: "") == "interview",
+               "PB-164 r2: the call type still wins")
+        expect(SheetPresetRule.suggested(callType: "", title: "Daily standup", salesActive: false, hasEarlierSheet: { false }, audience: "team") == "standup",
+               "PB-164 r2: standup titles keep their preset")
+        let prepWin = readSource("MeetingSheetPrep.swift")
+        expect(prepWin.contains("SheetCache.shared.preload(for: m)") && prepWin.contains("SheetDraft(model: m, preload: preload)"),
+               "PB-164 r2: Get ready builds the wizard from the preloaded sheet")
+        let callA = UUID(), callB = UUID(), callC = UUID()
+        let pend: [UUID: (token: UUID, event: String?)] = [callA: (UUID(), "evt-1")]
+        expect(SheetOpening.isPending(id: callA, event: nil, pending: pend), "PB-164 r2: a second click on the same call while its sheet is read is dropped")
+        expect(SheetOpening.isPending(id: callB, event: "evt-1", pending: pend), "PB-164 r2: the same calendar event counts as the same call (PB-99)")
+        expect(!SheetOpening.isPending(id: callC, event: "evt-2", pending: pend) && !SheetOpening.isPending(id: callC, event: "", pending: pend),
+               "PB-164 r2: another call opens")
+        expect(prepWin.contains("opening[m.id] = nil         // PB-164"), "PB-164 r2: closing a call's Get ready cancels a window still being read")
+        let draftSrc = readSource("MeetingSheetDraft.swift")
+        expect(draftSrc.contains("hasEarlier: preload.map { $0.earlier != nil }"), "PB-164 r2: the suggested preset uses the preloaded earlier sheet")
+    }
     }
 
     // 7. Micro-benchmark: AppConfig load (uncached vs cached) & 20-meeting call page switch (disk vs cached model)

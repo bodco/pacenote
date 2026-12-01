@@ -15,6 +15,10 @@ final class CallSyncService: ObservableObject {
     @Published private(set) var stateVersion = 0
     private var stateCache: [String: (checkedAt: Date, state: CallSync.State?)] = [:]
     private var stateLoading = Set<String>()
+    /// PB-164 (fix round 2): a toggle bumps the call's generation, so a background read started before it cannot
+    /// overwrite the toggled state; the toggles read, change and write the file on one serial queue.
+    private var stateGen: [String: Int] = [:]
+    private static let stateQueue = DispatchQueue(label: "pacenote.callsync.state", qos: .userInitiated)
     private var started = false
 
     func cachedState(for transcript: String) -> CallSync.State? {
@@ -32,11 +36,13 @@ final class CallSyncService: ObservableObject {
         stateLoading.insert(transcript)
         let path = CallSync.statePath(transcript: transcript)
         let prev = stateCache[transcript]?.state
-        BackgroundIO.workQueue.async {
+        let gen = stateGen[transcript, default: 0]
+        Self.stateQueue.async {
             let loaded = CallSync.State.load(path)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     self.stateLoading.remove(transcript)
+                    guard self.stateGen[transcript, default: 0] == gen else { return }     // a toggle came after this read
                     let changed = self.stateCache[transcript] == nil
                         || prev?.callID != loaded?.callID
                         || prev?.orgID != loaded?.orgID
@@ -263,15 +269,32 @@ final class CallSyncService: ObservableObject {
     func isSkipped(_ t: String) -> Bool { cachedState(for: t)?.skip ?? false }
 
     func setPrivate(_ on: Bool, transcript t: String) {
+        let change: (inout CallSync.State) -> Void = { st in
+            st.isPrivate = on
+            if !on, st.error.lowercased().contains("private") { st.error = "" }
+        }
+        updateState(t, change) { self.sync(t) }
+    }
+
+    /// PB-164 (fix round 2): a change to the call's sync state made against the file, never against a blank state
+    /// (a toggle before the first read would drop the call id, the organization and the server's private mark). The
+    /// switch shows the change at once when the state is known; the saved state replaces it.
+    private func updateState(_ t: String, _ change: @escaping (inout CallSync.State) -> Void, then: @escaping @MainActor () -> Void) {
+        stateGen[t, default: 0] += 1
+        let gen = stateGen[t, default: 0]
+        if var st = stateCache[t]?.state { change(&st); cacheState(st, for: t) }
         let p = CallSync.statePath(transcript: t)
-        var st = cachedState(for: t) ?? CallSync.State()
-        st.isPrivate = on
-        if !on, st.error.lowercased().contains("private") { st.error = "" }
-        cacheState(st, for: t)
-        let toSave = st
-        BackgroundIO.workQueue.async {
-            toSave.save(p)
-            DispatchQueue.main.async { MainActor.assumeIsolated { self.sync(t) } }
+        Self.stateQueue.async {
+            var st = CallSync.State.load(p) ?? CallSync.State()
+            change(&st)
+            st.save(p)
+            let saved = st
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    if self.stateGen[t, default: 0] == gen { self.cacheState(saved, for: t) }
+                    then()
+                }
+            }
         }
     }
 
@@ -298,17 +321,7 @@ final class CallSyncService: ObservableObject {
 
     /// Don't sync this call (or allow it again).
     func setSkip(_ skip: Bool, transcript t: String) {
-        let p = CallSync.statePath(transcript: t)
-        var st = cachedState(for: t) ?? CallSync.State()
-        st.skip = skip
-        cacheState(st, for: t)
-        let toSave = st
-        BackgroundIO.workQueue.async {
-            toSave.save(p)
-            if !skip {
-                DispatchQueue.main.async { MainActor.assumeIsolated { self.sync(t) } }
-            }
-        }
+        updateState(t, { $0.skip = skip }) { if !skip { self.sync(t) } }
     }
 
     func sync(_ t: String) {

@@ -140,7 +140,9 @@ final class SheetDraft: ObservableObject {
     private var evidenceGen = 0
     var evidenceOn: Bool { EvidenceService.shared.on }
 
-    init(model: StartCallModel) {
+    /// PB-164 (fix round 2): `preload` is what SheetCache.preload read off the main thread for Get ready (the sheet,
+    /// the earlier sheet); without it (screenshot mode) the cached lookups answer as before.
+    init(model: StartCallModel, preload: SheetCache.Preload? = nil) {
         self.model = model
         let mem = SheetSeriesMemory.shared.lookup(model)
         if EvidenceService.shared.on, let e = mem?.evidence {
@@ -149,14 +151,14 @@ final class SheetDraft: ObservableObject {
             evidencePaths = e.excludePaths ?? []
         }
         let lib = SheetLibrary.shared
-        presetID = mem?.preset ?? Self.suggestedPreset(model)
+        presetID = mem?.preset ?? Self.suggestedPreset(model, hasEarlier: preload.map { $0.earlier != nil })
         presetSuggested = mem == nil
         remembered = mem != nil
         let preset = lib.preset(presetID)
         mode = mem.map { SheetMode(rawValue: $0.mode) } ?? SheetPrefs.shared.mode(for: model, preset: preset)
         if let r = mem?.route, !r.isEmpty { route = AppConfig.AIRoutes.migratedRoute(r) }
         applyPreset(presetID)
-        restoreVerbatim()
+        restoreVerbatim(preload.map { $0.sheet } ?? SheetFiles.path(for: model).flatMap { SheetCache.shared.load($0) })
         goal = Self.goalLine(model.cleanContext)
         // 0.14.0 (D1 smoke): an internal call has no other side; a team member is found under any spelling
         // ("Olena S.", "O. Starodubtseva"), and one person written two ways is one chip.
@@ -200,14 +202,9 @@ final class SheetDraft: ObservableObject {
 
     // MARK: presets and blocks
 
-    static func suggestedPreset(_ m: StartCallModel) -> String {
-        let t = m.effectiveTitle.lowercased()
-        if m.callType == "interview" { return "interview" }
-        if m.callType == "presentation" { return "internal_presentation" }
-        if t.contains("stand") || t.contains("daily") || t.contains("стендап") { return "standup" }
-        if m.salesActive { return SheetFiles.earlier(for: m) == nil ? "sales_intro" : "repeat_call" }
-        if m.audience == "client" { return "client_sync" }
-        return "blank"
+    static func suggestedPreset(_ m: StartCallModel, hasEarlier: Bool? = nil) -> String {
+        SheetPresetRule.suggested(callType: m.callType, title: m.effectiveTitle, salesActive: m.salesActive,
+                                  hasEarlierSheet: { hasEarlier ?? (SheetFiles.earlier(for: m) != nil) }, audience: m.audience)
     }
 
     /// Their side: names from the call's participants that are not on the team, with the company of the project.
@@ -273,8 +270,9 @@ final class SheetDraft: ObservableObject {
     /// PB-102: the Verbatim blocks of the call's sheet come back into the wizard with their settings, at their place
     /// (after the block that was before them), so preparing again keeps them. PB-101: the custom blocks too (a
     /// Verbatim block made from a custom block comes back as that custom block).
-    func restoreVerbatim() {
-        guard let p = SheetFiles.path(for: model), let s = try? MeetingSheetIO.load(p) else { return }
+    /// PB-164 (fix round 2): the sheet comes in (read off the main thread), never from disk here.
+    func restoreVerbatim(_ sheet: MeetingSheet?) {
+        guard let s = sheet else { return }
         let old = s.blocks.sorted { $0.order < $1.order }
         let own: (SheetBlock) -> Bool = { $0.type == .verbatim || $0.type == .custom }
         for (i, b) in old.enumerated() where own(b) && !blocks.contains(where: { $0.id == b.id }) {

@@ -81,6 +81,13 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
     private var hasSeenStatus = false
     private var lastStatusState: String?
     private var speakerPromptPushed = false
+    /// PB-164 (fix round 2): after End call the live tick stops; this slower timer keeps the after-call screen,
+    /// the last transcript lines and the speaker names coming (all file reads on ioQueue).
+    var afterTicker: Timer?
+    private var afterTicks = 0
+    private var afterDrainInFlight = false
+    /// The tips window was closed: a call ending later must not start the after-call timer for it.
+    private var windowClosed = false
     // 0.8.5 (P5): presentation mode, sync A and the slide thumbnails
     var presentingNow = false
     var slideSync = SlideSync()
@@ -273,16 +280,7 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
                 guard let self else { return }
                 self.tickInFlight = false
 
-                if !newTipLines.isEmpty {
-                    self.push("window.addItems([" + newTipLines.joined(separator: ",") + "])")
-                    if !isDemo {
-                        for l in newTipLines {
-                            if let d = (try? JSONSerialization.jsonObject(with: Data(l.utf8))) as? [String: Any] {
-                                AnalyticsTracker.shared.tipLine(d)
-                            }
-                        }
-                    }
-                }
+                self.pushTipLines(newTipLines, isDemo: isDemo)
 
                 if let st = statusState {
                     self.hasSeenStatus = true
@@ -339,15 +337,7 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
                     if ai != self.lastAI { self.lastAI = ai; self.push("window.LiveTips && LiveTips.setState({ai: " + ai + "})") }
                 }
 
-                if (!transcriptLines.isEmpty || transcriptReplaced),
-                   let d = try? JSONSerialization.data(withJSONObject: transcriptLines),
-                   let js = String(data: d, encoding: .utf8) {
-                    self.push(transcriptReplaced ? "window.setTranscript && window.setTranscript(" + js + ")"
-                                                 : "window.addTranscript && window.addTranscript(" + js + ")")
-                }
-                if !translationEvents.isEmpty {
-                    self.push("window.updateTranscript && window.updateTranscript([" + translationEvents.joined(separator: ",") + "])")
-                }
+                self.pushTranscript(transcriptLines, replaced: transcriptReplaced, translations: translationEvents)
 
                 if let b = newBriefPayload {
                     self.briefMtime = b.mtime
@@ -362,6 +352,95 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
                     self.push("window.setSpeakers && window.setSpeakers(" + sp.json + ")")
                 }
                 _ = statusDict
+            }
+        }
+    }
+
+    // MARK: PB-164 (fix round 2): shared pushes and the after-call refresh
+
+    func pushTipLines(_ lines: [String], isDemo: Bool) {
+        guard !lines.isEmpty else { return }
+        push("window.addItems([" + lines.joined(separator: ",") + "])")
+        guard !isDemo else { return }      // 0.19.0 (S4): tip_shown and first_tip in v2
+        for l in lines {
+            if let d = (try? JSONSerialization.jsonObject(with: Data(l.utf8))) as? [String: Any] { AnalyticsTracker.shared.tipLine(d) }
+        }
+    }
+
+    /// PB-30: a replaced file (the end-of-call rewrite with the translations) is shown anew, never appended; the
+    /// translation events after the rows, so each finds its row by seq.
+    func pushTranscript(_ lines: [String], replaced: Bool, translations: [String]) {
+        if !lines.isEmpty || replaced, let d = try? JSONSerialization.data(withJSONObject: lines), let js = String(data: d, encoding: .utf8) {
+            push(replaced ? "window.setTranscript && window.setTranscript(" + js + ")"
+                          : "window.addTranscript && window.addTranscript(" + js + ")")
+        }
+        if !translations.isEmpty { push("window.updateTranscript && window.updateTranscript([" + translations.joined(separator: ",") + "])") }
+    }
+
+    /// Called once the recorder stopped: one drain at once, then every 2 s while the window is open. The wrap-up
+    /// (decisions, On me, the Notion link) refreshes every 10 s as before End call stopped the live tick.
+    func startAfterCallRefresh() {
+        afterTicker?.invalidate(); afterTicker = nil
+        guard PrompterTickPolicy.afterCallRuns(windowClosed: windowClosed) else { return }
+        afterTicks = 0
+        afterTick()
+        let t = Timer(timeInterval: PrompterTickPolicy.afterCallInterval, target: self, selector: #selector(afterTick), userInfo: nil, repeats: true)
+        RunLoop.main.add(t, forMode: .common)
+        afterTicker = t
+    }
+
+    @objc func afterTick() {
+        guard PrompterTickPolicy.afterCallRuns(windowClosed: windowClosed) else { afterTicker?.invalidate(); afterTicker = nil; return }
+        let step = PrompterTickPolicy.afterCallStep(tick: afterTicks, afterShown: afterShown)
+        afterTicks += 1
+        if step.pushAfter { pushAfter() }
+        if step.drain { drainAfterCall() }
+    }
+
+    /// The feeds that still move after the call: the last tips and transcript lines, the PB-30 rewrite with the
+    /// translations, and speakers.json (MeetAfterCall names the speakers a few minutes later). Read on ioQueue.
+    func drainAfterCall() {
+        guard !afterDrainInFlight else { return }
+        afterDrainInFlight = true
+        let isDemo = args.demo
+        let path = transcriptPath
+        let prevSpeakers = speakersMtime
+        let statusFile = args.status
+        let minutesLeft = Self.minutesLeft()
+        ioQueue.async { [weak self] in
+            guard let self else { return }
+            // the recorder's last status (stopped) when End call came before the live tick read it
+            var status: String?
+            if !statusFile.isEmpty, let raw = try? String(contentsOfFile: statusFile, encoding: .utf8), isJSONObject(raw),
+               var d = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any] {
+                if let left = minutesLeft { d["minutes_left"] = left }
+                status = (try? JSONSerialization.data(withJSONObject: d, options: [.sortedKeys])).flatMap { String(data: $0, encoding: .utf8) } ?? raw
+            }
+            let tipLines = self.tips?.newLines().filter(isJSONObject) ?? []
+            var lines: [String] = [], replaced = false, events: [String] = []
+            if let tr = self.transcript {
+                lines = tr.newLines()
+                replaced = tr.replaced
+                events = (self.translations?.newLines() ?? []).filter { isJSONObject($0) }
+            }
+            var speakers: (mtime: Date, json: String)?
+            if !path.isEmpty {
+                let sp = CallLayout.sidecar(of: path, ".speakers.json")
+                if let m = (try? FileManager.default.attributesOfItem(atPath: sp))?[.modificationDate] as? Date, m != prevSpeakers,
+                   let s = try? String(contentsOfFile: sp, encoding: .utf8), isJSONObject(s) {
+                    speakers = (m, s)
+                }
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.afterDrainInFlight = false
+                if let s = status, s != self.lastStatus { self.lastStatus = s; self.push("window.setStatus(" + s + ")") }
+                self.pushTipLines(tipLines, isDemo: isDemo)
+                self.pushTranscript(lines, replaced: replaced, translations: events)
+                if let sp = speakers {
+                    self.speakersMtime = sp.mtime
+                    self.push("window.setSpeakers && window.setSpeakers(" + sp.json + ")")
+                }
             }
         }
     }
@@ -639,6 +718,8 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
         guard (notification.object as? NSWindow) === window else { return }
         deckWide = false; trWide = false; setSplit(false, animate: false)
         ticker?.invalidate(); ticker = nil
+        windowClosed = true
+        afterTicker?.invalidate(); afterTicker = nil
         MainActor.assumeIsolated { AskCenter.shared.cancel(origin: .tips) }    // 0.26.0: a question asked here goes with it
     }
 
@@ -964,6 +1045,7 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
         let saved = info["saved"] as? Bool ?? false
         afterShown = saved
         if saved { pushAfter() }
+        startAfterCallRefresh()
         if saved, !transcriptPath.isEmpty {     // 0.9.4: the Meet record names the speakers a few minutes after the call
             let st = stem
             MainActor.assumeIsolated {

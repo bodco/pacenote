@@ -63,6 +63,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         SetupModel.healEnginePython()       // 0.26.3: and runs a Python that has the engine's modules
         // 0.24.1 (F3, owner 18.11): the AI of each job follows what is connected: keys now, accounts once their
         // sign-in is checked (and again whenever it changes)
+        // PB-164 (fix round 2): the AI lookups (CLI paths, local models, routes) are read off the main thread first;
+        // autoAssign waits for that read (AIRouteCache.whenPrimed), so it never decides on empty lookups.
+        BackgroundIO.pollQueue.async { AIRouteCache.shared.prime() }
         MainActor.assumeIsolated {
             AIRoute.autoAssign()
             aiRouteWatch = PrepRunner.shared.$loggedIn.removeDuplicates()

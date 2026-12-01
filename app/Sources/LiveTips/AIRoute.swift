@@ -136,6 +136,9 @@ enum AIRoute {
     }
 
     @MainActor static func autoAssign() {
+        // PB-164 (fix round 2): the lookups below are cached; before their first read they are empty and would
+        // move every job off Claude Code, Codex and the local model. Wait for that read instead.
+        guard AIRouteCache.shared.primed else { AIRouteCache.shared.whenPrimed { autoAssign() }; return }
         let conn = confirmed(), wait = unchecked()
         if let m = SettingsModel.live {
             var n = AIDefaults.apply(m.config.ai, connected: conn, unchecked: wait)

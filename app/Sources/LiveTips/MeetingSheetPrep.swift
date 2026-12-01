@@ -35,8 +35,25 @@ enum SheetPrepWindow {
         if mode == .expert { guard ModuleGate.allow("meeting_sheet", "expert") else { return } }
         else { guard ModuleGate.allow("meeting_sheet") else { return } }
         if mode == nil, !EntitlementsStore.shared.rights.can("meeting_sheet", "expert", org: ModuleGate.org) { mode = .quick }
+        // PB-164 (fix round 2): the call's sheet, the series' earlier sheet and its remembered setup are read off the main
+        // thread first, so the wizard starts with them (Verbatim and custom blocks, the repeat-call preset). A second
+        // plain click while that read runs is dropped, as a click on an open window is (PB-99).
+        if mode == nil, step == 1, !live, SheetOpening.isPending(id: m.id, event: m.calEventID, pending: opening) { return }
+        let token = UUID()
+        opening[m.id] = (token, m.calEventID)
+        SheetCache.shared.preload(for: m) { pre in
+            guard opening[m.id]?.token == token else { return }     // closed (or opened anew) while the sheet was read
+            opening[m.id] = nil
+            open(m, mode: mode, step: step, live: live, preload: pre)
+        }
+    }
+
+    /// PB-164: Get ready clicks whose sheet is still being read (the call's model id and its calendar event).
+    static var opening: [UUID: (token: UUID, event: String?)] = [:]
+
+    private static func open(_ m: StartCallModel, mode: SheetMode?, step: Int, live: Bool, preload: SheetCache.Preload) {
         SheetLibrary.shared.reload()
-        let d = SheetDraft(model: m)
+        let d = SheetDraft(model: m, preload: preload)
         d.live = live
         if let mode { d.mode = mode }
         d.step = step
@@ -56,7 +73,10 @@ enum SheetPrepWindow {
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    static func close(_ m: StartCallModel) { windows[m.id]?.close() }
+    static func close(_ m: StartCallModel) {
+        opening[m.id] = nil         // PB-164: a window still being read does not open after the close
+        windows[m.id]?.close()
+    }
 }
 
 struct SheetPrepView: View {

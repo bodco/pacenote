@@ -160,9 +160,15 @@ final class PrepRunner: ObservableObject {
     /// Checks the Claude Code sign-in in the background (it can expire: the window shows it and offers Log in).
     /// PB-96: `clearOut` false keeps the out mark (the check right after a run failed on its sign-in).
     func refreshAuth(clearOut: Bool = true) {
-        guard !checking, let claude = Self.claudePath else { return }
+        guard !checking else { return }
         checking = true
         DispatchQueue.global().async {
+            // PB-164 (fix round 2): the path is looked up here, off the main thread (the main-thread cache can still be
+            // empty at launch, which skipped the check); no Claude Code = no check, as before.
+            guard let claude = Self.findClaudePath() else {
+                DispatchQueue.main.async { MainActor.assumeIsolated { self.checking = false } }
+                return
+            }
             let p = Process()
             p.executableURL = URL(fileURLWithPath: claude)
             p.arguments = ["auth", "status", "--json"]

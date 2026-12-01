@@ -88,6 +88,54 @@ public enum CallLiveState {
     }
 }
 
+/// The preset Get ready suggests for a call with no remembered setup. PB-164 (fix round 2): `hasEarlierSheet` is
+/// asked only for a sales call and is answered from the preloaded series (read off the main thread).
+public enum SheetPresetRule {
+    public static func suggested(callType: String, title: String, salesActive: Bool,
+                                 hasEarlierSheet: () -> Bool, audience: String) -> String {
+        let t = title.lowercased()
+        if callType == "interview" { return "interview" }
+        if callType == "presentation" { return "internal_presentation" }
+        if t.contains("stand") || t.contains("daily") || t.contains("стендап") { return "standup" }
+        if salesActive { return hasEarlierSheet() ? "repeat_call" : "sales_intro" }
+        if audience == "client" { return "client_sync" }
+        return "blank"
+    }
+}
+
+/// PB-164 (fix round 2): Get ready reads the call's sheet before its window opens; a second plain click on the same
+/// call meanwhile (same model, or the same calendar event as PB-99) is dropped.
+public enum SheetOpening {
+    public static func isPending(id: UUID, event: String?, pending: [UUID: (token: UUID, event: String?)]) -> Bool {
+        if pending[id] != nil { return true }
+        guard let e = event, !e.isEmpty else { return false }
+        return pending.values.contains { $0.event == e }
+    }
+}
+
+/// PB-164 (fix round 2): work that must wait for a first background read (the AI lookups at launch). Callers that
+/// arrive before `open()` are queued and handed back by it; after that `enter` says run now.
+public struct PrimeGate<Waiter> {
+    public private(set) var isOpen = false
+    private var waiters: [Waiter] = []
+    public init() {}
+
+    /// true: open, run it now. false: queued until `open()`.
+    public mutating func enter(_ w: Waiter) -> Bool {
+        if isOpen { return true }
+        waiters.append(w)
+        return false
+    }
+
+    /// Opens the gate and returns the queued waiters in arrival order (once; a second call returns none).
+    public mutating func open() -> [Waiter] {
+        isOpen = true
+        let w = waiters
+        waiters = []
+        return w
+    }
+}
+
 /// PB-164: PrompterController.tick stops doing work when no call is running.
 public enum PrompterTickPolicy {
     public static func shouldTick(isDemo: Bool, callEnded: Bool, engineRunning: Bool,
@@ -97,6 +145,18 @@ public enum PrompterTickPolicy {
         if engineRunning { return true }
         if !hasSeenStatus { return true }
         return CallLiveState.isLive(engineRunning: false, statusState: statusState ?? "idle")
+    }
+
+    /// PB-164 (fix round 2): after End call a slower timer replaces the live tick while the window stays open.
+    public static let afterCallInterval: TimeInterval = 2
+
+    /// What one after-call tick does: the feeds (last transcript lines, translations, speaker names) every tick;
+    /// the after-call screen every 10 s (5 ticks, the same cadence as before the live tick stopped), only once it is up.
+    /// The after-call timer runs only for a window that is still open (QA: closed windows kept reading files).
+    public static func afterCallRuns(windowClosed: Bool) -> Bool { !windowClosed }
+
+    public static func afterCallStep(tick: Int, afterShown: Bool) -> (drain: Bool, pushAfter: Bool) {
+        (true, afterShown && tick > 0 && tick % 5 == 0)
     }
 }
 
