@@ -127,10 +127,82 @@ func supportFolderPB155() {
            && settingsCode.contains("L(\"set.settingsSaveAutomaticallyAnd\", [\"folder\": AppPaths.folderName])"),
            "PB-155: SettingsView resolves AppPaths and footer folder through SupportFolder")
 
-    // No non-comment hard-coded "Application Support/LiveTips" in Swift sources outside the one intentional
-    // cross-app lock folder in MeetingCallLock.swift (shared across builds and host apps so two apps never start
-    // calls for the same meeting). Also no direct .applicationSupportDirectory outside SettingsView.swift.
+    // No non-comment hard-coded "Application Support/LiveTips" (literal or built from separate components) in Swift
+    // sources outside the one intentional cross-app lock folder in MeetingCallLock.swift (shared across builds and
+    // host apps so two apps never start calls for the same meeting). Also no direct .applicationSupportDirectory
+    // outside SettingsView.swift.
     let sharedLockRel = "Packages/PacenoteCalls/Sources/PacenoteCallsCore/MeetingCallLock.swift"
+    let splitLiveTipsPattern = #"appendingPathComponent\s*\(\s*"LiveTips"|appending\s*\(\s*(?:component|path)\s*:\s*"LiveTips""#
+    let stripCodeOnly: (Substring) -> String = { line in
+        var out = ""
+        var inString = false
+        var escaped = false
+        var prevSlash = false
+        for ch in line {
+            if inString {
+                out.append(ch)
+                if escaped { escaped = false }
+                else if ch == "\\" { escaped = true }
+                else if ch == "\"" { inString = false }
+                continue
+            }
+            if prevSlash {
+                if ch == "/" {
+                    out.removeLast()
+                    break
+                }
+                prevSlash = false
+            }
+            if ch == "\"" { inString = true }
+            else if ch == "/" { prevSlash = true }
+            out.append(ch)
+        }
+        return out
+    }
+    let scanSupportPaths: (String, String) -> (hardcoded: [String], sawSharedLock: Bool, directAppSupport: [String]) = { rel, text in
+        var bad: [String] = []
+        var sawLock = false
+        var direct: [String] = []
+        for (idx, line) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+            let code = stripCodeOnly(line)
+            if code.trimmingCharacters(in: .whitespaces).isEmpty { continue }
+            let hasLiteral = code.contains("Application Support/LiveTips")
+            let hasSplitAppSupport = code.contains("Application Support\"") || code.contains("Application Support/\"")
+            let hasSplitLiveTips = code.range(of: splitLiveTipsPattern, options: .regularExpression) != nil
+            if hasLiteral || hasSplitAppSupport || hasSplitLiveTips {
+                if hasLiteral && !hasSplitAppSupport && !hasSplitLiveTips
+                    && rel == sharedLockRel && code.contains("Application Support/LiveTips/call-locks") {
+                    sawLock = true
+                } else {
+                    bad.append("\(rel):\(idx + 1)")
+                }
+            }
+            if code.contains(".applicationSupportDirectory") && rel != "app/Sources/LiveTips/SettingsView.swift" {
+                direct.append("\(rel):\(idx + 1)")
+            }
+        }
+        return (bad, sawLock, direct)
+    }
+
+    // Verify the scanner catches both literal and split-component paths, while allowing non-LiveTips and shared-lock paths
+    expect(!scanSupportPaths("Foo.swift", #"let u = base.appendingPathComponent("Application Support/LiveTips")"#).hardcoded.isEmpty,
+           "PB-155: scanner catches literal Application Support/LiveTips")
+    expect(!scanSupportPaths("Foo.swift", #"let u = base.appendingPathComponent("Application Support").appendingPathComponent("LiveTips")"#).hardcoded.isEmpty,
+           "PB-155: scanner catches split appendingPathComponent(Application Support) + appendingPathComponent(LiveTips)")
+    expect(!scanSupportPaths("Foo.swift", #"let u = base.appendingPathComponent("LiveTips", isDirectory: true)"#).hardcoded.isEmpty,
+           "PB-155: scanner catches standalone appendingPathComponent(LiveTips)")
+    expect(!scanSupportPaths("Foo.swift", #"let u = base.appending(component: "LiveTips")"#).hardcoded.isEmpty,
+           "PB-155: scanner catches URL.appending(component: LiveTips)")
+    expect(!scanSupportPaths("Foo.swift", #"let u = home.appendingPathComponent("Library/Application Support")"#).hardcoded.isEmpty,
+           "PB-155: scanner catches standalone Library/Application Support component")
+    expect(scanSupportPaths("Foo.swift", #"let u = home.appendingPathComponent("Library/Application Support/Google/Chrome")"#).hardcoded.isEmpty,
+           "PB-155: scanner allows Chrome path under Application Support")
+    expect(scanSupportPaths("Foo.swift", #"let u = AppPaths.support // Application Support/LiveTips"#).hardcoded.isEmpty,
+           "PB-155: scanner ignores inline comments mentioning Application Support/LiveTips")
+    let lockSample = scanSupportPaths(sharedLockRel, #"return URL(fileURLWithPath: home).appendingPathComponent("Library/Application Support/LiveTips/call-locks", isDirectory: true)"#)
+    expect(lockSample.hardcoded.isEmpty && lockSample.sawSharedLock,
+           "PB-155: scanner allows documented shared call-locks exception")
+
     var hardcoded: [String] = []
     var sawSharedLockException = false
     var directAppSupport: [String] = []
@@ -141,20 +213,10 @@ func supportFolderPB155() {
                 let rel = u.path.hasPrefix(repo.path + "/") ? String(u.path.dropFirst(repo.path.count + 1)) : u.path
                 if rel.contains("/.build/") || rel.hasPrefix(".build/") { continue }
                 let text = (try? String(contentsOf: u, encoding: .utf8)) ?? ""
-                for (idx, line) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
-                    let trimmed = line.trimmingCharacters(in: .whitespaces)
-                    if trimmed.hasPrefix("//") { continue }
-                    if line.contains("Application Support/LiveTips") {
-                        if rel == sharedLockRel && line.contains("Application Support/LiveTips/call-locks") {
-                            sawSharedLockException = true
-                        } else {
-                            hardcoded.append("\(rel):\(idx + 1)")
-                        }
-                    }
-                    if line.contains(".applicationSupportDirectory") && rel != "app/Sources/LiveTips/SettingsView.swift" {
-                        directAppSupport.append("\(rel):\(idx + 1)")
-                    }
-                }
+                let found = scanSupportPaths(rel, text)
+                hardcoded.append(contentsOf: found.hardcoded)
+                if found.sawSharedLock { sawSharedLockException = true }
+                directAppSupport.append(contentsOf: found.directAppSupport)
             }
         }
     }
