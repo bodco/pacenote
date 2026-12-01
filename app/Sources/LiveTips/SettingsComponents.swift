@@ -67,9 +67,8 @@ struct SettingsComponentsPane: View {
                             Text(g.title)
                             Text(g.why).font(PN.Font.caption).foregroundStyle(PN.C.text3).lineLimit(2)
                             if g.id == "engine", let m = setup.engineVersionMismatch {
-                                Text(m == AppConfig.Engine.unknownVersion
-                                     ? L("cl.engine.mismatch.unknown", ["app": SetupModel.appVersionLabel])
-                                     : L("cl.engine.mismatch", ["engine": m, "app": SetupModel.appVersionLabel]))
+                                let t = AppConfig.Engine.mismatchText(m, appVersion: SetupModel.appVersionLabel)
+                                Text(L(t.key, t.args))
                                     .font(PN.Font.caption).foregroundStyle(PN.C.onMe).fixedSize(horizontal: false, vertical: true)
                             }
                         }

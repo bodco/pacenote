@@ -393,6 +393,12 @@ func engineVersionMatchesTheApp() {
     expect(!S("engine", true, nil), "pb156 p2: engine row, all ok, no mismatch: Installed")
     expect(!S("speech", true, "0.27.2-9100"), "pb156 p3: another row never shows the engine's mismatch")
     expect(!S("engine", false, "0.27.2-9100"), "pb156 p4: an engine row not fully installed is not a mismatch")
+    // the explanation line under the row: one text source for Settings > Components and the setup checklist
+    let T = AppConfig.Engine.mismatchText(_:appVersion:)
+    let t1 = T("0.27.2-9100", "0.28.0-9276")
+    expect(t1.key == "cl.engine.mismatch" && t1.args == ["engine": "0.27.2-9100", "app": "0.28.0-9276"], "pb156 t1: a known engine version names both")
+    let t2 = T(AppConfig.Engine.unknownVersion, "0.28.0-9276")
+    expect(t2.key == "cl.engine.mismatch.unknown" && t2.args == ["app": "0.28.0-9276"], "pb156 t2: an engine without a version file has its own text")
 }
 
 func engineRepairLabel() {

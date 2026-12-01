@@ -111,6 +111,11 @@ struct ComponentsChecklist: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(g.title)
                         Text(g.why).font(PN.Font.caption).foregroundStyle(PN.C.text3).lineLimit(2)
+                        if g.status(setup) == .mismatch, let m = setup.engineVersionMismatch {
+                            let t = AppConfig.Engine.mismatchText(m, appVersion: SetupModel.appVersionLabel)
+                            Text(L(t.key, t.args))
+                                .font(PN.Font.caption).foregroundStyle(PN.C.onMe).fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                     Spacer()
                     Text(ComponentCatalog.format(g.bytes(oc) ?? g.measured.reduce(0) { $0 + ComponentCatalog.estimate($1) }))

@@ -258,6 +258,14 @@ public struct AppConfig: Codable, Equatable {
         /// PB-156: what `versionMismatch` reports for an engine inside an app without a version file.
         public static let unknownVersion = "unknown"
 
+        /// PB-156: the i18n key and arguments of the line explaining a mismatch, shared by Settings > Components and
+        /// the setup checklist.
+        public static func mismatchText(_ mismatch: String, appVersion: String) -> (key: String, args: [String: String]) {
+            mismatch == unknownVersion
+                ? ("cl.engine.mismatch.unknown", ["app": appVersion])
+                : ("cl.engine.mismatch", ["engine": mismatch, "app": appVersion])
+        }
+
         /// PB-156: the engine's version when it is not the app's (`appVersion` is "<version>-<build>", as in the
         /// VERSION file), "unknown" when an engine inside an app has no version file (built before PB-156). nil when
         /// they match, and when nothing can be compared: a developer checkout, a dev binary without a version, no engine.
