@@ -399,6 +399,14 @@ func engineVersionMatchesTheApp() {
     expect(t1.key == "cl.engine.mismatch" && t1.args == ["engine": "0.27.2-9100", "app": "0.28.0-9276"], "pb156 t1: a known engine version names both")
     let t2 = T(AppConfig.Engine.unknownVersion, "0.28.0-9276")
     expect(t2.key == "cl.engine.mismatch.unknown" && t2.args == ["app": "0.28.0-9276"], "pb156 t2: an engine without a version file has its own text")
+    // the line shows exactly when the pill says Version mismatch (round 7: Settings showed it under Failed or Installing)
+    let ML = AppConfig.Engine.mismatchLine(groupID:allStepsOK:mismatch:appVersion:)
+    let l1 = ML("engine", true, "0.27.2-9100", "0.28.0-9276")
+    expect(l1?.key == "cl.engine.mismatch" && l1?.args == ["engine": "0.27.2-9100", "app": "0.28.0-9276"], "pb156 l1: engine row, all ok, a mismatch: the line")
+    expect(ML("engine", false, "0.27.2-9100", "0.28.0-9276") == nil, "pb156 l2: engine row Failed or Installing: no mismatch line under that pill")
+    expect(ML("speech", true, "0.27.2-9100", "0.28.0-9276") == nil, "pb156 l3: another row never shows the engine's line")
+    expect(ML("engine", true, nil, "0.28.0-9276") == nil, "pb156 l4: no mismatch, no line")
+    expect(ML("engine", true, AppConfig.Engine.unknownVersion, "0.28.0-9276")?.key == "cl.engine.mismatch.unknown", "pb156 l5: an engine without a version file gets its own line")
 }
 
 func engineRepairLabel() {

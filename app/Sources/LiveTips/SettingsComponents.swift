@@ -66,9 +66,8 @@ struct SettingsComponentsPane: View {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(g.title)
                             Text(g.why).font(PN.Font.caption).foregroundStyle(PN.C.text3).lineLimit(2)
-                            if g.id == "engine", let m = setup.engineVersionMismatch {
-                                let t = AppConfig.Engine.mismatchText(m, appVersion: SetupModel.appVersionLabel)
-                                Text(L(t.key, t.args))
+                            if let line = g.mismatchLine(setup) {
+                                Text(line)
                                     .font(PN.Font.caption).foregroundStyle(PN.C.onMe).fixedSize(horizontal: false, vertical: true)
                             }
                         }

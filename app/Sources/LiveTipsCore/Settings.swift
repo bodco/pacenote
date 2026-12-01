@@ -266,6 +266,15 @@ public struct AppConfig: Codable, Equatable {
                 : ("cl.engine.mismatch", ["engine": mismatch, "app": appVersion])
         }
 
+        /// PB-156: the explanation line under a Components row, or nil. Shown exactly when the pill says Version
+        /// mismatch (same gate as `showsVersionMismatch`), so Settings and the setup checklist never show it under
+        /// Failed or Installing.
+        public static func mismatchLine(groupID: String, allStepsOK: Bool, mismatch: String?,
+                                        appVersion: String) -> (key: String, args: [String: String])? {
+            guard let mismatch, showsVersionMismatch(groupID: groupID, allStepsOK: allStepsOK, mismatch: mismatch) else { return nil }
+            return mismatchText(mismatch, appVersion: appVersion)
+        }
+
         /// PB-156: the engine's version when it is not the app's (`appVersion` is "<version>-<build>", as in the
         /// VERSION file), "unknown" when an engine inside an app has no version file (built before PB-156). nil when
         /// they match, and when nothing can be compared: a developer checkout, a dev binary without a version, no engine.

@@ -20,10 +20,21 @@ struct RequiredGroup: Identifiable {
     /// PB-156: mismatch = installed, but the engine is not the running app's version (Settings > Components shows it).
     enum Status { case installed, installing, waiting, failed, checking, mismatch }
 
+    @MainActor private func allStepsOK(_ setup: SetupModel) -> Bool {
+        let s = setup.steps.filter { steps.contains($0.id) }
+        return !s.isEmpty && s.allSatisfy({ $0.state == .ok })
+    }
+
+    /// PB-156: the line explaining a version mismatch, only under the Version mismatch pill (Settings and checklist).
+    @MainActor func mismatchLine(_ setup: SetupModel) -> String? {
+        AppConfig.Engine.mismatchLine(groupID: id, allStepsOK: allStepsOK(setup), mismatch: setup.engineVersionMismatch,
+                                      appVersion: SetupModel.appVersionLabel).map { L($0.key, $0.args) }
+    }
+
     @MainActor func status(_ setup: SetupModel, checking: Bool = false) -> Status {
         let s = setup.steps.filter { steps.contains($0.id) }
         if checking && s.allSatisfy({ $0.state == .unknown }) { return .checking }
-        let allOK = !s.isEmpty && s.allSatisfy({ $0.state == .ok })
+        let allOK = allStepsOK(setup)
         if AppConfig.Engine.showsVersionMismatch(groupID: id, allStepsOK: allOK, mismatch: setup.engineVersionMismatch) { return .mismatch }
         if allOK { return .installed }
         if s.contains(where: { $0.state == .failed }) { return .failed }
@@ -111,9 +122,8 @@ struct ComponentsChecklist: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(g.title)
                         Text(g.why).font(PN.Font.caption).foregroundStyle(PN.C.text3).lineLimit(2)
-                        if g.status(setup) == .mismatch, let m = setup.engineVersionMismatch {
-                            let t = AppConfig.Engine.mismatchText(m, appVersion: SetupModel.appVersionLabel)
-                            Text(L(t.key, t.args))
+                        if let line = g.mismatchLine(setup) {
+                            Text(line)
                                 .font(PN.Font.caption).foregroundStyle(PN.C.onMe).fixedSize(horizontal: false, vertical: true)
                         }
                     }
