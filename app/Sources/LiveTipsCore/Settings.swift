@@ -242,13 +242,16 @@ public struct AppConfig: Codable, Equatable {
             return (b as NSString).appendingPathComponent("Contents/Resources/engine/VERSION")
         }
 
+        /// PB-156: what `versionMismatch` reports for an engine inside an app without a version file.
+        public static let unknownVersion = "unknown"
+
         /// PB-156: the engine's version when it is not the app's (`appVersion` is "<version>-<build>", as in the
         /// VERSION file), "unknown" when an engine inside an app has no version file (built before PB-156). nil when
         /// they match, and when nothing can be compared: a developer checkout, a dev binary without a version, no engine.
         public static func versionMismatch(sidecarDir: String, appVersion: String, read: (String) -> String?) -> String? {
             guard !appVersion.isEmpty, let f = versionFile(sidecarDir: sidecarDir) else { return nil }
             let v = read(f)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            if v.isEmpty { return "unknown" }
+            if v.isEmpty { return unknownVersion }
             return v == appVersion ? nil : v
         }
 

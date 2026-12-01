@@ -383,7 +383,7 @@ func engineVersionMatchesTheApp() {
     let M = AppConfig.Engine.versionMismatch
     expect(M(own, "0.28.0-9276", { $0 == file ? "0.28.0-9276\n" : nil }) == nil, "pb156 v1: the same version: ok")
     expect(M(own, "0.28.0-9276", { $0 == file ? "0.27.2-9100\n" : nil }) == "0.27.2-9100", "pb156 v2: another version is reported")
-    expect(M(own, "0.28.0-9276", { _ in nil }) == "unknown", "pb156 v3: an engine in an app without a version file is reported")
+    expect(M(own, "0.28.0-9276", { _ in nil }) == AppConfig.Engine.unknownVersion, "pb156 v3: an engine in an app without a version file is reported")
     expect(M("/Users/example/code/pacenote/spikes/m0", "0.28.0-9276", { _ in nil }) == nil, "pb156 v4: a developer checkout is not checked")
     expect(M(own, "", { _ in "0.27.2-9100" }) == nil, "pb156 v5: a dev binary without a version: not checked")
     expect(M("", "0.28.0-9276", { _ in nil }) == nil, "pb156 v6: no engine folder: not checked here")
