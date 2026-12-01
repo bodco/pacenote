@@ -5,7 +5,7 @@ Runs the real tips engine over each meeting with each variant (livetips_m0.repla
 prints one table (cost, latency, tips, errors) and writes the tips of every variant side by side for a quality read.
 The meetings are invented (American names only); nothing here is a client's call.
 
-  python3 tools/provider_bench.py --secrets ~/work/Secrets/secrets.env --out ~/work/Bodco/Pacenote/private/bench-out \\
+  python3 tools/provider_bench.py --secrets ~/work/Secrets/secrets.env --out ~/code/Bodco/Pacenote/private/bench-out \\
       [--variants claude-haiku-sonnet openai-luna-sol gemini-lite-flash] [--meetings bench-incident-uk] [--speed 30] [--dry]
 
 Keys are read from the secrets file by NAME (CLAUDE_API, OPENAI_API_KEY, GEMINI_API_KEY) and never printed.

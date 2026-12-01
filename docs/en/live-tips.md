@@ -237,16 +237,16 @@ written in the last minutes waits for the next launch; a clashing file stays whe
 ## 4. Installing from scratch
 
 1. **Put the tool on the Mac.** Copy `recorder/` from this repository to
-   `~/work/Tools/live-transcriber` (another path is fine, then change it in `settings.yaml`):
+   `~/code/Tools/live-transcriber` (another path is fine, then change it in `settings.yaml`):
    ```
-   mkdir -p ~/work/Tools
-   cp -R "<repo clone>/recorder" ~/work/Tools/
+   mkdir -p ~/code/Tools
+   cp -R "<repo clone>/recorder" ~/code/Tools/
    ```
 2. **LaunchAgent name.** Default `com.pm-control-tower.live-transcriber`. For your own
    prefix change `launchd_label` in `config.json` before installing.
 3. **Install:**
    ```
-   bash ~/work/Tools/live-transcriber/install.sh
+   bash ~/code/Tools/live-transcriber/install.sh
    ```
    Takes 5-10 minutes, mostly the model download. During the permissions test macOS asks
    to let Terminal use the microphone and record system audio: allow both. When the script
@@ -255,17 +255,17 @@ written in the last minutes waits for the next launch; a clashing file stays whe
    and `sys: ... peak` should be above zero. `sys: 0.0 s, peak 0.0000` means one of two
    things: nothing was playing during the test (most common) or the permission is missing.
    Check: play YouTube and run
-   `~/work/Tools/live-transcriber/bin/audiocap --source system --seconds 5 | wc -c`.
+   `~/code/Tools/live-transcriber/bin/audiocap --source system --seconds 5 | wc -c`.
    A number above zero (~330,000 for 5 s) means it works. Zero: see section 10.
 4a. **Speaker identification (optional).** `install.sh` offers it at the end, or run
-   `bash ~/work/Tools/live-transcriber/bin/install-voices.sh` (safe to re-run). It installs
+   `bash ~/code/Tools/live-transcriber/bin/install-voices.sh` (safe to re-run). It installs
    `sherpa-onnx`, downloads the WeSpeaker model (~26 MB) into `models/` and runs a
    self-test. Without it everything works, with one label for the whole other side.
 4b. **Semantic layer (optional).** Install Ollama (`brew install ollama` or the app from
    ollama.com; it must be running during calls) and the model: `ollama pull bge-m3`
    (~1.2 GB). Then pre-index each project once, so the recorder has little to do during a call:
    ```
-   ~/work/Tools/live-transcriber/bin/lt index "$HOME/work/Acme Portal"
+   ~/code/Tools/live-transcriber/bin/lt index "$HOME/work/Acme Portal"
    ```
    Later runs only re-embed new or changed files, and in a changed file only the parts whose text changed.
    Details: section 5, "Local semantic layer".
@@ -291,7 +291,7 @@ written in the last minutes waits for the next launch; a clashing file stays whe
    and the team and client tables give the full names the window offers for speakers.
 8. **A test recording without the skill** (checks everything except Cowork):
    ```
-   cd ~/work/Tools/live-transcriber
+   cd ~/code/Tools/live-transcriber
    .venv/bin/python src/transcriber.py --project-dir ~/work/Test --title "Test" --me-lang en --langs en+uk
    ```
    Talk for a minute, stop with Ctrl+C, open `~/work/Test/live/…-test.md`.
@@ -617,7 +617,7 @@ The layout since 1.8.0, top to bottom (hover any control for a hint):
   and close it (red button or Cmd+W). Closing it does not stop the recording. It remembers
   its position and size.
 - **Closed it by accident?** Write "відкрий суфлер" (open the prompter) in the chat, or run
-  `touch ~/work/Tools/live-transcriber/control/prompter` in Terminal. The window opens again
+  `touch ~/code/Tools/live-transcriber/control/prompter` in Terminal. The window opens again
   within a second with every tip since the start of the call.
 - **Stealth and screen sharing.** ⚙ Display, Stealth is on by default: the window asks macOS
   to keep it out of screen sharing and screenshots (`sharingType = none`). Turn it off when
@@ -629,7 +629,7 @@ The layout since 1.8.0, top to bottom (hover any control for a hint):
   share a window or a tab, not the entire screen.
 - **Where tips go** is set by `tips.output` in `settings.yaml`: `window` (the template
   default), `chat` or `both` (when the key is missing). The chat stays as a fallback.
-- **Demo without a call:** `python3 ~/work/Tools/live-transcriber/bin/demo_prompter.py`
+- **Demo without a call:** `python3 ~/code/Tools/live-transcriber/bin/demo_prompter.py`
   opens the real window with a scripted call (about 2 minutes). `bin/prompter --demo` shows
   only three static tips.
 
@@ -862,7 +862,7 @@ Three equivalent ways. Each closes the transcript with a
 Important (the skill): **closing Zoom/Meet does not stop the recording** (the app stops by itself, see "Stop the call when the meeting ends"). The tool keeps listening to
 the system audio (music, videos). One of the three ways above is required.
 
-By hand, without the skill: `touch ~/work/Tools/live-transcriber/control/stop`.
+By hand, without the skill: `touch ~/code/Tools/live-transcriber/control/stop`.
 
 ### 6.1 Continue an ended call (the app)
 
@@ -1052,7 +1052,7 @@ layers are tuned there too: `speakers_enabled`, `speaker_join` (0.45), `speaker_
 | `lt start` prints `BUSY` | Another project is being recorded. Stop it first (`lt stop`); the skill never mixes two calls |
 | `@@STATUS stale` | The recorder stopped updating `status.json` (Terminal window closed, the Mac asleep, a crash). `lt status` and the tail of `logs/transcriber.log` say which |
 | Two pages for one meeting in the Meetings DB | An older skill version created a page without looking for the Notion AI one. Current versions search first; merge the two by hand once |
-| Closed the tips window by accident during a call | Write "відкрий суфлер" (open the prompter) in the chat, or `touch ~/work/Tools/live-transcriber/control/prompter`. It reopens within a second with every tip so far; the recording never stopped |
+| Closed the tips window by accident during a call | Write "відкрий суфлер" (open the prompter) in the chat, or `touch ~/code/Tools/live-transcriber/control/prompter`. It reopens within a second with every tip so far; the recording never stopped |
 | The tips window did not open | `bin/prompter` is not built: re-run `install.sh` and check the `build prompter` block in `logs/install.log`; launch errors are in `logs/prompter.log`. Tips go to the chat meanwhile |
 | Participants see the window while you share the entire screen | The meeting app captures the screen in a way that ignores `sharingType = none`. Share a window or a tab instead of the entire screen, or minimise the window while sharing |
 | `start.json` is there but the recording does not start within 60 s | The LaunchAgent is not loaded or the install was never run. `launchctl list \| grep live-transcriber`; if empty, run `install.sh`. The skill then renames the file to `start.json.pending` so the recording does not start by surprise later |
@@ -1107,7 +1107,7 @@ codes (14.1z10, PB-93). The AI's written reasons always stay on this Mac.
 ## 12. Checklist for a colleague
 
 1. Apple Silicon Mac, macOS 14.2+, Python 3.10+, Xcode CLT.
-2. `recorder` → `~/work/Tools/live-transcriber`, `bash install.sh`, both
+2. `recorder` → `~/code/Tools/live-transcriber`, `bash install.sh`, both
    permissions for Terminal, both peaks above zero in `install.log`.
 3. The `live-tips` skill from the release (with its `references/` folder),
    `live-tips/settings.yaml` filled in, including `user.name_aliases`.
@@ -1407,22 +1407,25 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   the same gist does not make the second one a repeat. The lookup
   runs on your Mac in the items read when the call starts, with no AI request. It reads every register of the project:
   `live/commitments.jsonl` and the `commitments.jsonl` of each call folder, so an item of an earlier call is found
-  from a later call's folder; an item done or dropped in any of them gives no card. The same agreement recorded on
+  from a later call's folder; an item done or dropped in any of them gives no card, and the kind, condition and due date from the notes come from the copy that has them. The same agreement recorded on
   two calls of a series is one item, so it still gives its card; the card names the call that said what it shows
-  (the earliest one that said the condition, else the day, else the earliest). Where the call writes its own
+  (the earliest one that said the condition, else the day, else the kind, else the earliest). Where the call writes its own
   tasks and ticks does not change. Another client's agreement never
   shows: an item of a known client counts only on that client's call. The card keeps the brief's rules (a reply the
   brief would cut in part is left out whole) and Tip frequency (Off: no card) and comes at most once per item a call, also over both parts of a continued call. The check is on by default:
   turn it off in Settings > AI > Tips > Agreement check (read at the start of a call). With it off nothing of the check
-  runs in a call, and the call picture is not asked for an agreement's kind or condition, so those calls add none to
-  the register (the check later reads only the items' own words for them).
+  runs in a call. Since PB-153 the kind, the condition and the due date come only from the after-call notes: with the
+  check on, the notes record for each action item its kind (decision, assumption, target or proposal), the condition
+  as said, the due date and the transcript quote, and the register keeps them. An item recorded without them (before
+  this version, or with the check off) gives no card. A proposal gets its own reply ("as a proposal, not a firm
+  promise"), and a date card shows the due date the notes recorded when the item has no due of its own.
 - **One task across calls (GraphRAG G1, PB-51).** When the notes of a later call name a task the register already
   holds, the engine joins it to the older item instead of adding a new one, in this order: the same Notion page or
   HubSpot task in the same project, never for two different known clients (for now only when the register is
   migrated: a new item gets its page or task later); the same explicit reference ("item 13", "task #13", "пункт 13"; not a bare "#1") for the same person
   in the same project and the same known client. An item's client comes from every mention joined into it, so an
   item that already holds an Acme mention is never joined to or suggested for Globex's task. The older item keeps its owner and status, and its history lists
-  every call that mentioned it; if you edited the newer one later, your wording wins. Without a known client (the app
+  every call that mentioned it; if you edited the newer one later, your wording wins; the kind, condition and due date the notes recorded for the newer one go onto the older one when it has none. Without a known client (the app
   does not know a call's client yet, and two clients can both have a "Weekly sync"), the same reference in the same
   meeting series is only a suggestion, like a similar task without an ID or a reference ("Looks like the task from
   03.11, is it the same?"), until you confirm it; you can also say no or undo a link, and that pair is never joined
@@ -4781,7 +4784,25 @@ the `follow_up` words), and no real line after it, yours and your teammates' inc
 other side's lines count toward the 2 lines, the phrase and the new question. A tip within 20 s, a first line already on screen,
 warnings and tips on your own line are never dropped this way. A phrase right after a negation such as "not", "never" or "не" ("We are
 not moving on yet") does not count. The rule compares words, so the same subject in other words ("Let us talk about
-money" after a pricing tip) still counts as a new one; that is why it is off. `latency_audit` reports HELP NOW from the moment the engine reads the press to the
+money" after a pricing tip) still counts as a new one; that is why it is off. Since PB-139 a meaning check stands
+between the words and the drop (`rules/diet.yaml > moved_on > meaning`, on by default, acts only when the rule is on):
+the built-in local embedding model (bge-m3 on your Mac, no API cost, nothing leaves the Mac) compares the tip's topic,
+gist and line with each real line after it, and one line at or above `same_topic_min` keeps the tip as the same
+subject in other words. When the model does not answer within `timeout_s` (0.5 s per check, the engine does not wait
+longer), the tip is kept too: the check never drops a tip. The timing row of a judged tip carries `moved_on_meaning` (verdict, similarity, time in ms).
+`python -m livetips_m0.moved_on_bench` on the labeled cases in
+`Fixtures/moved-on-cases.jsonl` with the real model reports false drops (same subject, dropped), late tips kept
+(EN apart from UK, and the first 16 cases apart from the 32 added later) and the check's time p50 and p95. False drops
+are counted on labeled cases only, because replays carry no labels. Measured on bge-m3 int8 (48 cases, 24 same
+subject and 24 moved on): a threshold of 0.6 dropped 23 same-subject tips; 0.5, the best value on the first 16 cases,
+dropped 9 of the 16 same-subject cases added later; 0.4 dropped none and kept 10 of the 24 tips whose talk had moved
+on. A check takes 78.5 ms p50 and 104.8 ms p95 (model in process, `--model-dir`, no HTTP), none over 0.5 s. So
+`same_topic_min` is 0.4, picked on all 48 cases: no unseen case is left to confirm it. The two labels overlap in
+similarity (same subject 0.437 to 0.624, moved on 0.271 to 0.531) and the cases are hand-written, not real calls, so
+the rule stays off. Replays carry no labels: with `--timing` and the timing files of replays run with
+the rule on (`python -m livetips_m0.replay --moved-on`, `run.json` says `moved_on`), it reports checks per call hour
+(hours added up per file), their verdicts (same, moved, unavailable: the model was down or late) and their live time
+p50 and p95. Cost per call hour is $0 (local model). `latency_audit` reports HELP NOW from the moment the engine reads the press to the
 answer written for the window, as p50 and p95, per route (card, model), with the 2 s target for card answers; the
 model's answer that replaces a card is reported apart (update, without the presses where the model kept the card)
 and is not counted as a second press. The time

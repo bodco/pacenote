@@ -16,8 +16,8 @@
 ## Встановлення (Apple Silicon, macOS 14.2+, Python 3.10+)
 
 ```
-cp -R recorder ~/work/Tools/live-transcriber
-bash ~/work/Tools/live-transcriber/install.sh
+cp -R recorder ~/code/Tools/live-transcriber
+bash ~/code/Tools/live-transcriber/install.sh
 ```
 
 Коли macOS спитає, дозволь Terminal мікрофон і запис системного звуку. Лог:
@@ -49,7 +49,7 @@ bash ~/work/Tools/live-transcriber/install.sh
 Вручну, без скіла:
 
 ```
-cd ~/work/Tools/live-transcriber
+cd ~/code/Tools/live-transcriber
 .venv/bin/python src/transcriber.py --project-dir "$HOME/work/Test" --title "Тест" --me-lang uk --langs uk+en
 ```
 
@@ -79,7 +79,7 @@ call", що закриває проміжок, PB-104), `💬` задає, як 
 Встанови один раз у Terminal (також пропонується наприкінці `install.sh`; можна запускати повторно):
 
 ```
-bash ~/work/Tools/live-transcriber/bin/install-voices.sh
+bash ~/code/Tools/live-transcriber/bin/install-voices.sh
 ```
 
 Скрипт ставить `sherpa-onnx` у `.venv`, качає `wespeaker_en_voxceleb_resnet34_LM.onnx` (~26 МБ) у
@@ -125,10 +125,10 @@ ollama pull bge-m3         # ~1.2 ГБ, багатомовні вектори
 наступні перераховують лише нові чи змінені файли):
 
 ```
-~/work/Tools/live-transcriber/bin/lt index "$HOME/work/Acme"
-~/work/Tools/live-transcriber/bin/lt index "$HOME/work/Acme" --extra "$HOME/work/_notion"   # плюс копія воркспейсу
-~/work/Tools/live-transcriber/bin/lt index "$HOME/work/Acme" --rebuild                      # після зміни моделі
-~/work/Tools/live-transcriber/bin/lt search "who approves prod deploys" --root "$HOME/work/Acme" -k 5
+~/code/Tools/live-transcriber/bin/lt index "$HOME/work/Acme"
+~/code/Tools/live-transcriber/bin/lt index "$HOME/work/Acme" --extra "$HOME/work/_notion"   # плюс копія воркспейсу
+~/code/Tools/live-transcriber/bin/lt index "$HOME/work/Acme" --rebuild                      # після зміни моделі
+~/code/Tools/live-transcriber/bin/lt search "who approves prod deploys" --root "$HOME/work/Acme" -k 5
 ```
 
 `lt search` друкує оцінку, дату (`last_edited` з front matter, інакше дату файлу), шлях і
@@ -230,7 +230,7 @@ Jabra чи інші навушники, або сам Мак. `"mic_device": "bu
 Запиши 2-3 хвилини реальної розмови (Нотатки голосу або QuickTime, експорт у m4a), потім в Terminal:
 
 ```
-~/work/Tools/live-transcriber/.venv/bin/python ~/work/Tools/live-transcriber/bin/bench.py ~/Desktop/sample.m4a
+~/code/Tools/live-transcriber/.venv/bin/python ~/code/Tools/live-transcriber/bin/bench.py ~/Desktop/sample.m4a
 ```
 
 Для кожної моделі скрипт друкує час завантаження, час розпізнавання, швидкість (`x realtime`)

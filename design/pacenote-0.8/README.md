@@ -2,7 +2,7 @@
 
 Ребрендинг Live Tips → Pacenote (напрям лого A, «Route P») і редизайн 0.8 (вікно підказок Concept A, Home, форми, онбординг, панель menu bar, нові функції).
 
-Лежить у `~/work/live-tips/design/pacenote-0.8/`. Почни з `COWORK-PROMPT.md`.
+Лежить у `~/code/Bodco/Pacenote/app/design/pacenote-0.8/`. Почни з `COWORK-PROMPT.md`.
 
 | Файл / папка | Що це |
 |---|---|

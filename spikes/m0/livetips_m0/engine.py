@@ -9,6 +9,7 @@ import re
 import threading
 import time
 import unicodedata
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,6 +21,7 @@ from . import call_layout
 from . import usage
 from . import codriver
 from . import topic_gate
+from . import topic_meaning
 from . import brief_guard
 from . import agenda as agenda_mod
 from . import agreement
@@ -944,6 +946,9 @@ class Engine:
         self.moved_on = dict({"enabled": False,"late_after_s": self.stale_s, "lines_min": 2, "follow_up": MOVED_ON_FOLLOW_UP,
                               "follow_up_open": MOVED_ON_FOLLOW_UP_OPEN, "shift": MOVED_ON_SHIFT},
                              **(d.get("moved_on") or {}))
+        # PB-139: the meaning check of the moved-on rule (local embeddings); None = meaning.enabled false, words alone
+        meaning = dict(topic_meaning.DEFAULTS, **(self.moved_on.get("meaning") or {}))
+        self.topic_meaning = topic_meaning.MeaningCheck(meaning) if meaning.get("enabled") else None
         self.history: List[Line] = []
         # Result application nests local state helpers; model requests stay outside this lock.
         self.lock = threading.RLock()
@@ -1036,8 +1041,9 @@ class Engine:
         # 0.8.8 (rules/decisions.yaml): the project's active decisions from the local snapshot, never from Notion live
         self.active_decisions = load_active_decisions(cfg.get("project_dir") or "")
         self.conflicts_shown: set = set()
-        # PB-149: Settings > AI > Tips > Agreement check (owner 29.11: off by default). Off: no index, no kind rule in the
-        # call picture's prompt, no kind or condition to the register; nothing of the check runs on the live path.
+        # PB-149: Settings > AI > Tips > Agreement check (owner 29.11: off by default). Off: no index; nothing of the check
+        # runs on the live path. PB-153: the call picture is never asked for a kind or a condition; the after-call notes
+        # record the terms (callnotes --agreements), the live path only compares them.
         self.agreement_on = bool(cfg.get("agreement_check", False) and cfg.get("commitments", True) and self.register_dir)
         # the register's items for the agreement check, read once here (never per line); None = off
         self.agreement_index = self._load_agreements(cfg)
@@ -1411,7 +1417,8 @@ class Engine:
         meeting-role tip and a tip from the PM's own line (_topic_free) are never dropped here.
         Review r5: off by default (rules/diet.yaml > moved_on > enabled). Word overlap cannot see the same subject in
         other words ("Let us talk about money" after a pricing tip), so the rule stays opt-in; a negated shift phrase
-        ("We are not moving on yet") never counts."""
+        ("We are not moving on yet") never counts.
+        PB-139: before a drop the meaning check (_moved_on_meaning) can still keep the tip; it never drops one."""
         mo = self.moved_on
         if not mo.get("enabled", False) or self._topic_free(run, obj):
             return None
@@ -1446,7 +1453,27 @@ class Engine:
         if not key:
             return None
         # any real line still on the topic keeps the tip, the PM's too: only the counting above is the other side's
-        return None if _on_topic(key, topic_gate.stems(" ".join(h.text for h in real), 99)) else "topic_moved_on"
+        if _on_topic(key, topic_gate.stems(" ".join(h.text for h in real), 99)):
+            return None
+        return self._moved_on_meaning(run, obj, real)
+
+    def _moved_on_meaning(self, run: "TipRun", obj: dict, real: List[Line]) -> Optional[str]:
+        """PB-139: the words say the talk moved on; ask the local embedding model (topic_meaning.py) whether a real
+        line after the trigger, the PM's too, is still on the tip's subject in other words ("Let us talk about money"
+        after a pricing tip). It only keeps tips: same subject, or no answer in timeout_s, keeps the tip. The verdict
+        is cached on the run per number of lines and tip text (the early gist and the full tip ask twice) and written to its
+        timing row (moved_on_meaning: verdict, sim, ms) so replays can count the checks and their time."""
+        chk = self.topic_meaning
+        if chk is None:
+            return "topic_moved_on"
+        key = " ".join(str(x) for x in (obj.get("topic"), obj.get("gist"), run.line.text) if x)
+        # the streamed gist often has no topic yet: its verdict is reused only for the same tip text and lines
+        key_id = zlib.crc32(key.encode("utf-8"))
+        got = run.span.get("moved_on_meaning")
+        if not isinstance(got, dict) or got.get("lines") != len(real) or got.get("key") != key_id:
+            got = dict(chk.same_subject(key, [h.text for h in real]), lines=len(real), key=key_id)
+            run.span["moved_on_meaning"] = got
+        return "topic_moved_on" if got.get("verdict") == "moved" else None
 
     def stale(self, line: Line, trigger: str, obj: Optional[dict] = None) -> Optional[str]:
         """Review 2026-10-23: in 38 of 52 late tips the trigger was already resolved when the tip came.
@@ -3698,8 +3725,6 @@ class Engine:
         if self.agenda_items:
             keys += ['"agenda_now": <number or -1>', '"agenda_done": [<numbers>]']
             rules.append("- " + ag.get("model_rule", "agenda_now = the AGENDA item discussed now; agenda_done = items discussed."))
-        if cm.get("model_rule_kind") and getattr(self, "agreement_on", False):   # PB-149: only with the check on
-            rules.append("- " + " ".join(str(cm["model_rule_kind"]).split()))
         if self.open_commitments:
             keys.append('"done_commitments": ["<id>"]')
             rules.append("- " + cm.get("model_rule_done", "done_commitments = ids of OPEN COMMITMENTS said to be done."))
@@ -3928,31 +3953,11 @@ class Engine:
             client = str((self._client_scope() or {}).get("client") or "")
         except Exception:  # noqa: BLE001
             client = ""
-        said = [h.text for h in list(getattr(self, "history", None) or [])]    # the call is over: a plain copy
-        actions, theirs = (self._grounded(sit.get(k) or [], said) if getattr(self, "agreement_on", False)
-                           else self._no_kind(sit.get(k) or []) for k in ("actions", "theirs"))
         return register.record_call(self.register_dir, call=self.cfg["call_file"], project=m.get("project", ""),
-                                    title=self.cfg.get("title") or m.get("title", ""), actions=actions,
-                                    theirs=theirs, ticked=self.onme_ticked, by="app",
+                                    title=self.cfg.get("title") or m.get("title", ""), actions=sit.get("actions") or [],
+                                    theirs=sit.get("theirs") or [], ticked=self.onme_ticked, by="app",
                                     replaces={"mine{}".format(m["n"]): m["from_id"] for m in getattr(self, "onme_mine", []) if m.get("from_id")},
                                     client=client)
-
-    @staticmethod
-    def _no_kind(items: List[dict]) -> List[dict]:
-        """PB-149: with the agreement check off the register gets no kind or condition, even one the model gave unasked."""
-        return [{k: v for k, v in a.items() if k not in ("kind", "condition")} if isinstance(a, dict) else a for a in items]
-
-    @staticmethod
-    def _grounded(items: List[dict], said: List[str]) -> List[dict]:
-        """PB-149: a condition of the call picture goes to the register only when a line of the call says it and it is
-        more than a courtesy ("if it helps", "якщо хочете": review r9)."""
-        out = []
-        for a in items:
-            cond = str(a.get("condition") or "") if isinstance(a, dict) else ""
-            if cond and not (agreement.real_condition(cond) and agreement.grounded(cond, said)):
-                a = {k: v for k, v in a.items() if k != "condition"}
-            out.append(a)
-        return out
 
     def final_wrapup(self) -> Optional[dict]:
         """P2 (26.10): at the end, the window gets what the call picture holds: decisions, what is on the PM,

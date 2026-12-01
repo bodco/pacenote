@@ -1,6 +1,6 @@
 #!/bin/bash
 # Speaker identification for live-transcriber (optional add-on, v37). Run once in Terminal:
-#   bash ~/work/Tools/live-transcriber/bin/install-voices.sh
+#   bash ~/code/Tools/live-transcriber/bin/install-voices.sh
 # Installs sherpa-onnx into <root>/.venv, downloads the voice model (~26 MB) into <root>/models/,
 # and runs a self-test. Safe to re-run. Without it everything works as before: the other side
 # of the call has one label instead of S1, S2, ... Log: logs/install-voices.log

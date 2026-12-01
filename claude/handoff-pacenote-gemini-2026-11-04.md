@@ -30,7 +30,7 @@
 
 ## Далі
 1. Ключ: aistudio.google.com/apikey, проєкт з білінгом (Tier 1). Додати GEMINI_API_KEY у secrets.env і/або в Settings > AI > Gemini.
-2. `python3 tools/provider_bench.py --out ~/work/Bodco/Pacenote/private/bench-out` на Маку (мережа до трьох вендорів),
+2. `python3 tools/provider_bench.py --out ~/code/Bodco/Pacenote/private/bench-out` на Маку (мережа до трьох вендорів),
    потім прочитати bench-report.md і порівняти якість підказок.
 3. swift build + CoreChecks, перевірити вкладку Gemini і перемикач plan B в Settings > AI.
 4. Рішення по Onboarding: вкладка Gemini там не додана (лише Settings).

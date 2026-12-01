@@ -764,9 +764,9 @@ analyze; their output goes to `.metrics/` (ignored by git):
 
 ```bash
 cd spikes/m0
-~/work/Tools/crapper/crapper --coverage-command 'python -m coverage run -m pytest -q tests && python -m coverage lcov -o target/coverage/python/lcov.info'
-~/work/Tools/dryer/dryer --threshold 0.8
-~/work/Tools/mutator/mutator --use-existing-coverage --test-command 'python -m pytest -q -x tests/test_routing.py' livetips_m0/routing.py
+~/code/Tools/crapper/crapper --coverage-command 'python -m coverage run -m pytest -q tests && python -m coverage lcov -o target/coverage/python/lcov.info'
+~/code/Tools/dryer/dryer --threshold 0.8
+~/code/Tools/mutator/mutator --use-existing-coverage --test-command 'python -m pytest -q -x tests/test_routing.py' livetips_m0/routing.py
 ```
 
 The tools cover Python and TypeScript. The Swift app and the tips window's JavaScript are not covered by
