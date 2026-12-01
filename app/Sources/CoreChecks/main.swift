@@ -387,6 +387,24 @@ func engineVersionMatchesTheApp() {
     expect(M("/Users/example/code/pacenote/spikes/m0", "0.28.0-9276", { _ in nil }) == nil, "pb156 v4: a developer checkout is not checked")
     expect(M(own, "", { _ in "0.27.2-9100" }) == nil, "pb156 v5: a dev binary without a version: not checked")
     expect(M("", "0.28.0-9276", { _ in nil }) == nil, "pb156 v6: no engine folder: not checked here")
+    // the Components row: Version mismatch replaces Installed only on the engine row with all steps ok
+    let S = AppConfig.Engine.showsVersionMismatch
+    expect(S("engine", true, "0.27.2-9100"), "pb156 p1: engine row, all ok, a mismatch: Version mismatch")
+    expect(!S("engine", true, nil), "pb156 p2: engine row, all ok, no mismatch: Installed")
+    expect(!S("speech", true, "0.27.2-9100"), "pb156 p3: another row never shows the engine's mismatch")
+    expect(!S("engine", false, "0.27.2-9100"), "pb156 p4: an engine row not fully installed is not a mismatch")
+}
+
+func engineRepairLabel() {
+    // PB-156: the repair's app.log line names what changed
+    var a = AppConfig.Engine(); a.python = "/a/py"; a.sidecarPython = "/a/py"; a.sidecarDir = "/a/e"
+    var dir = a; dir.sidecarDir = "/b/e"
+    var py = a; py.sidecarPython = "/b/py"
+    var both = dir; both.python = "/b/py"
+    expect(AppConfig.Engine.repairLabel(from: a, to: dir) == "engine folder", "pb156 l1: only the folder")
+    expect(AppConfig.Engine.repairLabel(from: a, to: py) == "python", "pb156 l2: only a Python")
+    expect(AppConfig.Engine.repairLabel(from: a, to: both) == "engine folder and python", "pb156 l3: both")
+    expect(AppConfig.Engine.repairLabel(from: a, to: a) == nil, "pb156 l4: nothing changed")
 }
 
 func engineHealsAPythonWithoutModules() {
@@ -2149,6 +2167,7 @@ learningPatterns()
 enginePathsFollowTheApp()
 engineFollowsTheRunningApp()
 engineVersionMatchesTheApp()
+engineRepairLabel()
 engineHealsAPythonWithoutModules()
 engineFollowsAMovedAppFolder()
 versions()

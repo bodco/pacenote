@@ -23,7 +23,9 @@ struct RequiredGroup: Identifiable {
     @MainActor func status(_ setup: SetupModel, checking: Bool = false) -> Status {
         let s = setup.steps.filter { steps.contains($0.id) }
         if checking && s.allSatisfy({ $0.state == .unknown }) { return .checking }
-        if !s.isEmpty && s.allSatisfy({ $0.state == .ok }) { return id == "engine" && setup.engineVersionMismatch != nil ? .mismatch : .installed }
+        let allOK = !s.isEmpty && s.allSatisfy({ $0.state == .ok })
+        if AppConfig.Engine.showsVersionMismatch(groupID: id, allStepsOK: allOK, mismatch: setup.engineVersionMismatch) { return .mismatch }
+        if allOK { return .installed }
         if s.contains(where: { $0.state == .failed }) { return .failed }
         if s.contains(where: { $0.state == .installing || $0.state == .checking }) { return .installing }
         return .waiting

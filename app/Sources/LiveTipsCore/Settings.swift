@@ -242,6 +242,19 @@ public struct AppConfig: Codable, Equatable {
             return (b as NSString).appendingPathComponent("Contents/Resources/engine/VERSION")
         }
 
+        /// PB-156: what the repair changed, for its app.log line ("engine folder", "python" or both). nil when nothing.
+        public static func repairLabel(from old: Engine, to new: Engine) -> String? {
+            let dir = old.sidecarDir != new.sidecarDir
+            let py = old.python != new.python || old.sidecarPython != new.sidecarPython
+            return dir && py ? "engine folder and python" : dir ? "engine folder" : py ? "python" : nil
+        }
+
+        /// PB-156: Settings > Components shows Version mismatch instead of Installed only on the engine row, only when
+        /// all its steps are ok and the version check reported a mismatch.
+        public static func showsVersionMismatch(groupID: String, allStepsOK: Bool, mismatch: String?) -> Bool {
+            groupID == "engine" && allStepsOK && mismatch != nil
+        }
+
         /// PB-156: what `versionMismatch` reports for an engine inside an app without a version file.
         public static let unknownVersion = "unknown"
 
