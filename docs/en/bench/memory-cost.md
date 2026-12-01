@@ -1,10 +1,12 @@
-# Project memory: what reading costs (PB-157, 2026-12-01)
+# Project memory: what reading costs (PB-157, 2026-12-01, updated 2026-12-02)
 
 What project memory would send to an AI before it reads anything: the first read, a typical day of updates, and the
 same project read without AI. Ukrainian version: [docs/uk/bench/memory-cost.md](../../uk/bench/memory-cost.md).
 
-One cloud AI run was made for this page: the bench's invented fixture read once on the ChatGPT Plus plan (section 3, 61
-requests). No project text of the owner was sent anywhere. Every other count comes from the engine's own ingest and
+Three cloud AI runs were made for this page, all on the bench's invented fixture (section 3): two on the ChatGPT Plus
+plan (2026-12-01 and 2026-12-02, 61 requests each) and one on the Claude Max plan (2026-12-02, 61 requests). Around the
+two 2026-12-02 runs the app's usage probe read the accounts' windows 6 times (before and after each run, plus one check
+of each account before; one "Reply with OK" request each, no bench or project text). No project text of the owner was sent anywhere. Every other count comes from the engine's own ingest and
 estimate (the code the app runs before a pass), run on the texts that would be sent. Tokens are the engine's estimate (characters per token
 per route from `rules/ai.yaml`), not a provider tokenizer. Raw numbers: `spikes/m0/bench/cost/results/`.
 
@@ -30,9 +32,9 @@ Two projects (plus the code repository as a daily file-change reference):
   commitments register, briefs, sheets and link sidecars that are not sent to AI).
 - **Pacenote code repository (changed files reference)**: the tracked files of this repository at `36ef850` exported
   with `git archive`, replayed day by day over 7 full days (2026-11-23 to 2026-11-29) from git history. The owner's
-  project folder snapshot has dated calls (`calls_by_day`) but no day-by-day file edit history, so the code repository
-  is kept as an upper bound for changed files per day. Note that it is a busy code repository (111 commits on main in
-  those 7 days), not a typical PM folder.
+  project folder run has dated calls (`calls_by_day`) but no day-by-day file changes yet, so the code repository is
+  kept as an upper bound for changed files per day until the owner's next run (section 6). Note that it is a busy code
+  repository (111 commits on main in those 7 days), not a typical PM folder.
 - **Bench fixture**: the G0 prep project (gold v2 small set plus the prep overlay, as `run.py` builds it for the 9 of
   9 run): invented calls and documents of two clients. Its files do not change by day, so its day is the mean over the
   13 days that had a call.
@@ -79,54 +81,88 @@ Each of the 7 code-repo days (parts): 288, 218, 253, 309, 662, 295, 182; mean 31
 days: 161, 136, 172, 179, 216, 156, 96. The documents read by AI are only those with a part not read before, so they are
 fewer: 40, 94, 71, 37, 58, 56, 29 (why each other changed file was not read was not broken down).
 
+**Changed files per day in the owner's folder: not measured yet.** `memory_cost.py size --root` now writes, per day of
+the last 7, the files last modified that day and the parts, characters, text tokens and input tokens (text plus the
+per-part instructions and catalog) a read of those files would send (`files_changed_by_day.read_by_day`). It counts
+every part of a changed file, so it is an upper bound (a pass re-reads only the parts whose text changed), and it knows
+only the last modification date (a file changed on two days counts on the later one). It was checked on this
+repository's `docs/` folder; the owner's folder needs one more run on the owner's Mac (section 6).
+
 ## 2. As a share of plan limits and in USD
 
-**The plan shares are assumptions, not measurements.** The repository has no measured reading of a plan for this
-work, and the plans' own pages were not checked in this step (no web access). Two anchors already in the repository are
-used, both assumed:
+The table uses two anchors already in the repository:
 
 - **0.5% of a 5-hour limit per request**: `pct_per_request_assumed` in `rules/evidence.yaml`, what a pass counts on a
   plan account that reports no usage. It applies to both Claude Max (route `code`) and ChatGPT Plus (route `codex`).
 - **62,500 tokens per 1% of a 5-hour limit**: spec PB-52 section 9, one Codex preparation took 4% of a 5-hour window
-  and is assumed to be 250K tokens. It is a ChatGPT figure; for Claude Max there is no token anchor.
+  and is assumed to be 250K tokens.
 
-There is **no anchor for a weekly limit** on either plan, so the weekly column below stays empty. The weekly share is:
-weekly % = 5-hour % x (size of a 5-hour window / size of the week's limit), and that ratio was not measured in this
-step. Two tries failed: the team's run log (Agent Runs, which records 5-hour and weekly % before and after each agent
-step) is in Notion and could not be read from this worktree, and the cloud run of section 3 got no usage reading back
-from the `codex` route (the bench script's capture saw no account windows in any of the 61 answers; the `codex` route reads them from
-the CLI's own session logs, and why none came back was not traced). Section 6 says what is needed.
+**Measured on 2026-12-02** with the app's usage probe (`usage_probe.py`, read right before and right after each cloud
+run of section 3; the probe reads the account's windows without sending bench or project text). Readings are whole
+percent, and other work on the same account in those minutes counts too, so each delta is an upper bound for the run:
+
+| Plan, route | Requests | 5-hour window, before > after | Weekly, before > after | Per request, at most |
+|---|---:|---|---|---|
+| ChatGPT Plus, `codex` (17 minutes) | 61 | 0% > 14% | 0% > 2% | 0.23% of 5 hours, 0.033% of the week |
+| Claude Max, `code` (12 minutes) | 61 | not reported by the account | 43% > 43% | under 1 point of the week for 61 requests (at most 1.6 points per 100 requests) |
+
+What this says about the anchors:
+
+- **ChatGPT Plus: 0.23% a request, not 0.5%, on the bench's small parts.** The token anchor is consistent with this
+  run once cached input counts at full weight (one run, whole-percent readings): the run's 277,170 input, 561,920 cached input and 40,337 output tokens are 62,816 tokens per point, against
+  the assumed 62,500. Most of a request is the route's own fixed text, not the part (13,756 input tokens a request,
+  cached included, against the engine's estimate of 3,436), so a larger part of the owner's folder adds little: about
+  0.24% a request by tokens (an estimate, not measured on the owner's parts).
+- **Weekly is about one seventh of the 5-hour share on ChatGPT Plus** (2 against 14 points; with whole-percent readings
+  between about a fifth and a tenth). The weekly column below is the measured 5-hour column divided by 7.
+- **Claude Max's readings carried only the week**, both the probe's and the usage of all 61 answers, so the 5-hour
+  columns stay assumed for Claude, and a pass on `code` finds no 5-hour reading and counts the assumed 0.5% a request.
+  Its week did not move a full point in 61 requests, while this agent's own session ran on the same account.
+- **The token column understates `codex`.** The engine's token estimate leaves out the route's own fixed text: on this
+  run about 10,300 input tokens a request above the estimate, or about 11,750 against the estimate with the measured
+  catalog (13,756 against 3,436 minus 2,000 plus 573 = 2,009). So on ChatGPT Plus the measured column (0.23% a
+  request) is the one to read; the token column stays for comparison.
+
+Why the 2026-12-01 run got no reading: the `codex` route runs the CLI with `--ephemeral` by default (owner note of
+2026-11-12, `codex_provider.py`), which keeps no session log and so reports no usage; that is also why a pass on this
+route counts the assumed 0.5% a request. The probe is the one call that keeps its log.
 
 USD is on the cheapest API models in `cost.py` (Haiku 5.5 and GPT-6 Luna, both $0.10 in and $0.50 out per 1M
 tokens, with the fixed prompt prefix priced at the unseen-cache 5-minute write rate of $0.125 per 1M), from typical
 output (500 tokens/part) to the output cap (2,000 tokens/part). It does not include topic summaries.
 
-| What | % of a 5-hour limit, 0.5% per request (Claude Max and ChatGPT Plus) | % of a 5-hour limit, 62.5K tokens per % (ChatGPT Plus) | Weekly limit | USD, Haiku 5.5 | USD, GPT-6 Luna | On this Mac (gemma4:26b) |
-|---|---:|---:|---|---:|---:|---:|
-| Pacenote (owner's project folder), first read | 615% | 86% | no anchor | $0.91 to $1.83 | $0.82 to $1.75 | 5.4 hours |
-| Pacenote (owner's project folder), a call day (1 call) | 5.4% | 1.0% | no anchor | $0.01 to $0.02 | $0.01 to $0.02 | 4 minutes |
-| Pacenote (owner's project folder), last 7 days mean (calls) | 1.8% | 0.3% | no anchor | under $0.01 | under $0.01 | 1 minute |
-| Pacenote code repo, first read | 1,428% | 211% | no anchor | $2.22 to $4.36 | $1.99 to $4.13 | 13.4 hours |
-| Pacenote code repo, median day of file changes | 144% | 21% | no anchor | $0.23 to $0.44 | $0.20 to $0.42 | 1.35 hours |
-| Pacenote code repo, busiest day of file changes | 331% | 50% | no anchor | $0.53 to $1.02 | $0.46 to $0.96 | 3.2 hours |
-| Bench fixture, first read | 31% | 4% | no anchor | $0.04 to $0.09 | $0.04 to $0.08 | 0.24 hours |
-| Bench fixture, a call day | 0.9% | 0.1% | no anchor | under $0.01 | under $0.01 | under 1 minute |
+| What | % of a 5-hour limit, 0.5% per request (assumed; what the app counts on both plans) | % of a 5-hour limit, 62.5K tokens per % (engine estimate, ChatGPT Plus) | % of a 5-hour limit, ChatGPT Plus, measured 0.23% per request scaled by parts | % of the week, ChatGPT Plus, the same scaled (5-hour / 7) | USD, Haiku 5.5 | USD, GPT-6 Luna | On this Mac (gemma4:26b) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Pacenote (owner's project folder), first read | 615% | 86% | 283% | 40% | $0.91 to $1.83 | $0.82 to $1.75 | 5.4 hours |
+| Pacenote (owner's project folder), a call day (1 call) | 5.4% | 1.0% | 2.5% | 0.4% | $0.01 to $0.02 | $0.01 to $0.02 | 4 minutes |
+| Pacenote (owner's project folder), last 7 days mean (calls) | 1.8% | 0.3% | 0.8% | 0.1% | under $0.01 | under $0.01 | 1 minute |
+| Pacenote code repo, first read | 1,428% | 211% | 657% | 94% | $2.22 to $4.36 | $1.99 to $4.13 | 13.2 hours |
+| Pacenote code repo, median day of file changes | 144% | 21% | 66% | 9.5% | $0.23 to $0.44 | $0.20 to $0.42 | 1.33 hours |
+| Pacenote code repo, busiest day of file changes | 331% | 50% | 152% | 22% | $0.53 to $1.02 | $0.46 to $0.96 | 3.1 hours |
+| Bench fixture, first read | 31% | 4% | 14% (measured) | 2% (measured) | $0.04 to $0.09 | $0.04 to $0.08 | 0.24 hours |
+| Bench fixture, a call day | 0.9% | 0.1% | 0.4% | 0.06% | under $0.01 | under $0.01 | under 1 minute |
+
+The measured columns scale the bench run's 0.23% a request by parts. The bench's parts are small (178 characters
+against 1,444 in the owner's folder), but the route's fixed text is most of each request, so by tokens the owner's
+parts come to about 0.24% a request (about 4% more than the column).
 
 For the two owner call-day rows, `calls_by_day` records the Claude text-token estimate (`27,260` and `8,822`); OpenAI
 and local input tokens scale that text share by the same folder's measured route-to-Claude text ratio (`0.706` OpenAI,
 `0.738` local) and add each route's exact per-part catalog and fixed instructions. Hours on this Mac use the speed
-measured in section 3 (277 tokens a second, input and output together, on the bench's small parts), scaled by tokens.
+measured in section 3 (282 tokens a second, input and output together, on the bench's small parts), scaled by tokens.
+That speed was measured on small parts with a large share of output; the owner's parts are mostly input, which a local
+model reads faster than it writes, so the hours are likely too high, not too low.
 
-The two plan anchors differ by about 5 to 7 times. Both say the same thing: the first read of the owner's Pacenote
-project folder does not fit inside a safe daily share of a plan (86% to 615% of a 5-hour window), while daily calls
-alone are small (0.3% to 1.8% on the 7-day average, 1.0% to 5.4% on a day with 1 call, and $0.01 to $0.02 on an API
-key).
+All three columns say the same thing: the first read of the owner's Pacenote project folder does not fit inside a safe
+daily share of a plan (86% to 615% of a 5-hour window, 283% measured on ChatGPT Plus), while daily calls alone are small
+(0.8% measured on the 7-day average, 2.5% measured on a day with 1 call, and $0.01 to $0.02 on an API key).
 
 ## 3. The GraphRAG bench three ways
 
 The prep gold of G0 (`gold_prep.yaml`, small set, variant C through `run.py`'s own build): **9 link-only facts** (found
 only by following links, the hop facts) and **20 general facts** (v1 prep facts). Only the extraction source changes;
-topics are off in every row (the current setup without vectors gives the same counts with topics on). Script:
+topic summaries are off in every row. Topic detection (free, no request) runs on every row, so the topic counts differ
+by row with what was extracted: 1 without AI, 15 to 21 with extraction (`store_state`). Script:
 `spikes/m0/bench/cost/three_ways.py`.
 
 **Vectors.** The task asks for the no-AI row with bge-m3. The app's own bge-m3 folder is empty on this Mac (no
@@ -135,20 +171,32 @@ topics are off in every row (the current setup without vectors gives the same co
 build. Each way was also run without vectors, the way the published 12.4 gate numbers are measured.
 
 C is the full read (extraction, links and search); B is the same project searched by words and vectors only, without
-the links. The cloud row uses route `codex`; the app's indexing runs on the PM's after-call AI by default
-(`rules/ai.yaml`), so this is one plan route, not every cloud setup.
+the links. The cloud rows use the two plan routes; the app's indexing runs on the PM's after-call AI by default
+(`rules/ai.yaml`).
+
+**Every way is searched on the same store state.** A real pass (this Mac, cloud) ends by marking the revisions it read
+as done, applying the PM's logged state requests, detecting topics (free, no request) and writing a finished run row.
+Before this update `none` and `current` skipped that end, so their store differed (no run row, revisions left pending,
+no topics). `three_ways.py` now ends those two the same way (`finish_like_a_pass`) and writes a store fingerprint into
+every result file (`store_state`): on all rows 54 revisions done, 4 not needed, 6 pending (the 6 of deleted, excluded
+and revoked sources, which no pass reads), 1 finished run row, readiness `ready`. The rerun did not change any count of
+`none` or `current`; the model on this Mac gave other counts than before, because its extraction differs from run to
+run.
 
 | Way | C link-only, with bge-m3 | B link-only, with bge-m3 | C general, with bge-m3 | C link-only, no vectors | B link-only, no vectors | C general, no vectors | Valid reason on C's found links | AI requests |
 |---|---:|---:|---:|---:|---:|---:|---:|---|
 | No AI: deterministic ingest, words and bge-m3 | 1 of 9 | 5 of 9 | 20 of 20 | 0 of 9 | 0 of 9 | 20 of 20 | 0 of 1 | 0 |
-| The model on this Mac (gemma4:26b) | 2 of 9 | 0 of 9 (see below) | 19 of 20 | 3 of 9 | 0 of 9 | 20 of 20 | 0 of 2, 0 of 3 | 62 and 61 to 127.0.0.1, 106K to 110K in, 13K to 15K out, 7 to 8 minutes each |
-| Cloud, measured: ChatGPT Plus plan, route `codex` (`codex/default`) | not run | not run | not run | **1 of 9** | 0 of 9 | **18 of 20** | 0 of 1 | 61 to the plan, 355,092 in, 41,322 out, 18 minutes |
+| The model on this Mac (gemma4:26b) | 5 of 9 | 0 of 9 (see below) | 19 of 20 | 3 of 9 | 0 of 9 | 20 of 20 | 0 of 5, 0 of 3 | 62 each to 127.0.0.1, 109K to 112K in, 14K to 15K out, 7 to 8 minutes each |
+| Cloud, measured: ChatGPT Plus, route `codex` (`codex/default`), 2026-12-02 | not run | not run | not run | **2 of 9** | 0 of 9 | **17 of 20** | 0 of 2 | 61 to the plan, 277,170 in plus 561,920 cached, 40,337 out, 17 minutes |
+| Cloud, measured: ChatGPT Plus, route `codex`, 2026-12-01 (store before the state fix; same pass) | not run | not run | not run | 1 of 9 | 0 of 9 | 18 of 20 | 0 of 1 | 61 to the plan, 355,092 in, 41,322 out, 18 minutes |
+| Cloud, measured: Claude Max, route `code` (`haiku`), 2026-12-02 | not run | not run | not run | **3 of 9** | 0 of 9 | **19 of 20** | 0 of 3 | 61 to the plan, 134,765 out, 12 minutes (input not kept, see below) |
 | Ceiling: the checked-in extraction fixture (written by an agent, not a model run) | 9 of 9 | 5 of 9 | 19 of 20 | 9 of 9 | 0 of 9 | 19 of 20 | 9 of 9 | 0 (replay) |
 
-Results: `results/three-ways-{none,current,local}-ollama-2026-12-01.json` (with bge-m3),
-`results/three-ways-{none,current}-novec-2026-12-01.json` and `results/three-ways-local-novec-2026-11-30.json`
-(without vectors; the 2026-11-30 files of `none` and `current` give the same counts) and
-`results/three-ways-cloud-codex-novec-2026-12-01.json` (the cloud run).
+Results (all with `store_state`): `results/three-ways-{none,current,local}-ollama-2026-12-02.json` (with bge-m3),
+`results/three-ways-{none,current,local}-novec-2026-12-02.json` (without vectors),
+`results/three-ways-cloud-{codex,code}-novec-2026-12-02.json` (the cloud runs, with `usage_probe`) and
+`results/three-ways-cloud-codex-novec-2026-12-01.json` (the first cloud run). The older `none`, `current` and `local`
+files of 2026-11-30 and 2026-12-01 are the runs before the state fix and are kept for reference only.
 
 What to read into it:
 
@@ -158,32 +206,38 @@ What to read into it:
   reason path ("linked to X through"). Without vectors B finds 0. C without AI finds only 1 (`pi-backups`) where B finds
   5; why C does not keep the other 4 was not traced. So the no-AI read is not
   "almost no links": with bge-m3 the facts are reachable, they come without a reason.
-- **The model on this Mac finds 2 to 3 of 9** and none with a valid reason path. Its two runs gave 3 (without
-  vectors) and 2 (with bge-m3), but the extraction itself also differed (61 and 62 requests, 93 and 99 claims), so the
-  two are not directly comparable. In its bge-m3 run B found 0 of 9, while B with the same Ollama bge-m3 found 5 in the
-  no-AI and ceiling runs; the cause was not traced, so treat that run's vector numbers with care.
-- **The real cloud run is far below the ceiling.** On the ChatGPT Plus plan (route `codex`, no vectors, 61 requests,
-  0 blocked connections in the bench's own process) C found **1 of 9** link-only facts (`pi-tampa`, no valid reason)
-  and **18 of 20** general facts (missed `w-freeze` and `g-net-30`). The checked-in fixture's 9 of 9 was written by an
-  agent session after the gold was read (manifest `route: authored`, `measured: false`), so it is the ceiling a good
-  extraction can reach, not what a cloud model does today. The bench text is invented, so this run sent no project
-  data. A Claude plan run (`--route code`) and a cloud run with bge-m3 were not made in this step.
-- **The cloud run used more tokens than the estimate.** 355,092 input tokens for 61 requests (5,821 a request) against
-  the engine's `codex` estimate of 209,578 for the same first read (1.7 times), although the measured catalog was
-  smaller than assumed (36,297 tokens, 595 a request, against 2,000). So something else on the route (most likely the
-  `codex` CLI's own instructions around each request; not traced) adds tokens: net of the smaller catalog the measured
-  request is 2,385 tokens larger than estimated (5,821 against 3,436). Output was 41,322 (677 a part) against the 500
-  assumed. At 62.5K tokens per percent the run is about 6% of a 5-hour window (input and output), against the 4%
-  section 2 estimates. Until this is traced, read the token-anchor column of section 2 for `codex` as low: 2,385 more
-  input tokens a request is about 4% more of a 5-hour window per 100 parts.
+- **The model on this Mac finds 3 to 5 of 9** and none with a valid reason path. Its two runs gave 3 (without
+  vectors) and 5 (with bge-m3), and the extraction itself differed (93 and 86 claims), so the two are not directly
+  comparable. On the runs before the state fix it gave 3 and 2, so one run says little. In its bge-m3 runs B found 0
+  of 9, while B with the same Ollama bge-m3 found 5 in the no-AI and ceiling runs; the cause was not traced, so treat
+  its vector numbers with care.
+- **The real cloud runs are far below the ceiling.** With no vectors and 0 blocked connections in the bench's own
+  process: ChatGPT Plus found **1 and 2 of 9** link-only facts in two runs (`pi-tampa`; then `pg-ledger-paused` and
+  `pi-tampa`) and **18 and 17 of 20** general facts (missed `w-freeze` and `g-net-30`; then also `t-item13-waiting`).
+  Claude Max found **3 of 9** (`pg-tax-rates`, `pg-ledger-paused`, `pi-tampa`) and **19 of 20** (missed `w-freeze`). None
+  had a valid reason path. The checked-in fixture's 9 of 9 was written by an agent session after the gold was read
+  (manifest `route: authored`, `measured: false`), so it is the ceiling a good extraction can reach, not what a cloud
+  model does today. The bench text is invented, so these runs sent no project data. A cloud run with bge-m3 was not
+  made.
+- **The cloud runs used more tokens than the estimate.** On ChatGPT Plus (2026-12-02) the run read 277,170 input
+  tokens plus 561,920 cached (13,756 a request) against the engine's `codex` estimate of 3,436 a request; the catalog
+  was smaller than assumed (34,959 tokens, 573 a request, against 2,000). So the route's own fixed text (most likely
+  the `codex` CLI's instructions; not traced further) is about 10,300 tokens a request above the estimate (about
+  11,750 against the estimate with the measured catalog), most of it cached. The first run's counter kept only the uncached part (5,821 a request): against the estimate
+  with the measured catalog (3,436 minus 2,000 plus 595 = 2,031), that part alone is about 3,790 tokens a request more,
+  about 6% of a 5-hour window per 100 parts at 62.5K tokens a point. Output was 40,337 (661 a part) against the 500
+  assumed. Section 2 uses the measured share for this reason. On Claude Max the run's output was 134,765 tokens (2,209
+  a part, above the 2,000 cap the estimate assumes; not traced) and the catalog 42,808 (702 a request); its input was
+  counted only as 122 uncached tokens, because the script did not keep cached tokens on that run (it does now,
+  `cached_tokens`).
 - **Which general fact is lost.** With the fixture C misses `w-freeze` (Acme change freeze); the G3 S2B section of
   [g0-baseline.md](g0-baseline.md) traced it to the per-source cut: its transcript holds 3 extracted items ranked
-  above it. The model on this Mac with bge-m3 misses `g-net-30` (Globex payment terms) instead, and the cloud run
-  misses both; those causes were not investigated. Without AI, words alone (B) miss `w-item13-blocks-sso` and C finds
-  it.
+  above it. The model on this Mac with bge-m3 misses `g-net-30` (Globex payment terms) instead, and the ChatGPT Plus
+  runs miss both (the second also `t-item13-waiting`); those causes were not investigated. Without AI, words alone (B)
+  miss `w-item13-blocks-sso` and C finds it.
 
-Measured on the way (this Mac's model, the bench's small parts only): the catalog was 399 to 416 tokens a request (the
-estimate assumes 2,000) and the answer 216 to 239 tokens a part (the estimate assumes 500). The bench's parts average
+Measured on the way (this Mac's model, the bench's small parts only): the catalog was 420 to 471 tokens a request (the
+estimate assumes 2,000) and the answer 229 to 239 tokens a part (the estimate assumes 500). The bench's parts average
 178 characters against 1,444 in the owner's Pacenote project folder and about 2,500 in the code repository, so these
 are not used to rescale the Pacenote numbers.
 
@@ -202,43 +256,53 @@ PB-153 (`memory_cost.py notes`, `results/notes-2026-12-01.json`):
 | Tasks (Tracker) | 1 |
 | Links between them | 0 |
 
-That is 22 facts and 11 claims a read gets for free. In section 3 the no-AI read finds all 20 general facts while
+That is 22 facts and 11 claims a read gets for free. These are counted on the invented fixture only. On a real project
+each call's notes add their own decisions and action items the same way, and agreements appear once the register rows
+carry the PB-153 fields (notes written after PB-153). The owner's folder was not counted this way, so the share on a
+real project is not measured. In section 3 the no-AI read finds all 20 general facts while
 words alone find 19: C without AI finds `w-item13-blocks-sso` (item 13 blocks SSO) and words alone do not; the cause
 was not traced. These facts do not give links, so a link-only fact with its reason path needs extraction.
 
 ## 5. Recommendation: the daily ceiling for AI reading
 
 The owner's direction is about 2 to 3% of a limit a day. It is read here as **the 5-hour limit**, because that is the
-unit the app's ceilings use and there is no anchor for the weekly one. 3% of a 5-hour limit is **6 requests** (0.5% a
-request) or **187,500 tokens** (62.5K tokens a percent).
+unit the app's ceilings use. On ChatGPT Plus the week was measured at about one seventh of the 5-hour share, so 3% of
+a 5-hour limit a day is about 0.4% of the week a day, about 3% of the week over 7 days. 3% of a 5-hour limit is
+**6 requests** at the 0.5% a request the app counts, or **13 requests** at the measured 0.23% on ChatGPT Plus.
 
-| What would be read | Fits in 3% a day? |
+**What the app would actually do:** the `codex` route runs `--ephemeral` and reports no usage, so a pass on it counts
+the assumed 0.5% a request (`rules/evidence.yaml`). With a 3% ceiling the app would stop after **6 requests a day**,
+which on ChatGPT Plus spends about 1.4% of the 5-hour window (measured). On Claude Max the account reports no 5-hour
+window either, so the same 0.5% count applies.
+
+| What would be read | Fits in 3% a day? (app's 0.5% count; measured ChatGPT Plus 0.23%) |
 |---|---|
-| Pacenote (owner's project folder), last 7 days mean of calls (3.6 parts/day) | 0.3% to 1.8%: fits inside 3% a day on both anchors |
-| Pacenote (owner's project folder), a real call day (1 call, 10.8 parts) | 1.0% to 5.4%: fits on the token anchor (about 3 calls a day), takes about 2 days at 3% on the request anchor |
-| Pacenote (owner's project folder), first read (1,230 parts, 94% `research/`) | 86% to 615%: 29 to 205 days at 3% a day |
-| Pacenote code repo, median day of file changes (288 parts) | 21% to 144%: 7 to 48 times over |
-| Bench fixture, a call day (1.8 parts) | 0.1% to 0.9% |
+| Pacenote (owner's project folder), last 7 days mean of calls (3.6 parts/day) | 1.8%; 0.8%: fits |
+| Pacenote (owner's project folder), a real call day (1 call, 10.8 parts) | 5.4%: about 2 days at the app's count; 2.5% measured: one day would fit if the app counted what it spends |
+| Pacenote (owner's project folder), first read (1,230 parts, 94% `research/`) | 615%: 205 days; 283% measured: 94 days at 3% a day |
+| Pacenote code repo, median day of file changes (288 parts) | 144%; 66%: 22 to 48 times over |
+| Bench fixture, a call day (1.8 parts) | 0.9%; 0.4% |
 
 Recommendation:
 
-1. **Daily ceiling on a plan: 3% of the 5-hour limit a day, for all projects together**, 1% a pass. That covers the
-   owner's real 7-day call average (0.3% to 1.8% a day) and lets a single call day (10.8 parts, 1.0% to 5.4%) finish
-   within 1 to 2 days without touching the owner's own work limit. In the app's project memory settings: pass 1%,
-   project and day 3%, all projects a day 3%; today's defaults are 10%, 30% and 30%. The weekly limit gets no ceiling
-   until it is calibrated (section 6). This needs no code change.
+1. **Daily ceiling on a plan: 3% of the 5-hour limit a day, for all projects together**, 1% a pass. At the app's own
+   0.5% count that is 6 requests a day: it covers the owner's real 7-day call average (1.8% counted, 0.8% measured)
+   and reads a single call day (10.8 parts) within 2 days, while it really spends about 1.4% of a ChatGPT Plus 5-hour
+   window a day and about 0.2% of its week (about 1.4% of the week over 7 days). In the app's project memory
+   settings: pass 1%, project and day 3%, all projects a day 3%; today's defaults are 10%, 30% and 30%. No separate
+   weekly ceiling is needed at this level. This needs no code change.
 2. **Calls first, files without AI.** A pass already reads transcripts of the last 14 days first, then notes, then
    files. With a 3% ceiling alone, the new calls are read first and then the file backlog (1,187 non-call parts in the
    owner's Pacenote folder, 1,151 of them in `research/`) takes whatever is left every day. A switch "read files
    without AI" does not exist yet: **follow-up task**. Files read without AI keep every general fact (section 3), and
    with bge-m3 the vector search still reaches 5 of 9 link-only facts, only without a reason path; the real cloud
-   read found 1 of 9. On a client project with fewer research docs and more calls (say 2 to 3 calls a
+   reads found 1 to 3 of 9. On a client project with fewer research docs and more calls (say 2 to 3 calls a
    day, roughly 20 to 30 parts), the call stream itself becomes the main driver.
 3. **The first read and file links on the model on this Mac, or not at all**: free and off the account. The owner's
-   Pacenote project folder's first read is about 5.4 hours on this Mac (an overnight job; the code repo is about 13.4
-   hours). Its link quality is low today (2 to 3 of 9), and the one measured cloud read (ChatGPT Plus, no vectors)
-   found 1 of 9, so on this bench one plan run gave no better links than this Mac. Routing files to this Mac and calls to the plan is also a
-   **follow-up task**.
+   Pacenote project folder's first read is about 5.4 hours on this Mac at most (an overnight job; the code repo is
+   about 13.2 hours). Its link quality is low today (3 to 5 of 9), and the three measured cloud reads (no vectors) found
+   1 to 3 of 9, so on this bench the plans gave no better links than this Mac. Routing files to this Mac and calls to
+   the plan is also a **follow-up task**.
 4. **On an API key the cheapest model is cheap enough for everything**: the owner's Pacenote project folder's first
    read is **$0.91 to $1.83** on Haiku 5.5 (**$0.82 to $1.75** on GPT-6 Luna), a call day is **$0.01 to $0.02**, and
    the 7-day call average is **under $0.01** a day. Code-repo days of file edits cost $0.13 to $0.48 on 6 of the 7
@@ -254,18 +318,15 @@ Recommendation:
 
 These parts remain unmeasured:
 
-- **Daily file changes in the owner's project folder (criterion 1).** The owner's `size --root` run measured the full
-  first read and every dated call (`calls_by_day`), not day-by-day file changes inside that folder. Changed files per
-  day are shown from the Pacenote code repository's 7-day git history instead. `size --root` now also writes
-  `files_changed_by_day` (files by modification date over the last 7 days, counts only), so the owner's next run gives
-  the real number.
-- **Plan shares and the weekly limit (criterion 2).** Both anchors are assumed and there is no weekly anchor. The
-  cheapest way to close it: read the 5-hour and weekly % before and after from the Agent Runs rows of the team's own
-  steps on both plans (a step that read 0 percent on one of them does not count), and take the ratio of the two
-  deltas. Otherwise one pass on route `code` and one on `codex`, reading `pct_before` and `pct_after` from the run row
-  and the weekly percent the app shows.
-- **A cloud run on Claude (`three_ways.py --mode cloud --route code`) and a cloud run with bge-m3 (criterion 3).** Only
-  the ChatGPT Plus run without vectors was made.
+- **Daily file changes in the owner's project folder (criterion 1). Needs one run by the owner.** The owner's
+  `size --root` run of 2026-12-01 measured the full first read and every dated call, not the files changed by day, and
+  this agent cannot read the owner's folder. On the owner's Mac, from `spikes/m0`:
+  `python3 bench/cost/memory_cost.py size --root <project folder> --save /tmp/owner-size.json`, then copy
+  `given.files_changed_by_day` (numbers only: files, documents, parts, characters, text tokens and input tokens per
+  day) into `results/owner-size-2026-12-01.json`. Until then the code repository's days stand in as an upper bound.
+- **Claude Max's 5-hour window (criterion 2).** The Claude account reports only the week to the probe; the 5-hour
+  share on Claude stays the assumed 0.5% a request. Its weekly move in 61 requests was under one point.
+- **A cloud run with bge-m3 (criterion 3).** Only runs without vectors were made on the plans.
 - **The app's own bge-m3 build (criterion 3)**: Ollama's bge-m3 stood in for it (needs the folder with
   `model_quantized.onnx` and `tokenizer.json`, `G0_BGE_M3_DIR`).
 
@@ -282,7 +343,8 @@ python3 bench/cost/three_ways.py --mode none --ollama-embed --tag ollama
 python3 bench/cost/three_ways.py --mode current --ollama-embed --tag ollama
 python3 bench/cost/three_ways.py --mode local --ollama-embed --tag ollama     # gemma4:26b in Ollama, about 13 minutes
 python3 bench/cost/three_ways.py --mode none --no-vectors --tag novec        # and current, local the same way
-python3 bench/cost/three_ways.py --mode cloud --route codex --no-vectors --tag codex-novec   # about 18 minutes, 61 plan requests
+python3 bench/cost/three_ways.py --mode cloud --route codex --no-vectors --tag codex-novec   # about 17 minutes, 61 plan requests, usage read before and after
+python3 bench/cost/three_ways.py --mode cloud --route code --no-vectors --tag code-novec     # about 12 minutes, 61 plan requests
 python3 bench/cost/memory_cost.py notes --save bench/cost/results/notes-2026-12-01.json
 python3 bench/cost/summarize.py
 ```

@@ -8,7 +8,7 @@ Plan shares rest on two ASSUMED anchors already in the repo (nothing here is a m
                request, the figure a pass counts on a plan account that reports no usage (one part = one request)
   per_token    spec PB-52 section 9: one Codex preparation took 4% of a 5-hour window and is assumed to be 250K
                tokens, so 1% = 62,500 tokens (input plus output)
-No anchor exists for a weekly limit or for Claude Max in tokens; the weekly share is left as a formula.
+measured_cloud: the cloud runs' 5-hour and weekly readings (usage probe before and after), upper bounds per run.
 """
 from __future__ import annotations
 
@@ -47,8 +47,44 @@ USD_PRE = 0.125
 USD_OUT = 0.50
 
 
+LOCAL_RUN = "three-ways-local-novec-2026-12-02.json"       # this Mac's speed (the rerun on the same store state)
+# the measured cloud runs of the invented bench text, with the usage probe's readings before and after (PB-157 round 2)
+CLOUD_RUNS = ("three-ways-cloud-codex-novec-2026-12-02.json", "three-ways-cloud-code-novec-2026-12-02.json")
+
+
 def load(name: str) -> dict:
     return json.loads((RES / name).read_text(encoding="utf-8"))
+
+
+def window(reading: dict, name: str):
+    for w in (reading or {}).get("windows") or []:
+        if w.get("name") == name:
+            return w.get("used_percent")
+    return None
+
+
+def measured_cloud() -> dict:
+    """Per cloud run: requests, tokens and the 5-hour and weekly percent read before and after (None when the account
+    does not report a window). The percent moves in whole steps and other work on the same account in that time is
+    counted too, so a delta is an upper bound for the run, and a delta of 0 means under 1 point."""
+    out = {}
+    for name in CLOUD_RUNS:
+        if not (RES / name).is_file():
+            continue
+        d = load(name)
+        p = (d.get("local_passes") or [{}])[0]
+        u = d.get("usage_probe") or {}
+        row = {"route": d.get("route"), "requests": p.get("requests"), "in_tokens": p.get("in_tokens"),
+               "out_tokens": p.get("out_tokens"), "catalog_tokens": p.get("catalog_tokens"),
+               "minutes": round((p.get("seconds") or 0) / 60, 1), "status": p.get("status"),
+               "hop_C": d["hop_facts"]["C"], "v1_C": (d.get("v1") or {}).get("C")}
+        for w in ("five_hour", "seven_day"):
+            b, a = window(u.get("before"), w), window(u.get("after"), w)
+            row[w] = {"before": b, "after": a, "delta": None if a is None or b is None else round(a - b, 1)}
+            if row[w]["delta"] is not None and p.get("requests"):
+                row[w]["per_100_requests_at_most"] = round(max(row[w]["delta"], 1.0) * 100 / p["requests"], 1)
+        out[d.get("route")] = row
+    return out
 
 
 def usd_unseen_cache(tokens_in: float, segments: float, route: str, out_tokens: float) -> float:
@@ -89,7 +125,7 @@ def owner_call_estimates(parts: float, text_tokens_api: float, r_openai: float, 
 def main() -> int:
     own = load("owner-size-2026-12-01.json")
     sd = load("size-daily-2026-11-30.json")
-    local = load("three-ways-local-novec-2026-11-30.json")["local_passes"][0]
+    local = load(LOCAL_RUN)["local_passes"][0]
     tps = (local["in_tokens"] + local["out_tokens"]) / local["seconds"]          # this Mac's model, measured
     out = {"anchors": {"pct_per_request": PCT_PER_REQUEST, "tokens_per_pct": TOKENS_PER_PCT},
            "local_tokens_per_second": round(tps), "rows": {}}
@@ -181,6 +217,7 @@ def main() -> int:
     # the owner's direction: about 2 to 3 percent of a 5-hour limit a day
     out["budget_3pct"] = {"parts_per_request_anchor": 3 / PCT_PER_REQUEST,
                           "tokens_per_token_anchor": 3 * TOKENS_PER_PCT}
+    out["measured_cloud"] = measured_cloud()
     (RES / "summary.json").write_text(json.dumps(out, indent=1) + "\n", encoding="utf-8")
     print("| What | Parts | Tokens in / out (Claude estimate) | % of 5h, 0.5%/request | % of 5h, 62.5K tokens/% | USD Haiku 5.5 | USD GPT-6 Luna | Hours on this Mac |")
     print("|---|---:|---:|---:|---:|---:|---:|---:|")
@@ -191,7 +228,7 @@ def main() -> int:
             a["usd_typical"], a["usd_cap"], o["usd_typical"], o["usd_cap"], r["local_hours"]))
     print(json.dumps({k: out[k] for k in ("anchors", "local_tokens_per_second", "median_day_parts",
                                            "owner_tokens_in_split", "owner_research_share",
-                                           "repo_tokens_in_split", "budget_3pct")}, indent=1))
+                                           "repo_tokens_in_split", "budget_3pct", "measured_cloud")}, indent=1))
     return 0
 
 

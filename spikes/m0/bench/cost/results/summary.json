@@ -3,7 +3,7 @@
   "pct_per_request": 0.5,
   "tokens_per_pct": 62500.0
  },
- "local_tokens_per_second": 277,
+ "local_tokens_per_second": 282,
  "rows": {
   "owner project first read": {
    "api": {
@@ -42,7 +42,7 @@
     "usd_typical": null,
     "usd_cap": null
    },
-   "local_hours": 5.44
+   "local_hours": 5.35
   },
   "owner project call day (1 call)": {
    "api": {
@@ -159,7 +159,7 @@
     "usd_typical": null,
     "usd_cap": null
    },
-   "local_hours": 13.4
+   "local_hours": 13.16
   },
   "repo median day (2026-11-23)": {
    "api": {
@@ -198,7 +198,7 @@
     "usd_typical": null,
     "usd_cap": null
    },
-   "local_hours": 1.35
+   "local_hours": 1.33
   },
   "repo busiest day (2026-11-27)": {
    "api": {
@@ -237,7 +237,7 @@
     "usd_typical": null,
     "usd_cap": null
    },
-   "local_hours": 3.16
+   "local_hours": 3.1
   },
   "bench first read": {
    "api": {
@@ -405,5 +405,52 @@
  "budget_3pct": {
   "parts_per_request_anchor": 6.0,
   "tokens_per_token_anchor": 187500.0
+ },
+ "measured_cloud": {
+  "codex": {
+   "route": "codex",
+   "requests": 61,
+   "in_tokens": 277170,
+   "out_tokens": 40337,
+   "catalog_tokens": 34959,
+   "minutes": 17.1,
+   "status": "done",
+   "hop_C": 2,
+   "v1_C": 17,
+   "five_hour": {
+    "before": 0.0,
+    "after": 14.0,
+    "delta": 14.0,
+    "per_100_requests_at_most": 23.0
+   },
+   "seven_day": {
+    "before": 0.0,
+    "after": 2.0,
+    "delta": 2.0,
+    "per_100_requests_at_most": 3.3
+   }
+  },
+  "code": {
+   "route": "code",
+   "requests": 61,
+   "in_tokens": 122,
+   "out_tokens": 134765,
+   "catalog_tokens": 42808,
+   "minutes": 11.6,
+   "status": "done",
+   "hop_C": 3,
+   "v1_C": 19,
+   "five_hour": {
+    "before": null,
+    "after": null,
+    "delta": null
+   },
+   "seven_day": {
+    "before": 43.0,
+    "after": 43.0,
+    "delta": 0.0,
+    "per_100_requests_at_most": 1.6
+   }
+  }
  }
 }

@@ -210,30 +210,69 @@ def measure(name: str, root: Path, st=None) -> dict:
         st.close()
 
 
-def files_changed_by_day(root: Path, days: int = 7, today: dt.date = None) -> dict:
+def _mtime_day(p: Path):
+    try:
+        return dt.date.fromtimestamp(os.stat(p).st_mtime).isoformat()
+    except OSError:
+        return None
+
+
+def files_changed_by_day(root: Path, st: S.Store = None, days: int = 7, today: dt.date = None) -> dict:
     """Files of the project folder last modified on each of the last `days` days before `today` (modification date
-    only: a file changed on two days counts on the later one). Hidden folders are skipped; names are not kept."""
+    only: a file changed on two days counts on the later one). Hidden folders are skipped; names are not kept.
+    With the folder's ingested store `st`: per day also the parts, characters and text tokens (api estimate) of the
+    non-call documents a read would send, every part of the file counted (an upper bound: a pass re-reads only the
+    parts whose text changed), and tokens_in = text tokens plus the per-part instructions and catalog of the api
+    estimate."""
     today = today or dt.date.today()
     lo = today - dt.timedelta(days=days)
-    by = {(lo + dt.timedelta(days=i)).isoformat(): 0 for i in range(days)}
+    keys = [(lo + dt.timedelta(days=i)).isoformat() for i in range(days)]
+    by = {k: 0 for k in keys}
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if not d.startswith(".")]
         for f in filenames:
             if f.startswith("."):
                 continue
-            try:
-                day = dt.date.fromtimestamp(os.stat(os.path.join(dirpath, f)).st_mtime).isoformat()
-            except OSError:
-                continue
+            day = _mtime_day(Path(dirpath) / f)
             if day in by:
                 by[day] += 1
-    return {"by_day": by, "mean": round(sum(by.values()) / days, 1)}
+    out = {"by_day": by, "mean": round(sum(by.values()) / days, 1)}
+    if st is None:
+        return out
+    est = W.estimate(st, str(root), "api", settings={"model": "haiku-5-5"})
+    text_all = sum(v["text_tokens"] for v in breakdown(st).values())
+    per_part = (int(est.get("tokens_in") or 0) - text_all) / max(1, int(est.get("segments") or 0))
+    g = {k: {"documents": set(), "parts": 0, "chars": 0, "text_tokens": 0} for k in keys}
+    for r, seg in pending_segments(st):
+        if r["kind"] in CALL_KINDS:
+            continue
+        day = _mtime_day(root / r["uri"])
+        if day not in g:
+            continue
+        b = g[day]
+        b["documents"].add(r["id"])
+        b["parts"] += 1
+        b["chars"] += seg["chars"]
+        rows = st.q("SELECT text FROM snippet WHERE id IN ({})".format(",".join("?" * len(seg["snippet_ids"]))),
+                    seg["snippet_ids"])
+        b["text_tokens"] += W.tokens("\n".join(t["text"] for t in rows), "api")
+    read = {k: dict(v, documents=len(v["documents"]), tokens_in=round(v["text_tokens"] + v["parts"] * per_part))
+            for k, v in g.items()}
+    out["read_by_day"] = read
+    out["overhead_tokens_per_part"] = round(per_part, 1)
+    out["read_mean"] = {f: round(sum(v[f] for v in read.values()) / days, 1)
+                        for f in ("documents", "parts", "text_tokens", "tokens_in")}
+    out["read_max"] = {f: max(v[f] for v in read.values()) for f in ("documents", "parts", "text_tokens", "tokens_in")}
+    return out
 
 
 def size(root: str = "") -> dict:
     if root:
         p = Path(root).expanduser().resolve()
-        return {"given": dict(measure("given", p), files_changed_by_day=files_changed_by_day(p))}
+        st = open_store("given", p)
+        IG.ingest(st, str(p), quiet_s=0)
+        changed = files_changed_by_day(p, st)
+        return {"given": dict(measure("given", p, st), files_changed_by_day=changed)}
     head = git("rev-parse", "--short", "HEAD").strip()
     snap = RUNS / "repo"
     export("HEAD", snap)
