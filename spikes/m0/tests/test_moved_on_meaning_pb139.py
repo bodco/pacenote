@@ -185,7 +185,8 @@ def test_meaning_off_in_the_config_is_the_word_rule(tmp_path):
 
 
 def test_bench_counts_false_drops_and_kept_late_tips():
-    cases = moved_on_bench.load_cases(FIX / "moved-on-cases.jsonl")
+    # the fake concepts know the words of the tuning cases only; the held-out ones are measured on the real model
+    cases = [c for c in moved_on_bench.load_cases(FIX / "moved-on-cases.jsonl") if c.get("split", "tune") == "tune"]
     rep = moved_on_bench.run_bench(cases, Concepts(), [0.6])
     assert rep["same"] == 8 and rep["moved"] == 8
     assert rep["words"]["false_drops"] == 8, "every case passes the word rule: the meaning check is what is measured"
@@ -194,6 +195,28 @@ def test_bench_counts_false_drops_and_kept_late_tips():
     assert rep["meaning_available"] == 16 and rep["latency_ms"]["p95"] is not None
     none = moved_on_bench.run_bench(cases, lambda t: None, [0.6])
     assert none["meaning"] is None and none["meaning_unavailable"] == 16, "no model: no made-up false-drop number"
+
+
+def test_every_labeled_case_reaches_the_meaning_check_and_is_scored_per_language_and_split():
+    """Fix r2: 48 labeled cases (16 tuning, 32 held out, EN and UK). Every one must pass the word rule, else the meaning
+    check is not what it measures; the report gives UK apart from EN and the held-out cases apart from the tuning ones."""
+    cases = moved_on_bench.load_cases(FIX / "moved-on-cases.jsonl")
+    assert len(cases) >= 48 and len({c["id"] for c in cases}) == len(cases)
+    held = [c for c in cases if c.get("split") == "holdout"]
+    assert len(held) >= 32 and {c["lang"] for c in held} == {"en", "uk"}
+    assert {c["label"] for c in held} == {"same", "moved"}
+    rep = moved_on_bench.run_bench(cases, lambda t: None, [0.4])
+    w = rep["words"]
+    assert w["false_drops"] == rep["same"] and w["moved_dropped"] == rep["moved"], (w["false_drop_ids"], w["kept_late_ids"])
+    assert set(w["by_lang"]) == {"en", "uk"} and set(w["by_split"]) == {"tune", "holdout"}
+    assert w["by_split"]["holdout"]["false_drops"] == sum(c["label"] == "same" for c in held)
+    # a stand-in model that keeps every UK case: the UK score shows no false drop, EN shows all of its own
+    uk = lambda texts: [[1.0, 0.0]] * len(texts) if any("Ѐ" <= ch <= "ӿ" for ch in texts[0]) else \
+        [[1.0, 0.0]] + [[0.0, 1.0]] * (len(texts) - 1)                              # noqa: E731
+    m = moved_on_bench.run_bench(cases, uk, [0.4])["meaning"][0]
+    en_same = sum(c["label"] == "same" and c["lang"] == "en" for c in cases)
+    assert m["by_lang"]["uk"]["false_drops"] == 0 and m["by_lang"]["en"]["false_drops"] == en_same
+    assert "false_drop_ids" not in m["by_lang"]["en"]
 
 
 def test_slow_model_is_not_waited_for(tmp_path):

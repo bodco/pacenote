@@ -5,7 +5,10 @@ Labeled cases (Fixtures/moved-on-cases.jsonl): a trigger line, the late tip, the
 Engine._moved_on 28 s after its line, once with the words alone and once per same_topic_min with the meaning check.
 
   false drops   "same" cases dropped (must be near zero before the rule is turned on)
-  kept late     "moved" cases kept (late tips still shown; the cost of a high threshold)
+  kept late     "moved" cases kept (late tips still shown; the cost of a low threshold)
+  by_lang       both per language (UK apart from EN)
+  by_split      both per split: "tune" (the first 16 cases) and "holdout" (32 cases added in fix r2, written before
+                their similarities were seen). A threshold picked on all cases has no unseen cases left.
   latency       time of one meaning check (p50, p95, max), cost per call hour (local model: $0)
   replays       with --timing: timing files of replays run with the rule on (python -m livetips_m0.replay
                 --moved-on): meaning checks per call hour (hours summed per file), verdicts (same, moved,
@@ -129,17 +132,28 @@ def run_bench(cases: List[dict], embedder: Callable, mins: List[float], timeout_
         for t in mins:
             got = {c["id"]: judge(c, Path(td) / "m{}-{}".format(t, c["id"]), topic_meaning.MeaningCheck(
                 {"same_topic_min": t, "timeout_s": wait}, embedder=emb)) for c in cases}
-            per_min.append(dict(_score(cases, got), same_topic_min=t))
+            per_min.append(dict(_score(cases, got), same_topic_min=t, **_groups(cases, got)))
     sims = {c["id"]: (c["_span"].get("moved_on_meaning") or {}).get("sim") for c in cases}
     return {"cases": len(cases), "same": sum(c["label"] == "same" for c in cases),
             "moved": sum(c["label"] == "moved" for c in cases), "meaning_available": len(avail),
-            "words": _score(cases, words),
+            "words": dict(_score(cases, words), **_groups(cases, words)),
             # an unanswered check keeps every tip: with no model at all those zeros would be no measurement
             "meaning": per_min if avail else None, "meaning_unavailable": len(cases) - len(avail),
             "latency_ms": {"p50": _pct(lat, 0.5), "p95": _pct(lat, 0.95), "max": max(lat) if lat else None,
                            # the bench waits for the model; live gives up after timeout_s and keeps the tip
                            "over_live_timeout": sum(x > timeout_s * 1000 for x in lat)},
             "cost_usd_per_call_hour": 0.0, "sims": sims}
+
+
+def _groups(cases: List[dict], got: Dict[str, Optional[str]]) -> dict:
+    """Fix r2: the same score per language (UK apart from EN) and per split ("tune": the first 16 cases, "holdout": the
+    cases added later, written before their similarities were seen), so a threshold fitted to one split shows how it
+    does on the other."""
+    def by(field: str, default: str) -> dict:
+        keys = sorted({c.get(field, default) for c in cases})
+        return {k: {n: v for n, v in _score([c for c in cases if c.get(field, default) == k], got).items()
+                    if not n.endswith("_ids")} for k in keys}
+    return {"by_lang": by("lang", "en"), "by_split": by("split", "tune")}
 
 
 def _score(cases: List[dict], got: Dict[str, Optional[str]]) -> dict:

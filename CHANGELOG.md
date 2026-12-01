@@ -14,7 +14,10 @@ Pacenote. Earlier versions are described in the commit messages and in
   (`python -m livetips_m0.moved_on_bench`) counts wrongly hidden tips and late tips still shown on labeled cases, and
   on replays run with the rule on (`python -m livetips_m0.replay --moved-on`) it counts checks per call hour, how
   many found the local AI down or late, and the check's time. Its cost is zero (local model). Nothing changes in a
-  call while the rule is off.
+  call while the rule is off. Measured on the real local AI with 48 labeled cases in English and Ukrainian: the first
+  threshold (0.6) would have hidden 23 of 24 same-subject tips; the new one (0.4) hides none of them and still hides
+  14 of the 24 tips whose talk really moved on, in about 0.1 s per check. The rule stays off: 0.4 was picked on these
+  same cases, and they are hand-written, not real calls.
 
 ## 0.28.0 (2026-11-30)
 

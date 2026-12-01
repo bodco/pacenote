@@ -18,7 +18,9 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from typing import Callable, List, Optional, Sequence
 
-DEFAULTS = {"enabled": True, "same_topic_min": 0.6, "timeout_s": 0.5, "port": 11435}
+# same_topic_min 0.4 (fix r2): measured on bge-m3 int8 with moved_on_bench, 48 labeled cases: 0.6 dropped 23 of 24
+# same-subject tips, 0.4 dropped none and still kept 10 of 24 tips whose talk had moved on
+DEFAULTS = {"enabled": True, "same_topic_min": 0.4, "timeout_s": 0.5, "port": 11435}
 # shared, never closed by a with-block (its exit would wait for a slow model); 2 workers so one stuck request does
 # not queue the next check behind it
 _POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="topic-meaning")
