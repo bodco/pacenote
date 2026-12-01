@@ -4,7 +4,7 @@
 
 Not judged. `~/code/Bodco/Pacenote/private/team/shots/` has no PNG I can reach from this session. Glob returns nothing under it, and `Read` on the folder only says it is a directory. I have not seen the gate screenshots or diffs, so every visual state below is unverified.
 
-## Review from the spec and the SwiftUI source (HEAD e8d1ed2)
+## Review from the spec and the SwiftUI source (HEAD 9375332)
 
 | Owner rule | Result |
 |---|---|
