@@ -1,7 +1,8 @@
 import Foundation
 
 /// PB-155: each build line keeps its own folder under ~/Library/Application Support so a side-by-side build
-/// (like io.github.bodco.pacenote) never opens the standard build's settings, projects or keys.
+/// (like io.github.bodco.pacenote) never opens the standard build's settings, projects or local data (Keychain
+/// secrets are isolated per bundle id by SecretStore(service:)).
 public enum SupportFolder {
     public static let defaultBundleID = "io.github.example.livetips"
     public static let defaultName = "LiveTips"
