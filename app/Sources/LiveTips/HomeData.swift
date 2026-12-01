@@ -76,7 +76,7 @@ final class SeriesMemory {
         let store = CallSeriesStore.shared
         let mans = store.book.series.filter { $0.titles.contains(CallSeriesBook.titleKey(title)) }
         guard mans.count == 1 else { return nil }
-        let reg = ProjectRegistry.load(from: AppPaths.projects), p = mans[0].project
+        let reg = ProjectRegistryStore.shared.registry, p = mans[0].project
         let targets = Set(reg.projects.filter { $0.name == p }.map { "project:" + $0.slug } + reg.workspaces.filter { $0.name == p }.map { "workspace:" + $0.name })
         for r in store.earlier(title: title, projects: [p]) {
             if let e = map[Self.titleKey(r.title)], targets.contains(e.target) { return e }       // only this project's settings
@@ -92,7 +92,20 @@ extension StartCallModel {
             target = e.target
         }
         audience = e.audience; callType = e.callType; language = e.language; languageTouched = true
-        context = e.context; folders = e.folders.filter { FileManager.default.fileExists(atPath: $0) }
+        context = e.context; folders = e.folders
+        let candidateFolders = e.folders
+        if !candidateFolders.isEmpty {
+            BackgroundIO.workQueue.async { [weak self] in
+                let existing = candidateFolders.filter { FileManager.default.fileExists(atPath: $0) }
+                guard existing.count != candidateFolders.count else { return }
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        guard let self, self.folders == candidateFolders else { return }
+                        self.folders = existing
+                    }
+                }
+            }
+        }
         useProjectFolder = e.useProjectFolder; hiringRole = e.hiringRole; tipModel = e.tipModel; publicCall = e.publicCall
         let f = DateFormatter(); f.dateFormat = "d MMM"
         appliedFrom = L("call.appliedLast", ["title": e.title, "date": f.string(from: e.savedAt)])
@@ -107,22 +120,30 @@ extension StartCallModel {
         let store = CallSeriesStore.shared
         let manual = names.contains { store.book.manual(title: effectiveTitle, project: $0) != nil }
         guard !names.isEmpty, let last = store.earlier(title: manual ? effectiveTitle : title, projects: names, before: Date()).first else { return }
-        let left = Self.notRaised(transcript: last.file)
-        guard !left.isEmpty else { return }
-        let line = L("call.notRaisedLast", ["items": left.joined(separator: "; ")])
-        if context.contains(line) { return }
-        let prefix = L("call.notRaisedLast", ["items": ""])
-        let kept = context.split(separator: "\n", omittingEmptySubsequences: false).filter { !$0.hasPrefix(prefix) }.joined(separator: "\n")
-        context = (kept.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : kept.trimmingCharacters(in: .newlines) + "\n") + line
+        let lastFile = last.file
+        BackgroundIO.workQueue.async { [weak self] in
+            let left = Self.notRaised(transcript: lastFile)
+            guard !left.isEmpty else { return }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    let line = L("call.notRaisedLast", ["items": left.joined(separator: "; ")])
+                    if self.context.contains(line) { return }
+                    let prefix = L("call.notRaisedLast", ["items": ""])
+                    let kept = self.context.split(separator: "\n", omittingEmptySubsequences: false).filter { !$0.hasPrefix(prefix) }.joined(separator: "\n")
+                    self.context = (kept.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : kept.trimmingCharacters(in: .newlines) + "\n") + line
+                }
+            }
+        }
     }
 
     /// The items of the last agenda strip of a call that were never raised (state todo).
-    static func notRaised(transcript file: String) -> [String] {
+    nonisolated static func notRaised(transcript file: String) -> [String] {
         agenda(transcript: file).filter { $0.state == "todo" }.map { $0.text }
     }
 
     /// The last agenda strip of a call: each item and its state (todo, now, done).
-    static func agenda(transcript file: String) -> [(text: String, state: String)] {
+    nonisolated static func agenda(transcript file: String) -> [(text: String, state: String)] {
         let stem = file.hasSuffix(".md") ? String(file.dropLast(3)) : file
         for p in [CallLayout.sidecar(file, ".tips.jsonl"), CallLayout.sidecar(stem, ".tips.jsonl")] {
             guard let s = try? String(contentsOfFile: p, encoding: .utf8) else { continue }
@@ -141,7 +162,7 @@ extension StartCallModel {
 
     /// A calendar event: its title, time and people; the project and the rest from the last call of the series
     /// or, the first time, a project whose name is in the title.
-    func applyEvent(_ ev: CalendarService.CalEvent) {
+    func applyEvent(_ ev: CalendarService.CalEvent, scanDisk: Bool = true) {
         calEventID = ev.id
         seriesKey = ev.seriesKey
         calendarKey = ev.account + "|" + ev.calendar
@@ -164,61 +185,104 @@ extension StartCallModel {
             applyProjectDefaults()
         }
         setParticipants(ev.attendees)
-        scanPrep()
-        adoptExistingPrep()
+        if scanDisk {
+            scanPrep()
+            adoptExistingPrepAsync()
+        }
     }
 
-    /// 2026-10-28 (owner): "track whether the call happened after the preparation". A preparation of this meeting
-    /// (prep-<date>-<title>.brief.md in the project's live folder) made after its last held call is the coming call's
-    /// preparation: Home shows it as prepared and Start uses it. One made before the last call is old.
-    /// 2026-10-28 (owner): a preparation belongs to ONE occurrence of a regular meeting: the one it was made for
-    /// (the date in its name, within 3 hours), or else the next occurrence only. Tomorrow's call of the same
-    /// series is not "prepared" by today's preparation.
-    func prepFits(_ base: String) -> Bool {
+    /// Background-safe occurrence check for a prep base path.
+    nonisolated static func prepFitsOnDisk(base: String, effectiveTitle: String, callDate: Date,
+                                           calEventID: String?, seriesKey: String?,
+                                           heldRecords: [CallHistory.Record],
+                                           upcomingEvents: [CalendarService.CalEvent]) -> Bool {
         let n = (base as NSString).lastPathComponent
         let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd-HHmm"; f.locale = Locale(identifier: "en_US_POSIX")
         guard n.hasPrefix("prep-"), n.count > 20, let pd = f.date(from: String(n.dropFirst(5).prefix(15))) else { return true }
-        // PB-145 stage 2: the freshness rules live in the calls package (CallBriefFreshness), unchanged
         switch CallBriefFreshness.occurrence(prepDate: pd, callDate: callDate) {
         case .fits: return true
         case .later: return false
         case .earlier: break
         }
         let key = EditLog.seriesKey(effectiveTitle)
-        // 2026-10-29 (owner): a preparation that was finished before a held call of its series ended belongs to that
-        // call (the PM started it early, the preparation joined it late). The next call of the series is not prepared by it.
         let made = (try? FileManager.default.attributesOfItem(atPath: CallLayout.sidecar(base, ".brief.md")))?[.modificationDate] as? Date
-        if CallBriefFreshness.belongsToHeld(prepDate: pd, made: made, held: CallHistory.shared.records.filter { EditLog.seriesKey($0.title) == key }
+        if CallBriefFreshness.belongsToHeld(prepDate: pd, made: made, held: heldRecords.filter { EditLog.seriesKey($0.title) == key }
                                         .map { (start: $0.start, end: $0.end ?? $0.start.addingTimeInterval(($0.minutes ?? 120) * 60)) },
                                   before: callDate) { return false }
-        let earlier = CalendarService.shared.upcoming().contains { e in
+        let earlier = upcomingEvents.contains { e in
             e.id != calEventID && e.start < callDate.addingTimeInterval(-3600)
                 && ((seriesKey != nil && e.seriesKey == seriesKey) || EditLog.seriesKey(e.title) == key)
         }
         return !earlier
     }
 
-    @discardableResult
-    func adoptExistingPrep() -> Bool {
-        if let b = prepBase, FileManager.default.fileExists(atPath: CallLayout.sidecar(b, ".brief.md")) { return true }
-        guard let root = root else { return false }
-        let live = (root as NSString).appendingPathComponent("live")
+    /// Background-safe search for an existing fresh preparation matching this call.
+    nonisolated static func findExistingPrepOnDisk(currentBase: String?, root: String, effectiveTitle: String,
+                                                   callDate: Date, calEventID: String?, seriesKey: String?,
+                                                   heldRecords: [CallHistory.Record],
+                                                   upcomingEvents: [CalendarService.CalEvent], now: Date = Date()) -> String? {
         let fm = FileManager.default
+        if let b = currentBase, fm.fileExists(atPath: CallLayout.sidecar(b, ".brief.md")) { return b }
+        let live = (root as NSString).appendingPathComponent("live")
         let slug = Self.slugify(effectiveTitle)
         let key = EditLog.seriesKey(effectiveTitle)
-        let lastHeld = CallHistory.shared.records.filter { EditLog.seriesKey($0.title) == key && $0.start < Date() }.map(\.start).max()
+        let lastHeld = heldRecords.filter { EditLog.seriesKey($0.title) == key && $0.start < now }.map(\.start).max()
         var best: (String, Date)?
         for p in CallLayout.prepFiles(live: live, suffix: "-" + slug + ".brief.md") {
             let attrs = try? fm.attributesOfItem(atPath: p)
             guard let made = (attrs?[.creationDate] as? Date) ?? (attrs?[.modificationDate] as? Date) else { continue }
-            // written before the last call, or older than 3 days with no held call: old (CallBriefFreshness, PB-145)
-            guard CallBriefFreshness.isCurrent(made: made, lastHeld: lastHeld, now: Date()) else { continue }
-            guard prepFits(String(p.dropLast(".brief.md".count))) else { continue }   // made for another occurrence
-            if best == nil || made > best!.1 { best = (p, made) }
+            guard CallBriefFreshness.isCurrent(made: made, lastHeld: lastHeld, now: now) else { continue }
+            let base = String(p.dropLast(".brief.md".count))
+            guard prepFitsOnDisk(base: base, effectiveTitle: effectiveTitle, callDate: callDate,
+                                 calEventID: calEventID, seriesKey: seriesKey,
+                                 heldRecords: heldRecords, upcomingEvents: upcomingEvents) else { continue }
+            if best == nil || made > best!.1 { best = (base, made) }
         }
-        guard let b = best else { return false }
-        prepBase = String(b.0.dropLast(".brief.md".count))
+        return best?.0
+    }
+
+    func prepFits(_ base: String) -> Bool {
+        Self.prepFitsOnDisk(base: base, effectiveTitle: effectiveTitle, callDate: callDate,
+                            calEventID: calEventID, seriesKey: seriesKey,
+                            heldRecords: CallHistory.shared.records, upcomingEvents: CalendarService.shared.upcoming())
+    }
+
+    func adoptExistingPrepAsync() {
+        guard let root = root else { return }
+        let currentBase = prepBase
+        let title = effectiveTitle
+        let date = callDate
+        let evID = calEventID
+        let sKey = seriesKey
+        let held = CallHistory.shared.records
+        let upcoming = CalendarService.shared.upcoming()
+        BackgroundIO.workQueue.async { [weak self] in
+            guard let found = Self.findExistingPrepOnDisk(currentBase: currentBase, root: root, effectiveTitle: title,
+                                                          callDate: date, calEventID: evID, seriesKey: sKey,
+                                                          heldRecords: held, upcomingEvents: upcoming) else { return }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    LiveStatusStore.shared.markBriefExists(found, exists: true)
+                    if self.prepBase == nil {
+                        self.prepBase = found
+                        self.prepFailed = false
+                    }
+                }
+            }
+        }
+    }
+
+    @discardableResult
+    func adoptExistingPrep() -> Bool {
+        if let b = prepBase, LiveStatusStore.shared.briefExists[b] == true { return true }
+        guard let root = root else { return false }
+        guard let found = Self.findExistingPrepOnDisk(currentBase: prepBase, root: root, effectiveTitle: effectiveTitle,
+                                                      callDate: callDate, calEventID: calEventID, seriesKey: seriesKey,
+                                                      heldRecords: CallHistory.shared.records, upcomingEvents: CalendarService.shared.upcoming()) else { return false }
+        prepBase = found
         prepFailed = false
+        LiveStatusStore.shared.markBriefExists(found, exists: true)
         return true
     }
 
@@ -272,7 +336,7 @@ extension StartCallModel {
             seen += 1
             if seen == 3 { break }
         }
-        let me = Set(AppConfig.load(from: AppPaths.config).nameAliases.map { $0.lowercased() })
+        let me = Set(AppConfigStore.shared.config.nameAliases.map { $0.lowercased() })
         return out.filter { !me.contains($0.lowercased()) }
     }
 
@@ -311,16 +375,28 @@ final class CallHistory: ObservableObject {
     }
 
     @Published private(set) var records: [Record] = []
+    /// Cached visible calls (up to 40 newest existing non-hidden records), updated from background scans with zero main-thread I/O.
+    @Published private(set) var visible: [Record] = []
+    /// All existing non-hidden records, newest first, updated from background scans with zero main-thread I/O.
+    @Published private(set) var existingRecords: [Record] = []
+    private var existingPaths = Set<String>()
+    private var scanning = false
     private var path: URL { AppPaths.support.appendingPathComponent("history.json") }
 
     private init() {
         let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
-        if let d = try? Data(contentsOf: path), let r = try? dec.decode([Record].self, from: d) { records = r }
+        if let d = try? Data(contentsOf: path), let r = try? dec.decode([Record].self, from: d) {
+            records = r
+            existingPaths = Set(r.map(\.file))
+        }
+        rebuildVisible()
         scan()
     }
 
-    var visible: [Record] {
-        Array(records.filter { !$0.hidden && FileManager.default.fileExists(atPath: $0.file) }.sorted { $0.start > $1.start }.prefix(40))
+    private func rebuildVisible() {
+        let existing = records.filter { !$0.hidden && existingPaths.contains($0.file) }.sorted { $0.start > $1.start }
+        existingRecords = existing
+        visible = Array(existing.prefix(40))
     }
 
     func hide(_ r: Record) {
@@ -332,6 +408,7 @@ final class CallHistory: ObservableObject {
     func recordEnd(file: String, title: String, project: String, lines: Int, cost: Double?,
                    recordedSeconds: Double? = nil, resumed: Int? = nil) {
         guard !file.isEmpty else { return }
+        existingPaths.insert(file)
         let start = Self.startFromName(file) ?? Date()
         if records.contains(where: { $0.file == file }) {
             update(file) {
@@ -342,6 +419,7 @@ final class CallHistory: ObservableObject {
             records.append(Record(file: file, title: title, project: project, start: start, end: Date(), lines: lines, costUSD: cost,
                                   recordedSeconds: recordedSeconds, resumed: resumed))
             persist()
+            rebuildVisible()
         }
         fillDetails()            // QA: Home's numbers count the call just ended
     }
@@ -430,23 +508,33 @@ final class CallHistory: ObservableObject {
 
     func replace(at i: Int, with r: Record) {
         guard records.indices.contains(i) else { return }
+        existingPaths.insert(r.file)
         records[i] = r
         records = records.enumerated().filter { $0.offset == i || $0.element.file != r.file }.map(\.element)
         persist()
+        rebuildVisible()
     }
 
     private func update(_ file: String, _ change: (inout Record) -> Void) {
         guard let i = records.firstIndex(where: { $0.file == file }) else { return }
         change(&records[i])
         persist()
+        rebuildVisible()
     }
 
     /// 0.26.2 (call folders, B6): a migration moved transcripts into call folders: the records follow (same metadata).
     func relocate(_ moves: [CallLayout.Move]) {
         let to = Dictionary(moves.map { ($0.from, $0.to) }, uniquingKeysWith: { a, _ in a })
         var changed = false
-        for i in records.indices { if let n = to[records[i].file] { records[i].file = n; changed = true } }
-        if changed { persist() }
+        for i in records.indices {
+            if let n = to[records[i].file] {
+                existingPaths.remove(records[i].file)
+                existingPaths.insert(n)
+                records[i].file = n
+                changed = true
+            }
+        }
+        if changed { persist(); rebuildVisible() }
     }
 
     private func persist() {
@@ -456,28 +544,28 @@ final class CallHistory: ObservableObject {
     }
 
     /// "2026-10-27-1657-weekly-sync.app.md" -> 27 Oct 2026 16:57.
-    static func startFromName(_ file: String) -> Date? {
+    nonisolated static func startFromName(_ file: String) -> Date? {
         let n = (file as NSString).lastPathComponent
         guard let r = n.range(of: "^\\d{4}-\\d\\d-\\d\\d-\\d{4}", options: .regularExpression) else { return nil }
         let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd-HHmm"
         return f.date(from: String(n[r]))
     }
 
-    /// Transcripts of the last 45 days in every project's live folder (calls made before Home existed, or by the skill).
-    func scan() {
-        let reg = ProjectRegistry.load(from: AppPaths.projects)
+    private nonisolated static func scanDisk(records snapshot: [Record], reg: ProjectRegistry) -> (added: [Record], existing: Set<String>, renames: [(file: String, title: String)]) {
         var roots: [(String, String)] = reg.projects.filter { $0.status != "archived" }.map { ($0.root, $0.name) }
         roots += reg.workspaces.map { ($0.root, $0.name) }
         let fm = FileManager.default
-        var known = Set(records.map(\.file))
-        var added = false
+        var known = Set(snapshot.map(\.file))
+        var existing = Set<String>()
+        for r in snapshot where fm.fileExists(atPath: r.file) { existing.insert(r.file) }
+        var added: [Record] = []
+        let now = Date()
         for (root, name) in roots {
             let live = (root as NSString).appendingPathComponent("live")
             for file in CallLayout.files(live: live) {
                 let n = (file as NSString).lastPathComponent
                 guard n.range(of: "^\\d{4}-\\d\\d-\\d\\d-\\d{4}-[^.]+(\\.app)?\\.md$", options: .regularExpression) != nil else { continue }
-                guard !known.contains(file), let start = Self.startFromName(file), Date().timeIntervalSince(start) < 45 * 86400 else { continue }
-                // The skill and the app can record the same call: keep one (the app's).
+                guard !known.contains(file), let start = Self.startFromName(file), now.timeIntervalSince(start) < 45 * 86400 else { continue }
                 if !n.hasSuffix(".app.md"), fm.fileExists(atPath: String(file.dropLast(3)) + ".app.md") { continue }
                 var title = String(n.dropFirst(16).dropLast(n.hasSuffix(".app.md") ? 7 : 3)).replacingOccurrences(of: "-", with: " ")
                 var source: String?
@@ -490,30 +578,139 @@ final class CallHistory: ObservableObject {
                         if !t.isEmpty { title = t }
                     }
                 }
-                records.append(Record(file: file, title: title, project: name, start: start, source: source))
+                added.append(Record(file: file, title: title, project: name, start: start, source: source))
                 known.insert(file)
-                added = true
+                existing.insert(file)
             }
         }
-        if added { persist() }
-        applyRenames()
+        let since = now.addingTimeInterval(-60 * 86400)
+        var renames: [(String, String)] = []
+        for r in snapshot + added where r.start > since {
+            if let t = Self.renamedTitle(r.file), t != r.title {
+                renames.append((r.file, t))
+            }
+        }
+        return (added, existing, renames)
+    }
+
+    private func applyScanResult(added: [Record], existing: Set<String>, renames: [(file: String, title: String)]) {
+        var changed = false
+        var known = Set(records.map(\.file))
+        for r in added where !known.contains(r.file) {
+            records.append(r)
+            known.insert(r.file)
+            changed = true
+        }
+        let renameMap = Dictionary(renames, uniquingKeysWith: { _, latest in latest })
+        for i in records.indices {
+            let f = records[i].file
+            if let t = renameMap[f], t != records[i].title {
+                records[i].title = t
+                changed = true
+                DispatchQueue.main.async { MainActor.assumeIsolated { DriveRecordings.shared.renamed(file: f, title: t) } }
+            }
+        }
+        let prevExisting = existingPaths
+        existingPaths = existing
+        if changed { persist() }
+        if changed || prevExisting != existing { rebuildVisible() }
+    }
+
+    /// Transcripts of the last 45 days in every project's live folder (runs off the main thread).
+    func scan() {
+        guard !scanning else { return }
+        scanning = true
+        let snapshot = records
+        BackgroundIO.workQueue.async {
+            let reg = ProjectRegistry.load(from: AppPaths.projects)
+            let result = Self.scanDisk(records: snapshot, reg: reg)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self.scanning = false
+                    self.applyScanResult(added: result.added, existing: result.existing, renames: result.renames)
+                }
+            }
+        }
+    }
+
+    /// Synchronous scan used only by offscreen ShotMode setup.
+    func scanSync() {
+        let reg = ProjectRegistry.load(from: AppPaths.projects)
+        let result = Self.scanDisk(records: records, reg: reg)
+        applyScanResult(added: result.added, existing: result.existing, renames: result.renames)
     }
 }
 
 /// 2026-10-27 (owner): Claude spend by day for Home's week (the shared ledger keeps months only). Counted from
 /// 0.6.8 on: the tips of each call, the Notion summary and preparations paid with the API key.
 enum SpendDays {
+    private static let lock = NSLock()
+    private nonisolated(unsafe) static var cache: [String: Double] = [:]
+    private nonisolated(unsafe) static var loaded = false
+    private nonisolated(unsafe) static var loading = false
+
     static var path: URL { AppPaths.support.appendingPathComponent("spend-days.json") }
+
     static func load() -> [String: Double] {
-        guard let d = try? Data(contentsOf: path), let m = try? JSONDecoder().decode([String: Double].self, from: d) else { return [:] }
+        lock.lock()
+        let isLoaded = loaded
+        let current = cache
+        let isLoading = loading
+        lock.unlock()
+        if isLoaded { return current }
+        if Thread.isMainThread {
+            if !isLoading {
+                lock.lock(); loading = true; lock.unlock()
+                let url = path
+                BackgroundIO.pollQueue.async {
+                    let m: [String: Double]
+                    if let d = try? Data(contentsOf: url), let decoded = try? JSONDecoder().decode([String: Double].self, from: d) {
+                        m = decoded
+                    } else {
+                        m = [:]
+                    }
+                    lock.lock()
+                    for (k, v) in m where cache[k] == nil { cache[k] = v }
+                    loaded = true
+                    loading = false
+                    lock.unlock()
+                }
+            }
+            return current
+        }
+        let m: [String: Double]
+        if let d = try? Data(contentsOf: path), let decoded = try? JSONDecoder().decode([String: Double].self, from: d) {
+            m = decoded
+        } else {
+            m = [:]
+        }
+        lock.lock()
+        cache = m
+        loaded = true
+        lock.unlock()
         return m
     }
+
     static func key(_ d: Date) -> String { let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; return f.string(from: d) }
     static func add(_ usd: Double, on day: Date = Date()) {
         guard usd > 0 else { return }
-        var m = load()
-        m[key(day), default: 0] += usd
-        if let d = try? JSONEncoder().encode(m) { try? d.write(to: path, options: .atomic) }
+        let k = key(day)
+        let url = path
+        lock.lock()
+        cache[k, default: 0] += usd
+        let updated = cache
+        lock.unlock()
+        BackgroundIO.pollQueue.async {
+            var disk: [String: Double] = [:]
+            if let d = try? Data(contentsOf: url), let decoded = try? JSONDecoder().decode([String: Double].self, from: d) { disk = decoded }
+            disk[k, default: 0] += usd
+            lock.lock()
+            cache = disk
+            loaded = true
+            lock.unlock()
+            if let d = try? JSONEncoder().encode(disk) { try? d.write(to: url, options: .atomic) }
+            _ = updated
+        }
     }
     static func total(from: Date, to: Date) -> Double {
         let m = load()

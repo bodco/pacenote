@@ -24,7 +24,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var pendingInviteLink: String?  // PB-14: a pacenote://invite/<id> link (the invitation email) waiting the same way
     var aiRouteWatch: AnyCancellable?     // 0.24.1 (F3): the AI of every job follows the accounts' sign-in
 
-    var config: AppConfig { AppConfig.load(from: AppPaths.config) }
+    var config: AppConfig {
+        Thread.isMainThread
+            ? MainActor.assumeIsolated { AppConfigStore.shared.config }
+            : AppConfig.load(from: AppPaths.config)
+    }
     var appRoot: String { config.effectiveAppRoot(appSupport: AppPaths.support.path) }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -392,54 +396,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func refresh() {
-        let cfg = config
-        MainActor.assumeIsolated { CallReassignService.shared.tick() }     // 0.10.1 (A2): a live call's move waits for quiet
-        IndexService.shared.configure(projects: ProjectRegistry.load(from: AppPaths.projects).projects, appRoot: appRoot,
-                                      python: cfg.engine.python, enabled: cfg.localAI.enabled)
-        let st = EngineStatus.load(path: (appRoot as NSString).appendingPathComponent("state/status.json"))
-        let month = SpendLedger.monthSpent()
-        lastStatus = st
-        warnIfNoAudio(st)
-        warnIfMicMuted(st)
-        if menuLang != L10n.lang { menuLang = L10n.lang; installMainMenu() }     // the app menu follows the language
         MainActor.assumeIsolated {
-            fillPanel(st, month: month, cfg: cfg)
-            floatingControls?.refresh(st, config: cfg)
+            CallReassignService.shared.tick()     // 0.10.1 (A2): a live call's move waits for quiet
+            let ce = CallEngine.shared
+            let upNextBases = UpNext.shared.items.compactMap(\.prepBase)
+            let liveFile = ce.isRunning ? ce.lastFile : lastStatus.file
+            let needRestoreNotion = !ce.isRunning && ce.lastFile == nil
+            LiveStatusStore.shared.poll(upNextBases: upNextBases, liveFile: liveFile,
+                                        engineRunning: ce.isRunning, needRestoreNotion: needRestoreNotion) { [weak self] cfg, reg, st, isLive, month in
+                guard let self else { return }
+                let root = cfg.effectiveAppRoot(appSupport: AppPaths.support.path)
+                IndexService.shared.configure(projects: reg.projects, appRoot: root,
+                                              python: cfg.engine.python, enabled: cfg.localAI.enabled)
+                self.lastStatus = st
+                self.warnIfNoAudio(st)
+                self.warnIfMicMuted(st)
+                if self.menuLang != L10n.lang { self.menuLang = L10n.lang; self.installMainMenu() }     // the app menu follows the language
+                self.fillPanel(st, isLive: isLive, month: month, cfg: cfg)
+                self.floatingControls?.refresh(st, config: cfg)
+                SpendWatch.check(config: cfg)
+                let providerAlert = SpendWatch.anyAlert(config: cfg)
+                let nearLimit = st.callSpentUSD >= cfg.budget.callSoftUSD || month >= cfg.budget.monthlyHardUSD * 0.9 || providerAlert
+                let icon: Brand.MenuIconState = st.state == "recording" ? .recording
+                    : nearLimit ? .nearLimit
+                    : UpdateService.shared.newVersion != nil ? .update
+                    : st.state == "standby" ? .waiting : .idle
+                let unread = NoticeCenter.shared.unread
+                let muted: NoticeLevel? = self.mutedNotice.map { NoticeCenter.shared.isOpen($0) } == true ? .warning : nil
+                let s = AIStatusModel.shared
+                if AIStatusModel.shot == nil && AIRoute.rejected() != s.rejected { s.refresh(force: true) }
+                let rejected: NoticeLevel? = s.rejected.isEmpty ? nil : .error
+                let credit: NoticeLevel? = s.creditWarnings.isEmpty ? nil : s.creditWarnings.contains { $0.fallback == nil } ? .error : .warning
+                let dot = [unread, muted, rejected, credit].compactMap { $0 }.max { $0.rank < $1.rank }
+                self.item?.button?.image = Brand.menuBarImage(icon, notice: dot)
+                self.item?.button?.contentTintColor = nil
+                self.setClock(st.state == "recording")      // ticks the panel's elapsed time; nothing is written next to the icon
+            }
         }
-        // Redesign block 2 (MI-MenuIcon r15): the icon says the state: idle, waiting for the call (standby), recording, update
-        // available, near a spending limit. No clock beside it any more: the elapsed time lives in the panel and the floating controls.
-        // Orange near a spending limit, but never over a recording: the red dot says that.
-        // 0.9.6: also a provider at its alert share or limit (Settings > AI > Spending limits); the alerts fire here
-        let providerAlert = MainActor.assumeIsolated { () -> Bool in SpendWatch.check(config: cfg); return SpendWatch.anyAlert(config: cfg) }
-        let nearLimit = st.callSpentUSD >= cfg.budget.callSoftUSD || month >= cfg.budget.monthlyHardUSD * 0.9 || providerAlert
-        let icon: Brand.MenuIconState = st.state == "recording" ? .recording
-            : nearLimit ? .nearLimit
-            : UpdateService.shared.newVersion != nil ? .update
-            : st.state == "standby" ? .waiting : .idle
-        // PB-104: the muted-mic warning keeps its dot on the icon while it is open, also when the tips window showed it
-        let dot: NoticeLevel? = MainActor.assumeIsolated {
-            let unread = NoticeCenter.shared.unread
-            let muted: NoticeLevel? = mutedNotice.map { NoticeCenter.shared.isOpen($0) } == true ? .warning : nil
-            // PB-97: a rejected API key keeps a red dot until the key passes its check (the engine marks it out of
-            // process, so the file is read on every tick and the status follows a change at once)
-            let s = AIStatusModel.shared
-            if AIStatusModel.shot == nil && AIRoute.rejected() != s.rejected { s.refresh(force: true) }
-            let rejected: NoticeLevel? = s.rejected.isEmpty ? nil : .error
-            // PB-132: the notes or the tips would run on an AI with no credit or quota: red with no AI to take over
-            let credit: NoticeLevel? = s.creditWarnings.isEmpty ? nil : s.creditWarnings.contains { $0.fallback == nil } ? .error : .warning
-            return [unread, muted, rejected, credit].compactMap { $0 }.max { $0.rank < $1.rank }
-        }
-        item?.button?.image = Brand.menuBarImage(icon, notice: dot)
-        item?.button?.contentTintColor = nil
-        setClock(st.state == "recording")      // ticks the panel's elapsed time; nothing is written next to the icon
     }
 
     /// The menu bar panel's data (Pacenote 0.8, F1).
-    @MainActor func fillPanel(_ st: EngineStatus, month: Double, cfg: AppConfig) {
+    @MainActor func fillPanel(_ st: EngineStatus, isLive: Bool? = nil, month: Double, cfg: AppConfig) {
         guard let m = panel?.model else { return }
         let ce = CallEngine.shared
+        let live = isLive ?? CallLiveState.isLive(engineRunning: ce.isRunning, statusState: st.state)
         m.isRecording = st.state == "recording"
-        m.isLive = ce.isRunning || ["recording", "standby", "loading_model"].contains(st.state)
+        m.isLive = live
         m.elapsed = Self.elapsed(st)
         let failing = noAudioWarned != nil && noAudioWarned == st.file && st.lines == 0 && ["recording", "standby"].contains(st.state)
         m.warning = failing
@@ -454,7 +456,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         m.liveProject = liveProj           // 0.10.1 (A3)
         m.liveCallLine = callLine
         m.liveFile = ce.isRunning ? ce.lastFile : nil
-        let calls = AheadCall.list().map { a -> MenuBarModel.Call in
+        let calls = AheadCall.list(isLive: live).map { a -> MenuBarModel.Call in
             let target = a.model.map { $0.target.isEmpty ? "" : $0.targetName } ?? ""
             let note = [target, a.event?.timeRange ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
             return MenuBarModel.Call(id: a.id, title: a.title, startsAt: a.start,
@@ -471,10 +473,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 0.9.6 Б1: the economy switch shows when there is something to save: any API key (or the agent, or economy on)
         m.agentOn = cfg.callAgent.enabled || !SpendWatch.connected.isEmpty
         m.economy = SpendWatch.economyOn
-        m.canSendNotion = !m.isLive && (ce.lastFile != nil || (!ce.isRunning && ce.restoreLastCall()))
+        m.canSendNotion = !live && ce.canSendNotionCached
         // PB-130: Continue call, while the last ended call can be continued (no notice of any kind, only the row)
-        m.continueOffer = MainActor.assumeIsolated { ce.continueOffer() }
-        m.continueTip = m.continueOffer == nil ? "" : MainActor.assumeIsolated { ce.continueTooltip() }
+        m.continueOffer = ce.continueOffer(isLive: live)
+        m.continueTip = m.continueOffer == nil ? "" : ce.continueTooltip()
         m.notionResult = ce.notionResult
         m.micMissing = AVCaptureDevice.authorizationStatus(for: .audio) != .authorized
         m.helpKey = HotKeys.shared.combo(.help).display
@@ -754,7 +756,7 @@ final class StartCallModel: ObservableObject {
     @Published var deck = DeckSetup()
     @Published var publicCall = false            // D3: a webinar or an event with strangers: new voices are not saved
     /// 0.9.5: record this call: "off", "audio" or "video" (Settings > Call recording gives the default)
-    @Published var recording = AppConfig.load(from: AppPaths.config).recording.defaultForCall
+    @Published var recording = AppConfigStore.shared.config.recording.defaultForCall
     @Published var hiringRole = "observer"      // interview: observer | interviewer | coach (as in the skill)
     @Published var tipModel = ""                // "" = the model from Settings > AI
     @Published var language = "uk"
@@ -763,7 +765,7 @@ final class StartCallModel: ObservableObject {
     /// 2026-10-27 (owner): the template follows the interface language; no Ukrainian words in an English UI.
     static let templates = ["en": "Goal: \nParticipants: \nOpen questions: \nWhere to look (document names, links): ",
                             "uk": "Мета: \nУчасники: \nВідкриті питання: \nДе дивитись (назви документів, посилання): "]
-    static var uiLang: String { AppConfig.load(from: AppPaths.config).uiLanguage == "uk" ? "uk" : "en" }
+    static var uiLang: String { AppConfigStore.shared.config.uiLanguage == "uk" ? "uk" : "en" }
     static var contextTemplate: String { templates[uiLang]! }
     static let allTemplates = templates.values.joined(separator: "\n") + "\nДе дивитись (документи, посилання): \nДе дивитись (папки, документи, посилання): "
     @Published var context = ""          // 0.8.7 (G1): empty; the hint is a placeholder
@@ -825,7 +827,7 @@ final class StartCallModel: ObservableObject {
     /// Names from the "Учасники:" / "Participants:" line: the only names the speaker cards offer.
     /// The PM's own names (Settings > General) are left out: the PM's voice is the microphone.
     var participants: [String] {
-        let me = Set(AppConfig.load(from: AppPaths.config).nameAliases.map { $0.lowercased() })
+        let me = Set(AppConfigStore.shared.config.nameAliases.map { $0.lowercased() })
         let lines = context.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
         guard let i = lines.firstIndex(where: { $0.range(of: "^(учасники|participants|attendees)\\s*:", options: [.regularExpression, .caseInsensitive]) != nil }) else { return [] }
         var text = String(lines[i].drop(while: { $0 != ":" }).dropFirst())
@@ -868,8 +870,8 @@ final class StartCallModel: ObservableObject {
     func loadMicInputs() {
         let appRoot = config.effectiveAppRoot(appSupport: AppPaths.support.path)
         let bin = (appRoot as NSString).appendingPathComponent("bin/audiocap")
-        guard FileManager.default.isExecutableFile(atPath: bin) else { return }
         DispatchQueue.global().async {
+            guard FileManager.default.isExecutableFile(atPath: bin) else { return }
             let p = Process()
             p.executableURL = URL(fileURLWithPath: bin)
             p.arguments = ["--list-inputs"]
@@ -884,8 +886,8 @@ final class StartCallModel: ObservableObject {
         }
     }
     var defaultInputName: String? { micInputs.first { $0.default }?.name }
-    let registry = ProjectRegistry.load(from: AppPaths.projects)
-    let config = AppConfig.load(from: AppPaths.config)
+    var registry: ProjectRegistry { ProjectRegistryStore.shared.registry }
+    var config: AppConfig { AppConfigStore.shared.config }
 
     init() {
         target = registry.lastUsed
@@ -896,7 +898,7 @@ final class StartCallModel: ObservableObject {
     struct PrepInfo { var heading: String; var made: Date; var file: String; var matches: Bool }
 
     /// Same as `slugify` in live-transcriber `lt` and transcriber.py.
-    static func slugify(_ s: String) -> String {
+    nonisolated static func slugify(_ s: String) -> String {
         let cleaned = s.replacingOccurrences(of: "[^\\p{L}\\p{M}\\p{N}_\\s-]", with: "", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let slug = cleaned.replacingOccurrences(of: "[\\s_]+", with: "-", options: .regularExpression)
@@ -904,7 +906,7 @@ final class StartCallModel: ObservableObject {
     }
 
     /// Same as `title_match` in `lt`: equal, or one contains the other (4+ characters), hyphens ignored.
-    static func titleMatch(_ a: String, _ b: String) -> Bool {
+    nonisolated static func titleMatch(_ a: String, _ b: String) -> Bool {
         // Spaces and hyphens do not count: "Standup" = "stand-up", and a project prefix still matches.
         let a = slugify(a).replacingOccurrences(of: "-", with: ""), b = slugify(b).replacingOccurrences(of: "-", with: "")
         return a == b || (min(a.count, b.count) >= 4 && (a.contains(b) || b.contains(a)))
@@ -913,49 +915,58 @@ final class StartCallModel: ObservableObject {
     /// The title the call will get (the same fallback as `requestJSON`).
     var effectiveTitle: String { title.isEmpty ? (project?.name ?? workspace?.name ?? "Meeting") : title }
 
+    private var scanPrepSeq = 0
+
     /// A prep made in Cowork (prep-*.brief.md in <project folder>/live, younger than 3 h). The recorder
-    /// adopts only a prep whose name matches the call title (`lt prep-check --adopt-prep`). The newest
-    /// matching prep is shown; when none matches, the newest prep of another call is shown as not used.
+    /// adopts only a prep whose name matches the call title (`lt prep-check --adopt-prep`). Runs off the main thread.
     func scanPrep() {
-        guard let root = root else { prep = nil; return }
+        guard let root = root else { prep = nil; prepList = []; return }
         let live = (root as NSString).appendingPathComponent("live")
-        let fm = FileManager.default
         let callTitle = effectiveTitle
-        var best: PrepInfo?
-        var all: [PrepInfo] = []
-        for path in CallLayout.prepFiles(live: live, suffix: ".brief.md") {
-            let n = (path as NSString).lastPathComponent
-            guard let m0 = (try? fm.attributesOfItem(atPath: path))?[.modificationDate] as? Date,
-                  Date().timeIntervalSince(m0) < 14 * 86400 else { continue }
-            // QA 26.10: a prep made in the morning for an evening call is still fresh: its age counts from
-            // the call time in its name (prep-YYYY-MM-DD-HHMM-...) when that time is ahead.
-            var m = m0
-            if let r = n.range(of: "^prep-\\d{4}-\\d\\d-\\d\\d-\\d{4}", options: .regularExpression) {
-                let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd-HHmm"
-                if let when = f.date(from: String(n[r].dropFirst(5))), when > m0, when.timeIntervalSinceNow < 12 * 3600 {
-                    m = min(Date(), max(m0, when.addingTimeInterval(-2 * 3600)))
+        let chosen = chosenPrep
+        scanPrepSeq += 1
+        let seq = scanPrepSeq
+        BackgroundIO.workQueue.async { [weak self] in
+            let fm = FileManager.default
+            var best: PrepInfo?
+            var all: [PrepInfo] = []
+            for path in CallLayout.prepFiles(live: live, suffix: ".brief.md") {
+                let n = (path as NSString).lastPathComponent
+                guard let m0 = (try? fm.attributesOfItem(atPath: path))?[.modificationDate] as? Date,
+                      Date().timeIntervalSince(m0) < 14 * 86400 else { continue }
+                var m = m0
+                if let r = n.range(of: "^prep-\\d{4}-\\d\\d-\\d\\d-\\d{4}", options: .regularExpression) {
+                    let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd-HHmm"
+                    if let when = f.date(from: String(n[r].dropFirst(5))), when > m0, when.timeIntervalSinceNow < 12 * 3600 {
+                        m = min(Date(), max(m0, when.addingTimeInterval(-2 * 3600)))
+                    }
+                }
+                let core = String(n.dropFirst("prep-".count).dropLast(".brief.md".count))
+                    .replacingOccurrences(of: "^(\\d{4}-\\d\\d-\\d\\d(-\\d{4})?-)+", with: "", options: .regularExpression)
+                let first = (try? String(contentsOfFile: path, encoding: .utf8))?.split(separator: "\n").first.map(String.init) ?? n
+                let heading = first.replacingOccurrences(of: "# Live Brief (prep):", with: "").replacingOccurrences(of: "# Live Brief:", with: "")
+                    .replacingOccurrences(of: "#", with: "").trimmingCharacters(in: .whitespaces)
+                let headTitle = heading.replacingOccurrences(of: "\\s*\\((prep|[^)]*\\d{4}-\\d\\d-\\d\\d)[^)]*\\)\\s*$", with: "", options: .regularExpression)
+                let matches = Self.titleMatch(core, callTitle) || (!headTitle.isEmpty && Self.titleMatch(headTitle, callTitle))
+                all.append(PrepInfo(heading: heading.isEmpty ? n : heading, made: m, file: n, matches: matches))
+                if Date().timeIntervalSince(m) >= 3 * 3600 { continue }
+                if let b = best, b.matches && !matches || (b.matches == matches && b.made > m) { continue }
+                best = PrepInfo(heading: heading.isEmpty ? n : heading, made: m, file: n, matches: matches)
+            }
+            let sorted = all.sorted { $0.made > $1.made }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, self.scanPrepSeq == seq else { return }
+                    self.prepList = sorted
+                    if let c = chosen ?? self.chosenPrep, let p = sorted.first(where: { $0.file == c }) {
+                        self.prep = PrepInfo(heading: p.heading, made: p.made, file: p.file, matches: true)
+                    } else {
+                        if self.chosenPrep != nil { self.chosenPrep = nil }
+                        self.pickedPrep = nil
+                        self.prep = best
+                    }
                 }
             }
-            let core = String(n.dropFirst("prep-".count).dropLast(".brief.md".count))
-                .replacingOccurrences(of: "^(\\d{4}-\\d\\d-\\d\\d(-\\d{4})?-)+", with: "", options: .regularExpression)
-            let first = (try? String(contentsOfFile: path, encoding: .utf8))?.split(separator: "\n").first.map(String.init) ?? n
-            let heading = first.replacingOccurrences(of: "# Live Brief (prep):", with: "").replacingOccurrences(of: "# Live Brief:", with: "")
-                .replacingOccurrences(of: "#", with: "").trimmingCharacters(in: .whitespaces)
-            // The call title is also in the heading: "Live Brief: <title> (prep, <date> ...)". Cowork may name the file differently.
-            let headTitle = heading.replacingOccurrences(of: "\\s*\\((prep|[^)]*\\d{4}-\\d\\d-\\d\\d)[^)]*\\)\\s*$", with: "", options: .regularExpression)
-            let matches = Self.titleMatch(core, callTitle) || (!headTitle.isEmpty && Self.titleMatch(headTitle, callTitle))
-            all.append(PrepInfo(heading: heading.isEmpty ? n : heading, made: m, file: n, matches: matches))
-            if Date().timeIntervalSince(m) >= 3 * 3600 { continue }
-            if let b = best, b.matches && !matches || (b.matches == matches && b.made > m) { continue }
-            best = PrepInfo(heading: heading.isEmpty ? n : heading, made: m, file: n, matches: matches)
-        }
-        prepList = all.sorted { $0.made > $1.made }
-        if let c = chosenPrep, let p = all.first(where: { $0.file == c }) {
-            prep = PrepInfo(heading: p.heading, made: p.made, file: p.file, matches: true)
-        } else {
-            if chosenPrep != nil { chosenPrep = nil }
-            pickedPrep = nil
-            prep = best
         }
     }
 
@@ -1018,9 +1029,9 @@ final class StartCallModel: ObservableObject {
         } else {
             parts.append(L("call.det.first"))
         }
-        let cfg = AppConfig.load(from: AppPaths.config)
+        let cfg = AppConfigStore.shared.config
         if !cfg.workRoot.isEmpty {
-            let st = MirrorStatus.load(workRoot: cfg.workRoot)
+            let st = LiveStatusStore.shared.mirrorStatus
             switch st.health() {
             case "ok", "stale": parts.append(L("call.det.mirror") + rel.localizedString(for: st.lastRunUTC ?? Date(), relativeTo: Date()) + (st.health() == "stale" ? L("call.det.stale") : ""))
             case "failed": parts.append(L("call.det.mirrorFailed"))
@@ -1044,7 +1055,7 @@ final class StartCallModel: ObservableObject {
         // QA 26.10: the language follows the project (English client -> English) until the PM picks one.
         guard !languageTouched else { return }
         // 0.25 (R5): otherwise the languages of Settings > Transcription (Ukrainian when not set)
-        let own = AppConfig.load(from: AppPaths.config).callLanguage
+        let own = AppConfigStore.shared.config.callLanguage
         language = (project?.clientLanguage.lowercased().hasPrefix("english") ?? false) ? "en" : (own.isEmpty ? "uk" : own)
     }
 
@@ -1077,7 +1088,7 @@ final class StartCallModel: ObservableObject {
     }
 
     var tipModelChoices: [String] {
-        let c = AppConfig.load(from: AppPaths.config)
+        let c = AppConfigStore.shared.config
         let base = c.knownModels.isEmpty ? AppConfig.fallbackModels : c.knownModels
         return base.filter { ($0.contains("haiku") || $0.contains("sonnet") || $0.contains("opus") || $0.contains("fable")) && $0 != c.models.tip }
     }
@@ -1105,7 +1116,7 @@ final class StartCallModel: ObservableObject {
 extension AppDelegate {
     /// A call is being recorded or waits for the other side (also a call the app lost track of).
     var callIsLive: Bool {
-        CallEngine.shared.isRunning || ["recording", "standby", "loading_model"].contains(EngineStatus.load(path: CallEngine.shared.statusPath).state)
+        CallLiveState.isLive(engineRunning: CallEngine.shared.isRunning, statusState: lastStatus.state)
     }
 
     /// Starts a call set up in Start call or kept in Up next. Its finished preparation is used by name; one still

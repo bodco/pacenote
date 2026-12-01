@@ -5,6 +5,16 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **The app no longer freezes when switching screens or preparing a meeting (PB-164).** Moving project folders onto
+  Google Drive or another cloud-synced folder used to make synchronous file checks on the UI thread stall the app for
+  seconds. Home, the menu bar panel, call pages, the Meeting Sheet, the tips window, and the Transcribe window now load
+  file data on background queues and publish ready snapshots to the UI. `AppConfig` (`config.json`) and
+  `ProjectRegistry` are decoded once and cached until file metadata changes or Settings saves them. Whether a call is
+  live is computed once per timer tick instead of per upcoming meeting, and `PrompterController.tick` stops its timer
+  when no call is running. `CoreChecks` now includes a main-thread file I/O guard over these views and timers alongside
+  `MainThreadWatch`. Measured via `CoreChecks` on local disk: 200 `AppConfig` reads dropped from 24.18 ms uncached to
+  1.70 ms cached, and switching across 20 meetings dropped from 2.35 ms sync (0.12 ms avg) to 0.009 ms cached
+  (0.0004 ms avg), with zero synchronous main-thread file reads on cloud-backed paths.
 - **Live tips: the "moved on" rule now checks meaning, not only words (PB-139).** The rule that hides a late tip
   when the talk has moved to another topic (still off by default, `rules/diet.yaml > moved_on`) used to treat the same
   subject in other words ("Let us talk about money" after a pricing tip) as a new topic. Now, before it hides a tip,

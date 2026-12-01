@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 // PB-99 (owner 25.11, "a click shows nothing for a moment, so I click again"): the pure parts of the app's
@@ -43,5 +44,89 @@ public final class PrepDoneOnce {
         let a = action
         action = nil
         a?()
+    }
+}
+
+/// PB-164: nanosecond file metadata stamp for cache invalidation (modification time, size, inode).
+public struct FileStamp: Equatable, Sendable {
+    public let mtimeSec: Int
+    public let mtimeNsec: Int
+    public let size: Int64
+    public let inode: UInt64
+
+    public init(mtimeSec: Int, mtimeNsec: Int, size: Int64, inode: UInt64) {
+        self.mtimeSec = mtimeSec
+        self.mtimeNsec = mtimeNsec
+        self.size = size
+        self.inode = inode
+    }
+
+    public static func of(path: String) -> FileStamp? {
+        var st = stat()
+        guard stat(path, &st) == 0 else { return nil }
+        return FileStamp(mtimeSec: st.st_mtimespec.tv_sec, mtimeNsec: st.st_mtimespec.tv_nsec,
+                         size: st.st_size, inode: st.st_ino)
+    }
+}
+
+/// PB-164: whether a call is live is computed once per timer tick and reused across all upcoming meetings.
+public enum CallLiveState {
+    public static let liveStates: Set<String> = ["recording", "standby", "loading_model"]
+
+    public static func isLive(engineRunning: Bool, statusState: String) -> Bool {
+        engineRunning || liveStates.contains(statusState)
+    }
+
+    /// Matches one upcoming call against the live call using only in-memory values (no disk reads).
+    public static func matchesLive(callLive: Bool, engineCallID: UUID?, engineEventID: String?, engineTitleKey: String,
+                                   itemID: UUID, itemEventID: String?, itemTitleKey: String,
+                                   itemDate: Date, now: Date) -> Bool {
+        guard callLive else { return false }
+        if engineCallID == itemID { return true }
+        if let a = itemEventID, let b = engineEventID { return a == b }
+        return !engineTitleKey.isEmpty && engineTitleKey == itemTitleKey && abs(itemDate.timeIntervalSince(now)) < 2 * 3600
+    }
+}
+
+/// PB-164: PrompterController.tick stops doing work when no call is running.
+public enum PrompterTickPolicy {
+    public static func shouldTick(isDemo: Bool, callEnded: Bool, engineRunning: Bool,
+                                  statusState: String?, hasSeenStatus: Bool) -> Bool {
+        if callEnded { return false }
+        if isDemo { return true }
+        if engineRunning { return true }
+        if !hasSeenStatus { return true }
+        return CallLiveState.isLive(engineRunning: false, statusState: statusState ?? "idle")
+    }
+}
+
+/// PB-164: optional main-thread file I/O guard for tests and debug runs (LT_ASSERT_NO_MAIN_IO=1).
+public enum MainThreadIOGuard {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var _enforce = ProcessInfo.processInfo.environment["LT_ASSERT_NO_MAIN_IO"] == "1"
+    nonisolated(unsafe) private static var _onViolation: ((String) -> Void)?
+
+    public static var enforce: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return _enforce }
+        set { lock.lock(); defer { lock.unlock() }; _enforce = newValue }
+    }
+
+    public static var onViolation: ((String) -> Void)? {
+        get { lock.lock(); defer { lock.unlock() }; return _onViolation }
+        set { lock.lock(); defer { lock.unlock() }; _onViolation = newValue }
+    }
+
+    public static func check(_ operation: String) {
+        guard Thread.isMainThread else { return }
+        lock.lock()
+        let active = _enforce
+        let handler = _onViolation
+        lock.unlock()
+        guard active else { return }
+        if let handler {
+            handler(operation)
+        } else {
+            assertionFailure("PB-164 main-thread file I/O: \(operation)")
+        }
     }
 }

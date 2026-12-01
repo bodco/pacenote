@@ -12,8 +12,13 @@ final class CallEngine {
     var poll: Timer?
     var onReady: ((EngineStatus) -> Void)?
 
-    var config: AppConfig { AIRoute.effective(AppConfig.load(from: AppPaths.config)) }   // 0.9.6 Б1: economy from the next call
-    var appRoot: String { config.effectiveAppRoot(appSupport: AppPaths.support.path) }
+    var rawConfig: AppConfig {
+        Thread.isMainThread
+            ? (AppConfig.cached(from: AppPaths.config) ?? AppConfig.load(from: AppPaths.config))
+            : AppConfig.load(from: AppPaths.config)
+    }
+    var config: AppConfig { AIRoute.effective(rawConfig) }   // 0.9.6 Б1: economy from the next call
+    var appRoot: String { rawConfig.effectiveAppRoot(appSupport: AppPaths.support.path) }
     var statusPath: String { (appRoot as NSString).appendingPathComponent("state/status.json") }
     var isRunning: Bool { recorder?.isRunning ?? false }
     /// 2026-10-27 (Up next): the id of the call being recorded (StartCallModel.id); preparations join only it.
@@ -61,10 +66,40 @@ final class CallEngine {
     var renamed: String?          // a new title given during the call (tips window)
     /// 2026-10-26 (owner): what the last call cost, for the menu: the tips engine during the call plus the
     /// Notion wrap-up after it (state/last-call.json, survives a restart).
+    private let lastCallLock = NSLock()
+    private var cachedLastCall: [String: Any] = [:]
+    private var lastCallLoaded = false
+
+    func updateCachedLastCall(_ value: [String: Any]) {
+        lastCallLock.lock()
+        cachedLastCall = value
+        lastCallLoaded = true
+        lastCallLock.unlock()
+    }
+
     var lastCallPath: String { (appRoot as NSString).appendingPathComponent("state/last-call.json") }
     var lastCall: [String: Any] {
-        get { ((try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: lastCallPath)))) as? [String: Any]) ?? [:] }
-        set { if let d = try? JSONSerialization.data(withJSONObject: newValue) { try? d.write(to: URL(fileURLWithPath: lastCallPath)) } }
+        get {
+            lastCallLock.lock()
+            let loaded = lastCallLoaded
+            let cached = cachedLastCall
+            lastCallLock.unlock()
+            if loaded || Thread.isMainThread { return cached }
+            let disk = ((try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: lastCallPath)))) as? [String: Any]) ?? [:]
+            updateCachedLastCall(disk)
+            return disk
+        }
+        set {
+            updateCachedLastCall(newValue)
+            let path = lastCallPath
+            if let d = try? JSONSerialization.data(withJSONObject: newValue) {
+                if Thread.isMainThread {
+                    BackgroundIO.pollQueue.async { try? d.write(to: URL(fileURLWithPath: path)) }
+                } else {
+                    try? d.write(to: URL(fileURLWithPath: path))
+                }
+            }
+        }
     }
     var lastCallLine: String {
         let d = lastCall
@@ -664,9 +699,27 @@ final class CallEngine {
         if let v = ctx.renamed { d["title"] = v }
         if let data = try? JSONSerialization.data(withJSONObject: d) { try? data.write(to: URL(fileURLWithPath: notionCallPath)) }
     }
+    /// Applies a background-loaded last Notion call without touching the file system on the main thread.
+    @MainActor func applyRestoredLastCall(_ r: LiveStatusStore.RestoredNotionCall) {
+        guard lastFile == nil, !isRunning else { return }
+        lastFile = r.file
+        projectConfig = r.config
+        if let v = r.projectDir { callRequest["project_dir"] = v }
+        if let v = r.scheduledAt { callRequest["scheduled_at"] = v }
+        renamed = r.title
+    }
+
+    @MainActor var canSendNotionCached: Bool {
+        lastFile != nil || (!isRunning && LiveStatusStore.shared.restoredNotionCall != nil)
+    }
+
     /// Restores the last call for Send last call to Notion when nothing is in memory (not during a call).
     @discardableResult func restoreLastCall() -> Bool {
         if lastFile != nil { return true }
+        if Thread.isMainThread, let r = MainActor.assumeIsolated({ LiveStatusStore.shared.restoredNotionCall }) {
+            MainActor.assumeIsolated { applyRestoredLastCall(r) }
+            return lastFile != nil
+        }
         guard !isRunning, let data = FileManager.default.contents(atPath: notionCallPath),
               let d = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let f = d["file"] as? String, FileManager.default.fileExists(atPath: f) else { return false }

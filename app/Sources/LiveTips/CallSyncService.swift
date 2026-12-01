@@ -12,7 +12,51 @@ final class CallSyncService: ObservableObject {
     static let shared = CallSyncService()
 
     @Published private(set) var running: Set<String> = []      // 0.12.1: the call page shows "Syncing"
+    @Published private(set) var stateVersion = 0
+    private var stateCache: [String: (checkedAt: Date, state: CallSync.State?)] = [:]
+    private var stateLoading = Set<String>()
     private var started = false
+
+    func cachedState(for transcript: String) -> CallSync.State? {
+        if let entry = stateCache[transcript] {
+            if Date().timeIntervalSince(entry.checkedAt) >= 15 { loadStateInBackground(transcript) }
+            return entry.state
+        }
+        loadStateInBackground(transcript)
+        return nil
+    }
+
+    private func loadStateInBackground(_ transcript: String, force: Bool = false) {
+        guard !transcript.isEmpty else { return }
+        if !force, stateLoading.contains(transcript) { return }
+        stateLoading.insert(transcript)
+        let path = CallSync.statePath(transcript: transcript)
+        let prev = stateCache[transcript]?.state
+        BackgroundIO.workQueue.async {
+            let loaded = CallSync.State.load(path)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self.stateLoading.remove(transcript)
+                    let changed = self.stateCache[transcript] == nil
+                        || prev?.callID != loaded?.callID
+                        || prev?.orgID != loaded?.orgID
+                        || prev?.isPrivate != loaded?.isPrivate
+                        || prev?.skip != loaded?.skip
+                        || prev?.removed != loaded?.removed
+                        || prev?.deletedElsewhere != loaded?.deletedElsewhere
+                        || prev?.error != loaded?.error
+                        || prev?.syncedAt != loaded?.syncedAt
+                    self.stateCache[transcript] = (Date(), loaded)
+                    if changed { self.stateVersion += 1 }
+                }
+            }
+        }
+    }
+
+    private func cacheState(_ state: CallSync.State, for transcript: String) {
+        stateCache[transcript] = (Date(), state)
+        stateVersion += 1
+    }
     private var sessionWait: AnyCancellable?             // 0.13.1: the launch sweep waits for the saved session
     private var projectIDs: [String: String] = [:]          // "<account email>|<local slug>" -> server project id
     private var projectsPath: URL { AppPaths.support.appendingPathComponent("server-projects.json") }
@@ -191,23 +235,24 @@ final class CallSyncService: ObservableObject {
         }
         guard !meta.isEmpty || !st.orgID.isEmpty else { return }
         st.save(p)
+        cacheState(st, for: t)
     }
 
     /// 0.17.0 (B6b): the organization of a call as the Mac knows it ("" for a call that never went to the server:
     /// it is in the personal space).
-    func orgID(of t: String) -> String { CallSync.State.load(CallSync.statePath(transcript: t))?.orgID ?? "" }
+    func orgID(of t: String) -> String { cachedState(for: t)?.orgID ?? "" }
 
     /// S5: the organization the call belongs to by the D36 rule (stored, else the project's, else the default), the same
     /// as call_started, so a call page's `o` matches its call also before the call is synced.
     func callOrg(of t: String) -> String {
-        let st = CallSync.State.load(CallSync.statePath(transcript: t)) ?? CallSync.State()
+        let st = cachedState(for: t) ?? CallSync.State()
         return PacenoteServer.orgForCall(stored: st.orgID, onServer: !st.callID.isEmpty,
                                          linkedOrg: PyTool.project(of: t).project?.homeOrg ?? "", me: PacenoteAccount.shared.me)
     }
 
     /// 0.17.0 (D36): the call's private mark and what the organization allows (the call page's switch).
     func privacy(_ t: String) -> (isPrivate: Bool, allowed: Bool, org: PacenoteServer.Org?) {
-        let st = CallSync.State.load(CallSync.statePath(transcript: t)) ?? CallSync.State()
+        let st = cachedState(for: t) ?? CallSync.State()
         let me = PacenoteAccount.shared.me
         let proj = PyTool.project(of: t).project
         let oid = PacenoteServer.orgForCall(stored: st.orgID, onServer: !st.callID.isEmpty, linkedOrg: proj?.homeOrg ?? "", me: me)
@@ -215,13 +260,19 @@ final class CallSyncService: ObservableObject {
         return (st.isPrivate, PacenoteServer.privateAllowed(org, alreadyPrivate: st.serverPrivate), org)
     }
 
+    func isSkipped(_ t: String) -> Bool { cachedState(for: t)?.skip ?? false }
+
     func setPrivate(_ on: Bool, transcript t: String) {
         let p = CallSync.statePath(transcript: t)
-        var st = CallSync.State.load(p) ?? CallSync.State()
+        var st = cachedState(for: t) ?? CallSync.State()
         st.isPrivate = on
         if !on, st.error.lowercased().contains("private") { st.error = "" }
-        st.save(p)
-        sync(t)
+        cacheState(st, for: t)
+        let toSave = st
+        BackgroundIO.workQueue.async {
+            toSave.save(p)
+            DispatchQueue.main.async { MainActor.assumeIsolated { self.sync(t) } }
+        }
     }
 
     /// The project of a call when it may go to the server now.
@@ -248,20 +299,30 @@ final class CallSyncService: ObservableObject {
     /// Don't sync this call (or allow it again).
     func setSkip(_ skip: Bool, transcript t: String) {
         let p = CallSync.statePath(transcript: t)
-        var st = CallSync.State.load(p) ?? CallSync.State()
+        var st = cachedState(for: t) ?? CallSync.State()
         st.skip = skip
-        st.save(p)
-        if !skip { sync(t) }
+        cacheState(st, for: t)
+        let toSave = st
+        BackgroundIO.workQueue.async {
+            toSave.save(p)
+            if !skip {
+                DispatchQueue.main.async { MainActor.assumeIsolated { self.sync(t) } }
+            }
+        }
     }
 
     func sync(_ t: String) {
-        guard !running.contains(t), FileManager.default.fileExists(atPath: t), let p = project(for: t) else { return }
+        guard !running.contains(t), let p = project(for: t) else { return }
         running.insert(t)
         Task {
-            let path = CallSync.statePath(transcript: t), before = CallSync.State.load(path), t0 = Date()
+            let exists = await Task.detached(priority: .utility) { FileManager.default.fileExists(atPath: t) }.value
+            guard exists else { running.remove(t); return }
+            let path = CallSync.statePath(transcript: t)
+            let before = await Task.detached(priority: .utility) { CallSync.State.load(path) }.value
+            let t0 = Date()
             await run(t, project: p); running.remove(t)
-            // S5: perf sync_push when something went to the server or failed; error sync with a code, never the text
-            let after = CallSync.State.load(path)
+            let after = await Task.detached(priority: .utility) { CallSync.State.load(path) }.value
+            if let a = after { cacheState(a, for: t) }
             guard let a = after, a.hashes != before?.hashes || (!a.error.isEmpty && a.error != before?.error) else { return }
             let ok = a.error.isEmpty, o = a.orgID.isEmpty ? nil : a.orgID
             AnalyticsTracker.shared.perf("sync_push", ms: Int(Date().timeIntervalSince(t0) * 1000), provider: "pacenote", ok: ok, o: o)
@@ -272,7 +333,7 @@ final class CallSyncService: ObservableObject {
     /// 0.12.1 (B8): the call page's sync line; nil when the call's project does not sync (or signed out). A call
     /// deleted from the server keeps its line while signed in, even after its project stops syncing.
     func status(_ t: String) -> CallSync.Status? {
-        let st = CallSync.State.load(CallSync.statePath(transcript: t))
+        let st = cachedState(for: t)
         guard project(for: t) != nil || (PacenoteAccount.shared.signedIn && st?.removed == true) else { return nil }
         return CallSync.status(st, syncing: running.contains(t))
     }
@@ -280,7 +341,7 @@ final class CallSyncService: ObservableObject {
     /// 0.12.1 (B8): "Delete from server" is offered while signed in and the server has a copy (also when the project
     /// stopped syncing since).
     func canDelete(_ t: String) -> Bool {
-        PacenoteAccount.shared.signedIn && CallSync.canDelete(CallSync.State.load(CallSync.statePath(transcript: t)))
+        PacenoteAccount.shared.signedIn && CallSync.canDelete(cachedState(for: t))
     }
 
     /// 0.12.1 (B8): removes the server's copy of one call (DELETE /v1/calls/{id}); the files on this Mac stay. The call
@@ -296,6 +357,7 @@ final class CallSyncService: ObservableObject {
             let (d, c) = try await PacenoteAccount.shared.api("DELETE", "/v1/calls/" + st.callID + CallSync.orgQuery(home ? "" : st.orgID))
             let (next, err) = CallSync.afterDelete(st, status: c, problem: Self.problemText(d, c))
             next.save(path)
+            cacheState(next, for: t)
             return err
         } catch {
             return error.localizedDescription

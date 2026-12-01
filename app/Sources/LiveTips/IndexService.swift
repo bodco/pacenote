@@ -33,26 +33,47 @@ final class IndexService: @unchecked Sendable {
     var appRoot = ""
     var python = ""
     var enabled = true                                   // Local AI on: the index needs the embedding engine
+    private let scanQueue = DispatchQueue(label: "pacenote.index.scan", qos: .utility)
+    private var scanInFlight = false
+    private var lastScanKey = ""
+    private var lastScanAt = Date.distantPast
 
     /// Watches the projects whose index switch is on. Projects without an index yet are built once.
+    /// Folder existence and `.livetipsignore` checks run off the main thread.
     func configure(projects: [Project], appRoot: String, python: String, enabled: Bool) {
         self.appRoot = appRoot
         self.python = python
         self.enabled = enabled
-        var r: [String: [String]] = [:]
-        for p in projects where p.index.enabled && !p.root.isEmpty && FileManager.default.fileExists(atPath: p.root) {
-            r[p.root] = [p.root] + p.index.extra.filter { FileManager.default.fileExists(atPath: $0) }
-            let idx = (p.root as NSString).appendingPathComponent(".livetips-index")
-            if !FileManager.default.fileExists(atPath: idx) { forced.insert(p.root) }
-        }
-        if r != roots {
-            roots = r
-            ignores = [:]
-            for w in r.values.flatMap({ $0 }) { ignores[w] = IgnoreList(folder: w) }
-            restartStream()
-        }
         if timer == nil {
             timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in self?.tick() }
+        }
+        let specs = projects.filter { $0.index.enabled && !$0.root.isEmpty }.map { ($0.root, $0.index.extra) }
+        let key = "\(appRoot)|\(enabled)|" + specs.map { $0.0 + ":" + $0.1.joined(separator: ",") }.joined(separator: ";")
+        guard !scanInFlight, key != lastScanKey || Date().timeIntervalSince(lastScanAt) >= 30 else { return }
+        scanInFlight = true
+        lastScanKey = key
+        scanQueue.async { [weak self] in
+            let fm = FileManager.default
+            var r: [String: [String]] = [:]
+            var missingIdx: [String] = []
+            for (root, extra) in specs where fm.fileExists(atPath: root) {
+                r[root] = [root] + extra.filter { fm.fileExists(atPath: $0) }
+                let idx = (root as NSString).appendingPathComponent(".livetips-index")
+                if !fm.fileExists(atPath: idx) { missingIdx.append(root) }
+            }
+            var newIgnores: [String: IgnoreList] = [:]
+            for w in r.values.flatMap({ $0 }) { newIgnores[w] = IgnoreList(folder: w) }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.scanInFlight = false
+                self.lastScanAt = Date()
+                for root in missingIdx { self.forced.insert(root) }
+                if r != self.roots {
+                    self.roots = r
+                    self.ignores = newIgnores
+                    self.restartStream()
+                }
+            }
         }
     }
 

@@ -8,6 +8,8 @@ import LiveTipsCore
 /// From the call history (the app's and the skill's transcripts) and the day ledger of Claude spend.
 struct WeekStats: View {
     @ObservedObject var history = CallHistory.shared
+    @ObservedObject private var metrics = CallMetrics.shared
+    @ObservedObject private var regStore = ProjectRegistryStore.shared
     var compact = false                                           // a narrow Home: lower chart, tiles in one row
     @AppStorage("statsPeriod") private var period = "week"
     @AppStorage("statsScope2") private var scope = ""           // 0.8.7: "" = all, "p:<project key>", "w:<workspace>"
@@ -42,7 +44,7 @@ struct WeekStats: View {
 
     /// 0.8.7 (B2): projects by their registry key, shown by the registry's name; workspaces by name.
     private var scopes: (projects: [(key: String, name: String)], workspaces: [String]) {
-        let reg = ProjectRegistry.load(from: AppPaths.projects)
+        let reg = regStore.registry
         var keys: [String: String] = [:]
         for p in reg.projects where p.status != "archived" { keys[p.slug] = p.name }
         for r in CallStats.calls() { let k = CallStats.key(r); if !k.hasPrefix("workspace:") && !k.isEmpty && keys[k] == nil { keys[k] = CallStats.name(ofKey: k, fallback: r.project) } }
@@ -227,26 +229,64 @@ struct WeekStats: View {
     }
 }
 
-/// Pacenote 0.8 (idea 07): what a held call says about itself, read once per file version.
+/// Pacenote 0.8 (idea 07): what a held call says about itself, loaded off the main thread and cached per file version.
 @MainActor
-final class CallMetrics {
+final class CallMetrics: ObservableObject {
     static let shared = CallMetrics()
-    struct Result { var talkShare: Double?; var unanswered = 0; var decisions = 0; var hasPicture = false }
-    private var cache: [String: (Date, Result)] = [:]
+    @Published private(set) var version = 0
+    struct Result: Equatable { var talkShare: Double?; var unanswered = 0; var decisions = 0; var hasPicture = false }
+    private var cache: [String: (mtime: Date, checkedAt: Date, result: Result)] = [:]
+    private var inFlight = Set<String>()
     private lazy var me = PyTool.meLabel
 
+    func bump() { version += 1 }
+
     func of(_ file: String) -> Result {
-        let m = ((try? FileManager.default.attributesOfItem(atPath: file))?[.modificationDate] as? Date) ?? .distantPast
-        if let c = cache[file], c.0 == m { return c.1 }
-        var r = Result()
-        let lines = TranscriptLine.read(file, me: me)
-        let words = { (l: TranscriptLine) in l.text.split(separator: " ").count }
-        let all = lines.reduce(0) { $0 + words($1) }, mine = lines.filter { $0.me }.reduce(0) { $0 + words($1) }
-        if all > 50 { r.talkShare = Double(mine) / Double(all) }
-        if let o = CallOutcome.read(transcript: file) {
-            r.hasPicture = true; r.decisions = o.decisions.count; r.unanswered = o.openQuestions.count
+        if let c = cache[file] {
+            if Date().timeIntervalSince(c.checkedAt) >= 30 { loadInBackground(file) }
+            return c.result
         }
-        cache[file] = (m, r)
-        return r
+        loadInBackground(file)
+        return Result()
+    }
+
+    private func loadInBackground(_ file: String) {
+        guard !file.isEmpty, !inFlight.contains(file) else { return }
+        inFlight.insert(file)
+        let prevMtime = cache[file]?.mtime
+        let prevResult = cache[file]?.result
+        let meLabel = me
+
+        BackgroundIO.workQueue.async {
+            let m = ((try? FileManager.default.attributesOfItem(atPath: file))?[.modificationDate] as? Date) ?? .distantPast
+            if let pm = prevMtime, pm == m {
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        self.inFlight.remove(file)
+                        if var c = self.cache[file] {
+                            c.checkedAt = Date()
+                            self.cache[file] = c
+                        }
+                    }
+                }
+                return
+            }
+            var r = Result()
+            let lines = TranscriptLine.read(file, me: meLabel)
+            let words = { (l: TranscriptLine) in l.text.split(separator: " ").count }
+            let all = lines.reduce(0) { $0 + words($1) }, mine = lines.filter { $0.me }.reduce(0) { $0 + words($1) }
+            if all > 50 { r.talkShare = Double(mine) / Double(all) }
+            if let o = CallOutcome.read(transcript: file) {
+                r.hasPicture = true; r.decisions = o.decisions.count; r.unanswered = o.openQuestions.count
+            }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self.inFlight.remove(file)
+                    let changed = prevMtime == nil || prevResult != r
+                    self.cache[file] = (m, Date(), r)
+                    if changed { self.version += 1 }
+                }
+            }
+        }
     }
 }

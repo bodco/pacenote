@@ -199,10 +199,14 @@ final class PrepRunner: ObservableObject {
     func openLogin() { AccountLogin.shared.connect("claude") }
 
     /// The `claude` command line tool (Claude Code).
-    nonisolated static var claudePath: String? {
+    nonisolated static func findClaudePath() -> String? {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         return [home + "/.local/bin/claude", home + "/.claude/local/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude"]
             .first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
+    nonisolated static var claudePath: String? {
+        AIRouteCache.shared.claudePath()
     }
 
     /// The live-tips skill folder with SKILL.md and references/ (the prep instructions).

@@ -33,52 +33,38 @@ enum SheetFiles {
     }
 
     /// All sheets of this call's series in its project, newest name first: (path, day in the name).
-    static func seriesSheets(_ m: StartCallModel) -> [(path: String, day: String)] {
-        guard let live = liveFolder(m) else { return [] }
-        let slug = StartCallModel.slugify(m.effectiveTitle)
+    nonisolated static func seriesSheetsOnDisk(live: String, effectiveTitle: String) -> [(path: String, day: String)] {
+        let slug = StartCallModel.slugify(effectiveTitle)
         return CallLayout.prepFiles(live: live, suffix: ".sheet.json")
             .compactMap { full -> (String, String)? in
                 let n = (full as NSString).lastPathComponent
                 let core = String(n.dropFirst(5).dropLast(".sheet.json".count))      // yyyy-MM-dd-HHmm-<slug>
                 guard core.count > 16 else { return nil }
                 let rest = String(core.dropFirst(16))
-                guard rest == slug || StartCallModel.titleMatch(rest, m.effectiveTitle) else { return nil }
+                guard rest == slug || StartCallModel.titleMatch(rest, effectiveTitle) else { return nil }
                 return (full, String(core.prefix(10)))
             }
             .sorted { ($0.0 as NSString).lastPathComponent > ($1.0 as NSString).lastPathComponent }
     }
 
-    /// Home and the pages ask many times a second: the answer is kept for 3 seconds per call.
-    private static var recent: [UUID: (at: Date, path: String?)] = [:]
-
-    /// The sheet of this call: its prep base, else a sheet of the same series named for the call's day.
-    static func path(for m: StartCallModel) -> String? {
-        if let r = recent[m.id], Date().timeIntervalSince(r.at) < 3 { return r.path }
-        let p = findPath(for: m)
-        recent[m.id] = (Date(), p)
-        return p
+    static func seriesSheets(_ m: StartCallModel) -> [(path: String, day: String)] {
+        guard let live = liveFolder(m) else { return [] }
+        return seriesSheetsOnDisk(live: live, effectiveTitle: m.effectiveTitle)
     }
 
-    static func findPath(for m: StartCallModel) -> String? {
+    nonisolated static func findPathOnDisk(prepBase: String?, live: String?, effectiveTitle: String, day: String) -> String? {
         let fm = FileManager.default
-        if let b = m.prepBase, fm.fileExists(atPath: CallLayout.sidecar(b, ".sheet.json")) { return CallLayout.sidecar(b, ".sheet.json") }
-        let day = dayFormat.string(from: m.callDate)
-        return seriesSheets(m).first { $0.day == day }?.path
+        if let b = prepBase, fm.fileExists(atPath: CallLayout.sidecar(b, ".sheet.json")) { return CallLayout.sidecar(b, ".sheet.json") }
+        guard let live else { return nil }
+        return seriesSheetsOnDisk(live: live, effectiveTitle: effectiveTitle).first { $0.day == day }?.path
     }
 
-    /// The newest sheet of the series before this call's day (Quick prep repeats its setup).
-    /// PB-99: kept for 3 seconds per call like `path`: Get ready asks on open and in every source check, each a walk of live/.
-    static func earlier(for m: StartCallModel) -> String? {
-        let day = dayFormat.string(from: m.callDate)
-        if let r = recentEarlier[m.id], r.day == day, Date().timeIntervalSince(r.at) < 3 { return r.path }
-        let p = seriesSheets(m).first { $0.day < day }?.path
-        recentEarlier[m.id] = (Date(), day, p)
-        return p
+    nonisolated static func findEarlierOnDisk(live: String?, effectiveTitle: String, day: String) -> String? {
+        guard let live else { return nil }
+        return seriesSheetsOnDisk(live: live, effectiveTitle: effectiveTitle).first { $0.day < day }?.path
     }
-    private static var recentEarlier: [UUID: (at: Date, day: String, path: String?)] = [:]
 
-    /// <base>.sheet.v<N>.json, newest first.
-    static func versions(of sheetPath: String) -> [(n: Int, path: String)] {
+    nonisolated static func versionsOnDisk(of sheetPath: String) -> [(n: Int, path: String)] {
         let base = String(sheetPath.dropLast(".sheet.json".count))
         let dir = (base as NSString).deletingLastPathComponent, name = (base as NSString).lastPathComponent
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: dir) else { return [] }
@@ -89,35 +75,214 @@ enum SheetFiles {
         }.sorted { $0.0 > $1.0 }
     }
 
-    static func base(of sheetPath: String) -> String { String(sheetPath.dropLast(".sheet.json".count)) }
+    /// The sheet of this call (cached, refreshed off the main thread).
+    static func path(for m: StartCallModel) -> String? {
+        SheetCache.shared.cachedPath(for: m)
+    }
+
+    static func findPath(for m: StartCallModel) -> String? {
+        findPathOnDisk(prepBase: m.prepBase, live: liveFolder(m), effectiveTitle: m.effectiveTitle, day: dayFormat.string(from: m.callDate))
+    }
+
+    /// The newest sheet of the series before this call's day (cached, refreshed off the main thread).
+    static func earlier(for m: StartCallModel) -> String? {
+        SheetCache.shared.cachedEarlier(for: m)
+    }
+
+    /// <base>.sheet.v<N>.json, newest first (cached, refreshed off the main thread).
+    static func versions(of sheetPath: String) -> [(n: Int, path: String)] {
+        SheetCache.shared.cachedVersions(of: sheetPath)
+    }
+
+    nonisolated static func base(of sheetPath: String) -> String { String(sheetPath.dropLast(".sheet.json".count)) }
 }
 
-/// Loaded sheets by path and modification time: the views read a sheet many times per second.
+/// Loaded sheets, paths, and version lists cached in memory and refreshed off the main thread.
 @MainActor
-final class SheetCache {
+final class SheetCache: ObservableObject {
     static let shared = SheetCache()
-    private var map: [String: (Date, MeetingSheet)] = [:]
+    @Published private(set) var version = 0
+
+    private var map: [String: (mtime: Date, checkedAt: Date, sheet: MeetingSheet?)] = [:]
+    private var sheetLoading = Set<String>()
+    private var pathCache: [UUID: (checkedAt: Date, path: String?)] = [:]
+    private var pathLoading = Set<UUID>()
+    private var earlierCache: [UUID: (checkedAt: Date, day: String, path: String?)] = [:]
+    private var earlierLoading = Set<UUID>()
+    private var versionsCache: [String: (checkedAt: Date, list: [(n: Int, path: String)])] = [:]
+    private var versionsLoading = Set<String>()
+
+    func cachedPath(for m: StartCallModel) -> String? {
+        let id = m.id
+        if let entry = pathCache[id] {
+            if Date().timeIntervalSince(entry.checkedAt) >= 3 { refreshPath(for: m) }
+            return entry.path
+        }
+        refreshPath(for: m)
+        return nil
+    }
+
+    func refreshPath(for m: StartCallModel, force: Bool = false, done: (@MainActor (String?) -> Void)? = nil) {
+        let id = m.id
+        if !force, pathLoading.contains(id) { return }
+        pathLoading.insert(id)
+        let prepBase = m.prepBase
+        let live = SheetFiles.liveFolder(m)
+        let title = m.effectiveTitle
+        let day = SheetFiles.dayFormat.string(from: m.callDate)
+        let prev = pathCache[id]?.path
+        BackgroundIO.sheetQueue.async {
+            let found = SheetFiles.findPathOnDisk(prepBase: prepBase, live: live, effectiveTitle: title, day: day)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self.pathLoading.remove(id)
+                    let changed = self.pathCache[id] == nil || prev != found
+                    self.pathCache[id] = (Date(), found)
+                    if changed { self.version += 1 }
+                    done?(found)
+                }
+            }
+        }
+    }
+
+    func cachedEarlier(for m: StartCallModel) -> String? {
+        let id = m.id
+        let day = SheetFiles.dayFormat.string(from: m.callDate)
+        if let entry = earlierCache[id], entry.day == day {
+            if Date().timeIntervalSince(entry.checkedAt) >= 3 { refreshEarlier(for: m, day: day) }
+            return entry.path
+        }
+        refreshEarlier(for: m, day: day)
+        return nil
+    }
+
+    private func refreshEarlier(for m: StartCallModel, day: String) {
+        let id = m.id
+        guard !earlierLoading.contains(id) else { return }
+        earlierLoading.insert(id)
+        let live = SheetFiles.liveFolder(m)
+        let title = m.effectiveTitle
+        let prev = earlierCache[id]?.path
+        BackgroundIO.sheetQueue.async {
+            let found = SheetFiles.findEarlierOnDisk(live: live, effectiveTitle: title, day: day)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self.earlierLoading.remove(id)
+                    let changed = self.earlierCache[id] == nil || prev != found
+                    self.earlierCache[id] = (Date(), day, found)
+                    if changed { self.version += 1 }
+                }
+            }
+        }
+    }
+
+    func cachedVersions(of sheetPath: String) -> [(n: Int, path: String)] {
+        if let entry = versionsCache[sheetPath] {
+            if Date().timeIntervalSince(entry.checkedAt) >= 5 { refreshVersions(of: sheetPath) }
+            return entry.list
+        }
+        refreshVersions(of: sheetPath)
+        return []
+    }
+
+    private func refreshVersions(of sheetPath: String) {
+        guard !sheetPath.isEmpty, !versionsLoading.contains(sheetPath) else { return }
+        versionsLoading.insert(sheetPath)
+        let prev = versionsCache[sheetPath]?.list.map(\.path)
+        BackgroundIO.sheetQueue.async {
+            let list = SheetFiles.versionsOnDisk(of: sheetPath)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self.versionsLoading.remove(sheetPath)
+                    let changed = prev == nil || prev != list.map(\.path)
+                    self.versionsCache[sheetPath] = (Date(), list)
+                    if changed { self.version += 1 }
+                }
+            }
+        }
+    }
 
     func load(_ path: String) -> MeetingSheet? {
-        guard let m = (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date else { map[path] = nil; return nil }
-        if let c = map[path], c.0 == m { return c.1 }
-        guard let s = try? MeetingSheetIO.load(path) else { return nil }
-        map[path] = (m, s)
-        return s
+        if let entry = map[path] {
+            if Date().timeIntervalSince(entry.checkedAt) >= 3 { loadAsync(path) }
+            return entry.sheet
+        }
+        loadAsync(path)
+        return nil
+    }
+
+    func loadAsync(_ path: String, force: Bool = false, done: (@MainActor (MeetingSheet?, [(n: Int, path: String)]) -> Void)? = nil) {
+        guard !path.isEmpty else { done?(nil, []); return }
+        if !force, sheetLoading.contains(path) { return }
+        sheetLoading.insert(path)
+        let prevMtime = force ? nil : map[path]?.mtime
+        let prevSheet = map[path]?.sheet
+        BackgroundIO.sheetQueue.async {
+            let m = (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
+            let versions = SheetFiles.versionsOnDisk(of: path)
+            if let m, let pm = prevMtime, pm == m {
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        self.sheetLoading.remove(path)
+                        if var e = self.map[path] { e.checkedAt = Date(); self.map[path] = e }
+                        self.versionsCache[path] = (Date(), versions)
+                        done?(prevSheet, versions)
+                    }
+                }
+                return
+            }
+            let loaded: MeetingSheet? = m == nil ? nil : (try? MeetingSheetIO.load(path))
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self.sheetLoading.remove(path)
+                    let hadEntry = self.map[path] != nil
+                    self.map[path] = (m ?? .distantPast, Date(), loaded)
+                    self.versionsCache[path] = (Date(), versions)
+                    if !hadEntry || prevMtime != m { self.version += 1 }
+                    done?(loaded, versions)
+                }
+            }
+        }
     }
 
     func save(_ s: MeetingSheet, to path: String) -> Bool {
         do { try MeetingSheetIO.save(s, to: path) } catch { return false }
-        map[path] = nil
+        map[path] = (Date(), Date(), s)
+        version += 1
         return true
     }
 
-    /// 0.10.0 (Meeting Sheet, hardening): the file changed outside the cache (a version swapped in).
-    func forget(_ path: String) { map[path] = nil }
+    func saveAsync(_ s: MeetingSheet, to path: String, layBack raw: Data? = nil, done: @escaping @MainActor (Bool) -> Void) {
+        map[path] = (Date(), Date(), s)
+        version += 1
+        BackgroundIO.sheetQueue.async {
+            var ok = true
+            do {
+                try MeetingSheetIO.save(s, to: path)
+                if let raw { try MeetingSheetIO.layBack(raw, to: path) }
+            } catch {
+                ok = false
+            }
+            let m = (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    if ok, let m { self.map[path] = (m, Date(), s) }
+                    done(ok)
+                }
+            }
+        }
+    }
 
-    /// The readiness of a call's sheet, nil when it has none.
+    /// 0.10.0 (Meeting Sheet, hardening): the file changed outside the cache (a version swapped in).
+    func forget(_ path: String) {
+        map[path] = nil
+        versionsCache[path] = nil
+        version += 1
+    }
+
+    /// The readiness of a call's sheet, nil when it has none (zero main-thread file I/O).
     func badge(for m: StartCallModel) -> ReadinessBadge? {
-        guard let p = SheetFiles.path(for: m), let s = load(p) else { return nil }
+        guard let p = cachedPath(for: m), let s = load(p) else { return nil }
         return s.readinessBadge
     }
 }
@@ -137,11 +302,18 @@ enum SheetCLI {
     }
 
     static var stateDir: String {
-        let c = AppConfig.load(from: AppPaths.config)
+        let c = Thread.isMainThread
+            ? (AppConfig.cached(from: AppPaths.config) ?? AppConfig.load(from: AppPaths.config))
+            : AppConfig.load(from: AppPaths.config)
         return ((c.effectiveAppRoot(appSupport: AppPaths.support.path) as NSString).appendingPathComponent("state") as NSString).appendingPathComponent("sheet")
     }
 
-    static var appRoot: String { AppConfig.load(from: AppPaths.config).effectiveAppRoot(appSupport: AppPaths.support.path) }
+    static var appRoot: String {
+        let c = Thread.isMainThread
+            ? (AppConfig.cached(from: AppPaths.config) ?? AppConfig.load(from: AppPaths.config))
+            : AppConfig.load(from: AppPaths.config)
+        return c.effectiveAppRoot(appSupport: AppPaths.support.path)
+    }
 
     static func process(_ cmd: String, _ args: [String]) -> Process? {
         let c = AppConfig.load(from: AppPaths.config)
@@ -788,22 +960,52 @@ final class SheetReminder {
     func tick() {
         let minutes = SheetPrefs.shared.remindMinutes
         guard minutes > 0 else { return }
+        struct Candidate {
+            var id: UUID
+            var key: String
+            var left: Double
+            var title: String
+            var prepBase: String?
+            var live: String?
+            var day: String
+        }
+        var cands: [Candidate] = []
         for m in UpNext.shared.visible {
             let left = m.callDate.timeIntervalSinceNow / 60
             let key = m.id.uuidString + "@" + SheetFiles.baseFormat.string(from: m.callDate)
             guard left > 0, left <= Double(minutes), !sent.contains(key) else { continue }
-            guard let p = SheetFiles.path(for: m), let s = SheetCache.shared.load(p) else { continue }
-            sent = SheetPipeline.rememberSent(sent, add: key)
-            UserDefaults.standard.set(sent, forKey: Self.sentKey)
-            let b = s.readinessBadge
-            let c = UNMutableNotificationContent()
-            c.title = L("sheet.ui.remind.title", ["n": "\(Int(left.rounded()))", "title": m.effectiveTitle])
-            if b.gaps == 0 { c.body = L("sheet.ui.remind.ready") } else {
-                let gaps = (s.readiness?.gaps ?? []).prefix(2).map(\.text).joined(separator: ", ")
-                c.body = L("sheet.ui.remind.gaps", ["state": SheetLabels.readiness(b).text, "n": "\(b.gaps)", "gaps": gaps])
-                c.categoryIdentifier = Self.category
+            cands.append(Candidate(id: m.id, key: key, left: left, title: m.effectiveTitle,
+                                   prepBase: m.prepBase, live: SheetFiles.liveFolder(m),
+                                   day: SheetFiles.dayFormat.string(from: m.callDate)))
+        }
+        guard !cands.isEmpty else { return }
+        BackgroundIO.sheetQueue.async {
+            var due: [(Candidate, MeetingSheet)] = []
+            for c in cands {
+                if let p = SheetFiles.findPathOnDisk(prepBase: c.prepBase, live: c.live, effectiveTitle: c.title, day: c.day),
+                   let s = try? MeetingSheetIO.load(p) {
+                    due.append((c, s))
+                }
             }
-            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: Self.idPrefix + m.id.uuidString, content: c, trigger: nil))
+            guard !due.isEmpty else { return }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    for (cand, s) in due {
+                        guard !self.sent.contains(cand.key) else { continue }
+                        self.sent = SheetPipeline.rememberSent(self.sent, add: cand.key)
+                        UserDefaults.standard.set(self.sent, forKey: Self.sentKey)
+                        let b = s.readinessBadge
+                        let c = UNMutableNotificationContent()
+                        c.title = L("sheet.ui.remind.title", ["n": "\(Int(cand.left.rounded()))", "title": cand.title])
+                        if b.gaps == 0 { c.body = L("sheet.ui.remind.ready") } else {
+                            let gaps = (s.readiness?.gaps ?? []).prefix(2).map(\.text).joined(separator: ", ")
+                            c.body = L("sheet.ui.remind.gaps", ["state": SheetLabels.readiness(b).text, "n": "\(b.gaps)", "gaps": gaps])
+                            c.categoryIdentifier = Self.category
+                        }
+                        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: Self.idPrefix + cand.id.uuidString, content: c, trigger: nil))
+                    }
+                }
+            }
         }
     }
 

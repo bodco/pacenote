@@ -7,17 +7,30 @@ import SwiftUI
 // it is and when it was checked, a click opens the source. Status chips are an icon and a word, never colour alone.
 // An inline edit marks the fact Edited and Refresh never overwrites it. Mockups: ms/mockups/S6Sheet, S7Ready.
 
-/// The open sheet of a page: loads, saves (edits), recomputes readiness through the sidecar.
+/// The open sheet of a page: loads, saves (edits), recomputes readiness through the sidecar off the main thread.
 @MainActor
 final class SheetDoc: ObservableObject {
     @Published var path: String
     @Published var sheet: MeetingSheet?
+    @Published var versions: [(n: Int, path: String)] = []
     @Published var note = ""
     @Published var checking = false
 
-    init(path: String) { self.path = path; reload() }
+    init(path: String) {
+        self.path = path
+        self.sheet = SheetCache.shared.load(path)
+        self.versions = SheetCache.shared.cachedVersions(of: path)
+        reload()
+    }
 
-    func reload() { sheet = SheetCache.shared.load(path) }
+    func reload() {
+        let currentPath = path
+        SheetCache.shared.loadAsync(currentPath, force: true) { [weak self] loaded, vers in
+            guard let self, self.path == currentPath else { return }
+            self.sheet = loaded
+            self.versions = vers
+        }
+    }
 
     /// PB-100: the last deleted fact while its Undo is offered (until the next change, or 10 seconds).
     @Published var undo: SheetEdit.DeletedFact?
@@ -32,17 +45,34 @@ final class SheetDoc: ObservableObject {
 
     /// PB-100: delete a fact with Undo instead of a confirm dialog; the delete is kept on Refresh like an edit.
     func delete(factID: String) {
-        var gone: SheetEdit.DeletedFact?
+        guard var s = sheet else { return }
         undo = nil
-        let before = try? Data(contentsOf: URL(fileURLWithPath: (path as NSString).expandingTildeInPath))
-        let saved = apply { s in gone = SheetEdit.deleteFact(&s, factID: factID); return gone != nil }
-        guard saved, let gone else { return }             // a failed save shows its note, not an Undo
-        undo = gone
-        undoFile = before
-        undoToken += 1
-        let t = undoToken
-        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
-            MainActor.assumeIsolated { if let self, self.undoToken == t { self.undo = nil } }
+        guard let gone = SheetEdit.deleteFact(&s, factID: factID) else { return }
+        let targetPath = path
+        let updated = s
+        let prevSheet = sheet
+        sheet = updated
+        BackgroundIO.sheetQueue.async { [weak self] in
+            let before = try? Data(contentsOf: URL(fileURLWithPath: (targetPath as NSString).expandingTildeInPath))
+            let ok = (try? MeetingSheetIO.save(updated, to: targetPath)) != nil
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    guard ok else {
+                        self.sheet = prevSheet
+                        self.note = L("sheet.ui.err.save")
+                        return
+                    }
+                    self.undo = gone
+                    self.undoFile = before
+                    self.undoToken += 1
+                    let t = self.undoToken
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
+                        MainActor.assumeIsolated { if let self, self.undoToken == t { self.undo = nil } }
+                    }
+                    self.recheck()
+                }
+            }
         }
     }
 
@@ -55,12 +85,17 @@ final class SheetDoc: ObservableObject {
     @discardableResult
     private func apply(layBack raw: Data? = nil, _ f: (inout MeetingSheet) -> Bool) -> Bool {
         guard var s = sheet, f(&s) else { return false }
+        let prev = sheet
         sheet = s
-        guard SheetCache.shared.save(s, to: path) else { note = L("sheet.ui.err.save"); return false }
-        if let raw {                                                    // PB-100: e.g. a question's keywords
-            do { try MeetingSheetIO.layBack(raw, to: path) } catch { note = L("sheet.ui.err.save") }
+        SheetCache.shared.saveAsync(s, to: path, layBack: raw) { [weak self] ok in
+            guard let self else { return }
+            if !ok {
+                self.sheet = prev
+                self.note = L("sheet.ui.err.save")
+                return
+            }
+            self.recheck()
         }
-        recheck()
         return true
     }
 
@@ -913,7 +948,7 @@ struct SheetVersionsTab: View {
 
     var body: some View {
         if let s = doc.sheet {
-            let files = SheetFiles.versions(of: doc.path)
+            let files = doc.versions
             VStack(alignment: .leading, spacing: 16) {
                 PageCard(spacing: 0) {
                     PageLabel(text: L("sheet.ui.versions")).padding(.bottom, 8)
@@ -961,19 +996,30 @@ struct SheetVersionsTab: View {
     /// Use this version for live: the current sheet is kept as the next version file, the chosen one becomes the
     /// sheet, the live files are derived from it again. Nothing is deleted.
     private func use(_ n: Int) {
-        guard let f = SheetFiles.versions(of: doc.path).first(where: { $0.n == n }), let chosen = try? MeetingSheetIO.load(f.path),
-              let cur = doc.sheet else { return }
-        let next = (SheetFiles.versions(of: doc.path).map(\.n).max() ?? 0) + 1
-        let keep = CallLayout.sidecar(doc.base, ".sheet.v\(max(next, (cur.versions?.map(\.n).max() ?? 0) + 1)).json")
-        // 0.10.0 (Meeting Sheet, hardening): byte copies, so the fields this app does not know stay in both files
-        _ = cur; _ = chosen
-        guard let curData = try? Data(contentsOf: URL(fileURLWithPath: doc.path)), let chosenData = try? Data(contentsOf: URL(fileURLWithPath: f.path)),
-              (try? curData.write(to: URL(fileURLWithPath: keep), options: .atomic)) != nil,
-              (try? chosenData.write(to: URL(fileURLWithPath: doc.path), options: .atomic)) != nil else { note = L("sheet.ui.err.save"); return }
-        SheetCache.shared.forget(doc.path)
-        doc.reload()
-        SheetCLI.run("derive", args: ["--sheet", doc.path]) { r in
-            self.note = SheetCLI.error(r).map { L("sheet.ui.versions.deriveFailed", ["e": $0]) } ?? L("sheet.ui.versions.used", ["n": "\(n)"])
+        guard let f = doc.versions.first(where: { $0.n == n }), let cur = doc.sheet else { return }
+        let docPath = doc.path
+        let docBase = doc.base
+        let curMaxVer = cur.versions?.map(\.n).max() ?? 0
+        let verMax = doc.versions.map(\.n).max() ?? 0
+        let keep = CallLayout.sidecar(docBase, ".sheet.v\(max(verMax + 1, curMaxVer + 1)).json")
+        BackgroundIO.sheetQueue.async {
+            guard (try? MeetingSheetIO.load(f.path)) != nil,
+                  let curData = try? Data(contentsOf: URL(fileURLWithPath: docPath)),
+                  let chosenData = try? Data(contentsOf: URL(fileURLWithPath: f.path)),
+                  (try? curData.write(to: URL(fileURLWithPath: keep), options: .atomic)) != nil,
+                  (try? chosenData.write(to: URL(fileURLWithPath: docPath), options: .atomic)) != nil else {
+                DispatchQueue.main.async { MainActor.assumeIsolated { self.note = L("sheet.ui.err.save") } }
+                return
+            }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    SheetCache.shared.forget(docPath)
+                    self.doc.reload()
+                    SheetCLI.run("derive", args: ["--sheet", docPath]) { r in
+                        self.note = SheetCLI.error(r).map { L("sheet.ui.versions.deriveFailed", ["e": $0]) } ?? L("sheet.ui.versions.used", ["n": "\(n)"])
+                    }
+                }
+            }
         }
     }
 }

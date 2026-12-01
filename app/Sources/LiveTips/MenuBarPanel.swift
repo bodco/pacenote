@@ -17,18 +17,20 @@ struct AheadCall: Identifiable {
     @MainActor var title: String { model?.effectiveTitle ?? event?.title ?? "" }
 
     /// The same list as Home's "Ahead": the calendars and Up next, without the call being recorded.
-    @MainActor static func list(now: Date = Date()) -> [AheadCall] {
+    @MainActor static func list(now: Date = Date(), isLive: Bool? = nil) -> [AheadCall] {
         let cal = CalendarService.shared, upnext = UpNext.shared, ce = CallEngine.shared
+        let callLive = isLive ?? LiveStatusStore.shared.isLive
+        let visibleItems = upnext.visible(callLive: callLive)
         var rows: [AheadCall] = []
         var used = Set<ObjectIdentifier>()
         let liveKey = ce.isRunning ? EditLog.seriesKey(ce.renamed ?? (ce.callRequest["title"] as? String) ?? "") : ""
         for e in cal.upcoming(now) where e.start > now.addingTimeInterval(-10 * 60) {
             if ce.isRunning, e.has(ce.liveEventID) || (!liveKey.isEmpty && EditLog.seriesKey(e.title) == liveKey && e.start <= now.addingTimeInterval(15 * 60)) { continue }
-            let m = upnext.visible.first { e.has($0.calEventID) }
+            let m = visibleItems.first { e.has($0.calEventID) }
             if let m = m { used.insert(ObjectIdentifier(m)) }
             rows.append(AheadCall(id: e.id, event: e, model: m, start: e.start))
         }
-        for m in upnext.visible where !used.contains(ObjectIdentifier(m)) {
+        for m in visibleItems where !used.contains(ObjectIdentifier(m)) {
             rows.append(AheadCall(id: m.id.uuidString, event: nil, model: m, start: m.callDate))
         }
         return rows.sorted { $0.start < $1.start }

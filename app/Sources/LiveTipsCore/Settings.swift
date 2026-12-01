@@ -494,11 +494,55 @@ public struct AppConfig: Codable, Equatable {
     /// Default model choices when the API was not asked yet.
     public static let fallbackModels = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-sonnet-5", "claude-opus-5"]
 
+    /// PB-164: thread-safe mtime/size/inode cache for config.json so AppConfig is decoded once and only re-read when
+    /// the file changes on disk or Settings saves it.
+    private final class ConfigCache: @unchecked Sendable {
+        struct Entry { var stamp: FileStamp?; var config: AppConfig }
+        let lock = NSLock()
+        var entries: [String: Entry] = [:]
+        var decodes = 0
+    }
+    private static let cache = ConfigCache()
+    /// Hook called on save (e.g. AppConfigStore in the app updates its @Published copy immediately).
+    nonisolated(unsafe) public static var onSave: ((URL, AppConfig) -> Void)?
+
+    public static var decodeCount: Int {
+        cache.lock.lock(); defer { cache.lock.unlock() }; return cache.decodes
+    }
+
+    public static func resetCache() {
+        cache.lock.lock(); defer { cache.lock.unlock() }
+        cache.entries.removeAll()
+        cache.decodes = 0
+    }
+
+    /// Pure in-memory read of the last loaded/saved config for `url` (no file system access).
+    public static func cached(from url: URL) -> AppConfig? {
+        let key = url.standardizedFileURL.path
+        cache.lock.lock(); defer { cache.lock.unlock() }
+        return cache.entries[key]?.config
+    }
+
     public static func load(from url: URL) -> AppConfig {
-        guard let d = try? Data(contentsOf: url), let c = try? JSONDecoder().decode(AppConfig.self, from: d) else {
-            return AppConfig()
+        let key = url.standardizedFileURL.path
+        let stamp = FileStamp.of(path: key)
+        cache.lock.lock()
+        if let entry = cache.entries[key], entry.stamp == stamp {
+            cache.lock.unlock()
+            return entry.config
         }
-        return c
+        cache.lock.unlock()
+        let decoded: AppConfig
+        if stamp != nil, let d = try? Data(contentsOf: url), let c = try? JSONDecoder().decode(AppConfig.self, from: d) {
+            decoded = c
+        } else {
+            decoded = AppConfig()
+        }
+        cache.lock.lock()
+        if stamp != nil { cache.decodes += 1 }
+        cache.entries[key] = ConfigCache.Entry(stamp: stamp, config: decoded)
+        cache.lock.unlock()
+        return decoded
     }
 
     public func save(to url: URL) throws {
@@ -506,6 +550,12 @@ public struct AppConfig: Codable, Equatable {
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         try enc.encode(self).write(to: url, options: .atomic)
+        let key = url.standardizedFileURL.path
+        let stamp = FileStamp.of(path: key)
+        Self.cache.lock.lock()
+        Self.cache.entries[key] = ConfigCache.Entry(stamp: stamp, config: self)
+        Self.cache.lock.unlock()
+        Self.onSave?(url, self)
     }
 }
 

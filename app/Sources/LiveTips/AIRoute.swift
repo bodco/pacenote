@@ -12,21 +12,32 @@ enum AIRoute {
     static func other(_ r: String) -> String { [openai, codex, gemini].contains(r) ? r : r == api ? code : api }
 
     static var statePath: String {
-        let c = AppConfig.load(from: AppPaths.config)
+        let c = Thread.isMainThread
+            ? (AppConfig.cached(from: AppPaths.config) ?? AppConfig.load(from: AppPaths.config))
+            : AppConfig.load(from: AppPaths.config)
         return ((c.effectiveAppRoot(appSupport: AppPaths.support.path) as NSString).appendingPathComponent("state") as NSString)
             .appendingPathComponent("ai-routes.json")
     }
 
-    static func read() -> [String: Any] {
-        guard let d = FileManager.default.contents(atPath: statePath),
+    static func readFromDisk(statePath path: String) -> [String: Any] {
+        guard let d = FileManager.default.contents(atPath: path),
               let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return [:] }
         return o
     }
 
+    static func read() -> [String: Any] {
+        if Thread.isMainThread { return AIRouteCache.shared.routes() }
+        let o = readFromDisk(statePath: statePath)
+        AIRouteCache.shared.updateRoutes(o)
+        return o
+    }
+
     private static func write(_ o: [String: Any]) {
-        try? FileManager.default.createDirectory(atPath: (statePath as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        AIRouteCache.shared.updateRoutes(o)
+        let path = statePath
+        try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
         if let d = try? JSONSerialization.data(withJSONObject: o, options: [.prettyPrinted]) {
-            try? d.write(to: URL(fileURLWithPath: statePath), options: .atomic)
+            try? d.write(to: URL(fileURLWithPath: path), options: .atomic)
         }
     }
 
@@ -90,7 +101,7 @@ enum AIRoute {
         if p.hasAPIKey { out.insert(api) }
         if p.hasOpenAIKey { out.insert(openai) }
         if p.hasGeminiKey { out.insert(gemini) }
-        if !LocalLLM.downloaded().isEmpty { out.insert(local) }       // a model on this Mac is downloaded
+        if !AIRouteCache.shared.downloadedLocalModels().isEmpty { out.insert(local) }       // a model on this Mac is downloaded
         return out
     }
 
@@ -109,7 +120,7 @@ enum AIRoute {
         if p.hasAPIKey { out.insert(api) }
         if p.hasOpenAIKey { out.insert(openai) }
         if p.hasGeminiKey { out.insert(gemini) }
-        if !LocalLLM.downloaded().isEmpty { out.insert(local) }
+        if !AIRouteCache.shared.downloadedLocalModels().isEmpty { out.insert(local) }
         return out
     }
 
@@ -133,7 +144,7 @@ enum AIRoute {
             if n != m.config.ai { logSwitch(m.config.ai, n); m.config.ai = n }        // the model saves the file
             return
         }
-        var c = AppConfig.load(from: AppPaths.config)
+        var c = AppConfigStore.shared.config
         var n = AIDefaults.apply(c.ai, connected: conn, unchecked: wait)
         if EvidenceFlag.on(c) { n = n.keepingIndexing(from: c.ai) }
         guard n != c.ai else { return }
@@ -152,7 +163,8 @@ enum AIRoute {
     /// The enabled AIs for the engine, the model on this Mac only when one is downloaded (the engine treats every AI
     /// it has a key or a tool for as connected).
     static func chainForEngine(_ c: AppConfig) -> [String] {
-        AIChain.enabled(c.ai.chain).filter { $0 != local || !LocalLLM.downloaded().isEmpty }
+        let localModels = Thread.isMainThread ? AIRouteCache.shared.downloadedLocalModels() : LocalLLM.downloaded()
+        return AIChain.enabled(c.ai.chain).filter { $0 != local || !localModels.isEmpty }
     }
 
     /// The order a job tries its AIs (AIChain.order over the connected ones).
@@ -252,12 +264,16 @@ enum AIRoute {
         // 0.24.1 (F3): a job never starts on an AI that is not there: the chosen one when it can run, else the first
         // that can (AIDefaults.pick over the AIs with a key or a tool), the same rule Settings saves.
         var c = c0
+        let localModels = Thread.isMainThread ? AIRouteCache.shared.downloadedLocalModels() : LocalLLM.downloaded()
         // PB-97: a rejected key is not there either
         let avail = AIKeyRejected.usable(Set(([api, code, codex, openai, gemini] as [String]).filter { available($0) }
-                        + (LocalLLM.downloaded().isEmpty ? [] : [local])), rejected: rejected())
+                        + (localModels.isEmpty ? [] : [local])), rejected: rejected())
         // PB-52 G2 (S5, spec 8.6): with the flag on, indexing stays on its AI when `after` is replaced (AIDefaults.runtime)
         c.ai = AIDefaults.runtime(c0.ai, connected: avail, holdIndexing: EvidenceFlag.on(c0))
-        return EconomyPlan.apply(c, on: Economy.isOn(stateDir: (statePath as NSString).deletingLastPathComponent),
+        let econ = Thread.isMainThread
+            ? AIRouteCache.shared.isEconomyOn()
+            : Economy.isOn(stateDir: (statePath as NSString).deletingLastPathComponent)
+        return EconomyPlan.apply(c, on: econ,
                           accounts: EconomyPlan.Accounts(claude: PrepRunner.claudePath != nil, chatgpt: CodexAccount.cliPath != nil))
     }
 
@@ -341,7 +357,7 @@ enum AIRoute {
 
     /// Checks the ways that are out now (a one-word request each, through the engine) and calls back.
     @MainActor static func checkNow(done: @escaping () -> Void) {
-        let c = AppConfig.load(from: AppPaths.config)
+        let c = AppConfigStore.shared.config
         let down = [code, api, openai, codex, gemini].filter { isDown($0) }
         guard !down.isEmpty, !c.engine.sidecarPython.isEmpty, !c.engine.sidecarDir.isEmpty else { done(); return }
         DispatchQueue.global().async {

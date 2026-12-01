@@ -172,15 +172,57 @@ public struct ProjectRegistry: Codable, Equatable {
         projects = out
     }
 
+    /// PB-164: thread-safe mtime/size/inode cache for projects.json so views and timers do not re-decode it on every tick.
+    private final class RegistryCache: @unchecked Sendable {
+        struct Entry { var stamp: FileStamp?; var registry: ProjectRegistry }
+        let lock = NSLock()
+        var entries: [String: Entry] = [:]
+        var decodes = 0
+    }
+    private static let cache = RegistryCache()
+    nonisolated(unsafe) public static var onSave: ((URL, ProjectRegistry) -> Void)?
+
+    public static var decodeCount: Int {
+        cache.lock.lock(); defer { cache.lock.unlock() }; return cache.decodes
+    }
+
+    public static func resetCache() {
+        cache.lock.lock(); defer { cache.lock.unlock() }
+        cache.entries.removeAll()
+        cache.decodes = 0
+    }
+
+    /// Pure in-memory read of the last loaded/saved registry for `url` (no file system access).
+    public static func cached(from url: URL) -> ProjectRegistry? {
+        let key = url.standardizedFileURL.path
+        cache.lock.lock(); defer { cache.lock.unlock() }
+        return cache.entries[key]?.registry
+    }
+
     public static func load(from url: URL) -> ProjectRegistry {
-        guard let d = try? Data(contentsOf: url), var r = try? JSONDecoder().decode(ProjectRegistry.self, from: d) else {
+        let key = url.standardizedFileURL.path
+        let stamp = FileStamp.of(path: key)
+        cache.lock.lock()
+        if let entry = cache.entries[key], entry.stamp == stamp {
+            cache.lock.unlock()
+            return entry.registry
+        }
+        cache.lock.unlock()
+        var result: ProjectRegistry
+        if stamp != nil, let d = try? Data(contentsOf: url), var r = try? JSONDecoder().decode(ProjectRegistry.self, from: d) {
+            r.dedupe()
+            r.addDefaultWorkspace(support: url.deletingLastPathComponent().path)
+            result = r
+        } else {
             var empty = ProjectRegistry()
             empty.addDefaultWorkspace(support: url.deletingLastPathComponent().path)
-            return empty
+            result = empty
         }
-        r.dedupe()
-        r.addDefaultWorkspace(support: url.deletingLastPathComponent().path)
-        return r
+        cache.lock.lock()
+        if stamp != nil { cache.decodes += 1 }
+        cache.entries[key] = RegistryCache.Entry(stamp: stamp, registry: result)
+        cache.lock.unlock()
+        return result
     }
 
     /// 0.9.0 (owner, 2026-11-03): a call can start without a project. It goes to the app's own folder
@@ -197,6 +239,15 @@ public struct ProjectRegistry: Codable, Equatable {
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         try enc.encode(self).write(to: url, options: .atomic)
+        var cachedCopy = self
+        cachedCopy.dedupe()
+        cachedCopy.addDefaultWorkspace(support: url.deletingLastPathComponent().path)
+        let key = url.standardizedFileURL.path
+        let stamp = FileStamp.of(path: key)
+        Self.cache.lock.lock()
+        Self.cache.entries[key] = RegistryCache.Entry(stamp: stamp, registry: cachedCopy)
+        Self.cache.lock.unlock()
+        Self.onSave?(url, cachedCopy)
     }
 
     /// 0.8.8: the workspace of a project (Project.workspace), by name.

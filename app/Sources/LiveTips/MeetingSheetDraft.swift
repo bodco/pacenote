@@ -165,15 +165,31 @@ final class SheetDraft: ObservableObject {
         withEvent = model.calEventID != nil
         // The files and folders already added in Start call, and the call's text, are sources from the start.
         for f in model.folders {
-            // 0.10.0 (Meeting Sheet, folders): a folder added in Start call is a folder source, never a failing file
-            sources.append(DraftSource(type: SheetFolders.sourceType(isDir: StartCallModel.isDir(f)), path: f, title: (f as NSString).lastPathComponent))
+            sources.append(DraftSource(type: "file", path: f, title: (f as NSString).lastPathComponent))
         }
         if let m = mem {
             for s in m.sources where !sources.contains(where: { $0.path == s["path"] && $0.uri == s["uri"] }) {
-                // 0.10.0 (Meeting Sheet, folders): a folder remembered as "folder_file" or "file" is a folder source
-                let type = SheetFolders.migrate(type: s["type"] ?? "file", isDir: s["path"].map { StartCallModel.isDir($0) } ?? false)
-                sources.append(DraftSource(type: type, path: s["path"], uri: s["uri"], title: s["title"] ?? (s["path"] ?? s["uri"] ?? ""), auto: true,
+                sources.append(DraftSource(type: s["type"] ?? "file", path: s["path"], uri: s["uri"], title: s["title"] ?? (s["path"] ?? s["uri"] ?? ""), auto: true,
                                            why: [L("sheet.ui.why.lastTime")], days: s["days"].flatMap { Int($0) }))
+            }
+        }
+        let pathsToCheck = sources.compactMap { s -> (String, String, String)? in
+            guard let p = s.path else { return nil }
+            return (s.id, p, s.type)
+        }
+        if !pathsToCheck.isEmpty {
+            BackgroundIO.sheetQueue.async { [weak self] in
+                let results = pathsToCheck.map { ($0.0, SheetFolders.migrate(type: $0.2, isDir: StartCallModel.isDir($0.1))) }
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        guard let self else { return }
+                        for (id, migrated) in results {
+                            if let idx = self.sources.firstIndex(where: { $0.id == id }), self.sources[idx].type != migrated {
+                                self.sources[idx].type = migrated
+                            }
+                        }
+                    }
+                }
             }
         }
         if model.callType == "presentation", let p = model.deck.path, !sources.contains(where: { $0.path == p }) {
@@ -572,16 +588,36 @@ final class SheetDraft: ObservableObject {
         }
     }
 
-    /// Without the sidecar: files on this Mac are readable, links wait for the check.
+    /// Without the sidecar: files on this Mac are checked off the main thread, links wait for the check.
     private func localCheck() {
-        for i in sources.indices where sources[i].access == "pending" {
-            if let p = sources[i].path {
+        let pending = sources.compactMap { s -> (String, String)? in
+            guard s.access == "pending", let p = s.path else { return nil }
+            return (s.id, p)
+        }
+        guard !pending.isEmpty else { return }
+        BackgroundIO.sheetQueue.async { [weak self] in
+            let fm = FileManager.default
+            let results: [(id: String, readable: Bool, tokens: Int?)] = pending.map { id, p in
                 let full = (p as NSString).expandingTildeInPath
-                if FileManager.default.isReadableFile(atPath: full) {
-                    sources[i].access = "ok"
-                    let sz = (try? FileManager.default.attributesOfItem(atPath: full))?[.size] as? Int ?? 0
-                    if !StartCallModel.isDir(full) { sources[i].tokens = max(1, sz / 4) }
-                } else { sources[i].access = "denied"; sources[i].reason = L("sheet.ui.access.noFile") }
+                guard fm.isReadableFile(atPath: full) else { return (id, false, nil) }
+                let sz = (try? fm.attributesOfItem(atPath: full))?[.size] as? Int ?? 0
+                let tok = StartCallModel.isDir(full) ? nil : max(1, sz / 4)
+                return (id, true, tok)
+            }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    for r in results {
+                        guard let i = self.sources.firstIndex(where: { $0.id == r.id }), self.sources[i].access == "pending" else { continue }
+                        if r.readable {
+                            self.sources[i].access = "ok"
+                            if let tok = r.tokens { self.sources[i].tokens = tok }
+                        } else {
+                            self.sources[i].access = "denied"
+                            self.sources[i].reason = L("sheet.ui.access.noFile")
+                        }
+                    }
+                }
             }
         }
     }

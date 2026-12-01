@@ -4031,6 +4031,13 @@ click until the call has started or said why it cannot; the checks before a call
 freeze the window. A second click on Get ready brings the window that is already open to the front, with what was typed
 in it, instead of opening another one.
 
+**No file reads on the main thread (PB-164).** The app no longer freezes when switching screens or preparing a meeting,
+even when your project folders sit in Google Drive or another cloud-synced folder. Home, the menu bar panel, call pages,
+the Meeting Sheet, the tips window, and the Transcribe window read files on background queues and publish ready data to
+the UI. `config.json` and the project registry stay cached in memory and are re-read only when their file metadata
+changes or Settings saves them. Whether a call is live is computed once per timer tick instead of per upcoming meeting,
+and the tips window polling timer stops when no call is running.
+
 **A participant's voice is named right away.** When a voice matches a person in the voice library closely (cosine
 0.72 or more, clearly ahead of the next person) and that person is a participant of this call (Start call or the
 calendar event; a calendar spelling with the same first letter and surname initial counts when only one participant

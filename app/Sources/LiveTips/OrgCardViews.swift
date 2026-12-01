@@ -17,7 +17,7 @@ final class OrgCardStore: ObservableObject {
 
     /// SheetRunner: a prep of this project finished (the time "since your last prep" counts from).
     static func notePrep(root: String) {
-        let reg = ProjectRegistry.load(from: AppPaths.projects)
+        let reg = ProjectRegistryStore.shared.registry
         guard let p = reg.projects.first(where: { !$0.root.isEmpty && ProjectRegistry.norm($0.root) == ProjectRegistry.norm(root) }),
               p.linkedToOrgProject else { return }
         UserDefaults.standard.set(Date(), forKey: prepKey(p.orgProjectID))

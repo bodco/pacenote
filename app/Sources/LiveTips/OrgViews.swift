@@ -188,7 +188,7 @@ enum CallFilter {
     /// The registered projects that have calls in the list, by name.
     static func projects(in rs: [CallHistory.Record]) -> [Project] {
         let roots = Set(rs.map { root(of: $0.file) })
-        return ProjectRegistry.load(from: AppPaths.projects).projects
+        return ProjectRegistryStore.shared.registry.projects
             .filter { !$0.root.isEmpty && roots.contains($0.root) }
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }

@@ -809,7 +809,7 @@ struct CallSetupView: View {
         }
     }
 
-    private var recCfg: RecordingSettings { AppConfig.load(from: AppPaths.config).recording }
+    private var recCfg: RecordingSettings { AppConfigStore.shared.config.recording }
     /// "Light (1280 px)": the quality of the screen recording from Settings > Call recording.
     private var recQuality: String {
         let p = recCfg.preset
@@ -818,7 +818,7 @@ struct CallSetupView: View {
 
     /// The AI that really does a job of this call (Settings > AI, F3), nil when none may.
     private func runsOn(_ job: String) -> String? {
-        let ai = AppConfig.load(from: AppPaths.config).ai
+        let ai = AppConfigStore.shared.config.ai
         return RoutePicker.runs(job: job, chosen: job == "prep" ? ai.prep : job == "tips" ? ai.tips : ai.after)
     }
 
@@ -1020,7 +1020,7 @@ final class StartCallWindow {
         let live = delegate.callIsLive
         let mode: CallSetupMode = wanted ?? (live || planOnly ? .plan : .start)
         let liveTitle = CallEngine.shared.renamed ?? (CallEngine.shared.callRequest["title"] as? String) ?? ""
-        let since = EngineStatus.load(path: CallEngine.shared.statusPath).liveSince     // PB-130: the current part
+        let since = LiveStatusStore.shared.status.liveSince     // PB-130: the current part
         let view = CallSetupView(model: model, mode: mode, live: live, liveTitle: liveTitle, liveSince: since, onStart: {
             if let err = delegate.launch(model) { model.note = err } else { window?.close() }
         }, onCancel: {

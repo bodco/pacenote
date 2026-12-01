@@ -5,8 +5,11 @@ import LiveTipsCore
 /// counts anywhere; projects are counted by their registry key (ProjectKey), so "Bink" and "bink" are one project.
 @MainActor
 enum CallStats {
+    private static var salesCache: [String: Bool] = [:]
+    private static var salesInFlight = Set<String>()
+
     private static var registry: (projects: [(slug: String, name: String)], workspaces: [String], ws: [Workspace]) {
-        let reg = ProjectRegistry.load(from: AppPaths.projects)
+        let reg = ProjectRegistryStore.shared.registry
         return (reg.projects.map { ($0.slug, $0.name) }, reg.workspaces.map(\.name), reg.workspaces)
     }
 
@@ -19,10 +22,26 @@ enum CallStats {
         ProjectKey.name(k, projects: registry.projects, fallback: fallback.isEmpty ? k.replacingOccurrences(of: "other:", with: "") : fallback)
     }
 
-    /// A sales call: the engine wrote <stem>.sales.json (rules/sales.yaml > after_call).
+    /// A sales call: the engine wrote <stem>.sales.json (checked off the main thread, cached in memory).
     static func isSales(_ r: CallHistory.Record) -> Bool {
-        let stem = r.file.hasSuffix(".md") ? String(r.file.dropLast(3)) : r.file
-        return FileManager.default.fileExists(atPath: CallLayout.sidecar(stem, ".sales.json"))
+        if let cached = salesCache[r.file] { return cached }
+        if !salesInFlight.contains(r.file) {
+            salesInFlight.insert(r.file)
+            let file = r.file
+            BackgroundIO.workQueue.async {
+                let stem = file.hasSuffix(".md") ? String(file.dropLast(3)) : file
+                let exists = FileManager.default.fileExists(atPath: CallLayout.sidecar(stem, ".sales.json"))
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        salesInFlight.remove(file)
+                        let changed = salesCache[file] != exists
+                        salesCache[file] = exists
+                        if changed { CallMetrics.shared.bump() }
+                    }
+                }
+            }
+        }
+        return false
     }
 
     /// The visible calls in [from, to), within a scope ("" all, "p:<key>", "w:<workspace name>"), optionally sales only.

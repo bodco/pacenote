@@ -24,7 +24,7 @@ enum PyTool {
     private static func launch(_ module: String, _ args: [String], notionToken: String?, needsAI: Bool, launcher: Launcher? = nil,
                                done: @escaping ([String: Any]) -> Void) {
         let notion = notionToken != nil
-        let c = AppConfig.load(from: AppPaths.config)
+        let c = AppConfigStore.shared.config
         guard !c.engine.sidecarPython.isEmpty, !c.engine.sidecarDir.isEmpty else {
             done(["ok": false, "error": L("py.noEngine")]); return
         }
@@ -67,17 +67,30 @@ enum PyTool {
         } catch { done(["ok": false, "error": error.localizedDescription]) }
     }
 
+    private nonisolated(unsafe) static var cachedMeLabel: String?
+
     /// The core settings the recorder uses (me_label: how the PM's lines are labelled in the transcripts).
-    static var meLabel: String {
+    nonisolated static var meLabel: String {
+        if let v = cachedMeLabel { return v }
+        if Thread.isMainThread {
+            let root = MainActor.assumeIsolated { AppConfigStore.shared.config.effectiveAppRoot(appSupport: AppPaths.support.path) }
+            BackgroundIO.pollQueue.async {
+                let core = (try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: (root as NSString).appendingPathComponent("config.json"))))) as? [String: Any]
+                cachedMeLabel = (core?["me_label"] as? String) ?? "Me"
+            }
+            return "Me"
+        }
         let c = AppConfig.load(from: AppPaths.config)
         let root = c.effectiveAppRoot(appSupport: AppPaths.support.path)
         let core = (try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: (root as NSString).appendingPathComponent("config.json"))))) as? [String: Any]
-        return (core?["me_label"] as? String) ?? "Me"
+        let label = (core?["me_label"] as? String) ?? "Me"
+        cachedMeLabel = label
+        return label
     }
 
     /// The registered project or workspace whose folder holds this transcript.
     static func project(of file: String) -> (project: Project?, workspace: Workspace?) {
-        let reg = ProjectRegistry.load(from: AppPaths.projects)
+        let reg = ProjectRegistryStore.shared.registry
         let dir = (CallLayout.liveFolder(of: file) as NSString).deletingLastPathComponent
         return (reg.projects.first { !$0.root.isEmpty && $0.root == dir }, reg.workspaces.first { $0.root == dir })
     }
