@@ -159,7 +159,8 @@ def cmd_ingest(a) -> dict:
 
 
 def _progress(done: int, total: int) -> None:
-    """PB-158 (--progress): one JSON line per file while a pass ingests; the result stays the last line."""
+    """PB-158 (--progress): a JSON line at most once per whole percent while a pass ingests; the result stays the
+    last line."""
     print(json.dumps({"progress": round(done / total, 3) if total else 1.0}), flush=True)
 
 
@@ -490,7 +491,7 @@ def parser() -> argparse.ArgumentParser:
     ap.add_argument("--quiet-seconds", default="600")
     ap.add_argument("--no-embed", action="store_true")
     ap.add_argument("--no-extract", action="store_true")
-    ap.add_argument("--progress", action="store_true", help="pass: a JSON line {progress} per file (PB-158)")
+    ap.add_argument("--progress", action="store_true", help="pass: a JSON line {progress} per whole percent (PB-158)")
     ap.add_argument("--route", default="", choices=("", "api", "code", "local", "openai", "codex", "gemini"))
     ap.add_argument("--model", default="")
     ap.add_argument("--settings-json", default="")

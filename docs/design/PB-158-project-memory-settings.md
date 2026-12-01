@@ -10,17 +10,20 @@ the PM, words everything simply, covers everything it can with bge-m3 on this Ma
 Project memory
 [x] Remember my projects
     On. 3 of 4 projects up to date, today 1% of your limit.
+    Documents for a meeting go to Anthropic.       (while AI reading is on; review round 1: visible, not in Advanced)
     Updating Northpoint: 40%                       (only while an update runs)
     > Projects (4)                                 (collapsed)
         Northpoint      Up to date, Nov 30, 10:12       [...]  Update now / Delete memory
         Globex          Changes waiting, updates soon   [...]
     > Advanced                                     (collapsed)
         [x] Let AI read the documents for a meeting before its preparation
-            Documents for a meeting go to Anthropic.
         AI that reads documents   [Same as after the call]
         [Pause updates]
         2 memory files of projects that are no longer in Pacenote. [Delete them]
 ```
+
+Delete memory and Delete them ask inline, under the row: the question, then [Delete memory] (or [Delete them]) and
+[Cancel]. No alert-style dialog and no red action text (design review round 1).
 
 Gone: the three ceiling fields per unit, Topic summaries, the long consent line with a cost range, "Index now",
 "Indexing now", every per-pass token count. The words index and indexing are not used anywhere in the block (a

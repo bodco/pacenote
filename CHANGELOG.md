@@ -13,9 +13,10 @@ Pacenote. Earlier versions are described in the commit messages and in
   never sent. Everything stays under one fixed daily allowance Pacenote sets for all projects and all AIs together;
   over it, memory works without AI until the next day. Settings > AI > Project memory is now one line (on or off, how
   many projects are up to date, today's use such as "today 1% of your limit"), the projects collapsed with a "..."
-  menu (Update now, Delete memory) and the progress of an update; the ceiling fields, units and topic choices are
-  gone, the rest is under Advanced, and the words index and indexing are no longer used. Problems are said in plain
-  words. The allowance numbers are provisional until the cost is measured.
+  menu (Update now, Delete memory, asked inline under the project) and the progress of an update; a visible line
+  says which company gets a meeting's documents, or that they stay on this Mac; the ceiling fields, units and topic
+  choices are gone, the rest is under Advanced, and the words index and indexing are no longer used. Problems are
+  said in plain words. The allowance numbers are provisional until the cost is measured.
 
 ## 0.28.0 (2026-11-30)
 

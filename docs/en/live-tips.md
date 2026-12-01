@@ -1471,9 +1471,10 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   3 of 4 projects up to date, today 1% of your limit." (on a key "today $0.02", with the model on this Mac "today
   only the model on this Mac"). Below it, while a project updates, "Updating Northpoint: 40%"; the projects,
   collapsed, each with its state (Up to date, Changes waiting, Not ready yet, or what went wrong in plain words) and
-  a "..." menu with Update now and Delete memory (both unavailable while it updates); and Advanced, collapsed: "Let
-  AI read the documents for a meeting before its preparation" (on by default) with the AI that reads them (by
-  default the AI of after the call; the line says which company gets the documents, or that they stay on this Mac),
+  a "..." menu with Update now and Delete memory (both unavailable while it updates; Delete memory asks inline under
+  the project, with Cancel); while AI reading is on, a visible line says which company gets a meeting's documents,
+  or that they stay on this Mac; and Advanced, collapsed: "Let AI read the documents for a meeting before its
+  preparation" (on by default) with the AI that reads them (by default the AI of after the call),
   Pause updates, and the memories of projects no longer in Pacenote. There are no ceilings, units or topic choices
   to set. How it works: the background update never asks an AI (vectors from bge-m3 on this Mac and the links
   Pacenote finds itself: calls, tasks, the Tracker, people, dates); a call's facts come from its after-call notes

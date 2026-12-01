@@ -110,6 +110,19 @@ def test_progress_lines_come_before_the_result(app_mode, monkeypatch):
     assert "progress" not in lines[-1] and lines[-1]["ok"] is True
 
 
+def test_progress_is_throttled_to_one_line_per_percent(app_mode, monkeypatch):
+    """Reviewer round 1: a project of many files reports at most once per whole percent, still in order."""
+    root = app_mode
+    for i in range(250):
+        put(root, "docs/note-%03d.md" % i, "# Note %d\nPlain text for the progress check.\n" % i)
+    seen = []
+    ingest(open_store(root), root, embedder=None, progress=lambda done, total: seen.append((done, total)))
+    total = seen[0][1]
+    assert total >= 250 and len(seen) <= 100
+    pcts = [d * 100 // t for d, t in seen]
+    assert pcts == sorted(set(pcts)) and pcts[0] == 0
+
+
 def test_readiness_is_not_partial_in_app_mode(app_mode, monkeypatch):
     root = app_mode
     project(root)

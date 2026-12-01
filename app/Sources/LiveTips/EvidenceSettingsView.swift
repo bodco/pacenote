@@ -5,12 +5,13 @@ import SwiftUI
 /// projects are up to date and today's AI use; the projects collapsed, each with a "..." menu (Update now, Delete
 /// memory); the rest under Advanced. No ceilings, units or technical choices: the background update is free (vectors
 /// on this Mac and the links Pacenote finds itself), an AI reads only a meeting's few documents before its
-/// preparation, under a fixed daily allowance Pacenote sets. The texts are LiveTipsCore EvidenceText.
+/// preparation, under a fixed daily allowance Pacenote sets. The texts are LiveTipsCore EvidenceText. Deleting asks
+/// inline under the row (PB-158 design review: no alert-style dialog, no red action text).
 struct ProjectMemorySection: View {
     @ObservedObject var model: SettingsModel
     @ObservedObject private var service = EvidenceService.shared
     @State private var deleting: Project?
-    @State private var deletingOrphans = false              // spec section 13.4: orphan stores go only after the PM confirms
+    @State private var deletingOrphans = false              // spec section 13.4: orphan stores go only after the PM confirms (inline)
 
     /// 0.28.0 (release): the section and its switch show also with the flag off, so project memory can be turned on
     /// here (turning it on is the consent) and back on after it was turned off.
@@ -51,6 +52,11 @@ struct ProjectMemorySection: View {
                                                     }))
             Text(summary).font(PN.sys(12, .semibold)).fixedSize(horizontal: false, vertical: true)
             Text(L("mem.help")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
+            // owner 24.11: where the text goes stays visible, not under Advanced (never "go to ." for an unknown route)
+            if on && prefs.wrappedValue.useAI && (route == "local" || !EvidenceText.provider(route: route).isEmpty) {
+                Text(text(EvidenceText.who(route: route))).font(PN.Font.caption).foregroundStyle(PN.C.text3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if on {
                 ForEach(service.projects().filter { p in p.evidenceUid.map { service.running.contains($0) } ?? false }, id: \.slug) { p in
                     Text(L("mem.updating", ["project": p.name,
@@ -68,18 +74,13 @@ struct ProjectMemorySection: View {
             service.refreshOrphans()
             for p in service.projects() { service.refreshStatus(p) }
         }
-        .confirmationDialog(L("mem.delete.confirm", ["project": deleting?.name ?? ""]), isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
-            Button(L("mem.delete"), role: .destructive) { if let p = deleting { service.delete(p) }; deleting = nil }
-        }
-        .confirmationDialog(L("mem.orphans.confirm", ["count": "\(service.orphanUIDs.count)"]), isPresented: $deletingOrphans) {
-            Button(L("mem.orphans.delete"), role: .destructive) { service.deleteOrphans(); deletingOrphans = false }
-        }
     }
 
     @ViewBuilder private var advanced: some View {
         Toggle(L("mem.useAI"), isOn: prefs.useAI)
-        Text(prefs.wrappedValue.useAI ? text(EvidenceText.who(route: route)) : L("mem.useAI.off"))
-            .font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
+        if !prefs.wrappedValue.useAI {      // when on, the "who reads" line shows above, outside Advanced
+            Text(L("mem.useAI.off")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
+        }
         if prefs.wrappedValue.useAI {
             Picker(L("mem.route"), selection: Binding(get: { model.config.ai.evidence ?? "" },
                                                       set: { model.config.ai.evidence = $0.isEmpty ? nil : $0 })) {
@@ -94,7 +95,24 @@ struct ProjectMemorySection: View {
         if !service.orphanUIDs.isEmpty {
             HStack {
                 Text(L("mem.orphans", ["count": "\(service.orphanUIDs.count)"])).font(PN.Font.caption).foregroundStyle(PN.C.text3)
-                Button(L("mem.orphans.delete")) { deletingOrphans = true }
+                Button(L("mem.orphans.delete")) { deletingOrphans = true }.disabled(deletingOrphans)
+            }
+            if deletingOrphans {
+                confirmRow(L("mem.orphans.confirm", ["count": "\(service.orphanUIDs.count)"]), action: L("mem.orphans.delete"),
+                           disabled: false, yes: { service.deleteOrphans(); deletingOrphans = false },
+                           no: { deletingOrphans = false })
+            }
+        }
+    }
+
+    /// An inline confirmation under the row it belongs to: the question, then a plain button and Cancel.
+    @ViewBuilder private func confirmRow(_ question: String, action: String, disabled: Bool,
+                                         yes: @escaping () -> Void, no: @escaping () -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(question).font(PN.Font.caption).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Button(action, action: yes).disabled(disabled)
+                Button(L("common.cancel"), action: no)
             }
         }
     }
@@ -121,9 +139,13 @@ struct ProjectMemorySection: View {
             Spacer()
             Menu {
                 Button(L("mem.updateNow")) { service.updateNow(p) }.disabled(running)
-                Button(L("mem.delete"), role: .destructive) { deleting = p }.disabled(running)   // not under a running update
+                Button(L("mem.delete")) { deleting = p }.disabled(running)   // not under a running update
             } label: { Image(systemName: "ellipsis.circle") }
                 .menuStyle(.borderlessButton).fixedSize().accessibilityLabel(L("mem.more"))
+        }
+        if deleting?.slug == p.slug {       // an hourly update may start while the question shows: Delete waits for it
+            confirmRow(L("mem.delete.confirm", ["project": p.name]), action: L("mem.delete"), disabled: running,
+                       yes: { service.delete(p); deleting = nil }, no: { deleting = nil })
         }
     }
 }
