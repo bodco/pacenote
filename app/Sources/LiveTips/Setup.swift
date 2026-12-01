@@ -330,8 +330,11 @@ final class SetupModel: ObservableObject {
 
     /// The engine paths follow the app (also at every launch: a renamed or moved app must not leave the tips engine
     /// pointing at a folder that is gone).
+    /// PB-156: through the Settings model when there is one (it saves the file and would otherwise write its older copy
+    /// over the repair later); the success line is written only when the file really holds the repaired paths.
     static func repairEnginePaths() {
-        var c = AppConfig.load(from: AppPaths.config)
+        let live = SettingsModel.live
+        var c = live?.config ?? AppConfig.load(from: AppPaths.config)
         let root = c.effectiveAppRoot(appSupport: AppPaths.support.path)
         let fm = FileManager.default
         guard let e = c.engine.resolved(defaultPython: (root as NSString).appendingPathComponent(".venv/bin/python"),
@@ -340,6 +343,15 @@ final class SetupModel: ObservableObject {
         let dirChanged = c.engine.sidecarDir != e.sidecarDir
         let pyChanged = c.engine.python != e.python || c.engine.sidecarPython != e.sidecarPython
         let what = dirChanged && pyChanged ? "engine folder and python" : dirChanged ? "engine folder" : "python"
+        if let live {
+            live.config.engine = e
+            if AppConfig.load(from: AppPaths.config).engine == e {
+                AppLog.app("engine paths: now the running app's (\(what) changed)")
+            } else {
+                AppLog.app("engine paths: could not save the running app's (\(what))")
+            }
+            return
+        }
         c.engine = e
         do {
             try c.save(to: AppPaths.config)

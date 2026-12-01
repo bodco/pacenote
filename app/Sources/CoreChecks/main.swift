@@ -367,6 +367,12 @@ func engineFollowsTheRunningApp() {
     expect(AppConfig.Engine.appBundle(of: dev) == nil, "pb156 b2: no bundle outside an app")
     expect(AppConfig.Engine.appBundle(of: "/x/Foo.app") == nil, "pb156 b3: the .app folder itself without Contents is not inside")
     expect(AppConfig.Engine.appBundle(of: "/Applications/Pacenote.app/Contents/../Contents/Resources/engine") == "/Applications/Pacenote.app", "pb156 b4: standardized")
+    // the repair's success line compares the saved file with the repaired paths: a save and a load keep them equal
+    let rt = URL(fileURLWithPath: NSTemporaryDirectory() + "livetips-check-pb156-\(getpid()).json")
+    var saved = AppConfig(); saved.engine = r2 ?? eng(venv, own)
+    try? saved.save(to: rt)
+    expect(AppConfig.load(from: rt).engine == saved.engine, "pb156 s1: repaired engine paths survive a save and a load")
+    try? FileManager.default.removeItem(at: rt)
 }
 
 func engineVersionMatchesTheApp() {
