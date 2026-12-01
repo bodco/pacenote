@@ -1407,9 +1407,9 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   the same gist does not make the second one a repeat. The lookup
   runs on your Mac in the items read when the call starts, with no AI request. It reads every register of the project:
   `live/commitments.jsonl` and the `commitments.jsonl` of each call folder, so an item of an earlier call is found
-  from a later call's folder; an item done or dropped in any of them gives no card. The same agreement recorded on
+  from a later call's folder; an item done or dropped in any of them gives no card, and the kind, condition and due date from the notes come from the copy that has them. The same agreement recorded on
   two calls of a series is one item, so it still gives its card; the card names the call that said what it shows
-  (the earliest one that said the condition, else the day, else the earliest). Where the call writes its own
+  (the earliest one that said the condition, else the day, else the kind, else the earliest). Where the call writes its own
   tasks and ticks does not change. Another client's agreement never
   shows: an item of a known client counts only on that client's call. The card keeps the brief's rules (a reply the
   brief would cut in part is left out whole) and Tip frequency (Off: no card) and comes at most once per item a call, also over both parts of a continued call. The check is on by default:
@@ -1425,7 +1425,7 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   migrated: a new item gets its page or task later); the same explicit reference ("item 13", "task #13", "пункт 13"; not a bare "#1") for the same person
   in the same project and the same known client. An item's client comes from every mention joined into it, so an
   item that already holds an Acme mention is never joined to or suggested for Globex's task. The older item keeps its owner and status, and its history lists
-  every call that mentioned it; if you edited the newer one later, your wording wins. Without a known client (the app
+  every call that mentioned it; if you edited the newer one later, your wording wins; the kind, condition and due date the notes recorded for the newer one go onto the older one when it has none. Without a known client (the app
   does not know a call's client yet, and two clients can both have a "Weekly sync"), the same reference in the same
   meeting series is only a suggestion, like a similar task without an ID or a reference ("Looks like the task from
   03.11, is it the same?"), until you confirm it; you can also say no or undo a link, and that pair is never joined

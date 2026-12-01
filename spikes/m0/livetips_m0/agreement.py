@@ -270,11 +270,12 @@ def _without(text: str, cond: str) -> Optional[str]:
     while 2+ content words are left. A plain word search, nothing here decides what a condition is: the notes recorded
     it."""
     c, t = _words(cond), _words(text)
-    while c and t and len(stems(" ".join(c))) >= 2:
+    full = True                         # the whole condition is tried once even with one content word ("if approved")
+    while c and t and (stems(" ".join(c)) if full else len(stems(" ".join(c))) >= 2):
         for i in range(len(t) - len(c) + 1):
             if t[i:i + len(c)] == c:
                 return " ".join(t[:i] + t[i + len(c):])
-        c = c[1:]
+        c, full = c[1:], False
     return None
 
 
@@ -346,8 +347,11 @@ def project_items(register_dir) -> List[dict]:
             if had is None:
                 out.append(it)
                 had = it
-            elif it.get("status") in CLOSED and had.get("status") not in CLOSED:
-                had.update({k: it.get(k, "") for k in ("status", "done_at", "done_source", "done_call")})
+            else:
+                if it.get("status") in CLOSED and had.get("status") not in CLOSED:
+                    had.update({k: it.get(k, "") for k in ("status", "done_at", "done_source", "done_call")})
+                if not terms_of(had) and terms_of(it):   # PB-153: a copy without terms takes the recorded ones
+                    had["terms"] = dict(it["terms"])
             for x in ids:
                 seen.setdefault(x, had)
     return _merge_copies(out)
@@ -369,7 +373,7 @@ def _merge_copies(items: List[dict]) -> List[dict]:
     are the same agreement with the same owner, client and content words and no other day, condition or kind (one
     side empty is no conflict: a later call that only mentions it has no condition said again). One copy is kept
     whole, never a mix, so the card's date is the call that said what it shows: the earliest copy with a condition,
-    else the earliest with a day, else the earliest. A close in any copy wins, as for one id. Compared only inside a
+    else the earliest with a day, else the earliest with a kind, else the earliest. A close in any copy wins, as for one id. Compared only inside a
     bucket of the same owner, client and content words (cheap at the call start)."""
     low = lambda it, k: str(it.get(k) or "").strip().lower()          # noqa: E731
     rows = []
@@ -378,12 +382,12 @@ def _merge_copies(items: List[dict]) -> List[dict]:
         tm = terms_of(it)                       # PB-153: the recorded terms only
         cond = " ".join(sorted(stems(tm.get("condition", ""))))
         day = tm.get("due")
-        rows.append((not cond, day is None, _when(it), it, cond, day, tm.get("kind", ""),
+        rows.append((not cond, day is None, not tm.get("kind"), _when(it), it, cond, day, tm.get("kind", ""),
                      (low(it, "owner") or "me", low(it, "client"), frozenset(stems(text)))))
-    rows.sort(key=lambda r: r[:3])
+    rows.sort(key=lambda r: r[:4])
     out: List[dict] = []
     groups: Dict[tuple, list] = {}
-    for _nc, _nd, _w, it, cond, day, kind, key in rows:
+    for _nc, _nd, _nk, _w, it, cond, day, kind, key in rows:
         kept = None
         if key[2]:
             kept = next((g for g in groups.get(key, ()) if _fits(g[1], cond) and _fits(g[2], day)

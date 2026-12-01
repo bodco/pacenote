@@ -38,7 +38,8 @@ identity: >-
   same explicit reference ("item 13", "task #13", "пункт 13"; a bare "#1" is not one) for the same person in the same
   project AND the same known client. An item's client is read from every mention joined into it, not only the
   oldest one: an item that holds an Acme mention is Acme's, and one that holds mentions of two clients takes no
-  automatic link to a named client. Then the register appends op same: the older item keeps its id, owner and status,
+  automatic link to a named client. Then the register appends op same: the older item keeps its id, owner and status
+  (and takes the newer one's agreement terms when it has none, PB-153),
   the newer id stays its alias, every event on either id applies to the one item, and its history lists every call
   that mentioned it. 3) Otherwise it is only a suggestion ("Looks like the task from 12.11, is it the same?"): the same
   reference or a similar task of the same person from an earlier call of the same client, or of the same meeting
@@ -108,9 +109,9 @@ agreement_check: >-
   promised", "you said", "by Friday", "домовились", "обіцяли", "до п'ятниці") is looked up in the register items
   read at the call start (open, proposals and done; no model call, no file read per line). It reads every register
   of the project, live/commitments.jsonl and each call folder's live/<YYYY-MM-DD>-<slug>/commitments.jsonl, each
-  folded on its own and merged by id (an item done or dropped in any copy is done); copies of the same agreement
+  folded on its own and merged by id (an item done or dropped in any copy is done, the notes' terms come from a copy that has them); copies of the same agreement
   recorded on two calls (other ids, the same owner, client and content words, no other day, condition or kind) are
-  one item: one copy kept whole (the earliest with a condition, else with a day, else the earliest), a close in any
+  one item: one copy kept whole (the earliest with a condition, else with a day, else with a kind, else the earliest), a close in any
   copy wins; where a call writes is unchanged. One quiet card "Possible
   mismatch with what was agreed" only when one item is clearly about it (two content words in common and half of the
   item's; two items as close give no card) and its recorded terms (agreement_terms, PB-153) say otherwise: the

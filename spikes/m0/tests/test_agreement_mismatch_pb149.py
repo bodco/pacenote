@@ -45,11 +45,16 @@ def _with_terms(it):
                            "due_date": _iso_of(it.get("due")), "quote": "fixture"})
 
 
+UNSHIMMED = {"test_without_the_setting_nothing_of_the_check_runs"}
+
+
 @pytest.fixture(autouse=True)
-def _pb153_terms(monkeypatch):
+def _pb153_terms(monkeypatch, request):
     """PB-149's fixtures name kind, condition and due on the item; since PB-153 only the notes' terms count. The shim
     turns the fixture's fields into terms, so the retained behaviour (clauses, client scope, copies, brief rules, the
-    tip frequency) is still tested on the field comparison."""
+    tip frequency) is still tested on the field comparison. The setting-off test runs on the real record_call."""
+    if request.node.name in UNSHIMMED:
+        return
     orig_items, orig_index = A.project_items, A.Index.__init__
     orig_record = R.record_call
 

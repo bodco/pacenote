@@ -195,3 +195,67 @@ def test_the_live_path_makes_no_model_call(tmp_path):
     assert calls == [] and len(_cards(tmp_path)) == 1
     src = Path(A.__file__).read_text(encoding="utf-8")
     assert "provider" not in src and "complete(" not in src and "import requests" not in src
+
+
+@pytest.mark.parametrize("what,cond,said", [
+    ("send the API docs if approved", "if approved", "You promised the API docs by Friday if approved."),
+    ("надіслати API docs якщо погодять", "якщо погодять", "Ви обіцяли API docs до п'ятниці, якщо погодять."),
+])
+def test_one_word_condition_in_the_item_text(tmp_path, what, cond, said):
+    # fail-before (review r6, 1): a one-content-word condition was never cut from the item's text, so it had no own
+    # words and saying it again still gave a condition card
+    idx = _cond_item(tmp_path, what, cond)
+    assert idx.check(said) is None
+    hit = idx.check(said.replace(" if approved", "").replace(", якщо погодять", ""))
+    assert hit is not None and hit["reason"] == "condition", hit
+
+
+def _add(cid, call, text="send the API docs"):
+    return {"op": "add", "id": cid, "text": text, "owner": "me", "call": call, "created": call[:10] + "T10:00:00",
+            "due": ""}
+
+
+TERMS = {"kind": "decision", "condition": "if we get the API credentials", "due_date": "", "quote": QUOTE}
+CALL2 = "2026-11-24-1000-weekly-sync.md"
+
+
+def _terms_ev(cid, at):
+    return dict({"op": "terms", "id": cid, "at": at}, **TERMS)
+
+
+def test_join_keeps_the_newer_mentions_terms_and_split_gives_them_back():
+    # fail-before (review r6, 2): op same parked the newer item with its terms and the older item had none. The split
+    # and the move are guards: both refold without the same, so the older item never keeps the newer one's terms
+    ev = [_add("c1", CALL1), _add("c2", CALL2), _terms_ev("c2", "2026-11-24T11:00:00"),
+          {"op": "same", "id": "c2", "to": "c1", "at": "2026-11-24T11:00:01"}]
+    joined = R.fold(ev)
+    assert len(joined) == 1 and A.terms_of(joined[0])["condition"] == TERMS["condition"]
+    split = {it["id"]: it for it in R.fold(ev + [{"op": "split", "id": "c2", "at": "2026-11-24T11:00:02"}])}
+    assert not split["c1"].get("terms") and A.terms_of(split["c2"])["condition"] == TERMS["condition"]
+    moved = {it["id"]: it for it in R.fold(ev + [{"op": "move", "id": "c2", "at": "2026-11-24T11:00:02"}])}
+    assert list(moved) == ["c1"] and not moved["c1"].get("terms")
+    assert not [k for it in list(split.values()) + list(moved.values()) for k in it if k.startswith("_")]
+
+
+@pytest.mark.parametrize("with_terms", ["live", "folder"])
+def test_same_id_in_two_registers_keeps_the_terms(tmp_path, with_terms):
+    # fail-before (review r6, 3) for "folder": the project's register copy without terms won the merge by id
+    live = tmp_path / "live"
+    folder = live / CALL1[:-3]
+    folder.mkdir(parents=True)
+    terms = [_terms_ev("c1", "2026-11-20T11:00:00")]
+    R.append(live, [_add("c1", CALL1)] + (terms if with_terms == "live" else []))
+    R.append(folder, [_add("c1", CALL1)] + (terms if with_terms == "folder" else []))
+    items = A.project_items(live)
+    assert len(items) == 1 and A.terms_of(items[0])["condition"] == TERMS["condition"]
+    assert A.Index(items).check("You promised the API docs by Friday, we need them.")["reason"] == "condition"
+
+
+def test_kind_only_copy_wins_over_an_earlier_copy_without_terms():
+    # fail-before (review r6, 3): the earlier copy without terms was kept and the target never gave a card
+    old = dict(_add("c1", CALL1, "ship the beta release build"), status="open", terms={})
+    new = dict(_add("c9", CALL2, "ship the beta release build"), status="open",
+               terms={"kind": "target", "condition": "", "due_date": "", "quote": "we aim for the beta release"})
+    merged = A._merge_copies([old, new])
+    assert len(merged) == 1
+    assert A.Index(merged).check("We agreed the beta release build would ship.")["reason"] == "target"

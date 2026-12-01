@@ -11,8 +11,9 @@ Pacenote. Earlier versions are described in the commit messages and in
   check only compares these fields with what the other side says: no card from a misread word ("ask Mike if the
   budget is approved", "середовищі", "четвертого", "by 3 decisions"). Items recorded before this version give no card.
   A condition the notes wrote in another case or spacing than the action item still counts as that item's condition.
-  A proposal gets its own ready reply, and a date card shows the due date the notes recorded. The setting and its
-  default stay as they were.
+  A proposal gets its own ready reply, and a date card shows the due date the notes recorded. A one-word condition
+  ("if approved") said again hides the card, and the recorded fields survive linking a task to one from an earlier
+  call and the same task kept in two registers. The setting and its default stay as they were.
 
 ## 0.28.0 (2026-11-30)
 

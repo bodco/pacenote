@@ -186,6 +186,8 @@ def _join(items: Dict[str, dict], alias: Dict[str, str], parked: Dict[str, dict]
             dst["due"] = src["due"]
     dst["ids"] = dst["ids"] + [x for x in src["ids"] if x not in dst["ids"]]
     dst["history"] = dst["history"] + src["history"]
+    if not dst.get("terms") and src.get("terms") and src["status"] in LIVE:   # PB-153: the newer mention's notes terms (a split or a move refolds
+        dst["terms"] = dict(src["terms"])           # without this same, so the older item gets its own back)
     if not dst.get("due") and src.get("due") and src["status"] in LIVE:
         dst["due"] = src["due"]
     if dst["status"] == "proposal" and src["status"] == "open":
