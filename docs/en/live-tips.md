@@ -1480,7 +1480,8 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   Pacenote finds itself: calls, tasks, the Tracker, people, dates); a call's facts come from its after-call notes
   (decisions, risks) and the commitments register (tasks, agreements), with no extra AI request; before a preparation
   the AI reads only the few documents bge-m3 and the meeting's words find for that meeting (at most 4 documents and 12
-  parts; never a transcript or notes), once: a document read is not sent again. The build waits for it at most a
+  parts; never the text of a transcript or notes, only names memory already knows, such as people, clients, tasks and
+  decisions, some taken from call notes, so the AI can link to them), once: a document read is not sent again. The build waits for it at most a
   minute ("Reading the documents for this meeting"). All of it stays under one fixed daily allowance Pacenote sets
   for all projects and all AIs together (`rules/evidence.yaml` `daily_allowance`, for now about 3% of a plan's limit,
   $0.25 on keys or 30 minutes on this Mac, each AI counted as its share; provisional until the cost is measured).

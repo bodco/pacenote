@@ -475,6 +475,13 @@ public enum EvidenceSchedule {
     /// held, e.g. by the skill): then nothing ran and the next idle check may try again.
     public static func countsAsPass(_ output: [String: Any]) -> Bool { (output["status"] as? String) != "busy" }
 
+    /// PB-158: whether a project shows "Could not update" after a pass: ok clears it, a failed pass sets it, and a busy
+    /// engine ran nothing, so the earlier state stays.
+    public static func failedAfter(_ output: [String: Any], was: Bool) -> Bool {
+        if (output["ok"] as? Bool) == true { return false }
+        return countsAsPass(output) ? true : was
+    }
+
     public static func shouldRun(_ t: Trigger, now: Date, lastPass: Date?, lastChange: Date?, callActive: Bool,
                                  idle: Bool, onPower: Bool, paused: Bool) -> Bool {
         if callActive { return false }
@@ -656,9 +663,9 @@ public enum EvidenceText {
         return (Line("mem.line.on", ["done": String(upToDate), "total": String(total)]), today)
     }
 
-    /// Up to date: updated at least once, no update runs, and no folder change waits.
-    public static func upToDate(lastPass: Date?, lastChange: Date?, running: Bool) -> Bool {
-        guard let lp = lastPass, !running else { return false }
+    /// Up to date: updated at least once, no update runs, the last one did not fail, and no folder change waits.
+    public static func upToDate(lastPass: Date?, lastChange: Date?, running: Bool, failed: Bool = false) -> Bool {
+        guard let lp = lastPass, !running, !failed else { return false }
         return lastChange.map { $0 <= lp } ?? true
     }
 

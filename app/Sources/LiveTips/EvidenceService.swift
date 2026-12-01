@@ -143,9 +143,10 @@ final class EvidenceService: ObservableObject {
         queue.entries.contains { $0.uid == uid } || lastChange[uid].map { c in lastPass(uid).map { c > $0 } ?? true } == true
     }
 
-    /// PB-158: updated at least once, no update runs and none waits (EvidenceText.upToDate).
+    /// PB-158: updated at least once, no update runs, the last did not fail and none waits (EvidenceText.upToDate).
     func upToDate(_ uid: String) -> Bool {
-        EvidenceText.upToDate(lastPass: lastPass(uid), lastChange: lastChange[uid], running: running.contains(uid))
+        EvidenceText.upToDate(lastPass: lastPass(uid), lastChange: lastChange[uid], running: running.contains(uid),
+                              failed: failed.contains(uid))
             && !queue.entries.contains { $0.uid == uid }
     }
 
@@ -189,9 +190,9 @@ final class EvidenceService: ObservableObject {
             guard let self = self else { return }
             self.running.remove(next.uid)
             self.progress[next.uid] = nil
-            // PB-158: an update that did not finish says so in plain words until one does (busy is not a failure)
-            if (o["ok"] as? Bool) == true || !EvidenceSchedule.countsAsPass(o) { self.failed.remove(next.uid) }
-            else { self.failed.insert(next.uid) }
+            // PB-158: an update that did not finish says so in plain words until one does (busy keeps the earlier state)
+            if EvidenceSchedule.failedAfter(o, was: self.failed.contains(next.uid)) { self.failed.insert(next.uid) }
+            else { self.failed.remove(next.uid) }
             // the hourly idle pass counts from here, except when the engine was busy (its worker lock held, e.g. by the
             // skill): then nothing ran and the next idle check tries again
             if EvidenceSchedule.countsAsPass(o) { self.lastPassAt[next.uid] = Date() }

@@ -9,8 +9,9 @@ Pacenote. Earlier versions are described in the commit messages and in
   update of project memory no longer asks an AI: it keeps the vectors (bge-m3 on this Mac) and the links Pacenote
   finds itself (calls, tasks, the Tracker, people, dates), at no cost. Facts from calls come from the after-call notes
   and the commitments register, with no extra AI request. Before a preparation the AI reads only the few documents
-  memory finds for that meeting (at most 4), once; a document read is not sent again, and transcripts and notes are
-  never sent. Everything stays under one fixed daily allowance Pacenote sets for all projects and all AIs together;
+  memory finds for that meeting (at most 4), once; a document read is not sent again, and the text of transcripts and notes is
+  never sent (only names memory already knows, such as people, clients, tasks and decisions, some taken from call notes, go with a document part so
+  the AI can link to them). Everything stays under one fixed daily allowance Pacenote sets for all projects and all AIs together;
   over it, memory works without AI until the next day. Settings > AI > Project memory is now one line (on or off, how
   many projects are up to date, today's use such as "today 1% of your limit"), the projects collapsed with a "..."
   menu (Update now, Delete memory, asked inline under the project) and the progress of an update; a visible line

@@ -36,7 +36,8 @@ CoreChecks check enforces it for every `mem.*` string in both languages).
 2. Facts from calls come from the after-call notes (decisions, risks) and the commitments register (tasks,
    agreements). No extra AI request for a call.
 3. Before a preparation, the AI reads the few documents bge-m3 finds for that meeting (at most 4 documents, 12 parts),
-   once: a read document is cached and never sent again. Never a transcript or notes, never the whole project.
+   once: a read document is cached and never sent again. Never the text of a transcript or notes (only names memory already knows, such as people, clients,
+   tasks and decisions, some taken from call notes, go with a part), never the whole project.
 4. One fixed daily allowance set by Pacenote (`rules/evidence.yaml` `daily_allowance`), for all projects and all AIs
    together. Over it, memory keeps working without AI until the next day. No fields for the PM. The numbers are
    provisional until the measuring task (Project memory > Measure what it costs) reports.

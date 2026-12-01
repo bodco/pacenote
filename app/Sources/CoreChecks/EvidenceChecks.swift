@@ -359,6 +359,12 @@ func evidenceS5PB88() {
            "PB-158: updated after the last change: up to date")
     expect(!T.upToDate(lastPass: nil, lastChange: nil, running: false) && !T.upToDate(lastPass: t1, lastChange: t1.addingTimeInterval(60), running: false)
            && !T.upToDate(lastPass: t1, lastChange: nil, running: true), "PB-158: never updated, a change waits, or updating: not up to date")
+    expect(!T.upToDate(lastPass: t1, lastChange: nil, running: false, failed: true),
+           "PB-158: the last update failed: not counted as up to date (its row says it could not update)")
+    let busy: [String: Any] = ["ok": false, "status": "busy"]
+    expect(!EvidenceSchedule.failedAfter(["ok": true], was: true) && EvidenceSchedule.failedAfter(["ok": false, "error": "x"], was: false)
+           && EvidenceSchedule.failedAfter(busy, was: true) && !EvidenceSchedule.failedAfter(busy, was: false),
+           "PB-158: ok clears a failed update, a failed one sets it, a busy engine keeps the earlier state")
     expect(T.project(running: true, progress: 0.4, lastPass: "Nov 30", waiting: false) == T.Line("mem.p.updating", ["pct": "40%"])
            && T.project(running: false, progress: nil, lastPass: nil, waiting: false) == T.Line("mem.p.none")
            && T.project(running: false, progress: nil, lastPass: "Nov 30", waiting: true) == T.Line("mem.p.waiting")
