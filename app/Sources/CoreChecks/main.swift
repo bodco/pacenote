@@ -328,9 +328,9 @@ func engineFollowsTheRunningApp() {
     expect(r2?.python == venv && r2?.sidecarPython == venv, "pb156 r2: setup's Python stays")
     // a look-alike folder is another bundle too
     let near = "/Applications/Pacenote.app/../Old/Pacenote.app/Contents/Resources/engine/spikes/m0"
-    expect(eng(venv, near).resolved(defaultPython: venv, bundleEngine: own, exists: all)?.sidecarDir == own, "pb156 r3: a path through the own app into another is another app copy")
+    expect(eng(venv, near).resolved(defaultPython: venv, bundleEngine: own, exists: all)?.sidecarDir == own, "pb156 r3a: a path through the own app into another is another app copy")
     let renamed = "/Applications/Pacenote 2.app/Contents/Resources/engine/spikes/m0"
-    expect(eng(venv, renamed).resolved(defaultPython: venv, bundleEngine: own, exists: all)?.sidecarDir == own, "pb156 r3: Pacenote 2.app is another app copy")
+    expect(eng(venv, renamed).resolved(defaultPython: venv, bundleEngine: own, exists: all)?.sidecarDir == own, "pb156 r3b: Pacenote 2.app is another app copy")
     // developer checkout kept
     let dev = "/Users/example/code/pacenote/spikes/m0"
     expect(eng(venv, dev).resolved(defaultPython: venv, bundleEngine: own, exists: all) == nil, "pb156 r4: a developer checkout stays")
@@ -415,10 +415,10 @@ func engineRepairLabel() {
     var dir = a; dir.sidecarDir = "/b/e"
     var py = a; py.sidecarPython = "/b/py"
     var both = dir; both.python = "/b/py"
-    expect(AppConfig.Engine.repairLabel(from: a, to: dir) == "engine folder", "pb156 l1: only the folder")
-    expect(AppConfig.Engine.repairLabel(from: a, to: py) == "python", "pb156 l2: only a Python")
-    expect(AppConfig.Engine.repairLabel(from: a, to: both) == "engine folder and python", "pb156 l3: both")
-    expect(AppConfig.Engine.repairLabel(from: a, to: a) == nil, "pb156 l4: nothing changed")
+    expect(AppConfig.Engine.repairLabel(from: a, to: dir) == "engine folder", "pb156 pl1: only the folder")
+    expect(AppConfig.Engine.repairLabel(from: a, to: py) == "python", "pb156 pl2: only a Python")
+    expect(AppConfig.Engine.repairLabel(from: a, to: both) == "engine folder and python", "pb156 pl3: both")
+    expect(AppConfig.Engine.repairLabel(from: a, to: a) == nil, "pb156 pl4: nothing changed")
 }
 
 func engineHealsAPythonWithoutModules() {
