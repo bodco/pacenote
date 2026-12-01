@@ -162,7 +162,7 @@ final class LiveStatusStore: ObservableObject {
     @Published private(set) var monthSpent: Double = 0
     @Published private(set) var engineProblems: [String] = []
     @Published private(set) var mirrorStatus = MirrorStatus()
-    @Published private(set) var mirrorMode = "control_tower"
+    @Published private(set) var mirrorMode = "none"
     @Published private(set) var mirrorNeedsAttention = false
     @Published private(set) var prepEstimateSeconds: Int?
     @Published private(set) var economyOn = false
@@ -285,7 +285,7 @@ final class LiveStatusStore: ObservableObject {
                     mStatus = MirrorStatus.load(workRoot: cfg.workRoot)
                     mAttention = mMode == "pacenote" && ["failed", "stale"].contains(mStatus.health())
                 } else {
-                    mMode = "control_tower"
+                    mMode = "none"
                     mStatus = MirrorStatus()
                     mAttention = false
                 }
