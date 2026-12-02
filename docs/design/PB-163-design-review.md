@@ -22,5 +22,12 @@ No PB-163 screenshots were found. `private/team/shots/` does not exist, and the 
 4. Hero/Up next card with "Preparation failed: <reason>", long reason, EN/UK.
 5. Volya Home variant of the Missed row.
 
+## Dev note, round 3 (why there are still no shots)
+The missing shots are a harness gap, not a code gap. A Dev step cannot fix it (L33: agents never start the app).
+- The dispatcher removes `appshots` and `webshots` from the plan unless the task has `shots` set (L37, `private/team/night.py` near line 245). The PB-163 round 3 task file has no `shots` key.
+- When appshots does run, the gate renders `--shots` without `LT_SHOTS_ONLY` (`private/team/gate.py` near line 258), so only the default set is drawn and the `pb163` set is skipped.
+- What is needed: bundle the branch, then call `appshots.render(exe, '--shots', <dir>, env_extra={'LT_SHOTS_ONLY': 'pb163'})`. By the code (`ShotMode.swift`, `pb163()`), this should write `pb163-home-1-*`, `pb163-home-3-*`, `pb163-narrow-*` and `pb163-past-*` for the default, Broadsheet and Volya styles, in dark and light, EN and UK. The set has never been rendered, so this is not verified. The menu bar is not in the set.
+- Coverage of the states above: 1 = home-1 and home-3; 2 = home-3 (the long title is the second Missed row) and narrow (820 pt, Volya 680 pt); 3 = past; 4 = home-1 (short reason) and home-3 (reason at the 160-character cap); 5 = every file with the `volya` style.
+
 ## Verdict
 CHANGES. Blocking: the gate produced no appshots for PB-163, so the Missed row, the Past calls section and the prep-failure line were never visually verified in light/dark, EN/UK and a narrow window. Re-run the gate with these states, then re-review. No design flaw was found in the code itself.
