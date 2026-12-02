@@ -45,5 +45,12 @@ Another Dev fix round without these two changes will end with the same finding. 
 ## Round 6 re-check (2026-12-02)
 `~/code/Bodco/Pacenote/private/team/shots/` searched for any PNG: none, and no PB-163 gate folder exists. Nothing changed since round 5; the two harness actions (set `shots` on the task, pass `LT_SHOTS_ONLY=pb163`) are still open. Code-level findings stand (no red, no NSAlert, no new buttons, US-neutral copy).
 
+## Dev note, round 6 (escalation: external blocker)
+Root cause of the repeating finding: the dispatcher drops screenshot steps for this task, and the render does not select the `pb163` set. Both live outside this worktree (read this round, not changed):
+- `private/team/night.py:245-246`: `if not task.get('shots')` removes `appshots` and `webshots` from the plan. Per the design finding, `shots` is not set on PB-163 (the task file was not read here).
+- `private/team/gate.py:256-258`: `appshots.render(exe, mode, shots)` is called without `LT_SHOTS_ONLY`. In `ShotMode.swift:148` every named set, `pb163` included, is opt-in by that variable, the same as `p085`, `r4` and the other sets, so adding `pb163` to the default render would break that pattern.
+A Dev round cannot close this (L33: agents never start the app). Next owner: Tech lead / orchestrator, to set `shots` on PB-163 and pass `env_extra={'LT_SHOTS_ONLY': 'pb163'}` (a parameter of `appshots.render`, `appshots.py:22`) for this branch. The round 6 re-check above was committed by the harness as 798ba3c.
+Code change this round: the menu bar Up next card now shows the prep failure reason under the title (`MenuBarPanel.swift` `nextCard` and `VolyaMenuBar.swift` `volyaNextCard`), the same masked text as on Home. `pb163()` in `ShotMode.swift` captures Home and All past calls only, so this line is a code-only check.
+
 ## Verdict
 CHANGES. Blocking: the gate produced no appshots for PB-163, so the Missed row, the Past calls section and the prep-failure line were never visually verified in light/dark, EN/UK and a narrow window. Re-run the gate with these states, then re-review. No design flaw was found in the code itself.

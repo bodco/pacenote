@@ -1317,7 +1317,7 @@ written stay in the project's `live/` folder.
 a call that was never started is no longer Up next: Home and the menu bar show the nearest upcoming call instead. A
 call set up by hand without an end time counts as 1 hour long. The missed call moves to **Recent calls** on Home
 and to **All past calls** (section Missed) as "Missed, not recorded, no notes"; click it to open its page, or
-right-click to delete it. It leaves the list after 14 days. When its preparation failed, the card says why
+right-click to delete it. It leaves the list after 14 days. When its preparation failed, the card on Home and in the menu bar says why
 ("Preparation failed: <reason>") and **Prepare brief** tries again.
 
 **One call per meeting, also across apps (PB-145).** When another Mac app built on Pacenote's calls package already
