@@ -147,14 +147,25 @@ enum AIRoute {
             if n != m.config.ai { logSwitch(m.config.ai, n); m.config.ai = n }        // the model saves the file
             return
         }
-        var c = AppConfigStore.shared.config
+        let c = AppConfigStore.shared.config
         var n = AIDefaults.apply(c.ai, connected: conn, unchecked: wait)
         if EvidenceFlag.on(c) { n = n.keepingIndexing(from: c.ai) }
         guard n != c.ai else { return }
-        logSwitch(c.ai, n)
-        c.ai = n
-        try? c.save(to: AppPaths.config)
+        // PB-164 (fix round 7): written off the main thread (the tips window's tick can get here). The file is read
+        // again on the save queue and only the AI routes change, so a setting saved meanwhile is kept; one save at a
+        // time. The save updates the config cache and AppConfigStore first, then the switch is logged.
+        guard pendingAI != n else { return }
+        pendingAI = n
+        let old = c.ai
+        BackgroundIO.saveQueue.async {
+            var cur = AppConfig.load(from: AppPaths.config)
+            let changed = cur.ai != n
+            if changed { cur.ai = n; try? cur.save(to: AppPaths.config) }
+            DispatchQueue.main.async { MainActor.assumeIsolated { pendingAI = nil; if changed { logSwitch(old, n) } } }
+        }
     }
+
+    @MainActor private static var pendingAI: AppConfig.AIRoutes?
 
     /// 0.24.1 (F7): an AI switch in logs/app.log and a fresh settings_snapshot.
     @MainActor static func logSwitch(_ a: AppConfig.AIRoutes, _ b: AppConfig.AIRoutes) {

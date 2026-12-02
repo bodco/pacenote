@@ -169,6 +169,15 @@ public enum PrompterTickPolicy {
     }
 }
 
+/// PB-164 (fix round 7): writes an export (Transcribe > Markdown or Word) whole or not at all; the reason when it
+/// failed, nil when written. Called off the main thread.
+public enum ExportWrite {
+    public static func write(_ data: Data, to url: URL) -> String? {
+        MainThreadIOGuard.check("ExportWrite.write")
+        do { try data.write(to: url, options: .atomic); return nil } catch { return error.localizedDescription }
+    }
+}
+
 /// PB-164: optional main-thread file I/O guard for tests and debug runs (LT_ASSERT_NO_MAIN_IO=1).
 public enum MainThreadIOGuard {
     private static let lock = NSLock()

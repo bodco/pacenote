@@ -540,7 +540,10 @@ final class CallHistory: ObservableObject {
     private func persist() {
         if records.count > 600 { records = Array(records.sorted { $0.start > $1.start }.prefix(600)) }
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601; enc.outputFormatting = [.prettyPrinted]
-        if let d = try? enc.encode(records) { try? d.write(to: path, options: .atomic) }
+        // PB-164 (fix round 7): encoded on main, written in order on the save queue (flushed when the app quits)
+        guard let d = try? enc.encode(records) else { return }
+        let url = path
+        BackgroundIO.saveQueue.async { try? d.write(to: url, options: .atomic) }
     }
 
     /// "2026-10-27-1657-weekly-sync.app.md" -> 27 Oct 2026 16:57.

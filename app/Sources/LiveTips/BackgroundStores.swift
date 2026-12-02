@@ -7,6 +7,10 @@ enum BackgroundIO {
     static let workQueue = DispatchQueue(label: "pacenote.bg.work", qos: .userInitiated, attributes: .concurrent)
     static let sheetQueue = DispatchQueue(label: "pacenote.bg.sheet", qos: .userInitiated)
     static let registerQueue = DispatchQueue(label: "pacenote.bg.register", qos: .userInitiated)
+    /// PB-164 (fix round 7): serial, so saves of one file land in the order they were made; `flushSaves` waits for
+    /// them when the app quits.
+    static let saveQueue = DispatchQueue(label: "pacenote.bg.save", qos: .utility)
+    static func flushSaves() { saveQueue.sync {} }
 }
 
 /// Main-thread store for `AppConfig`. Decodes once at launch (through `AppConfig.load`'s stamp cache),

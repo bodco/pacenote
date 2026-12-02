@@ -4048,7 +4048,16 @@ the next time it can be read. **Delete from server…** on such a call shows an 
 nothing, and receiving colleagues' changes waits until every call's sync file can be read again. A Transcribe result
 opens once its transcript and speakers are read, so its exports never start from an empty page. A call moved to
 another project during the call is moved in the background once it ends, and Refresh in the Meeting Sheet reads the
-sheet's saved request in the background too.
+sheet's saved request in the background too. Opening a call page updates its Google Drive transcript copy and sends it
+to the Pacenote server with every file read in the background; the page's Drive transcript link appears once its state
+is read. **Show tips** uses the status the menu bar already has (it reads it in the background only right after
+launch, and the window opens when that read is done). In the Transcribe window, **Save as Markdown** and **Save as
+Word** write the file in the background, and a file that cannot be saved shows the reason under the buttons (Markdown
+failed silently before). The call history, the Up next list and an AI switch made for you are written in the
+background; quitting the app waits for these writes. A source check in CoreChecks follows every helper call from the
+main-thread code of these windows to any file access, fails when one of the reads listed here comes back, and lists
+what is still read or written on the main thread after a click (starting a call, saving, editing a list) so that list
+only shrinks.
 
 **A participant's voice is named right away.** When a voice matches a person in the voice library closely (cosine
 0.72 or more, clearly ahead of the next person) and that person is a participant of this call (Start call or the

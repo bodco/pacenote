@@ -127,9 +127,12 @@ final class NotionTasks: ObservableObject {
     private func saveCache() {
         let list = (try? JSONSerialization.jsonObject(with: (try? JSONEncoder().encode(tasks)) ?? Data("[]".utf8))) ?? []
         let o: [String: Any] = ["tasks": list, "synced": (syncedAt ?? Date()).timeIntervalSince1970, "pending": pending]
-        if let d = try? JSONSerialization.data(withJSONObject: o) {
-            try? FileManager.default.createDirectory(atPath: (cachePath as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-            try? d.write(to: URL(fileURLWithPath: cachePath))
+        // PB-164 (fix round 7): encoded here, written in order on the save queue (the tips window's tick gets here)
+        guard let d = try? JSONSerialization.data(withJSONObject: o) else { return }
+        let path = cachePath
+        BackgroundIO.saveQueue.async {
+            try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+            try? d.write(to: URL(fileURLWithPath: path))
         }
     }
 

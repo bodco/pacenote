@@ -162,9 +162,9 @@ enum AfterCall {
         )
     }
 
-    @MainActor static func state(file: String, disk: DiskData? = nil) -> [String: Any] {
+    /// PB-164 (fix round 7): `disk` is always read off the main thread by the caller (no fallback read here).
+    @MainActor static func state(file: String, disk data: DiskData) -> [String: Any] {
         let rec = CallHistory.shared.records.first { $0.file == file }
-        let data = disk ?? readDisk(file: file)
         let o = data.outcome
         let fu = FollowUpModel.of(file)
         let f = CallPageView.fmt("EEEdMMMHHmm")
@@ -202,7 +202,6 @@ enum AfterCall {
         return names.sorted()
     }
 
-    @MainActor static func people(_ file: String) -> [String] { peopleOffMain(file) }
 }
 
 extension PrompterController {

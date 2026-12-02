@@ -205,7 +205,7 @@ final class UpNext: ObservableObject {
     @discardableResult func save(_ m: StartCallModel) -> Bool {
         if !contains(m) { items.append(m) }
         items.sort { $0.callDate < $1.callDate }
-        return persist()
+        return persistNow()
     }
 
     /// Takes a call off the list. `keepPrep`: the call is being started, so its preparation goes on
@@ -306,7 +306,33 @@ final class UpNext: ObservableObject {
     }
 
     /// False when the list could not be encoded or written (PB-134, review 1: the page's Save must not close then).
-    @discardableResult private func persist() -> Bool {
+    /// PB-164 (fix round 7): housekeeping (pruning, a finished preparation, a removed call) writes on the save queue
+    /// without blocking the main thread.
+    private func persist() {
+        guard let d = encoded() else { return }
+        let url = path
+        BackgroundIO.saveQueue.async { _ = Self.writeFile(d, to: url) }
+    }
+
+    /// Save (PB-134) waits for its own write, queued after any earlier one, to know it landed.
+    private func persistNow() -> Bool {
+        guard let d = encoded() else { return false }
+        let url = path
+        return BackgroundIO.saveQueue.sync { Self.writeFile(d, to: url) }
+    }
+
+    nonisolated private static func writeFile(_ d: Data, to url: URL) -> Bool {
+        do {
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try d.write(to: url, options: .atomic)
+            return true
+        } catch {
+            AppLog.app("upnext: save failed: \(error.localizedDescription)")
+            return false
+        }
+    }
+
+    private func encoded() -> Data? {
         let list = items.map { m in
             Saved(id: m.id.uuidString, target: m.target, title: m.title, audience: m.audience, callType: m.callType,
                   publicCall: m.publicCall, hiringRole: m.hiringRole, tipModel: m.tipModel, language: m.language,
@@ -315,14 +341,9 @@ final class UpNext: ObservableObject {
                   calEventID: m.calEventID, seriesKey: m.seriesKey, deck: m.deck.phase == .none ? nil : m.deck)
         }
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601; enc.outputFormatting = [.prettyPrinted]
-        do {
-            let d = try enc.encode(list)
-            try? FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try d.write(to: path, options: .atomic)
-            return true
-        } catch {
+        do { return try enc.encode(list) } catch {
             AppLog.app("upnext: save failed: \(error.localizedDescription)")
-            return false
+            return nil
         }
     }
 

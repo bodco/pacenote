@@ -1492,6 +1492,7 @@
  "tr.transcript": "Transcript",
  "tr.noMeetingsDb": "Choose where meeting pages go in Settings > Notion first.",
  "tr.addedToProject": "Added to the project's live folder; the next preparation reads it.",
+ "tr.exportFailed": "Could not save the file: {error}",
  "tr.mark.file": "File",
  "tr.mark.link": "Link",
  "comp.startToUse": "downloaded; Ollama starts by itself when a job needs it",

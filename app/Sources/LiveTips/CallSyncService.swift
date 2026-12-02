@@ -505,14 +505,14 @@ final class CallSyncService: ObservableObject {
             let dur = CallSync.durationS(recordedSeconds: rec?.recordedSeconds, minutes: rec?.minutes, start: start, end: rec?.end)
             let title = (rec?.title).flatMap { $0.isEmpty ? nil : $0 } ?? ((CallSync.stem(t) as NSString).lastPathComponent)
             // 0.13.0 (B8 part 2): the consent record and the call's numbers (never a text)
-            let tipsText = CallLists.tipsPaths(transcript: t).compactMap { try? String(contentsOfFile: $0, encoding: .utf8) }.joined(separator: "\n")
-            let analysis = CallSync.analysis(tips: tipsText,
-                                             inbox: (try? String(contentsOfFile: CallSync.inboxPath(transcript: t), encoding: .utf8)) ?? "",
-                                             talkShare: CallMetrics.shared.of(t).talkShare,
-                                             sheetCheck: FileManager.default.contents(atPath: CallSync.sheetCheckPath(transcript: t)))
+            // PB-164 (fix round 7): the call's files are read off the main thread, at the same moment as before
+            let talkShare = CallMetrics.shared.of(t).talkShare
+            let callFiles = await Task.detached(priority: .utility) { Self.readCallFiles(t) }.value
+            let analysis = CallSync.analysis(tips: callFiles.tips, inbox: callFiles.inbox, talkShare: talkShare,
+                                             sheetCheck: callFiles.sheetCheck)
             let call = CallSync.json(CallSync.callBody(projectID: pid, title: title, start: start, durationS: dur, meta: st.meta,
                                                        appVersion: PacenoteAccount.appVersion,
-                                                       consent: CallSync.consent(CallConsent.read(transcript: t)), analysis: analysis,
+                                                       consent: CallSync.consent(callFiles.consent), analysis: analysis,
                                                        orgID: bodyOrg, isPrivate: st.isPrivate,
                                                        seriesKey: Self.seriesKey(project: p.slug, title: rec?.title ?? "")))
             if st.callID.isEmpty || st.hashes["call"] != CallSync.hash(call) {
@@ -541,7 +541,10 @@ final class CallSyncService: ObservableObject {
                 }
             }
             guard !st.callID.isEmpty else { return }
-            let notes = try? String(contentsOfFile: CallNotes.path(t), encoding: .utf8)
+            // PB-164 (fix round 7): the parts' files, read off the main thread after the call is on the server, as before
+            let myName = AppConfigStore.shared.config.nameAliases.first ?? ""
+            let pf = await Task.detached(priority: .utility) { Self.readPartFiles(t) }.value
+            let notes = pf.notes
             var parts: [(String, Data)] = []
             // 0.17.0 (server 0.7.0, D40): decisions, tasks and risks go with stable ids and the last rev
             var itemRows: [String: [[String: Any]]] = [:]
@@ -553,28 +556,25 @@ final class CallSyncService: ObservableObject {
             if let s = CallSync.summaryBody(notes: notes) { parts.append(("summary", CallSync.json(s))) }
             // 0.12.2 (L2): decisions by the one rule (the PM's edit, notes, live picture, older notes); sent also when the
             // PM removed them all, so the server copy follows. Tasks still from the notes until L4.
-            let lists = CallLists.read(transcript: t)
+            let lists = pf.lists
             if lists.decisionsFrom != .none || st.hashes["decisions"] != nil {
                 items("decisions", CallSync.decisions(lists))
             }
             // 0.12.2 (L4): tasks from the commitments register (status, owner, due), else by the one rule
-            let reg = CommitmentRegister.load(folder: (t as NSString).deletingLastPathComponent)
-                .filter { CommitmentRegister.callKey($0.call) == CommitmentRegister.callKey(t) }
-            let tasks = CallSync.tasks(register: reg, lists: lists, me: AppConfig.load(from: AppPaths.config).nameAliases.first ?? "")
+            let tasks = CallSync.tasks(register: pf.register, lists: lists, me: myName)
             if !tasks.isEmpty || st.hashes["tasks"] != nil { items("tasks", tasks) }
             // 0.12.2 (L3): risks by the same rule, also when the PM removed them all
             if lists.risksFrom != .none || st.hashes["risks"] != nil {
                 items("risks", CallSync.risks(lists))
             }
-            if let s = CallSync.sheetBody(FileManager.default.contents(atPath: CallSync.sheetPath(transcript: t))) {
+            if let s = CallSync.sheetBody(pf.sheet) {
                 parts.append(("sheet", CallSync.json(s)))
             }
-            let assets = CallSync.assets(recording: RecordingMeta.load(RecordingFiles.metaPath(transcript: t)),
-                                         transcript: DriveTranscriptMeta.load(DriveTranscript.metaPath(transcript: t)))
+            let assets = CallSync.assets(recording: pf.recording, transcript: pf.driveTranscript)
             if !assets.isEmpty || st.hashes["assets"] != nil { parts.append(("assets", CallSync.json(assets))) }
             // PB-113 (SX6): the sales scorecard for the Team tab, last: a server without the part skips it (partMissing),
             // and one that answers otherwise cannot hold back the recording and transcript links
-            if let s = CallSync.salesBody(FileManager.default.contents(atPath: CallSync.salesPath(transcript: t)), isPrivate: st.isPrivate) {
+            if let s = CallSync.salesBody(pf.sales, isPrivate: st.isPrivate) {
                 parts.append(("sales", CallSync.json(s)))
             }
             let changedParts = CallSync.changed(parts, state: st)
@@ -665,11 +665,43 @@ final class CallSyncService: ObservableObject {
         return CallSync.notOnOrgProject(status: c, problem: p) ? L("sync.notOnOrgProject") : p
     }
 
+    /// PB-164 (fix round 7): the files the call's own request needs, read off the main thread.
+    struct CallFiles { let tips: String, inbox: String, sheetCheck: Data?, consent: CallConsent.State }
+    nonisolated static func readCallFiles(_ t: String) -> CallFiles {
+        CallFiles(tips: CallLists.tipsPaths(transcript: t).compactMap { try? String(contentsOfFile: $0, encoding: .utf8) }.joined(separator: "\n"),
+                  inbox: (try? String(contentsOfFile: CallSync.inboxPath(transcript: t), encoding: .utf8)) ?? "",
+                  sheetCheck: FileManager.default.contents(atPath: CallSync.sheetCheckPath(transcript: t)),
+                  consent: CallConsent.read(transcript: t))
+    }
+
+    /// PB-164 (fix round 7): the files the call's parts are built from, read off the main thread.
+    struct PartFiles {
+        let notes: String?, lists: CallLists.Lists, register: [Commitment], sheet: Data?, sales: Data?
+        let recording: RecordingMeta?, driveTranscript: DriveTranscriptMeta?
+    }
+    nonisolated static func readPartFiles(_ t: String) -> PartFiles {
+        PartFiles(notes: try? String(contentsOfFile: CallNotes.path(t), encoding: .utf8),
+                  lists: CallLists.read(transcript: t),
+                  register: CommitmentRegister.load(folder: (t as NSString).deletingLastPathComponent)
+                    .filter { CommitmentRegister.callKey($0.call) == CommitmentRegister.callKey(t) },
+                  sheet: FileManager.default.contents(atPath: CallSync.sheetPath(transcript: t)),
+                  sales: FileManager.default.contents(atPath: CallSync.salesPath(transcript: t)),
+                  recording: RecordingMeta.load(RecordingFiles.metaPath(transcript: t)),
+                  driveTranscript: DriveTranscriptMeta.load(DriveTranscript.metaPath(transcript: t)))
+    }
+
+    /// PB-164 (fix round 7): the project ids are written in order on the state queue, never on the main thread.
+    private func saveProjectIDs() {
+        guard let data = try? JSONEncoder().encode(projectIDs) else { return }
+        let url = projectsPath
+        Self.stateQueue.async { try? data.write(to: url, options: .atomic) }
+    }
+
     private func forgetProject(_ p: Project, orgID: String) {
         let email = PacenoteAccount.shared.session?.email ?? "", slug = CallSync.localSlug(p.slug)
         let prefix = CallSync.projectKey(email: email, orgID: orgID, personal: orgID.isEmpty, slug: slug, link: "")
         for k in projectIDs.keys where k == prefix || k.hasPrefix(prefix + "|") { projectIDs[k] = nil }
-        if let data = try? JSONEncoder().encode(projectIDs) { try? data.write(to: projectsPath, options: .atomic) }
+        saveProjectIDs()
     }
 
     /// The server id of a project: registered once per account, organization and link (POST /v1/projects is keyed by
@@ -687,7 +719,7 @@ final class CallSyncService: ObservableObject {
             throw PacenoteAccountError.server(c, Self.problemText(d, c))
         }
         projectIDs[key] = id
-        if let data = try? JSONEncoder().encode(projectIDs) { try? data.write(to: projectsPath, options: .atomic) }
+        saveProjectIDs()
         return id
     }
 }

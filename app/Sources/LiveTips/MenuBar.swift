@@ -16,6 +16,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var menuLang = L10n.lang
     var clock: Timer?               // the elapsed time next to the menu bar icon while recording
     var lastStatus = EngineStatus()
+    /// PB-164 (fix round 7): true once the background poll has filled `lastStatus`.
+    var statusPolled = false
     var floatingControls: FloatingCallController?
     var launchedWindows = false     // 0.22.0 (D50): onboarding or Home opened once since launch
     var homeReady = false           // PB-117: the first screen is up (Home after the saved keys were read)
@@ -412,6 +414,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 IndexService.shared.configure(projects: reg.projects, appRoot: root,
                                               python: cfg.engine.python, enabled: cfg.localAI.enabled)
                 self.lastStatus = st
+                self.statusPolled = true
                 self.warnIfNoAudio(st)
                 self.warnIfMicMuted(st)
                 if self.menuLang != L10n.lang { self.menuLang = L10n.lang; self.installMainMenu() }     // the app menu follows the language
@@ -552,7 +555,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                    "items": [L("tips.noAudio.body")],
                                    "t": DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .medium)]
         if let d = try? JSONSerialization.data(withJSONObject: [item]), let js = String(data: d, encoding: .utf8) {
-            if tips == nil { showTips() }
+            if tips == nil { showTips(status: st) }      // PB-164 (fix round 7): the status this tick just read
             MainActor.assumeIsolated { tips?.push("window.addItems && window.addItems(\(js))") }
         }
     }
@@ -592,10 +595,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// PB-164 (fix round 7): status.json is read on the poll queue; `then` runs on the main thread with it.
+    @MainActor
+    func readStatus(_ then: @escaping @MainActor (EngineStatus) -> Void) {
+        let path = CallEngine.shared.statusPath
+        BackgroundIO.pollQueue.async {
+            let st = EngineStatus.load(path: path)
+            DispatchQueue.main.async { MainActor.assumeIsolated { then(st) } }
+        }
+    }
+
     /// 0.26.0 (block 2): "End the call?" inline (no alert): End call, End and start <next> (Up next), Cancel.
     @MainActor
     func askEndCall(from origin: AskOrigin) {
-        let st = EngineStatus.load(path: CallEngine.shared.statusPath)
+        readStatus { [weak self] st in self?.askEndCall(from: origin, status: st) }
+    }
+
+    @MainActor
+    private func askEndCall(from origin: AskOrigin, status st: EngineStatus) {
         guard AskRules.isLive(running: CallEngine.shared.isRunning, state: st.state) else {
             if origin == .tips { tips?.window?.close() }      // the call is over: End call only closes the window
             return
@@ -619,9 +636,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AskCenter.shared.ask(kind: "end-call", origin: origin, title: L("tw.endQ"),
                              info: L(tips != nil ? "tw.endInfo" : "alert.endCall.body"), choices: choices) { [weak self] id in
             guard let self = self else { return }
-            let now = EngineStatus.load(path: CallEngine.shared.statusPath)
-            guard AskRules.isLive(running: CallEngine.shared.isRunning, state: now.state) else { return }   // it ended meanwhile
-            if id == "end-start", let n = next { self.performSwitch(to: n) } else { self.endCallNow() }
+            self.readStatus { [weak self] now in
+                guard let self, AskRules.isLive(running: CallEngine.shared.isRunning, state: now.state) else { return }   // it ended meanwhile
+                if id == "end-start", let n = next { self.performSwitch(to: n) } else { self.endCallNow() }
+            }
         }
     }
 
@@ -648,6 +666,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MainActor.assumeIsolated { LocalAIService.shared.stop() }
         MainActor.assumeIsolated { GoogleService.sweepDownloads() }  // PB-116: a download cut by the quit is deleted
         tips?.setSplit(false, animate: false)          // keep the saved tips window at its normal width
+        BackgroundIO.flushSaves()                      // PB-164 (fix round 7): queued saves (history, Up next, caches) land
     }
 
     /// 0.26.0 (block 3): Quit during a call asks in the menu bar panel (no alert) and answers later; every way the
@@ -671,16 +690,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     @objc func requestMic() { AVCaptureDevice.requestAccess(for: .audio) { _ in } }
 
-    @objc func showTips() {
+    @objc func showTips() { showTips(status: nil) }
+
+    /// PB-164 (fix round 7): the status comes from the menu bar poll (or the caller's own fresh copy); status.json is
+    /// read on a background queue only before the first poll has landed, and the window opens when it is read.
+    func showTips(status given: EngineStatus?) {
+        // a status that opens no window may be a tick old (a call that just started): read the file then
+        if let st = given ?? (statusPolled ? lastStatus : nil), openTipsIfLive(st) { return }
+        MainActor.assumeIsolated {
+            readStatus { [weak self] st in
+                guard let self else { return }
+                self.lastStatus = st
+                self.openTipsIfLive(st)
+            }
+        }
+    }
+
+    @discardableResult private func openTipsIfLive(_ st: EngineStatus) -> Bool {
         // 2026-10-27 (owner): reopens a closed tips window for the call in progress, also in standby.
-        let st = EngineStatus.load(path: CallEngine.shared.statusPath)
-        lastStatus = st
         if ["recording", "standby", "loading_model"].contains(st.state) || CallEngine.shared.isRunning,
            let t = CallEngine.shared.appTipsFile ?? st.tipsFile {
             openTips(for: CallFiles(tips: t, inbox: st.inboxFile ?? "", status: CallEngine.shared.statusPath,
                                     control: (CallEngine.shared.appRoot as NSString).appendingPathComponent("control")))
-            return
+            return true
         }
+        return false
     }
 
     @objc func showDemo() { UsageLog.log("demo_opened", ["kind": "call"]); openDemo("--prompter-demo") }

@@ -273,8 +273,9 @@ final class AnalyticsTracker {
     func snapshotIfDue(now: Date = Date(), force: Bool = false) {
         let d = UserDefaults.standard
         guard force || Analytics.snapshotDue(last: d.object(forKey: Self.kSnapshot) as? Date, now: now) else { return }
-        let c = AppConfig.load(from: AppPaths.config)
-        let reg = ProjectRegistry.load(from: AppPaths.projects)
+        // PB-164 (fix round 7): the stores the background polls and every save keep current, no read on main
+        let c = AppConfigStore.shared.config
+        let reg = ProjectRegistryStore.shared.registry
         let secrets = SecretStore(service: Bundle.main.bundleIdentifier ?? "io.github.example.livetips")   // presence only, no Keychain prompt
         let orgs = PacenoteAccount.shared.me?.orgs.count ?? 0
         let p: [String: Any] = [

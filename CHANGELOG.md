@@ -17,7 +17,10 @@ Pacenote. Earlier versions are described in the commit messages and in
   Mac, the switch goes back to its saved position. A call whose sync file a cloud folder is still syncing waits and
   is sent once the file can be read, instead of starting over as a new call. Delete from server on such a call now
   says it could not read the call instead of quietly doing nothing, and a Transcribe result opens only once the
-  transcript is read, so saving or exporting it right away never gives an empty file.
+  transcript is read, so saving or exporting it right away never gives an empty file. Opening a call page no longer
+  waits for its Google Drive transcript copy or its server sync to read files, Show tips no longer reads the call's
+  status while you wait, and Save as Markdown or Word in the Transcribe window saves in the background and tells you
+  when the file could not be saved (Markdown failed silently before).
 - **Live tips: the "moved on" rule now checks meaning, not only words (PB-139).** The rule that hides a late tip
   when the talk has moved to another topic (still off by default, `rules/diet.yaml > moved_on`) used to treat the same
   subject in other words ("Let us talk about money" after a pricing tip) as a new topic. Now, before it hides a tip,

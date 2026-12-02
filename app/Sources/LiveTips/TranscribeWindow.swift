@@ -478,7 +478,16 @@ final class TranscribeModel: ObservableObject {
         let p = NSSavePanel(); p.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
         p.nameFieldStringValue = (title.isEmpty ? "transcript" : title) + ".md"
         guard p.runModal() == .OK, let u = p.url else { return }
-        try? namedText().write(to: u, atomically: true, encoding: .utf8)
+        writeExport(Data(namedText().utf8), to: u)
+    }
+
+    /// PB-164 (fix round 7): an export is written off the main thread (the folder can be on Drive or iCloud); a
+    /// failed write shows its reason under the buttons, for Markdown as for Word.
+    func writeExport(_ data: Data, to u: URL) {
+        Task {
+            let err = await Task.detached(priority: .userInitiated) { ExportWrite.write(data, to: u) }.value
+            if let err { note = L("tr.exportFailed", ["error": err]) }
+        }
     }
 
     func saveWord() {
@@ -497,8 +506,8 @@ final class TranscribeModel: ObservableObject {
         }
         do {
             let d = try doc.data(from: NSRange(location: 0, length: doc.length), documentAttributes: [.documentType: NSAttributedString.DocumentType.officeOpenXML])
-            try d.write(to: u)
-        } catch { note = error.localizedDescription }
+            writeExport(d, to: u)
+        } catch { note = L("tr.exportFailed", ["error": error.localizedDescription]) }
     }
 
     /// Add to Notion: a page in the meetings database (the project's meetings_db, else Settings > Notion), the speakers,
