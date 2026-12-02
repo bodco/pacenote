@@ -31,7 +31,13 @@ def test_app_sends_the_signal():
     for text in (tracker, engine):
         assert 'request["brief"]' not in text
     assert '"has_brief": CallBriefSignal.chosen(request)' in tracker and '"has_brief": CallBriefSignal.chosen(request)' in engine
-    assert '"sheet": CallBriefSignal.sheet(request)' in tracker and 'p["from"] = from' in tracker
+    assert 'p["from"] = from' in tracker
+    # PB-164 fix round 8: the sheet mode reads the preparation file, so the start reads it off the main thread
+    # (prepareStart) and hands it to call_started; the tracker sends what it was given
+    assert "sheet: CallBriefSignal.sheet(request)" in engine and "sheet = files.sheet" in engine
+    assert "callStarted(request: request, tipsRoute: tipsRoute, from: from, sheet: sheet)" in engine
+    started = tracker[tracker.index("func callStarted("):tracker.index("func callResumed(")]
+    assert '"sheet": sheet' in started and "CallBriefSignal.sheet(" not in started
     assert 'p["brief"] = b' in tracker and "CallBriefSignal.atEnd(" in engine
 
 

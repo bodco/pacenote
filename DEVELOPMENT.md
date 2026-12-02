@@ -701,10 +701,10 @@ The call parts another Mac app uses with the same implementation. In Ukrainian:
   server client, display name, log), `MeetingCallLock` and `CallStartPlan`. It imports nothing of the app and reads
   no app state; `tools/tests/test_calls_package.py` checks that. The app (`LiveTipsCore`, `LiveTips` and
   `CoreChecks`) depends on it by path in `app/Package.swift` and imports it where used.
-- **One call per meeting.** `AppDelegate.launchChecked` takes `MeetingCallLock.acquire` for the call's calendar event
-  before `CallEngine.start` (not when a call already runs here: `start` answers that as before; a lock the engine
-  still keeps from the last call is freed first, so Pacenote never refuses itself), frees it when the
-  start fails, and hands it to `CallEngine.meetingLock`, which frees it when the recorder ends. A host app holding the
+- **One call per meeting.** `AppDelegate.launchAsync` takes `MeetingCallLock.acquire` for the call's calendar event
+  off the main thread, before `CallEngine.prepareStart` writes the start's files (not when a call already runs here:
+  `beginOpen` answers that as before; a lock the engine still keeps from the last call is freed first, so Pacenote
+  never refuses itself). `launchCommit` frees it when the start fails and hands it to `CallEngine.meetingLock`, which frees it when the recorder ends. A host app holding the
   same meeting refuses the start with `call.heldElsewhere` ("This meeting's call is already running in {app}"). The
   key is the calendar event id (`MeetingCallLock.calendarEventID`, which `CalendarService` uses for its ids); a call
   without a calendar event takes no lock. Only a held lock (`EWOULDBLOCK`) refuses; any other error gives no guard
@@ -713,7 +713,7 @@ The call parts another Mac app uses with the same implementation. In Ukrainian:
   An orphan recorder left by a quit app holds no lock. Checks: CoreChecks `callLockPB145` (a real second process
   holds the lock).
 - **Start plan.** `CallStartPlan.plan(for:)`: `.hostApp` opens only the tips window; `.pacenote(openMeeting:)` is
-  what `launchChecked` uses and keeps the old behaviour.
+  what `launchCommit` uses and keeps the old behaviour.
 - **Sample host.** `Samples/HostSample` (a command line program, no window) depends on both packages by path and
   starts a call the host way. The gate's `swift` step builds `app/`; the sample is built by the `tools` step
   (`test_sample_host_builds`; `PN_SAMPLE_SCRATCH` points it at a cache).
