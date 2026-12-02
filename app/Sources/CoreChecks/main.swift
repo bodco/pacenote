@@ -8803,5 +8803,59 @@ await refreshRunPB131()
 callLockPB145()
 callsPackagePB145s2()
 supportFolderPB155()
+gentleIndexPB166()
+
+/// PB-166 (owner, 02.12): project memory holds during a call, a preparation, a Meeting Sheet build and on battery; the
+/// indexer gets a signal only when the reasons change; the copy of the numbers equals rules/index.yaml > gentle.
+func gentleIndexPB166() {
+    typealias G = IndexGentle
+    // the reasons, in rules order
+    expect(G.reasons(call: false, preparation: false, meetingSheet: false, onPower: true).isEmpty, "PB-166: nothing holds on power and idle")
+    expect(G.reasons(call: true, preparation: true, meetingSheet: true, onPower: false) == [.call, .preparation, .meetingSheet, .battery],
+           "PB-166: every reason, in hold_when order")
+    expect(G.reasons(call: false, preparation: false, meetingSheet: false, onPower: false) == [.battery], "PB-166: battery holds")
+    expect(G.reasons(call: false, preparation: false, meetingSheet: false, onPower: false, allowBattery: true).isEmpty,
+           "PB-166: indexOnBattery lets it run on battery")
+    // what stops the indexer and what lifts the server's band
+    expect(G.stopsIndexer([.preparation]) && G.stopsIndexer([.meetingSheet]) && G.stopsIndexer([.call]), "PB-166: call, preparation, sheet stop the indexer")
+    expect(!G.stopsIndexer([.battery]) && !G.stopsIndexer([]), "PB-166: battery has its own way out (SIGTERM)")
+    expect(G.interactive([.call]) && G.interactive([.preparation, .battery]) && !G.interactive([.battery]), "PB-166: the band lifts for a call or a preparation only")
+    // transitions: a call ending in the middle of a preparation does not continue the indexer
+    let callEnds = G.change(from: [.call, .preparation], to: [.preparation])
+    expect(callEnds.stop == nil && callEnds.interactive == nil && !callEnds.released, "PB-166: call ends during a preparation: no SIGCONT, still held")
+    let prepEnds = G.change(from: [.preparation], to: [])
+    expect(prepEnds.stop == false && prepEnds.interactive == false && prepEnds.holdFile == false && prepEnds.released, "PB-166: the last reason ends: continue, background, file gone, drain")
+    let prepStarts = G.change(from: [], to: [.preparation])
+    expect(prepStarts.stop == true && prepStarts.interactive == true && prepStarts.holdFile == true && !prepStarts.released, "PB-166: a preparation starts: stop, interactive, file")
+    let unplug = G.change(from: [], to: [.battery])
+    expect(unplug == .init(stop: nil, interactive: nil, holdFile: nil, released: false),
+           "PB-166: battery: no SIGSTOP and no hold file (lt index gets SIGTERM; Index now still runs project memory)")
+    expect(!G.holdsMemory([.battery]) && G.holdsMemory([.meetingSheet, .battery]), "PB-166: battery alone does not hold project memory")
+    let sheetEndsOnBattery = G.change(from: [.meetingSheet, .battery], to: [.battery])
+    expect(sheetEndsOnBattery.released && sheetEndsOnBattery.holdFile == false && sheetEndsOnBattery.stop == false,
+           "PB-166: the sheet ends on battery: queued passes may start, the file goes")
+    expect(G.change(from: [.battery], to: [.battery]) == .init(stop: nil, interactive: nil, holdFile: nil, released: false), "PB-166: no change, no signal")
+    // the hold file and the numbers of the budget
+    let d = G.holdPayload([.preparation, .battery], pid: 4242, at: Date(timeIntervalSince1970: 0))
+    let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] ?? [:]
+    expect(o["pid"] as? Int == 4242 && o["reasons"] as? [String] == ["preparation"], "PB-166: the hold file carries pid and reasons, never battery")
+    expect(G.holdPath(statePath: "/x/state/ai-routes.json") == "/x/state/index-hold.json", "PB-166: the hold file sits next to call-active.json")
+    expect(abs(G.cpuPercent(cpuSeconds: 6, wallSeconds: 60) - 10) < 1e-9 && G.cpuPercent(cpuSeconds: 1, wallSeconds: 0) == 0, "PB-166: app CPU percent of one core")
+    expect(G.logLine(appCPU: 20, load1: 3.5, cores: 10, reasons: [], interactive: false).contains("budget 15% OVER"), "PB-166: over the budget is marked")
+    expect(G.logLine(appCPU: 2, load1: 1, cores: 10, reasons: [.call], interactive: true).hasSuffix("hold call, server interactive"), "PB-166: the log line")
+    expect(G.progress(line: "  [120/800] notes/plan.md (4 chunks, 31 s)").map { [$0.done, $0.total] } == [120, 800], "PB-166: progress from lt index")
+    expect(G.progress(line: "index /x: files=3") == nil && G.progress(line: "[a/b]") == nil && G.progress(line: "[9/3]") == nil, "PB-166: not a progress line")
+    expect(G.stallBudgetMs == Int(StallMeter.budget * 1000), "PB-166: the stall budget is MainThreadWatch's")
+    // the copy equals rules/index.yaml > gentle
+    let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent()
+    let y = (try? String(contentsOf: repo.appendingPathComponent("rules/index.yaml"), encoding: .utf8)) ?? ""
+    expect(y.contains("hold_when: [" + G.holdWhen.map(\.rawValue).joined(separator: ", ") + "]"), "PB-166: hold_when as in rules/index.yaml")
+    expect(y.contains("interactive_when: [" + G.interactiveWhen.map(\.rawValue).joined(separator: ", ") + "]"), "PB-166: interactive_when as in rules/index.yaml")
+    expect(y.contains("hold_file: " + G.holdFile + "\n"), "PB-166: hold_file as in rules/index.yaml")
+    expect(y.contains("main_thread_stall_ms: \(G.stallBudgetMs)") && y.contains("app_cpu_pct: \(Int(G.appCPUBudgetPct))")
+           && y.contains("log_every_s: \(Int(G.logEvery))"), "PB-166: budget as in rules/index.yaml")
+}
+
 print("core checks: \(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

@@ -5,6 +5,20 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Indexing no longer slows the Mac (PB-166).** On 02.12 the built-in meaning model ran at 184% CPU for 2.5 hours
+  while it indexed, load average reached 35 on 10 cores and the app froze before a meeting. Now the folder index and
+  project memory run gently, with every number in `rules/index.yaml > gentle`: the model server keeps 2 threads, its
+  idle threads are set not to spin, and it works in the macOS background band with low-priority disk IO (lifted while
+  a call, a preparation or a Meeting Sheet build needs it). Each pass runs at nice 10, sends 8 chunks per request
+  instead of 16 and sleeps 1 s after each. The folder index waits while the Mac is busy (load above 0.6 per core, until
+  under 0.4); a project memory pass stops embedding then and catches up on a later pass. Indexing pauses during a call,
+  a preparation and a Meeting Sheet build and continues after; on battery the folder index stops as before, and
+  project memory keeps its battery rule from before (the hourly pass needs power). A full pass takes longer; under
+  Search this folder Settings shows "Indexing in the background: 120 of 800 files" or why it is paused. Budgets: no
+  main thread stall over 250 ms and the app's own CPU under 15% of one core while a pass runs; the app logs both
+  (`logs/app.log` `stall:`, `logs/index.log` `gentle:`). Not measured yet: the owner's Mac numbers (stalls, app CPU,
+  the server's CPU during a pass) and a live line's latency in the background band; they are added to this entry after
+  a pass runs with this build.
 - **Live tips: the "moved on" rule now checks meaning, not only words (PB-139).** The rule that hides a late tip
   when the talk has moved to another topic (still off by default, `rules/diet.yaml > moved_on`) used to treat the same
   subject in other words ("Let us talk about money" after a pricing tip) as a new topic. Now, before it hides a tip,

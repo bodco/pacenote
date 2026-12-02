@@ -109,7 +109,15 @@ def test_engine_with_fake_runtime(tmp_path, monkeypatch):
 
         def encode_batch(self, texts):
             return [types.SimpleNamespace(ids=[1, 2], attention_mask=[1, 1]) for _ in texts]
-    ort = types.SimpleNamespace(SessionOptions=lambda: types.SimpleNamespace(intra_op_num_threads=0, graph_optimization_level=None),
+    class SO:                       # PB-166: inter-op threads and the spinning switch
+        def __init__(self):
+            self.intra_op_num_threads, self.inter_op_num_threads, self.graph_optimization_level = 0, 0, None
+            calls["entries"] = {}
+            calls["so"] = self
+
+        def add_session_config_entry(self, k, v):
+            calls["entries"][k] = v
+    ort = types.SimpleNamespace(SessionOptions=SO,
                                 GraphOptimizationLevel=types.SimpleNamespace(ORT_ENABLE_ALL=99), InferenceSession=Sess)
     monkeypatch.setitem(sys.modules, "onnxruntime", ort)
     monkeypatch.setitem(sys.modules, "tokenizers", types.SimpleNamespace(Tokenizer=Tok))
@@ -118,6 +126,8 @@ def test_engine_with_fake_runtime(tmp_path, monkeypatch):
     (tmp_path / "model_quantized.onnx").write_text("")
     eng = E.Engine(tmp_path, threads=2)
     assert calls["init"][1] == 2 and calls["init"][2] == ["CPUExecutionProvider"]
+    assert calls["so"].inter_op_num_threads == 1                      # PB-166: idle threads sleep, one inter-op thread
+    assert calls["entries"] == {"session.intra_op.allow_spinning": "0", "session.inter_op.allow_spinning": "0"}
     v = eng.embed(["a", "bb"])
     assert calls["feed"] == ["attention_mask", "input_ids", "token_type_ids"]
     assert v.shape == (2, 4) and abs(float(np.linalg.norm(v[0])) - 1.0) < 1e-6

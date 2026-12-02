@@ -150,16 +150,48 @@ def pack(vec) -> Optional[bytes]:
 class LoopbackEmbedder:
     """The bundled bge-m3 server on 127.0.0.1 (embed_server.py). Down or slow: None, vectors stay NULL."""
 
-    def __init__(self, port: int = 11435, timeout: float = 20.0):
+    def __init__(self, port: int = 11435, timeout: float = 20.0, batch: int = 0, pacer=None):
         self.port, self.timeout, self.requests = port, timeout, 0
+        # PB-166: a pass (gentle()) sends small batches with a pause after each and stops while the app holds project
+        # memory or the Mac is under load; a preparation's one-line query (related.py) keeps batch 0: one request
+        self.batch, self.pacer = max(0, int(batch)), pacer
+
+    @classmethod
+    def gentle(cls, port: int = 11435, timeout: float = 20.0) -> "LoopbackEmbedder":
+        """The embedder of a pass: rules/index.yaml > gentle (batch, pause, load yield, the app's hold file)."""
+        from .. import gentle as GT
+        from .. import routing as R
+        cfg = GT.load()
+        hold = Path(R.default_state_path()).with_name(str(cfg.get("hold_file") or "index-hold.json"))
+        return cls(port, timeout, batch=int(cfg["pass"].get("batch") or 8), pacer=GT.Pacer(cfg, hold_path=hold))
 
     def __call__(self, texts: List[str]):
+        if not self.batch or (len(texts) <= self.batch and self.pacer is None):
+            return self._one(texts)
+        if not self._up():
+            return None                     # down: no pacing, no wait (the vectors stay NULL as before)
+        out: list = []
+        for j in range(0, len(texts), self.batch):
+            if self.pacer is not None and not self.pacer.go():
+                break                       # held or under load: stop, never sleep inside the pass's locks
+            part = texts[j:j + self.batch]
+            got = self._one(part)
+            if got is None or len(got) != len(part):
+                break                       # down or slow: the rest stays NULL and embed_missing catches up later
+            out.extend(got)
+        return out or None                  # callers zip: the vectors that came back go to the first texts
+
+    def _up(self) -> bool:
         import socket
-        import urllib.request
         try:
             with socket.create_connection(("127.0.0.1", self.port), timeout=0.2):
-                pass
+                return True
         except OSError:
+            return False
+
+    def _one(self, texts: List[str]):
+        import urllib.request
+        if not self._up():
             return None
         self.requests += 1
         body = json.dumps({"model": "bge-m3", "input": texts}).encode("utf-8")

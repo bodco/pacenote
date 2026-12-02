@@ -1469,6 +1469,24 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   (PB-70, PB-73) is not applied to it, it is never searched as a project folder and never goes to Project memory, so
   put there only what you would show any client. The server only stores the playbook and sends nothing to an AI.
   Without a playbook, or with an empty one, nothing changes.
+- **Indexing runs gently (PB-166).** The search index of a project folder (`lt index`), project memory passes and
+  the built-in meaning model (bge-m3) work in the background so you do not feel them; a full pass may take longer.
+  All numbers are in `rules/index.yaml > gentle`. The model server uses 2 threads, idle threads sleep instead of
+  spinning, and it runs in the macOS background band with low-priority disk IO; while a call, a preparation or a
+  Meeting Sheet build needs it, the app lifts the band and puts it back after. Each pass runs at nice 10 in the
+  background band, sends 8 text chunks per request (16 before) and sleeps 1 s after each. Before every batch the
+  folder index waits while the Mac is busy (1-minute load average above 0.6 per core, until it falls under 0.4; after
+  30 minutes one batch goes anyway, and it keeps the model server awake meanwhile); a project memory pass stops
+  embedding instead (it holds its locks) and a later pass fills in the missing vectors. Indexing pauses during a call,
+  a preparation and a Meeting Sheet build, and continues when the last of them ends. On battery the folder index
+  stops and runs again on power, as before (defaults key `indexOnBattery` allows battery); project memory keeps its
+  battery rule from before (the hourly pass needs power, Index now and the pass after a call's notes still run).
+  While `index-hold.json` sits next to `call-active.json` (a call, a preparation or a Meeting Sheet build, rewritten
+  hourly), a running project memory pass stops embedding and waits before its next AI request (at most 30 minutes). Settings > Projects shows under Search this folder "Indexing in the background: 120 of 800
+  files" or why it is paused. While a pass runs, the app writes its own CPU once a minute to `logs/index.log`
+  (`gentle:` lines, budget 15% of one core); a main thread stall over 250 ms goes to `logs/app.log` (`stall:`).
+  Defaults key `embedThreads` (above 0) still sets the server's threads; core `config.json` key `index_gentle`
+  overrides a number for `lt index`.
 - **Project memory (GraphRAG G2, PB-52; off by default, turn it on in Settings > AI > Project memory).** A local store per project in
   `~/Library/Application Support/LiveTips/evidence/` (never in the project folder, never synced, never sent to the
   Pacenote server) that keeps who and what your calls, notes, files, the commitments register, the Tracker items and

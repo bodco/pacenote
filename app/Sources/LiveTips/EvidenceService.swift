@@ -151,7 +151,10 @@ final class EvidenceService: ObservableObject {
     /// One pass at a time across all projects (the engine also holds a global worker lock). A queued pass waits while
     /// a call runs and starts when it ends.
     func drain() {
-        guard on, let next = queue.next(busy: busy, callActive: Self.callActiveNow) else { return }
+        // PB-166: a call, a preparation or a Meeting Sheet build holds project memory (battery keeps its meaning from
+        // before, EvidenceSchedule); IndexService drains again when the hold ends
+        guard on, !IndexGentle.holdsMemory(IndexService.shared.holdReasons),
+              let next = queue.next(busy: busy, callActive: Self.callActiveNow) else { return }
         guard let p = projects().first(where: { $0.evidenceUid == next.uid }), let t = target(p) else { drain(); return }
         busy = true
         running.insert(next.uid)
@@ -513,6 +516,7 @@ final class EvidenceService: ObservableObject {
         p.arguments = (nice ? ["-n", "10", e.sidecarPython] : []) + args
         p.currentDirectoryURL = URL(fileURLWithPath: e.sidecarDir)
         p.environment = env
+        if nice { p.qualityOfService = .background }     // PB-166: a pass is never urgent (it also lowers itself)
         let out = Pipe()
         p.standardOutput = out
         p.standardError = FileHandle.forAppending(path: (config.effectiveAppRoot(appSupport: AppPaths.support.path) as NSString)

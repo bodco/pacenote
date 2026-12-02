@@ -126,7 +126,7 @@ def cmd_ingest(a) -> dict:
             rep = IG.ingest(st, a.root, hidden_calls=_list(a.hidden_calls) if a.hidden_calls is not None else None,
                             revoked=_list(a.revoked) if a.revoked is not None else None, web_dirs=_list(a.web_dirs),
                             valid_from=S.utc(a.valid_from) if a.valid_from else None,
-                            embedder=None if a.no_embed else IG.LoopbackEmbedder(), tracker_path=a.tracker,
+                            embedder=None if a.no_embed else IG.LoopbackEmbedder.gentle(), tracker_path=a.tracker,
                             quiet_s=float(a.quiet_seconds), slug=a.slug or "")
             with st.conn:
                 st.conn.execute("UPDATE run SET status='done', ended_at=? WHERE id=?", (S.now_utc(), run))
@@ -317,7 +317,8 @@ def cmd_rebuild(a) -> dict:
         return {"ok": False, "status": "busy"}
     with S.held(pl):
         IG.apply_pending(st)
-        rep = rebuild(st, a.root, embedder=None if a.no_embed else IG.LoopbackEmbedder(), quiet_s=float(a.quiet_seconds))
+        rep = rebuild(st, a.root, embedder=None if a.no_embed else IG.LoopbackEmbedder.gentle(),
+                      quiet_s=float(a.quiet_seconds))
     return {"ok": True, "report": rep}
 
 
@@ -468,6 +469,20 @@ def parser() -> argparse.ArgumentParser:
     return ap
 
 
+GENTLE_CMDS = ("pass", "ingest", "rebuild")
+
+
+def lower_priority(argv) -> bool:
+    """PB-166: a pass, an ingest or a rebuild runs at background priority (rules/index.yaml > gentle > pass), whoever
+    starts it. Only in a process of its own (the entry point below), never in a caller that imports main()."""
+    if not argv or argv[0] not in GENTLE_CMDS:
+        return False
+    from .. import gentle as GT
+    p = GT.load()["pass"]
+    GT.apply_priority(int(p.get("nice") or 0), bool(p.get("background", True)), bool(p.get("io_throttle", True)))
+    return True
+
+
 def main(argv=None) -> int:
     a = parser().parse_args(argv)
     if not enabled(a.config or None):
@@ -483,4 +498,5 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
+    lower_priority(sys.argv[1:])
     sys.exit(main())

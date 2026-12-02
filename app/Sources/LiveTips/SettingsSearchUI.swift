@@ -262,7 +262,15 @@ struct ProjectSettingsPage: View {
                         Toggle(L("set.useClaudeForTips"), isOn: $model.registry.projects[i].apiAllowed).settingsAnchor("pr.ai")
                         Toggle(isOn: $model.registry.projects[i].index.enabled) {
                             HStack {
-                                Text(L("set.searchThisFolder"))
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(L("set.searchThisFolder"))
+                                    // PB-166: progress of the pass, why it waits, or the last result
+                                    TimelineView(.periodic(from: .now, by: 3)) { _ in
+                                        if p.index.enabled, let s = IndexService.shared.statusText(p.root) {
+                                            Text(s).font(PN.Font.caption).foregroundStyle(PN.C.text3)
+                                        }
+                                    }
+                                }
                                 Spacer()
                                 Button(L("set.reindexNow")) { IndexService.shared.reindex(p.root) }
                                     .buttonStyle(.pnTertiary).disabled(!p.index.enabled || p.root.isEmpty)
