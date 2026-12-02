@@ -62,10 +62,19 @@ public struct FileStamp: Equatable, Sendable {
     }
 
     public static func of(path: String) -> FileStamp? {
+        if case .stamp(let s) = probe(path: path) { return s }
+        return nil
+    }
+
+    /// PB-164 (fix round 4): `missing` only when the file (or its folder) is not there; any other stat error is
+    /// `failed`, so a cache keeps its last good copy instead of taking the defaults.
+    public enum Probe: Equatable { case missing, failed, stamp(FileStamp) }
+
+    public static func probe(path: String) -> Probe {
         var st = stat()
-        guard stat(path, &st) == 0 else { return nil }
-        return FileStamp(mtimeSec: st.st_mtimespec.tv_sec, mtimeNsec: st.st_mtimespec.tv_nsec,
-                         size: st.st_size, inode: st.st_ino)
+        guard stat(path, &st) == 0 else { return errno == ENOENT || errno == ENOTDIR ? .missing : .failed }
+        return .stamp(FileStamp(mtimeSec: st.st_mtimespec.tv_sec, mtimeNsec: st.st_mtimespec.tv_nsec,
+                                size: st.st_size, inode: st.st_ino))
     }
 }
 

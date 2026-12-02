@@ -524,6 +524,131 @@ func mainThreadFileIOPB164() {
         expect(AppConfig.load(from: u).uiLanguage == "en", "PB-164 r3: the next load reads the file again once it is readable")
         try! Data("{\"ui_language\": ".utf8).write(to: u, options: .atomic)     // half written by a cloud sync
         expect(AppConfig.load(from: u).uiLanguage == "en", "PB-164 r3: a config.json that does not decode keeps the last good config")
+        // PB-164 (fix round 4): a stat that fails for another reason than "no such file" keeps the last good config too
+        let dir = tmp.appendingPathComponent("locked-config-dir")
+        try! fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let lu = dir.appendingPathComponent("config.json")
+        try! JSONEncoder().encode(c).write(to: lu, options: .atomic)
+        expect(AppConfig.load(from: lu).uiLanguage == "uk", "PB-164 r4: config read")
+        chmod(dir.path, 0o000)
+        let probe = FileStamp.probe(path: lu.path)
+        let locked = AppConfig.load(from: lu)
+        chmod(dir.path, 0o755)
+        if probe == .failed {
+            expect(locked.uiLanguage == "uk", "PB-164 r4: a failed stat keeps the last good config, not the defaults")
+        }
+        expect(FileStamp.probe(path: dir.appendingPathComponent("none.json").path) == .missing,
+               "PB-164 r4: a file that is not there is missing, not failed")
+    }
+
+    // 12. PB-164 fix round 4: a call's sync state that cannot be read is never replaced, and nothing is sent
+    do {
+        func makeState(_ p: String) {
+            var s = CallSync.State(); s.callID = "call-7"; s.isPrivate = true; s.skip = true; s.orgID = "org-1"
+            expect(s.save(p), "PB-164 r4: fixture written")
+        }
+        // a file that does not decode (half synced by Drive): the folder is writable, the read fails
+        let garbled = tmp.appendingPathComponent("garbled.sync.json").path
+        let garbage = Data("{\"call_id\": \"call-7\", \"is_pri".utf8)
+        try! garbage.write(to: URL(fileURLWithPath: garbled))
+        if case .failed = CallSync.State.read(garbled) {} else { expect(false, "PB-164 r4: an undecodable state reads as failed") }
+        let gu = CallSync.update(garbled) { $0.isPrivate = false }
+        expect(gu.saved == nil && gu.onDisk == nil, "PB-164 r4: a toggle on an unreadable state reports failure")
+        let gc = CallSync.commit(CallSync.State(), path: garbled, started: CallSync.State())
+        expect(gc.saved == nil && !gc.choicesChanged, "PB-164 r4: the end of a sync does not write over an unreadable state")
+        expect(fm.contents(atPath: garbled) == garbage, "PB-164 r4: the unreadable file is kept byte for byte")
+        expect(!CallSync.mayKeepSending(garbled, isPrivate: false), "PB-164 r4: nothing is sent while the state cannot be read")
+        // a file there but not readable (no permission) in a writable folder
+        let locked = tmp.appendingPathComponent("locked.sync.json").path
+        makeState(locked)
+        let original = fm.contents(atPath: locked)
+        chmod(locked, 0o000)
+        let unreadable = fm.contents(atPath: locked) == nil
+        if unreadable {
+            // before the fix: load gave nil, the toggle wrote a blank state over it (call id, Private, Don't sync lost)
+            let oldPath = tmp.appendingPathComponent("locked-old.sync.json").path
+            makeState(oldPath); chmod(oldPath, 0o000)
+            var old = CallSync.State.load(oldPath) ?? CallSync.State(); old.meta["x"] = "y"
+            let oldWrote = old.save(oldPath)
+            chmod(oldPath, 0o644)
+            expect(oldWrote && CallSync.State.load(oldPath)?.callID == "", "PB-164 r4: the old read-or-blank write loses the call (the bug)")
+            if case .failed = CallSync.State.read(locked) {} else { expect(false, "PB-164 r4: an unreadable state reads as failed") }
+            let lu = CallSync.update(locked) { $0.meta["call_type"] = "sales" }
+            let lc = CallSync.commit(CallSync.State(), path: locked, started: CallSync.State())
+            expect(lu.saved == nil && lc.saved == nil, "PB-164 r4: neither a toggle nor a sync end writes over it")
+            expect(!CallSync.mayKeepSending(locked, isPrivate: true), "PB-164 r4: an unreadable state stops the sending")
+        }
+        chmod(locked, 0o644)
+        expect(fm.contents(atPath: locked) == original, "PB-164 r4: the unreadable state file is unchanged")
+        // a missing file is still a new call: the toggle writes it
+        let fresh = tmp.appendingPathComponent("fresh.sync.json").path
+        if case .missing = CallSync.State.read(fresh) {} else { expect(false, "PB-164 r4: no file reads as missing") }
+        expect(CallSync.update(fresh) { $0.isPrivate = true }.saved?.isPrivate == true, "PB-164 r4: a new call's toggle is written")
+    }
+
+    // 13. PB-164 fix round 4: the requests a sync sends stop as soon as Private or Don't sync changes
+    do {
+        final class Box: @unchecked Sendable { var sent: [String] = [] }
+        func wait(_ f: @escaping () async -> [String]) -> [String] {
+            let sem = DispatchSemaphore(value: 0), box = Box()
+            Task.detached { box.sent = await f(); sem.signal() }
+            sem.wait()
+            return box.sent
+        }
+        func gate(_ p: String, _ isPrivate: Bool) -> () async -> Bool {
+            { CallSync.stateQueue.sync { CallSync.mayKeepSending(p, isPrivate: isPrivate) } }
+        }
+        // the call row first (push checks it with the same gate), then the parts (push sends them through sendInOrder)
+        let order = ["call", "summary", "tasks", "risks"]
+        // Private turned on while the sync waited for the project id: the call row would go visible
+        let pPath = tmp.appendingPathComponent("seq-private.sync.json").path
+        CallSync.State().save(pPath)
+        let started = CallSync.State.load(pPath) ?? CallSync.State()
+        _ = CallSync.stateQueue.sync { CallSync.update(pPath) { $0.isPrivate = true } }     // during the wait
+        let before = wait { await CallSync.sendInOrder(order, allowed: { true }) { _ in true } }
+        expect(before == order, "PB-164 r4: without the check every request goes with the old privacy (the bug)")
+        let after = wait { await CallSync.sendInOrder(order, allowed: gate(pPath, started.isPrivate)) { _ in true } }
+        expect(after.isEmpty, "PB-164 r4: Private set during the wait: nothing is sent visible")
+        let pc = CallSync.stateQueue.sync { CallSync.commit(started, path: pPath, started: started) }
+        expect(pc.choicesChanged && pc.saved?.isPrivate == true, "PB-164 r4: the call goes again, private")
+        // Don't sync turned on after the first part was sent: the next parts never go
+        let sPath = tmp.appendingPathComponent("seq-skip.sync.json").path
+        CallSync.State().save(sPath)
+        let sent = wait {
+            await CallSync.sendInOrder(order, allowed: gate(sPath, false)) { name in
+                if name == "summary" { _ = CallSync.stateQueue.sync { CallSync.update(sPath) { $0.skip = true } } }
+                return true
+            }
+        }
+        expect(sent == ["call", "summary"], "PB-164 r4: after Don't sync no further part is sent, got \(sent)")
+        // Private turned on after the call row: no part goes with the old privacy
+        let qPath = tmp.appendingPathComponent("seq-private2.sync.json").path
+        CallSync.State().save(qPath)
+        let sent2 = wait {
+            await CallSync.sendInOrder(order, allowed: gate(qPath, false)) { name in
+                if name == "call" { _ = CallSync.stateQueue.sync { CallSync.update(qPath) { $0.isPrivate = true } } }
+                return true
+            }
+        }
+        expect(sent2 == ["call"], "PB-164 r4: after Private no part goes with the old privacy, got \(sent2)")
+        // a server error stops the order as before
+        let sent3 = wait { await CallSync.sendInOrder(order, allowed: { true }) { $0 != "summary" } }
+        expect(sent3 == ["call", "summary"], "PB-164 r4: a failed request ends the sync")
+        // the sync service asks before the call row and runs its parts through the same order
+        let svcPath = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("LiveTips/CallSyncService.swift").path
+        let svc = (try? String(contentsOfFile: svcPath, encoding: .utf8)) ?? ""
+        let push: String = {
+            guard let a = svc.range(of: "private func push(_ t: String"),
+                  let b = svc.range(of: "func move(_ p: Project", range: a.upperBound..<svc.endIndex) else { return "" }
+            return String(svc[a.lowerBound..<b.lowerBound])
+        }()
+        expect(!push.isEmpty, "PB-164 r4 guard: found CallSyncService.push")
+        expect(push.contains("guard await allowed() else { return }"), "PB-164 r4: push checks the choices before the call row")
+        expect(push.contains("CallSync.sendInOrder(names, allowed: allowed)"), "PB-164 r4: push sends its parts through CallSync.sendInOrder")
+        expect(push.contains("CallSync.mayKeepSending(path, isPrivate: sentPrivate)"), "PB-164 r4: push's check reads the state on disk")
+        expect(push.contains("if self.stateGen[t, default: 0] == gen { return true }"),
+               "PB-164 r4: a toggle made while the check reads is checked again behind its write")
     }
 
     // 7. Micro-benchmark: AppConfig load (uncached vs cached) & 20-meeting call page switch (disk vs cached model)

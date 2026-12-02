@@ -4040,7 +4040,11 @@ and the tips window polling timer stops when no call is running. After End call 
 after-call screen (decisions, On me, the Notion link), the last transcript lines and the speaker names coming until the
 window is closed. Get ready reads the call's sheet, the series' earlier sheet and the remembered setup in the
 background before its window opens, so it opens a moment after the click and preparing again keeps the Verbatim and
-custom blocks.
+custom blocks. Sending a call to the Pacenote server checks Private and Don't sync again before every request: when one
+of them changed while the call was being sent, the sending stops and the call goes again with the new choice (or not
+at all with Don't sync on). If the call's sync file is
+there but cannot be read (a cloud folder still syncing it), the call is not sent and the file is not changed; it goes
+the next time it can be read.
 
 **A participant's voice is named right away.** When a voice matches a person in the voice library closely (cosine
 0.72 or more, clearly ahead of the next person) and that person is a participant of this call (Start call or the

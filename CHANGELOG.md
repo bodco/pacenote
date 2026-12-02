@@ -11,8 +11,9 @@ Pacenote. Earlier versions are described in the commit messages and in
   show the result when it is ready, so clicks and scrolling stay smooth. Your settings are read once and again only
   when they change, and the tips window stops its live updates when no call is running. Turning Private or Don't
   sync on or off while the call is being sent to the Pacenote server is no longer undone when the sending ends: the
-  call goes again with your choice. If the change cannot be saved on the Mac, the switch goes back to its saved
-  position.
+  call goes again with your choice, and nothing more is sent with the old one. If the change cannot be saved on the
+  Mac, the switch goes back to its saved position. A call whose sync file a cloud folder is still syncing waits and
+  is sent once the file can be read, instead of starting over as a new call.
 - **Live tips: the "moved on" rule now checks meaning, not only words (PB-139).** The rule that hides a late tip
   when the talk has moved to another topic (still off by default, `rules/diet.yaml > moved_on`) used to treat the same
   subject in other words ("Let us talk about money" after a pricing tip) as a new topic. Now, before it hides a tip,

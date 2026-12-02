@@ -525,7 +525,16 @@ public struct AppConfig: Codable, Equatable {
 
     public static func load(from url: URL) -> AppConfig {
         let key = url.standardizedFileURL.path
-        let stamp = FileStamp.of(path: key)
+        let stamp: FileStamp?
+        switch FileStamp.probe(path: key) {
+        case .stamp(let s): stamp = s
+        case .missing: stamp = nil
+        case .failed:
+            // PB-164 (fix round 4): the file's details could not be read now (not "no such file"): keep the last good
+            // config and look again next time, instead of taking the defaults
+            cache.lock.lock(); defer { cache.lock.unlock() }
+            return cache.entries[key]?.config ?? AppConfig()
+        }
         cache.lock.lock()
         if let entry = cache.entries[key], entry.stamp == stamp {
             cache.lock.unlock()
