@@ -16,18 +16,19 @@ struct NotionMirrorRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                if builtIn { builtInLine } else { sharedLine }
+                // Narrow window: the status wraps onto more lines, the buttons keep their size.
+                Group { if builtIn { builtInLine } else { sharedLine } }.fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 if builtIn {
                     Button(L("nmb.runNow")) { NotionMirrorService.shared.syncNow(); model.refreshMirror() }
-                        .disabled(!model.mirrorActivity.isEmpty)
+                        .disabled(!model.mirrorActivity.isEmpty).fixedSize()
                 } else if mode == "external" {
-                    Button(L("nmb.moveIn")) { model.moveMirrorIn(picked: nil) }.help(L("nmb.moveIn.help"))
+                    Button(L("nmb.moveIn")) { model.moveMirrorIn(picked: nil) }.help(L("nmb.moveIn.help")).fixedSize()
                 } else {
-                    Button(L("set.setUpSync")) { model.setUpMirror() }.disabled(model.config.workRoot.isEmpty)
-                    Button(L("nmb.moveInPick")) { pickConfig() }.disabled(model.config.workRoot.isEmpty).help(L("nmb.moveIn.help"))
+                    Button(L("set.setUpSync")) { model.setUpMirror() }.disabled(model.config.workRoot.isEmpty).fixedSize()
+                    Button(L("nmb.moveInPick")) { pickConfig() }.disabled(model.config.workRoot.isEmpty).help(L("nmb.moveIn.help")).fixedSize()
                 }
-                if mode != "none" { Button(L("set.check")) { model.checkMirror() } }
+                if mode != "none" { Button(L("set.check")) { model.checkMirror() }.fixedSize() }
             }
             if builtIn, model.mirrorActivity.isEmpty, let r = model.mirrorRun, r.health() == "partial" || r.health() == "failed" {
                 ForEach(Array(NotionMirrorBuiltin.plainErrors(r.errors).enumerated()), id: \.offset) { _, p in
@@ -36,6 +37,7 @@ struct NotionMirrorRow: View {
             }
             if !model.mirrorNote.isEmpty {
                 Text(model.mirrorNote).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
             }
             if builtIn {
                 Text(L("nmb.caption", ["path": NotionMirrorService.builtinDir])).font(PN.Font.caption).foregroundStyle(PN.C.text3)
