@@ -4,10 +4,15 @@ import LiveTipsCore
 import SwiftUI
 
 enum AppPaths {
+    static var folderName: String { SupportFolder.name(bundleID: Bundle.main.bundleIdentifier) }
     static var support: URL {
         // Screenshot mode (--shots) runs on demo data in its own folder, never on the PM's projects.
-        if let d = ProcessInfo.processInfo.environment["LT_SUPPORT_DIR"], !d.isEmpty { return URL(fileURLWithPath: d) }
-        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("LiveTips")
+        // PB-155: another bundle id keeps its own folder (LiveTips-<last id part>) so side-by-side builds stay apart.
+        SupportFolder.url(
+            applicationSupport: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0],
+            bundleID: Bundle.main.bundleIdentifier,
+            envDir: ProcessInfo.processInfo.environment["LT_SUPPORT_DIR"]
+        )
     }
     static var config: URL { support.appendingPathComponent("config.json") }
     static var projects: URL { support.appendingPathComponent("projects.json") }
@@ -1550,7 +1555,7 @@ struct SettingsView: View {
                     .settingsAnchor("gen.theme")
             } footer: {
                 HStack {
-                    Text(L("set.settingsSaveAutomaticallyAnd"))
+                    Text(L("set.settingsSaveAutomaticallyAnd", ["folder": AppPaths.folderName]))
                     Button(L("home.recent.finder")) { NSWorkspace.shared.activateFileViewerSelecting([AppPaths.config]) }.buttonStyle(.pnTertiary)
                 }
                 .font(PN.Font.caption).foregroundStyle(PN.C.text3)

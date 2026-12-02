@@ -8690,5 +8690,6 @@ func refreshRunPB131() async {
 await refreshRunPB131()
 callLockPB145()
 callsPackagePB145s2()
+supportFolderPB155()
 print("core checks: \(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

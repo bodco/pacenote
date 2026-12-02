@@ -637,6 +637,8 @@ final class CallEngine {
                                     "--prior-seconds", String(Int(priorSeconds.rounded()))] : [])
         p.currentDirectoryURL = URL(fileURLWithPath: c.engine.sidecarDir)
         var env = AIRoute.env(job: "tips", config: c)
+        // PB-54/PB-155: the live tips engine finds project memory under AppPaths.support, never a hardcoded folder
+        EvidenceLive.env(&env, sidecarConfig: sc, support: AppPaths.support.path)
         env["LT_AI_STAGE"] = "live"              // spend-ledger.jsonl: what each stage costs
         env["LT_PM_NAMES"] = c.nameAliases.joined(separator: ",")   // lt digest: questions addressed to the PM
         env["PYTHONDONTWRITEBYTECODE"] = "1"     // the engine may live inside the signed app bundle; the key goes to the child only, never written or logged

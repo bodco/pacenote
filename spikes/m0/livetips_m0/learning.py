@@ -6,10 +6,17 @@ Prints JSON {"standing": [{"kind", "text", "calls"}]} or, with --prompt, the pro
 """
 import argparse
 import json
+import os
 import re
 from pathlib import Path
 
 LOG = Path.home() / "Library/Application Support/LiveTips/edits.jsonl"
+
+
+def default_log() -> Path:
+    if os.environ.get("LT_SUPPORT_DIR"):
+        return Path(os.environ["LT_SUPPORT_DIR"]).expanduser() / "edits.jsonl"
+    return LOG
 HEAD = ("Recurring corrections (the PM made each of them on two or more different calls; "
         "apply them always, without being asked):")
 
@@ -92,11 +99,11 @@ def load(path: Path) -> list:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--log", type=Path, default=LOG)
+    ap.add_argument("--log", type=Path, default=None)
     ap.add_argument("--kind", action="append")
     ap.add_argument("--prompt", action="store_true")
     a = ap.parse_args(argv)
-    items = standing(load(a.log), set(a.kind) if a.kind else None)
+    items = standing(load(a.log if a.log is not None else default_log()), set(a.kind) if a.kind else None)
     print(prompt(items) if a.prompt else json.dumps({"standing": items}, ensure_ascii=False))
     return 0
 

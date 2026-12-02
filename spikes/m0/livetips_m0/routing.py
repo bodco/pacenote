@@ -94,7 +94,11 @@ def call_model_calls(state_path, call: str) -> dict:
 
 
 def default_state_path() -> str:
-    return os.environ.get("LT_AI_STATE") or os.path.expanduser(
+    if os.environ.get("LT_AI_STATE"):
+        return os.environ["LT_AI_STATE"]
+    if os.environ.get("LT_SUPPORT_DIR"):
+        return str(Path(os.environ["LT_SUPPORT_DIR"]).expanduser() / "state" / "ai-routes.json")
+    return os.path.expanduser(
         "~/Library/Application Support/LiveTips/state/ai-routes.json")
 
 
