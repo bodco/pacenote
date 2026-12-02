@@ -5,6 +5,10 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Project memory cost benchmark (PB-157).** The English and Ukrainian reports cover first-read and daily
+  costs, including a no-AI baseline. The benchmark reports an unavailable Claude Max weekly reading as unknown
+  and cleans up the temporary index after measuring a local project.
+
 - **Live tips: the "moved on" rule now checks meaning, not only words (PB-139).** The rule that hides a late tip
   when the talk has moved to another topic (still off by default, `rules/diet.yaml > moved_on`) used to treat the same
   subject in other words ("Let us talk about money" after a pricing tip) as a new topic. Now, before it hides a tip,

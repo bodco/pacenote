@@ -32,9 +32,9 @@ Two projects (plus the code repository as a daily file-change reference):
   commitments register, briefs, sheets and link sidecars that are not sent to AI).
 - **Pacenote code repository (changed files reference)**: the tracked files of this repository at `36ef850` exported
   with `git archive`, replayed day by day over 7 full days (2026-11-23 to 2026-11-29) from git history. The owner's
-  project folder run has dated calls (`calls_by_day`) but no day-by-day file changes yet, so the code repository is
-  kept as a stand-in for changed files per day until the owner's next run (section 6). Note that it is a busy code
-  repository (111 commits on main in those 7 days), not a typical PM folder.
+  project folder run has dated calls (`calls_by_day`). By the 2026-12-02 decision, this benchmark uses the code
+  repository as the stand-in for daily file changes. Its 111 commits on main in those 7 days reflect a busy code
+  repository. Measuring daily changes in the actual project folder is separate follow-up work (section 6).
 - **Bench fixture**: the G0 prep project (gold v2 small set plus the prep overlay, as `run.py` builds it for the 9 of
   9 run): invented calls and documents of two clients. Its files do not change by day, so its day is the mean over the
   13 days that had a call.
@@ -336,7 +336,7 @@ Recommendation:
 
 These parts remain unmeasured:
 
-- **Daily file changes in the owner's project folder (criterion 1). Needs one run by the owner.** The owner's
+- **Project memory follow-up: measure daily file changes in the owner's project folder.** The owner's
   `size --root` run of 2026-12-01 measured the full first read and every dated call, not the files changed by day, and
   this agent cannot read the owner's folder. On the owner's Mac, from `spikes/m0`:
   `python3 bench/cost/memory_cost.py size --root <project folder> --save /tmp/owner-size.json`, then copy
