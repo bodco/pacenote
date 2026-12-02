@@ -5,6 +5,13 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Home and menu bar: a missed call no longer stays as "Up next · Now" (PB-163).** A call that was never started
+  (for example an 11:00 stand-up whose preparation failed) used to sit on top until the end of the day and hide the
+  real next call. Now it stops being Up next at its calendar end time (1 hour after the start when no end is known),
+  and Home and the menu bar show the nearest upcoming call. The missed call moves to Recent calls and All past calls
+  as "Missed, not recorded, no notes"; open it or delete it there. When a preparation failed, the card names the
+  reason and Prepare brief tries again.
+
 - **Live tips: the "moved on" rule now checks meaning, not only words (PB-139).** The rule that hides a late tip
   when the talk has moved to another topic (still off by default, `rules/diet.yaml > moved_on`) used to treat the same
   subject in other words ("Let us talk about money" after a pricing tip) as a new topic. Now, before it hides a tip,

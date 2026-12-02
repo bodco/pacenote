@@ -466,7 +466,22 @@ extension HomeView {
                 }
                 if !history.visible.isEmpty { VButton(L("home.allPast"), kind: .link, height: VM.buttonInline) { nav.open(.pastCalls) } }
             }
-            if rs.isEmpty { vText(L("home.recent.empty")) }
+            let missedRows = f.showsMine ? recentMissed : []      // PB-163
+            ForEach(missedRows, id: \.id) { m in
+                Button { UpcomingPages.open(m) } label: {
+                    VRow(title: m.effectiveTitle, sub: [HomeRecentRow.day(m.callDate), L("home.missed.sub")].joined(separator: " · ")) {
+                        VChip(text: L("home.tag.missed"), kind: .state(HomeTag.notReady.chipState), small: true)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).help(L("home.missed.help"))
+                .contextMenu {
+                    Button(L("home.missed.open")) { UpcomingPages.open(m) }
+                    Divider()
+                    Button(L("home.missed.delete")) { UpNext.shared.remove(m) }
+                }
+            }
+            if rs.isEmpty && missedRows.isEmpty { vText(L("home.recent.empty")) }
             ForEach(Array(rs.enumerated()), id: \.offset) { _, row in
                 switch row {
                 case .left(let r): volyaRecentRow(r)

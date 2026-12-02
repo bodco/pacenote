@@ -617,7 +617,7 @@ struct HomeView: View {
         case .ready: return fresh?.stale == true ? fresh!.line : L("home.brief.ready")
         case .preparing: return L("home.check.preparing", ["p": "\(Int(runner.progress * 100))"])
         case .queued: return L("badge.queued")
-        case .failed: return L("badge.failed")
+        case .failed: return r.model?.prepFailReason.map { L("home.prepFailedWhy", ["why": $0]) } ?? L("badge.failed")      // PB-163
         case .noBrief: return L("home.recordsOnly")
         case .live: return L("home.hero.inProgress")
         default: return L("home.hero.takes")
@@ -1260,6 +1260,11 @@ struct HomeView: View {
         return RecentData(projects: projects, filter: f, rows: rs)
     }
 
+    /// PB-163: calls missed in the last 2 days, at most 3, shown at the top of Recent calls (All past calls lists all of them).
+    var recentMissed: [StartCallModel] {
+        Array(upnext.missed.filter { $0.callDate > Date().addingTimeInterval(-2 * 86400) }.prefix(3))
+    }
+
     var recentCalls: some View {
         let rd = recentData
         let (projects, f, rs) = (rd.projects, rd.filter, rd.rows)
@@ -1288,7 +1293,9 @@ struct HomeView: View {
                 if !history.visible.isEmpty { HomeLink(L("home.allPast")) { nav.open(.pastCalls) } }
             }
             .padding(.bottom, 8)
-            if rs.isEmpty {
+            let missedRows = f.showsMine ? recentMissed : []      // PB-163
+            ForEach(missedRows, id: \.id) { m in MissedCallRow(m: m) }
+            if rs.isEmpty && missedRows.isEmpty {
                 Text(L("home.recent.empty")).font(t.homeText(14)).foregroundStyle(PN.C.text3).padding(.vertical, 10)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .overlay(alignment: .top) { Rectangle().fill(PN.C.rule).frame(height: 1) }
@@ -1533,6 +1540,7 @@ struct RecentCard: View {
 /// and the state of its notes; on hover Summary, Follow-up and Series.
 struct PastCallsView: View {
     @ObservedObject var history = CallHistory.shared
+    @ObservedObject var upnext = UpNext.shared      // PB-163: missed calls
     @AppStorage("callFilterOrg") var filterOrg = ""          // 0.17.0 (B6b, D39)
     @AppStorage("callFilterProject") var filterProject = ""
     @ObservedObject private var acct = PacenoteAccount.shared
@@ -1588,7 +1596,13 @@ struct PastCallsView: View {
                         .padding(.horizontal, PageMetrics.side).padding(.bottom, 10)
                     }
                     VStack(alignment: .leading, spacing: 22) {
-                        if shown.isEmpty { Text(L("past.none")).font(t.homeText(15)).foregroundStyle(PN.C.text3).pageRow(10) }
+                        if shown.isEmpty && upnext.missed.isEmpty { Text(L("past.none")).font(t.homeText(15)).foregroundStyle(PN.C.text3).pageRow(10) }
+                        if filterOrg.isEmpty && filterProject.isEmpty && find.isEmpty && !upnext.missed.isEmpty {      // PB-163
+                            VStack(alignment: .leading, spacing: 0) {
+                                PageSectionHead(title: L("home.tag.missed"), count: "\(upnext.missed.count)")
+                                ForEach(upnext.missed, id: \.id) { m in MissedCallRow(m: m) }
+                            }
+                        }
                         ForEach(groups, id: \.0) { g in
                             VStack(alignment: .leading, spacing: 0) {
                                 PageSectionHead(title: g.0, count: "\(g.1.count)")

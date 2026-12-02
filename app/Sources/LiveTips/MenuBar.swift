@@ -738,6 +738,10 @@ final class StartCallModel: ObservableObject {
     /// The base path of this call's finished preparation (<root>/live/prep-...), set when it is ready.
     @Published var prepBase: String?
     @Published var prepFailed = false
+    /// PB-163: why the last preparation failed, one line without secrets (nil: unknown or not failed).
+    var prepFailReason: String?
+    /// PB-163: the calendar end of this call; nil for a call set up by hand (UpNextWindow takes a fallback length).
+    var callEnd: Date?
     /// 2026-10-27 (owner, calendars): the calendar event this call is, its series, and where the settings came from.
     @Published var calEventID: String?
     var seriesKey: String?
