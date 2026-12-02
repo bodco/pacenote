@@ -18,8 +18,15 @@ final class CallSyncService: ObservableObject {
     /// PB-164 (fix round 2): a toggle bumps the call's generation, so a background read started before it cannot
     /// overwrite the toggled state; the toggles read, change and write the file on one serial queue.
     private var stateGen: [String: Int] = [:]
-    private static let stateQueue = DispatchQueue(label: "pacenote.callsync.state", qos: .userInitiated)
+    private static var stateQueue: DispatchQueue { CallSync.stateQueue }
+    /// PB-164 (fix round 3): a sync asked for while the call was busy (a toggle during a sync) runs once it ends.
+    private var syncAgain = Set<String>()
     private var started = false
+
+    /// Runs `work` on the state queue and returns its result to the caller (the main actor).
+    private func onStateQueue<T>(_ work: @escaping () -> T) async -> T {
+        await withCheckedContinuation { c in Self.stateQueue.async { c.resume(returning: work()) } }
+    }
 
     func cachedState(for transcript: String) -> CallSync.State? {
         if let entry = stateCache[transcript] {
@@ -177,9 +184,10 @@ final class CallSyncService: ObservableObject {
         let path = CallSync.statePath(transcript: t)
         guard CallSync.State.load(path)?.callID.isEmpty == false else { return 0 }
         running.insert(t)
-        defer { running.remove(t) }
+        defer { running.remove(t); if syncAgain.remove(t) != nil { sync(t) } }
         do {
             guard var st = CallSync.State.load(path) else { return 0 }
+            let started = st
             let (d, c) = try await PacenoteAccount.shared.api("GET", "/v1/calls/" + st.callID + CallSync.orgQuery(orgID))
             if c == 404 || c == 410 { return 0 }          // gone: the next PUT says so
             guard c == 200, let call = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return nil }
@@ -193,7 +201,11 @@ final class CallSyncService: ObservableObject {
             let tasks = changes.filter { $0.part == "tasks" }
             if !tasks.isEmpty { applyTasks(tasks, transcript: t, me: me.userID, myNames: names, alias: cfg.nameAliases.first ?? "") }
             CallSync.adopt(changes, me: me.userID, myNames: names, state: &st)
-            st.save(path)
+            // PB-164 (fix round 3): written with the PM's latest Private and Don't sync, on the state queue
+            let final = st
+            let r = await onStateQueue { CallSync.commit(final, path: path, started: started) }
+            guard let saved = r.saved else { return nil }
+            cacheState(saved, for: t)
             return changes.count
         } catch {
             if !(error is PacenoteAccountError) { AnalyticsTracker.shared.error("sync", Analytics.errorCode(error), provider: "pacenote") }   // 0.19.0 (S4)
@@ -230,18 +242,27 @@ final class CallSyncService: ObservableObject {
 
     private func remember(meta: [String: String], transcript t: String) {
         let p = CallSync.statePath(transcript: t)
-        var st = CallSync.State.load(p) ?? CallSync.State()
-        st.meta.merge(meta) { _, new in new }
-        // 0.17.0 (B6b, D36): the call's organization is where new calls go when it ends (or where its project is
-        // linked), and stays so; a project's "private by default" marks it private when the organization allows that
-        if let me = PacenoteAccount.shared.me, st.orgID.isEmpty, st.callID.isEmpty {
-            let proj = PyTool.project(of: t).project
-            st.orgID = PacenoteServer.orgForCall(stored: "", onServer: false, linkedOrg: proj?.homeOrg ?? "", me: me)
-            if proj?.privateByDefault == true, PacenoteServer.privateAllowed(me.org(st.orgID), alreadyPrivate: false) { st.isPrivate = true }
+        let me = PacenoteAccount.shared.me
+        let proj = PyTool.project(of: t).project
+        // PB-164 (fix round 3): read, changed and written on the state queue, in order with the toggles and the syncs
+        Self.stateQueue.async {
+            var st = CallSync.State.load(p) ?? CallSync.State()
+            st.meta.merge(meta) { _, new in new }
+            // 0.17.0 (B6b, D36): the call's organization is where new calls go when it ends (or where its project is
+            // linked), and stays so; a project's "private by default" marks it private when the organization allows that
+            if let me, st.orgID.isEmpty, st.callID.isEmpty {
+                st.orgID = PacenoteServer.orgForCall(stored: "", onServer: false, linkedOrg: proj?.homeOrg ?? "", me: me)
+                if proj?.privateByDefault == true, PacenoteServer.privateAllowed(me.org(st.orgID), alreadyPrivate: false) { st.isPrivate = true }
+            }
+            guard !meta.isEmpty || !st.orgID.isEmpty else { return }
+            let saved = st.save(p) ? st : nil
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let saved else { AppLog.app("sync: call state not saved"); return }
+                    self.cacheState(saved, for: t)       // the queue's results reach main in its order
+                }
+            }
         }
-        guard !meta.isEmpty || !st.orgID.isEmpty else { return }
-        st.save(p)
-        cacheState(st, for: t)
     }
 
     /// 0.17.0 (B6b): the organization of a call as the Mac knows it ("" for a call that never went to the server:
@@ -285,12 +306,19 @@ final class CallSyncService: ObservableObject {
         if var st = stateCache[t]?.state { change(&st); cacheState(st, for: t) }
         let p = CallSync.statePath(transcript: t)
         Self.stateQueue.async {
-            var st = CallSync.State.load(p) ?? CallSync.State()
-            change(&st)
-            st.save(p)
-            let saved = st
+            let r = CallSync.update(p, change)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
+                    guard let saved = r.saved else {
+                        // PB-164 (fix round 3): not written: the switch goes back to what is on disk, nothing is sent
+                        AppLog.app("sync: call state not saved")
+                        if self.stateGen[t, default: 0] == gen {
+                            var shown = r.onDisk ?? CallSync.State()
+                            shown.error = L("sync.saveFailed")
+                            self.cacheState(shown, for: t)
+                        }
+                        return
+                    }
                     if self.stateGen[t, default: 0] == gen { self.cacheState(saved, for: t) }
                     then()
                 }
@@ -325,15 +353,17 @@ final class CallSyncService: ObservableObject {
     }
 
     func sync(_ t: String) {
-        guard !running.contains(t), let p = project(for: t) else { return }
+        if running.contains(t) { syncAgain.insert(t); return }     // PB-164 (fix round 3): runs once this one ends
+        guard let p = project(for: t) else { return }
         running.insert(t)
         Task {
             let exists = await Task.detached(priority: .utility) { FileManager.default.fileExists(atPath: t) }.value
-            guard exists else { running.remove(t); return }
+            guard exists else { running.remove(t); syncAgain.remove(t); return }
             let path = CallSync.statePath(transcript: t)
             let before = await Task.detached(priority: .utility) { CallSync.State.load(path) }.value
             let t0 = Date()
-            await run(t, project: p); running.remove(t)
+            let again = await run(t, project: p); running.remove(t)
+            if syncAgain.remove(t) != nil || again { sync(t) }
             let after = await Task.detached(priority: .utility) { CallSync.State.load(path) }.value
             if let a = after { cacheState(a, for: t) }
             guard let a = after, a.hashes != before?.hashes || (!a.error.isEmpty && a.error != before?.error) else { return }
@@ -363,26 +393,39 @@ final class CallSyncService: ObservableObject {
         let path = CallSync.statePath(transcript: t)
         guard let st = CallSync.State.load(path), CallSync.canDelete(st), !running.contains(t) else { return nil }
         running.insert(t)
-        defer { running.remove(t) }
+        defer { running.remove(t); if syncAgain.remove(t) != nil { sync(t) } }
         do {
             let me = await PacenoteAccount.shared.meNow()
             let home = me?.org(st.orgID)?.isPersonal ?? true
             let (d, c) = try await PacenoteAccount.shared.api("DELETE", "/v1/calls/" + st.callID + CallSync.orgQuery(home ? "" : st.orgID))
             let (next, err) = CallSync.afterDelete(st, status: c, problem: Self.problemText(d, c))
-            next.save(path)
-            cacheState(next, for: t)
+            // PB-164 (fix round 3): written with the PM's latest Private and Don't sync, on the state queue
+            let r = await onStateQueue { CallSync.commit(next, path: path, started: st) }
+            guard let saved = r.saved else { return L("sync.saveFailed") }
+            cacheState(saved, for: t)
             return err
         } catch {
             return error.localizedDescription
         }
     }
 
-    private func run(_ t: String, project p: Project) async {
+    /// PB-164 (fix round 3): the end of a sync is written on the state queue with the PM's latest Private and Don't
+    /// sync (CallSync.commit), so a toggle made during the network waits is kept. Returns true when such a toggle
+    /// came, so the call is sent again with it.
+    private func run(_ t: String, project p: Project) async -> Bool {
         let path = CallSync.statePath(transcript: t)
-        var st = CallSync.State.load(path) ?? CallSync.State()
-        guard !st.skip, !st.deletedElsewhere, !st.removed else { return }
+        var st = await onStateQueue { CallSync.State.load(path) } ?? CallSync.State()
+        guard !st.skip, !st.deletedElsewhere, !st.removed else { return false }
         if st.clientCallID.isEmpty { st.clientCallID = CallSync.clientCallID(device: Self.deviceKey, transcript: t) }
-        defer { st.save(path) }
+        let started = st
+        await push(t, project: p, state: &st)
+        let final = st
+        let r = await onStateQueue { CallSync.commit(final, path: path, started: started) }
+        if let saved = r.saved { cacheState(saved, for: t) } else { AppLog.app("sync: call state not saved") }
+        return r.choicesChanged && !(r.saved?.skip ?? true)
+    }
+
+    private func push(_ t: String, project p: Project, state st: inout CallSync.State) async {
         do {
             // 0.17.0 (B6b, D36): the call's organization and privacy
             let me = await PacenoteAccount.shared.meNow()

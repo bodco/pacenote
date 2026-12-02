@@ -3843,6 +3843,7 @@
  "proj.org.private": "New calls are private",
  "proj.org.privateSub": "Your team lead and leadership see only that a call happened and how long it was.",
  "sync.private.off": "Not synced: private calls are off in {org}. Turn Private off or keep this call off the server.",
+ "sync.saveFailed": "Could not save this change on the Mac. Check that the project folder is available and try again.",
  "prep.err.claudeOld": "Claude Code {v} is too old for a safe preparation: Pacenote needs {min} or newer. Update it (Terminal: claude update) and try again.",
  "proj.org.move": "Move...",
  "proj.org.move.help": "Move this project with its calls to another organization",

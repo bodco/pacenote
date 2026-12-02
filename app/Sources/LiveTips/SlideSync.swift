@@ -14,6 +14,8 @@ final class SlideSync {
     var app: String?
     var map: [Int: Int] = [:]      // 0.9.7: show slide number -> deck slide number (hidden slides left out)
     var mapFor = ""
+    var mapLoading = false          // PB-164 (fix round 3): deck.json is being read on ioQueue
+    var mapRetry = Date.distantPast
 
     private static let keynote = "com.apple.iWork.Keynote", powerpoint = "com.microsoft.Powerpoint"
 
@@ -55,12 +57,27 @@ extension PrompterController {
     }
 
     /// The deck's slide number for the show's slide number: deck.json `src` when the deck has hidden slides.
+    /// PB-164 (fix round 3): deck.json is read on ioQueue (at most once per 2 s while it has no map, as the deck may
+    /// come during the call); until it is read the show's number is used as is, as for a deck without hidden slides.
     func deckNumber(_ show: Int) -> Int? {
-        if slideSync.mapFor != stem || slideSync.map.isEmpty {
-            slideSync.mapFor = stem; slideSync.map = [:]
-            if let d = FileManager.default.contents(atPath: CallLayout.sidecar(stem, ".deck.json")),
-               let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any], let slides = o["slides"] as? [[String: Any]] {
-                for s in slides { if let n = TalkMerge.num(s) { slideSync.map[(s["src"] as? Int) ?? n] = n } }
+        if slideSync.mapFor != stem || (slideSync.map.isEmpty && !slideSync.mapLoading && Date() >= slideSync.mapRetry) {
+            if slideSync.mapFor != stem { slideSync.mapFor = stem; slideSync.map = [:] }
+            slideSync.mapLoading = true
+            slideSync.mapRetry = Date().addingTimeInterval(2)
+            let st = stem, path = CallLayout.sidecar(stem, ".deck.json")
+            ioQueue.async { [weak self] in
+                var map: [Int: Int] = [:]
+                if let d = FileManager.default.contents(atPath: path),
+                   let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any], let slides = o["slides"] as? [[String: Any]] {
+                    for s in slides { if let n = TalkMerge.num(s) { map[(s["src"] as? Int) ?? n] = n } }
+                }
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        guard let self else { return }
+                        self.slideSync.mapLoading = false
+                        if self.slideSync.mapFor == st { self.slideSync.map = map }
+                    }
+                }
             }
         }
         if slideSync.map.isEmpty { return show }

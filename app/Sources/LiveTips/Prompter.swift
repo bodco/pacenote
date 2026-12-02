@@ -71,6 +71,8 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
     var transcriptPath = ""
     var speakersMtime: Date?
     var briefMtime: Date?
+    /// PB-164 (fix round 3): preparation edits being written on ioQueue; the tick does not push the file back meanwhile.
+    var briefWrites = 0
     /// <transcript stem> (without .md): the call's files share it.
     var stem: String { transcriptPath.hasSuffix(".md") ? String(transcriptPath.dropLast(3)) : transcriptPath }
     var lastPrep = ""
@@ -339,7 +341,8 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
 
                 self.pushTranscript(transcriptLines, replaced: transcriptReplaced, translations: translationEvents)
 
-                if let b = newBriefPayload {
+                // PB-164 (fix round 3): the PM's own edit (still being written, or already known) is not pushed back
+                if let b = newBriefPayload, self.briefWrites == 0, b.mtime != self.briefMtime {
                     self.briefMtime = b.mtime
                     let f = DateFormatter(); f.dateFormat = "HH:mm"
                     if let d = try? JSONSerialization.data(withJSONObject: ["text": b.text, "at": f.string(from: b.mtime)]),
@@ -531,12 +534,12 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
             guard let text = message.body as? String,
                   !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   !args.inbox.isEmpty else { return }
-            appendLine(jsonLine(["t": nowHMS(), "text": text]), to: args.inbox)
-            if args.demo, !args.tips.isEmpty {
-                appendLine(jsonLine(["t": nowHMS(), "kind": "answer", "level": "info", "q": text,
-                                     "gist": L("tw.demoQ"),
-                                     "phrase": L("tw.demoA")]),
-                           to: args.tips)
+            // PB-164 (fix round 3): every inbox line of the window goes through ioQueue, so they stay in order
+            let inbox = args.inbox, tipsFile = args.demo ? args.tips : ""
+            let demo = jsonLine(["t": nowHMS(), "kind": "answer", "level": "info", "q": text, "gist": L("tw.demoQ"), "phrase": L("tw.demoA")])
+            ioQueue.async {
+                appendLine(jsonLine(["t": nowHMS(), "text": text]), to: inbox)
+                if !tipsFile.isEmpty { appendLine(demo, to: tipsFile) }
             }
         case "usage":       // 0.8.7 (M): checked against rules/usage.yaml; anything else is dropped
             if let d = message.body as? [String: Any], let e = d["e"] as? String { UsageLog.log(e, (d["p"] as? [String: Any]) ?? [:]) }
@@ -601,36 +604,62 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
             // 2026-10-28 (owner): a card or an On me line corrected in the window. Kept next to the transcript
             // (<stem>.edits.jsonl, read by the Notion wrap-up as true), a prepared card is changed in <stem>.cards.json,
             // and the tips engine and the skill see it in the inbox.
+            // PB-164 (fix round 3): written on ioQueue, in order with the preparation edits
             guard let d = message.body as? [String: Any], !transcriptPath.isEmpty else { return }
             var rec = d; rec["at"] = nowHMS()
-            appendLine(jsonLine(rec), to: CallLayout.sidecar(stem, ".edits.jsonl"))
+            let st = stem, inbox = args.inbox
             let (ct, cp) = Self.callNames()
-            EditLog.add(kind: "card_" + ((d["action"] as? String) ?? "edit"), title: ct, project: cp, file: stem, fields: d)
-            if let card = d["card"] as? String, !card.isEmpty { updatePreparedCard(card, d) }
-            if !args.inbox.isEmpty {
-                let after = (d["after"] as? [String: Any]).flatMap { try? JSONSerialization.data(withJSONObject: $0) }.flatMap { String(data: $0, encoding: .utf8) } ?? ""
-                appendLine(jsonLine(["t": nowHMS(), "kind": "setting", "key": "card_edit",
-                                     "value": "\(d["action"] ?? "edit") \(d["kind"] ?? "") \(after)"]), to: args.inbox)
+            ioQueue.async {
+                appendLine(jsonLine(rec), to: CallLayout.sidecar(st, ".edits.jsonl"))
+                EditLog.add(kind: "card_" + ((d["action"] as? String) ?? "edit"), title: ct, project: cp, file: st, fields: d)
+                if let card = d["card"] as? String, !card.isEmpty { Self.updatePreparedCard(card, d, stem: st) }
+                if !inbox.isEmpty {
+                    let after = (d["after"] as? [String: Any]).flatMap { try? JSONSerialization.data(withJSONObject: $0) }.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+                    appendLine(jsonLine(["t": nowHMS(), "kind": "setting", "key": "card_edit",
+                                         "value": "\(d["action"] ?? "edit") \(d["kind"] ?? "") \(after)"]), to: inbox)
+                }
             }
         case "prepdoc":
             // The PM corrected the preparation in the Preparation pane: saved over <stem>.brief.md (the first version is kept).
+            // PB-164 (fix round 3): the copy, the read, the write and the logs run on ioQueue (a project on Drive can
+            // make each of them wait); the window learns the new mtime only after the write succeeded.
             guard let text = message.body as? String, !transcriptPath.isEmpty else { return }
-            let bp = CallLayout.sidecar(stem, ".brief.md"), orig = CallLayout.sidecar(stem, ".brief.orig.md")
-            if FileManager.default.fileExists(atPath: bp), !FileManager.default.fileExists(atPath: orig) { try? FileManager.default.copyItem(atPath: bp, toPath: orig) }
-            let old = (try? String(contentsOfFile: bp, encoding: .utf8)) ?? ""
-            try? text.write(toFile: bp, atomically: true, encoding: .utf8)
+            let st = stem, inbox = args.inbox
+            let bp = CallLayout.sidecar(st, ".brief.md"), orig = CallLayout.sidecar(st, ".brief.orig.md")
             let (ct, cp) = Self.callNames()
-            EditLog.addBriefEdit(title: ct, project: cp, file: stem, before: old, after: text, when: "during the call")
-            briefMtime = (try? FileManager.default.attributesOfItem(atPath: bp))?[.modificationDate] as? Date
-            if !args.inbox.isEmpty {
-                appendLine(jsonLine(["t": nowHMS(), "kind": "setting", "key": "brief_edited", "value": "on"]), to: args.inbox)
-                appendLine(jsonLine(["t": nowHMS(), "text": "refresh context"]), to: args.inbox)   // the tips engine reloads it now
+            briefWrites += 1
+            ioQueue.async { [weak self] in
+                let fm = FileManager.default
+                if fm.fileExists(atPath: bp), !fm.fileExists(atPath: orig) { try? fm.copyItem(atPath: bp, toPath: orig) }
+                let old = (try? String(contentsOfFile: bp, encoding: .utf8)) ?? ""
+                var mtime: Date?
+                do {
+                    try text.write(toFile: bp, atomically: true, encoding: .utf8)
+                    mtime = (try? fm.attributesOfItem(atPath: bp))?[.modificationDate] as? Date
+                    EditLog.addBriefEdit(title: ct, project: cp, file: st, before: old, after: text, when: "during the call")
+                    if !inbox.isEmpty {
+                        appendLine(jsonLine(["t": nowHMS(), "kind": "setting", "key": "brief_edited", "value": "on"]), to: inbox)
+                        appendLine(jsonLine(["t": nowHMS(), "text": "refresh context"]), to: inbox)   // the tips engine reloads it now
+                    }
+                } catch {
+                    AppLog.app("tips window: preparation edit not saved")
+                }
+                let saved = mtime
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.briefWrites -= 1
+                    if let m = saved, self.stem == st { self.briefMtime = m }
+                }
             }
         case "rename":
             // 2026-10-27 (owner): rename the call while it runs (a title typed in a hurry).
             guard let v = (message.body as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !v.isEmpty else { return }
             let (oldTitle, cp) = Self.callNames()
-            if oldTitle != v { EditLog.add(kind: "rename", title: v, project: cp, file: stem, fields: ["before": oldTitle, "after": v]) }
+            let st = stem, inbox = args.inbox
+            ioQueue.async {      // PB-164 (fix round 3): the logs are written off the main thread, in order
+                if oldTitle != v { EditLog.add(kind: "rename", title: v, project: cp, file: st, fields: ["before": oldTitle, "after": v]) }
+                if !inbox.isEmpty { appendLine(jsonLine(["t": nowHMS(), "kind": "setting", "key": "title", "value": v]), to: inbox) }
+            }
             let tp = transcriptPath
             MainActor.assumeIsolated {
                 CallEngine.shared.callRequest["title"] = v; CallEngine.shared.renamed = v
@@ -638,7 +667,6 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
             }
             window.title = v                 // Pacenote 0.8: the call's name, no product prefix
             push("window.LiveTips && LiveTips.rename(" + jsString(v) + ")")
-            if !args.inbox.isEmpty { appendLine(jsonLine(["t": nowHMS(), "kind": "setting", "key": "title", "value": v]), to: args.inbox) }
         case "pref":
             // Window settings remembered across calls (opacity, text size, proactive, language...).
             guard let d = message.body as? [String: Any], let k = d["k"] as? String else { return }
@@ -661,11 +689,12 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
                 UserDefaults.standard.set(prefs, forKey: "prompterPrefs")
             }
             guard !args.inbox.isEmpty else { return }
-            appendLine(jsonLine(["t": nowHMS(), "kind": "setting", "key": key, "value": d["value"] ?? NSNull()]),
-                       to: args.inbox)
-            if key.hasPrefix("speaker_"), let v = d["value"] as? String {   // who is who: corrections too (EditLog)
-                let (ct, cp) = Self.callNames()
-                EditLog.add(kind: key, title: ct, project: cp, file: stem, fields: ["value": v])
+            let inbox = args.inbox, st = stem, (ct, cp) = Self.callNames()
+            ioQueue.async {      // PB-164 (fix round 3): written off the main thread, in order with the other edits
+                appendLine(jsonLine(["t": nowHMS(), "kind": "setting", "key": key, "value": d["value"] ?? NSNull()]), to: inbox)
+                if key.hasPrefix("speaker_"), let v = d["value"] as? String {   // who is who: corrections too (EditLog)
+                    EditLog.add(kind: key, title: ct, project: cp, file: st, fields: ["value": v])
+                }
             }
         default:
             break
@@ -674,7 +703,7 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
 
     /// A prepared card corrected or removed in the window: the same change in <stem>.cards.json, so it fires corrected
     /// (or not at all) for the rest of the call.
-    func updatePreparedCard(_ id: String, _ d: [String: Any]) {
+    static func updatePreparedCard(_ id: String, _ d: [String: Any], stem: String) {
         let path = CallLayout.sidecar(stem, ".cards.json")
         guard let data = FileManager.default.contents(atPath: path),
               var cards = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]],
@@ -916,10 +945,20 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
         pushProject()
         let folder = CallLayout.liveFolder(of: transcriptPath), file = transcriptPath
         let target = Self.callTarget()
+        // PB-164 (fix round 3): the call's CRM link (<stem>.crm.json) is read on ioQueue, not on the timer's main thread
+        let crmPath = CallLayout.sidecar(stem, ".crm.json")
+        ioQueue.async { [weak self] in
+            let crm = FileManager.default.contents(atPath: crmPath)
+            DispatchQueue.main.async { self?.pushOnYou(folder: folder, file: file, target: target, crm: crm) }
+        }
+    }
+
+    private func pushOnYou(folder: String, file: String, target: String?, crm: Data?) {
+        guard file == transcriptPath else { return }       // the window moved on to another call meanwhile
         let payload: [String: Any] = MainActor.assumeIsolated {
             NotionTasks.shared.keepFresh()
             var p = NotionTasks.shared.callPayload(folder: folder, target: target, callFile: file)
-            HubSpotTasks.shared.merge(into: &p, callFile: file)       // PB-17: the HubSpot group
+            HubSpotTasks.shared.merge(into: &p, callFile: file, crm: crm)       // PB-17: the HubSpot group
             return p
         }
         guard let d = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]), let js = String(data: d, encoding: .utf8),
@@ -1106,9 +1145,11 @@ extension PrompterController {
             guard let text = d["text"] as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
             MainActor.assumeIsolated {
                 // the correction always reaches the engine at once; the new prep is a second step that may not start
-                appendLine(jsonLine(["kind": "context_correction", "text": text, "t": nowHMS()]), to: args.inbox)
+                // PB-164 (fix round 3): on ioQueue, in order with the window's other inbox lines
+                let inbox = args.inbox
+                ioQueue.async { appendLine(jsonLine(["kind": "context_correction", "text": text, "t": nowHMS()]), to: inbox) }
                 if let error = LivePrep.start(correction: text) {
-                    appendLine(jsonLine(["kind": "context_restore_agenda", "t": nowHMS()]), to: args.inbox)
+                    ioQueue.async { appendLine(jsonLine(["kind": "context_restore_agenda", "t": nowHMS()]), to: inbox) }
                     push("window.toastMsg && window.toastMsg(" + jsString(L("liveprep.correctedNoPrep", ["error": error])) + ")")
                 } else {
                     push("window.setPrep && window.setPrep({state:'running',progress:0})")

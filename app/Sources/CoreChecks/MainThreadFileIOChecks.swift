@@ -399,6 +399,131 @@ func mainThreadFileIOPB164() {
         let draftSrc = readSource("MeetingSheetDraft.swift")
         expect(draftSrc.contains("hasEarlier: preload.map { $0.earlier != nil }"), "PB-164 r2: the suggested preset uses the preloaded earlier sheet")
     }
+
+    // 9. PB-164 fix round 3: the tips window's preparation edit and the On me timer path (pushOnYou > HubSpot merge)
+    do {
+        let pSrc = readSource("Prompter.swift")
+        /// One `case "...":` of the web view's message switch, up to the next case, as main-thread code.
+        func caseCode(_ name: String) -> String {
+            guard let r = pSrc.range(of: "case \"\(name)\":") else { expect(false, "PB-164 r3: no case \(name)"); return "" }
+            let rest = pSrc[r.upperBound...]
+            let end = rest.range(of: "\n        case \"")?.lowerBound ?? rest.endIndex
+            return extractMainThreadCode(in: "CASE {" + rest[..<end] + "}", from: "CASE {")
+        }
+        let prepdoc = caseCode("prepdoc")
+        expect(prepdoc.contains("ioQueue.async") || prepdoc.contains("/*bg*/"), "PB-164 r3: prepdoc writes on ioQueue")
+        let r3Forbidden = forbidden + ["contentsOfFile", ".write(toFile:", "appendLine(", "EditLog.add", "attributesOfItem", "copyItem(",
+                                       "CRMLink.load(", "CRMTasks.callLink(base:", ".refs(callFile:", "contents(atPath:"]
+        let r3Checks: [(code: String, label: String)] = [
+            (prepdoc, "PrompterController prepdoc"),
+            (caseCode("cardedit"), "PrompterController cardedit"),
+            (caseCode("rename"), "PrompterController rename"),
+            (caseCode("setting"), "PrompterController setting"),
+            (caseCode("ask"), "PrompterController ask"),
+            (extractMainThreadCode(in: readSource("SlideSync.swift"), from: "func deckNumber(_ show: Int)"), "PrompterController.deckNumber (tick > pollSlides)"),
+            (extractMainThreadCode(in: pSrc, from: "func pushOnYou() {"), "PrompterController.pushOnYou"),
+            (extractMainThreadCode(in: pSrc, from: "private func pushOnYou(folder:"), "PrompterController.pushOnYou(folder:)"),
+            (extractMainThreadCode(in: readSource("HubSpotTasks.swift"), from: "func merge(into payload"), "HubSpotTasks.merge"),
+        ]
+        for c in r3Checks {
+            expect(!c.code.isEmpty, "PB-164 r3 guard: extracted \(c.label)")
+            for bad in r3Forbidden where c.code.contains(bad) {
+                expect(false, "PB-164 r3 guard: \(c.label) must not call '\(bad)' on the main thread")
+            }
+        }
+        // the tick does not push the PM's own edit back while it is being written or once its mtime is known
+        expect(pSrc.contains("if let b = newBriefPayload, self.briefWrites == 0, b.mtime != self.briefMtime"),
+               "PB-164 r3: the tick skips the preparation the PM just saved")
+        // the sync service writes the end of a sync, a pull and a delete through CallSync.commit, never its own copy
+        let svc = readSource("CallSyncService.swift")
+        for (marker, label) in [("private func run(_ t: String, project p: Project) async -> Bool", "run"),
+                                ("private func merge(_ t: String, orgID: String", "merge"),
+                                ("func deleteFromServer(_ t: String) async -> String?", "deleteFromServer")] {
+            let code = extractMainThreadCode(in: svc, from: marker)
+            expect(code.contains("CallSync.commit("), "PB-164 r3: CallSyncService.\(label) ends through CallSync.commit")
+            expect(!code.contains(".save(path)"), "PB-164 r3: CallSyncService.\(label) does not write its own copy")
+        }
+        let syncCode = extractMainThreadCode(in: svc, from: "func sync(_ t: String) {")
+        expect(syncCode.contains("syncAgain.insert(t)"), "PB-164 r3: a sync asked for during a sync is kept for later")
+    }
+    }
+
+    // 10. PB-164 fix round 3: a sync suspended on the network keeps Private / Don't sync changed meanwhile
+    do {
+        func runSuspended(path p: String, toggle: @escaping (inout CallSync.State) -> Void,
+                          finish: @escaping (CallSync.State, CallSync.State) -> Void) {
+            let started = DispatchSemaphore(value: 0), resume = DispatchSemaphore(value: 0), done = DispatchSemaphore(value: 0)
+            Thread {
+                let snapshot = CallSync.State.load(p) ?? CallSync.State()     // the sync's copy before its request
+                var runCopy = snapshot
+                started.signal()
+                resume.wait()                                                // the request is suspended here
+                runCopy.callID = "call-1"; runCopy.hashes["call"] = "h1"     // what the server answered
+                finish(runCopy, snapshot)
+                done.signal()
+            }.start()
+            started.wait()
+            let t = CallSync.stateQueue.sync { CallSync.update(p, toggle) }  // the PM's switch while it waits
+            expect(t.saved != nil, "PB-164 r3: the toggle is written")
+            resume.signal()
+            done.wait()
+        }
+        // before the fix: the sync wrote its whole copy, and Private came back off
+        let oldPath = tmp.appendingPathComponent("sync-old.state.json").path
+        CallSync.State().save(oldPath)
+        runSuspended(path: oldPath, toggle: { $0.isPrivate = true }) { st, _ in st.save(oldPath) }
+        expect(CallSync.State.load(oldPath)?.isPrivate == false, "PB-164 r3: the old whole-copy write loses Private (the bug)")
+        // after: the end of the sync goes through CallSync.commit on the state queue
+        let newPath = tmp.appendingPathComponent("sync-new.state.json").path
+        CallSync.State().save(newPath)
+        var changed = false
+        runSuspended(path: newPath, toggle: { $0.isPrivate = true }) { st, started in
+            changed = CallSync.stateQueue.sync { CallSync.commit(st, path: newPath, started: started) }.choicesChanged
+        }
+        let kept = CallSync.State.load(newPath)
+        expect(kept?.isPrivate == true, "PB-164 r3: Private set during the sync is kept")
+        expect(kept?.callID == "call-1" && kept?.hashes["call"] == "h1", "PB-164 r3: what the sync learned is kept too")
+        expect(changed, "PB-164 r3: the sync reports the change, so the call is sent again as private")
+        // Don't sync during the sync, and the details written at the call's end
+        let skipPath = tmp.appendingPathComponent("sync-skip.state.json").path
+        CallSync.State().save(skipPath)
+        runSuspended(path: skipPath, toggle: { $0.skip = true; $0.meta["call_type"] = "sales" }) { st, started in
+            _ = CallSync.stateQueue.sync { CallSync.commit(st, path: skipPath, started: started) }
+        }
+        let sk = CallSync.State.load(skipPath)
+        expect(sk?.skip == true && sk?.meta["call_type"] == "sales" && sk?.callID == "call-1",
+               "PB-164 r3: Don't sync and the call's details set during the sync are kept")
+        // no toggle: nothing to send again
+        var unchanged = CallSync.State(); unchanged.callID = "x"
+        let same = CallSync.stateQueue.sync { CallSync.commit(unchanged, path: newPath, started: kept ?? CallSync.State()) }
+        expect(!same.choicesChanged && same.saved != nil, "PB-164 r3: an untouched call is not sent again")
+        // a write that fails is reported, not shown as saved
+        let bad = tmp.appendingPathComponent("no-such-folder/x.state.json").path
+        let f = CallSync.update(bad) { $0.isPrivate = true }
+        expect(f.saved == nil && f.onDisk == nil, "PB-164 r3: a failed toggle write returns no saved state")
+        expect(!CallSync.State().save(bad), "PB-164 r3: State.save reports a failed write")
+    }
+
+    // 11. PB-164 fix round 3: config.json there but not readable for a moment keeps the last good config
+    do {
+        AppConfig.resetCache()
+        defer { AppConfig.resetCache() }
+        let u = tmp.appendingPathComponent("transient-config.json")
+        var c = AppConfig(); c.uiLanguage = "uk"
+        try! JSONEncoder().encode(c).write(to: u, options: .atomic)
+        expect(AppConfig.load(from: u).uiLanguage == "uk", "PB-164 r3: config read")
+        var c2 = c; c2.uiLanguage = "en"; c2.workRoot = "/tmp/a-longer-work-root-so-the-size-changes"
+        try! JSONEncoder().encode(c2).write(to: u, options: .atomic)
+        chmod(u.path, 0o000)
+        let unreadable = (try? Data(contentsOf: u)) == nil
+        let during = AppConfig.load(from: u)
+        chmod(u.path, 0o644)
+        if unreadable {
+            expect(during.uiLanguage == "uk", "PB-164 r3: an unreadable config.json keeps the last good config, not the defaults")
+        }
+        expect(AppConfig.load(from: u).uiLanguage == "en", "PB-164 r3: the next load reads the file again once it is readable")
+        try! Data("{\"ui_language\": ".utf8).write(to: u, options: .atomic)     // half written by a cloud sync
+        expect(AppConfig.load(from: u).uiLanguage == "en", "PB-164 r3: a config.json that does not decode keeps the last good config")
     }
 
     // 7. Micro-benchmark: AppConfig load (uncached vs cached) & 20-meeting call page switch (disk vs cached model)
@@ -476,9 +601,10 @@ func mainThreadFileIOPB164() {
         }
         let afterSwitchMs = (CFAbsoluteTimeGetCurrent() - s1) * 1000
         expect(syncCounts > 0 && cachedCounts > 0, "PB-164 benchmark: non-empty fixture reads")
-        expect(afterSwitchMs < 200.0, "PB-164 benchmark: 20 cached meeting switches well under 200 ms each")
+        // a model-lookup micro-benchmark on temp files, not the in-app measurement of acceptance criterion 6
+        expect(afterSwitchMs < 200.0, "PB-164 micro-benchmark: 20 in-memory model lookups take under 200 ms")
 
-        print(String(format: "pb164 bench: AppConfig 200x uncached=%.2f ms vs cached=%.2f ms; 20-meeting switch sync=%.2f ms (avg %.2f ms) vs cached=%.3f ms (avg %.4f ms)",
+        print(String(format: "pb164 micro-benchmark (temp files, not the app): AppConfig 200x uncached=%.2f ms vs cached=%.2f ms; 20-meeting switch sync=%.2f ms (avg %.2f ms) vs cached=%.3f ms (avg %.4f ms)",
                      uncachedCfgMs, cachedCfgMs, beforeSwitchMs, beforeSwitchMs / 20.0, afterSwitchMs, afterSwitchMs / 20.0))
     }
 }

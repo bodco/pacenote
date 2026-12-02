@@ -55,10 +55,50 @@ public enum CallSync {
             return try? dec.decode(State.self, from: d)
         }
 
-        public func save(_ path: String) {
+        /// PB-164 (fix round 3): false when the file could not be written (the caller shows it instead of a saved state).
+        @discardableResult
+        public func save(_ path: String) -> Bool {
             let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys]; enc.dateEncodingStrategy = .iso8601
-            if let d = try? enc.encode(self) { try? d.write(to: URL(fileURLWithPath: path), options: .atomic) }
+            guard let d = try? enc.encode(self) else { return false }
+            do { try d.write(to: URL(fileURLWithPath: path), options: .atomic); return true } catch { return false }
         }
+
+        /// PB-164 (fix round 3): a sync (or a pull, or a delete) holds its copy of the state across network waits. The
+        /// PM's own choices made meanwhile (Private, Don't sync) and the call's details written at its end are taken
+        /// from the file as it is now; everything else is what the sync learned.
+        public func keepingUserChoices(from latest: State?) -> State {
+            guard let latest else { return self }
+            var o = self
+            if o.isPrivate != latest.isPrivate {
+                o.isPrivate = latest.isPrivate
+                if !latest.isPrivate, o.error.lowercased().contains("private") { o.error = "" }
+            }
+            o.skip = latest.skip
+            o.meta = latest.meta.merging(o.meta) { disk, _ in disk }
+            return o
+        }
+    }
+
+    /// PB-164 (fix round 3): every read-change-write of a call's sync state runs on this one serial queue, so a
+    /// toggle and the end of a sync never overwrite each other.
+    public static let stateQueue = DispatchQueue(label: "pacenote.callsync.state", qos: .userInitiated)
+
+    /// Reads the state now on disk, applies `change`, writes it. Returns the saved state, or nil (with the state as it
+    /// stays on disk) when the write failed. Call on `stateQueue`.
+    public static func update(_ path: String, _ change: (inout State) -> Void) -> (saved: State?, onDisk: State?) {
+        let disk = State.load(path)
+        var st = disk ?? State()
+        change(&st)
+        return st.save(path) ? (st, st) : (nil, disk)
+    }
+
+    /// The end of a sync: its state with the PM's latest choices from disk (keepingUserChoices), written. Returns the
+    /// saved state and whether the PM's choices changed while the sync ran (then it runs again); saved is nil when the
+    /// write failed. Call on `stateQueue`.
+    public static func commit(_ st: State, path: String, started: State) -> (saved: State?, choicesChanged: Bool) {
+        let merged = st.keepingUserChoices(from: State.load(path))
+        let changed = merged.isPrivate != started.isPrivate || merged.skip != started.skip
+        return (merged.save(path) ? merged : nil, changed)
     }
 
     /// 0.17.0 (server 0.7.0, D40): an item's id on the server (a UUID made on this Mac) and the last rev it answered.

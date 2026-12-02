@@ -9,7 +9,10 @@ Pacenote. Earlier versions are described in the commit messages and in
   Google Drive, iCloud or Dropbox, Home, the menu bar, call pages, Get ready, the tips window and the Transcribe window
   could stop responding for seconds while the cloud folder synced. They now read their files in the background and
   show the result when it is ready, so clicks and scrolling stay smooth. Your settings are read once and again only
-  when they change, and the tips window stops its live updates when no call is running.
+  when they change, and the tips window stops its live updates when no call is running. Turning Private or Don't
+  sync on or off while the call is being sent to the Pacenote server is no longer undone when the sending ends: the
+  call goes again with your choice. If the change cannot be saved on the Mac, the switch goes back to its saved
+  position.
 - **Live tips: the "moved on" rule now checks meaning, not only words (PB-139).** The rule that hides a late tip
   when the talk has moved to another topic (still off by default, `rules/diet.yaml > moved_on`) used to treat the same
   subject in other words ("Let us talk about money" after a pricing tip) as a new topic. Now, before it hides a tip,

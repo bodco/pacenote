@@ -533,8 +533,17 @@ public struct AppConfig: Codable, Equatable {
         }
         cache.lock.unlock()
         let decoded: AppConfig
-        if stamp != nil, let d = try? Data(contentsOf: url), let c = try? JSONDecoder().decode(AppConfig.self, from: d) {
-            decoded = c
+        if stamp != nil {
+            // PB-164 (fix round 3): the file is there but could not be read now (Drive syncing it, a save in
+            // progress): keep the last good config and read again next time, instead of remembering the defaults.
+            guard let d = try? Data(contentsOf: url) else {
+                cache.lock.lock(); defer { cache.lock.unlock() }
+                return cache.entries[key]?.config ?? AppConfig()
+            }
+            // a half-synced file that does not decode keeps the last good config too (decoded once per file version)
+            if let c = try? JSONDecoder().decode(AppConfig.self, from: d) { decoded = c } else {
+                cache.lock.lock(); decoded = cache.entries[key]?.config ?? AppConfig(); cache.lock.unlock()
+            }
         } else {
             decoded = AppConfig()
         }
