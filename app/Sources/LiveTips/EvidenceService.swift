@@ -540,7 +540,7 @@ final class EvidenceService: ObservableObject {
         let wait = Int(EvidenceEngineBackoff.delay(afterFailures: engineBackoff.failures) / 60)
         guard report else { return }
         engineMissing = path
-        let line = "project memory: the engine program is missing (\((path as NSString).abbreviatingWithTildeInPath)); next try in \(wait) min"
+        let line = "project memory: the engine program is missing or did not start (\((path as NSString).abbreviatingWithTildeInPath)); next try in \(wait) min"
         AppLog.app(line)
         if let h = FileHandle.forAppending(path: evidenceLog) {   // creates the file when it is not there yet
             h.write(Data((ISO8601DateFormatter().string(from: Date()) + " " + line + "\n").utf8))
@@ -554,6 +554,14 @@ final class EvidenceService: ObservableObject {
         engineMissing = nil
         AppLog.app("project memory: the engine program is back")
         for p in projects() { resendPending(p, all: true) }
+    }
+
+    /// PB-165: Setup installed or repaired parts. A venv reinstalled at the same path leaves the saved engine as it
+    /// was, so the wait is lifted here and one status run checks the engine at once (the Settings line clears when it
+    /// starts). Not called from Check again, which runs on every Setup window open.
+    func engineRepaired() {
+        guard on, engineBackoff.repaired() else { return }
+        for p in projects() { refreshStatus(p) }
     }
 
     /// The store's size (file and write-ahead log); one above the limit warns in Settings and once in app.log.

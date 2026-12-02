@@ -61,6 +61,14 @@ func evidenceEnginePB165() {
     g.failed(path: new + "/.venv/bin/python", engine: fixed, now: t0.addingTimeInterval(5))
     expect(!g.mayTry(saved: fixed, now: t0.addingTimeInterval(10)), "PB-165: the repaired engine failing waits too")
     expect(g.mayTry(saved: fixed, now: t0.addingTimeInterval(5 + 300)), "PB-165: and is tried after its wait")
+    // fix round 4: Repair put the engine back at the same path, so the saved engine did not change
+    var s = EvidenceEngineBackoff()
+    expect(!s.repaired(), "PB-165: a repair with nothing failed changes nothing")
+    s.failed(path: new + "/.venv/bin/python", engine: fixed, now: t0)
+    expect(!s.mayTry(saved: fixed, now: t0.addingTimeInterval(5)), "PB-165: same engine, still in its wait")
+    expect(s.repaired() && s.mayTry(saved: fixed, now: t0.addingTimeInterval(5)), "PB-165: Repair at the same path tries at once")
+    s.failed(path: new + "/.venv/bin/python", engine: fixed, now: t0.addingTimeInterval(5))
+    expect(s.failures == 2 && s.nextTry == t0.addingTimeInterval(5 + 300), "PB-165: a repair that did not help waits the next step, no loop")
     // a missing engine is not a pass, and not a status
     expect(!EvidenceSchedule.countsAsPass(EvidenceEngine.missingOutput) && EvidenceSchedule.countsAsPass([:])
            && EvidenceEngine.isMissing(EvidenceEngine.missingOutput) && !EvidenceEngine.isMissing(["ok": true]), "PB-165: a missing engine is no pass")

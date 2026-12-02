@@ -11,7 +11,8 @@ Pacenote. Earlier versions are described in the commit messages and in
   running app when the saved paths are gone, saving the repaired paths (before, this happened only at launch). A Python
   that is still missing starts nothing, and a Python that is there but fails to start is treated the same way:
   Settings > AI > Project memory and the logs say so once, and the next run may try only after 2, 5, 15, 30 and then
-  60 minutes (Index now and Repair try at once). A project memory file above 1 GB shows its size under the project in
+  60 minutes (Index now and a reinstall started with Repair… in Settings > Components try at once, also when
+  the engine comes back at the same path). A project memory file above 1 GB shows its size under the project in
   Settings and in `logs/app.log`, with the command (`evidence status --sizes`) that shows what fills it. The 3.8 GB
   store measured on 02.12 had no old revisions: 1,070,476 of its 1,080,831 parts came from 66 CSV files, and the name
   marks of the parts (every folder and file-name word of the file's path on every part, plus names per line) with

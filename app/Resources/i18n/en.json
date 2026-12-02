@@ -4960,7 +4960,7 @@
  "mem.delete": "Delete this project's memory",
  "mem.delete.confirm": "Delete the memory of {project}? Your files stay as they are.",
  "mem.deleted": "Deleted.",
- "mem.engineMissing": "Project memory is waiting: the engine program is missing ({path}). Pacenote tries again later; Repair in Settings > Components or Index now tries at once.",
+ "mem.engineMissing": "Project memory is waiting: the engine program is missing or did not start ({path}). Pacenote tries again later; Index now, or a reinstall with Repair… in Settings > Components, tries at once.",
  "mem.storeLarge": "This project's memory file is {size}, above {limit}. It still works; the app log says how to see what fills it.",
  "mem.orphans": "{count} memory files of projects that are no longer in Pacenote.",
  "mem.orphans.confirm": "Delete the memory of {count} projects that are no longer in Pacenote? A project added again is indexed from the start.",

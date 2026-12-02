@@ -83,6 +83,16 @@ public struct EvidenceEngineBackoff: Equatable {
     /// tries at once. The count and the reported path stay, so the line clears only when the engine really starts.
     public mutating func retryNow() { nextTry = nil }
 
+    /// Repair or Install in Setup finished (it may have put the engine back at the same path, so the saved engine does
+    /// not change and `mayTry` alone would keep waiting): true when the engine had failed, then the next run tries at
+    /// once. The failure count stays, so a repair that did not help waits the next, longer step, not a tight loop.
+    @discardableResult
+    public mutating func repaired() -> Bool {
+        guard failures > 0 else { return false }
+        retryNow()
+        return true
+    }
+
     /// The engine started; true when it had been missing (the app then logs that it is back and re-sends pending work).
     @discardableResult
     public mutating func succeeded() -> Bool {
