@@ -42,5 +42,8 @@ Two harness actions are needed before the next design review, by the orchestrato
 2. Pass `LT_SHOTS_ONLY=pb163` to the appshots render of this branch.
 Another Dev fix round without these two changes will end with the same finding. The menu bar is not in the `pb163` set, so it stays a code-only check.
 
+## Round 6 re-check (2026-12-02)
+`~/code/Bodco/Pacenote/private/team/shots/` searched for any PNG: none, and no PB-163 gate folder exists. Nothing changed since round 5; the two harness actions (set `shots` on the task, pass `LT_SHOTS_ONLY=pb163`) are still open. Code-level findings stand (no red, no NSAlert, no new buttons, US-neutral copy).
+
 ## Verdict
 CHANGES. Blocking: the gate produced no appshots for PB-163, so the Missed row, the Past calls section and the prep-failure line were never visually verified in light/dark, EN/UK and a narrow window. Re-run the gate with these states, then re-review. No design flaw was found in the code itself.
