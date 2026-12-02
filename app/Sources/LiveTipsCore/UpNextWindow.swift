@@ -23,4 +23,13 @@ public enum UpNextWindow {
     public static func isStale(start: Date, calendarEnd: Date?, now: Date) -> Bool {
         end(start: start, calendarEnd: calendarEnd).addingTimeInterval(TimeInterval(missedKeepDays * 86400)) <= now
     }
+
+    /// The "Preparation failed" reason as shown on a call's card: one line, at most 160 characters, long token-like
+    /// runs (a key or a fragment of one) replaced by "...". Nil when nothing is left.
+    public static func safeReason(_ s: String?) -> String? {
+        guard var t = s?.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces), !t.isEmpty else { return nil }
+        t = t.replacingOccurrences(of: "[A-Za-z0-9_\\-]{20,}", with: "...", options: .regularExpression)
+        t = String(t.prefix(160)).trimmingCharacters(in: CharacterSet(charactersIn: ". ").union(.whitespaces))
+        return t.isEmpty ? nil : t
+    }
 }

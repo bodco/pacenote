@@ -15,4 +15,13 @@ func upNextWindowPB163() {
     expect(UpNextWindow.end(start: start, calendarEnd: start.addingTimeInterval(-60)) == start.addingTimeInterval(3600), "PB-163: a stale end falls back")
     expect(!UpNextWindow.isStale(start: start, calendarEnd: end, now: day.addingTimeInterval(86400)), "PB-163: a missed call stays a day")
     expect(UpNextWindow.isStale(start: start, calendarEnd: end, now: day.addingTimeInterval(15 * 86400)), "PB-163: and goes after 14 days")
+    // the shown prep failure reason: no key values, one line, capped
+    let fakeKey = "sk-" + String(repeating: "aB3", count: 12)
+    let masked = UpNextWindow.safeReason("Incorrect API key provided: \(fakeKey). Check OPENAI_API_KEY") ?? ""
+    expect(!masked.contains(fakeKey) && !masked.contains("aB3aB3aB3"), "PB-163: a key-like run is masked in the reason")
+    expect(masked.hasPrefix("Incorrect API key provided") && masked.contains("OPENAI_API_KEY"), "PB-163: the rest of the reason stays")
+    expect(UpNextWindow.safeReason("OpenAI API: key rejected (401)") == "OpenAI API: key rejected (401)", "PB-163: a short reason passes unchanged")
+    expect(!(UpNextWindow.safeReason("line one\nline two") ?? "\n").contains("\n"), "PB-163: the reason is one line")
+    expect((UpNextWindow.safeReason(String(repeating: "word ", count: 100)) ?? "").count <= 160, "PB-163: the reason is capped at 160")
+    expect(UpNextWindow.safeReason(nil) == nil && UpNextWindow.safeReason("") == nil && UpNextWindow.safeReason("  \n ") == nil, "PB-163: no reason gives nil")
 }

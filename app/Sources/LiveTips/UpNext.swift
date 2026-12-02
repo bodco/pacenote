@@ -93,7 +93,7 @@ final class UpNext: ObservableObject {
         let held = CallHistory.shared.records
         let before = items.count
         items.removeAll { m in
-            if UpNextWindow.isStale(start: m.callDate, calendarEnd: m.callEnd, now: Date()) { return true }      // PB-163
+            if UpNextWindow.isStale(start: m.callDate, calendarEnd: endOf(m), now: Date()) { return true }      // PB-163
             guard m.callDate < Date().addingTimeInterval(-30 * 60) else { return false }
             let key = EditLog.seriesKey(m.effectiveTitle)
             return held.contains { EditLog.seriesKey($0.title) == key && abs($0.start.timeIntervalSince(m.callDate)) < 3 * 3600 }
@@ -154,12 +154,7 @@ final class UpNext: ObservableObject {
     }
 
     /// One line, at most 160 characters, long token-like runs (a key or a fragment of one) replaced by "...".
-    nonisolated static func safeReason(_ s: String?) -> String? {
-        guard var t = s?.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces), !t.isEmpty else { return nil }
-        t = t.replacingOccurrences(of: "[A-Za-z0-9_\\-]{20,}", with: "...", options: .regularExpression)
-        t = String(t.prefix(160)).trimmingCharacters(in: CharacterSet(charactersIn: ". ").union(.whitespaces))
-        return t.isEmpty ? nil : t
-    }
+    nonisolated static func safeReason(_ s: String?) -> String? { UpNextWindow.safeReason(s) }     // checked in CoreChecks
 
     func unqueue(_ m: StartCallModel) { queue.removeAll { $0 === m } }
 
