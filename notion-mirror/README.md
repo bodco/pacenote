@@ -64,7 +64,7 @@ Settings > Integrations > Notion > Local copy of Notion > **Set up sync…**, or
 that follows **Connect with Notion**. The mirror is built into the app (PB-167): the app runs the `mirror.py`
 inside its bundle, with the config, `state/` and `logs/` in its own folder
 (`~/Library/Application Support/<app folder>/notion-mirror/`), so nothing is copied to a tools folder and no
-launchd job is needed. It writes the config with the `pacenote` section, finds your Control Tower databases if
+launchd job is needed. It writes the config with the `pacenote` section, finds your shared project databases if
 the token sees them (else Pacenote mode) and runs the mirror every 2 hours from 7:00 to 22:00 at background
 priority. A call, a preparation or a Meeting Sheet build pauses a running mirror and holds one that has not
 started. The token stays in the Keychain and is passed to the script only for the run; with Connect with Notion

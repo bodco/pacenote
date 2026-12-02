@@ -101,7 +101,7 @@ func notionMirrorBuiltinPB167() {
     let cases: [(String, B.Plain)] = [
         ("tasks: HTTP 403: {\"code\":\"restricted_resource\"}", B.Plain("nmb.err.noAccess", ["db": "tasks"])),
         ("meetings 1a2b3c4d: HTTP 404: not found", B.Plain("nmb.err.noAccess", ["db": "meetings"])),
-        ("No Projects database visible to this integration: share the Control Tower page with it", B.Plain("nmb.err.noAccess", ["db": "projects"])),
+        ("No Projects database visible to this integration: share the page with it", B.Plain("nmb.err.noAccess", ["db": "projects"])),
         ("tasks: HTTP 401: unauthorized", B.Plain("nmb.err.auth")),
         ("tasks: HTTP 429: rate limited", B.Plain("nmb.err.rate")),
         ("tasks: HTTP 502: bad gateway", B.Plain("nmb.err.notion")),

@@ -67,7 +67,7 @@ public enum NotionMirrorBuiltin {
         return norm(w) != norm(appWorkRoot)
     }
 
-    /// The Notion data sources a run reads, with their config names: Projects and the databases of a Control Tower
+    /// The Notion data sources a run reads, with their config names: Projects and the databases of a projects-layout
     /// config, or Pacenote's databases in Pacenote mode. Keys starting with "_" are internal; ids repeat once.
     public static func dataSources(_ cfg: [String: Any]) -> [(name: String, id: String)] {
         var out: [(name: String, id: String)] = []

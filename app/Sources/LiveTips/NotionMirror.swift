@@ -239,7 +239,7 @@ final class NotionMirrorService: @unchecked Sendable {
     /// The mirror inside the app bundle; it is never copied out.
     static var scriptPath: String? { Bundle.main.resourceURL?.appendingPathComponent("notion-mirror/mirror.py").path }
 
-    /// "pacenote" (no Control Tower) or "control_tower", from the mirror's config; "" when there is none.
+    /// The layout name from the mirror's config ("pacenote" or the projects layout); "" when there is none.
     static func layout(workRoot: String) -> String {
         guard let o = readJSON(configPath(workRoot: workRoot)), o["projects_ds"] != nil || o["mode"] != nil else { return "" }
         return NotionMirrorPacenote.mode(o)
