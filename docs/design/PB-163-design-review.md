@@ -52,5 +52,8 @@ Root cause of the repeating finding: the dispatcher drops screenshot steps for t
 A Dev round cannot close this (L33: agents never start the app). Next owner: Tech lead / orchestrator, to set `shots` on PB-163 and pass `env_extra={'LT_SHOTS_ONLY': 'pb163'}` (a parameter of `appshots.render`, `appshots.py:22`) for this branch. The round 6 re-check above was committed by the harness as 798ba3c.
 Code change this round: the menu bar Up next card now shows the prep failure reason under the title (`MenuBarPanel.swift` `nextCard` and `VolyaMenuBar.swift` `volyaNextCard`), the same masked text as on Home. `pb163()` in `ShotMode.swift` captures Home and All past calls only, so this line is a code-only check.
 
+## Round 7 re-check (2026-12-02)
+`private/team/shots/` searched for any PNG: none. The menu bar prep-failure line added in d4f4351 (`nextCard`, `volyaNextCard`) is also not in any shot set. Code-level findings stand: no red, no NSAlert, no new buttons, US-neutral copy. The two harness actions (set `shots`, pass `LT_SHOTS_ONLY=pb163`) are still open.
+
 ## Verdict
 CHANGES. Blocking: the gate produced no appshots for PB-163, so the Missed row, the Past calls section and the prep-failure line were never visually verified in light/dark, EN/UK and a narrow window. Re-run the gate with these states, then re-review. No design flaw was found in the code itself.
