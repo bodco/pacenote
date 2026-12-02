@@ -150,6 +150,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                mute: { [weak self] in self?.toggleMute() },
                                proactive: { [weak self] in self?.pushTips("window.LiveTips && LiveTips.toggleProactive()") },
                                present: { [weak self] k in self?.pushTips("window.LiveTips && LiveTips.presentKey('\(k)')") })
+        // Review round 10: from here on a main-thread config or projects read is a memory read; the refresh in each tick
+        // keeps both current off the main thread
+        ConfigRefresh.start(config: AppPaths.config, projects: AppPaths.projects)
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.refresh() }
         // 0.22.0 (D50, Bohdan 18.11): Pacenote needs an account. The sign-in screen comes first, then onboarding or Home;
         // it comes back when the session ends (signed out, revoked, deleted), but never cuts a live call.
@@ -401,6 +404,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func refresh() {
+        ConfigRefresh.refresh(config: AppPaths.config, projects: AppPaths.projects)
         MainActor.assumeIsolated {
             CallReassignService.shared.tick()     // 0.10.1 (A2): a live call's move waits for quiet
             let ce = CallEngine.shared
@@ -836,7 +840,11 @@ final class StartCallModel: ObservableObject {
     }
 
     /// The call context without the template lines left empty ("Мета: " with nothing after it).
-    var cleanContext: String {
+    var cleanContext: String { cleanContext(dirs: Set(folders.filter { Self.isDir($0) })) }
+
+    /// Review round 10: the same text with the added folders already sorted into folders (`dirs`) and files, so a call
+    /// start builds it on the main thread with no file check (the start looks the folders up in the background).
+    func cleanContext(dirs: Set<String>) -> String {
         let lines = context.split(separator: "\n", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
         func isHeader(_ t: String) -> Bool { t.hasSuffix(":") && !t.dropLast().contains(":") }
         var out: [String] = []
@@ -848,7 +856,7 @@ final class StartCallModel: ObservableObject {
             }
             out.append(t)
         }
-        let fl = folders.filter { Self.isDir($0) }, fi = folders.filter { !Self.isDir($0) }
+        let fl = folders.filter { dirs.contains($0) }, fi = folders.filter { !dirs.contains($0) }
         if !fl.isEmpty { out.append((StartCallModel.uiLang == "uk" ? "Папки: " : "Folders: ") + fl.joined(separator: "; ")) }
         if !fi.isEmpty { out.append((StartCallModel.uiLang == "uk" ? "Файли: " : "Files: ") + fi.joined(separator: "; ")) }
         return out.joined(separator: "\n")
@@ -1098,7 +1106,9 @@ final class StartCallModel: ObservableObject {
 
     /// `participants`: the people of this call and of the series' earlier calls (StartCallModel.lookUp, read off the main
     /// thread).
-    func requestJSON(participants people: [String]) -> [String: Any]? {
+    /// Review round 10: everything it needs from files comes in `found` (looked up off the main thread by `lookUp`), so
+    /// the start builds its request on the main thread with no file check.
+    func requestJSON(participants people: [String], found: StartFound) -> [String: Any]? {
         guard let root = root, !root.isEmpty else { note = L("call.noFolder"); return nil }
         let langs: (String, [String]) = language == "en" ? ("en", ["en"]) : language == "en+es" ? ("en", ["en", "es"])
             : language == "uk" ? ("uk", ["uk"]) : ("uk", ["uk", "en"])
@@ -1120,13 +1130,13 @@ final class StartCallModel: ObservableObject {
                 "slug": project?.slug ?? workspace?.name.lowercased() ?? "", "call_type": callType, "audience": audience,
                 "hiring_role": callType == "interview" ? hiringRole : "", "tip_model": tipModel,
                 "me_lang": langs.0, "langs": langs.1, "me_langs": language == "uk+en" ? ["uk", "en"] : [langs.0],
-                "context": cleanContext, "participants": people, "pm_projects": pmProjects,
+                "context": cleanContext(dirs: found.folderDirs), "participants": people, "pm_projects": pmProjects,
                 "workspace": workspace?.name ?? registry.workspaces.first { w in w.projects.contains(project?.slug ?? "\u{0}") }?.name ?? "",
                 "scheduled_at": ISO8601DateFormatter().string(from: callDate), "mic_device": micDevice, "standby": standby,
                 "project_config": project?.config ?? "", "people": people, "people_team": peopleTeam,
-                "voices_remember": !publicCall, "prep_file": chosenPrepPath ?? "",
-                "crm_base": crmBase ?? "",       // H2 (PB-58): the HubSpot link this window showed goes with the call
-                "crm_event": crmOccurrence, "crm_chosen": crmChosen,     // fix round 6: what proves the link is this call's
+                "voices_remember": !publicCall, "prep_file": found.prepFile ?? "",
+                "crm_base": crmBase(prepFile: found.prepFile, briefPath: found.briefPath) ?? "",       // H2 (PB-58): the HubSpot link this window showed goes with the call
+                "crm_event": crmOccurrence, "crm_chosen": crmChosen(prepFile: found.prepFile),     // fix round 6: what proves the link is this call's
                 "recording": recording,
                 "folders": folders,
                 "sales": { () -> [String: Any] in
@@ -1200,7 +1210,7 @@ extension AppDelegate {
                     // own choice
                     let prepBefore = model.chosenPrep
                     model.adopt(found)
-                    guard let req = model.requestJSON(participants: found.participants) else {
+                    guard let req = model.requestJSON(participants: found.participants, found: found) else {
                         model.chosenPrep = prepBefore
                         finish(model.note.isEmpty ? L("call.cannotStart") : model.note)
                         return

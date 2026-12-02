@@ -308,18 +308,24 @@ extension StartCallModel {
         let held: [CallHistory.Record]
         let upcoming: [CalendarService.CalEvent]
         let people: PeopleLookup
+        let folders: [String]        // review round 10: sorted into folders and files here, off the main thread
+        let matchedPrep: String?     // the planned preparation's file when it matches this call (PrepDocWindow.path)
     }
     struct StartFound: @unchecked Sendable {
         let prepBase: String?        // a preparation found on disk for this call (adoptExistingPrep)
         let briefName: String?       // the brief to use by name (chosenPrep)
         let participants: [String]
+        let folderDirs: Set<String>  // the added paths that are folders
+        let prepFile: String?        // review round 10: the chosen preparation's file (chosenPrepPath), looked up here
+        let briefPath: String?       // the brief PrepDocWindow.path finds, for crm_base
     }
 
     var startLookup: StartLookup {
         StartLookup(chosenPrep: chosenPrep, prepBase: prepBase,
                     briefKnown: prepBase.map { LiveStatusStore.shared.briefExists[$0] == true } ?? false,
                     root: root, title: effectiveTitle, date: callDate, eventID: calEventID, seriesKey: seriesKey,
-                    held: CallHistory.shared.records, upcoming: CalendarService.shared.upcoming(), people: peopleLookup)
+                    held: CallHistory.shared.records, upcoming: CalendarService.shared.upcoming(), people: peopleLookup,
+                    folders: folders, matchedPrep: prep.flatMap { $0.matches ? $0.file : nil })
     }
 
     /// The file side of the start's preparation choice (as launchChecked did it on the main thread before): a finished
@@ -336,7 +342,12 @@ extension StartCallModel {
                 if CallLayout.prepPath(live: (root as NSString).appendingPathComponent("live"), name: name) != nil { brief = name }
             }
         }
-        return StartFound(prepBase: found, briefName: brief, participants: previousPeople(l.people))
+        // what adopt(_:) leaves in the model: the found preparation and, with none chosen, the brief by name
+        let base = found ?? l.prepBase, chosen = l.chosenPrep ?? brief
+        let prepFile = chosen.flatMap { c in l.root.flatMap { CallLayout.prepPath(live: ($0 as NSString).appendingPathComponent("live"), name: c) } }
+        return StartFound(prepBase: found, briefName: brief, participants: previousPeople(l.people),
+                          folderDirs: Set(l.folders.filter { isDir($0) }), prepFile: prepFile,
+                          briefPath: PrepDocWindow.briefPath(prepBase: base, chosenPath: prepFile, matchedFile: l.matchedPrep, root: l.root))
     }
 
     /// Back on the main thread: what `lookUp` found goes into the model, as adoptExistingPrep did.

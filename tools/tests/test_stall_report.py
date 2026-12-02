@@ -41,12 +41,46 @@ def test_switches_fail_when_one_is_slow_or_too_few():
     assert stall_report.switch_verdict([50] * 19)[0] is False
 
 
-def test_rest_fails_on_a_stall_and_needs_a_window(tmp_path):
+def beat_log(start_min=0, minutes=11, screen="home", skip=()):
+    return ["2026-12-01 12:%02d:05 +0200 watch: alive, longest wait 30 ms (screen %s)" % (m, screen)
+            for m in range(start_min, start_min + minutes) if m not in skip]
+
+
+def rest(p, since="2026-12-01 12:00", until="2026-12-01 12:10", screen="home"):
+    return stall_report.main([str(p), "--rest", "--screen", screen, "--since", since, "--until", until])
+
+
+def test_rest_passes_only_with_heartbeats_across_10_minutes(tmp_path, capsys):
     p = tmp_path / "app.log"
-    p.write_text("\n".join(LOG), encoding="utf-8")
-    assert stall_report.main([str(p), "--rest", "--since", "2026-12-01 10:00", "--until", "2026-12-01 10:10"]) == 1
-    assert stall_report.main([str(p), "--rest", "--since", "2026-12-01 10:01", "--until", "2026-12-01 10:10"]) == 0
-    assert stall_report.main([str(p), "--rest"]) == 2
+    p.write_text("\n".join(beat_log()), encoding="utf-8")
+    assert rest(p) == 0
+    assert "PASS" in capsys.readouterr().out
+
+
+def test_rest_fails_on_a_stall(tmp_path):
+    p = tmp_path / "app.log"
+    p.write_text("\n".join(beat_log() + ["2026-12-01 12:04:00 +0200 stall: main thread busy 300 ms (screen home)"]),
+                 encoding="utf-8")
+    assert rest(p) == 1
+
+
+def test_rest_is_no_data_without_evidence(tmp_path, capsys):
+    """Review round 10, finding 5: an empty log or a one minute window never passes."""
+    empty = tmp_path / "empty.log"
+    empty.write_text("", encoding="utf-8")
+    assert rest(empty) == 1
+    assert "NO DATA" in capsys.readouterr().out
+    assert stall_report.main(["/dev/null", "--rest", "--screen", "home", "--since", "2026-12-01 12:00",
+                              "--until", "2026-12-01 12:10"]) == 1
+    p = tmp_path / "app.log"
+    p.write_text("\n".join(beat_log()), encoding="utf-8")
+    assert rest(p, until="2026-12-01 12:01") == 1                  # shorter than 10 minutes
+    assert rest(p, screen="transcribe") == 1                        # heartbeats on another screen
+    gap = tmp_path / "gap.log"
+    gap.write_text("\n".join(beat_log(skip=(4, 5, 6))), encoding="utf-8")
+    assert rest(gap) == 1                                           # the app was gone for minutes
+    assert stall_report.main([str(p), "--rest", "--since", "2026-12-01 12:00", "--until", "2026-12-01 12:10"]) == 2
+    assert stall_report.main([str(p), "--rest", "--screen", "home"]) == 2
 
 
 def test_main_prints_table(tmp_path, capsys):

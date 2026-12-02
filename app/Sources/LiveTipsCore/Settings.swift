@@ -497,7 +497,10 @@ public struct AppConfig: Codable, Equatable {
     /// PB-164: thread-safe mtime/size/inode cache for config.json so AppConfig is decoded once and only re-read when
     /// the file changes on disk or Settings saves it.
     private final class ConfigCache: @unchecked Sendable {
-        struct Entry { var stamp: FileStamp?; var config: AppConfig }
+        /// `fallback`: the defaults kept after a failed read with no good copy yet (review round 10). The main thread is
+        /// served it (it never goes back to the disk on its own), but it is never a hit for a disk read, so the next
+        /// refresh reads the file again.
+        struct Entry { var stamp: FileStamp?; var config: AppConfig; var fallback = false }
         let lock = NSLock()
         /// PB-164 (fix round 5): one reader at a time decodes a file version; the next reader finds it in `entries`.
         let loadLock = NSLock()
@@ -505,6 +508,7 @@ public struct AppConfig: Codable, Equatable {
         /// Bumped by every save: a read that started before a save never replaces what the save stored.
         var generations: [String: Int] = [:]
         var decodes = 0
+        var mainReads = 0
     }
     private static let cache = ConfigCache()
     /// Hook called on save (e.g. AppConfigStore in the app updates its @Published copy immediately).
@@ -519,6 +523,7 @@ public struct AppConfig: Codable, Equatable {
         cache.entries.removeAll()
         cache.generations.removeAll()
         cache.decodes = 0
+        cache.mainReads = 0
     }
 
     /// PB-164 (fix round 5): how many saves `url` has had in this process. A background read takes it before reading
@@ -544,7 +549,38 @@ public struct AppConfig: Codable, Equatable {
         return cache.entries[key]?.config
     }
 
+    /// Review round 10: set by the app once its refresher (`ConfigRefresh`) keeps the cache current off the main thread
+    /// (every 2 s and on every save). From then on a main-thread `load` is a memory read: no `stat`, no file, even on a
+    /// cloud folder. Off in CoreChecks and the command line modes, which have no refresher.
+    nonisolated(unsafe) public static var mainServesCache = false
+
     public static func load(from url: URL) -> AppConfig {
+        if Thread.isMainThread {
+            if mainServesCache, let c = cached(from: url) { return c }
+            return mainRead(from: url)
+        }
+        return loadFromDisk(url)
+    }
+
+    /// The main thread's read when nothing is cached yet (the first one at launch) or no refresher runs (CoreChecks,
+    /// the command line modes). The call graph guard does not follow it (MainThreadIOBaseline.coldReads); CoreChecks
+    /// checks at run time that a warm cache never gets here.
+    static func mainRead(from url: URL) -> AppConfig {
+        cache.lock.lock(); cache.mainReads += 1; cache.lock.unlock()
+        return loadFromDisk(url)
+    }
+
+    /// How many main-thread reads went to disk (`mainRead`), for CoreChecks.
+    public static var mainReadCount: Int { cache.lock.lock(); defer { cache.lock.unlock() }; return cache.mainReads }
+
+    /// A failed read (the caller holds `cache.lock`): the last good config, else the defaults kept as a fallback entry.
+    private static func fallbackLocked(_ key: String) -> AppConfig {
+        if let e = cache.entries[key] { return e.config }
+        cache.entries[key] = ConfigCache.Entry(stamp: nil, config: AppConfig(), fallback: true)
+        return AppConfig()
+    }
+
+    private static func loadFromDisk(_ url: URL) -> AppConfig {
         let key = url.standardizedFileURL.path
         var stamp: FileStamp?
         switch FileStamp.probe(path: key) {
@@ -554,10 +590,10 @@ public struct AppConfig: Codable, Equatable {
             // PB-164 (fix round 4): the file's details could not be read now (not "no such file"): keep the last good
             // config and look again next time, instead of taking the defaults
             cache.lock.lock(); defer { cache.lock.unlock() }
-            return cache.entries[key]?.config ?? AppConfig()
+            return fallbackLocked(key)
         }
         cache.lock.lock()
-        if let entry = cache.entries[key], entry.stamp == stamp {
+        if let entry = cache.entries[key], entry.stamp == stamp, !entry.fallback {
             cache.lock.unlock()
             return entry.config
         }
@@ -572,7 +608,7 @@ public struct AppConfig: Codable, Equatable {
         }
         cache.lock.lock()
         let startGen = cache.generations[key] ?? 0
-        if let entry = cache.entries[key], entry.stamp == stamp {
+        if let entry = cache.entries[key], entry.stamp == stamp, !entry.fallback {
             cache.lock.unlock()
             return entry.config
         }
@@ -583,12 +619,15 @@ public struct AppConfig: Codable, Equatable {
             // progress): keep the last good config and read again next time, instead of remembering the defaults.
             guard let d = try? Data(contentsOf: url) else {
                 cache.lock.lock(); defer { cache.lock.unlock() }
-                return cache.entries[key]?.config ?? AppConfig()
+                return fallbackLocked(key)
             }
-            // a half-synced file that does not decode keeps the last good config too (decoded once per file version)
-            if let c = try? JSONDecoder().decode(AppConfig.self, from: d) { decoded = c } else {
-                cache.lock.lock(); decoded = cache.entries[key]?.config ?? AppConfig(); cache.lock.unlock()
+            // a half-synced file that does not decode keeps the last good config too. Review round 10: and nothing is
+            // remembered under this file version, so the next load reads it again instead of keeping the fallback
+            guard let c = try? JSONDecoder().decode(AppConfig.self, from: d) else {
+                cache.lock.lock(); defer { cache.lock.unlock() }
+                return fallbackLocked(key)
             }
+            decoded = c
         } else {
             decoded = AppConfig()
         }

@@ -17,9 +17,12 @@ enum AppLog {
         return "\(v.majorVersion).\(v.minorVersion).\(v.patchVersion)"
     }
 
+    /// Review round 10, finding 1: the line (with its time) is made on the caller, the log's folder is found on the log
+    /// queue: it comes from the config, and the caller is often the main thread (the call page's switch line, the stall
+    /// line).
     static func write(_ file: String, _ message: String) {
-        let path = (logs as NSString).appendingPathComponent(file), line = LogFile.line(message)
-        queue.async { LogFile.append(line, to: path) }
+        let line = LogFile.line(message)
+        queue.async { LogFile.append(line, to: (logs as NSString).appendingPathComponent(file)) }
     }
 
     static func app(_ message: String) { write("app.log", message) }
@@ -29,9 +32,9 @@ enum AppLog {
 
     /// The header of one run in a log ("launch", "install", "call <stem>").
     static func header(_ file: String, _ what: String, extra: [(String, String)] = []) {
-        let path = (logs as NSString).appendingPathComponent(file)
         let h = LogFile.header(what, app: appVersion, build: build, os: macOS, extra: extra)
-        queue.sync { LogFile.append(h, to: path) }        // before the child process writes to the same file
+        // before the child process writes to the same file
+        queue.sync { LogFile.append(h, to: (logs as NSString).appendingPathComponent(file)) }
     }
 
     /// Python and its key packages, Whisper model: for headers. Read from the files setup.sh leaves, never by running Python.

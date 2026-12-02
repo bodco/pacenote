@@ -29,6 +29,15 @@ public enum StallMeter {
 
     /// The app.log line of one stall; `screen` is the last screen shown (never a call title or a name).
     public static func line(ms: Int, screen: String) -> String { "stall: main thread busy \(ms) ms (screen \(screen))" }
+
+    /// Review round 10 (acceptance 6): one line a minute while the watch runs, so a window with no stall line is told
+    /// apart from a window where the app did not run (tools/stall_report.py --rest needs one for every minute).
+    public static let heartbeatEvery: TimeInterval = 60
+    public static func heartbeatLine(longestMs: Int, screen: String) -> String {
+        "watch: alive, longest wait \(longestMs) ms (screen \(screen))"
+    }
+    /// Whether a heartbeat is due at `now` (seconds, monotonic) after the last one at `last`.
+    public static func heartbeatDue(last: TimeInterval, now: TimeInterval) -> Bool { now - last >= heartbeatEvery }
 }
 
 /// PB-164 (fix round 8, acceptance 6): one call page switch, from the click that changed the screen to the moment the
@@ -111,6 +120,47 @@ public enum CallLiveState {
         if engineCallID == itemID { return true }
         if let a = itemEventID, let b = engineEventID { return a == b }
         return !engineTitleKey.isEmpty && engineTitleKey == itemTitleKey && abs(itemDate.timeIntervalSince(now)) < 2 * 3600
+    }
+
+    /// Review round 10, finding 4: a Transcribe run waits while a call runs here. The recorder's own state and a start
+    /// in progress are in memory and count at once (a start's file steps run in the background, so the recorder is not
+    /// running yet while it prepares); the polled status (`polledLive`) adds a recorder this app does not own.
+    public static func blocksTranscribe(engineRunning: Bool, startPending: Bool, polledLive: Bool) -> Bool {
+        engineRunning || startPending || polledLive
+    }
+}
+
+/// Review round 10: keeps the config and project caches current off the main thread, so a main-thread
+/// `AppConfig.load` / `ProjectRegistry.load` is a memory read (`mainServesCache`). Its own serial queue, apart from the
+/// status poll: a slow file there never holds the config back. One refresh at a time; a tick while one runs is skipped.
+public enum ConfigRefresh {
+    private static let queue = DispatchQueue(label: "pacenote.config-refresh", qos: .utility)
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var running = false
+
+    /// Reads both files on the refresh queue (a cache hit when unchanged: one `stat` each). `done` runs on that queue.
+    /// Returns false when a refresh is already running (this one is skipped).
+    @discardableResult
+    public static func refresh(config: URL, projects: URL, done: (@Sendable () -> Void)? = nil) -> Bool {
+        lock.lock()
+        if running { lock.unlock(); return false }
+        running = true
+        lock.unlock()
+        queue.async {
+            _ = AppConfig.load(from: config)
+            _ = ProjectRegistry.load(from: projects)
+            lock.lock(); running = false; lock.unlock()
+            done?()
+        }
+        return true
+    }
+
+    /// The first read at launch, then main-thread loads serve memory from here on.
+    public static func start(config: URL, projects: URL) {
+        _ = AppConfig.load(from: config)
+        _ = ProjectRegistry.load(from: projects)
+        AppConfig.mainServesCache = true
+        ProjectRegistry.mainServesCache = true
     }
 }
 

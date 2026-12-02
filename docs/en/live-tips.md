@@ -4067,8 +4067,18 @@ the main thread. A rename of a call and its Google Drive upload change the recor
 under one lock, so neither loses the other's change, and a missing or unreadable state file is never replaced.
 To measure the result, the app writes one line per call page switch to `logs/app.log`
 (`call page: switch 84 ms`, from the click to the page showing that call's data, no title or name), and
-`python3 tools/stall_report.py <app.log> --rest --since ... --until ...` (no stall of 250 ms or longer in the window)
-and `--switches` (at least 20 switches, each under 200 ms) print PASS or FAIL for a measured window.
+`python3 tools/stall_report.py <app.log> --rest --screen home --since ... --until ...` (no stall of 250 ms or longer in
+the window) and `--switches` (at least 20 switches, each under 200 ms) print PASS or FAIL for a measured window. The
+stall watch also writes a heartbeat once a minute (`watch: alive, longest wait 31 ms (screen home)`); `--rest` needs a
+window of at least 10 minutes that the heartbeats on that screen cover with no gap over 2 minutes, and says NO DATA
+otherwise (an empty log, the app not running, a build without the heartbeat), never PASS. The Transcribe window
+reports its own screen, `transcribe_window`, so it is measured with `--screen transcribe_window`. The app's settings and
+project list are kept in memory: the main thread reads that copy, and a background refresh every 2 seconds (and every
+save from Settings) keeps it current, so even checking whether `config.json` changed never waits on a cloud folder.
+Writing a line to `logs/app.log` finds the log folder in the background too. A `projects.json` that cannot be read for
+a moment (a cloud folder still syncing it) keeps the last projects shown and is read again on the next refresh, instead
+of hiding every project until the file changes. Transcribe waits for a call from the moment it starts, also while the
+start still prepares in the background.
 
 **A participant's voice is named right away.** When a voice matches a person in the voice library closely (cosine
 0.72 or more, clearly ahead of the next person) and that person is a participant of this call (Start call or the

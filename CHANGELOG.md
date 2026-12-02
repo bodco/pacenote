@@ -28,7 +28,14 @@ Pacenote. Earlier versions are described in the commit messages and in
   upload could send the same recording again), and the upload reads the recording in the background. The app now
   writes one line per call page switch to `logs/app.log` ("call page: switch 84 ms"), and
   `tools/stall_report.py --rest` and `--switches` check a measured window against the limits (no stall of 250 ms or
-  longer at rest, 20 switches each under 200 ms). The before and after numbers on the same Mac are not measured yet.
+  longer at rest, 20 switches each under 200 ms). The app now also writes a heartbeat once a minute while it watches for
+  stalls, and `--rest --screen home` (or `transcribe_window`, which the Transcribe window now reports as its screen)
+  needs a 10 minute window that the heartbeats cover: an empty log or a short window says NO DATA instead of PASS. The settings and the project list are read from memory on the main
+  thread (a background refresh every 2 seconds keeps them current), so the app no longer even checks `config.json` on
+  a cloud folder while you wait, and writing to its own log no longer does either. A project list that a cloud folder
+  is still syncing no longer hides all your projects until the file changes. Transcribe waits for a call from the
+  moment the call starts, not one status poll later. The before and after numbers on the same Mac are not measured
+  yet.
 - **Live tips: the "moved on" rule now checks meaning, not only words (PB-139).** The rule that hides a late tip
   when the talk has moved to another topic (still off by default, `rules/diet.yaml > moved_on`) used to treat the same
   subject in other words ("Let us talk about money" after a pricing tip) as a new topic. Now, before it hides a tip,

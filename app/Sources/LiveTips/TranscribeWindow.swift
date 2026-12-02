@@ -69,8 +69,12 @@ final class TranscribeModel: ObservableObject {
         if langs.isEmpty { langs = [cfg.uiLanguage == "en" ? "en" : "uk"] }
     }
 
+    /// Review round 10, finding 4: the recorder's state and a start in progress are read in memory at once; the polled
+    /// status (up to one 2 s tick old) adds a recorder this app does not own.
     var duringCall: Bool {
-        LiveStatusStore.shared.isLive
+        CallLiveState.blocksTranscribe(engineRunning: CallEngine.shared.isRunning,
+                                       startPending: CallStartState.shared.starting != nil,
+                                       polledLive: LiveStatusStore.shared.isLive)
     }
 
     func start() {
@@ -581,6 +585,8 @@ enum TranscribeWindow {
 
     static func show(file: URL? = nil) {
         guard ModuleGate.allow("transcribe") else { return }        // 0.18.0 (B3)
+        // review round 10 (acceptance 6): the catalog's screen, so stall lines and heartbeats name this window
+        AnalyticsTracker.shared.screen("transcribe_window")
         let m = TranscribeModel.shared
         if let f = file, m.phase != .running, m.phase != .waiting { m.reset(); m.file = f }
         else if m.langs.isEmpty { m.reset() }

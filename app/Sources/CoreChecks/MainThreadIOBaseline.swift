@@ -22,6 +22,10 @@ enum MainThreadIOBaseline {
     /// while the recorder runs, the status read is off the main thread; the end of the call is handled there) and the
     /// after-call add an ended Continue offer still held (at most once per call).
     static let startLater: Set<String> = ["CallEngine.pollTick", "NotionAutoAdd.afterCall"]
+    /// Review round 10: the main thread's config and projects read when nothing is cached yet (once, at launch) or no
+    /// refresher runs (CoreChecks, the command line modes). With the app's refresher on, a main-thread load is a memory
+    /// read; `mainThreadFileIOPB164` checks that at run time (a warm cache never reaches these).
+    static let coldReads: Set<String> = ["AppConfig.mainRead", "ProjectRegistry.mainRead"]
     /// The menu bar panel's fill on its timer: clean with the same cut (an ended Continue offer's held add runs once).
     static let panelRoots: [String] = ["AppDelegate.fillPanel"]
 
@@ -49,7 +53,7 @@ enum MainThreadIOBaseline {
     /// Recorded 2026-12-02 with `swift run CoreChecks --pb164-list` (186 functions under 271 roots); round 8: 180 under 265 (RecordingMeta.updateExisting is the renamed reassign write).
     static let remainingSinks: Set<String> = [
         "AIRoute.noteSwitch", "AIRoute.switchedTo", "AIRoute.write", "AIUsageProbe.tick", "AnswerCards.add",
-        "AppConfig.load", "AppConfig.save", "AppDelegate.takePendingCallLink", "AppDelegate.unmuteMic",
+        "AppConfig.save", "AppDelegate.takePendingCallLink", "AppDelegate.unmuteMic",
         "AppDelegate.updateCoreIfNeeded", "AppFolderMover.move", "CRMCallLogger.log", "CRMLink.save",
         "CRMLinkCarry.carry", "CRMLinkCarry.stored", "CRMSyncLog.read", "CRMSyncLog.save", "CRMTaskFlow.saveCache",
         "CRMTasks.callLink", "CallBriefSignal.sheet", "CallEngine.adoptLatePrep", "CallEngine.adoptPrep",
@@ -81,7 +85,7 @@ enum MainThreadIOBaseline {
         "MeetingSheetIO.save", "NotionCallLinks.all", "NotionTargets.configText", "NotionTargets.projectArgs",
         "PrepBench.tick", "PrepRunner.claudeVersionProblem", "PrepRunner.contextManifest", "PrepRunner.keepRun",
         "PrepRunner.ledger", "PrepRunner.salesPrompt", "PrepRunner.skillDir", "PrepRunner.start",
-        "PrepRunner.verifySummary", "ProjectRegistry.load", "ProjectRegistry.save", "PromptAdditions.load",
+        "PrepRunner.verifySummary", "ProjectRegistry.save", "PromptAdditions.load",
         "PromptAdditions.readStamps", "PromptAdditions.writeStamps", "PrompterController.attachDeckLive",
         "PrompterController.handle", "PrompterController.handleAction", "PrompterController.pushThumbs",
         "PrompterController.startClicked", "PrompterController.updatePreparedCard", "Queue.seal", "RecordingMeta.load",
@@ -96,6 +100,20 @@ enum MainThreadIOBaseline {
         "Zip.stored", "appendLine", "prompterArgs",
     ]
 
-    /// Main-thread functions of the six surfaces that still reach one of `remainingSinks`.
-    static let maxRoots = 265
+    /// Main-thread functions of the six surfaces that still reach one of `remainingSinks` (or `foundRound10`).
+    static let maxRoots = 279
+
+    /// Review round 10: what the guard sees once it follows computed property reads and counts `stat(`. These were
+    /// always there and are all behind a click, at launch or at quit (Check for updates, End call, Continue, quit, the
+    /// sign-in route), never on a timer, Home's tick, the menu bar fill or a call start (those roots are clean, checked
+    /// above). Recorded 2026-12-02 with `swift run CoreChecks --pb164-list`; same rule as `remainingSinks`: only shrinks.
+    /// `AppConfig.load` and `ProjectRegistry.load` left the remaining list in the same round: on the main thread they
+    /// are memory reads now (`mainServesCache`). maxRoots went from 265 to 279 for the same reason (click and launch
+    /// roots that reach these through a property). `FileStamp.probe` is used only by the config and projects load and
+    /// save (2026-12-02 grep); on the main thread it is reached only through a save after a click.
+    static let foundRound10: Set<String> = [
+        "AppLog.runtimeExtra", "CallEngine.baseMissing", "EvidenceService.callActiveNow", "FileStamp.probe",
+        "LocalAIService.modelInstalled", "LocalLLM.appPath", "LocalLLM.install", "LocalLLM.onDisk", "LocalLLM.sizeOnDisk",
+        "Queue.batches", "WhatsNewStore.items",
+    ]
 }

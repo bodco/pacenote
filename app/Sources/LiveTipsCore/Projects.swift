@@ -174,12 +174,14 @@ public struct ProjectRegistry: Codable, Equatable {
 
     /// PB-164: thread-safe mtime/size/inode cache for projects.json so views and timers do not re-decode it on every tick.
     private final class RegistryCache: @unchecked Sendable {
-        struct Entry { var stamp: FileStamp?; var registry: ProjectRegistry }
+        /// `fallback`: as AppConfig's: served to the main thread after a failed read with no good copy, never a disk hit.
+        struct Entry { var stamp: FileStamp?; var registry: ProjectRegistry; var fallback = false }
         let lock = NSLock()
         var entries: [String: Entry] = [:]
         /// PB-164 (fix round 5): bumped by every save, as in AppConfig
         var generations: [String: Int] = [:]
         var decodes = 0
+        var mainReads = 0
     }
     private static let cache = RegistryCache()
     nonisolated(unsafe) public static var onSave: ((URL, ProjectRegistry) -> Void)?
@@ -193,6 +195,7 @@ public struct ProjectRegistry: Codable, Equatable {
         cache.entries.removeAll()
         cache.generations.removeAll()
         cache.decodes = 0
+        cache.mainReads = 0
     }
 
     /// PB-164 (fix round 5): how many saves `url` has had; a background read publishes only while it is unchanged.
@@ -216,24 +219,65 @@ public struct ProjectRegistry: Codable, Equatable {
         return cache.entries[key]?.registry
     }
 
+    /// Review round 10: as `AppConfig.mainServesCache`. Set by the app once its refresher keeps the cache current off the
+    /// main thread; a main-thread `load` is then a memory read.
+    nonisolated(unsafe) public static var mainServesCache = false
+
     public static func load(from url: URL) -> ProjectRegistry {
+        if Thread.isMainThread {
+            if mainServesCache, let r = cached(from: url) { return r }
+            return mainRead(from: url)
+        }
+        return loadFromDisk(url)
+    }
+
+    /// The main thread's read with nothing cached yet or no refresher (see `AppConfig.mainRead`).
+    static func mainRead(from url: URL) -> ProjectRegistry {
+        cache.lock.lock(); cache.mainReads += 1; cache.lock.unlock()
+        return loadFromDisk(url)
+    }
+
+    public static var mainReadCount: Int { cache.lock.lock(); defer { cache.lock.unlock() }; return cache.mainReads }
+
+    private static func loadFromDisk(_ url: URL) -> ProjectRegistry {
         let key = url.standardizedFileURL.path
-        let stamp = FileStamp.of(path: key)
+        let support = url.deletingLastPathComponent().path
+        /// Review round 10, finding 3: a read that fails (the file's details or its bytes could not be read now, or a
+        /// half-synced file does not decode) keeps the last good registry (or an empty one marked as a fallback, which
+        /// is never a hit), so the next load reads again; before, an empty registry was kept under the valid stamp and
+        /// every project stayed hidden until the file changed.
+        func lastGood() -> ProjectRegistry {
+            cache.lock.lock(); defer { cache.lock.unlock() }
+            if let r = cache.entries[key]?.registry { return r }
+            var empty = ProjectRegistry()
+            empty.addDefaultWorkspace(support: support)
+            cache.entries[key] = RegistryCache.Entry(stamp: nil, registry: empty, fallback: true)
+            return empty
+        }
+        let stamp: FileStamp?
+        switch FileStamp.probe(path: key) {
+        case .stamp(let s): stamp = s
+        case .missing: stamp = nil
+        case .failed: return lastGood()
+        }
         cache.lock.lock()
         let startGen = cache.generations[key] ?? 0
-        if let entry = cache.entries[key], entry.stamp == stamp {
+        if let entry = cache.entries[key], entry.stamp == stamp, !entry.fallback {
             cache.lock.unlock()
             return entry.registry
         }
         cache.lock.unlock()
         var result: ProjectRegistry
-        if stamp != nil, let d = try? Data(contentsOf: url), var r = try? JSONDecoder().decode(ProjectRegistry.self, from: d) {
+        if stamp != nil {
+            guard let d = try? Data(contentsOf: url), var r = try? JSONDecoder().decode(ProjectRegistry.self, from: d) else {
+                return lastGood()
+            }
             r.dedupe()
-            r.addDefaultWorkspace(support: url.deletingLastPathComponent().path)
+            r.addDefaultWorkspace(support: support)
             result = r
         } else {
             var empty = ProjectRegistry()
-            empty.addDefaultWorkspace(support: url.deletingLastPathComponent().path)
+            empty.addDefaultWorkspace(support: support)
             result = empty
         }
         cache.lock.lock(); defer { cache.lock.unlock() }

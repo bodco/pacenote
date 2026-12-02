@@ -15,8 +15,11 @@ import LiveTipsCore
 /// functions); `x.f(` with an unknown receiver to every `f` (it counts only when all of them touch the disk);
 /// `Type(` to Type's init; overloads by the first argument label. Runtime splits are read as written:
 /// `Thread.isMainThread ? main : other` and `if Thread.isMainThread { ...; return }` keep only the main branch.
-/// Not followed (known limits): computed property reads (`x.path`), `.shared` initializers, `didSet`, closures kept
-/// in a variable and called later, protocol and dynamic dispatch.
+/// Review round 10: computed property reads are followed too (`Type.prop`, `self.prop`, a bare `prop` of the same type):
+/// `AppLog.app` reached `AppConfig.load` through `AppLog.logs` > `AppLog.root` and the guard did not see it. A `stat(`
+/// (FileStamp.probe) counts as file access: on a cloud folder it waits like a read.
+/// Not followed (known limits): property reads on an unknown receiver (`x.path`), `.shared` initializers, `didSet`,
+/// closures kept in a variable and called later, protocol and dynamic dispatch.
 enum MainThreadCallGraph {
     struct Decl {
         let file: String
@@ -28,6 +31,7 @@ enum MainThreadCallGraph {
         var start = 0, end = 0      // the declaration in its file
         var nested = false          // a local function: part of its enclosing body, never called from outside
         var label = "*"             // the first argument label ("*" for a computed property)
+        var isProperty = false      // a computed property (`var name: Type { ... }`)
     }
 
     struct Hit: Hashable {
@@ -46,6 +50,7 @@ enum MainThreadCallGraph {
     static let primitives: [String] = [
         "FileManager.default.", "contentsOf:", "contentsOfFile:", "contentsOfDirectory", "contents(atPath",
         ".write(to:", "write(toFile:", "FileHandle(", "createFile(atPath", "attributesOfItem", "fopen(",
+        " stat(path", // review round 10: FileStamp.probe, the stamp every cached load takes first
     ]
     /// FileManager calls that never wait on a cloud folder.
     static let harmless: [String] = [
@@ -349,7 +354,7 @@ enum MainThreadCallGraph {
             let fname = (file as NSString).lastPathComponent
             let surface = file.hasPrefix("LiveTips/") && surfaceFiles.contains { fname.hasPrefix($0) }
             func owner(_ at: Int) -> Scope? { sc.filter { $0.start < at && at < $0.end }.min { ($0.end - $0.start) < ($1.end - $1.start) } }
-            func add(name: String, at: Int, open: Int, label: String = "*") {
+            func add(name: String, at: Int, open: Int, label: String = "*", property: Bool = false) {
                 guard let e = closing(s, open) else { return }
                 let o = owner(at)
                 if o?.isProtocol == true { return }
@@ -361,6 +366,7 @@ enum MainThreadCallGraph {
                 // a function outside any type but indented sits in top-level code (main.swift): local, not a free function
                 if o == nil { var ls = at; while ls > 0 && s[ls - 1] != 10 { ls -= 1 }; if s[ls] == 32 { d.nested = true } }
                 d.label = label
+                d.isProperty = property
                 out.append(d)
             }
             // functions and inits
@@ -404,7 +410,7 @@ enum MainThreadCallGraph {
                 guard j < s.count, s[j] == 123 else { continue }
                 let after = String(decoding: s[(j + 1)..<min(s.count, j + 40)], as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
                 if after.hasPrefix("didSet") || after.hasPrefix("willSet") { continue }
-                add(name: name, at: r, open: j)
+                add(name: name, at: r, open: j, property: true)
             }
             // local functions live inside another body of the same file
             let mine = out.indices.filter { out[$0].file == fname }
@@ -417,7 +423,7 @@ enum MainThreadCallGraph {
 
     // MARK: Calls
 
-    struct Call { let receiver: String; let name: String; var label = "*" }
+    struct Call { let receiver: String; let name: String; var label = "*"; var property = false }
 
     /// The first argument label at the "(" at `paren`: "" for no arguments, "_" for an unlabeled one. A declaration's
     /// label is its external name (`_ t:` gives "_", `from url:` gives "from").
@@ -451,7 +457,35 @@ enum MainThreadCallGraph {
                     recv = String(decoding: b[k..<(i - 1)], as: UTF8.self)
                     if recv.isEmpty { recv = "?" }          // `.f(` after `)` or `]`
                 }
-                out.append(Call(receiver: recv, name: name, label: firstLabel(b, paren: j, decl: false)))
+                // review round 10: `.name(` right after a space, `(`, `[`, `,` or `:` is an enum case or a static member
+                // of the expected type (`.settings($0)` builds a Notice.Action), not a call of some `name` function
+                // A chain continued on a new line (`store` then `.loadAll()`) is still a call: the last character before
+                // the spaces is a name, `)`, `]` or `}` (and not a keyword such as `return`).
+                func chained() -> Bool {
+                    var k = i - 2
+                    while k >= 0 && (b[k] == 32 || b[k] == 10) { k -= 1 }
+                    guard k >= 0, k < i - 2 else { return false }        // no space before the dot: not a continued chain
+                    let c = b[k]
+                    if c == 41 || c == 93 || c == 125 { return true }
+                    guard isIdent(c) else { return false }
+                    var w = k; while w > 0 && isIdent(b[w - 1]) { w -= 1 }
+                    let word = String(decoding: b[w...k], as: UTF8.self)
+                    return !["return", "in", "case", "try", "await", "else", "throw", "is", "as"].contains(word)
+                }
+                let implicitMember = recv == "?" && i >= 2 && [32, 10, 40, 91, 44, 58, 123].contains(b[i - 2]) && !chained()
+                if !implicitMember {
+                    out.append(Call(receiver: recv, name: name, label: firstLabel(b, paren: j, decl: false)))
+                }
+            } else if name.first?.isLowercase == true, !(j < b.count && (b[j] == 58 || isIdent(b[j]))) {
+                // review round 10: a property read (`Type.prop`, `self.prop`, `prop`); resolved to computed properties only
+                var recv = ""
+                if i > 0, b[i - 1] == 46 {
+                    var k = i - 1
+                    while k > 0 && (isIdent(b[k - 1]) || b[k - 1] == 46) { k -= 1 }
+                    recv = String(decoding: b[k..<(i - 1)], as: UTF8.self)
+                    if recv.isEmpty { recv = "?" }
+                }
+                out.append(Call(receiver: recv, name: name, property: true))
             }
             i = j
         }
@@ -502,9 +536,23 @@ enum MainThreadCallGraph {
         /// (targets, all): `all` means the call reaches the file system only when every target does (unknown receiver).
         /// Overloads: the ones whose first argument label matches the call (all of them when none does).
         func resolve(_ c: Call, from d: Decl) -> ([Int], Bool) {
-            let (ts, all) = resolveName(c, from: d)
+            if c.property { return (resolveProperty(c, from: d), false) }
+            let (all0, all) = resolveName(c, from: d)
+            // review round 10: a call `f(` goes to a function; a computed property of the same name only when no function
+            // has it (a property `cleanContext` and a function `cleanContext(dirs:)` are two things)
+            let funcs = all0.filter { !decls[$0].isProperty }
+            let ts = funcs.isEmpty ? all0 : funcs
             let m = ts.filter { decls[$0].label == c.label || decls[$0].label == "*" || c.label == "*" }
             return (m.isEmpty ? ts : m, all)
+        }
+        /// A property read goes only to a computed property of a known type (never to a function, never on an unknown
+        /// receiver): `Type.prop` / `Type.shared.prop`, `self.prop` / `Self.prop`, a bare `prop` in the same type.
+        func resolveProperty(_ c: Call, from d: Decl) -> [Int] {
+            func props(_ key: String) -> [Int] { (byOwnerName[key] ?? []).filter { decls[$0].isProperty } }
+            if c.receiver.isEmpty || c.receiver == "self" || c.receiver == "Self" { return props(d.owner + "." + c.name) }
+            let parts = c.receiver.split(separator: ".").map(String.init)
+            if let t = parts.last(where: { $0.first?.isUppercase == true }) { return props(t + "." + c.name) }
+            return []
         }
         func resolveName(_ c: Call, from d: Decl) -> ([Int], Bool) {
             if keywords.contains(c.name) && c.receiver.isEmpty { return ([], false) }
@@ -537,15 +585,18 @@ enum MainThreadCallGraph {
         var reach: [String?] = decls.map { touchesDisk($0) }
         let direct = reach.map { $0 != nil }
         var via: [Int?] = Array(repeating: nil, count: decls.count)
+        func label(_ i: Int) -> String { (decls[i].owner.isEmpty ? "" : decls[i].owner + ".") + decls[i].name }
+        // review round 10: a cut function passes nothing on to its callers (the walk stops there in the fixpoint too)
+        let blocked = decls.indices.map { cut.contains(label($0)) }
+        func taints(_ t: Int) -> Bool { reach[t] != nil && !blocked[t] }
         var changed = true
         while changed {
             changed = false
             for i in decls.indices where reach[i] == nil {
-                if let t = anyEdges[i].first(where: { reach[$0] != nil }) { reach[i] = "call"; via[i] = t; changed = true; continue }
-                if let g = allEdges[i].first(where: { $0.allSatisfy { reach[$0] != nil } }) { reach[i] = "call"; via[i] = g[0]; changed = true }
+                if let t = anyEdges[i].first(where: taints) { reach[i] = "call"; via[i] = t; changed = true; continue }
+                if let g = allEdges[i].first(where: { $0.allSatisfy(taints) }) { reach[i] = "call"; via[i] = g[0]; changed = true }
             }
         }
-        func label(_ i: Int) -> String { (decls[i].owner.isEmpty ? "" : decls[i].owner + ".") + decls[i].name }
         var out: [Hit] = []
         for (i, d) in decls.enumerated() where (named.map { $0.contains(label(i)) } ?? d.mainRoot) && !d.nested && reach[i] != nil {
             var path = [label(i)], cur = i, guardN = 0
@@ -555,8 +606,8 @@ enum MainThreadCallGraph {
             var sinks = Set<String>(), seen: Set<Int> = [i], stack = [i]
             while let n = stack.popLast() {
                 if direct[n] { sinks.insert(label(n)) }
-                var next = anyEdges[n].filter { reach[$0] != nil }
-                for g in allEdges[n] where g.allSatisfy({ reach[$0] != nil }) { next += g }
+                var next = anyEdges[n].filter(taints)
+                for g in allEdges[n] where g.allSatisfy(taints) { next += g }
                 for m in next where !cut.contains(label(m)) && seen.insert(m).inserted { stack.append(m) }
             }
             out.append(Hit(root: "\(label(i)) (\(d.file):\(d.line))", path: path.joined(separator: " > "), sinks: sinks.sorted()))
@@ -573,7 +624,7 @@ func mainThreadCallGraphPB164() {
     let src = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
     let tree = rev.map { MainThreadCallGraph.sources(rev: $0, repo: src.deletingLastPathComponent().deletingLastPathComponent()) }
         ?? MainThreadCallGraph.sources(root: src)
-    let hits = MainThreadCallGraph.hits(sources: tree).sorted { $0.root < $1.root }
+    let hits = MainThreadCallGraph.hits(sources: tree, cut: MainThreadIOBaseline.coldReads).sorted { $0.root < $1.root }
     if ProcessInfo.processInfo.environment["PB164_LIST"] == "1" || CommandLine.arguments.contains("--pb164-list") {
         var bySink: [String: Int] = [:]
         for h in hits { for s in h.sinks { bySink[s, default: 0] += 1 } }
@@ -588,7 +639,7 @@ func mainThreadCallGraphPB164() {
     //    name the rules below use exists (a rename would turn a rule off silently).
     let decls = MainThreadCallGraph.index(sources: tree)
     func label(_ d: MainThreadCallGraph.Decl) -> String { (d.owner.isEmpty ? "" : d.owner + ".") + d.name }
-    for canary in ["AppConfig.load", "AppConfig.save", "EngineStatus.load", "LogFile.append"] {
+    for canary in ["AppConfig.loadFromDisk", "AppConfig.save", "EngineStatus.load", "LogFile.append", "FileStamp.probe"] {
         let ds = decls.filter { label($0) == canary && !$0.nested }
         expect(!ds.isEmpty && ds.contains { MainThreadCallGraph.touchesDisk($0) != nil },
                "PB-164 call graph: the guard indexes \(canary) as a function that reads or writes files")
@@ -614,13 +665,13 @@ func mainThreadCallGraphPB164() {
     }
     // 3. What is left (actions behind a click, AC 1 not closed yet): recorded by name. A new one, or more roots, fails;
     //    the list only shrinks.
-    for s in reached.subtracting(MainThreadIOBaseline.remainingSinks).sorted() {
+    for s in reached.subtracting(MainThreadIOBaseline.remainingSinks.union(MainThreadIOBaseline.foundRound10)).sorted() {
         let via = hits.filter { $0.sinks.contains(s) }.map(\.root).prefix(3).joined(separator: "; ")
         expect(false, "PB-164 call graph: new main-thread file access \(s) (\(via))")
     }
     // 4. Review round 8, finding 1: a call start touches no file on the main thread, through any helper; only the
     //    steps that run after it (startLater) are not followed. Roots outside the six surfaces are checked by name.
-    let startHits = MainThreadCallGraph.hits(sources: tree, cut: MainThreadIOBaseline.startLater,
+    let startHits = MainThreadCallGraph.hits(sources: tree, cut: MainThreadIOBaseline.startLater.union(MainThreadIOBaseline.coldReads),
                                              roots: Set(MainThreadIOBaseline.startRoots + MainThreadIOBaseline.panelRoots))
     for name in MainThreadIOBaseline.panelRoots {
         for h in startHits where rootName(h) == name && !h.sinks.isEmpty {
@@ -639,7 +690,7 @@ func mainThreadCallGraphPB164() {
     // `--pb164-probe A.f,B.g`: any functions, same rules (where a sink comes from)
     if let probe = args.firstIndex(of: "--pb164-probe").flatMap({ $0 + 1 < args.count ? args[$0 + 1] : nil }) {
         let names = Set(probe.split(separator: ",").map(String.init))
-        for h in MainThreadCallGraph.hits(sources: tree, cut: MainThreadIOBaseline.startLater, roots: names) {
+        for h in MainThreadCallGraph.hits(sources: tree, cut: MainThreadIOBaseline.startLater.union(MainThreadIOBaseline.coldReads), roots: names) {
             print("PB164 PROBE \(h.root) :: \(h.sinks.joined(separator: ", ")) :: \(h.path)")
         }
     }
@@ -648,7 +699,7 @@ func mainThreadCallGraphPB164() {
     }
     expect(hits.count <= MainThreadIOBaseline.maxRoots,
            "PB-164 call graph: \(hits.count) main-thread roots reach the file system, at most \(MainThreadIOBaseline.maxRoots)")
-    let stale = MainThreadIOBaseline.remainingSinks.subtracting(reached)
+    let stale = MainThreadIOBaseline.remainingSinks.union(MainThreadIOBaseline.foundRound10).subtracting(reached)
     expect(stale.isEmpty, "PB-164 call graph: fixed, take off the remaining list: \(stale.sorted().joined(separator: ", "))")
 
     mainThreadCallGraphFixturesPB164()

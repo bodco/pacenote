@@ -35,11 +35,18 @@ final class PrepDocWindow {
 
     /// The brief of a planned or chosen call, if it has been written.
     static func path(for m: StartCallModel) -> String? {
+        briefPath(prepBase: m.prepBase, chosenPath: m.chosenPrepPath, matchedFile: m.prep.flatMap { $0.matches ? $0.file : nil },
+                  root: m.root)
+    }
+
+    /// The same lookup from plain values (review round 10: a call start runs it off the main thread).
+    nonisolated static func briefPath(prepBase: String?, chosenPath: @autoclosure () -> String?, matchedFile: String?,
+                                      root: String?) -> String? {
         let fm = FileManager.default
-        if let b = m.prepBase, fm.fileExists(atPath: CallLayout.sidecar(b, ".brief.md")) { return CallLayout.sidecar(b, ".brief.md") }
-        if let c = m.chosenPrepPath, fm.fileExists(atPath: c) { return c }
-        if let p = m.prep, p.matches, let root = m.root {
-            if let f = CallLayout.prepPath(live: (root as NSString).appendingPathComponent("live"), name: p.file) { return f }
+        if let b = prepBase, fm.fileExists(atPath: CallLayout.sidecar(b, ".brief.md")) { return CallLayout.sidecar(b, ".brief.md") }
+        if let c = chosenPath(), fm.fileExists(atPath: c) { return c }
+        if let f = matchedFile, let root = root {
+            if let p = CallLayout.prepPath(live: (root as NSString).appendingPathComponent("live"), name: f) { return p }
         }
         return nil
     }
