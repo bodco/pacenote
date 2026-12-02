@@ -6,12 +6,15 @@ public struct MirrorStatus: Equatable {
     public var lastRunUTC: Date?
     public var pages: Int?
     public var mode: String
+    /// PB-167: the "- error:" lines, in order.
+    public var errors: [String]
 
-    public init(result: String = "", lastRunUTC: Date? = nil, pages: Int? = nil, mode: String = "") {
+    public init(result: String = "", lastRunUTC: Date? = nil, pages: Int? = nil, mode: String = "", errors: [String] = []) {
         self.result = result
         self.lastRunUTC = lastRunUTC
         self.pages = pages
         self.mode = mode
+        self.errors = errors
     }
 
     /// "ok", "stale" (older than 24 h), "failed", "missing".
@@ -23,18 +26,20 @@ public struct MirrorStatus: Equatable {
 
     public static func parse(_ text: String) -> MirrorStatus {
         var kv: [String: String] = [:]
+        var errors: [String] = []
         for raw in text.components(separatedBy: "\n") {
             let line = raw.trimmingCharacters(in: .whitespaces)
             guard line.hasPrefix("- "), let c = line.firstIndex(of: ":") else { continue }
             let k = line[line.index(line.startIndex, offsetBy: 2)..<c].trimmingCharacters(in: .whitespaces)
             kv[k] = line[line.index(after: c)...].trimmingCharacters(in: .whitespaces)
+            if k == "error", let v = kv[k] { errors.append(v) }
         }
         let iso = ISO8601DateFormatter()
         iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let iso2 = ISO8601DateFormatter()
         let t = kv["last_run_utc"].flatMap { iso.date(from: $0) ?? iso2.date(from: $0) }
         return MirrorStatus(result: kv["result"] ?? "", lastRunUTC: t, pages: kv["pages_in_mirror"].flatMap { Int($0) },
-                            mode: kv["mode"] ?? "")
+                            mode: kv["mode"] ?? "", errors: errors)
     }
 
     public static func load(workRoot: String) -> MirrorStatus {

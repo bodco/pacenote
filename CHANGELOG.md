@@ -5,6 +5,18 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Notion: the local copy of Notion is built into Pacenote (PB-167).** Pacenote now runs the Notion mirror itself,
+  from inside the app, with its settings, state and log in the app's own folder and the Notion connection it already
+  has. There is no separate launchd job or tools folder any more, so moving folders or changing machines no longer
+  stops it. It runs every 2 hours from 7:00 to 22:00 at background priority and pauses during calls, preparations
+  and Meeting Sheet builds. Settings > Integrations > Notion > Local copy of Notion shows the last run, the number of
+  pages and what went wrong in plain words, with **Run now** and **Check** (Check confirms that Pacenote's
+  connection sees every database of the copy and names the ones it does not). If you ran the mirror with your own
+  job, **Move into Pacenote** (or **Move my mirror in…** for a mirror kept anywhere) keeps the same databases and
+  folders. It moves nothing unless Pacenote's connection sees all of them. Your old folder and job are left as they
+  are; the docs say how to switch the job off. A copy an older version made in `<work>/Tools/notion-mirror` moves in
+  by itself.
+
 - **Live tips: the "moved on" rule now checks meaning, not only words (PB-139).** The rule that hides a late tip
   when the talk has moved to another topic (still off by default, `rules/diet.yaml > moved_on`) used to treat the same
   subject in other words ("Let us talk about money" after a pricing tip) as a new topic. Now, before it hides a tip,

@@ -61,11 +61,40 @@ The run reads the `pacenote` section every time, so a database chosen later is m
 ## Set up with the Pacenote app (easiest)
 
 Settings > Integrations > Notion > Local copy of Notion > **Set up sync…**, or **Turn on** in the offer
-that follows **Connect with Notion**. The app copies this folder to `<work>/Tools/notion-mirror`, writes
-the config with the `pacenote` section, finds your Control Tower databases if the token sees them (else
-Pacenote mode) and runs the mirror every 2 hours from 7:00 to 22:00, never during a call. The token stays
-in the Keychain and is passed to the script only for the run; with Connect with Notion the app checks it
-first and renews it if Notion no longer takes it.
+that follows **Connect with Notion**. The mirror is built into the app (PB-167): the app runs the `mirror.py`
+inside its bundle, with the config, `state/` and `logs/` in its own folder
+(`~/Library/Application Support/<app folder>/notion-mirror/`), so nothing is copied to a tools folder and no
+launchd job is needed. It writes the config with the `pacenote` section, finds your Control Tower databases if
+the token sees them (else Pacenote mode) and runs the mirror every 2 hours from 7:00 to 22:00 at background
+priority. A call, a preparation or a Meeting Sheet build pauses a running mirror and holds one that has not
+started. The token stays in the Keychain and is passed to the script only for the run; with Connect with Notion
+the app checks it first and renews it if Notion no longer takes it.
+
+The row shows the built-in run's own result (when, pages, problems in plain words) with **Run now** and
+**Check**. Check reads every database of the config once with the app's Notion connection and names the ones it
+cannot see. A copy that an older app version made in `<work>/Tools/notion-mirror` moves in by itself at launch
+(its config and state); the old folder stays as it was.
+
+### Moving your own mirror into the app
+
+If you run this folder with your own launchd job, **Move into Pacenote** (for `<work>/Tools/notion-mirror`) or
+**Move my mirror in…** (pick the `mirror.config.json` of a mirror kept anywhere else) makes the app run it:
+
+1. The app checks that its Notion connection sees every database of your config. If one is hidden, nothing
+   moves and the row names the databases to share with Pacenote (••• > Connections in Notion).
+2. Your config must write to the same work folder as the app (Settings > General); otherwise nothing moves.
+3. The app keeps your databases, folders and options (`project_folders`, `workspace_folders`, `configs_dir`,
+   `date_property`, `transcript_dbs` and the rest) and copies `state/state.json`, so the first run is a short
+   incremental one. `secrets_file` and `token_env` are cleared: the app's Notion connection is used.
+4. Your folder, its config and its launchd job are not changed. Once the row shows a successful run, switch the
+   old job off so the two do not both run (the label is the one in your plist, for example the one `install.sh`
+   writes):
+
+   ```bash
+   launchctl bootout gui/$(id -u)/io.github.example.notion-mirror
+   ```
+
+   To keep it from starting at the next login too, move its plist out of `~/Library/LaunchAgents/`.
 
 ## Set up by hand
 

@@ -75,7 +75,7 @@ fi
 mkdir -p "$APP/Contents/Resources/skill/references"
 cp "$HERE/../skill/SKILL.md" "$APP/Contents/Resources/skill/"
 cp "$HERE/../skill/references/"*.md "$APP/Contents/Resources/skill/references/"
-# Notion mirror (Settings > General > Set up sync copies it into <work>/Tools/notion-mirror)
+# Notion mirror (PB-167: the app runs mirror.py from here; its config and state live in Application Support)
 mkdir -p "$APP/Contents/Resources/notion-mirror"
 cp "$HERE/../notion-mirror/"{mirror.py,run.sh,install.sh,README.md,README.uk.md,mirror.config.example.json} "$APP/Contents/Resources/notion-mirror/"
 mkdir -p "$APP/Contents/Helpers"

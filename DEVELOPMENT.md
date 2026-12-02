@@ -184,7 +184,7 @@ window, even at low opacity.
 - **A different model for one call?** Start call > Tip model. Settings > AI sets the default.
 - **What if Claude is slow?** With "Second request when Claude is slow" on (Settings > AI), a request with no answer after 2 s (classify) or 3 s (tip), or one that fails at once, is sent again and the first good answer wins. Both are billed and counted in the limits.
 - **Whose voices are remembered?** Your team's for every project, a client's for that project only, nobody's on a call marked Public call in Start call. Settings > AI > Speakers lists the library; Forget removes a person.
-- **Notion mirror?** Settings > General > Notion mirror > Set up sync copies `notion-mirror/` to `<work>/Tools/notion-mirror`, finds your Control Tower databases with the Notion token and runs it every 2 hours outside calls. A mirror you already run yourself is left alone.
+- **Notion mirror?** Settings > Integrations > Notion > Local copy of Notion > Set up sync runs the bundled `notion-mirror/mirror.py` from the app with its config, state and logs in `Application Support/<app folder>/notion-mirror/` (PB-167, `LiveTips/NotionMirror.swift`, rules in `LiveTipsCore/NotionMirrorBuiltin.swift`, CoreChecks `notionMirrorBuiltinPB167`). Every 2 hours at background priority, paused during calls, preparations and Meeting Sheet builds. A mirror you run yourself is left alone until you press Move into Pacenote.
 - **Shortcuts?** Control-Option-H is HELP NOW and Control-Option-P pauses tips, also while the meeting app has the focus. They are shown in the menu bar menu, on the HELP button and in Settings > General > Shortcuts.
 - **Where are the files?** Transcript, tips and wrap-up data: `<project folder>/live/`. App logs: `<app folder>/logs/`.
 
