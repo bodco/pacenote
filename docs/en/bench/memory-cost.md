@@ -104,7 +104,7 @@ percent, and other work on the same account in those minutes counts too, so each
 | Plan, route | Requests | 5-hour window, before > after | Weekly, before > after | Per request, at most |
 |---|---:|---|---|---|
 | ChatGPT Plus, `codex` (17 minutes) | 61 | 0% > 14% | 0% > 2% | 0.23% of 5 hours, 0.033% of the week |
-| Claude Max, `code` (12 minutes) | 61 | not in the probe's reading | 43% > 43% | under 1 point of the week for 61 requests (at most 1.6 points per 100 requests) |
+| Claude Max, `code` (12 minutes) | 61 | not in the probe's reading | 43% > 43% | under 1 point of the week for 61 requests (at most 1.64 points per 100 requests) |
 
 What this says about the anchors:
 
@@ -114,10 +114,12 @@ What this says about the anchors:
   cached included, against the engine's estimate of 3,436), so a larger part of the owner's folder adds little: about
   0.24% a request by tokens (an estimate, not measured on the owner's parts).
 - **Weekly is about one seventh of the 5-hour share on ChatGPT Plus** (2 against 14 points; with whole-percent readings
-  between about a fifth and a tenth). The weekly column below is the measured 5-hour column divided by 7.
+  between about a fifth and a tenth). The ChatGPT Plus weekly column below is the measured 5-hour column divided by 7.
 - **Claude Max's readings carried only the week**, both the probe's and the usage of all 61 answers, so the 5-hour
   columns stay assumed for Claude, and a pass on `code` finds no 5-hour reading and counts the assumed 0.5% a request.
-  Its week did not move a full point in 61 requests, while this agent's own session ran on the same account.
+  Its week did not move a full point in 61 requests, while this agent's own session ran on the same account. The
+  Claude Max weekly column below is therefore a ceiling, not a measurement: parts times 1/61 point a request (about
+  1.64 points per 100 requests, not rounded down).
 - **The token column understates `codex`.** The engine's token estimate leaves out the route's own fixed text: on this
   run about 10,300 input tokens a request above the estimate, or about 11,750 against the estimate with the measured
   catalog (13,756 against 3,436 minus 2,000 plus 573 = 2,009). So on ChatGPT Plus the measured column (0.23% a
@@ -138,18 +140,22 @@ the split not counted) the owner's first read on Haiku 5.5 is about **$1.96**, n
 day about $1.09 (`usd_haiku_at_measured_out` in `summary.json`). Whether the plan route's answer holds more than the
 API's would was not traced; the extra requests of a split are not counted either.
 
-| What | % of a 5-hour limit, 0.5% per request (assumed; what the app counts on both plans) | % of a 5-hour limit, 62.5K tokens per % (engine estimate, ChatGPT Plus) | % of a 5-hour limit, ChatGPT Plus, measured 0.23% per request scaled by parts | % of the week, ChatGPT Plus, the same scaled (5-hour / 7) | USD, Haiku 5.5 | USD, GPT-6 Luna | On this Mac (gemma4:26b) |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| Pacenote (owner's project folder), first read | 615% | 86% | 283% | 40% | $0.91 to $1.83 | $0.82 to $1.75 | 5.4 hours |
-| Pacenote (owner's project folder), a call day (1 call) | 5.4% | 1.0% | 2.5% | 0.4% | $0.01 to $0.02 | $0.01 to $0.02 | 4 minutes |
-| Pacenote (owner's project folder), last 7 days mean (calls) | 1.8% | 0.3% | 0.8% | 0.1% | under $0.01 | under $0.01 | 1 minute |
-| Pacenote code repo, first read | 1,428% | 211% | 657% | 94% | $2.22 to $4.36 | $1.99 to $4.13 | 13.2 hours |
-| Pacenote code repo, median day of file changes | 144% | 21% | 66% | 9.5% | $0.23 to $0.44 | $0.20 to $0.42 | 1.33 hours |
-| Pacenote code repo, busiest day of file changes | 331% | 50% | 152% | 22% | $0.53 to $1.02 | $0.46 to $0.96 | 3.1 hours |
-| Bench fixture, first read | 31% | 4% | 14% (measured) | 2% (measured) | $0.04 to $0.09 | $0.04 to $0.08 | 0.24 hours |
-| Bench fixture, a call day | 0.9% | 0.1% | 0.4% | 0.06% | under $0.01 | under $0.01 | under 1 minute |
+| What | % of a 5-hour limit, 0.5% per request (assumed; what the app counts on both plans) | % of a 5-hour limit, 62.5K tokens per % (engine estimate, ChatGPT Plus) | % of a 5-hour limit, ChatGPT Plus, measured 0.23% per request scaled by parts | % of the week, ChatGPT Plus, the same scaled (5-hour / 7) | % of the week, Claude Max, at most (1/61 point per request) | USD, Haiku 5.5 | USD, GPT-6 Luna | On this Mac (gemma4:26b) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Pacenote (owner's project folder), first read | 615% | 86% | 283% | 40% | at most 20.2% | $0.91 to $1.83 | $0.82 to $1.75 | 5.4 hours |
+| Pacenote (owner's project folder), a call day (1 call) | 5.4% | 1.0% | 2.5% | 0.4% | at most 0.18% | $0.01 to $0.02 | $0.01 to $0.02 | 4 minutes |
+| Pacenote (owner's project folder), last 7 days mean (calls) | 1.8% | 0.3% | 0.8% | 0.1% | at most 0.06% | under $0.01 | under $0.01 | 1 minute |
+| Pacenote code repo, first read | 1,428% | 211% | 657% | 94% | at most 47% | $2.22 to $4.36 | $1.99 to $4.13 | 13.2 hours |
+| Pacenote code repo, median day of file changes | 144% | 21% | 66% | 9.5% | at most 4.8% | $0.23 to $0.44 | $0.20 to $0.42 | 1.33 hours |
+| Pacenote code repo, busiest day of file changes | 331% | 50% | 152% | 22% | at most 11% | $0.53 to $1.02 | $0.46 to $0.96 | 3.1 hours |
+| Bench fixture, first read | 31% | 4% | 14% (measured) | 2% (measured) | under 1% (measured) | $0.04 to $0.09 | $0.04 to $0.08 | 0.24 hours |
+| Bench fixture, a call day | 0.9% | 0.1% | 0.4% | 0.06% | at most 0.03% | under $0.01 | under $0.01 | under 1 minute |
 
-The measured columns scale the bench run's 0.23% a request by parts (`summarize.py` writes them as
+The Claude Max weekly column is an upper bound (`pct_week_claude_max_at_most` in `summary.json`): the week did not
+move a whole point in the bench's 61 requests, so each request is counted as 1/61 point. The real share may be much
+lower; it is the most it can be at that run's rate.
+
+The ChatGPT Plus measured columns scale the bench run's 0.23% a request by parts (`summarize.py` writes them as
 `pct_5h_measured` and `pct_week_measured`). The bench's parts are small (178 characters
 against 1,444 in the owner's folder), but the route's fixed text is most of each request, so by tokens the owner's
 parts come to about 0.24% a request (about 4% more than the column).
@@ -161,8 +167,8 @@ measured in section 3 (282 tokens a second, input and output together, on the be
 That speed was measured on small parts with a large share of output; the owner's parts are mostly input, which a local
 model reads faster than it writes, so the hours are likely too high, not too low.
 
-All three columns say the same thing: the first read of the owner's Pacenote project folder does not fit inside a safe
-daily share of a plan (86% to 615% of a 5-hour window, 283% measured on ChatGPT Plus), while daily calls alone are small
+All the plan columns say the same thing: the first read of the owner's Pacenote project folder does not fit inside a safe
+daily share of a plan (86% to 615% of a 5-hour window, 283% measured on ChatGPT Plus, up to 20.2% of a Claude Max week), while daily calls alone are small
 (0.8% measured on the 7-day average, 2.5% measured on a day with 1 call, and $0.01 to $0.02 on an API key).
 
 ## 3. The GraphRAG bench three ways
@@ -333,9 +339,12 @@ These parts remain unmeasured:
   this agent cannot read the owner's folder. On the owner's Mac, from `spikes/m0`:
   `python3 bench/cost/memory_cost.py size --root <project folder> --save /tmp/owner-size.json`, then copy
   `given.files_changed_by_day` (numbers only: files, documents, parts, characters, text tokens and input tokens per
-  day) into `results/owner-size-2026-12-01.json`. Until then the code repository's days stand in for it (a busy code repository, not a PM folder).
+  day, and `read_max`, the busiest single day with its date) into a new file
+  `results/owner-files-changed-<run date>.json`. Do not add it to `results/owner-size-2026-12-01.json`: that file's
+  7-day call window ends on 2026-12-01 and `summarize.py` reads its date from the name. Until then the code repository's days stand in for it (a busy code repository, not a PM folder).
 - **Claude Max's 5-hour window (criterion 2).** The probe's readings held only the week; the 5-hour share on Claude
-  stays the assumed 0.5% a request. Its weekly move in 61 requests was under one point. `rules/ai.yaml` says Claude
+  stays the assumed 0.5% a request. Its weekly move in 61 requests was under one point, so the Claude Max weekly
+  column is an upper bound (1/61 point a request), not a measured share. `rules/ai.yaml` says Claude
   Code's rate_limit_event can carry the 5-hour window, so whether the account or the parser drops it was not checked; if
   it is the parser, that is a product follow-up.
 - **Output above the cap (criterion 2).** The Claude Max run wrote 2,209 output tokens a part against the 2,000 cap the
@@ -352,7 +361,7 @@ From `spikes/m0` (nothing is sent anywhere except the local rows to 127.0.0.1, a
 invented bench text to the plan route):
 
 ```
-python3 bench/cost/memory_cost.py size --root <project folder>               # counts saved in results/owner-size-2026-12-01.json
+python3 bench/cost/memory_cost.py size --root <project folder>               # 2026-12-01 counts: results/owner-size-2026-12-01.json; a new run goes to a new dated file
 python3 bench/cost/memory_cost.py all --end 2026-11-30 --save bench/cost/results/size-daily-2026-11-30.json
 python3 bench/cost/memory_cost.py bench --save bench/cost/results/bench-2026-12-01.json
 python3 bench/cost/three_ways.py --mode none --ollama-embed --tag ollama

@@ -262,8 +262,18 @@ def files_changed_by_day(root: Path, st: S.Store = None, days: int = 7, today: d
     out["overhead_tokens_per_part"] = round(per_part, 1)
     out["read_mean"] = {f: round(sum(v[f] for v in read.values()) / days, 1)
                         for f in ("documents", "parts", "text_tokens", "tokens_in")}
-    out["read_max"] = {f: max(v[f] for v in read.values()) for f in ("documents", "parts", "text_tokens", "tokens_in")}
+    out["read_max"] = busiest_day(read)
     return out
+
+
+def busiest_day(read: dict) -> dict:
+    """The one day with the most parts (tokens_in breaks a tie), its whole row and its date; never fields of different
+    days put together."""
+    if not read:
+        return {}
+    day = max(read, key=lambda k: (read[k]["parts"], read[k]["tokens_in"]))
+    row = read[day]
+    return dict({f: row[f] for f in ("documents", "parts", "chars", "text_tokens", "tokens_in") if f in row}, day=day)
 
 
 def size(root: str = "") -> dict:

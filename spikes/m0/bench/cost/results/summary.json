@@ -3,6 +3,7 @@
   "pct_per_request": 0.5,
   "tokens_per_pct": 62500.0,
   "measured_pct_per_request_chatgpt_plus": 0.23,
+  "claude_max_week_pct_per_request_at_most": 0.01639,
   "measured_out_per_part_claude_max": 2209
  },
  "local_tokens_per_second": 282,
@@ -16,6 +17,7 @@
     "pct_5h_per_token": 97.7,
     "pct_5h_measured": 282.9,
     "pct_week_measured": 40.41,
+    "pct_week_claude_max_at_most": 20.17,
     "usd_typical": 0.91,
     "usd_cap": 1.83
    },
@@ -27,6 +29,7 @@
     "pct_5h_per_token": 85.7,
     "pct_5h_measured": 282.9,
     "pct_week_measured": 40.41,
+    "pct_week_claude_max_at_most": 20.17,
     "usd_typical": 0.82,
     "usd_cap": 1.75
    },
@@ -38,6 +41,7 @@
     "pct_5h_per_token": 85.7,
     "pct_5h_measured": 282.9,
     "pct_week_measured": 40.41,
+    "pct_week_claude_max_at_most": 20.17,
     "usd_typical": null,
     "usd_cap": null
    },
@@ -49,6 +53,7 @@
     "pct_5h_per_token": 97.7,
     "pct_5h_measured": 282.9,
     "pct_week_measured": 40.41,
+    "pct_week_claude_max_at_most": 20.17,
     "usd_typical": null,
     "usd_cap": null
    },
@@ -63,6 +68,7 @@
     "pct_5h_per_token": 1.2,
     "pct_5h_measured": 2.5,
     "pct_week_measured": 0.35,
+    "pct_week_claude_max_at_most": 0.18,
     "usd_typical": 0.01,
     "usd_cap": 0.018
    },
@@ -74,6 +80,7 @@
     "pct_5h_per_token": 1.0,
     "pct_5h_measured": 2.5,
     "pct_week_measured": 0.35,
+    "pct_week_claude_max_at_most": 0.18,
     "usd_typical": 0.0086,
     "usd_cap": 0.0167
    },
@@ -85,6 +92,7 @@
     "pct_5h_per_token": 1.0,
     "pct_5h_measured": 2.5,
     "pct_week_measured": 0.35,
+    "pct_week_claude_max_at_most": 0.18,
     "usd_typical": null,
     "usd_cap": null
    },
@@ -96,6 +104,7 @@
     "pct_5h_per_token": 1.2,
     "pct_5h_measured": 2.5,
     "pct_week_measured": 0.35,
+    "pct_week_claude_max_at_most": 0.18,
     "usd_typical": null,
     "usd_cap": null
    },
@@ -110,6 +119,7 @@
     "pct_5h_per_token": 0.4,
     "pct_5h_measured": 0.8,
     "pct_week_measured": 0.12,
+    "pct_week_claude_max_at_most": 0.06,
     "usd_typical": 0.0033,
     "usd_cap": 0.006
    },
@@ -121,6 +131,7 @@
     "pct_5h_per_token": 0.3,
     "pct_5h_measured": 0.8,
     "pct_week_measured": 0.12,
+    "pct_week_claude_max_at_most": 0.06,
     "usd_typical": 0.0028,
     "usd_cap": 0.0055
    },
@@ -132,6 +143,7 @@
     "pct_5h_per_token": 0.3,
     "pct_5h_measured": 0.8,
     "pct_week_measured": 0.12,
+    "pct_week_claude_max_at_most": 0.06,
     "usd_typical": null,
     "usd_cap": null
    },
@@ -143,6 +155,7 @@
     "pct_5h_per_token": 0.4,
     "pct_5h_measured": 0.8,
     "pct_week_measured": 0.12,
+    "pct_week_claude_max_at_most": 0.06,
     "usd_typical": null,
     "usd_cap": null
    },
@@ -157,6 +170,7 @@
     "pct_5h_per_token": 243.3,
     "pct_5h_measured": 656.9,
     "pct_week_measured": 93.84,
+    "pct_week_claude_max_at_most": 46.82,
     "usd_typical": 2.22,
     "usd_cap": 4.36
    },
@@ -168,6 +182,7 @@
     "pct_5h_per_token": 210.7,
     "pct_5h_measured": 656.9,
     "pct_week_measured": 93.84,
+    "pct_week_claude_max_at_most": 46.82,
     "usd_typical": 1.99,
     "usd_cap": 4.13
    },
@@ -179,6 +194,7 @@
     "pct_5h_per_token": 210.7,
     "pct_5h_measured": 656.9,
     "pct_week_measured": 93.84,
+    "pct_week_claude_max_at_most": 46.82,
     "usd_typical": null,
     "usd_cap": null
    },
@@ -190,6 +206,7 @@
     "pct_5h_per_token": 243.3,
     "pct_5h_measured": 656.9,
     "pct_week_measured": 93.84,
+    "pct_week_claude_max_at_most": 46.82,
     "usd_typical": null,
     "usd_cap": null
    },
@@ -204,6 +221,7 @@
     "pct_5h_per_token": 24.8,
     "pct_5h_measured": 66.2,
     "pct_week_measured": 9.46,
+    "pct_week_claude_max_at_most": 4.73,
     "usd_typical": 0.23,
     "usd_cap": 0.44
    },
@@ -215,6 +233,7 @@
     "pct_5h_per_token": 21.2,
     "pct_5h_measured": 66.2,
     "pct_week_measured": 9.46,
+    "pct_week_claude_max_at_most": 4.73,
     "usd_typical": 0.2,
     "usd_cap": 0.42
    },
@@ -226,6 +245,7 @@
     "pct_5h_per_token": 21.2,
     "pct_5h_measured": 66.2,
     "pct_week_measured": 9.46,
+    "pct_week_claude_max_at_most": 4.73,
     "usd_typical": null,
     "usd_cap": null
    },
@@ -237,6 +257,7 @@
     "pct_5h_per_token": 24.8,
     "pct_5h_measured": 66.2,
     "pct_week_measured": 9.46,
+    "pct_week_claude_max_at_most": 4.73,
     "usd_typical": null,
     "usd_cap": null
    },
@@ -251,6 +272,7 @@
     "pct_5h_per_token": 58.2,
     "pct_5h_measured": 152.3,
     "pct_week_measured": 21.75,
+    "pct_week_claude_max_at_most": 10.86,
     "usd_typical": 0.53,
     "usd_cap": 1.02
    },
@@ -262,6 +284,7 @@
     "pct_5h_per_token": 49.5,
     "pct_5h_measured": 152.3,
     "pct_week_measured": 21.75,
+    "pct_week_claude_max_at_most": 10.86,
     "usd_typical": 0.46,
     "usd_cap": 0.96
    },
@@ -273,6 +296,7 @@
     "pct_5h_per_token": 49.5,
     "pct_5h_measured": 152.3,
     "pct_week_measured": 21.75,
+    "pct_week_claude_max_at_most": 10.86,
     "usd_typical": null,
     "usd_cap": null
    },
@@ -284,6 +308,7 @@
     "pct_5h_per_token": 58.2,
     "pct_5h_measured": 152.3,
     "pct_week_measured": 21.75,
+    "pct_week_claude_max_at_most": 10.86,
     "usd_typical": null,
     "usd_cap": null
    },
@@ -298,6 +323,7 @@
     "pct_5h_per_token": 4.3,
     "pct_5h_measured": 14.0,
     "pct_week_measured": 2.0,
+    "pct_week_claude_max_at_most": 1.0,
     "usd_typical": 0.04,
     "usd_cap": 0.09
    },
@@ -309,6 +335,7 @@
     "pct_5h_per_token": 3.8,
     "pct_5h_measured": 14.0,
     "pct_week_measured": 2.0,
+    "pct_week_claude_max_at_most": 1.0,
     "usd_typical": 0.04,
     "usd_cap": 0.08
    },
@@ -320,6 +347,7 @@
     "pct_5h_per_token": 3.8,
     "pct_5h_measured": 14.0,
     "pct_week_measured": 2.0,
+    "pct_week_claude_max_at_most": 1.0,
     "usd_typical": null,
     "usd_cap": null
    },
@@ -331,6 +359,7 @@
     "pct_5h_per_token": 4.3,
     "pct_5h_measured": 14.0,
     "pct_week_measured": 2.0,
+    "pct_week_claude_max_at_most": 1.0,
     "usd_typical": null,
     "usd_cap": null
    },
@@ -345,6 +374,7 @@
     "pct_5h_per_token": 0.1,
     "pct_5h_measured": 0.4,
     "pct_week_measured": 0.06,
+    "pct_week_claude_max_at_most": 0.03,
     "usd_typical": 0.0012,
     "usd_cap": 0.0027
    },
@@ -356,6 +386,7 @@
     "pct_5h_per_token": 0.1,
     "pct_5h_measured": 0.4,
     "pct_week_measured": 0.06,
+    "pct_week_claude_max_at_most": 0.03,
     "usd_typical": 0.0012,
     "usd_cap": 0.0024
    },
@@ -367,6 +398,7 @@
     "pct_5h_per_token": 0.1,
     "pct_5h_measured": 0.4,
     "pct_week_measured": 0.06,
+    "pct_week_claude_max_at_most": 0.03,
     "usd_typical": null,
     "usd_cap": null
    },
@@ -378,6 +410,7 @@
     "pct_5h_per_token": 0.1,
     "pct_5h_measured": 0.4,
     "pct_week_measured": 0.06,
+    "pct_week_claude_max_at_most": 0.03,
     "usd_typical": null,
     "usd_cap": null
    },
@@ -487,13 +520,13 @@
     "before": 0.0,
     "after": 14.0,
     "delta": 14.0,
-    "per_100_requests_at_most": 23.0
+    "per_100_requests_at_most": 22.96
    },
    "seven_day": {
     "before": 0.0,
     "after": 2.0,
     "delta": 2.0,
-    "per_100_requests_at_most": 3.3
+    "per_100_requests_at_most": 3.28
    }
   },
   "code": {
@@ -515,7 +548,7 @@
     "before": 43.0,
     "after": 43.0,
     "delta": 0.0,
-    "per_100_requests_at_most": 1.6
+    "per_100_requests_at_most": 1.64
    }
   }
  },
