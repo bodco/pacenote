@@ -312,6 +312,115 @@ func enginePathsFollowTheApp() {
     expect(custom.resolved(defaultPython: "/v/bin/python", bundleEngine: "/New.app/e", exists: { _ in true }) == nil, "the PM's own engine is kept")
 }
 
+func engineFollowsTheRunningApp() {
+    // PB-156 (incident 30.11): the config pointed at an older app copy (~/Applications/Pacenote.app, 0.27.2) that still
+    // exists, so the 0.28.0 app ran the old engine ("No module named livetips_m0.evidence").
+    let own = "/Applications/Pacenote.app/Contents/Resources/engine/spikes/m0"
+    let other = "/Users/example/Applications/Pacenote.app/Contents/Resources/engine/spikes/m0"
+    let venv = "/Users/example/LiveTips/.venv/bin/python"
+    func eng(_ py: String, _ dir: String) -> AppConfig.Engine { var e = AppConfig.Engine(); e.python = py; e.sidecarPython = py; e.sidecarDir = dir; return e }
+    let all: (String) -> Bool = { _ in true }
+    // own bundle kept
+    expect(eng(venv, own).resolved(defaultPython: venv, bundleEngine: own, exists: all) == nil, "pb156 r1: the running app's own engine stays")
+    // another bundle that exists is replaced
+    let r2 = eng(venv, other).resolved(defaultPython: venv, bundleEngine: own, exists: all)
+    expect(r2?.sidecarDir == own, "pb156 r2: an engine inside another app copy moves to the running app's")
+    expect(r2?.python == venv && r2?.sidecarPython == venv, "pb156 r2: setup's Python stays")
+    // a look-alike folder is another bundle too
+    let near = "/Applications/Pacenote.app/../Old/Pacenote.app/Contents/Resources/engine/spikes/m0"
+    expect(eng(venv, near).resolved(defaultPython: venv, bundleEngine: own, exists: all)?.sidecarDir == own, "pb156 r3a: a path through the own app into another is another app copy")
+    let renamed = "/Applications/Pacenote 2.app/Contents/Resources/engine/spikes/m0"
+    expect(eng(venv, renamed).resolved(defaultPython: venv, bundleEngine: own, exists: all)?.sidecarDir == own, "pb156 r3b: Pacenote 2.app is another app copy")
+    // developer checkout kept
+    let dev = "/Users/example/code/pacenote/spikes/m0"
+    expect(eng(venv, dev).resolved(defaultPython: venv, bundleEngine: own, exists: all) == nil, "pb156 r4: a developer checkout stays")
+    // empty and missing replaced
+    expect(eng(venv, "").resolved(defaultPython: venv, bundleEngine: own, exists: all)?.sidecarDir == own, "pb156 r5: an empty engine folder gets the app's")
+    expect(eng(venv, "/gone/engine").resolved(defaultPython: venv, bundleEngine: own, exists: { $0 != "/gone/engine" })?.sidecarDir == own,
+           "pb156 r5: a missing engine folder gets the app's")
+    // python and sidecarPython only when inside another bundle
+    let otherPy = "/Users/example/Applications/Pacenote.app/Contents/Resources/python/bin/python3"
+    var mixed = eng(otherPy, own); mixed.sidecarPython = "/opt/mine/bin/python"
+    let r6 = mixed.resolved(defaultPython: venv, bundleEngine: own, exists: all)
+    expect(r6?.python == venv, "pb156 r6: a Python inside another app copy moves to setup's")
+    expect(r6?.sidecarPython == "/opt/mine/bin/python", "pb156 r6: the PM's own Python outside any app stays")
+    var sp = eng("/opt/mine/bin/python", own); sp.sidecarPython = otherPy
+    expect(sp.resolved(defaultPython: venv, bundleEngine: own, exists: all)?.sidecarPython == venv, "pb156 r6: sidecarPython inside another app copy moves")
+    let ownPy = "/Applications/Pacenote.app/Contents/Resources/python/bin/python3"
+    expect(eng(ownPy, own).resolved(defaultPython: venv, bundleEngine: own, exists: all) == nil, "pb156 r6: a Python inside the running app stays")
+    // a Python inside an unrelated app (no Pacenote engine in it) is the PM's own choice and stays
+    let xcodePy = "/Applications/Xcode.app/Contents/Developer/usr/bin/python3"
+    let noXcodeEngine: (String) -> Bool = { $0 != "/Applications/Xcode.app/Contents/Resources/engine" }
+    var xc = eng(xcodePy, own); xc.sidecarPython = xcodePy
+    expect(xc.resolved(defaultPython: venv, bundleEngine: own, exists: noXcodeEngine) == nil,
+           "pb156 r9: a Python inside an app that is not a Pacenote copy stays")
+    expect(eng(otherPy, own).resolved(defaultPython: venv, bundleEngine: own, exists: noXcodeEngine)?.python == venv,
+           "pb156 r9: a Python inside another Pacenote copy (it has an engine) still moves")
+    // a running binary without its own engine (a dev build) never swaps a working engine for a missing one
+    let devBin = "/Users/example/code/pacenote/app/.build/debug/engine/spikes/m0"
+    expect(eng(venv, other).resolved(defaultPython: venv, bundleEngine: devBin, exists: { $0 != devBin }) == nil,
+           "pb156 r7: no own engine: another app copy's working engine stays")
+    expect(eng(otherPy, own).resolved(defaultPython: venv, bundleEngine: own, exists: { $0 != venv }) == nil,
+           "pb156 r8: setup's Python not installed: another app copy's working Python stays")
+    // bundle roots
+    expect(AppConfig.Engine.appBundle(of: other) == "/Users/example/Applications/Pacenote.app", "pb156 b1: the bundle of a path inside an app")
+    expect(AppConfig.Engine.appBundle(of: dev) == nil, "pb156 b2: no bundle outside an app")
+    expect(AppConfig.Engine.appBundle(of: "/x/Foo.app") == nil, "pb156 b3: the .app folder itself without Contents is not inside")
+    expect(AppConfig.Engine.appBundle(of: "/Applications/Pacenote.app/Contents/../Contents/Resources/engine") == "/Applications/Pacenote.app", "pb156 b4: standardized")
+    // the repair's success line compares the saved file with the repaired paths: a save and a load keep them equal
+    let rt = URL(fileURLWithPath: NSTemporaryDirectory() + "livetips-check-pb156-\(getpid()).json")
+    var saved = AppConfig(); saved.engine = r2 ?? eng(venv, own)
+    try? saved.save(to: rt)
+    expect(AppConfig.load(from: rt).engine == saved.engine, "pb156 s1: repaired engine paths survive a save and a load")
+    try? FileManager.default.removeItem(at: rt)
+}
+
+func engineVersionMatchesTheApp() {
+    // PB-156: at launch the engine's version is checked against the app's; a mismatch is logged and shown in Components.
+    let own = "/Applications/Pacenote.app/Contents/Resources/engine/spikes/m0"
+    let file = "/Applications/Pacenote.app/Contents/Resources/engine/VERSION"
+    expect(AppConfig.Engine.versionFile(sidecarDir: own) == file, "pb156 v0: the version file sits at the engine's root")
+    let M = AppConfig.Engine.versionMismatch
+    expect(M(own, "0.28.0-9276", { $0 == file ? "0.28.0-9276\n" : nil }) == nil, "pb156 v1: the same version: ok")
+    expect(M(own, "0.28.0-9276", { $0 == file ? "0.27.2-9100\n" : nil }) == "0.27.2-9100", "pb156 v2: another version is reported")
+    expect(M(own, "0.28.0-9276", { _ in nil }) == AppConfig.Engine.unknownVersion, "pb156 v3: an engine in an app without a version file is reported")
+    expect(M("/Users/example/code/pacenote/spikes/m0", "0.28.0-9276", { _ in nil }) == nil, "pb156 v4: a developer checkout is not checked")
+    expect(M(own, "", { _ in "0.27.2-9100" }) == nil, "pb156 v5: a dev binary without a version: not checked")
+    expect(M("", "0.28.0-9276", { _ in nil }) == nil, "pb156 v6: no engine folder: not checked here")
+    // the Components row: Version mismatch replaces Installed only on the engine row with all steps ok
+    let S = AppConfig.Engine.showsVersionMismatch
+    expect(S("engine", true, "0.27.2-9100"), "pb156 p1: engine row, all ok, a mismatch: Version mismatch")
+    expect(!S("engine", true, nil), "pb156 p2: engine row, all ok, no mismatch: Installed")
+    expect(!S("speech", true, "0.27.2-9100"), "pb156 p3: another row never shows the engine's mismatch")
+    expect(!S("engine", false, "0.27.2-9100"), "pb156 p4: an engine row not fully installed is not a mismatch")
+    // the explanation line under the row: one text source for Settings > Components and the setup checklist
+    let T = AppConfig.Engine.mismatchText(_:appVersion:)
+    let t1 = T("0.27.2-9100", "0.28.0-9276")
+    expect(t1.key == "cl.engine.mismatch" && t1.args == ["engine": "0.27.2-9100", "app": "0.28.0-9276"], "pb156 t1: a known engine version names both")
+    let t2 = T(AppConfig.Engine.unknownVersion, "0.28.0-9276")
+    expect(t2.key == "cl.engine.mismatch.unknown" && t2.args == ["app": "0.28.0-9276"], "pb156 t2: an engine without a version file has its own text")
+    // the line shows exactly when the pill says Version mismatch (round 7: Settings showed it under Failed or Installing)
+    let ML = AppConfig.Engine.mismatchLine(groupID:allStepsOK:mismatch:appVersion:)
+    let l1 = ML("engine", true, "0.27.2-9100", "0.28.0-9276")
+    expect(l1?.key == "cl.engine.mismatch" && l1?.args == ["engine": "0.27.2-9100", "app": "0.28.0-9276"], "pb156 l1: engine row, all ok, a mismatch: the line")
+    expect(ML("engine", false, "0.27.2-9100", "0.28.0-9276") == nil, "pb156 l2: engine row Failed or Installing: no mismatch line under that pill")
+    expect(ML("speech", true, "0.27.2-9100", "0.28.0-9276") == nil, "pb156 l3: another row never shows the engine's line")
+    expect(ML("engine", true, nil, "0.28.0-9276") == nil, "pb156 l4: no mismatch, no line")
+    expect(ML("engine", true, AppConfig.Engine.unknownVersion, "0.28.0-9276")?.key == "cl.engine.mismatch.unknown", "pb156 l5: an engine without a version file gets its own line")
+}
+
+func engineRepairLabel() {
+    // PB-156: the repair's app.log line names what changed
+    var a = AppConfig.Engine(); a.python = "/a/py"; a.sidecarPython = "/a/py"; a.sidecarDir = "/a/e"
+    var dir = a; dir.sidecarDir = "/b/e"
+    var py = a; py.sidecarPython = "/b/py"
+    var both = dir; both.python = "/b/py"
+    expect(AppConfig.Engine.repairLabel(from: a, to: dir) == "engine folder", "pb156 pl1: only the folder")
+    expect(AppConfig.Engine.repairLabel(from: a, to: py) == "python", "pb156 pl2: only a Python")
+    expect(AppConfig.Engine.repairLabel(from: a, to: both) == "engine folder and python", "pb156 pl3: both")
+    expect(AppConfig.Engine.repairLabel(from: a, to: a) == nil, "pb156 pl4: nothing changed")
+}
+
 func engineHealsAPythonWithoutModules() {
     // 0.26.3 (beta report 20.11): the config kept another Python (it exists), so the Meeting Sheet and the notes failed
     // with "No module named 'anthropic'" while Settings > Components said Installed.
@@ -2070,6 +2179,9 @@ await crmTimeline()
 floatingStripPlacement()
 learningPatterns()
 enginePathsFollowTheApp()
+engineFollowsTheRunningApp()
+engineVersionMatchesTheApp()
+engineRepairLabel()
 engineHealsAPythonWithoutModules()
 engineFollowsAMovedAppFolder()
 versions()

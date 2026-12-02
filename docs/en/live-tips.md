@@ -3990,6 +3990,13 @@ Settings > Components is checked again: what is missing installs by itself, as w
 launch, after Repair and after a "No module named" error that its Python has the engine's modules, and switches to the
 one it installed when that one works.
 
+**The engine of the app you started (PB-156).** Tips, preparation, meeting notes and project memory always run the
+engine of the app that is open now. When the settings point at an engine or a Python inside another copy of the app
+(for example an older Pacenote.app in another folder), Pacenote replaces them with its own at launch; an engine outside
+any app (a developer checkout) stays. At launch Pacenote also checks the engine's version against the app's: a
+mismatch goes to `logs/app.log`, and Settings > Components shows Version mismatch on the engine row instead of
+Installed.
+
 **Accounts.** Connect a Claude account (Settings > AI or the onboarding) and
 Pacenote installs Claude Code with Anthropic's installer, then runs its sign-in from the app: your browser opens, and
 if the program asks for a code, paste it in the field Pacenote shows. A ChatGPT account installs OpenAI's Codex

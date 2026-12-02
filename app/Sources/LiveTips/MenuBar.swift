@@ -34,6 +34,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 0.8.7 (M): the local usage log, on unless Settings > General > Privacy turned it off
         UsageLog.sink = LocalFileSink(dir: FeatureRegistry.usageDir)
         UsageLog.enabled = AppConfig.load(from: AppPaths.config).usageLog
+        // 0.8.3: the engine follows the app after a rename or a move. PB-156: before any service below starts an engine
+        // process (project memory, Notion fills), and also away from another app copy; its version is checked too.
+        SetupModel.repairEnginePaths()
+        SetupModel.checkEngineVersion()     // PB-156: a mismatch goes to app.log and Settings > Components
         MainActor.assumeIsolated { GoogleService.sweepDownloads() }  // PB-116: no Drive download outlives a quit or crash
         MainActor.assumeIsolated { AppSignature.shared.check() }     // 2026-10-29: onboarding and About show it
         MainActor.assumeIsolated { TelemetrySender.start() }         // 0.9.4: Help improve Pacenote (off by default)
@@ -53,7 +57,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { CallMigration.runAtLaunch() }
         // PB-92: calls a quit app left waiting for the judge go back to its queue (after the call folders moved)
         DispatchQueue.main.asyncAfter(deadline: .now() + 120) { CallEngine.shared.queueJudgeLeftovers() }
-        SetupModel.repairEnginePaths()      // 0.8.3: the engine follows the app after a rename or a move
         // PB-115 (SX1): the team calendar sync, after the accounts load
         DispatchQueue.main.asyncAfter(deadline: .now() + 20) { MainActor.assumeIsolated { TeamCalendarSync.shared.start() } }
         SetupModel.healEnginePython()       // 0.26.3: and runs a Python that has the engine's modules

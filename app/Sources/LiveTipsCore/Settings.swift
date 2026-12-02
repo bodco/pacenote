@@ -208,12 +208,81 @@ public struct AppConfig: Codable, Equatable {
         /// 0.8.3: the engine follows the app. An empty or vanished path (the app was renamed or moved) points at what
         /// setup installed (`defaultPython`) and at the app's own engine (`bundleEngine`); a working path, the PM's own
         /// choice included, stays. nil when nothing changes.
+        /// PB-156: a path inside another app copy (an older Pacenote.app left in another folder) is replaced too, even
+        /// when it exists, so the running app runs its own engine; a path outside any app (a developer checkout, the
+        /// PM's own Python) stays. Only when what replaces it exists (`bundleEngine`, `defaultPython`), so a working
+        /// path is never swapped for a missing one. A Python counts as another app copy's only when that app has a
+        /// Pacenote engine (Contents/Resources/engine), so a Python inside an unrelated app (Xcode.app) stays.
         public func resolved(defaultPython: String, bundleEngine: String, exists: (String) -> Bool) -> Engine? {
+            let own = Self.appBundle(of: bundleEngine)
+            func foreign(_ p: String, _ replacement: String, pacenoteOnly: Bool = false) -> Bool {
+                guard let b = Self.appBundle(of: p), b != own else { return false }
+                if pacenoteOnly && !exists((b as NSString).appendingPathComponent("Contents/Resources/engine")) { return false }
+                return exists(replacement)
+            }
             var e = self
-            if e.python.isEmpty || !exists(e.python) { e.python = defaultPython }
-            if e.sidecarPython.isEmpty || !exists(e.sidecarPython) { e.sidecarPython = defaultPython }
-            if e.sidecarDir.isEmpty || !exists(e.sidecarDir) { e.sidecarDir = bundleEngine }
+            if e.python.isEmpty || !exists(e.python) || foreign(e.python, defaultPython, pacenoteOnly: true) { e.python = defaultPython }
+            if e.sidecarPython.isEmpty || !exists(e.sidecarPython) || foreign(e.sidecarPython, defaultPython, pacenoteOnly: true) { e.sidecarPython = defaultPython }
+            if e.sidecarDir.isEmpty || !exists(e.sidecarDir) || foreign(e.sidecarDir, bundleEngine) { e.sidecarDir = bundleEngine }
             return e == self ? nil : e
+        }
+
+        /// PB-156: the app bundle (".../Name.app") a path lies inside, nil outside any app. Standardized first, so
+        /// "Pacenote.app.bak" or "Pacenote 2.app" is its own bundle, never the same as "Pacenote.app".
+        public static func appBundle(of path: String) -> String? {
+            let c = ((path as NSString).standardizingPath as NSString).pathComponents
+            guard let i = c.indices.dropLast().first(where: { c[$0].hasSuffix(".app") && c[$0 + 1] == "Contents" }) else { return nil }
+            return NSString.path(withComponents: Array(c[...i]))
+        }
+
+        /// PB-156: the engine's version file, written by bundle.sh at the engine's root
+        /// (<app>/Contents/Resources/engine/VERSION, next to spikes/m0). nil outside an app.
+        public static func versionFile(sidecarDir: String) -> String? {
+            guard let b = appBundle(of: sidecarDir) else { return nil }
+            return (b as NSString).appendingPathComponent("Contents/Resources/engine/VERSION")
+        }
+
+        /// PB-156: what the repair changed, for its app.log line ("engine folder", "python" or both). nil when nothing.
+        public static func repairLabel(from old: Engine, to new: Engine) -> String? {
+            let dir = old.sidecarDir != new.sidecarDir
+            let py = old.python != new.python || old.sidecarPython != new.sidecarPython
+            return dir && py ? "engine folder and python" : dir ? "engine folder" : py ? "python" : nil
+        }
+
+        /// PB-156: Settings > Components shows Version mismatch instead of Installed only on the engine row, only when
+        /// all its steps are ok and the version check reported a mismatch.
+        public static func showsVersionMismatch(groupID: String, allStepsOK: Bool, mismatch: String?) -> Bool {
+            groupID == "engine" && allStepsOK && mismatch != nil
+        }
+
+        /// PB-156: what `versionMismatch` reports for an engine inside an app without a version file.
+        public static let unknownVersion = "unknown"
+
+        /// PB-156: the i18n key and arguments of the line explaining a mismatch, shared by Settings > Components and
+        /// the setup checklist.
+        public static func mismatchText(_ mismatch: String, appVersion: String) -> (key: String, args: [String: String]) {
+            mismatch == unknownVersion
+                ? ("cl.engine.mismatch.unknown", ["app": appVersion])
+                : ("cl.engine.mismatch", ["engine": mismatch, "app": appVersion])
+        }
+
+        /// PB-156: the explanation line under a Components row, or nil. Shown exactly when the pill says Version
+        /// mismatch (same gate as `showsVersionMismatch`), so Settings and the setup checklist never show it under
+        /// Failed or Installing.
+        public static func mismatchLine(groupID: String, allStepsOK: Bool, mismatch: String?,
+                                        appVersion: String) -> (key: String, args: [String: String])? {
+            guard let mismatch, showsVersionMismatch(groupID: groupID, allStepsOK: allStepsOK, mismatch: mismatch) else { return nil }
+            return mismatchText(mismatch, appVersion: appVersion)
+        }
+
+        /// PB-156: the engine's version when it is not the app's (`appVersion` is "<version>-<build>", as in the
+        /// VERSION file), "unknown" when an engine inside an app has no version file (built before PB-156). nil when
+        /// they match, and when nothing can be compared: a developer checkout, a dev binary without a version, no engine.
+        public static func versionMismatch(sidecarDir: String, appVersion: String, read: (String) -> String?) -> String? {
+            guard !appVersion.isEmpty, let f = versionFile(sidecarDir: sidecarDir) else { return nil }
+            let v = read(f)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if v.isEmpty { return unknownVersion }
+            return v == appVersion ? nil : v
         }
 
         /// 0.26.3: the app folder moved from `old` to `new`: the paths inside the old folder follow it; a path outside it
