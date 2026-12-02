@@ -66,5 +66,23 @@ Still open, outside this worktree (read this round, not changed). Without a deci
 2. If shots run: do not add `LT_SHOTS_ONLY` to the existing `--shots` call at `private/team/gate.py:256-263`. That call renders into `app-win` and compares with `baselines/app-win`, so with `pb163` only, every baseline would show as missing. Add a second render instead, `appshots.render(exe, '--shots', TEAM + '/shots/' + name + '/app-pb163', env_extra={'LT_SHOTS_ONLY': 'pb163'})`, with no baseline compare (the set is new). `appshots.render` already takes `env_extra` (`appshots.py:22`).
 Owner: Tech lead / orchestrator (the stuck rule). A Dev round cannot close either point.
 
+## Round 8 re-check (2026-12-03)
+No PNG under `private/team/shots/` and no `*pb163*` file under `private/team/`. The Swift changes of commit 63872a1 were read (CHANGELOG and docs hunks and the UK strings were not opened); `MenuBarPanel.swift:217` also has `lineLimit(2)` and the full reason in the help:
+- Fixtures in `pb163Seed` use US example names only (Emily Clark, David Kim, mike.johnson@gmail.example, "Vendor sync", "Team retro"). OK.
+- Volya menu bar reason: `lineLimit(2)` plus the full text in the help. Default Home hero reason: full text in the help. No new colours (no red), no new buttons, no NSAlert. OK.
+- `night.py:245` confirms the missing render is owner rule L37 (screenshot steps only before a release): a policy, not a defect. A Dev round cannot change it.
+
+NOTHING WAS VISUALLY VERIFIED. This review is code-level only.
+
+## Pre-release appshots checklist (second render with `LT_SHOTS_ONLY=pb163`, no baseline compare)
+1. Home, Recent calls with 1 and 3 Missed rows, light and dark, EN and UK (`pb163-home-1-*`, `pb163-home-3-*`).
+2. Long Missed title, narrow window 820 pt, Volya 680 pt (`pb163-narrow-*`).
+3. Past calls, Missed section head with count (`pb163-past-*`).
+4. Hero "Preparation failed: <reason>", short and at the 160-character cap, EN/UK (home-1, home-3).
+5. Menu bar Up next with the reason, short and long (`pb163-menubar-short-*`, `pb163-menubar-long-*`); the missed calls must not be Up next.
+6. All of the above for default, Broadsheet and Volya styles.
+Follow-up for Tech lead / orchestrator: this check is not wired. The `pb163` set is opt-in via `LT_SHOTS_ONLY` in `ShotMode.swift`, so a normal pre-release `--shots` render skips it. Add the second render or the checklist will never run.
+An unexpected diff there becomes a Bug task and the branch goes back to In progress.
+
 ## Verdict
-CHANGES. Blocking: the gate produced no appshots for PB-163, so the Missed row, the Past calls section and the prep-failure line were never visually verified in light/dark, EN/UK and a narrow window. Re-run the gate with these states, then re-review. No design flaw was found in the code itself.
+PASS at code level (approvable for QA and merge). No design flaw found: no red, no NSAlert, no new buttons, US-only names, "not ready" colours reused, reason lines capped and with help. The visual states are deferred to the pre-release gate checklist above (owner rule L37) and are not verified here.
