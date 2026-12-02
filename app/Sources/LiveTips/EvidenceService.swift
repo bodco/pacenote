@@ -513,7 +513,6 @@ final class EvidenceService: ObservableObject {
     @Published private(set) var engineMissing: String?
     private var engineBackoff = EvidenceEngineBackoff()
     private var repairSaved: AppConfig.Engine?
-    private var failedEngine: AppConfig.Engine?
     /// Stores above `EvidenceStoreSize.warnBytes`, uid to size; each is logged once per launch.
     @Published private(set) var largeStores: [String: Int64] = [:]
 
@@ -521,20 +520,23 @@ final class EvidenceService: ObservableObject {
         (config.effectiveAppRoot(appSupport: AppPaths.support.path) as NSString).appendingPathComponent("logs/evidence.log")
     }
 
+    private static var bundleEngine: String { ((Bundle.main.resourcePath ?? "") as NSString).appendingPathComponent("engine/spikes/m0") }
+
     /// The engine one run uses, from the configured app folder and the running app (never only the saved path). A
     /// repaired engine is saved through the launch repair, which also logs it.
     private func enginePlan(_ saved: AppConfig.Engine) -> EvidenceEngine.Plan {
         let fm = FileManager.default
         let plan = EvidenceEngine.plan(saved: saved, appRoot: config.effectiveAppRoot(appSupport: AppPaths.support.path),
-                                       bundleEngine: ((Bundle.main.resourcePath ?? "") as NSString).appendingPathComponent("engine/spikes/m0"),
+                                       bundleEngine: Self.bundleEngine,
                                        exists: { fm.fileExists(atPath: $0) }, isExecutable: { fm.isExecutableFile(atPath: $0) })
         if case let .ready(e, true) = plan, e != repairSaved { repairSaved = e; SetupModel.repairEnginePaths() }   // once per repaired engine
         return plan
     }
 
-    /// The engine program is missing: reported once (app.log, evidence.log, Settings), tried again after the backoff.
-    private func engineFailed(_ path: String) {
-        let report = engineBackoff.failed(path: path, now: Date())
+    /// The engine program is missing or did not start: reported once (app.log, evidence.log, Settings), the saved
+    /// engine `saved` is tried again after the backoff.
+    private func engineFailed(_ path: String, saved: AppConfig.Engine) {
+        let report = engineBackoff.failed(path: path, engine: saved, now: Date())
         let wait = Int(EvidenceEngineBackoff.delay(afterFailures: engineBackoff.failures) / 60)
         guard report else { return }
         engineMissing = path
@@ -562,7 +564,11 @@ final class EvidenceService: ObservableObject {
         }
         guard EvidenceStoreSize.warns(bytes: b) else { largeStores[uid] = nil; return }
         if largeStores[uid] == nil {
-            let e = config.engine
+            var e = config.engine                                         // the engine a run would use, not a stale saved one
+            if case let .ready(r, _) = EvidenceEngine.plan(saved: e, appRoot: config.effectiveAppRoot(appSupport: AppPaths.support.path),
+                                                           bundleEngine: Self.bundleEngine,
+                                                           exists: { FileManager.default.fileExists(atPath: $0) },
+                                                           isExecutable: { FileManager.default.isExecutableFile(atPath: $0) }) { e = r }
             AppLog.app("project memory: store \(uid) is \(EvidenceStoreSize.label(b)) (above \(EvidenceStoreSize.label(EvidenceStoreSize.warnBytes))); "
                        + "to see what fills it: cd '\(e.sidecarDir)' && LT_EVIDENCE=1 LT_SUPPORT_DIR='\(AppPaths.support.path)' "
                        + "'\(e.sidecarPython)' -m livetips_m0.evidence status --project-uid \(uid) --sizes")
@@ -577,11 +583,10 @@ final class EvidenceService: ObservableObject {
                      done: @escaping @MainActor ([String: Any]) -> Void) {
         guard on else { done([:]); return }
         let saved = e0 ?? config.engine
-        if engineMissing != nil, saved != failedEngine { engineBackoff.retryNow() }   // Repair changed the engine
-        guard engineBackoff.allows(now: Date()) else { done(EvidenceEngine.missingOutput); return }
+        guard engineBackoff.mayTry(saved: saved, now: Date()) else { done(EvidenceEngine.missingOutput); return }
         let e: AppConfig.Engine
         switch enginePlan(saved) {
-        case let .missing(path): failedEngine = saved; engineFailed(path); done(EvidenceEngine.missingOutput); return
+        case let .missing(path): engineFailed(path, saved: saved); done(EvidenceEngine.missingOutput); return
         case let .ready(engine, _): e = engine
         }
         let base = extra.isEmpty ? ProcessInfo.processInfo.environment : extra
@@ -596,7 +601,7 @@ final class EvidenceService: ObservableObject {
         let out = Pipe()
         p.standardOutput = out
         p.standardError = FileHandle.forAppending(path: evidenceLog)
-        do { try p.run() } catch { engineFailed(e.sidecarPython); done(EvidenceEngine.missingOutput); return }
+        do { try p.run() } catch { engineFailed(e.sidecarPython, saved: saved); done(EvidenceEngine.missingOutput); return }
         // The output is read while the process runs, so a long one (a status with many request ids) never fills the
         // pipe and blocks the process.
         DispatchQueue.global(qos: .utility).async {
@@ -609,7 +614,7 @@ final class EvidenceService: ObservableObject {
                 MainActor.assumeIsolated {
                     let s = EvidenceService.shared
                     if EvidenceEngine.niceMissedProgram(status: status, nice: nice) {
-                        s.engineFailed(e.sidecarPython); done(EvidenceEngine.missingOutput); return
+                        s.engineFailed(e.sidecarPython, saved: saved); done(EvidenceEngine.missingOutput); return
                     }
                     s.engineStarted()
                     done(o)

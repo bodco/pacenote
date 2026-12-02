@@ -4000,7 +4000,8 @@ Installed.
 **Project memory when the engine is missing (PB-165).** Before every project memory run Pacenote checks that the
 engine's Python and folder are there, and takes them from the configured app folder (`<appRoot>/.venv/bin/python`)
 and the running app when the saved paths are gone (for example after the app folder moved), saving the repaired
-paths. When the Python is still missing, nothing is started: Settings > AI > Project memory shows one line "Project
+paths. When the Python is still missing, nothing is started; a Python that is there but fails to start is treated
+the same way: Settings > AI > Project memory shows one line "Project
 memory is waiting: the engine program is missing", `logs/app.log` and `logs/evidence.log` get one line, and Pacenote
 waits 2, 5, 15, 30 and then 60 minutes before the next project memory run may try again (Index now and a Repair in
 Settings > Components try at once); when the engine starts again, hides and revokes it missed are sent again. A project whose memory file (with its write-ahead log) is above 1 GB shows a line under the project with
@@ -4008,6 +4009,9 @@ its size and gets one line in `logs/app.log` with the command that shows what fi
 `cd <engine folder> && LT_EVIDENCE=1 LT_SUPPORT_DIR=<settings folder> <engine Python> -m livetips_m0.evidence status
 --project-uid <id> --sizes`. Per source kind it lists sources, revisions (older revisions are kept as history), parts
 with their text and vector bytes; then the sources with the most revisions and every table with its rows and bytes.
+A cause seen on one store: large CSV files. They are cut into many parts, and every part carries name marks (every
+folder and file-name word of the file's path, plus names found on its lines). One 3.8 GB store had no old revisions;
+1,070,476 of its 1,080,831 parts came from 66 CSV files, and the marks with their indexes took 2.6 GB.
 
 **Accounts.** Connect a Claude account (Settings > AI or the onboarding) and
 Pacenote installs Claude Code with Anthropic's installer, then runs its sign-in from the app: your browser opens, and

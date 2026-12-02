@@ -37,19 +37,30 @@ func evidenceEnginePB165() {
     var b = EvidenceEngineBackoff()
     let t0 = Date(timeIntervalSince1970: 1_800_000_000)
     expect(b.allows(now: t0), "PB-165: nothing failed, the engine is tried")
-    expect(b.failed(path: "/a", now: t0), "PB-165: the first miss is reported")
+    expect(b.failed(path: "/a", engine: saved, now: t0), "PB-165: the first miss is reported")
     expect(!b.allows(now: t0.addingTimeInterval(5)) && !b.allows(now: t0.addingTimeInterval(119)), "PB-165: no retry within seconds")
     expect(b.allows(now: t0.addingTimeInterval(120)), "PB-165: the first retry after 2 minutes")
-    expect(!b.failed(path: "/a", now: t0.addingTimeInterval(120)), "PB-165: the same missing path is not reported again")
+    expect(!b.failed(path: "/a", engine: saved, now: t0.addingTimeInterval(120)), "PB-165: the same missing path is not reported again")
     expect(!b.allows(now: t0.addingTimeInterval(120 + 299)) && b.allows(now: t0.addingTimeInterval(120 + 300)), "PB-165: then 5 minutes")
-    for _ in 0..<10 { b.failed(path: "/a", now: t0) }
+    for _ in 0..<10 { b.failed(path: "/a", engine: saved, now: t0) }
     expect(b.nextTry == t0.addingTimeInterval(3600), "PB-165: the wait stops growing at 60 minutes")
-    expect(b.failed(path: "/b", now: t0), "PB-165: another missing path is reported")
+    expect(b.failed(path: "/b", engine: saved, now: t0), "PB-165: another missing path is reported")
     var r = b
     r.retryNow()
     expect(r.allows(now: t0) && r.failures == b.failures && r.reported == "/b", "PB-165: Index now or Repair tries at once, the line stays until it starts")
     expect(b.succeeded() && b == EvidenceEngineBackoff() && !b.succeeded(), "PB-165: a started engine clears the backoff once")
     expect(EvidenceEngineBackoff.delays.allSatisfy { $0 >= 120 }, "PB-165: every wait is minutes, not seconds")
+    // the gate before each run: a failed launch (nice 127, or a start that throws) waits like a missing program
+    var g = EvidenceEngineBackoff()
+    var fixed = saved
+    fixed.sidecarPython = new + "/.venv/bin/python"
+    expect(g.mayTry(saved: saved, now: t0), "PB-165: nothing failed, the gate lets the run start")
+    g.failed(path: new + "/.venv/bin/python", engine: saved, now: t0)                   // the launch of `saved` failed
+    expect(!g.mayTry(saved: saved, now: t0.addingTimeInterval(5)), "PB-165: a failed launch is not retried at once")
+    expect(g.mayTry(saved: fixed, now: t0.addingTimeInterval(5)), "PB-165: Repair saved another engine, it is tried at once")
+    g.failed(path: new + "/.venv/bin/python", engine: fixed, now: t0.addingTimeInterval(5))
+    expect(!g.mayTry(saved: fixed, now: t0.addingTimeInterval(10)), "PB-165: the repaired engine failing waits too")
+    expect(g.mayTry(saved: fixed, now: t0.addingTimeInterval(5 + 300)), "PB-165: and is tried after its wait")
     // a missing engine is not a pass, and not a status
     expect(!EvidenceSchedule.countsAsPass(EvidenceEngine.missingOutput) && EvidenceSchedule.countsAsPass([:])
            && EvidenceEngine.isMissing(EvidenceEngine.missingOutput) && !EvidenceEngine.isMissing(["ok": true]), "PB-165: a missing engine is no pass")

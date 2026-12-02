@@ -51,16 +51,27 @@ public struct EvidenceEngineBackoff: Equatable {
     public private(set) var nextTry: Date?
     /// The missing path last reported (log and Settings); a new path is reported again.
     public private(set) var reported: String?
+    /// The saved engine whose run failed last (missing program, or a launch that failed); another one tries at once.
+    public private(set) var failedEngine: AppConfig.Engine?
     public init() {}
 
     /// Whether a run may try the engine now (always when nothing failed).
     public func allows(now: Date) -> Bool { nextTry.map { now >= $0 } ?? true }
 
+    /// The gate before each run: a saved engine other than the one that failed (Repair changed it) tries at once,
+    /// the same one waits out the backoff.
+    public mutating func mayTry(saved: AppConfig.Engine, now: Date) -> Bool {
+        if failures > 0, saved != failedEngine { retryNow() }
+        return allows(now: now)
+    }
+
     public static func delay(afterFailures n: Int) -> TimeInterval { delays[min(max(n, 1), delays.count) - 1] }
 
-    /// One more failed try; true when this path is to be reported (the first time it is missing).
+    /// One more failed try of the saved engine `engine`; true when this path is to be reported (the first time it
+    /// is missing). Every failure names its engine, so a failed launch waits like a missing program.
     @discardableResult
-    public mutating func failed(path: String, now: Date) -> Bool {
+    public mutating func failed(path: String, engine: AppConfig.Engine, now: Date) -> Bool {
+        failedEngine = engine
         failures += 1
         nextTry = now.addingTimeInterval(Self.delay(afterFailures: failures))
         let report = reported != path
