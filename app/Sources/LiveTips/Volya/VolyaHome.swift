@@ -208,7 +208,7 @@ extension HomeView {
                 .buttonStyle(.plain).help(L("home.openCall.help")).accessibilityAddTraits(.isHeader)
             vCaption(metaLine(r))
             if !people.isEmpty { vText(L("home.hero.people", ["people": people])) }
-            vText(briefLine(r, st))
+            vText(briefLine(r, st)).lineLimit(2).help(briefLine(r, st))      // PB-163 design: a long prep failure reason stays at 2 lines
             volyaOverlaps(r)
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: VH.gapRow) { volyaHeroButtons(r, st) }

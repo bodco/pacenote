@@ -655,6 +655,7 @@ struct HomeView: View {
                 .lineLimit(1).accessibilityElement(children: .combine)
                 if !people.isEmpty { Text(L("home.hero.people", ["people": people])).font(t.homeText(15)).foregroundStyle(PN.C.text2) }
                 Text(briefLine(r, st)).font(t.homeText(15)).foregroundStyle(PN.C.text2)
+                    .lineLimit(2).help(briefLine(r, st))      // PB-163 design: a long prep failure reason stays at 2 lines
             } else {
                 countdownView(pre: c.pre, num: c.num, unit: c.unit)
                 heroTitle(r.title, help: L("home.openCall.help")) { openCall(r) }
