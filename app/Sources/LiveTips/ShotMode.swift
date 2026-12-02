@@ -830,7 +830,8 @@ final class ShotMode: NSObject, NSApplicationDelegate {
     /// PB-163 (design review): the states the gate captures for Missed calls, in both modes and both languages.
     /// Files: pb163-home-1-<style>-<tt> (1 Missed row, short reason), pb163-home-3-<style>-<tt> (3 rows, a reason at the
     /// 160-character cap), pb163-narrow-<style>-<tt> (820 pt: the long title and the hero line), pb163-past-<style>-<tt>
-    /// (All past calls with the Missed section head), for the default style, Broadsheet (its own hero line) and Volya (narrow at its 680 pt minimum).
+    /// (All past calls with the Missed section head), pb163-menubar-short/long-<style>-<tt> (the menu bar panel: Up next
+    /// with the prep failure reason, short and at the cap), for the default style, Broadsheet (its own hero line) and Volya (narrow at its 680 pt minimum).
     /// The next call has a title no demo record has, so no demo preparation is attached to it.
     func pb163(_ theme: String, uk: Bool) {
         _ = PNFonts.once
@@ -844,7 +845,9 @@ final class ShotMode: NSObject, NSApplicationDelegate {
             let s = st.rawValue + "-" + tt
             steps.append { [unowned self] in PNThemeModel.shared.style = st; self.next(after: 0.6) }
             steps.append { [unowned self] in Self.pb163Seed(missed: 1, reason: short); self.pb163Home("pb163-home-1-" + s, width: 1280) }
+            steps.append { [unowned self] in self.pb163Menu("pb163-menubar-short-" + s) }
             steps.append { [unowned self] in Self.pb163Seed(missed: 3, reason: long); self.pb163Home("pb163-home-3-" + s, width: 1280) }
+            steps.append { [unowned self] in self.pb163Menu("pb163-menubar-long-" + s) }
             steps.append { [unowned self] in self.pb163Home("pb163-narrow-" + s, width: st == .volya ? 680 : 820) }
             steps.append { [unowned self] in self.r4Route(.pastCalls, "pb163-past-" + s) }
         }
@@ -880,6 +883,32 @@ final class ShotMode: NSObject, NSApplicationDelegate {
         f.target = "project:orbit-saas-launch"; f.language = "en"
         f.prepFailed = true; f.prepFailReason = UpNext.safeReason(reason)
         UpNext.shared.save(f)
+    }
+
+    /// The menu bar panel on the pb163() data, captured as `name`: Up next and Later come from AheadCall.list() through
+    /// a copy of the fillPanel mapping (MenuBar.swift is not touched, PB-164), so the shot shows the real rule (the
+    /// missed calls are not Up next) and the prep failure reason under the title.
+    func pb163Menu(_ name: String) {
+        let app = AppDelegate()
+        let c = MenuBarPanelController(app: app, button: nil)
+        let calls = AheadCall.list().map { a -> MenuBarModel.Call in
+            let target = a.model.map { $0.target.isEmpty ? "" : $0.targetName } ?? ""
+            let note = [target, a.event?.timeRange ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+            return MenuBarModel.Call(id: a.id, title: a.title, startsAt: a.start,
+                                     state: a.model.map { UpNext.shared.prepState($0) } ?? .none, note: note, ahead: a)
+        }
+        c.model.next = calls.first
+        c.model.later = Array(calls.dropFirst().prefix(2))
+        c.model.monthSpend = 12.40
+        c.model.monthCap = 100
+        keep.append(c); keep.append(app)
+        guard let w = c.windowForShots() else { next(); return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [self] in
+            c.place()
+            capture(w, name)
+            w.orderOut(nil)
+            next()
+        }
     }
 
     /// Home at `width` on the pb163() data, captured as `name`.

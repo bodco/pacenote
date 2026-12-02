@@ -660,7 +660,7 @@ struct HomeView: View {
                 countdownView(pre: c.pre, num: c.num, unit: c.unit)
                 heroTitle(r.title, help: L("home.openCall.help")) { openCall(r) }
                 if !people.isEmpty { Text(L("home.hero.people", ["people": people])).font(t.homeText(15)).foregroundStyle(PN.C.text2) }
-                HomeTagView(kind: k, text: txt, big: true, sub: "· " + briefLine(r, st))
+                HomeTagView(kind: k, text: txt, big: true, sub: "· " + briefLine(r, st)).help(briefLine(r, st))   // PB-163: the full reason
             }
             overlapLines(r)
             ViewThatFits(in: .horizontal) {

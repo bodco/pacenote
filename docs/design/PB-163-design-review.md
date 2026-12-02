@@ -55,5 +55,16 @@ Code change this round: the menu bar Up next card now shows the prep failure rea
 ## Round 7 re-check (2026-12-02)
 `private/team/shots/` searched for any PNG: none. The menu bar prep-failure line added in d4f4351 (`nextCard`, `volyaNextCard`) is also not in any shot set. Code-level findings stand: no red, no NSAlert, no new buttons, US-neutral copy. The two harness actions (set `shots`, pass `LT_SHOTS_ONLY=pb163`) are still open.
 
+## Dev note, round 7 (escalation)
+Code change this round:
+- The menu bar is now in the `pb163` set: `pb163Menu()` in `ShotMode.swift` writes `pb163-menubar-short-<style>-<tt>` (after home-1, short reason) and `pb163-menubar-long-<style>-<tt>` (after home-3, the reason at the 160-character cap), for default, Broadsheet and Volya, dark and light, EN and UK. Up next and Later come from `AheadCall.list()` through a copy of the `fillPanel` mapping (`MenuBar.swift` is not touched, PB-164), so the shot shows the real rule (the 1 or 3 missed calls must not be Up next) and the reason line.
+- Volya menu bar: the reason line had no line limit (`VolyaCaption` is `fixedSize` vertically), so a 160-character reason grew the card. It is now 2 lines like the default panel, with the full text in the help.
+- Default Home hero: the reason line (`HomeTagView` sub, 2 lines) had no help; it now has the full line as help, like Broadsheet, Volya and both menu bars.
+
+Still open, outside this worktree (read this round, not changed). Without a decision here the next design review ends the same way:
+1. `private/team/night.py:245-246` drops `appshots` unless the task JSON (read at `night.py:135`) has a truthy `shots`. The comment there is owner rule L37 (screenshot steps only before a release), so this is a policy call, not a missing key. Options for the Tech lead: (a) an exception for PB-163, set `shots`; (b) defer the visual check to the pre-release gate and close the design finding as code-reviewed, with the states listed above as the release check list. Recommendation: (b), it keeps L37 and the code-level review found no flaw.
+2. If shots run: do not add `LT_SHOTS_ONLY` to the existing `--shots` call at `private/team/gate.py:256-263`. That call renders into `app-win` and compares with `baselines/app-win`, so with `pb163` only, every baseline would show as missing. Add a second render instead, `appshots.render(exe, '--shots', TEAM + '/shots/' + name + '/app-pb163', env_extra={'LT_SHOTS_ONLY': 'pb163'})`, with no baseline compare (the set is new). `appshots.render` already takes `env_extra` (`appshots.py:22`).
+Owner: Tech lead / orchestrator (the stuck rule). A Dev round cannot close either point.
+
 ## Verdict
 CHANGES. Blocking: the gate produced no appshots for PB-163, so the Missed row, the Past calls section and the prep-failure line were never visually verified in light/dark, EN/UK and a narrow window. Re-run the gate with these states, then re-review. No design flaw was found in the code itself.

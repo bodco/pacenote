@@ -10,7 +10,7 @@ Pacenote. Earlier versions are described in the commit messages and in
   real next call. Now it stops being Up next at its calendar end time (1 hour after the start when no end is known),
   and Home and the menu bar show the nearest upcoming call. The missed call moves to Recent calls and All past calls
   as "Missed, not recorded, no notes"; open it or delete it there. When a preparation failed, the card on Home and
-  in the menu bar names the reason and Prepare brief tries again.
+  in the menu bar names the reason (up to two lines, the full text on hover) and Prepare brief tries again.
 
 - **Live tips: the "moved on" rule now checks meaning, not only words (PB-139).** The rule that hides a late tip
   when the talk has moved to another topic (still off by default, `rules/diet.yaml > moved_on`) used to treat the same
