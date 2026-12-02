@@ -34,6 +34,12 @@ def semantic():
     return mod
 
 
+@pytest.fixture(autouse=True)
+def _on_power(monkeypatch):
+    """Tests never depend on the power source of the machine they run on."""
+    monkeypatch.setenv("LT_INDEX_ON_BATTERY", "1")
+
+
 class FakeLibc:
     def __init__(self):
         self.calls = []
@@ -149,6 +155,58 @@ def test_pacer_stops_on_a_hold_without_sleeping_through_it(tmp_path):
 def test_pacer_stops_under_load():
     p = G.Pacer(G.DEFAULTS, sleep=lambda s: None, load_high_fn=lambda th: th == 0.6)
     assert p.go() is False and p.stopped == "load"
+
+
+def test_pacer_stops_on_battery_and_goes_on_power(tmp_path):
+    power = {"battery": True}
+    c = Clock()
+    p = G.Pacer(G.DEFAULTS, sleep=c.sleep, load_high_fn=lambda _x: False, on_battery_fn=lambda: power["battery"],
+                clock=c.now)
+    assert p.go() is False and p.stopped == "battery" and c.slept == []
+    power["battery"] = False
+    assert p.go() is False                                              # pmset is asked at most every check_s
+    c.t += G.DEFAULTS["yield"]["check_s"]
+    assert p.go() is True and p.stopped == ""
+    no_rule = {**G.DEFAULTS, "hold_when": ["call", "preparation", "meeting_sheet"]}
+    q = G.Pacer(no_rule, sleep=c.sleep, load_high_fn=lambda _x: False, on_battery_fn=lambda: True)
+    assert q.go() is True                                               # battery not in hold_when: runs
+
+
+def test_on_battery_reads_pmset_and_the_override(monkeypatch):
+    out = {"s": "Now drawing from 'Battery Power'\n -InternalBattery-0 80%; discharging;\n"}
+    monkeypatch.delenv("LT_INDEX_ON_BATTERY", raising=False)
+    run = lambda: out["s"]                                              # noqa: E731
+    assert G.on_battery(run=run) is True
+    out["s"] = "Now drawing from 'AC Power'\n"
+    assert G.on_battery(run=run) is False
+    assert G.on_battery(run=lambda: (_ for _ in ()).throw(OSError())) is False     # unknown counts as AC
+    out["s"] = "Now drawing from 'Battery Power'\n"
+    monkeypatch.setenv("LT_INDEX_ON_BATTERY", "1")                      # defaults key indexOnBattery, from the app
+    assert G.on_battery(run=run) is False
+
+
+def test_pacer_resumes_after_a_hold_ends(tmp_path):
+    hold = tmp_path / "index-hold.json"
+    hold.write_text(json.dumps({"pid": os.getpid(), "reasons": ["preparation"]}), encoding="utf-8")
+    c = Clock()
+    p = G.Pacer(G.DEFAULTS, hold_path=hold, sleep=c.sleep, load_high_fn=lambda _x: False, on_battery_fn=lambda: False)
+    e = IG.LoopbackEmbedder(batch=2, pacer=p)
+    e._up = lambda: True
+    e._one = lambda texts: [[0.0]] * len(texts)
+    assert e(["a", "b", "c"]) is None and p.stopped == "hold"
+    assert e(["d"]) is None and c.slept == []                          # still held: no pause inside the source
+    hold.unlink()
+    assert e(["e", "f", "g"]) == [[0.0]] * 3                            # the next source of the same pass embeds
+    assert c.slept == [1.0]
+
+
+def test_pacer_resumes_after_load_only_under_the_resume_threshold():
+    seen = []
+    loads = iter([True, True, False])
+    p = G.Pacer(G.DEFAULTS, sleep=lambda s: None, on_battery_fn=lambda: False,
+                load_high_fn=lambda th: seen.append(th) or next(loads))
+    assert p.go() is False and p.go() is False and p.go() is True
+    assert seen == [0.6, 0.4, 0.4]
 
 
 def test_hold_file_staleness(tmp_path):

@@ -2,14 +2,16 @@
 
 The embedding server and every index pass take the background band of macOS and low-priority disk IO, work in small
 batches with a pause after each, wait while the Mac is under load and while the app holds them (a call, a preparation,
-a Meeting Sheet build; battery stops lt index, project memory keeps its battery rule from before). Slower is fine;
-the PM must not feel it.
+a Meeting Sheet build) and on battery (lt index is stopped by the app; an evidence pass stops embedding and fills the
+vectors on power). Slower is fine; the PM must not feel it.
 
   load(rules_dir=None) -> dict              the gentle table, defaults where the rules folder lacks a key
   apply_priority(nice, background, io)     this process: nice (one way), background band and IO policy (both ways)
   load_high(per_core, ...) -> bool         1-minute load average per core above the threshold
   hold_active(path) -> bool                 the app's hold file exists, is fresh and its writer is alive
-  Pacer(cfg, hold_path).go() -> bool        before every batch of an evidence pass: the pause, then stop on hold or load
+  on_battery() -> bool                      pmset says battery (LT_INDEX_ON_BATTERY=1 from the app: never)
+  Pacer(cfg, hold_path).go() -> bool        before every batch of an evidence pass: the pause, then stop on hold,
+                                            battery or load; decided again on every call
 """
 from __future__ import annotations
 
@@ -134,29 +136,66 @@ def hold_active(path, now: Optional[float] = None) -> bool:
     return True
 
 
+def _pmset() -> str:
+    import subprocess
+    return subprocess.run(["/usr/bin/pmset", "-g", "ps"], capture_output=True, text=True, timeout=2).stdout
+
+
+def on_battery(run: Callable[[], str] = _pmset) -> bool:
+    """The Mac draws from its battery now. Unknown counts as power (same as IndexService.onACPower). The app passes
+    LT_INDEX_ON_BATTERY=1 when the defaults key indexOnBattery allows battery."""
+    if os.environ.get("LT_INDEX_ON_BATTERY") == "1":
+        return False
+    try:
+        return "'Battery Power'" in (run() or "")
+    except Exception:  # noqa: BLE001
+        return False
+
+
 class Pacer:
-    """Paces the embedding of an evidence pass: call go() before every batch. It pauses after each batch (not before
-    the first) and says False while the app holds project memory or the Mac is under load: the caller then stops and
-    keeps what it has (the rest stays NULL, embed_missing catches up on a later pass). It never sleeps through a hold:
-    the pass holds the worker and project locks, and maybe an open SQLite write."""
+    """Paces the embedding of an evidence pass: call go() before every batch. It pauses after each batch that went
+    (not before the first) and says False while the app holds project memory, the Mac is on battery (when "battery" is
+    in hold_when) or under load: the caller then stops that source and keeps what it has (the rest stays NULL,
+    embed_missing catches up). go() decides again on every call, so the next source of the same pass embeds once the
+    hold, the battery or the load is over (load: under resume_load_per_core). It never waits for a hold to end: the
+    pass holds the worker and project locks, and maybe an open SQLite write."""
 
     def __init__(self, cfg: Optional[dict] = None, hold_path=None, sleep: Callable[[float], None] = time.sleep,
-                 load_high_fn: Optional[Callable[[float], bool]] = None):
+                 load_high_fn: Optional[Callable[[float], bool]] = None,
+                 on_battery_fn: Optional[Callable[[], bool]] = None, clock: Callable[[], float] = time.monotonic):
         g = cfg or DEFAULTS
+        y = g.get("yield") or {}
         self.pause_s = float((g.get("pass") or {}).get("pause_s", 1.0))
-        self.per_core = float((g.get("yield") or {}).get("load_per_core", 0.6))
+        self.per_core = float(y.get("load_per_core", 0.6))
+        self.resume_per_core = float(y.get("resume_load_per_core", self.per_core))
+        self.check_s = float(y.get("check_s", 5))
+        self.battery_rule = "battery" in (g.get("hold_when") or [])
         self.hold_path = hold_path
         self.sleep = sleep
+        self.clock = clock
         self.load_high = load_high_fn or (lambda per_core: load_high(per_core))
-        self.started = False
-        self.stopped = ""                            # "hold" or "load" once go() said False
+        self.on_battery = on_battery_fn or on_battery
+        self._battery = (False, None)                # (answer, when): pmset at most every check_s
+        self.sent = False                            # the last go() said True (a batch went): pause before the next
+        self.stopped = ""                            # "hold", "battery" or "load" while go() says False
+
+    def _battery_now(self) -> bool:
+        t = self.clock()
+        if self._battery[1] is None or t - self._battery[1] >= self.check_s:
+            self._battery = (bool(self.on_battery()), t)
+        return self._battery[0]
 
     def go(self) -> bool:
-        if self.started and self.pause_s > 0:
+        if self.sent and self.pause_s > 0:
             self.sleep(self.pause_s)
-        self.started = True
+        was = self.stopped
         if hold_active(self.hold_path):              # a call, a preparation or a Meeting Sheet build
             self.stopped = "hold"
-        elif self.load_high(self.per_core):
+        elif self.battery_rule and self._battery_now():
+            self.stopped = "battery"
+        elif self.load_high(self.resume_per_core if was == "load" else self.per_core):
             self.stopped = "load"
-        return not self.stopped
+        else:
+            self.stopped = ""
+        self.sent = not self.stopped
+        return self.sent

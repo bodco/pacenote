@@ -1477,12 +1477,14 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   background band, sends 8 text chunks per request (16 before) and sleeps 1 s after each. Before every batch the
   folder index waits while the Mac is busy (1-minute load average above 0.6 per core, until it falls under 0.4; after
   30 minutes one batch goes anyway, and it keeps the model server awake meanwhile); a project memory pass stops
-  embedding instead (it holds its locks) and a later pass fills in the missing vectors. Indexing pauses during a call,
-  a preparation and a Meeting Sheet build, and continues when the last of them ends. On battery the folder index
-  stops and runs again on power, as before (defaults key `indexOnBattery` allows battery); project memory keeps its
-  battery rule from before (the hourly pass needs power, Index now and the pass after a call's notes still run).
-  While `index-hold.json` sits next to `call-active.json` (a call, a preparation or a Meeting Sheet build, rewritten
-  hourly), a running project memory pass stops embedding and waits before its next AI request (at most 30 minutes). Settings > Projects shows under Search this folder "Indexing in the background: 120 of 800
+  embedding for the current file instead (it holds its locks) and goes on with the next file once the load is under
+  0.4; the missing vectors are filled at the end of the pass or by a later one. Indexing pauses during a call, a
+  preparation and a Meeting Sheet build, and continues when the last of them ends. On battery the folder index stops
+  and runs again on power, as before; the hourly project memory pass needs power, and Index now or the pass after a
+  call's notes still run on battery but skip embedding, the vectors are filled on power (defaults key
+  `indexOnBattery` allows battery for both). While `index-hold.json` sits next to `call-active.json` (a call, a
+  preparation or a Meeting Sheet build, rewritten hourly), a running project memory pass stops embedding until it is
+  gone and waits before its next AI request (at most 30 minutes). Settings > Projects shows under Search this folder "Indexing in the background: 120 of 800
   files" or why it is paused. While a pass runs, the app writes its own CPU once a minute to `logs/index.log`
   (`gentle:` lines, budget 15% of one core); a main thread stall over 250 ms goes to `logs/app.log` (`stall:`).
   Defaults key `embedThreads` (above 0) still sets the server's threads; core `config.json` key `index_gentle`

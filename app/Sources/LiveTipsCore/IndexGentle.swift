@@ -5,8 +5,9 @@ import Foundation
 /// side; the numbers are a copy of rules/index.yaml > gentle (CoreChecks `gentleIndexPB166` pins them).
 /// - Hold: a call, a preparation and a Meeting Sheet build hold indexing. `lt index` is stopped (SIGSTOP), no
 ///   evidence pass starts, and a running one stops embedding and waits before its next AI request (the hold file next
-///   to call-active.json). Battery stops `lt index` (SIGTERM, as since 0.9.6); for project memory it keeps its meaning
-///   from before (the hourly idle pass needs power).
+///   to call-active.json). Battery stops `lt index` (SIGTERM, as since 0.9.6); a running evidence pass stops
+///   embedding on battery itself (livetips_m0.gentle.Pacer, pmset; `indexOnBattery` reaches it as LT_INDEX_ON_BATTERY)
+///   and the missing vectors are filled on power.
 /// - Band: the embedding server works in the macOS background band, lifted while a call, a preparation or a Meeting
 ///   Sheet build needs it (the index is held then, so only their own short queries reach it).
 /// - Load and pacing (batch, pause, load per core) live on the Python side, before every batch.
@@ -59,8 +60,8 @@ public enum IndexGentle {
     }
 
     /// Project memory (the hold file, a queued evidence pass) is held by a call, a preparation or a Meeting Sheet
-    /// build. Battery keeps its meaning from before: the hourly idle pass needs power (EvidenceSchedule), "Index now"
-    /// and the pass after a call's notes still run on battery.
+    /// build. Battery is not written here: the hourly idle pass needs power (EvidenceSchedule), and "Index now" or the
+    /// pass after a call's notes still start on battery but skip embedding (the Python Pacer checks the power source).
     public static func holdsMemory(_ r: [Reason]) -> Bool { stopsIndexer(r) }
 
     public static func change(from old: [Reason], to new: [Reason]) -> Change {

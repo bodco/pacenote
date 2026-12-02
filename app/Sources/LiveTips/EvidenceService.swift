@@ -511,6 +511,8 @@ final class EvidenceService: ObservableObject {
         let base = extra.isEmpty ? ProcessInfo.processInfo.environment : extra
         var env = EvidenceCommand.env(base: base, support: AppPaths.support.path, statePath: AIRoute.statePath, uid: uid)
         env["PYTHONDONTWRITEBYTECODE"] = "1"
+        // PB-166: a pass stops embedding on battery (livetips_m0.gentle.Pacer) unless indexOnBattery allows it
+        if UserDefaults.standard.bool(forKey: "indexOnBattery") { env["LT_INDEX_ON_BATTERY"] = "1" }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: nice ? "/usr/bin/nice" : e.sidecarPython)
         p.arguments = (nice ? ["-n", "10", e.sidecarPython] : []) + args

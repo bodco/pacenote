@@ -173,7 +173,8 @@ class LoopbackEmbedder:
         out: list = []
         for j in range(0, len(texts), self.batch):
             if self.pacer is not None and not self.pacer.go():
-                break                       # held or under load: stop, never sleep inside the pass's locks
+                break                       # held, on battery or under load: stop this source, never wait for it to
+                                            # end (the pause between batches does run inside the source's write)
             part = texts[j:j + self.batch]
             got = self._one(part)
             if got is None or len(got) != len(part):

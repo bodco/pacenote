@@ -43,13 +43,16 @@ gentle:
     io_throttle: true
   yield:                      # Python side: before every batch
     load_per_core: 0.6        # 1-minute load average / cores above this: lt index waits; the evidence embedder stops
-    resume_load_per_core: 0.4 # lt index waits until it falls under this
+    resume_load_per_core: 0.4 # lt index waits until it falls under this; the evidence embedder goes on from the next
+                              # source once it is under this
     check_s: 5
     max_wait_s: 1800          # longest wait: lt index then sends one batch, the evidence worker its next request
   hold_when: [call, preparation, meeting_sheet, battery]   # app side: lt index is stopped (SIGSTOP; battery: SIGTERM)
-  # next to call-active.json while a call, a preparation or a Meeting Sheet build lasts (rewritten hourly; battery is
-  # not written: for project memory it keeps its meaning from before, the hourly idle pass needs power): the evidence
-  # embedder stops (embed_missing catches up later) and the worker waits before its next AI request
+  # battery in hold_when: the evidence embedder also stops on battery (pmset, checked at most every check_s;
+  # indexOnBattery reaches it as LT_INDEX_ON_BATTERY=1) and embed_missing fills the vectors on power.
+  # The hold file sits next to call-active.json while a call, a preparation or a Meeting Sheet build lasts (rewritten
+  # hourly; battery is not written there): the evidence embedder stops for the current source (the next source of
+  # the same pass goes on once it is gone; embed_missing catches up) and the worker waits before its next AI request
   hold_file: index-hold.json
   budget:                     # measured while a pass runs (logs/index.log "gentle:" lines, logs/app.log "stall:" lines)
     main_thread_stall_ms: 250
