@@ -1029,14 +1029,23 @@ struct SheetVersionsTab: View {
 @MainActor
 enum SheetActions {
     /// The request the sheet was built with (<base>.sheet.request.json), or a minimal one from the sheet.
-    static func request(for doc: SheetDoc) -> [String: Any] {
-        let p = CallLayout.sidecar(doc.base, ".sheet.request.json")
-        var r = ((try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: p)))) as? [String: Any]) ?? [:]
+    /// PB-164 (fix round 6): `saved` is the file's content, read off the main thread (`readSaved`).
+    static func request(for doc: SheetDoc, saved: [String: Any]) -> [String: Any] {
+        var r = saved
         r["sheet"] = doc.path
         r["out"] = doc.base
         r["app_root"] = SheetCLI.appRoot
         if r["route"] == nil { r["route"] = doc.sheet?.route ?? SheetRoutes.preferred }
         return r
+    }
+
+    /// The sheets whose saved request is being read for a Refresh (PB-164 fix round 6).
+    static var reading: Set<String> = []
+
+    /// Reads <base>.sheet.request.json; call on a background queue.
+    nonisolated static func readSaved(base: String) -> [String: Any] {
+        let p = CallLayout.sidecar(base, ".sheet.request.json")
+        return ((try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: p)))) as? [String: Any]) ?? [:]
     }
 
     /// Refresh (all, or some blocks): a new version with the diff; edited facts stay. A call in Up next refreshes
@@ -1056,12 +1065,24 @@ enum SheetActions {
             SheetJobs.shared.follow(kind: "refresh", call: m)
             return
         }
-        var r = request(for: doc)
-        var o = (r["options"] as? [String: Any]) ?? [:]
-        if !blocks.isEmpty { o["blocks"] = blocks }
-        if let g = findAgain { o["find_again"] = [g] }
-        r["options"] = o
-        SheetJobs.shared.start(kind: "refresh", request: r, call: call, title: doc.sheet?.title ?? "")
+        // PB-164 (fix round 6): the saved request is read off the main thread (a cloud folder can hold it for seconds);
+        // a second click on the same sheet while it is read starts no second job
+        let base = doc.base
+        guard reading.insert(base).inserted else { return }
+        BackgroundIO.sheetQueue.async {
+            let saved = readSaved(base: base)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    reading.remove(base)
+                    var r = request(for: doc, saved: saved)
+                    var o = (r["options"] as? [String: Any]) ?? [:]
+                    if !blocks.isEmpty { o["blocks"] = blocks }
+                    if let g = findAgain { o["find_again"] = [g] }
+                    r["options"] = o
+                    SheetJobs.shared.start(kind: "refresh", request: r, call: call, title: doc.sheet?.title ?? "")
+                }
+            }
+        }
     }
 }
 

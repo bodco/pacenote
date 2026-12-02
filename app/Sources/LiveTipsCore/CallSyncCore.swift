@@ -60,18 +60,22 @@ public enum CallSync {
         /// nothing writes over it and nothing is sent.
         public enum ReadResult { case missing, state(State), failed }
 
-        public static func read(_ path: String) -> ReadResult {
+        public static func read(_ path: String) -> ReadResult { readTelling(path).result }
+
+        /// PB-164 (fix round 6): one read that also tells a damaged file (read, but never decodes) from one not
+        /// readable now (a cloud folder syncing it); both are `.failed`. The pull holds its cursors only for the second.
+        public static func readTelling(_ path: String) -> (result: ReadResult, damaged: Bool) {
             do {
                 let d = try Data(contentsOf: URL(fileURLWithPath: path))
                 let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
-                guard let s = try? dec.decode(State.self, from: d) else { return .failed }
-                return .state(s)
+                guard let s = try? dec.decode(State.self, from: d) else { return (.failed, true) }
+                return (.state(s), false)
             } catch let e as NSError where e.domain == NSCocoaErrorDomain && e.code == NSFileReadNoSuchFileError {
-                return .missing
+                return (.missing, false)
             } catch let e as NSError where e.domain == NSPOSIXErrorDomain && e.code == Int(ENOENT) {
-                return .missing
+                return (.missing, false)
             } catch {
-                return .failed
+                return (.failed, false)
             }
         }
 
@@ -158,6 +162,21 @@ public enum CallSync {
             guard try await send(n) else { break }
         }
         return sent
+    }
+
+    /// PB-164 (fix round 6): one authorized request with one token refresh and one retry on 401. `allowed` is asked
+    /// after every token (a refresh can wait on the network) and right before each send, so a Private or Don't sync
+    /// change made meanwhile stops also the retry. Returns nil when `allowed` said no (nothing more was sent).
+    public static func authorizedSend<R>(token: () async throws -> String, dropToken: () -> Void, allowed: () async -> Bool,
+                                         send: (String) async throws -> (R, Int)) async throws -> (R, Int)? {
+        let tok = try await token()
+        guard await allowed() else { return nil }
+        let r = try await send(tok)
+        guard r.1 == 401 else { return r }
+        dropToken()
+        let again = try await token()
+        guard await allowed() else { return nil }
+        return try await send(again)
     }
 
     /// 0.17.0 (server 0.7.0, D40): an item's id on the server (a UUID made on this Mac) and the last rev it answered.

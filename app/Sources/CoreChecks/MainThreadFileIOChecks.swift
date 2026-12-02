@@ -475,7 +475,124 @@ func mainThreadFileIOPB164() {
             let text = (try? String(contentsOfFile: p, encoding: .utf8)) ?? ""
             expect(text.contains("\"sync.readFailed\""), "PB-164 r5: sync.readFailed in \(lang).json")
         }
+
+        // PB-164 fix round 6: the call reassign timer and the Meeting Sheet refresh touch no file on the main thread
+        let r6Forbidden = forbidden + ["CallReassign.lastWrite(", "CallReassign.plan(", "CallReassign.apply(", "CallReassign.sweep(",
+                                       "renamedTitle(", "moveCall(", "contentsOfFile", "removeItem(", ".write(to:"]
+        let reSrc = readSource("CallReassignService.swift")
+        let shSrc = readSource("MeetingSheetView.swift")
+        let r6Checks: [(code: String, label: String)] = [
+            (extractMainThreadCode(in: reSrc, from: "func tick() {"), "CallReassignService.tick"),
+            (extractMainThreadCode(in: reSrc, from: "private func finishTick("), "CallReassignService.finishTick"),
+            (extractMainThreadCode(in: reSrc, from: "private func persist()"), "CallReassignService.persist"),
+            (extractMainThreadCode(in: reSrc, from: "private init()"), "CallReassignService.init"),
+            (extractMainThreadCode(in: shSrc, from: "static func request(for doc: SheetDoc, saved:"), "SheetActions.request"),
+            (extractMainThreadCode(in: shSrc, from: "static func refresh(doc: SheetDoc"), "SheetActions.refresh"),
+        ]
+        for c in r6Checks {
+            expect(!c.code.isEmpty, "PB-164 r6 guard: extracted \(c.label)")
+            for bad in r6Forbidden where c.code.contains(bad) {
+                expect(false, "PB-164 r6 guard: \(c.label) must not call '\(bad)' on the main thread")
+            }
+        }
+        let tickCode = extractMainThreadCode(in: reSrc, from: "func tick() {")
+        expect(tickCode.contains("resolve(p.toTarget, registry: reg)") && tickCode.contains("ProjectRegistryStore.shared.registry"),
+               "PB-164 r6: the reassign tick takes the registry from its store, not from projects.json")
+        expect(tickCode.contains("!ticking"), "PB-164 r6: one reassign tick at a time")
+        expect(extractMainThreadCode(in: reSrc, from: "private func finishTick(").contains("filesDone: true"),
+               "PB-164 r6: the tick's move did its file side in the background")
+        expect(extractMainThreadCode(in: reSrc, from: "func change(file: String, to target: String)")
+                .contains("if ticking, pending.contains(where: { $0.key == CallReassign.key(file) }) { return L(\"reassign.err.busy\") }"),
+               "PB-164 r6: a project change never moves files the tick is moving at the same moment")
+        expect(extractMainThreadCode(in: shSrc, from: "static func refresh(doc: SheetDoc").contains("guard reading.insert(base).inserted else { return }"),
+               "PB-164 r6: a second Refresh click while the request is read starts no second job")
+        for lang in ["en", "uk"] {
+            let p = liveTipsDir.deletingLastPathComponent().deletingLastPathComponent()
+                .appendingPathComponent("Resources/i18n/\(lang).json").path
+            expect(((try? String(contentsOfFile: p, encoding: .utf8)) ?? "").contains("\"reassign.err.busy\""),
+                   "PB-164 r6: reassign.err.busy in \(lang).json")
+        }
+        // the poll: a save during its read drops all of it, before anything derived is published or handed on
+        let bgSrc = readSource("BackgroundStores.swift")
+        if let g = bgSrc.range(of: "guard AppConfig.isCurrent(cfgGen, for: AppPaths.config),"),
+           let routes = bgSrc.range(of: "AIRouteCache.shared.updateRoutes(routesRaw)"),
+           let status = bgSrc.range(of: "self.status = st"), let done = bgSrc.range(of: "completion?(cfg, reg, st, live, month)") {
+            expect(g.upperBound < routes.lowerBound && g.upperBound < status.lowerBound && g.upperBound < done.lowerBound,
+                   "PB-164 r6: a stale poll publishes nothing and does not call its completion")
+            expect(bgSrc.contains("ProjectRegistry.isCurrent(regGen, for: AppPaths.projects) else { return }"),
+                   "PB-164 r6: a registry saved during the poll drops it too")
+        } else { expect(false, "PB-164 r6: the poll checks the config and registry generations before publishing") }
+        // the sync's server requests ask again after the token, also before the retry after 401
+        expect(svc.contains("body: call, allowed: allowed)") && svc.contains("body: send, allowed: allowed)"),
+               "PB-164 r6: the call row and every part go through the request's own check")
+        expect(svc.contains("catch PacenoteAccountError.held"), "PB-164 r6: a held request ends the sync quietly (no error shown)")
+        expect(readSource("PacenoteAccount.swift").contains("CallSync.authorizedSend(token:"),
+               "PB-164 r6: the account's guarded request uses CallSync.authorizedSend")
+        // (the pull reads in a detached task, which the extractor strips: the whole file is checked)
+        expect(svc.contains("CallSync.State.readTelling(sp)") && !svc.contains("Data(contentsOf: URL(fileURLWithPath: sp))"),
+               "PB-164 r6: the pull decides unreadable or damaged from one read")
     }
+    }
+
+    // 15. PB-164 fix round 6: a Private or Don't sync change during a token refresh stops the retry after 401
+    do {
+        final class Box: @unchecked Sendable { var sends = 0; var tokens = 0; var status: Int? }
+        func run(first: Int, allowed: @escaping () async -> Bool, onSecondToken: @escaping () -> Void = {}) -> Box {
+            let box = Box(), sem = DispatchSemaphore(value: 0)
+            Task.detached {
+                let r = try? await CallSync.authorizedSend(
+                    token: { box.tokens += 1; if box.tokens == 2 { onSecondToken() }; return "t\(box.tokens)" },
+                    dropToken: {}, allowed: allowed,
+                    send: { _ -> (Int, Int) in box.sends += 1; return (box.sends, box.sends == 1 ? first : 200) })
+                box.status = r?.1
+                sem.signal()
+            }
+            sem.wait()
+            return box
+        }
+        let ok = run(first: 200, allowed: { true })
+        expect(ok.sends == 1 && ok.tokens == 1 && ok.status == 200, "PB-164 r6: a 200 is sent once")
+        let retry = run(first: 401, allowed: { true })
+        expect(retry.sends == 2 && retry.tokens == 2, "PB-164 r6: a 401 gets one refresh and one retry")
+        // the bug: the old transport retried without asking, so Private set during the refresh went visible
+        let path = tmp.appendingPathComponent("r6-retry.sync.json").path
+        CallSync.State().save(path)
+        let gate: () async -> Bool = { CallSync.stateQueue.sync { CallSync.mayKeepSending(path, isPrivate: false) } }
+        let held = run(first: 401, allowed: gate, onSecondToken: {
+            _ = CallSync.stateQueue.sync { CallSync.update(path) { $0.isPrivate = true } }
+        })
+        expect(held.sends == 1, "PB-164 r6: Private set during the token refresh: the retry is not sent (sent \(held.sends))")
+        expect(held.status == nil, "PB-164 r6: the held request reports held, not a server answer")
+        let skipPath = tmp.appendingPathComponent("r6-skip.sync.json").path
+        CallSync.State().save(skipPath)
+        let skipped = run(first: 401, allowed: { CallSync.stateQueue.sync { CallSync.mayKeepSending(skipPath, isPrivate: false) } },
+                          onSecondToken: { _ = CallSync.stateQueue.sync { CallSync.update(skipPath) { $0.skip = true } } })
+        expect(skipped.sends == 1, "PB-164 r6: Don't sync set during the token refresh: the retry is not sent")
+        // the first send also waits for its token: a change made during that wait stops it
+        let firstPath = tmp.appendingPathComponent("r6-first.sync.json").path
+        CallSync.State().save(firstPath)
+        _ = CallSync.stateQueue.sync { CallSync.update(firstPath) { $0.isPrivate = true } }
+        let none = run(first: 200, allowed: { CallSync.stateQueue.sync { CallSync.mayKeepSending(firstPath, isPrivate: false) } })
+        expect(none.sends == 0, "PB-164 r6: a change made before the first send stops it")
+
+        // the pull: one read tells a damaged state from one not readable now
+        let damaged = tmp.appendingPathComponent("r6-damaged.sync.json").path
+        try! Data("{\"call_id\": ".utf8).write(to: URL(fileURLWithPath: damaged))
+        let d = CallSync.State.readTelling(damaged)
+        if case .failed = d.result { expect(d.damaged, "PB-164 r6: a file that reads but never decodes is damaged") }
+        else { expect(false, "PB-164 r6: a damaged state reads as failed") }
+        let missing = CallSync.State.readTelling(tmp.appendingPathComponent("r6-none.sync.json").path)
+        if case .missing = missing.result { expect(!missing.damaged, "PB-164 r6: a missing state is not damaged") }
+        else { expect(false, "PB-164 r6: no file reads as missing") }
+        let lockedPath = tmp.appendingPathComponent("r6-locked.sync.json").path
+        CallSync.State().save(lockedPath)
+        chmod(lockedPath, 0o000)
+        if FileManager.default.contents(atPath: lockedPath) == nil {
+            let l = CallSync.State.readTelling(lockedPath)
+            if case .failed = l.result { expect(!l.damaged, "PB-164 r6: a state not readable now holds the cursors (not damaged)") }
+            else { expect(false, "PB-164 r6: an unreadable state reads as failed") }
+        }
+        chmod(lockedPath, 0o644)
     }
 
     // 10. PB-164 fix round 3: a sync suspended on the network keeps Private / Don't sync changed meanwhile
@@ -674,7 +791,8 @@ func mainThreadFileIOPB164() {
             return String(svc[a.lowerBound..<b.lowerBound])
         }()
         expect(!push.isEmpty, "PB-164 r4 guard: found CallSyncService.push")
-        expect(push.contains("guard await allowed() else { return }"), "PB-164 r4: push checks the choices before the call row")
+        // PB-164 r6: the call row's check moved into the request, after the token and before a retry after 401
+        expect(push.contains("body: call, allowed: allowed)"), "PB-164 r4: push checks the choices before the call row")
         expect(push.contains("CallSync.sendInOrder(names, allowed: allowed)"), "PB-164 r4: push sends its parts through CallSync.sendInOrder")
         expect(push.contains("CallSync.mayKeepSending(path, isPrivate: sentPrivate)"), "PB-164 r4: push's check reads the state on disk")
         expect(push.contains("if self.stateGen[t, default: 0] == gen { return true }"),

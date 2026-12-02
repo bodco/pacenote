@@ -157,11 +157,13 @@ final class CallSyncService: ObservableObject {
             var ids: [String: String] = [:], bad = false   // the server's call id -> the transcript on this Mac
             for f in files {
                 let sp = CallSync.statePath(transcript: f)
-                switch CallSync.State.read(sp) {
+                let read = CallSync.State.readTelling(sp)
+                switch read.result {
                 case .failed:
                     // not readable now (a cloud folder syncing it): hold the cursors. A file that reads but never
-                    // decodes is damaged and would hold them forever, so it does not.
-                    if (try? Data(contentsOf: URL(fileURLWithPath: sp))) == nil { bad = true }
+                    // decodes is damaged and would hold them forever, so it does not. PB-164 (fix round 6): one read
+                    // decides, so a file readable a moment later cannot let the cursor pass its call.
+                    if !read.damaged { bad = true }
                 case .missing: break
                 case .state(let st):
                     guard !st.callID.isEmpty, !st.removed, !st.deletedElsewhere else { continue }
@@ -514,8 +516,8 @@ final class CallSyncService: ObservableObject {
                                                        orgID: bodyOrg, isPrivate: st.isPrivate,
                                                        seriesKey: Self.seriesKey(project: p.slug, title: rec?.title ?? "")))
             if st.callID.isEmpty || st.hashes["call"] != CallSync.hash(call) {
-                guard await allowed() else { return }
-                let (d, c) = try await PacenoteAccount.shared.api("PUT", "/v1/calls/" + st.clientCallID, body: call)
+                // PB-164 (fix round 6): checked after the token and again before a retry after 401
+                let (d, c) = try await PacenoteAccount.shared.api("PUT", "/v1/calls/" + st.clientCallID, body: call, allowed: allowed)
                 switch CallSync.outcome(status: c, problem: Self.problemText(d, c)) {
                 case .ok:
                     let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] ?? [:]
@@ -583,7 +585,8 @@ final class CallSyncService: ObservableObject {
                 let body = bodies[name] ?? Data()
                 let rows = itemRows[name]
                 let send = rows.map { CallSync.json(CallSync.withRevs($0, part: name, state: st)) } ?? body
-                let (d, c) = try await PacenoteAccount.shared.api("PUT", "/v1/calls/\(st.callID)/\(name)" + CallSync.orgQuery(bodyOrg), body: send)
+                let (d, c) = try await PacenoteAccount.shared.api("PUT", "/v1/calls/\(st.callID)/\(name)" + CallSync.orgQuery(bodyOrg),
+                                                                  body: send, allowed: allowed)
                 if CallSync.partMissing(name, status: c) { return true }   // server before 0.4.0
                 switch CallSync.outcome(status: c, problem: Self.problemText(d, c)) {
                 case .ok:
@@ -603,6 +606,8 @@ final class CallSyncService: ObservableObject {
             st.syncedAt = Date()
         } catch PacenoteAccountError.notSignedIn {
             st.error = ""
+        } catch PacenoteAccountError.held {
+            return      // PB-164 (fix round 6): a changed choice held the request; CallSync.commit sends it again with it
         } catch {
             st.error = error.localizedDescription
         }

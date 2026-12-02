@@ -799,6 +799,7 @@
  "call.noFolder": "This project has no folder in its config.",
  "reassign.err.noFolder": "This project has no folder, so the call cannot move there.",
  "reassign.err.move": "The call was not moved: {why}. Nothing changed.",
+ "reassign.err.busy": "The call is being moved right now. Try again in a moment.",
  "reassign.title": "Move this call to another project",
  "reassign.hint": "The transcript, notes, tasks, the series and the Notion pages move with it.",
  "reassign.hint.live": "Notes and the Notion page go to the new project. The files move when the call ends.",

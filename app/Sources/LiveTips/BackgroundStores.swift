@@ -267,12 +267,9 @@ final class LiveStatusStore: ObservableObject {
             let micMuted = fm.fileExists(atPath: (appRoot as NSString).appendingPathComponent("control/mic_muted"))
             let econ = Economy.isOn(stateDir: stateDir)
             let routesRaw = AIRoute.readFromDisk(statePath: (stateDir as NSString).appendingPathComponent("ai-routes.json"))
-            AIRouteCache.shared.updateRoutes(routesRaw)
-            AIRouteCache.shared.updateEconomy(econ)
 
             let lastCallPath = (stateDir as NSString).appendingPathComponent("last-call.json")
             let lastCallDict = ((try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: lastCallPath)))) as? [String: Any]) ?? [:]
-            CallEngine.shared.updateCachedLastCall(lastCallDict)
 
             let resPath = (stateDir as NSString).appendingPathComponent(ResumableCall.fileName)
             let rebPath = (stateDir as NSString).appendingPathComponent(ResumedRebuild.fileName)
@@ -338,12 +335,19 @@ final class LiveStatusStore: ObservableObject {
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     self.inFlight = false
+                    // PB-164 (fix round 6): a save during this read makes all of it stale (the state folder, the
+                    // problems, the budget come from the old config): nothing is published, the next tick reads again
+                    guard AppConfig.isCurrent(cfgGen, for: AppPaths.config),
+                          ProjectRegistry.isCurrent(regGen, for: AppPaths.projects) else { return }
+                    AIRouteCache.shared.updateRoutes(routesRaw)
+                    AIRouteCache.shared.updateEconomy(econ)
+                    CallEngine.shared.updateCachedLastCall(lastCallDict)
                     if slowRan {
                         self.lastSlowCheck = Date()
                         self.lastMirrorWorkRoot = cfg.workRoot
                     }
                     AppConfigStore.shared.apply(cfg, generation: cfgGen)
-                    if ProjectRegistry.isCurrent(regGen, for: AppPaths.projects) { ProjectRegistryStore.shared.apply(reg) }
+                    ProjectRegistryStore.shared.apply(reg)
                     self.status = st
                     self.isLive = live
                     self.monthSpent = month
