@@ -29,5 +29,8 @@ The missing shots are a harness gap, not a code gap. A Dev step cannot fix it (L
 - What is needed: bundle the branch, then call `appshots.render(exe, '--shots', <dir>, env_extra={'LT_SHOTS_ONLY': 'pb163'})`. By the code (`ShotMode.swift`, `pb163()`), this should write `pb163-home-1-*`, `pb163-home-3-*`, `pb163-narrow-*` and `pb163-past-*` for the default, Broadsheet and Volya styles, in dark and light, EN and UK. The set has never been rendered, so this is not verified. The menu bar is not in the set.
 - Coverage of the states above: 1 = home-1 and home-3; 2 = home-3 (the long title is the second Missed row) and narrow (820 pt, Volya 680 pt); 3 = past; 4 = home-1 (short reason) and home-3 (reason at the 160-character cap); 5 = every file with the `volya` style.
 
+## Round 4 re-check (2026-12-02)
+`~/code/Bodco/Pacenote/private/team/shots/` was searched again (any PNG, any PB-163 folder): it is empty or missing. Still no rendered screenshots, so nothing changed since round 3. The code-level findings above stand (no red, no NSAlert, no new buttons, US-neutral copy, `HomeTag.notReady` colours).
+
 ## Verdict
 CHANGES. Blocking: the gate produced no appshots for PB-163, so the Missed row, the Past calls section and the prep-failure line were never visually verified in light/dark, EN/UK and a narrow window. Re-run the gate with these states, then re-review. No design flaw was found in the code itself.
