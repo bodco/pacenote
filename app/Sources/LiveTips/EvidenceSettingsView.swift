@@ -42,6 +42,10 @@ struct ProjectMemorySection: View {
                                                         else { EvidenceService.shared.startWorker() }   // 0.28.0: on from Settings starts the worker without a relaunch
                                                     }))
             Text(L("mem.help")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
+            if let missing = service.engineMissing {         // PB-165: one line while the engine program is missing
+                Text(L("mem.engineMissing", ["path": (missing as NSString).abbreviatingWithTildeInPath]))
+                    .font(PN.Font.caption).foregroundStyle(PN.C.onMe).fixedSize(horizontal: false, vertical: true)
+            }
             Text(text(EvidenceText.consent(provider: EvidenceText.provider(route: route), local: route == AIRoute.local,
                                            estimate: firstEstimate)))
                 .font(PN.sys(12, .semibold)).fixedSize(horizontal: false, vertical: true)
@@ -110,6 +114,10 @@ struct ProjectMemorySection: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(p.name).font(PN.sys(13, .semibold))
             Text(statusLine(p, st)).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
+            if let b = p.evidenceUid.flatMap({ service.largeStores[$0] }) {    // PB-165: a store above the size limit
+                Text(L("mem.storeLarge", ["size": EvidenceStoreSize.label(b), "limit": EvidenceStoreSize.label(EvidenceStoreSize.warnBytes)]))
+                    .font(PN.Font.caption).foregroundStyle(PN.C.onMe).fixedSize(horizontal: false, vertical: true)
+            }
             if let pending = st["pending_extraction"] as? Int, pending > 0 {
                 Text(text(EvidenceText.before(pending: pending, estimate: EvidenceText.Estimate.parse(st["estimate"]))))
                     .font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)

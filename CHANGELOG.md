@@ -5,6 +5,14 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Project memory no longer starts a missing engine on every trigger (PB-165).** After the app folder moved (from
+  `~/work/Tools` to `~/code/Tools`), `logs/evidence.log` filled with "nice: ...: No such file or directory": every
+  project memory pass started the saved Python again without checking it was there. Every project memory run now checks the engine first and takes it from the configured app folder and the
+  running app when the saved paths are gone, saving the repaired paths (before, this happened only at launch). A Python
+  that is still missing starts nothing: Settings > AI > Project memory and the logs say so once, and the next run may
+  try only after 2, 5, 15, 30 and then 60 minutes (Index now and Repair try at once). A project memory file above 1 GB
+  shows its size under the project in Settings and in `logs/app.log`, with the command (`evidence status --sizes`)
+  that shows what fills it.
 - **Live tips: the "moved on" rule now checks meaning, not only words (PB-139).** The rule that hides a late tip
   when the talk has moved to another topic (still off by default, `rules/diet.yaml > moved_on`) used to treat the same
   subject in other words ("Let us talk about money" after a pricing tip) as a new topic. Now, before it hides a tip,
