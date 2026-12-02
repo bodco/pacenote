@@ -32,5 +32,8 @@ The missing shots are a harness gap, not a code gap. A Dev step cannot fix it (L
 ## Round 4 re-check (2026-12-02)
 `~/code/Bodco/Pacenote/private/team/shots/` was searched again (any PNG, any PB-163 folder): it is empty or missing. Still no rendered screenshots, so nothing changed since round 3. The code-level findings above stand (no red, no NSAlert, no new buttons, US-neutral copy, `HomeTag.notReady` colours).
 
+## Round 5 re-check (2026-12-02)
+`private/team/shots/` searched again for any PNG: none. Latest commit (74bf10a) only moves prep-failure masking into LiveTipsCore, no UI change. Findings above stand.
+
 ## Verdict
 CHANGES. Blocking: the gate produced no appshots for PB-163, so the Missed row, the Past calls section and the prep-failure line were never visually verified in light/dark, EN/UK and a narrow window. Re-run the gate with these states, then re-review. No design flaw was found in the code itself.
