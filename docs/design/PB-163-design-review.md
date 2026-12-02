@@ -35,5 +35,12 @@ The missing shots are a harness gap, not a code gap. A Dev step cannot fix it (L
 ## Round 5 re-check (2026-12-02)
 `private/team/shots/` searched again for any PNG: none. Latest commit (74bf10a) only moves prep-failure masking into LiveTipsCore, no UI change. Findings above stand.
 
+## Dev note, round 5 (escalation)
+No code change in this round: the only blocker is the missing `pb163` render, and a Dev step cannot produce it (L33: agents never start the app). The harness files that decide it (`private/team/night.py`, `private/team/gate.py`, the PB-163 task file) are not in this worktree. The round 5 design note was committed by the harness as 481c566, so the "could not commit" remark is closed.
+Two harness actions are needed before the next design review, by the orchestrator or Tech lead:
+1. Set `shots` on the PB-163 task, so the dispatcher keeps the `appshots` step.
+2. Pass `LT_SHOTS_ONLY=pb163` to the appshots render of this branch.
+Another Dev fix round without these two changes will end with the same finding. The menu bar is not in the `pb163` set, so it stays a code-only check.
+
 ## Verdict
 CHANGES. Blocking: the gate produced no appshots for PB-163, so the Missed row, the Past calls section and the prep-failure line were never visually verified in light/dark, EN/UK and a narrow window. Re-run the gate with these states, then re-review. No design flaw was found in the code itself.
