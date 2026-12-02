@@ -153,7 +153,7 @@ def call_active(path: Optional[Path] = None, now: Optional[float] = None) -> boo
 
 
 def hold_path() -> Path:
-    """PB-166: the app's hold file (a preparation, a Meeting Sheet build, battery), next to call-active.json."""
+    """PB-166: the app's hold file (a call, a preparation, a Meeting Sheet build), next to call-active.json."""
     from .. import gentle as GT
     return state_path().with_name(str(GT.load().get("hold_file") or "index-hold.json"))
 
@@ -502,7 +502,7 @@ class Pass:
              model: Optional[str] = None) -> dict:
         if call_active():
             raise Stop("paused_call", "a call is in progress")
-        wait_hold(self.sleep)                # PB-166: a preparation, a Meeting Sheet build or battery: wait, then go on
+        wait_hold(self.sleep)                # PB-166: a preparation or a Meeting Sheet build: wait, then go on
         req = {"route": self.route, "model": model or self.model, "system": system or self.prefix, "user": user,
                "max_tokens": max_tokens, "cache": True}
         if view is not None:            # for the G0 recorder (bench --extract); the request child ignores them

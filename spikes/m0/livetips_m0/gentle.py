@@ -2,7 +2,8 @@
 
 The embedding server and every index pass take the background band of macOS and low-priority disk IO, work in small
 batches with a pause after each, wait while the Mac is under load and while the app holds them (a call, a preparation,
-a Meeting Sheet build, battery). Slower is fine; the PM must not feel it.
+a Meeting Sheet build; battery stops lt index, project memory keeps its battery rule from before). Slower is fine;
+the PM must not feel it.
 
   load(rules_dir=None) -> dict              the gentle table, defaults where the rules folder lacks a key
   apply_priority(nice, background, io)     this process: nice (one way), background band and IO policy (both ways)
@@ -108,8 +109,8 @@ def load_high(per_core: float, load1: Optional[float] = None, cores: Optional[in
 
 
 def hold_active(path, now: Optional[float] = None) -> bool:
-    """The app writes the hold file while a call, a preparation, a Meeting Sheet build or battery holds the index.
-    Older than 6 hours or with a dead writer: stale (same rule as call-active.json)."""
+    """The app writes the hold file while a call, a preparation or a Meeting Sheet build holds project memory (battery
+    is never written). Older than 6 hours or with a dead writer: stale (same rule as call-active.json)."""
     if not path:
         return False
     p = Path(path)
@@ -154,7 +155,7 @@ class Pacer:
         if self.started and self.pause_s > 0:
             self.sleep(self.pause_s)
         self.started = True
-        if hold_active(self.hold_path):              # a call, a preparation, a Meeting Sheet build, battery
+        if hold_active(self.hold_path):              # a call, a preparation or a Meeting Sheet build
             self.stopped = "hold"
         elif self.load_high(self.per_core):
             self.stopped = "load"
