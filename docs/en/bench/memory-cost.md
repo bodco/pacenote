@@ -86,7 +86,8 @@ the last 7, the files last modified that day and the parts, characters, text tok
 per-part instructions and catalog) a read of those files would send (`files_changed_by_day.read_by_day`). It counts
 every part of a changed file, so it is an upper bound (a pass re-reads only the parts whose text changed), and it knows
 only the last modification date (a file changed on two days counts on the later one). It was checked on this
-repository's `docs/` folder; the owner's folder needs one more run on the owner's Mac (section 6).
+repository's `docs/` folder; the owner's folder needs one more run on the owner's Mac (section 6). The run keeps
+only numbers: the store it ingests the folder's text into is deleted when the run ends, also after an error.
 
 ## 2. As a share of plan limits and in USD
 
@@ -153,7 +154,8 @@ API's would was not traced; the extra requests of a split are not counted either
 
 The Claude Max weekly column is an upper bound (`pct_week_claude_max_at_most` in `summary.json`): the week did not
 move a whole point in the bench's 61 requests, so each request is counted as 1/61 point. The real share may be much
-lower; it is the most it can be at that run's rate.
+lower; it is the most it can be at that run's rate. A rerun whose probe has no weekly reading prints "unknown" in
+this column (`null` in `summary.json`), never 0.
 
 The ChatGPT Plus measured columns scale the bench run's 0.23% a request by parts (`summarize.py` writes them as
 `pct_5h_measured` and `pct_week_measured`). The bench's parts are small (178 characters

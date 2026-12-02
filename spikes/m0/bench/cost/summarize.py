@@ -57,7 +57,7 @@ USD_OUT = 0.50
 
 OWNER_FILE = "owner-size-2026-12-01.json"     # the owner's run; its date ends the last-days window
 MEASURED_PCT_PER_REQUEST = 0.0                 # set in main() from the ChatGPT Plus run
-CLAUDE_WEEK_PCT_PER_REQUEST_AT_MOST = 0.0      # set in main() from the Claude Max run (unrounded ceiling)
+CLAUDE_WEEK_PCT_PER_REQUEST_AT_MOST = None     # set in main() from the Claude Max run (unrounded ceiling)
 LOCAL_RUN ="three-ways-local-novec-2026-12-02.json"       # this Mac's speed (the rerun on the same store state)
 # the measured cloud runs of the invented bench text, with the usage probe's readings before and after (PB-157 round 2)
 CLOUD_RUNS = ("three-ways-cloud-codex-novec-2026-12-02.json", "three-ways-cloud-code-novec-2026-12-02.json")
@@ -103,13 +103,19 @@ def measured_cloud() -> dict:
     return out
 
 
-def week_ceiling_per_request(run: dict) -> float:
+def week_ceiling_per_request(run: dict):
     """Upper bound of the weekly percent one request takes, from a run's seven_day reading: a delta under one whole
-    point counts as one point (the reading moves in whole steps). Not rounded, so the ceiling is never understated."""
+    point counts as one point (the reading moves in whole steps). Not rounded, so the ceiling is never understated.
+    None when the run has no weekly reading or no requests: unknown, never shown as 0."""
     w = run.get("seven_day") or {}
     if w.get("delta") is None or not run.get("requests"):
-        return 0.0
+        return None
     return max(w["delta"], 1.0) / run["requests"]
+
+
+def unknown(v):
+    """A table cell: a missing reading prints as "unknown", not 0."""
+    return "unknown" if v is None else v
 
 
 def usd_unseen_cache(tokens_in: float, segments: float, route: str, out_tokens: float) -> float:
@@ -127,7 +133,8 @@ def shares(e: dict) -> dict:
             "pct_5h_per_token": round(tok / TOKENS_PER_PCT, 1),
             "pct_5h_measured": round(e["segments"] * MEASURED_PCT_PER_REQUEST, 1),
             "pct_week_measured": round(e["segments"] * MEASURED_PCT_PER_REQUEST / 7, 2),
-            "pct_week_claude_max_at_most": ceil2(e["segments"] * CLAUDE_WEEK_PCT_PER_REQUEST_AT_MOST),
+            "pct_week_claude_max_at_most": None if CLAUDE_WEEK_PCT_PER_REQUEST_AT_MOST is None
+            else ceil2(e["segments"] * CLAUDE_WEEK_PCT_PER_REQUEST_AT_MOST),
             "usd_typical": e.get("usd_typical"), "usd_cap": e.get("usd_cap")}
 
 
@@ -163,7 +170,8 @@ def main() -> int:
     out_per_part = cc["out_tokens"] / cc["requests"]                                # Claude Max run (`code`, no cap)
     out = {"anchors": {"pct_per_request": PCT_PER_REQUEST, "tokens_per_pct": TOKENS_PER_PCT,
                        "measured_pct_per_request_chatgpt_plus": MEASURED_PCT_PER_REQUEST,
-                       "claude_max_week_pct_per_request_at_most": round(CLAUDE_WEEK_PCT_PER_REQUEST_AT_MOST, 5),
+                       "claude_max_week_pct_per_request_at_most": None if CLAUDE_WEEK_PCT_PER_REQUEST_AT_MOST is None
+                       else round(CLAUDE_WEEK_PCT_PER_REQUEST_AT_MOST, 5),
                        "measured_out_per_part_claude_max": round(out_per_part)},
            "local_tokens_per_second": round(tps), "rows": {}}
 
@@ -278,7 +286,7 @@ def main() -> int:
         a, o, c = r["api"], r["openai"], r["codex"]
         print("| {} | {:,} | {:,} / {:,} | {} | {} | {} | {} | {} | ${} to ${} | ${} to ${} | {} |".format(
             k, a["parts"], a["tokens_in"], a["tokens_out"], a["pct_5h_per_request"], c["pct_5h_per_token"],
-            c["pct_5h_measured"], c["pct_week_measured"], r["code"]["pct_week_claude_max_at_most"],
+            c["pct_5h_measured"], c["pct_week_measured"], unknown(r["code"]["pct_week_claude_max_at_most"]),
             a["usd_typical"], a["usd_cap"], o["usd_typical"], o["usd_cap"], r["local_hours"]))
     print(json.dumps({k: out[k] for k in ("anchors", "local_tokens_per_second", "median_day_parts",
                                            "owner_tokens_in_split", "owner_research_share",

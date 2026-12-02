@@ -60,9 +60,43 @@ def test_claude_week_ceiling_not_rounded_down(monkeypatch):
     per = Z.week_ceiling_per_request(run)
     assert per == pytest.approx(1 / 61)
     assert per * 100 > 1.6                              # the old "1.6 per 100" understated the ceiling
-    assert Z.week_ceiling_per_request({"requests": 61, "seven_day": {"delta": None}}) == 0.0
+    # no weekly reading is unknown, never 0 (a 0 would print as a free weekly share)
+    assert Z.week_ceiling_per_request({"requests": 61, "seven_day": {"delta": None}}) is None
+    assert Z.week_ceiling_per_request({"requests": 0, "seven_day": {"delta": 1.0}}) is None
     assert Z.week_ceiling_per_request({"requests": 61, "seven_day": {"delta": 3.0}}) == pytest.approx(3 / 61)
     # a ceiling is rounded up, never to nearest: 288 parts at 1/61 is 4.7213 -> 4.73, 1/61*100 = 1.6393 -> 1.64
     assert Z.ceil2(288 / 61) == 4.73
     assert Z.ceil2(100 / 61) == 1.64
     assert Z.ceil2(1.0) == 1.0
+
+
+def test_missing_week_reading_shows_unknown(monkeypatch):
+    Z = _load(monkeypatch, "summarize")
+    monkeypatch.setattr(Z, "CLAUDE_WEEK_PCT_PER_REQUEST_AT_MOST", None)
+    e = {"segments": 288, "tokens_in": 1000, "tokens_out_typical": 100, "usd_typical": None, "usd_cap": None}
+    assert Z.shares(e)["pct_week_claude_max_at_most"] is None
+    assert Z.unknown(None) == "unknown" and Z.unknown(0.0) == 0.0
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_size_root_deletes_owner_store(monkeypatch, tmp_path, fail):
+    M = _load(monkeypatch, "memory_cost")
+    runs = tmp_path / "runs"
+    (runs / "stores").mkdir(parents=True)
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    monkeypatch.setattr(M, "RUNS", runs)
+    monkeypatch.setattr(M.IG, "ingest", lambda st, root, quiet_s=0: None)
+
+    def changed(p, st):
+        if fail:
+            raise RuntimeError("boom")
+        return {"by_day": {}}
+    monkeypatch.setattr(M, "files_changed_by_day", changed)
+    monkeypatch.setattr(M, "measure", lambda name, p, st: (st.close(), {"sources": 1})[1])
+    if fail:
+        with pytest.raises(RuntimeError):
+            M.size(str(proj))
+    else:
+        assert M.size(str(proj))["given"]["sources"] == 1
+    assert not list((runs / "stores").glob("given.sqlite*"))      # the owner's text is not left on disk

@@ -278,11 +278,24 @@ def busiest_day(read: dict) -> dict:
 
 def size(root: str = "") -> dict:
     if root:
+        # the owner's folder: its ingested text is deleted after the run (success or error); only numbers are returned
         p = Path(root).expanduser().resolve()
-        st = open_store("given", p)
-        IG.ingest(st, str(p), quiet_s=0)
-        changed = files_changed_by_day(p, st)
-        return {"given": dict(measure("given", p, st), files_changed_by_day=changed)}
+        d = store_dir(p)
+        path = d / "given.sqlite"
+        wipe(path)
+        st = S.Store.open(path=str(path), uid="given", root=str(p))
+        try:
+            IG.ingest(st, str(p), quiet_s=0)
+            changed = files_changed_by_day(p, st)
+            return {"given": dict(measure("given", p, st), files_changed_by_day=changed)}
+        finally:
+            try:
+                st.close()          # measure closes it too; a second close must not hide the run's own error
+            except Exception:
+                pass
+            wipe(path)
+            if d != RUNS / "stores":
+                shutil.rmtree(d, ignore_errors=True)
     head = git("rev-parse", "--short", "HEAD").strip()
     snap = RUNS / "repo"
     export("HEAD", snap)
