@@ -1,7 +1,7 @@
 import Foundation
 
 /// PB-165: how project memory starts its engine. The paths saved in config.json are not trusted as they are: a folder
-/// moved while the app runs (02.12: the app folder went from ~/work/Tools to ~/code/Tools) left the saved Python
+/// moved while the app runs (30.11: the app folder moved from the old work folder to ~/code/Tools) left the saved Python
 /// pointing at a folder that is gone, and every pass started `/usr/bin/nice` on it again. Before each run the saved
 /// engine is resolved against the configured app folder (`<appRoot>/.venv/bin/python`) and the running app's own engine,
 /// the same rule as the launch repair (`AppConfig.Engine.resolved`).
