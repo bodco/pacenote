@@ -118,6 +118,15 @@ def unknown(v):
     return "unknown" if v is None else v
 
 
+def keep_up(ceiling_pct: float, pct_per_request: float, parts_per_call: float, parts_per_day=()) -> dict:
+    """What a daily ceiling keeps up with: one request reads one part, so the ceiling buys ceiling / pct requests a
+    day. Calls a day it can read, days one call day takes, and how fast the queue grows for each daily load."""
+    requests = ceiling_pct / pct_per_request
+    return {"requests_per_day": round(requests, 1), "calls_per_day": round(requests / parts_per_call, 2),
+            "days_per_call_day": round(parts_per_call / requests, 1),
+            "queue_growth_parts_per_day": {str(p): round(max(0.0, p - requests), 1) for p in parts_per_day}}
+
+
 def usd_unseen_cache(tokens_in: float, segments: float, route: str, out_tokens: float) -> float:
     pre = segments * PREFIX_TOKENS[route]
     fresh = tokens_in - pre
@@ -266,6 +275,12 @@ def main() -> int:
     # the owner's direction: about 2 to 3 percent of a 5-hour limit a day
     out["budget_3pct"] = {"parts_per_request_anchor": 3 / PCT_PER_REQUEST,
                           "tokens_per_token_anchor": 3 * TOKENS_PER_PCT}
+    # does 3% a day keep up with calls? the owner's 7-day mean, and a client project of 2 to 3 calls (20 to 30 parts)
+    loads = (round(last7_parts, 1), 20, 30)
+    out["budget_3pct"]["keep_up"] = {
+        "parts_per_call": round(call_parts_mean, 1),
+        "app_count": keep_up(3, PCT_PER_REQUEST, call_parts_mean, loads),
+        "measured_chatgpt_plus": keep_up(3, MEASURED_PCT_PER_REQUEST, call_parts_mean, loads)}
     out["measured_cloud"] = cloud
     # Output above the cap: `code` sets no output limit and the Claude Max run wrote more than 2,000 tokens a part. On an
     # API key the cap holds per request, but a cut answer is split and read again, so this is what a Haiku 5.5 read

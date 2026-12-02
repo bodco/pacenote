@@ -81,12 +81,13 @@ Each of the 7 code-repo days (parts): 288, 218, 253, 309, 662, 295, 182; mean 31
 days: 161, 136, 172, 179, 216, 156, 96. The documents read by AI are only those with a part not read before, so they are
 fewer: 40, 94, 71, 37, 58, 56, 29 (why each other changed file was not read was not broken down).
 
-**Changed files per day in the owner's folder: not measured yet.** `memory_cost.py size --root` now writes, per day of
+**Changed files per day in the owner's folder: not measured; the code repository above stands in for it (decision
+of 2026-12-02), and the real-folder run is a follow-up task.** `memory_cost.py size --root` now writes, per day of
 the last 7, the files last modified that day and the parts, characters, text tokens and input tokens (text plus the
 per-part instructions and catalog) a read of those files would send (`files_changed_by_day.read_by_day`). It counts
 every part of a changed file, so it is an upper bound (a pass re-reads only the parts whose text changed), and it knows
 only the last modification date (a file changed on two days counts on the later one). It was checked on this
-repository's `docs/` folder; the owner's folder needs one more run on the owner's Mac (section 6). The run keeps
+repository's `docs/` folder; the follow-up runs it once on the owner's Mac (section 6). The run keeps
 only numbers: the store it ingests the folder's text into is deleted when the run ends, also after an error.
 
 ## 2. As a share of plan limits and in USD
@@ -303,10 +304,33 @@ Recommendation:
 
 1. **Daily ceiling on a plan: 3% of the 5-hour limit a day, for all projects together**, 1% a pass. At the app's own
    0.5% count that is 6 requests a day: it covers the owner's real 7-day call average (1.8% counted, 0.8% measured)
-   and reads a single call day (10.8 parts) within 2 days, while it really spends about 1.4% of a ChatGPT Plus 5-hour
+   and reads a single call day (10.8 parts) in 1.8 days, while it really spends about 1.4% of a ChatGPT Plus 5-hour
    window a day and about 0.2% of its week (about 1.4% of the week over 7 days). In the app's project memory
    settings: pass 1%, project and day 3%, all projects a day 3%; today's defaults are 10%, 30% and 30%. No separate
    weekly ceiling is needed at this level. This needs no code change.
+
+   **What starts a pass, and how many it takes.** A pass starts after each call's notes are written, 10 minutes
+   after the last change in the project folder, and once an hour while the Mac is idle and on power
+   (`EvidenceService.swift`: `notesWritten`, `folderChanged`, `tick`; `EvidenceSchedule.shouldRun` in `Evidence.swift`).
+   Each pass stops at its own 1% (2 requests at the app's count), and the project-day and all-projects-day caps add up
+   the earlier passes of the day (`check_ceiling` in `livetips_m0/evidence/worker.py`). So the day's 3% takes 3
+   passes: one after the call's notes plus two more from folder changes or idle hours (idle means 5 minutes without
+   input, on power). A day with only the after-call pass reads 2 of a call's 10.8 parts, and the rest waits for the
+   next passes. The figures below assume the 3 passes happen; on a day with fewer, reading is slower still.
+
+   **Where 3% falls behind.** One request reads one part, so 3% buys 6 requests a day at the app's count (13 at the
+   measured 0.23%). One owner call is 10.8 parts, so the ceiling keeps up with **0.56 calls a day across all
+   projects** at the app's count (**1.21** measured on ChatGPT Plus). The owner's Pacenote folder averages 3.6 call
+   parts a day (about one call every 3 days), so it keeps up there. A client project with 2 to 3 calls a day (20 to 30
+   parts) costs 10% to 15% a day at the app's count (4.6% to 6.9% measured), and with 3% the unread queue grows by
+   **14 to 24 parts every day** (7 to 17 measured) and never catches up (`budget_3pct.keep_up` in `summary.json`).
+   The trade-off: keep 3% and let extraction of the newest calls lag, or raise the ceiling to about 5.4% (counted)
+   for each call a day. The recommendation stays at 3% for the owner's own account: the after-call notes already
+   give every call's decisions and action items with no extra request (section 4), so a lagging queue delays links
+   and claims, not the call's decisions and tasks. For a project with more than about one call every two days, either
+   accept that lag or raise its ceiling knowingly (the project-day and the all-projects-day settings both, since the
+   second caps every project together); that is the owner's choice, not a default. The measured 0.23% is a 14-point
+   move over 61 requests read in whole percent, so it could be up to about 0.25% a request (14.99 / 61).
 2. **Calls first, files without AI.** A pass already reads transcripts of the last 14 days first, then notes, then
    files. With a 3% ceiling alone, the new calls are read first and then the file backlog (1,187 non-call parts in the
    owner's Pacenote folder, 1,151 of them in `research/`) takes whatever is left every day. A switch "read files
@@ -343,7 +367,8 @@ These parts remain unmeasured:
   `given.files_changed_by_day` (numbers only: files, documents, parts, characters, text tokens and input tokens per
   day, and `read_max`, the busiest single day with its date) into a new file
   `results/owner-files-changed-<run date>.json`. Do not add it to `results/owner-size-2026-12-01.json`: that file's
-  7-day call window ends on 2026-12-01 and `summarize.py` reads its date from the name. Until then the code repository's days stand in for it (a busy code repository, not a PM folder).
+  7-day call window ends on 2026-12-01 and `summarize.py` reads its date from the name. Until then the code
+  repository's days stand in for it (a busy code repository, not a PM folder).
 - **Claude Max's 5-hour window (criterion 2).** The probe's readings held only the week; the 5-hour share on Claude
   stays the assumed 0.5% a request. Its weekly move in 61 requests was under one point, so the Claude Max weekly
   column is an upper bound (1/61 point a request), not a measured share. `rules/ai.yaml` says Claude
@@ -351,8 +376,8 @@ These parts remain unmeasured:
   it is the parser, that is a product follow-up.
 - **Output above the cap (criterion 2).** The Claude Max run wrote 2,209 output tokens a part against the 2,000 cap the
   USD figures assume (section 2); how often an API answer would be cut and split was not measured.
-- **The local row with bge-m3 found 0 of 9 link-only facts in column B** (section 3; 5 of 9 in column C) while the no-AI row found 5 with the same
-  embedder; whether that pass used the vectors was not traced (follow-up).
+- **The local row with bge-m3 found 0 of 9 link-only facts in column B** (section 3; 5 of 9 in column C) while the
+  no-AI row found 5 with the same embedder; whether that pass used the vectors was not traced (follow-up).
 - **A cloud run with bge-m3 (criterion 3).** Only runs without vectors were made on the plans.
 - **The app's own bge-m3 build (criterion 3)**: Ollama's bge-m3 stood in for it (needs the folder with
   `model_quantized.onnx` and `tokenizer.json`, `G0_BGE_M3_DIR`).

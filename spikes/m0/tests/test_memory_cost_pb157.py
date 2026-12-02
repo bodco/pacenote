@@ -78,6 +78,34 @@ def test_missing_week_reading_shows_unknown(monkeypatch):
     assert Z.unknown(None) == "unknown" and Z.unknown(0.0) == 0.0
 
 
+def test_ceiling_keep_up_with_calls(monkeypatch):
+    Z = _load(monkeypatch, "summarize")
+    # 3% at 0.5% a request is 6 requests; a call is 10.8 parts: 0.56 calls a day, a call day takes 1.8 days
+    k = Z.keep_up(3, 0.5, 10.8, (3.6, 20, 30))
+    assert (k["requests_per_day"], k["calls_per_day"], k["days_per_call_day"]) == (6.0, 0.56, 1.8)
+    # the owner's mean fits; a client's 20 to 30 parts a day grow the queue by 14 to 24 parts every day
+    assert k["queue_growth_parts_per_day"] == {"3.6": 0.0, "20": 14.0, "30": 24.0}
+    m = Z.keep_up(3, 0.23, 10.8, (20, 30))
+    assert (m["requests_per_day"], m["calls_per_day"]) == (13.0, 1.21)
+    assert m["queue_growth_parts_per_day"] == {"20": 7.0, "30": 17.0}
+
+
+def test_recommendation_states_where_ceiling_falls_behind():
+    # section 5 of both docs must quote the keep-up numbers summarize.py writes, not only "it covers the average"
+    import json
+    k = json.loads((COST / "results" / "summary.json").read_text())["budget_3pct"]["keep_up"]
+    a, m = k["app_count"], k["measured_chatgpt_plus"]
+    g, gm = a["queue_growth_parts_per_day"], m["queue_growth_parts_per_day"]
+    docs = COST.parents[3] / "docs"
+    for lang, dec, dash in (("en", ".", " to "), ("uk", ",", "-")):
+        text = (docs / lang / "bench" / "memory-cost.md").read_text(encoding="utf-8")
+        sec5 = text[text.index("## 5."):text.index("## 6.")]
+        f = lambda x: ("%g" % x).replace(".", dec)
+        for want in (f(a["calls_per_day"]), f(m["calls_per_day"]),
+                     f(g["20"]) + dash + f(g["30"]), f(gm["20"]) + dash + f(gm["30"]), "keep_up"):
+            assert want in sec5, (lang, want)
+
+
 @pytest.mark.parametrize("fail", [False, True])
 def test_size_root_deletes_owner_store(monkeypatch, tmp_path, fail):
     M = _load(monkeypatch, "memory_cost")

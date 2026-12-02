@@ -7,7 +7,8 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 - **Project memory cost benchmark (PB-157).** The English and Ukrainian reports cover first-read and daily
   costs, including a no-AI baseline. The benchmark reports an unavailable Claude Max weekly reading as unknown
-  and cleans up the temporary index after measuring a local project.
+  and cleans up the temporary index after measuring a local project. The recommended 3% daily ceiling now states how
+  many calls a day it keeps up with (0.56 at the app's count) and how fast the queue grows on a busier project.
 
 - **Live tips: the "moved on" rule now checks meaning, not only words (PB-139).** The rule that hides a late tip
   when the talk has moved to another topic (still off by default, `rules/diet.yaml > moved_on`) used to treat the same

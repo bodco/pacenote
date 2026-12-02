@@ -503,7 +503,30 @@
  },
  "budget_3pct": {
   "parts_per_request_anchor": 6.0,
-  "tokens_per_token_anchor": 187500.0
+  "tokens_per_token_anchor": 187500.0,
+  "keep_up": {
+   "parts_per_call": 10.8,
+   "app_count": {
+    "requests_per_day": 6.0,
+    "calls_per_day": 0.56,
+    "days_per_call_day": 1.8,
+    "queue_growth_parts_per_day": {
+     "3.6": 0.0,
+     "20": 14.0,
+     "30": 24.0
+    }
+   },
+   "measured_chatgpt_plus": {
+    "requests_per_day": 13.0,
+    "calls_per_day": 1.21,
+    "days_per_call_day": 0.8,
+    "queue_growth_parts_per_day": {
+     "3.6": 0.0,
+     "20": 7.0,
+     "30": 17.0
+    }
+   }
+  }
  },
  "measured_cloud": {
   "codex": {
