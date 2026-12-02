@@ -72,7 +72,8 @@ the app checks it first and renews it if Notion no longer takes it.
 
 The row shows the built-in run's own result (when, pages, problems in plain words) with **Run now** and
 **Check**. Check reads every database of the config once with the app's Notion connection and names the ones it
-cannot see. A copy that an older app version made in `<work>/Tools/notion-mirror` moves in by itself at launch
+cannot see. A run that does not start (Notion not connected, the app's Python not found) shows as a failed run
+with the reason, and the schedule tries again 2 hours later. A copy that an older app version made in `<work>/Tools/notion-mirror` moves in by itself at launch
 (its config and state); the old folder stays as it was.
 
 ### Moving your own mirror into the app

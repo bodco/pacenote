@@ -906,6 +906,8 @@
  "nmb.err.collision": "Two pages of {db} would get the same file name; one was skipped.",
  "nmb.err.config": "The copy's settings are missing. Use Set up sync again.",
  "nmb.err.other": "Something went wrong: {text}",
+ "nmb.err.python": "The copy did not start: the Python Pacenote uses was not found at {path}. Open Settings > Components and press Repair, then Run now.",
+ "nmb.err.start": "The copy did not start: {text}",
  "prep.err.running": "A preparation is already running",
  "prep.err.noClaude": "Claude Code (the claude command) is not installed",
  "prep.err.noSkill": "The live-tips skill folder was not found",

@@ -247,7 +247,7 @@ final class NotionMirrorService: @unchecked Sendable {
 
     /// Every run goes through here: the schedule, Run now, set up and move in. While busy it waits.
     private func run(_ args: [String], done: (@Sendable (Bool, String) -> Void)?) {
-        guard token != nil else { done?(false, L("nm.tokenFirst")); return }
+        guard token != nil else { fail(.noToken, L("nm.tokenFirst"), done); return }
         guard !isRunning else { done?(false, L("nmb.alreadyRunning")); return }
         if busyNow {
             pending = (args, done)
@@ -258,20 +258,25 @@ final class NotionMirrorService: @unchecked Sendable {
         starting = true
         NotionAuth.ensureFresh { [weak self] tok in
             self?.starting = false
-            guard let tok, !tok.isEmpty else { done?(false, L("nm.tokenFirst")); self?.notify(); return }
+            guard let tok, !tok.isEmpty else { self?.fail(.noToken, L("nm.tokenFirst"), done); return }
             self?.launch(args, token: tok, done: done)
         }
     }
 
     private func launch(_ args: [String], token tok: String, done: (@Sendable (Bool, String) -> Void)?) {
         let c = config
-        guard Self.hasBuiltin, let script = Self.scriptPath, FileManager.default.fileExists(atPath: script) else {
-            done?(false, L("nm.noMirror")); return
+        guard Self.hasBuiltin else { fail(.noConfig, L("nmb.err.config"), done); return }
+        guard let script = Self.scriptPath, FileManager.default.fileExists(atPath: script) else {
+            fail(.noScript, L("nm.noMirror"), done); return
+        }
+        let python = c.engine.python.isEmpty ? "/usr/bin/python3" : c.engine.python
+        guard FileManager.default.isExecutableFile(atPath: python) else {
+            fail(.noPython(python), L("nmb.err.python", ["path": python]), done); return
         }
         Self.refreshConfig(c)
         let dir = Self.builtinDir
         let p = Process()
-        p.executableURL = URL(fileURLWithPath: c.engine.python.isEmpty ? "/usr/bin/python3" : c.engine.python)
+        p.executableURL = URL(fileURLWithPath: python)
         p.arguments = [script] + args
         p.currentDirectoryURL = URL(fileURLWithPath: dir)
         p.qualityOfService = .background         // PB-167: background CPU and disk priority
@@ -313,7 +318,23 @@ final class NotionMirrorService: @unchecked Sendable {
             paused = false
             startWatch()
             notify()
-        } catch { done?(false, error.localizedDescription) }
+        } catch {
+            try? fh?.close()
+            fail(.cannotStart(error.localizedDescription), L("nmb.err.start", ["text": error.localizedDescription]), done)
+        }
+    }
+
+    /// A run that never started (no connection, no config or script, no Python, the launch failed): a FAILED last run
+    /// with the reason, so the row shows it in plain words instead of an old "updated X ago" turning stale.
+    private func fail(_ why: NotionMirrorBuiltin.NotStarted, _ text: String, _ done: (@Sendable (Bool, String) -> Void)?) {
+        if Self.hasBuiltin {
+            Self.writeJSON(NotionMirrorBuiltin.notStarted(why, at: Date()).json,
+                           (Self.builtinDir as NSString).appendingPathComponent(NotionMirrorBuiltin.lastRunFile))
+        }
+        AppLog.app("notion mirror: run did not start, \(why)")
+        lastMessage = text
+        done?(false, text)
+        notify()
     }
 
     /// Pauses a running mirror while busy and starts a waiting run when free.

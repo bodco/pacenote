@@ -10,10 +10,11 @@ Pacenote. Earlier versions are described in the commit messages and in
   has. There is no separate launchd job or tools folder any more, so moving folders or changing machines no longer
   stops it. It runs every 2 hours from 7:00 to 22:00 at background priority and pauses during calls, preparations
   and Meeting Sheet builds. Settings > Integrations > Notion > Local copy of Notion shows the last run, the number of
-  pages and what went wrong in plain words, with **Run now** and **Check** (Check confirms that Pacenote's
-  connection sees every database of the copy and names the ones it does not). If you ran the mirror with your own
-  job, **Move into Pacenote** (or **Move my mirror in…** for a mirror kept anywhere) keeps the same databases and
-  folders. It moves nothing unless Pacenote's connection sees all of them. Your old folder and job are left as they
+  pages and what went wrong in plain words, including a run that did not start (Notion not connected, or the
+  Python Pacenote uses was not found after a folder move; the next try is 2 hours later), with **Run now** and
+  **Check** (Check confirms that Pacenote's connection sees every database of the copy and names the ones it does
+  not). If you ran the mirror with your own job, **Move into Pacenote** (or **Move my mirror in…** for a mirror kept
+  anywhere, also offered when an older copy sits in `<work>/Tools`) keeps the same databases and folders. It moves nothing unless Pacenote's connection sees all of them. Your old folder and job are left as they
   are; the docs say how to switch the job off. A copy an older version made in `<work>/Tools/notion-mirror` moves in
   by itself.
 

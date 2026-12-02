@@ -185,6 +185,35 @@ public enum NotionMirrorBuiltin {
         return LastRun(result: "FAILED", finishedAt: finishedAt, errors: [last.isEmpty ? "exit \(exit)" : String(last.prefix(300))])
     }
 
+    /// Why a run never started. Each one is written as a FAILED last run, so the Settings row says why instead of
+    /// keeping the last good "updated X ago" until it turns stale (a Python inside a moved folder fails every time).
+    public enum NotStarted: Equatable, Sendable {
+        case noToken
+        case noConfig
+        case noScript
+        case noPython(String)       // the Python path the app tried
+        case cannotStart(String)    // Process.run() threw: its message
+    }
+
+    /// The marker lines of a run that never started; plain() turns them into words.
+    public static let noScriptLine = "notion-mirror script missing from the app"
+    public static let noPythonLine = "python not found: "
+    public static let cannotStartLine = "could not start the mirror: "
+
+    /// A FAILED last run for a run that never started. Its finish time feeds due(), so the schedule tries again
+    /// 2 hours later (Run now works at once), not every 10 minutes.
+    public static func notStarted(_ why: NotStarted, at t: Date) -> LastRun {
+        let e: String
+        switch why {
+        case .noToken: e = "no Notion token"
+        case .noConfig: e = "config.json missing"
+        case .noScript: e = noScriptLine
+        case .noPython(let p): e = noPythonLine + p
+        case .cannotStart(let m): e = cannotStartLine + m
+        }
+        return LastRun(result: "FAILED", finishedAt: t, errors: [e])
+    }
+
     // MARK: plain words
 
     public struct Plain: Equatable, Sendable {
@@ -200,6 +229,10 @@ public enum NotionMirrorBuiltin {
         let head = raw.split(separator: ":", maxSplits: 1).first.map(String.init) ?? ""
         let db = head.split(separator: " ").first.map(String.init) ?? head
         func code(_ c: String) -> Bool { m.contains("http \(c)") }
+        // a run that never started: matched first, the line carries a path or a system message
+        if raw.hasPrefix(noPythonLine) { return Plain("nmb.err.python", ["path": String(raw.dropFirst(noPythonLine.count))]) }
+        if raw.hasPrefix(noScriptLine) { return Plain("nm.noMirror") }
+        if raw.hasPrefix(cannotStartLine) { return Plain("nmb.err.start", ["text": String(raw.dropFirst(cannotStartLine.count).prefix(160))]) }
         if m.contains("no notion token") { return Plain("nmb.err.noToken") }
         if code("401") { return Plain("nmb.err.auth") }
         if code("403") || code("404") || m.contains("no projects database visible") {

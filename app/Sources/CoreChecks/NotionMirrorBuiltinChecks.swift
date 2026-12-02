@@ -111,8 +111,29 @@ func notionMirrorBuiltinPB167() {
         ("No Notion token: set NOTION_TOKEN or secrets_file + token_env in the config", B.Plain("nmb.err.noToken")),
         ("mirror.config.json missing or invalid", B.Plain("nmb.err.config")),
         ("orphan check: odd", B.Plain("nmb.err.other", ["text": "orphan check: odd"])),
+        // a run that never started (round 3): the path or message is not read as an HTTP code or a disk error
+        (B.noPythonLine + "/Users/example/old/http 404/.venv/bin/python", B.Plain("nmb.err.python", ["path": "/Users/example/old/http 404/.venv/bin/python"])),
+        (B.noScriptLine, B.Plain("nm.noMirror")),
+        (B.cannotStartLine + "Permission denied", B.Plain("nmb.err.start", ["text": "Permission denied"])),
     ]
     for (raw, want) in cases { expect(B.plain(raw) == want, "PB-167: plain words for \(raw.prefix(40))") }
+
+    // round 3: a run that never started is a FAILED last run with its reason in plain words, not silence
+    let t1 = Date(timeIntervalSince1970: 1_800_000_000)
+    let reasons: [(B.NotStarted, String)] = [
+        (.noToken, "nmb.err.noToken"), (.noConfig, "nmb.err.config"), (.noScript, "nm.noMirror"),
+        (.noPython("/Users/example/moved/.venv/bin/python"), "nmb.err.python"), (.cannotStart("The file does not exist."), "nmb.err.start"),
+    ]
+    for (why, key) in reasons {
+        let r = B.notStarted(why, at: t1)
+        expect(r.result == "FAILED" && r.health(now: t1) == "failed" && r.finishedAt == t1, "PB-167: \(why) is a failed run")
+        expect(B.plainErrors(r.errors).map(\.key) == [key], "PB-167: \(why) shows as \(key)")
+        let back = B.LastRun.decode(try? JSONSerialization.data(withJSONObject: r.json))
+        expect(back == r, "PB-167: \(why) survives last-run.json")
+        // the schedule tries again 2 hours later, not every 10 minutes
+        expect(!B.due(now: t1.addingTimeInterval(600), lastFinished: back?.finishedAt, hour: 12)
+               && B.due(now: t1.addingTimeInterval(2 * 3600), lastFinished: back?.finishedAt, hour: 12), "PB-167: \(why) retries after 2 hours")
+    }
     let pe = B.plainErrors(["tasks: HTTP 401: a", "risks: HTTP 401: b", "x: HTTP 429: c", "y: HTTP 502: d", "z: HTTP 0: e"])
     expect(pe.map(\.key) == ["nmb.err.auth", "nmb.err.rate", "nmb.err.notion"], "PB-167: distinct problems, at most 3")
 
@@ -140,4 +161,12 @@ func notionMirrorBuiltinPB167() {
     expect(src.contains("var isRunning: Bool { starting || (running?.isRunning ?? false) }") && src.contains("starting = true\n        NotionAuth.ensureFresh"),
            "PB-167: a second run cannot start while the first waits for its token check")
     expect(src.contains("queue += NotionMirrorBuiltin.linkedSources(cfg, projectsSchema: r)"), "PB-167: Check reads the linked databases too")
+    // round 3: every path where a run does not start writes its reason (source check: the paths need the app)
+    for s in ["fail(.noToken, L(\"nm.tokenFirst\"), done)", "self?.fail(.noToken, L(\"nm.tokenFirst\"), done)", "fail(.noConfig,",
+              "fail(.noScript,", "fail(.noPython(python),", "fail(.cannotStart(error.localizedDescription),",
+              "FileManager.default.isExecutableFile(atPath: python)", "NotionMirrorBuiltin.notStarted(why, at: Date()).json"] {
+        expect(src.contains(s), "PB-167: a run that does not start is recorded: \(s)")
+    }
+    expect(!src.contains("done?(false, L(\"nm.noMirror\"))") && !src.contains("done?(false, error.localizedDescription)"),
+           "PB-167: no silent pre-launch failure left")
 }

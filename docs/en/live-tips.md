@@ -1756,7 +1756,8 @@ mirror from its own bundle, keeps its settings, state and log in its own folder 
 Notion connection it already has. No launchd job and no tools folder, so moving folders or machines does not stop
 it. It runs every 2 hours from 7:00 to 22:00 at background priority; a call, a preparation or a Meeting Sheet build
 pauses it. Settings > Integrations > Notion > Local copy of Notion shows the last run (when and how many pages), what
-went wrong in plain words (for example a database not shared with Pacenote, or no internet), and **Run now** and
+went wrong in plain words (for example a database not shared with Pacenote, no internet, or a run that did not start
+because Notion is not connected or the Python Pacenote uses was not found; it tries again 2 hours later), and **Run now** and
 **Check** (reads every database of the copy once with Pacenote's connection). A mirror you ran with your own
 launchd job moves in with **Move into Pacenote** or **Move my mirror in…**: the same databases and folders, only
 when Pacenote's connection sees all of them and the work folder is the same. Your old folder and its job are left

@@ -24,6 +24,8 @@ struct NotionMirrorRow: View {
                         .disabled(!model.mirrorActivity.isEmpty).fixedSize()
                 } else if mode == "external" {
                     Button(L("nmb.moveIn")) { model.moveMirrorIn(picked: nil) }.help(L("nmb.moveIn.help")).fixedSize()
+                    // the copy that really runs may live elsewhere (a newer one than <work>/Tools/notion-mirror)
+                    Button(L("nmb.moveInPick")) { pickConfig() }.help(L("nmb.moveIn.help")).fixedSize()
                 } else {
                     Button(L("set.setUpSync")) { model.setUpMirror() }.disabled(model.config.workRoot.isEmpty).fixedSize()
                     Button(L("nmb.moveInPick")) { pickConfig() }.disabled(model.config.workRoot.isEmpty).help(L("nmb.moveIn.help")).fixedSize()
