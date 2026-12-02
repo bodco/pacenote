@@ -19,6 +19,11 @@ No PB-167 gate folder or PNG exists under `~/code/Bodco/Pacenote/private/team/sh
 - The mirror note (with the raw `launchctl bootout ...` command) is selectable.
 - Still open, non-blocking: the folder path in `nmb.caption` should truncate in the middle if long; confirm when a screenshot exists.
 
+## Follow-up from commit 270bf81
+- External mode now shows a second plain, fixed-size button "Move my mirror in…" next to "Move into Pacenote". Square, neutral, no red, no alert. With the status line wrapping, three controls fit; width still a hand check.
+- Runs that never start are shown as a failed last run with a plain-words reason (status text only, `danger` colour on text, not on actions). OK.
+- Gate folder re-checked: still no PB-167 screenshots in `shots/`.
+
 ## Verdict
 Code and copy comply with the owner UI rules (square buttons, no NSAlert, no red for actions, US example names). No visual diffs exist, so no unexpected visual change can be raised. Approvable; the visual check stays a hand check for Bohdan.
 
