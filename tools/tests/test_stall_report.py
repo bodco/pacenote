@@ -25,6 +25,30 @@ def test_window_filters_by_time():
     assert [r[1] for r in rows] == [812, 5400]
 
 
+SWITCH_LOG = ["2026-12-01 11:00:%02d +0200 call page: switch %d ms" % (i, 40 + i) for i in range(20)]
+
+
+def test_switches_pass_with_20_under_200ms(tmp_path, capsys):
+    p = tmp_path / "app.log"
+    p.write_text("\n".join(LOG + SWITCH_LOG), encoding="utf-8")
+    assert stall_report.switches(SWITCH_LOG) == [40 + i for i in range(20)]
+    assert stall_report.main([str(p), "--switches", "--since", "2026-12-01 11:00", "--until", "2026-12-01 11:01"]) == 0
+    assert "20 (need 20)" in capsys.readouterr().out
+
+
+def test_switches_fail_when_one_is_slow_or_too_few():
+    assert stall_report.switch_verdict([50] * 19 + [200]) == (False, [200])
+    assert stall_report.switch_verdict([50] * 19)[0] is False
+
+
+def test_rest_fails_on_a_stall_and_needs_a_window(tmp_path):
+    p = tmp_path / "app.log"
+    p.write_text("\n".join(LOG), encoding="utf-8")
+    assert stall_report.main([str(p), "--rest", "--since", "2026-12-01 10:00", "--until", "2026-12-01 10:10"]) == 1
+    assert stall_report.main([str(p), "--rest", "--since", "2026-12-01 10:01", "--until", "2026-12-01 10:10"]) == 0
+    assert stall_report.main([str(p), "--rest"]) == 2
+
+
 def test_main_prints_table(tmp_path, capsys):
     p = tmp_path / "app.log"
     p.write_text("\n".join(LOG), encoding="utf-8")

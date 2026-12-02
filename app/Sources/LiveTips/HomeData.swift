@@ -44,15 +44,24 @@ final class SeriesMemory {
         if map.count > 400 {       // keep the newest
             map = Dictionary(uniqueKeysWithValues: map.sorted { $0.value.savedAt > $1.value.savedAt }.prefix(400).map { ($0.key, $0.value) })
         }
-        let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601; enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        if let d = try? enc.encode(map) { try? d.write(to: path, options: .atomic) }
+        persist()
     }
 
     var count: Int { Set(map.values.map { $0.title.lowercased() }).count }
 
     func forgetAll() {
         map = [:]
-        try? FileManager.default.removeItem(at: path)
+        let url = path
+        BackgroundIO.saveQueue.async { try? FileManager.default.removeItem(at: url) }
+    }
+
+    /// PB-164 (fix round 8): encoded here, written on the ordered save queue (a call start, a project change, Forget all
+    /// land in the order they were made).
+    private func persist() {
+        let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601; enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let d = try? enc.encode(map) else { return }
+        let url = path
+        BackgroundIO.saveQueue.async { try? d.write(to: url, options: .atomic) }
     }
 
     /// The project of the last call that came from this calendar.
@@ -64,8 +73,7 @@ final class SeriesMemory {
         for (k, v) in map where k == key || (!k.hasPrefix("title:") && !k.hasPrefix("calendar:") && v.title == e.title && v.savedAt == e.savedAt) {
             map[k]?.target = target
         }
-        let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601; enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        if let d = try? enc.encode(map) { try? d.write(to: path, options: .atomic) }
+        persist()
     }
 
     func lookup(seriesKey: String?, title: String) -> Entry? {
@@ -286,6 +294,62 @@ extension StartCallModel {
         return true
     }
 
+    /// PB-164 (fix round 8): what a call start needs from the files of the project (the preparation to use, the people
+    /// of earlier calls), looked up off the main thread from values taken on it.
+    struct StartLookup: @unchecked Sendable {
+        let chosenPrep: String?
+        let prepBase: String?
+        let briefKnown: Bool
+        let root: String?
+        let title: String
+        let date: Date
+        let eventID: String?
+        let seriesKey: String?
+        let held: [CallHistory.Record]
+        let upcoming: [CalendarService.CalEvent]
+        let people: PeopleLookup
+    }
+    struct StartFound: @unchecked Sendable {
+        let prepBase: String?        // a preparation found on disk for this call (adoptExistingPrep)
+        let briefName: String?       // the brief to use by name (chosenPrep)
+        let participants: [String]
+    }
+
+    var startLookup: StartLookup {
+        StartLookup(chosenPrep: chosenPrep, prepBase: prepBase,
+                    briefKnown: prepBase.map { LiveStatusStore.shared.briefExists[$0] == true } ?? false,
+                    root: root, title: effectiveTitle, date: callDate, eventID: calEventID, seriesKey: seriesKey,
+                    held: CallHistory.shared.records, upcoming: CalendarService.shared.upcoming(), people: peopleLookup)
+    }
+
+    /// The file side of the start's preparation choice (as launchChecked did it on the main thread before): a finished
+    /// preparation of this call is adopted, and its brief is used by name when it exists.
+    nonisolated static func lookUp(_ l: StartLookup) -> StartFound {
+        var found: String?, brief: String?
+        if l.chosenPrep == nil, let root = l.root {
+            if !l.briefKnown {
+                found = findExistingPrepOnDisk(currentBase: l.prepBase, root: root, effectiveTitle: l.title, callDate: l.date,
+                                               calEventID: l.eventID, seriesKey: l.seriesKey, heldRecords: l.held, upcomingEvents: l.upcoming)
+            }
+            if let b = found ?? l.prepBase {
+                let name = (b as NSString).lastPathComponent + ".brief.md"
+                if CallLayout.prepPath(live: (root as NSString).appendingPathComponent("live"), name: name) != nil { brief = name }
+            }
+        }
+        return StartFound(prepBase: found, briefName: brief, participants: previousPeople(l.people))
+    }
+
+    /// Back on the main thread: what `lookUp` found goes into the model, as adoptExistingPrep did.
+    func adopt(_ f: StartFound) {
+        guard chosenPrep == nil else { return }
+        if let b = f.prepBase {
+            prepBase = b
+            prepFailed = false
+            LiveStatusStore.shared.markBriefExists(b, exists: true)
+        }
+        if let n = f.briefName { chosenPrep = n }
+    }
+
     /// Writes the calendar's people into the "Participants:" line (the speakers offered on the call).
     func setParticipants(_ names: [String]) {
         guard !names.isEmpty else { return }
@@ -305,22 +369,40 @@ extension StartCallModel {
 
     /// 2026-10-28 (owner): a regular meeting offers the speakers named on its last 3 calls (their speakers.json),
     /// next to the participants typed or taken from the calendar, so the voice library's names are offered again.
-    var participantsWithPrevious: [String] {
-        var out = participants
-        // PB-109: the people of the last 3 calls of a series the PM put together (any title)
+    /// PB-164 (fix round 8): what `previousPeople` needs from the main thread, as values.
+    struct PeopleLookup: @unchecked Sendable {
+        let typed: [String]
+        let seriesFiles: [String]       // PB-109: the last 3 calls of a series the PM put together (any title)
+        let root: String?
+        let want: String
+        let skip: Set<String>
+        let me: Set<String>
+    }
+
+    var peopleLookup: PeopleLookup {
         let names = Set([project?.name, workspace?.name].compactMap { $0 })
+        var series: [String] = []
         if names.contains(where: { CallSeriesStore.shared.book.manual(title: effectiveTitle, project: $0) != nil }) {
-            for r in CallSeriesStore.shared.earlier(title: effectiveTitle, projects: names, before: Date()).prefix(3) {
-                for f in CallSeriesStore.people(r.file, me: []) where !out.contains(where: { $0.caseInsensitiveCompare(f) == .orderedSame }) { out.append(f) }
-            }
+            series = CallSeriesStore.shared.earlier(title: effectiveTitle, projects: names, before: Date()).prefix(3).map(\.file)
         }
-        guard let root = root else { return out }
+        // PB-109: a call taken out of the series (or picked into another one) does not bring its people
+        let projects = Set([project?.name, project?.slug, workspace?.name, root.map { ($0 as NSString).lastPathComponent }].compactMap { $0 })
+        return PeopleLookup(typed: participants, seriesFiles: series, root: root,
+                            want: Self.slugify(effectiveTitle).replacingOccurrences(of: "-", with: ""),
+                            skip: root == nil ? [] : CallSeriesStore.shared.book.excluded(projects: projects),
+                            me: Set(AppConfigStore.shared.config.nameAliases.map { $0.lowercased() }))
+    }
+
+    /// The participants plus the speakers of the series' last calls; reads speakers files, so never on the main thread.
+    nonisolated static func previousPeople(_ l: PeopleLookup) -> [String] {
+        var out = l.typed
+        for file in l.seriesFiles {
+            for f in CallSeriesStore.people(file, me: []) where !out.contains(where: { $0.caseInsensitiveCompare(f) == .orderedSame }) { out.append(f) }
+        }
+        guard let root = l.root else { return out }
         let live = (root as NSString).appendingPathComponent("live")
         let fm = FileManager.default
-        let want = Self.slugify(effectiveTitle).replacingOccurrences(of: "-", with: "")
-        // PB-109: a call taken out of the series (or picked into another one) does not bring its people
-        let projects = Set([project?.name, project?.slug, workspace?.name, (root as NSString).lastPathComponent].compactMap { $0 })
-        let skip = CallSeriesStore.shared.book.excluded(projects: projects)
+        let want = l.want, skip = l.skip
         var seen = 0
         for sp in CallLayout.files(live: live, includeWork: true).sorted(by: { ($0 as NSString).lastPathComponent > ($1 as NSString).lastPathComponent }) {
             let n = (sp as NSString).lastPathComponent
@@ -336,8 +418,7 @@ extension StartCallModel {
             seen += 1
             if seen == 3 { break }
         }
-        let me = Set(AppConfigStore.shared.config.nameAliases.map { $0.lowercased() })
-        return out.filter { !me.contains($0.lowercased()) }
+        return out.filter { !l.me.contains($0.lowercased()) }
     }
 
     /// Before typing everything again: a remembered call with the same title (no calendar needed).

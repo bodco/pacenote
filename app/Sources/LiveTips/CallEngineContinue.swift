@@ -49,6 +49,38 @@ extension CallEngine {
         if run, let f = file { NotionAutoAdd.afterCall(file: f) }
     }
 
+    /// PB-164 (fix round 8): `offerEnds` with its file steps off the main thread (a call start, the menu bar's and the
+    /// call page's cleanup). What it decides from the main thread (the status, the part being continued) is taken here;
+    /// the state files are read and changed on the save queue, in order with the other state saves. A part 1 add still
+    /// held runs once, back on the main thread.
+    @MainActor func offerEndsOffMain(_ why: AutoAddRelease.RemoveReason) {
+        guard offerEnding.insert("\(why)").inserted else { return }     // the 1 s menu bar refresh asks again meanwhile
+        let st = LiveStatusStore.shared.status, cont = continuing?.file
+        let path = resumablePath
+        BackgroundIO.saveQueue.async { [self] in
+            var run = false, file: String?
+            if FileManager.default.fileExists(atPath: path) {
+                var state = loadResumable()
+                let open = ResumableCall.partOpen(state: state, statusFile: st.file, statusResumedN: st.resumedN, continuingFile: cont)
+                if !ResumableCall.mayRemove(why, partOpen: open) {
+                    AppLog.app("continue: offer kept (\(why)), a continued part has not ended" + (state.map { " call=\(AppLog.stem($0.file))" } ?? ""))
+                } else {
+                    var entries = loadRebuilds()
+                    file = state?.file
+                    run = AutoAddRelease.onRemove(reason: why, entries: &entries, state: &state)
+                    saveResumable(nil)
+                    AppLog.app("continue: offer ended (\(why))" + (file.map { " call=\(AppLog.stem($0))" } ?? ""))
+                }
+            }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self.offerEnding.remove("\(why)")
+                    if run, let f = file { NotionAutoAdd.afterCall(file: f) }
+                }
+            }
+        }
+    }
+
     /// A continued part of the saved call has started and its end is not in the state yet (ResumableCall.partOpen).
     @MainActor func continuedPartOpen(_ s: ResumableCall?, status: EngineStatus? = nil) -> Bool {
         let st = status ?? LiveStatusStore.shared.status
@@ -69,10 +101,10 @@ extension CallEngine {
         let live = liveOverride ?? CallLiveState.isLive(engineRunning: isRunning, statusState: store.status.state)
         if live { return nil }          // during a continued part the state holds its add: never removed from here
         if continuedPartOpen(s, status: store.status) { return nil }      // the recorder stopped, the part's end is not written yet (review r8)
-        if s.expired(now: now) { if cleanup { offerEnds(.expired) }; return nil }
+        if s.expired(now: now) { if cleanup { offerEndsOffMain(.expired) }; return nil }     // PB-164: the files off main
         let rec = CallHistory.shared.records.first { $0.file == s.file }
         if !store.resumableFileExists || rec?.hidden == true {
-            if cleanup { offerEnds(.hiddenOrDeleted) }
+            if cleanup { offerEndsOffMain(.hiddenOrDeleted) }
             return nil
         }
         return s.offer(now: now, isLive: false, switching: UpNext.shared.switchingTo != nil, transcriptExists: true,

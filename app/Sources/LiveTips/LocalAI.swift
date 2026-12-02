@@ -112,7 +112,7 @@ final class LocalAIService: @unchecked Sendable {
         keepAlive = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             guard let self else { return }
             DispatchQueue.global(qos: .utility).async {
-                if !Self.get(Self.builtinURL + "/api/keepalive") { DispatchQueue.main.async { self.ensure() } }
+                if !Self.get(Self.builtinURL + "/api/keepalive") { self.ensure() }     // PB-164: started off the main thread, as at a call start
             }
         }
     }

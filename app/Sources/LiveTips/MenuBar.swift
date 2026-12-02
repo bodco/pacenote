@@ -1096,19 +1096,31 @@ final class StartCallModel: ObservableObject {
         language = (project?.clientLanguage.lowercased().hasPrefix("english") ?? false) ? "en" : (own.isEmpty ? "uk" : own)
     }
 
-    func requestJSON() -> [String: Any]? {
+    /// `participants`: the people of this call and of the series' earlier calls (StartCallModel.lookUp, read off the main
+    /// thread).
+    func requestJSON(participants people: [String]) -> [String: Any]? {
         guard let root = root, !root.isEmpty else { note = L("call.noFolder"); return nil }
         let langs: (String, [String]) = language == "en" ? ("en", ["en"]) : language == "en+es" ? ("en", ["en", "es"])
             : language == "uk" ? ("uk", ["uk"]) : ("uk", ["uk", "en"])
-        var reg = registry
-        reg.lastUsed = target
-        reg.lastUsedAt[target] = ISO8601DateFormatter().string(from: Date())
-        try? reg.save(to: AppPaths.projects)
+        // PB-164 (fix round 8): the last used project is written on the ordered save queue, as a change of these two
+        // fields of the saved registry (never a whole older copy over a Settings save). A file that is there but cannot be
+        // read (a cloud folder still syncing it) is left as it is; with no file yet, this window's registry is saved
+        let used = target, at = ISO8601DateFormatter().string(from: Date()), mine = registry
+        BackgroundIO.saveQueue.async {
+            let url = AppPaths.projects
+            var reg: ProjectRegistry
+            if !FileManager.default.fileExists(atPath: url.path) { reg = mine }
+            else if let d = try? Data(contentsOf: url), let r = try? JSONDecoder().decode(ProjectRegistry.self, from: d) { reg = r }
+            else { return }
+            reg.lastUsed = used
+            reg.lastUsedAt[used] = at
+            try? reg.save(to: url)
+        }
         return ["project_dir": root, "title": title.isEmpty ? (project?.name ?? workspace?.name ?? "Meeting") : title,
                 "slug": project?.slug ?? workspace?.name.lowercased() ?? "", "call_type": callType, "audience": audience,
                 "hiring_role": callType == "interview" ? hiringRole : "", "tip_model": tipModel,
                 "me_lang": langs.0, "langs": langs.1, "me_langs": language == "uk+en" ? ["uk", "en"] : [langs.0],
-                "context": cleanContext, "participants": participantsWithPrevious, "pm_projects": pmProjects,
+                "context": cleanContext, "participants": people, "pm_projects": pmProjects,
                 "workspace": workspace?.name ?? registry.workspaces.first { w in w.projects.contains(project?.slug ?? "\u{0}") }?.name ?? "",
                 "scheduled_at": ISO8601DateFormatter().string(from: callDate), "mic_device": micDevice, "standby": standby,
                 "project_config": project?.config ?? "", "people": people, "people_team": peopleTeam,
@@ -1157,48 +1169,100 @@ extension AppDelegate {
     }
 
     /// Starts a call set up in Start call or kept in Up next. Its finished preparation is used by name; one still
-    /// being written joins the call when done. Returns an error line, or nil.
+    /// being written joins the call when done. `done` gets the error line or nil, on the main thread.
+    ///
+    /// PB-99: the refusals answer at once and a second click meanwhile starts nothing (the button shows Starting).
+    /// PB-164 (fix round 8): every start (Home, the call page, Get ready, Up next, the switch, the automatic start) goes
+    /// this one way, in four steps, and only the two main-thread steps touch the app's state:
+    /// 1. main: the gates that need no file (module, sign-in, the update), the model's values;
+    /// 2. off main: the base set check, the preparation on disk, the people of earlier calls;
+    /// 3. main: the readiness answer, the model's preparation, the request;
+    /// 4. off main: the audio helper and Local AI (PB-99), the meeting lock, every file of the start (CallEngine.prepareStart);
+    /// 5. main: the engine's state, the recorder's run, the windows (launchCommit).
+    /// `busyAnswer`: a start already running answers with "Starting" (the switch and Up next; the buttons show it themselves).
     @MainActor
-    func launch(_ model: StartCallModel, openMeeting: Bool = true) -> String? {
-        if CallStartState.shared.starting != nil { return L("call.starting") }    // PB-99: a start from Home or Get ready is running
-        if let e = launchRefusal(model) { return e }
-        return launchChecked(model, openMeeting: openMeeting, preflighted: false)
-    }
-
-    /// PB-99 (owner 25.11): Start call from Home, its call page and Get ready. The refusals answer at once; the slow
-    /// part of the start (audio helper, Local AI) runs off the main thread while the button shows Starting, and a
-    /// second click meanwhile starts nothing. `done` gets the error line or nil, on the main thread.
-    @MainActor
-    func launchAsync(_ model: StartCallModel, openMeeting: Bool = true, done: @escaping (String?) -> Void) {
+    func launchAsync(_ model: StartCallModel, openMeeting: Bool = true, busyAnswer: Bool = false, done: @escaping (String?) -> Void) {
         let state = CallStartState.shared
-        guard state.begin(model.id) else { return }
-        if let e = launchRefusal(model) { state.end(); done(e); return }
+        guard state.begin(model.id) else { if busyAnswer { done(L("call.starting")) }; return }
+        func finish(_ e: String?) { state.end(); done(e) }
+        if let e = launchGate() { finish(e); return }
+        model.useDefaultTargetIfEmpty()
         let engine = CallEngine.shared
-        let running = engine.isRunning || !engine.problems().isEmpty     // start() answers these itself, before its checks
-        DispatchQueue.global(qos: .userInitiated).async {
-            let err = running ? nil : engine.preflight()
+        let look = model.startLookup
+        BackgroundIO.workQueue.async {
+            let missing = engine.baseMissing
+            let found = StartCallModel.lookUp(look)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    let e = err ?? self.launchChecked(model, openMeeting: openMeeting, preflighted: true)
-                    state.end()
-                    done(e)
+                    if let e = self.launchReadiness(model, missing: missing) { finish(e); return }
+                    // H2 (PB-58, fix round 7): the prep picked here by title and time becomes chosenPrep too, but never
+                    // pickedPrep, so crm_chosen stays false on this and every retry; a failed start gives the window back its
+                    // own choice
+                    let prepBefore = model.chosenPrep
+                    model.adopt(found)
+                    guard let req = model.requestJSON(participants: found.participants) else {
+                        model.chosenPrep = prepBefore
+                        finish(model.note.isEmpty ? L("call.cannotStart") : model.note)
+                        return
+                    }
+                    // a call already recording here: the answer start always gave (its usage event, then "already
+                    // running"), and nothing of the running call's files is touched
+                    if engine.isRunning { model.chosenPrep = prepBefore; finish(engine.beginOpen(request: req, resume: nil)); return }
+                    // PB-145: one call per meeting on this Mac. With no call running here, a lock still kept from the last
+                    // call is stale and never refuses our own start
+                    let lockKey = MeetingCallLock.key(calendarEventID: model.calEventID)
+                    let stale = engine.meetingLock
+                    engine.meetingLock = nil
+                    let apiAllowed = model.project?.apiAllowed ?? true
+                    BackgroundIO.workQueue.async {
+                        stale?.release()
+                        // the order of the refusals is the one a start always had: the core and Python checks (after the
+                        // usage event, prepareStart gives their line), then the audio helper and Local AI, then the
+                        // meeting lock (these two before any usage event)
+                        let problem = engine.problems().first
+                        var early = problem == nil ? engine.preflight() : nil
+                        var lock: MeetingCallLock?
+                        if problem == nil, early == nil, let key = lockKey {
+                            switch MeetingCallLock.acquire(key: key, holder: L("app.name")) {
+                            case .success(let l): lock = l
+                            case .failure(let h):
+                                AppLog.app("call: not started, the meeting's call runs in another app")
+                                early = h.holder.map { L("call.heldElsewhere", ["app": $0]) } ?? L("call.heldElsewhere.unnamed")
+                            }
+                        }
+                        let prep: CallEngine.StartPrep? = early != nil ? nil : problem.map { .refused($0) }
+                            ?? engine.prepareStart(request: req, apiAllowed: apiAllowed, preflighted: true, resume: nil)
+                        let before = early
+                        DispatchQueue.main.async {
+                            MainActor.assumeIsolated {
+                                let e = self.launchCommit(model, early: before, prep, request: req, lock: lock, openMeeting: openMeeting)
+                                if e != nil { model.chosenPrep = prepBefore }
+                                finish(e)
+                            }
+                        }
+                    }
                 }
             }
         }
     }
 
-    /// The answers that stop a start before anything runs: the module, the sign-in, the base set.
+    /// The answers that stop a start before anything runs and need no file: the module, the sign-in, the update.
     @MainActor
-    private func launchRefusal(_ model: StartCallModel) -> String? {
+    private func launchGate() -> String? {
         guard ModuleGate.allow("live_tips") else { return L("lock.callClosed") }      // 0.18.0 (B3)
         if gatedToSignIn() { return L("gate.title") }      // 0.22.0 (D50): no new call without an account
         // PB-131 fix round 1: the background update after an app update installs a part of Python (pip half done or an
         // empty venv would fail the call): the call waits until that step is done; the update then gives way.
         if let hold = ComponentRefresher.shared.holdStart() { return hold }
-        // 0.24.1 (F6, decision 9): no call without the base set (no transcript, tips or notes would come); without any AI
-        // a call is recording and transcript only. The same answer for every start point.
-        let verdict = CallEngine.shared.readiness()
-        switch verdict {
+        return nil
+    }
+
+    /// 0.24.1 (F6, decision 9): no call without the base set (no transcript, tips or notes would come); without any AI a
+    /// call is recording and transcript only. The same answer for every start point. `missing`: the base set check, read
+    /// off the main thread.
+    @MainActor
+    private func launchReadiness(_ model: StartCallModel, missing: [String]) -> String? {
+        switch CallEngine.shared.readiness(missing: missing) {
         case .blocked(let missing):
             AppLog.app("call: not started, missing " + missing.joined(separator: ","))
             AnalyticsTracker.shared.track("call_blocked", ["reason": "base_missing"])
@@ -1215,49 +1279,31 @@ extension AppDelegate {
         return nil
     }
 
+    /// The last step of a start, on the main thread: the files are written (or the start was refused off the main thread).
     @MainActor
-    private func launchChecked(_ model: StartCallModel, openMeeting: Bool, preflighted: Bool) -> String? {
-        model.useDefaultTargetIfEmpty()
-        // H2 (PB-58, fix round 7): the prep picked below by title and time becomes chosenPrep too, but never pickedPrep, so
-        // crm_chosen stays false on this and every retry; a failed start gives the window back its own choice
-        let prepBefore = model.chosenPrep
-        if model.chosenPrep == nil { model.adoptExistingPrep() }
-        if model.chosenPrep == nil, let b = model.prepBase, let root = model.root {
-            let name = (b as NSString).lastPathComponent + ".brief.md"
-            if CallLayout.prepPath(live: (root as NSString).appendingPathComponent("live"), name: name) != nil {
-                model.chosenPrep = name
-            }
-        }
-        guard let req = model.requestJSON() else {
-            model.chosenPrep = prepBefore
-            return model.note.isEmpty ? L("call.cannotStart") : model.note
-        }
-        // PB-145: one call per meeting on this Mac. A host app built on PacenoteCalls that runs this meeting's call holds
-        // its lock; the start is refused with that app's name. With a call already running here, start() answers as before.
-        var lock: MeetingCallLock?
-        if !CallEngine.shared.isRunning, let key = MeetingCallLock.key(calendarEventID: model.calEventID) {
-            // no call runs here: a lock still kept from the last call is stale and never refuses our own start
-            CallEngine.shared.meetingLock?.release(); CallEngine.shared.meetingLock = nil
-            switch MeetingCallLock.acquire(key: key, holder: L("app.name")) {
-            case .success(let l): lock = l
-            case .failure(let held):
-                model.chosenPrep = prepBefore
-                AppLog.app("call: not started, the meeting's call runs in another app")
-                return held.holder.map { L("call.heldElsewhere", ["app": $0]) } ?? L("call.heldElsewhere.unnamed")
-            }
+    private func launchCommit(_ model: StartCallModel, early: String?, _ prep: CallEngine.StartPrep?, request req: [String: Any],
+                              lock: MeetingCallLock?, openMeeting: Bool) -> String? {
+        let free = { if let lock { BackgroundIO.workQueue.async { lock.release() } } }     // the lock file, off the main thread
+        if let early { free(); return early }          // the audio helper, Local AI or the meeting lock said no
+        if let e = CallEngine.shared.beginOpen(request: req, resume: nil) { free(); return e }     // call_started, one call
+        let files: CallEngine.StartFiles
+        switch prep {
+        case .refused(let e)?: free(); return e
+        case .ready(let f)?: files = f
+        case nil: free(); return L("call.cannotStart")
         }
         let before = CallEngine.shared.currentCallID
         CallEngine.shared.currentCallID = model.id
         CallEngine.shared.startFrom = model.startFrom          // PB-89: call_started.from, once (a kept model starts again
         model.startFrom = ""                                     // elsewhere without it)
-        let err = CallEngine.shared.start(request: req, apiAllowed: model.project?.apiAllowed ?? true, preflighted: preflighted) { [weak self] st in
+        let err = CallEngine.shared.beginCommit(files, request: req, apiAllowed: model.project?.apiAllowed ?? true, resume: nil) { [weak self] st in
             self?.openTips(for: CallFiles(tips: st.tipsFile ?? "", inbox: st.inboxFile ?? "",
                                           status: CallEngine.shared.statusPath,
                                           control: (CallEngine.shared.appRoot as NSString).appendingPathComponent("control")))
         }
-        if err != nil { lock?.release(); CallEngine.shared.currentCallID = before; model.chosenPrep = prepBefore; return err }
-        if let lock { CallEngine.shared.meetingLock?.release(); CallEngine.shared.meetingLock = lock }
-        UpNext.shared.remove(model, keepPrep: true)
+        if err != nil { free(); CallEngine.shared.currentCallID = before; return err }
+        if let lock { CallEngine.shared.meetingLock = lock }     // the stale one was let go in step 4
+        UpNext.shared.removeStarted(model)
         UpNext.shared.removeMatching(model)          // 2026-10-28: no second entry of the call just started
         CallEngine.shared.liveEventID = model.calEventID
         SeriesMemory.shared.remember(model)          // the next call of this series starts from these settings
@@ -1272,7 +1318,7 @@ extension AppDelegate {
     @MainActor
     func confirmSwitch(to model: StartCallModel, on window: NSWindow?) {
         guard callIsLive else {
-            if let e = launch(model) { model.note = e } else { StartCallWindow.window?.close() }
+            launchAsync(model, busyAnswer: true) { e in if let e { model.note = e } else { StartCallWindow.window?.close() } }
             return
         }
         let cur = CallEngine.shared.renamed ?? (CallEngine.shared.callRequest["title"] as? String) ?? L("sw.current")
@@ -1297,7 +1343,10 @@ extension AppDelegate {
     @MainActor
     func performSwitch(to model: StartCallModel) {
         StartCallWindow.window?.close()
-        guard callIsLive else { if let e = launch(model) { notifySwitchFailed(e, model) }; return }
+        guard callIsLive else {
+            launchAsync(model, busyAnswer: true) { [weak self] e in if let e { self?.notifySwitchFailed(e, model) } }
+            return
+        }
         UpNext.shared.switchingTo = model
         let owned = CallEngine.shared.isRunning
         CallEngine.shared.endReason = "up_next"         // PB-130: offered again only when the next call does not start
@@ -1325,7 +1374,7 @@ extension AppDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self = self else { return }
-                if let e = self.launch(m) { self.notifySwitchFailed(e, m) }
+                self.launchAsync(m, busyAnswer: true) { [weak self] e in if let e { self?.notifySwitchFailed(e, m) } }
             }
         }
     }

@@ -28,6 +28,10 @@ final class CallEngine {
     /// PB-145: the meeting lock of the live call (PacenoteCalls), so a host app on this Mac never starts the same
     /// meeting's call again; freed when the recorder ends (and by the system when the app quits).
     var meetingLock: MeetingCallLock?
+    /// PB-164 (fix round 8): the live call's status reads, on their own queue (never behind other background work).
+    static let statusQueue = DispatchQueue(label: "pacenote.call.status", qos: .userInitiated)
+    /// PB-164 (fix round 8): the Continue offer's ends whose file steps run off the main thread now (main thread only).
+    var offerEnding = Set<String>()
     var callContext = ""
     var callRequest: [String: Any] = [:]
     /// PB-121: Settings > Tip frequency as it was when this call started; a tips engine restart keeps it.
@@ -125,9 +129,11 @@ final class CallEngine {
     var baseLikelyReady: Bool { baseMissing.allSatisfy { !SetupPlan.callBlocking.contains($0) } }
 
     /// 0.24.1 (F6, decision 9): one readiness answer for every start point (AppDelegate.launch, Home, the call page).
-    @MainActor func readiness() -> CallReadiness.Verdict {
+    @MainActor func readiness() -> CallReadiness.Verdict { readiness(missing: baseMissing) }
+    /// PB-164 (fix round 8): the same answer from a base set check made off the main thread (`baseMissing`).
+    @MainActor func readiness(missing: [String]) -> CallReadiness.Verdict {
         let c = AIRoute.effective(config)
-        return CallReadiness.check(missing: baseMissing, connected: AIRoute.connected(), routes: [c.ai.prep, c.ai.tips, c.ai.after])
+        return CallReadiness.check(missing: missing, connected: AIRoute.connected(), routes: [c.ai.prep, c.ai.tips, c.ai.after])
     }
 
     func problems() -> [String] {
@@ -249,7 +255,18 @@ final class CallEngine {
     var resumablePath: String { (appRoot as NSString).appendingPathComponent("state/" + ResumableCall.fileName) }
     var rebuildsPath: String { (appRoot as NSString).appendingPathComponent("state/" + ResumedRebuild.fileName) }
 
+    /// One start (a new call, or a continued one), all on the calling thread: the old synchronous shape, used by
+    /// Continue call. A new call starts through AppDelegate.launchAsync, which runs `prepareStart` off the main thread.
     func begin(request: [String: Any], apiAllowed: Bool, preflighted: Bool = false, resume: ResumableCall?, onReady: @escaping (EngineStatus) -> Void) -> String? {
+        if let e = beginOpen(request: request, resume: resume) { return e }
+        switch prepareStart(request: request, apiAllowed: apiAllowed, preflighted: preflighted, resume: resume) {
+        case .refused(let e): return e
+        case .ready(let files): return beginCommit(files, request: request, apiAllowed: apiAllowed, resume: resume, onReady: onReady)
+        }
+    }
+
+    /// PB-164 (fix round 8): the start's first step on the main thread: the usage event and the one-call check. No file.
+    func beginOpen(request: [String: Any], resume: ResumableCall?) -> String? {
         if resume == nil {      // PB-130: a continued call sends call_resumed, never a second call_started
             UsageLog.log("call_started", ["type": String(((request["call_type"] as? String) ?? "auto").prefix(20)),
                                           "sales": ((request["sales"] as? [String: Any])?["enabled"] as? Bool) ?? false,
@@ -258,7 +275,80 @@ final class CallEngine {
         usageStart = Date()
         EditLog.callType = String(((request["call_type"] as? String) ?? "").prefix(20))   // 0.9.4: kept with every correction
         if isRunning { return "A call is already running" }
-        if let first = problems().first { return first }
+        return nil
+    }
+
+    /// What the file step of a start hands to the main thread: the recorder, ready to run, and the call's project.
+    struct StartFiles {
+        let process: Process
+        let project: Project?
+        let tipFrequency: String
+        let sheet: String            // PB-89: the Meeting Sheet mode of the chosen preparation (call_started.sheet)
+    }
+    enum StartPrep { case ready(StartFiles), refused(String) }
+
+    /// PB-164 (fix round 8): every file and process step of a start, off the main thread for a new call (the app folder,
+    /// the project registry and the recorder's log can wait seconds on a synced folder). Touches no main-thread state;
+    /// the order is the one the start always had: the core check, the audio helper, Local AI, the translate command,
+    /// control/start.json, the recorder's log header.
+    func prepareStart(request: [String: Any], apiAllowed: Bool, preflighted: Bool, resume: ResumableCall?) -> StartPrep {
+        if let first = problems().first { return .refused(first) }
+        if !preflighted {
+            verifyCore()
+            if let err = ensureAudioHelper() { return .refused(err) }
+        }
+        let c = config
+        LocalAIService.shared.apply(start: true)            // core config: semantic on/off, engine URL; 0.26.3: wake the engine
+        if c.localAI.enabled && !preflighted { _ = LocalAIService.shared.waitReady(timeout: 6) }
+        // PB-30 (D56): the recorder translates a line Whisper wrote in another language in the background: first the local
+        // model, then the PM's own AI route through the tips engine's text command. The command goes into config.json
+        // (the app's trusted file, never a call request) only when this call may use the AI; the route settings and the
+        // key reach the recorder in its environment, the way they reach the tips engine.
+        let translateRoute = apiAllowed && AIRoute.canRun(job: "tips", config: c)
+        writeTranslateConfig(allowed: translateRoute)
+        // 0.8.8 (rules/decisions.yaml > snapshot): the project whose active decisions are refreshed (on the main thread)
+        let slug0 = (request["slug"] as? String) ?? ""
+        let project = ProjectRegistry.load(from: AppPaths.projects).projects.first { $0.slug == slug0 }
+        let root = appRoot
+        let control = (root as NSString).appendingPathComponent("control")
+        let logs = (root as NSString).appendingPathComponent("logs")
+        try? FileManager.default.createDirectory(atPath: control, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(atPath: logs, withIntermediateDirectories: true)
+        try? FileManager.default.removeItem(atPath: (root as NSString).appendingPathComponent("state/status.json"))
+        let tipFrequency = TipFrequency.clean(c.tipFrequency)     // PB-121: read once per call
+        var req = resume?.startRequest() ?? request       // PB-130 (AC17): the stored part 1 request plus resume_file
+        req["prompter"] = false            // Live Tips shows its own window
+        req["stem_suffix"] = ".app"        // own files (<stem>.app.*): the skill can record the same call
+        if tipFrequency == "off" { req["tip_frequency"] = "off" }   // PB-121: the call starts with the Tips switch off
+        req["ui_lang"] = c.uiLanguage == "uk" ? "uk" : "en"   // service lines in the transcript follow the window language
+        guard let d = try? JSONSerialization.data(withJSONObject: req, options: [.prettyPrinted, .sortedKeys]) else { return .refused(L("eng.badRequest")) }
+        try? d.write(to: URL(fileURLWithPath: (control as NSString).appendingPathComponent("start.json")), options: .atomic)
+
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: c.engine.python)
+        p.arguments = [(root as NSString).appendingPathComponent("src/transcriber.py"), "--from-control"]
+        p.currentDirectoryURL = URL(fileURLWithPath: root)
+        // the permission is set on every launch: a call that may not use the AI gets no key or route setting at all
+        let translateOn = TranslateRoute.enabled(allowed: translateRoute, python: c.engine.sidecarPython, dir: c.engine.sidecarDir)
+        var recEnv = TranslateRoute.recorderEnv(allowed: translateOn, base: ProcessInfo.processInfo.environment,
+                                                route: translateOn ? AIRoute.env(job: "tips", config: c) : [:])   // "translate" follows the tips way
+        if translateOn { recEnv["PYTHONDONTWRITEBYTECODE"] = "1" }
+        p.environment = recEnv
+        // 0.24.1 (F7): every run starts with a header (versions, Python and packages, macOS, time zone)
+        AppLog.header("recorder.log", "call start", extra: AppLog.runtimeExtra + [("ready", startReady ? "yes" : "no")])
+        let log = FileHandle.forAppending(path: (logs as NSString).appendingPathComponent("recorder.log"))
+        p.standardOutput = log
+        p.standardError = log
+        // PB-52 G2 (S5): call-active.json, no indexing request while it exists. Written here, before the recorder runs,
+        // so the end of the call (which removes it on the main thread) always comes after it
+        EvidenceService.callStarted()
+        return .ready(StartFiles(process: p, project: project, tipFrequency: tipFrequency, sheet: CallBriefSignal.sheet(request)))
+    }
+
+    /// PB-164 (fix round 8): the start's last step on the main thread: the engine's state, the recorder's run and the
+    /// status poll. The file steps are done (`prepareStart`); what is left here touches no file on this thread.
+    func beginCommit(_ files: StartFiles, request: [String: Any], apiAllowed: Bool, resume: ResumableCall?, onReady: @escaping (EngineStatus) -> Void) -> String? {
+        if isRunning { return "A call is already running" }
         // PB-118: a Company playbook sync in flight stops now (no network for it during a call)
         if Thread.isMainThread { MainActor.assumeIsolated { CompanyPlaybookSync.shared.stop() } }
         else { DispatchQueue.main.async { CompanyPlaybookSync.shared.stop() } }
@@ -268,69 +358,33 @@ final class CallEngine {
         // on the first failed request moves the job
         DispatchQueue.main.async { MainActor.assumeIsolated { AIRoute.checkCredit("call start") } }
         Task { @MainActor in SiteResearchSession.stopAll() }                    // PB-37: nothing of "Research this website" runs during a call
-        if !preflighted {
-            verifyCore()
-            if let err = ensureAudioHelper() { return err }
-        }
         MainActor.assumeIsolated { OutputLanguageModel.stopForCall() }     // PB-32: a call never overlaps Regenerate (its model requests and notes run)
-        LocalAIService.shared.apply(start: true)            // core config: semantic on/off, engine URL; 0.26.3: wake the engine
-        if config.localAI.enabled && !preflighted { _ = LocalAIService.shared.waitReady(timeout: 6) }
-        // PB-30 (D56): the recorder translates a line Whisper wrote in another language in the background: first the local
-        // model, then the PM's own AI route through the tips engine's text command. The command goes into config.json
-        // (the app's trusted file, never a call request) only when this call may use the AI; the route settings and the
-        // key reach the recorder in its environment, the way they reach the tips engine.
-        let translateRoute = apiAllowed && AIRoute.canRun(job: "tips", config: config)
-        writeTranslateConfig(allowed: translateRoute)
         if judgeRunning?.isRunning == true { judgeRunning?.interrupt() }    // PB-92: never during a call; back to the queue once
+        let c = config
         callContext = (request["context"] as? String) ?? ""
         callRequest = request
-        callTipFrequency = TipFrequency.clean(config.tipFrequency)     // PB-121: read once per call
-        callAgreementCheck = config.agreementCheck                     // PB-149: read once per call
+        callTipFrequency = files.tipFrequency                 // PB-121: read once per call
+        callAgreementCheck = config.agreementCheck            // PB-149: read once per call
         lateBrief = false
-        let tipsRoute = config.ai.tips, from = startFrom
+        let tipsRoute = c.ai.tips, from = startFrom, sheet = files.sheet
         if resume == nil {
-            AnalyticsTracker.onMain { AnalyticsTracker.shared.callStarted(request: request, tipsRoute: tipsRoute, from: from) }     // 0.19.0 (S4): v2 call_started
+            AnalyticsTracker.onMain { AnalyticsTracker.shared.callStarted(request: request, tipsRoute: tipsRoute, from: from, sheet: sheet) }     // 0.19.0 (S4): v2 call_started
         }
         sidecarRestarts = 0
         projectRoot = resume?.projectRoot ?? (request["project_dir"] as? String) ?? ""
         projectConfig = resume?.projectConfig ?? (request["project_config"] as? String) ?? ""
         // 0.8.8 (rules/decisions.yaml > snapshot): refresh the active decisions; the engine reads the file, never Notion
-        let slug0 = (request["slug"] as? String) ?? ""
-        MainActor.assumeIsolated { NotionAutoAdd.snapshot(ProjectRegistry.load(from: AppPaths.projects).projects.first { $0.slug == slug0 }) }
-        let c = config
-        let control = (appRoot as NSString).appendingPathComponent("control")
-        let logs = (appRoot as NSString).appendingPathComponent("logs")
-        try? FileManager.default.createDirectory(atPath: control, withIntermediateDirectories: true)
-        try? FileManager.default.createDirectory(atPath: logs, withIntermediateDirectories: true)
-        try? FileManager.default.removeItem(atPath: statusPath)
-        var req = resume?.startRequest() ?? request       // PB-130 (AC17): the stored part 1 request plus resume_file
-        req["prompter"] = false            // Live Tips shows its own window
-        req["stem_suffix"] = ".app"        // own files (<stem>.app.*): the skill can record the same call
-        if callTipFrequency == "off" { req["tip_frequency"] = "off" }   // PB-121: the call starts with the Tips switch off
-        req["ui_lang"] = config.uiLanguage == "uk" ? "uk" : "en"   // service lines in the transcript follow the window language
-        guard let d = try? JSONSerialization.data(withJSONObject: req, options: [.prettyPrinted, .sortedKeys]) else { return L("eng.badRequest") }
-        try? d.write(to: URL(fileURLWithPath: (control as NSString).appendingPathComponent("start.json")), options: .atomic)
-
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: c.engine.python)
-        p.arguments = [(appRoot as NSString).appendingPathComponent("src/transcriber.py"), "--from-control"]
-        p.currentDirectoryURL = URL(fileURLWithPath: appRoot)
-        // the permission is set on every launch: a call that may not use the AI gets no key or route setting at all
-        let translateOn = TranslateRoute.enabled(allowed: translateRoute, python: c.engine.sidecarPython, dir: c.engine.sidecarDir)
-        var recEnv = TranslateRoute.recorderEnv(allowed: translateOn, base: ProcessInfo.processInfo.environment,
-                                                route: translateOn ? AIRoute.env(job: "tips", config: c) : [:])   // "translate" follows the tips way
-        if translateOn { recEnv["PYTHONDONTWRITEBYTECODE"] = "1" }
-        p.environment = recEnv
-        // 0.24.1 (F7): every run starts with a header (versions, Python and packages, macOS, time zone)
-        AppLog.header("recorder.log", "call start", extra: AppLog.runtimeExtra + [("ready", startReady ? "yes" : "no")])
+        let project = files.project
+        MainActor.assumeIsolated { NotionAutoAdd.snapshotOffMain(project) }
         AppLog.app("call: start (ready=\(startReady))")
         stopAt = nil; loadingSince = nil; sawLoading = false; sawRecording = false; lastLines = 0
-        let log = FileHandle.forAppending(path: (logs as NSString).appendingPathComponent("recorder.log"))
-        p.standardOutput = log
-        p.standardError = log
-        do { try p.run() } catch { return L("eng.cantStart", ["err": error.localizedDescription]) }
+        let p = files.process
+        do { try p.run() } catch {
+            BackgroundIO.saveQueue.async { EvidenceService.callEnded() }      // the file step wrote call-active.json
+            return L("eng.cantStart", ["err": error.localizedDescription])
+        }
         recorder = p
-        if resume == nil { MainActor.assumeIsolated { self.offerEnds(.otherStart) } }     // PB-130 (R1): any other start ends the offer
+        if resume == nil { MainActor.assumeIsolated { self.offerEndsOffMain(.otherStart) } }     // PB-130 (R1): any other start ends the offer
         IndexService.shared.pause()        // the indexer waits while Whisper and the tips engine run
         LocalAIService.shared.holdForCall(true)   // 0.26.3: the embedding engine does not fall asleep during the call
         self.onReady = onReady
@@ -338,16 +392,33 @@ final class CallEngine {
         continuing = resume; callPart = nil; partStarted = Date(); endReason = "end_call"
         consentGiven = false; consentRecGiven = false; consentWaits = false
         poll?.invalidate()
-        var sidecarStarted = false
-        var adopting = false         // PB-99: the prep check runs; the consent and a sidecar restart wait for it
-        var consentDone = false
-        var accepted: Int?            // PB-130: the continue count the recorder accepted (its status resumed_n)
+        // PB-164 (fix round 8): the status file is read off the main thread every second; its answer is handled on the
+        // main thread in the order read (one read at a time, a tick that comes while one runs is skipped)
+        let state = CallPoll(resume: resume, apiAllowed: apiAllowed)
+        let path = statusPath
         poll = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] t in
-            guard let self = self else { t.invalidate(); return }
-            let st = EngineStatus.load(path: self.statusPath)
+            guard self != nil else { t.invalidate(); return }
+            guard !state.reading else { return }
+            state.reading = true
+            Self.statusQueue.async {
+                let st = EngineStatus.load(path: path)
+                DispatchQueue.main.async {
+                    state.reading = false
+                    guard let self, t.isValid, self.poll === t else { return }
+                    self.pollTick(t, st, state)
+                }
+            }
+        }
+        return nil
+    }
+
+    /// PB-164 (fix round 8): one tick of the call's status poll, on the main thread, with the status read off it. Runs
+    /// after the start, once a second while the recorder runs; the end of the call (its notes, quality and Notion steps)
+    /// is handled here when the recorder has ended.
+    func pollTick(_ t: Timer, _ st: EngineStatus, _ p: CallPoll) {
             if let f = st.file { self.lastFile = f }
-            if let r = resume, accepted == nil, let n = st.resumedN, st.file != nil {
-                accepted = n
+            if let r = p.resume, p.accepted == nil, let n = st.resumedN, st.file != nil {
+                p.accepted = n
                 self.callPart = n + 1; self.continueStarting = nil
                 let gap = Int(Date().timeIntervalSince(r.endedAt) / 60), why = r.endReason
                 UsageLog.log("call_resumed", ["n": n])
@@ -367,33 +438,33 @@ final class CallEngine {
             if st.lines > 0 { self.lastLines = st.lines }
             if st.callSpentUSD > self.liveSpent { self.liveSpent = st.callSpentUSD }
             if st.tips > self.liveTips { self.liveTips = st.tips }
-            if !sidecarStarted, let file = st.file, ["recording", "loading_model", "standby"].contains(st.state),
-               resume == nil || accepted != nil {
-                sidecarStarted = true
-                if let r = resume, let n = accepted {
+            if !p.sidecarStarted, let file = st.file, ["recording", "loading_model", "standby"].contains(st.state),
+               p.resume == nil || p.accepted != nil {
+                p.sidecarStarted = true
+                if let r = p.resume, let n = p.accepted {
                     // PB-130 (R4): the first engine of a continued part reads the earlier parts as context only
                     self.onReady?(st)
-                    if apiAllowed { self.startSidecar(file: file, status: st, fromStart: false, contextMarker: n, priorSeconds: r.recordedSeconds) }
+                    if p.apiAllowed { self.startSidecar(file: file, status: st, fromStart: false, contextMarker: n, priorSeconds: r.recordedSeconds) }
                 } else {
                     // PB-99: the prep check (a Python run) waits off the main thread; the tips window, the tips engine and
                     // the consent come after it, in the same order as before, and only while this call still records
                     let rec = self.recorder
-                    adopting = true
+                    p.adopting = true
                     self.adoptPrep(file: file) { [weak self] in
-                        adopting = false
+                        p.adopting = false
                         guard let self, self.recorder === rec, rec?.isRunning == true else { return }
                         self.onReady?(st)
-                        if apiAllowed { self.startSidecar(file: file, status: st) }
+                        if p.apiAllowed { self.startSidecar(file: file, status: st) }
                     }
                 }
             }
-            if !consentDone, !adopting, st.state == "recording" {
-                consentDone = true
+            if !p.consentDone, !p.adopting, st.state == "recording" {
+                p.consentDone = true
                 self.startCallRecording(file: st.file ?? self.lastFile)     // 0.9.5: before the consent, so it names the recording
                 self.consent()
             }
             // The tips engine must live as long as the recording: restart it if it ended (it reads on from now).
-            if sidecarStarted, !adopting, apiAllowed, st.state == "recording", let file = st.file,
+            if p.sidecarStarted, !p.adopting, p.apiAllowed, st.state == "recording", let file = st.file,
                let sc = self.sidecar, !sc.isRunning, self.sidecarRestarts < 5 {
                 self.sidecarRestarts += 1
                 self.startSidecar(file: file, status: st, fromStart: false)
@@ -402,11 +473,11 @@ final class CallEngine {
                 t.invalidate()
                 self.meetingLock?.release(); self.meetingLock = nil      // PB-145: the meeting is free for another app
                 // PB-130: a Continue the recorder refused (or that never got going) recorded no part: no call_ended, no rebuild
-                let refused = resume != nil && accepted == nil
-                let prior = refused ? 0 : (resume?.lines ?? 0)
+                let refused = p.resume != nil && p.accepted == nil
+                let prior = refused ? 0 : (p.resume?.lines ?? 0)
                 if refused { self.stopAt = nil } else {
-                    self.recorderEnded(file: st.file ?? self.lastFile, priorLines: prior, resumed: accepted ?? 0,
-                                       priorSeconds: resume?.recordedSeconds)
+                    self.recorderEnded(file: st.file ?? self.lastFile, priorLines: prior, resumed: p.accepted ?? 0,
+                                       priorSeconds: p.resume?.recordedSeconds)
                 }
                 CallRecorder.shared.callEnded()       // 0.9.5: the recording ends with the call (and goes to Drive if set)
                 // The tips engine ends by itself a few seconds after the recorder and writes the call summary
@@ -417,7 +488,7 @@ final class CallEngine {
                 if !refused, let file = st.file ?? self.lastFile { self.writeQuality(file: file, after: sc, facts: self.qualityArgs) }
                 IndexService.shared.resume()
                 LocalAIService.shared.holdForCall(false)   // 0.26.3: from now on it quits after its idle minutes
-                if let r = resume, refused {
+                if let r = p.resume, refused {
                     // no callEnded for a part never recorded: what that observer would end is ended here (PB-52 S5:
                     // call-active.json, or project memory indexing waits until the next call or app restart)
                     EvidenceService.callEnded()
@@ -428,14 +499,14 @@ final class CallEngine {
                 let f = DateFormatter(); f.dateFormat = "HH:mm"
                 let saved = (st.file ?? self.lastFile).map { FileManager.default.fileExists(atPath: $0) } ?? false
                 let lines = prior + self.lastLines         // PB-130: a continued call counts every part
-                self.lastCall = ["tips_usd": (resume?.tipsUSD ?? 0) + self.liveSpent, "tips": (resume?.tips ?? 0) + self.liveTips,
+                self.lastCall = ["tips_usd": (p.resume?.tipsUSD ?? 0) + self.liveSpent, "tips": (p.resume?.tips ?? 0) + self.liveTips,
                                  "lines": lines, "at": ISO8601DateFormatter().string(from: Date())]
                 self.lastCallSummary = saved
                     ? "✓ Call ended \(f.string(from: Date())) · transcript saved (\(lines) lines)"
                     : "⚠ Call ended \(f.string(from: Date())) · no transcript file found"
                 // PB-130: the call can be continued for 60 minutes; written before callEnded (one writer, 2.7)
-                let ended = MainActor.assumeIsolated { self.partEnded(file: saved ? (st.file ?? self.lastFile) : nil, resume: resume,
-                                                                       accepted: accepted, apiAllowed: apiAllowed) }
+                let ended = MainActor.assumeIsolated { self.partEnded(file: saved ? (st.file ?? self.lastFile) : nil, resume: p.resume,
+                                                                       accepted: p.accepted, apiAllowed: p.apiAllowed) }
                 var info: [String: Any] = ["summary": self.lastCallSummary, "saved": saved,
                                            "file": (st.file ?? self.lastFile) ?? "", "lines": lines,
                                            "part_tips_usd": self.liveSpent,       // PB-130: spend of this part only
@@ -443,16 +514,16 @@ final class CallEngine {
                                            "call_type": (self.callRequest["call_type"] as? String) ?? "",
                                            "audience": (self.callRequest["audience"] as? String) ?? "",
                                            "language": (self.callRequest["me_lang"] as? String) ?? ""]
-                if let h = ResumableCall.historyAtPartEnd(ended, continued: resume != nil) {
+                if let h = ResumableCall.historyAtPartEnd(ended, continued: p.resume != nil) {
                     info["recorded_seconds"] = h.recordedSeconds; info["resumed"] = h.resumed
                 }
                 NotificationCenter.default.post(name: CallEngine.callEnded, object: nil, userInfo: info)
                 if let file = st.file ?? self.lastFile {
-                    if resume != nil {
+                    if p.resume != nil {
                         // PB-130 (R2): the entry written by partEnded drives it (rebuild, or only the held add; nothing
                         // for a project without the AI permission); today's three calls never run for a continued part
                         MainActor.assumeIsolated { self.runRebuild(file: file) }
-                    } else if apiAllowed {
+                    } else if p.apiAllowed {
                         self.writeToNotion(file: file, lines: self.lastLines)
                         self.runJudge(file: file)          // background, optional: never blocks the UI or the call
                         self.notionTasksAfterCall(file: file)
@@ -461,9 +532,6 @@ final class CallEngine {
                     }
                 }
             }
-        }
-        EvidenceService.callStarted()          // PB-52 G2 (S5): call-active.json, no indexing request while it exists
-        return nil
     }
 
     /// Picks up a prep made ahead in Cowork (prep-<time>-<title>.brief.md, cards.json, facts.json).
@@ -791,7 +859,7 @@ final class CallEngine {
     /// Review 3: a call whose register items were all dropped shows no task on the call page, so it passes an empty list
     /// (the page then has none too) rather than nothing (the notes' tasks would come back).
     @MainActor static func actionsArg(_ file: String) -> [String] {
-        let a = CallPageEdit.sections(file: file, ids: ["actions"])["actions"] ?? []
+        let a = CallPageEdit.actionLines(file: file)          // PB-164: the same lines, without the call outcome read
         let hasItems = !a.isEmpty || Register.shared.items(in: CallLayout.liveFolder(of: file))
             .contains { CommitmentRegister.callKey($0.call) == CommitmentRegister.callKey(file) }
         guard hasItems, let d = try? JSONSerialization.data(withJSONObject: a), let s = String(data: d, encoding: .utf8) else { return [] }
@@ -1602,4 +1670,16 @@ final class LockedSet: @unchecked Sendable {
     func contains(_ s: String) -> Bool { lock.lock(); defer { lock.unlock() }; return items.contains(s) }
     func insert(_ s: String) { lock.lock(); items.insert(s); lock.unlock() }
     func remove(_ s: String) { lock.lock(); items.remove(s); lock.unlock() }
+}
+
+/// PB-164 (fix round 8): what one call's status poll remembers between its ticks (main thread only).
+final class CallPoll {
+    let resume: ResumableCall?
+    let apiAllowed: Bool
+    var sidecarStarted = false
+    var adopting = false         // PB-99: the prep check runs; the consent and a sidecar restart wait for it
+    var consentDone = false
+    var accepted: Int?            // PB-130: the continue count the recorder accepted (its status resumed_n)
+    var reading = false           // the status file is being read off the main thread
+    init(resume: ResumableCall?, apiAllowed: Bool) { self.resume = resume; self.apiAllowed = apiAllowed }
 }

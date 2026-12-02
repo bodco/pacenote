@@ -58,10 +58,16 @@ final class CallPageModel: ObservableObject {
         notionLinks[kind]?[NotionCallLinks.norm(text)].map { $0["url"] ?? "" }
     }
 
-    func reload() {
+    /// `timed`: the page was just opened (a switch); the time until its data shows goes to app.log (SwitchTiming).
+    func reload(timed: Bool = false) {
         seq += 1
         let mySeq = seq
         let path = file
+        let appeared = ProcessInfo.processInfo.systemUptime, changed = HomeNav.shared.changedAt
+        if timed && loaded {          // reopened: the data is on screen with the first frame
+            AppLog.app(SwitchTiming.line(ms: SwitchTiming.ms(changed: changed, appeared: appeared, shown: appeared), cached: true))
+        }
+        let logFirst = timed && !loaded
         BackgroundIO.workQueue.async { [weak self] in
             let outcome = CallOutcome.read(transcript: path) ?? CallOutcome()
             let agenda = StartCallModel.agenda(transcript: path)
@@ -104,6 +110,10 @@ final class CallPageModel: ObservableObject {
                     self.followUpLanguage = fuLang
                     self.notionLinks = nLinks
                     self.loaded = true
+                    if logFirst {
+                        let shown = ProcessInfo.processInfo.systemUptime
+                        AppLog.app(SwitchTiming.line(ms: SwitchTiming.ms(changed: changed, appeared: appeared, shown: shown), cached: false))
+                    }
                 }
             }
         }
@@ -250,8 +260,9 @@ struct CallPageView: View {
         .onReceive(NotificationCenter.default.publisher(for: NotesRewrite.finished)) { n in if (n.object as? String) == file { tick += 1; page.reload() } }
         .onChange(of: tick) { page.reload() }
         .onChange(of: links.n) { page.reload() }
+        .onChange(of: file) { page.reload(timed: true) }     // PB-164: a page view reused for another call times it too
         .onAppear {
-            page.reload()
+            page.reload(timed: true)          // PB-164: the switch timing line (acceptance 6)
             DriveRecordings.shared.syncTranscript(file, create: false)   // 0.11.0 (B7b): a changed transcript in Drive
             CallSyncService.shared.sync(file)                            // 0.12.0 (B8b): changed notes to the server
             takeFollowUp()

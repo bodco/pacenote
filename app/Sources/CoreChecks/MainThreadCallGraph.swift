@@ -489,7 +489,9 @@ enum MainThreadCallGraph {
         return primitives.first { contains(b, $0) }
     }
 
-    static func hits(sources src: [(String, String)]) -> [Hit] {
+    /// `cut`: functions whose file access is not counted for the roots (PB-164 r8: the start's later steps, each checked
+    /// on its own); the walk stops there.
+    static func hits(sources src: [(String, String)], cut: Set<String> = [], roots named: Set<String>? = nil) -> [Hit] {
         let decls = index(sources: src)
         var byOwnerName: [String: [Int]] = [:]
         var byName: [String: [Int]] = [:]
@@ -545,7 +547,7 @@ enum MainThreadCallGraph {
         }
         func label(_ i: Int) -> String { (decls[i].owner.isEmpty ? "" : decls[i].owner + ".") + decls[i].name }
         var out: [Hit] = []
-        for (i, d) in decls.enumerated() where d.mainRoot && !d.nested && reach[i] != nil {
+        for (i, d) in decls.enumerated() where (named.map { $0.contains(label(i)) } ?? d.mainRoot) && !d.nested && reach[i] != nil {
             var path = [label(i)], cur = i, guardN = 0
             while let n = via[cur], guardN < 12 { path.append(label(n)); cur = n; guardN += 1 }
             path.append(reach[cur] ?? "")
@@ -555,7 +557,7 @@ enum MainThreadCallGraph {
                 if direct[n] { sinks.insert(label(n)) }
                 var next = anyEdges[n].filter { reach[$0] != nil }
                 for g in allEdges[n] where g.allSatisfy({ reach[$0] != nil }) { next += g }
-                for m in next where seen.insert(m).inserted { stack.append(m) }
+                for m in next where !cut.contains(label(m)) && seen.insert(m).inserted { stack.append(m) }
             }
             out.append(Hit(root: "\(label(i)) (\(d.file):\(d.line))", path: path.joined(separator: " > "), sinks: sinks.sorted()))
         }
@@ -615,6 +617,34 @@ func mainThreadCallGraphPB164() {
     for s in reached.subtracting(MainThreadIOBaseline.remainingSinks).sorted() {
         let via = hits.filter { $0.sinks.contains(s) }.map(\.root).prefix(3).joined(separator: "; ")
         expect(false, "PB-164 call graph: new main-thread file access \(s) (\(via))")
+    }
+    // 4. Review round 8, finding 1: a call start touches no file on the main thread, through any helper; only the
+    //    steps that run after it (startLater) are not followed. Roots outside the six surfaces are checked by name.
+    let startHits = MainThreadCallGraph.hits(sources: tree, cut: MainThreadIOBaseline.startLater,
+                                             roots: Set(MainThreadIOBaseline.startRoots + MainThreadIOBaseline.panelRoots))
+    for name in MainThreadIOBaseline.panelRoots {
+        for h in startHits where rootName(h) == name && !h.sinks.isEmpty {
+            expect(false, "PB-164 call graph: the menu bar panel's fill \(name) touches the file system on the main thread: \(h.sinks.joined(separator: ", "))")
+        }
+    }
+    for name in MainThreadIOBaseline.startRoots {
+        expect(decls.contains { label($0) == name && !$0.nested }, "PB-164 call graph: start step \(name) exists")
+        for h in startHits where rootName(h) == name && !h.sinks.isEmpty {
+            expect(false, "PB-164 call graph: the call start step \(name) touches the file system on the main thread: \(h.sinks.joined(separator: ", "))")
+        }
+    }
+    for name in MainThreadIOBaseline.startLater {
+        expect(decls.contains { label($0) == name && !$0.nested }, "PB-164 call graph: later step \(name) exists")
+    }
+    // `--pb164-probe A.f,B.g`: any functions, same rules (where a sink comes from)
+    if let probe = args.firstIndex(of: "--pb164-probe").flatMap({ $0 + 1 < args.count ? args[$0 + 1] : nil }) {
+        let names = Set(probe.split(separator: ",").map(String.init))
+        for h in MainThreadCallGraph.hits(sources: tree, cut: MainThreadIOBaseline.startLater, roots: names) {
+            print("PB164 PROBE \(h.root) :: \(h.sinks.joined(separator: ", ")) :: \(h.path)")
+        }
+    }
+    if args.contains("--pb164-list") {
+        for h in startHits { print("PB164 START \(h.root) :: \(h.sinks.joined(separator: ", ")) :: \(h.path)") }
     }
     expect(hits.count <= MainThreadIOBaseline.maxRoots,
            "PB-164 call graph: \(hits.count) main-thread roots reach the file system, at most \(MainThreadIOBaseline.maxRoots)")

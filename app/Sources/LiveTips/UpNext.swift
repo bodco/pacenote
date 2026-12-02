@@ -211,11 +211,16 @@ final class UpNext: ObservableObject {
     /// Takes a call off the list. `keepPrep`: the call is being started, so its preparation goes on
     /// (and joins the call when done); otherwise a running or queued preparation for it is dropped.
     func remove(_ m: StartCallModel, keepPrep: Bool = false) {
+        if keepPrep { removeStarted(m); return }
         items.removeAll { $0 === m }
-        if !keepPrep {
-            queue.removeAll { $0 === m }
-            if PrepRunner.shared.running && PrepRunner.shared.callID == m.id { PrepRunner.shared.cancel() }
-        }
+        queue.removeAll { $0 === m }
+        if PrepRunner.shared.running && PrepRunner.shared.callID == m.id { PrepRunner.shared.cancel() }
+        persist()
+    }
+
+    /// The call is being started: off the list, its preparation goes on (PB-164: the start's own step, no file here).
+    func removeStarted(_ m: StartCallModel) {
+        items.removeAll { $0 === m }
         persist()
     }
 

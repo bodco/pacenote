@@ -22,6 +22,7 @@ final class DriveRecordings: ObservableObject {
     @Published private(set) var rootState: [String: DriveFolderState] = [:]
     @Published private(set) var store: DriveFolderStore
     private var running = Set<String>()
+    private var checking = Set<String>()                    // PB-164 (fix round 8): the state is being read for an upload
     private var transcriptRunning = Set<String>()
     private var transcriptAgain: [String: Bool] = [:]       // PB-164 (fix round 7): asked again while running (create)
     private let chunk = 8 * 1024 * 1024
@@ -105,11 +106,26 @@ final class DriveRecordings: ObservableObject {
         else { guard ModuleGate.allow("drive") else { return } }
         guard let acct = account else { errors[t] = L("rec.drive.noAccount"); return }
         let mp = RecordingFiles.metaPath(transcript: t)
-        guard let meta = RecordingMeta.load(mp), !meta.notUploaded.isEmpty else {
-            dequeue(t)
-            if transcriptMode != .off { syncTranscript(t, create: true) }
-            return
+        // PB-164 (fix round 8): the recording's state is read off the main thread; a second call while it is read starts
+        // nothing
+        guard checking.insert(t).inserted else { return }
+        Task {
+            let read = await Task.detached(priority: .utility, operation: { RecordingMeta.load(mp) }).value
+            checking.remove(t)
+            guard !running.contains(t) else { return }
+            guard let meta = read, !meta.notUploaded.isEmpty else {
+                dequeue(t)
+                if transcriptMode != .off { syncTranscript(t, create: true) }
+                return
+            }
+            uploadParts(t, meta: meta, mp: mp, account: acct, auto: auto)
         }
+    }
+
+    /// The parts of one call, one after another. Every change to <stem>.recording.json is one locked read, change and
+    /// save off the main thread (RecordingMeta.updateExisting): a rename saved during the upload and the upload's Drive
+    /// stamp never drop each other's write (PB-164 review round 8).
+    private func uploadParts(_ t: String, meta: RecordingMeta, mp: String, account acct: String, auto: Bool) {
         let wasGone = meta.parts.contains { $0.driveError == RecordingMeta.Part.folderUnavailable }
         running.insert(t); errors[t] = nil
         enqueue(t)
@@ -118,27 +134,34 @@ final class DriveRecordings: ObservableObject {
             var gone = false
             for part in meta.notUploaded {
                 let path = (RecordingFiles.folder(transcript: t) as NSString).appendingPathComponent(part.file)
-                guard FileManager.default.fileExists(atPath: path) else { continue }
+                guard await Task.detached(priority: .utility, operation: { FileManager.default.fileExists(atPath: path) }).value else { continue }
                 do {
                     let folder = try await folderID(project: meta.project.isEmpty ? "Calls" : meta.project, account: acct)
                     let name = (meta.title.isEmpty ? part.file : Self.fileName(meta.title, part, all: meta.parts))
                     let f = try await send(path: path, name: name, mime: part.kind == "audio" ? "audio/mp4" : "video/mp4",
                                            parent: folder, account: acct, key: t)
-                    var m = RecordingMeta.load(mp) ?? meta
-                    if let i = m.parts.firstIndex(where: { $0.file == part.file }) {
-                        m.parts[i].driveID = f.id; m.parts[i].driveLink = f.link; m.parts[i].driveAccount = acct; m.parts[i].driveError = ""
-                        m.parts[i].driveFolderID = folder; m.parts[i].driveKind = DriveFolderState.kind(driveId: f.driveId)
-                    }
-                    m.save(mp)
+                    let kind = DriveFolderState.kind(driveId: f.driveId)
+                    let saved = await Task.detached(priority: .utility) {
+                        RecordingMeta.updateExisting(mp) { m in
+                            m.stampDrive(file: part.file, id: f.id, link: f.link, account: acct, folder: folder, kind: kind)
+                        }
+                    }.value
+                    // renamed while this part went up: its Drive copy takes the title saved now
+                    if let s = saved, !s.title.isEmpty, s.title != meta.title { renameParts(s, title: s.title) }
                     UsageLog.log("rec_uploaded", ["minutes": Int(part.seconds / 60), "auto": auto, "shared_drive": !f.driveId.isEmpty])
                 } catch {
                     gone = error is FolderUnavailable
                     failed = error.localizedDescription
                     let code = gone ? "not_found" : Analytics.errorCode(error)          // 0.19.0 (S4)
                     AnalyticsTracker.onMain { AnalyticsTracker.shared.error("drive", code, provider: "drive") }
-                    var m = RecordingMeta.load(mp) ?? meta
-                    if let i = m.parts.firstIndex(where: { $0.file == part.file }) { m.parts[i].driveError = gone ? RecordingMeta.Part.folderUnavailable : (failed ?? "") }
-                    m.save(mp)
+                    let why = gone ? RecordingMeta.Part.folderUnavailable : (failed ?? "")
+                    await Task.detached(priority: .utility) {
+                        RecordingMeta.updateExisting(mp) { m in
+                            guard let i = m.parts.firstIndex(where: { $0.file == part.file }) else { return false }
+                            m.parts[i].driveError = why
+                            return true
+                        }
+                    }.value
                     break
                 }
             }
@@ -148,7 +171,7 @@ final class DriveRecordings: ObservableObject {
                 if !(gone && wasGone && auto) { CallEngine.shared.notify(L("rec.drive.failed", ["err": f]), level: .error, settingsTab: "recording") }   // once, not at every launch
             } else {
                 dequeue(t)
-                let link = RecordingMeta.load(mp)?.parts.last?.driveLink ?? ""
+                let link = await Task.detached(priority: .utility, operation: { RecordingMeta.load(mp)?.parts.last?.driveLink ?? "" }).value
                 CallEngine.shared.notify(L("rec.drive.done"), url: link.isEmpty ? nil : link, urlTitle: L("rec.page.openDrive"))
                 if transcriptMode != .off { syncTranscript(t, create: true) }
             }
@@ -160,12 +183,20 @@ final class DriveRecordings: ObservableObject {
     /// again; the next upload finds or makes them anew. A folder that is only out of reach for now is kept.
     func recreateFolder(transcript t: String) {
         guard let acct = account, !running.contains(t) else { return }
-        let project = RecordingMeta.load(RecordingFiles.metaPath(transcript: t)).map { $0.project.isEmpty ? "Calls" : $0.project } ?? "Calls"
+        let mp = RecordingFiles.metaPath(transcript: t)
         Task {
+            // PB-164 (fix round 8): read and changed off the main thread, under the recording state's lock
+            let project = await Task.detached(priority: .utility, operation: {
+                RecordingMeta.load(mp).map { $0.project.isEmpty ? "Calls" : $0.project } ?? "Calls"
+            }).value
             await forgetGone(account: acct, project: project)
-            var m = RecordingMeta.load(RecordingFiles.metaPath(transcript: t))
-            if m != nil { for i in m!.parts.indices where m!.parts[i].driveError == RecordingMeta.Part.folderUnavailable { m!.parts[i].driveError = "" } }
-            m?.save(RecordingFiles.metaPath(transcript: t))
+            await Task.detached(priority: .utility) {
+                RecordingMeta.updateExisting(mp) { m in
+                    let gone = m.parts.indices.filter { m.parts[$0].driveError == RecordingMeta.Part.folderUnavailable }
+                    for i in gone { m.parts[i].driveError = "" }
+                    return !gone.isEmpty
+                }
+            }.value
             errors[t] = nil
             upload(transcript: t)
         }
@@ -333,8 +364,13 @@ final class DriveRecordings: ObservableObject {
         let mp = RecordingFiles.metaPath(transcript: t), tp = DriveTranscript.metaPath(transcript: t)
         Task {
             let (saved, hasCopy) = await Task.detached(priority: .utility) { () -> (RecordingMeta?, Bool) in
-                var out: RecordingMeta?
-                if var m = RecordingMeta.load(mp), !title.isEmpty, m.title != title { m.title = title; m.save(mp); out = m }
+                // PB-164 (fix round 8): read, change and save under the lock the upload's Drive stamp takes, so neither
+                // drops the other's write
+                let out = title.isEmpty ? nil : RecordingMeta.updateExisting(mp) { m in
+                    guard m.title != title else { return false }
+                    m.title = title
+                    return true
+                }
                 return (out, DriveTranscriptMeta.load(tp)?.fileID.isEmpty == false)
             }.value
             if let m = saved { renameParts(m, title: title) }
@@ -539,9 +575,12 @@ final class DriveRecordings: ObservableObject {
 
     /// Resumable upload; returns the file's id, its Drive link and the shared drive's id ("" in My Drive).
     private func send(path: String, name: String, mime: String, parent: String, account: String, key: String) async throws -> Sent {
-        let total = ((try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? NSNumber)?.int64Value ?? 0
-        guard total > 0, let fh = FileHandle(forReadingAtPath: path) else { throw GoogleError.http(0, L("rec.drive.noFile")) }
-        defer { try? fh.close() }
+        // PB-164 (fix round 8): the recording's size and its 8 MB pieces are read off the main thread (it may sit on Drive)
+        let total = await Task.detached(priority: .utility, operation: {
+            ((try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? NSNumber)?.int64Value ?? 0
+        }).value
+        guard total > 0 else { throw GoogleError.http(0, L("rec.drive.noFile")) }
+        let size = chunk
         var token = try await GoogleService.shared.accessToken(account)
         var r = request("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=id,webViewLink,driveId",
                         method: "POST", token: token)
@@ -560,8 +599,13 @@ final class DriveRecordings: ObservableObject {
         let mb: (Int64) -> String = { "\(Int(Double($0) / 1_000_000))" }
         while true {
             progress[key] = L("rec.drive.progress", ["done": mb(offset), "total": mb(total)])
-            try fh.seek(toOffset: UInt64(offset))
-            let piece = try fh.read(upToCount: chunk) ?? Data()
+            let at = offset
+            let piece = try await Task.detached(priority: .utility, operation: { () throws -> Data in
+                guard let fh = FileHandle(forReadingAtPath: path) else { throw GoogleError.http(0, L("rec.drive.noFile")) }
+                defer { try? fh.close() }
+                try fh.seek(toOffset: UInt64(at))
+                return try fh.read(upToCount: size) ?? Data()
+            }).value
             var put = request(session, method: "PUT", token: token)
             put.setValue("bytes \(offset)-\(offset + Int64(piece.count) - 1)/\(total)", forHTTPHeaderField: "Content-Range")
             do {

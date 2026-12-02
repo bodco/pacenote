@@ -89,6 +89,23 @@ enum NotionAutoAdd {
     }
 
     /// The snapshot <project>/pacenote/decisions.md, before a preparation and before a call (offline: the old one stays).
+    /// PB-164 (fix round 8): the snapshot at a call start. What it needs from files (the settings, the project's Notion
+    /// targets) is read off the main thread; the tool starts on the main thread as before.
+    static func snapshotOffMain(_ p: Project?) {
+        guard let p, !p.root.isEmpty else { return }
+        BackgroundIO.workQueue.async {
+            let c = AppConfig.load(from: AppPaths.config)
+            guard hasToken else { return }
+            let db = NotionTargets.decisionsDB(c, p)
+            guard !db.isEmpty else { return }
+            let file = ((p.root as NSString).appendingPathComponent("pacenote") as NSString).appendingPathComponent("decisions.md")
+            let args = ["--db", db, "--snapshot", file] + NotionTargets.projectArgs(c, p, kind: "decisions")
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { PyTool.run("decision_notion", args, notion: true, needsAI: false) { _ in } }
+            }
+        }
+    }
+
     static func snapshot(_ p: Project?, done: (() -> Void)? = nil) {
         let c = AppConfig.load(from: AppPaths.config)
         guard let p, !p.root.isEmpty, hasToken else { done?(); return }

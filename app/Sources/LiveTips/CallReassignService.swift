@@ -167,7 +167,7 @@ final class CallReassignService {
         CommitmentRegister.moveCall(old, from: (fromRoot as NSString).appendingPathComponent("live"),
                                     to: (t.root as NSString).appendingPathComponent("live"), project: t.slug, title: title)
         let meta = RecordingFiles.metaPath(transcript: new)
-        if var m = RecordingMeta.load(meta) { m.project = t.name; m.save(meta) }
+        RecordingMeta.updateExisting(meta) { m in m.project = t.name; return true }     // PB-164: under the state's lock
     }
 
     private func afterMove(old: String, new: String, fromRoot: String, to t: Target, live: Bool, title known: String? = nil, filesDone: Bool = false) {

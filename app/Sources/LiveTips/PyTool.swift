@@ -51,7 +51,7 @@ enum PyTool {
         let out = Pipe()
         p.standardOutput = out
         let appRoot = c.effectiveAppRoot(appSupport: AppPaths.support.path)
-        p.standardError = FileHandle.forAppending(path: (appRoot as NSString).appendingPathComponent("logs/after-call.log"))
+        let logPath = (appRoot as NSString).appendingPathComponent("logs/after-call.log")
         p.terminationHandler = { _ in
             let data = out.fileHandleForReading.readDataToEndOfFile()
             let text = String(data: data, encoding: .utf8) ?? ""
@@ -60,11 +60,21 @@ enum PyTool {
                 ?? ["ok": false, "error": L("py.failed")]
             DispatchQueue.main.async { MainActor.assumeIsolated { done(obj) } }
         }
-        do {
-            if let launcher {
-                guard try launcher(p) else { done(["ok": false, "error": "", "stopped": true]); return }
-            } else { try p.run() }
-        } catch { done(["ok": false, "error": error.localizedDescription]) }
+        // PB-164 (fix round 8): the log is opened off the main thread (the app folder may wait on a synced disk); the
+        // tool then starts on the main thread, as before
+        BackgroundIO.workQueue.async {
+            let log = FileHandle.forAppending(path: logPath)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    p.standardError = log
+                    do {
+                        if let launcher {
+                            guard try launcher(p) else { done(["ok": false, "error": "", "stopped": true]); return }
+                        } else { try p.run() }
+                    } catch { done(["ok": false, "error": error.localizedDescription]) }
+                }
+            }
+        }
     }
 
     private nonisolated(unsafe) static var cachedMeLabel: String?

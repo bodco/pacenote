@@ -406,7 +406,7 @@ enum AIRoute {
     /// the provider and the state.
     @MainActor static func checkCredit(_ why: String) {
         guard AIStatusModel.shot == nil, !SheetShots.active else { return }     // offscreen pictures: no requests
-        let c = AppConfig.load(from: AppPaths.config)
+        let c = AppConfigStore.shared.config          // PB-164 (fix round 8): the decoded settings, no file read here
         guard !c.engine.sidecarPython.isEmpty, !c.engine.sidecarDir.isEmpty else { return }
         let e = effective(c), now = Date().timeIntervalSince1970
         let before = outStates()

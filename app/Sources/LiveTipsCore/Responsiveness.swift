@@ -31,6 +31,23 @@ public enum StallMeter {
     public static func line(ms: Int, screen: String) -> String { "stall: main thread busy \(ms) ms (screen \(screen))" }
 }
 
+/// PB-164 (fix round 8, acceptance 6): one call page switch, from the click that changed the screen to the moment the
+/// page shows its call's data, as one app.log line ("call page: switch 84 ms"). No title, file or name in it.
+public enum SwitchTiming {
+    /// The switch time in milliseconds. `changed`: when the screen changed; `appeared`: when the page appeared (used
+    /// when the change is older than `window`, e.g. a page reopened by a reload); `shown`: when its data was shown.
+    public static func ms(changed: TimeInterval, appeared: TimeInterval, shown: TimeInterval, window: TimeInterval = 5) -> Int {
+        let start = (appeared - changed) >= 0 && (appeared - changed) <= window ? changed : appeared
+        return max(0, Int(((shown - start) * 1000).rounded()))
+    }
+    public static func line(ms: Int, cached: Bool) -> String { "call page: switch \(ms) ms" + (cached ? " (cached)" : "") }
+    /// The app.log line back to its milliseconds (tools/stall_report.py reads the same shape).
+    public static func parse(_ line: String) -> Int? {
+        guard let r = line.range(of: "call page: switch ") else { return nil }
+        return Int(line[r.upperBound...].prefix { $0.isNumber })
+    }
+}
+
 /// A completion that runs once: the first `fire` calls it, later ones do nothing. Used on one thread (the main thread)
 /// by CallEngine.adoptPrep, where the prep check ending and its 20 s timeout both fire it.
 public final class PrepDoneOnce {

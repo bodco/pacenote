@@ -20,7 +20,15 @@ Pacenote. Earlier versions are described in the commit messages and in
   transcript is read, so saving or exporting it right away never gives an empty file. Opening a call page no longer
   waits for its Google Drive transcript copy or its server sync to read files, Show tips no longer reads the call's
   status while you wait, and Save as Markdown or Word in the Transcribe window saves in the background and tells you
-  when the file could not be saved (Markdown failed silently before).
+  when the file could not be saved (Markdown failed silently before). Starting a call (from Home, a call page, Get
+  ready, Up next, the menu bar, the switch to the next call) shows Starting at once and does every file step of the
+  start in the background: finding the preparation, the people of earlier calls, the recorder's files and log, the
+  meeting lock and the Notion decisions refresh; the call's status is read in the background every second during the
+  call. Renaming a call while its recording uploads to Google Drive no longer loses the upload's Drive link (the next
+  upload could send the same recording again), and the upload reads the recording in the background. The app now
+  writes one line per call page switch to `logs/app.log` ("call page: switch 84 ms"), and
+  `tools/stall_report.py --rest` and `--switches` check a measured window against the limits (no stall of 250 ms or
+  longer at rest, 20 switches each under 200 ms). The before and after numbers on the same Mac are not measured yet.
 - **Live tips: the "moved on" rule now checks meaning, not only words (PB-139).** The rule that hides a late tip
   when the talk has moved to another topic (still off by default, `rules/diet.yaml > moved_on`) used to treat the same
   subject in other words ("Let us talk about money" after a pricing tip) as a new topic. Now, before it hides a tip,

@@ -4056,8 +4056,19 @@ Word** write the file in the background, and a file that cannot be saved shows t
 failed silently before). The call history, the Up next list and an AI switch made for you are written in the
 background; quitting the app waits for these writes. A source check in CoreChecks follows every helper call from the
 main-thread code of these windows to any file access, fails when one of the reads listed here comes back, and lists
-what is still read or written on the main thread after a click (starting a call, saving, editing a list) so that list
-only shrinks.
+what is still read or written on the main thread after a click (saving, editing a list, ending a call) so that list
+only shrinks. Starting a call goes one way from every place (Home, a call page, Get ready, Up next, the menu bar, the
+tips window, the switch to the next call): the gates that need no file answer at once, then the base set check, the
+preparation on disk and the people of earlier calls are read in the background, then the request is made, then the
+audio helper, Local AI, the meeting lock, `control/start.json`, the translate command and the recorder's log are done
+in the background, and only the recorder's run and the windows happen on the main thread. During the call the status
+file is read in the background once a second. The source check holds every step of the start to no file access on
+the main thread. A rename of a call and its Google Drive upload change the recording's state file one at a time
+under one lock, so neither loses the other's change, and a missing or unreadable state file is never replaced.
+To measure the result, the app writes one line per call page switch to `logs/app.log`
+(`call page: switch 84 ms`, from the click to the page showing that call's data, no title or name), and
+`python3 tools/stall_report.py <app.log> --rest --since ... --until ...` (no stall of 250 ms or longer in the window)
+and `--switches` (at least 20 switches, each under 200 ms) print PASS or FAIL for a measured window.
 
 **A participant's voice is named right away.** When a voice matches a person in the voice library closely (cosine
 0.72 or more, clearly ahead of the next person) and that person is a participant of this call (Start call or the

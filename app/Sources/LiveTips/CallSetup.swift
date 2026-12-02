@@ -1022,7 +1022,7 @@ final class StartCallWindow {
         let liveTitle = CallEngine.shared.renamed ?? (CallEngine.shared.callRequest["title"] as? String) ?? ""
         let since = LiveStatusStore.shared.status.liveSince     // PB-130: the current part
         let view = CallSetupView(model: model, mode: mode, live: live, liveTitle: liveTitle, liveSince: since, onStart: {
-            if let err = delegate.launch(model) { model.note = err } else { window?.close() }
+            delegate.launchAsync(model, busyAnswer: true) { err in if let err { model.note = err } else { window?.close() } }   // PB-164
         }, onCancel: {
             // A call with a preparation running or waiting is kept, so the preparation is not lost.
             if !UpNext.shared.contains(model), [.running, .queued].contains(UpNext.shared.prepState(model)) { UpNext.shared.save(model) }

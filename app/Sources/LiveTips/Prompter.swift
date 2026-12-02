@@ -1046,7 +1046,7 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
             if CallEngine.shared.isRunning { window.close(); return }    // the next call is already starting (Up next switch)
             if let n = UpNext.shared.first {
                 n.startFrom = ""            // PB-89: the tips window has no start_from value
-                if let e = app.launch(n) { app.notifySwitchFailed(e, n) }
+                app.launchAsync(n, busyAnswer: true) { e in if let e { app.notifySwitchFailed(e, n) } }   // PB-164
             } else {
                 window.close()
                 app.startCall()

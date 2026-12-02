@@ -415,7 +415,7 @@ struct MenuBarPanel: View {
         model.run { app in
             let m = c.ahead.setup()
             m.startFrom = "menu_bar"        // PB-89: call_started.from
-            if let e = app.launch(m) { CallEngine.shared.notify(e, level: .error) }
+            app.launchAsync(m, busyAnswer: true) { e in if let e { CallEngine.shared.notify(e, level: .error) } }   // PB-164
         }
     }
 

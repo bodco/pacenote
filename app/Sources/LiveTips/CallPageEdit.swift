@@ -89,6 +89,17 @@ enum CallPageEdit {
 
     /// 0.8.7 (E5): the current lines of the edited sections, as the wrap-up wrote them (agenda "Item: discussed",
     /// action items "Who: what (due)"). Section ids: decisions, open, risks, actions, agenda.
+    /// The call's action items as the Notion page writes them ("Who: what (due)"), from the register in memory (PB-164
+    /// fix round 8: no file read, so a Notion run starts without one on the main thread).
+    @MainActor
+    static func actionLines(file: String) -> [String] {
+        let folder = CallLayout.liveFolder(of: file)
+        let me = PyTool.meLabel
+        return Register.shared.items(in: folder)
+            .filter { CommitmentRegister.callKey($0.call) == CommitmentRegister.callKey(file) && $0.status != "dropped" }
+            .map { ($0.mine ? me : $0.owner) + ": " + $0.text + ($0.due.isEmpty ? "" : " (" + Register.dueText($0.due) + ")") }
+    }
+
     @MainActor
     static func sections(file: String, ids: Set<String>) -> [String: [String]] {
         let o = CallOutcome.read(transcript: file) ?? CallOutcome()
@@ -103,12 +114,7 @@ enum CallPageEdit {
                 out[id] = StartCallModel.agenda(transcript: file).map { a in
                     a.text + ": " + (a.state == "done" ? L("call.page.discussed") : (a.state == "now" || a.state == "raised") ? L("call.page.raised") : L("call.page.notRaised"))
                 }
-            case "onYou", "onThem", "actions":
-                let folder = CallLayout.liveFolder(of: file)
-                let me = PyTool.meLabel
-                out["actions"] = Register.shared.items(in: folder)
-                    .filter { CommitmentRegister.callKey($0.call) == CommitmentRegister.callKey(file) && $0.status != "dropped" }
-                    .map { ($0.mine ? me : $0.owner) + ": " + $0.text + ($0.due.isEmpty ? "" : " (" + Register.dueText($0.due) + ")") }
+            case "onYou", "onThem", "actions": out["actions"] = actionLines(file: file)
             default: break
             }
         }
