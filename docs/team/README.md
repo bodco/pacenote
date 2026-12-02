@@ -94,7 +94,7 @@ there it is optional (see "Network").
 | Gap | Effect | Planned fix |
 |---|---|---|
 | Two people preparing the same meeting write the same file name in `live/` | Drive keeps both as "conflicted copies" | One owner per meeting for now; the app gets a per-person `live/<person>/` option |
-| The local search index (`.livetips-index/`) is built inside the project folder | It syncs to everyone and is rebuilt on each Mac | Option to keep the index outside synced folders |
+| The local search index (`.livetips-index/`) is built inside the project folder | It syncs to everyone and is rebuilt on each Mac | Done in PB-168: the index lives in Application Support on each Mac; old `.livetips-index/` folders can be removed |
 | Everyone with access sees all transcripts in the folder | Fine for small teams, not for sensitive calls | Stage 1: transcripts private to the owner by default |
 | No CRM context | Sales preparation relies on files and Notion only | Stage 1: CRM connectors |
 | The Notion copy is per Mac | Each person syncs it, or one Mac syncs it into Drive | Stage 1: the server keeps one copy |

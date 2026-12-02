@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Local semantic layer for live-tips: Ollama embeddings (bge-m3 by default), an LRU cache,
-cosine top-k, a rolling "live topic" vector and the project index (.livetips-index/).
+cosine top-k, a rolling "live topic" vector and the project index (PB-168: under Application Support, index_dir).
 
 Everything stays on this Mac: the only network call goes to the local Ollama server
 (http://127.0.0.1:11434 by default, never through a proxy). Every public entry point degrades
@@ -35,7 +35,7 @@ except ImportError:  # pragma: no cover (not on macOS / Linux)
 
 DEFAULT_URL = "http://127.0.0.1:11434"
 DEFAULT_MODEL = "bge-m3"
-INDEX_DIR = ".livetips-index"
+INDEX_DIR = ".livetips-index"          # PB-168: the old place inside the project folder, read only (never written)
 INDEX_VERSION = 1
 
 # Short neutral sentences (small talk, call logistics) in the call languages. The highest cosine
@@ -764,6 +764,35 @@ def doc_title(rel: str) -> str:
 
 # --------------------------------------------------------------------------- project index: storage
 
+def support_dir() -> Path:
+    """PB-168: the folder for project indexes: $LT_SUPPORT_DIR, else ~/Library/Application Support/LiveTips. Every
+    build on this Mac shares one: the index is a cache of the project folder, so a side-by-side build's folder
+    (LiveTips-<x>, PB-155) maps to its sibling LiveTips, and the app, the recorder, `lt` and the Cowork skill all
+    find it without being told. Pinned to IndexLocation.support in LiveTipsCore."""
+    d = os.environ.get("LT_SUPPORT_DIR")
+    p = Path(d).expanduser() if d else Path("~/Library/Application Support/LiveTips").expanduser()
+    return p.parent / "LiveTips" if p.name.startswith("LiveTips-") else p
+
+
+def index_key(root) -> str:
+    """PB-168: the folder name of a project's index, from its root path alone (so the app, the recorder, `lt` and the
+    Cowork skill agree without a shared registry): `<safe folder name>-<12 hex of sha256(real path, NFC)>`.
+    Moving the project folder gives a new key and one rebuild. Pinned to IndexLocation.key in LiveTipsCore."""
+    import unicodedata
+    real = unicodedata.normalize("NFC", os.path.realpath(os.path.expanduser(str(root))))
+    digest = hashlib.sha256(real.encode("utf-8")).hexdigest()[:12]
+    base = unicodedata.normalize("NFC", os.path.basename(real.rstrip("/")))
+    safe = "".join(c if (c.isascii() and (c.isalnum() or c in "._-")) else "_" for c in base).lstrip(".")[:40]
+    return f"{safe or 'project'}-{digest}"
+
+
+def index_dir(root) -> Path:
+    """PB-168: <support>/index/<key>, never inside the project folder (Google Drive and the like would sync it).
+    $LT_INDEX_DIR replaces <support>/index (tests use it so they never touch the real support folder)."""
+    base = os.environ.get("LT_INDEX_DIR")
+    return (Path(base).expanduser() if base else support_dir() / "index") / index_key(root)
+
+
 class IndexBusy(Exception):
     pass
 
@@ -821,23 +850,33 @@ def _write_atomic_bytes(path: Path, write_fn) -> None:
 
 
 class ProjectIndex:
-    """Chunk vectors of a project folder (plus optional extra dirs) under <root>/.livetips-index/:
+    """Chunk vectors of a project folder (plus optional extra dirs) under <support>/index/<key>/ (PB-168, index_dir):
       manifest.json         version, model, dim, gen, files {abs path: mtime, size, rel, n, last_edited}
       vectors-<gen>.npy     float16 [chunks, dim], rows grouped by file
       meta-<gen>.jsonl      one line per row: path, rel, start, end, heading, preview, last_edited
     A commit writes the new generation files, then replaces manifest.json (atomic), then removes
-    generations older than the previous one, so a reader never sees a half-written index."""
+    generations older than the previous one, so a reader never sees a half-written index.
+    PB-168: an old <root>/.livetips-index/ is read while the new folder has no index yet, and the first update
+    starts from its rows (no new embeddings for unchanged files). The old folder is never written or deleted."""
 
     def __init__(self, root, extras=(), client: OllamaClient | None = None, model: str | None = None):
         self.root = Path(root).expanduser().resolve()
         self.extras = [Path(x).expanduser().resolve() for x in (extras or []) if x]
-        self.dir = self.root / INDEX_DIR
+        self.dir = index_dir(self.root)
+        self.legacy_dir = self.root / INDEX_DIR
         self.client = client
         self.model = model or (client.model if client else DEFAULT_MODEL)
         self.manifest: dict = {}
         self.vecs: np.ndarray | None = None
         self.meta: list[dict] = []
         self.gen_loaded = None
+        self.loaded_from: Path | None = None
+
+    def read_dir(self) -> Path:
+        """The folder to read: the new one once it has a manifest, else an old <root>/.livetips-index with one."""
+        if (self.dir / "manifest.json").exists() or not (self.legacy_dir / "manifest.json").exists():
+            return self.dir
+        return self.legacy_dir
 
     # ---- read side
     def roots(self) -> list[tuple[Path, str]]:
@@ -847,36 +886,37 @@ class ProjectIndex:
                 out.append((x, x.name))
         return out
 
-    def read_manifest(self) -> dict:
+    def read_manifest(self, d: Path | None = None) -> dict:
         try:
-            m = json.loads((self.dir / "manifest.json").read_text(encoding="utf-8"))
+            m = json.loads(((d or self.read_dir()) / "manifest.json").read_text(encoding="utf-8"))
             return m if isinstance(m, dict) else {}
         except Exception:  # noqa: BLE001
             return {}
 
     def load(self, force: bool = False) -> bool:
-        """Load (or reload when the generation changed). False when there is no usable index."""
+        """Load (or reload when the generation or the folder changed). False when there is no usable index."""
         for _ in range(3):
-            m = self.read_manifest()
+            d = self.read_dir()
+            m = self.read_manifest(d)
             if not m or m.get("version") != INDEX_VERSION:
-                self.manifest, self.vecs, self.meta, self.gen_loaded = m or {}, None, [], None
+                self.manifest, self.vecs, self.meta, self.gen_loaded, self.loaded_from = m or {}, None, [], None, None
                 return False
             gen = m.get("gen")
-            if gen == self.gen_loaded and not force:
+            if gen == self.gen_loaded and d == self.loaded_from and not force:
                 return True
             try:
-                vecs = np.load(self.dir / f"vectors-{gen}.npy", mmap_mode="r") if m.get("chunks") else \
+                vecs = np.load(d / f"vectors-{gen}.npy", mmap_mode="r") if m.get("chunks") else \
                     np.zeros((0, int(m.get("dim") or 0)), dtype=np.float16)
                 meta = []
                 if m.get("chunks"):
-                    with open(self.dir / f"meta-{gen}.jsonl", encoding="utf-8") as f:
+                    with open(d / f"meta-{gen}.jsonl", encoding="utf-8") as f:
                         meta = [json.loads(l) for l in f if l.strip()]
                 if len(meta) != len(vecs):
                     raise ValueError("meta and vectors differ")
             except Exception:  # noqa: BLE001   (a commit replaced the files under us: retry)
                 time.sleep(0.1)
                 continue
-            self.manifest, self.vecs, self.meta, self.gen_loaded = m, vecs, meta, gen
+            self.manifest, self.vecs, self.meta, self.gen_loaded, self.loaded_from = m, vecs, meta, gen, d
             return True
         return False
 
@@ -966,7 +1006,9 @@ class ProjectIndex:
             dim = int(m.get("dim") or 0) or None
             added = 0
             reused = 0
-            dirty = bool(removed) or (rebuild and bool(self.manifest))
+            # PB-168: rows read from an old <root>/.livetips-index are always committed to the new folder
+            from_legacy = bool(self.manifest) and self.loaded_from == self.legacy_dir
+            dirty = bool(removed) or (rebuild and bool(self.manifest)) or from_legacy
             done_files = 0
             last_commit = time.time()
             for n_done, (_mt, ap, rel, st, existed) in enumerate(todo):
@@ -1050,7 +1092,7 @@ class ProjectIndex:
         return summary
 
     def _commit(self, files: dict, rows: dict, dim: int | None) -> None:
-        old = self.read_manifest()
+        old = self.read_manifest(self.dir)               # PB-168: only the new folder is ever written
         gen = int(old.get("gen") or 0) + 1
         order = [p for p in sorted(rows, key=lambda p: files.get(p, {}).get("rel", p)) if p in files]
         metas = [r for p in order for r in rows[p][0]]
