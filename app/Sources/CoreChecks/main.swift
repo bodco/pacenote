@@ -3147,7 +3147,7 @@ func meetingSheetUI0100() {
             _ = SheetEdit.restoreFact(&u, d)
             try? MeetingSheetIO.save(u, to: undoPath)
             expect(rawFact(undoPath, "q-reports")?["keywords"] == nil, "undo file: without lay back the keywords are lost")
-            try? MeetingSheetIO.layBack(before, to: undoPath)
+            try? MeetingSheetIO.save(u, to: undoPath, restoringUnknownKeysFrom: before)
             let back = try? MeetingSheetIO.load(undoPath)
             expect((rawFact(undoPath, "q-reports")?["keywords"] as? [String]) == ["reports", "monthly"] && back?.deletedFacts == nil
                    && back?.fact(id: "q-reports") != nil, "undo file: lay back restores the keywords, deleted_facts stays cleared")

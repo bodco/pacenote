@@ -254,12 +254,8 @@ public struct ProjectRegistry: Codable, Equatable {
             cache.entries[key] = RegistryCache.Entry(stamp: nil, registry: empty, fallback: true)
             return empty
         }
-        let stamp: FileStamp?
-        switch FileStamp.probe(path: key) {
-        case .stamp(let s): stamp = s
-        case .missing: stamp = nil
-        case .failed: return lastGood()
-        }
+        // File Provider can report a missing file while it replaces the local copy.
+        guard case .stamp(let stamp) = FileStamp.probe(path: key) else { return lastGood() }
         cache.lock.lock()
         let startGen = cache.generations[key] ?? 0
         if let entry = cache.entries[key], entry.stamp == stamp, !entry.fallback {
@@ -267,21 +263,13 @@ public struct ProjectRegistry: Codable, Equatable {
             return entry.registry
         }
         cache.lock.unlock()
-        var result: ProjectRegistry
-        if stamp != nil {
-            guard let d = try? Data(contentsOf: url), var r = try? JSONDecoder().decode(ProjectRegistry.self, from: d) else {
-                return lastGood()
-            }
-            r.dedupe()
-            r.addDefaultWorkspace(support: support)
-            result = r
-        } else {
-            var empty = ProjectRegistry()
-            empty.addDefaultWorkspace(support: support)
-            result = empty
+        guard let d = try? Data(contentsOf: url), var result = try? JSONDecoder().decode(ProjectRegistry.self, from: d) else {
+            return lastGood()
         }
+        result.dedupe()
+        result.addDefaultWorkspace(support: support)
         cache.lock.lock(); defer { cache.lock.unlock() }
-        if stamp != nil { cache.decodes += 1 }
+        cache.decodes += 1
         // a save landed while this read ran: keep the saved registry
         if (cache.generations[key] ?? 0) != startGen, let saved = cache.entries[key] { return saved.registry }
         cache.entries[key] = RegistryCache.Entry(stamp: stamp, registry: result)

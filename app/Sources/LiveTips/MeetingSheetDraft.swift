@@ -673,7 +673,7 @@ final class SheetDraft: ObservableObject {
     /// Prepare / Build: through Up next and SheetRunner (pipeline) like every preparation, with the wizard's choices
     /// laid over its request; the job mirrors the runner's progress. The series remembers the setup.
     @discardableResult
-    func build() -> String? {
+    func build() async -> String? {
         if let p = SheetRoutes.problem(route) { return p }
         guard model.root != nil else { return L("call.chooseProjectFirst") }
         var o = request(out: nil)
@@ -682,7 +682,7 @@ final class SheetDraft: ObservableObject {
         if live {
             // 0.10.1 (A4): the same run as Prepare again in the tips window (the transcript so far joins the sources),
             // with what the PM chose here; the live call adopts the result when it is ready
-            if let e = LivePrep.start() { return e }
+            if let e = await LivePrep.start() { return e }
         } else {
             if !UpNext.shared.contains(model) { UpNext.shared.save(model) }
             if let e = UpNext.shared.prepare(model) { return e }

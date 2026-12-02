@@ -48,6 +48,8 @@ final class CallPageModel: ObservableObject {
     @Published private(set) var notionLinks: [String: [String: [String: String]]] = [:]
 
     private var seq = 0
+    private var agendaWrite = 0
+    private var savingAgenda = false
 
     init(file: String) {
         self.file = file
@@ -56,6 +58,23 @@ final class CallPageModel: ObservableObject {
 
     func notionURL(_ kind: String, _ text: String) -> String? {
         notionLinks[kind]?[NotionCallLinks.norm(text)].map { $0["url"] ?? "" }
+    }
+
+    func saveAgenda(_ items: [(text: String, state: String)], done: @escaping @MainActor () -> Void) {
+        agendaWrite += 1
+        let write = agendaWrite, path = file
+        savingAgenda = true
+        agenda = items
+        BackgroundIO.saveQueue.async {
+            let saved = CallPageEdit.saveAgenda(file: path, items: items)
+            DispatchQueue.main.async {
+                if self.agendaWrite == write {
+                    self.savingAgenda = false
+                    self.reload()
+                }
+                if saved { done() }
+            }
+        }
     }
 
     /// `timed`: the page was just opened (a switch); the time until its data shows goes to app.log (SwitchTiming).
@@ -95,7 +114,7 @@ final class CallPageModel: ObservableObject {
                 MainActor.assumeIsolated {
                     guard let self, self.seq == mySeq else { return }
                     self.outcome = outcome
-                    self.agenda = agenda
+                    if !self.savingAgenda { self.agenda = agenda }
                     self.meeting = meeting
                     self.lists = lists
                     self.inShort = inShort
@@ -1178,7 +1197,10 @@ struct CallPageView: View {
 
     /// Every change: EditLog and the usage log as other PM edits, a redraw, and the Notion sync 2 s later.
     private func changed(_ section: String) {
-        EditLog.add(kind: "call_page_edit", title: Self.title(file), project: record?.project ?? "", file: file)
+        let title = Self.title(file), project = record?.project ?? "", file = file
+        BackgroundIO.saveQueue.async {
+            EditLog.add(kind: "call_page_edit", title: title, project: project, file: file)
+        }
         UsageLog.log("call_page_edited", ["section": section])
         tick += 1
         sync.changed(section)
@@ -1356,7 +1378,9 @@ struct CallPageView: View {
 
     /// 0.8.7 (E3): the agenda; the state is a chip on the right, a click moves it on and saves a new agenda line.
     @ViewBuilder private func agendaSection(_ agenda: [(text: String, state: String)]) -> some View {
-        let save: ([(text: String, state: String)]) -> Void = { CallPageEdit.saveAgenda(file: file, items: $0); changed("agenda") }
+        let save: ([(text: String, state: String)]) -> Void = { items in
+            page.saveAgenda(items) { changed("agenda") }
+        }
         VStack(alignment: .leading, spacing: 2) {
             let done = agenda.filter { $0.state == "done" }.count
             heading(L("call.page.agenda"), L("page.agenda.progress", ["done": "\(done)", "n": "\(agenda.count)"]))

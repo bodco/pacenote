@@ -657,6 +657,32 @@ func mainThreadCallGraphPB164() {
             expect(false, "PB-164 call graph: \(name) must not touch the file system on the main thread: \(h.path) (sinks: \(h.sinks.joined(separator: ", ")))")
         }
     }
+    let round11Roots: Set<String> = [
+        "CallEngine.stop", "LivePrep.liveModel", "TranscribeModel.runLines", "CallPageView.agendaSection",
+    ]
+    for root in round11Roots {
+        expect(decls.contains { label($0) == root && !$0.nested }, "PB-164 r11: guard indexes \(root)")
+    }
+    for hit in MainThreadCallGraph.hits(sources: tree, cut: MainThreadIOBaseline.coldReads, roots: round11Roots) {
+        expect(false, "PB-164 r11: \(hit.root) reaches disk: \(hit.path)")
+    }
+    let transitions: Set<String> = ["CallEngine.pollTick", "CallEngine.finishOrphan", "LivePrep.start"]
+    for name in transitions {
+        let decl = decls.first { label($0) == name && !$0.nested }
+        expect(decl != nil, "PB-164 r11: guard indexes \(name)")
+        expect(decl.flatMap(MainThreadCallGraph.touchesDisk) == nil,
+               "PB-164 r11: \(name) must not perform file I/O directly")
+    }
+    // The existing runner has its own file work. Check the live request assembly before it hands over to the runner.
+    let prepHits = MainThreadCallGraph.hits(sources: tree, cut: MainThreadIOBaseline.coldReads.union(["PrepRunner.start"]),
+                                            roots: ["LivePrep.start"])
+    for hit in prepHits {
+        expect(false, "PB-164 r11: \(hit.root) reaches disk before handing off to the runner: \(hit.path)")
+    }
+    let sheetSource = tree.first { $0.0.hasSuffix("/MeetingSheetView.swift") }?.1 ?? ""
+    expect(sheetSource.components(separatedBy: "== self.editGeneration").count >= 4,
+           "PB-164 r11: SheetDoc validates the edit generation on reload, delete and save completion")
+
     // 2. The reads and writes this task moved off the main thread: reached from no main-thread code of the surfaces.
     let reached = Set(hits.flatMap(\.sinks))
     for s in MainThreadIOBaseline.goneSinks where reached.contains(s) {

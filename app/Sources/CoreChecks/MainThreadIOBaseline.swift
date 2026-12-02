@@ -36,7 +36,7 @@ enum MainThreadIOBaseline {
         // the call page's server sync (finding 1)
         "CallSyncService.push", "CallSyncService.projectID", "CallSyncService.forgetProject", "CallConsent.read",
         // Show tips and the Transcribe export (finding 2)
-        "TranscribeModel.saveMarkdown", "TranscribeModel.saveWord",
+        "TranscribeModel.saveMarkdown", "TranscribeModel.saveWord", "StartCallModel.agenda",
         // timers and Home
         "CallHistory.persist", "UpNext.persist", "AIRoute.readFromDisk", "LocalLLM.downloaded", "SpendDays.load",
         "AfterCall.peopleOffMain",
@@ -58,11 +58,11 @@ enum MainThreadIOBaseline {
         "CRMLinkCarry.carry", "CRMLinkCarry.stored", "CRMSyncLog.read", "CRMSyncLog.save", "CRMTaskFlow.saveCache",
         "CRMTasks.callLink", "CallBriefSignal.sheet", "CallEngine.adoptLatePrep", "CallEngine.adoptPrep",
         "CallEngine.callMoved", "CallEngine.continueAtLaunch", "CallEngine.continueCall",
-        "CallEngine.ensureAudioHelper", "CallEngine.makeMeetingNotes", "CallEngine.offerEnds", "CallEngine.pollTick",
+        "CallEngine.ensureAudioHelper", "CallEngine.makeMeetingNotes", "CallEngine.offerEnds",
         "CallEngine.prepareStart", "CallEngine.pumpJudge", "CallEngine.recorderEnded", "CallEngine.rememberLastCall",
         "CallEngine.restoreLastCall", "CallEngine.retryNotionFills", "CallEngine.rewriteCallNotes",
         "CallEngine.runSteps", "CallEngine.saveResumable", "CallEngine.sheetPreset", "CallEngine.startSidecar",
-        "CallEngine.stop", "CallEngine.verifyCore", "CallEngine.writeCallNotes", "CallEngine.writeQuality",
+        "CallEngine.verifyCore", "CallEngine.writeCallNotes", "CallEngine.writeQuality",
         "CallEngine.writeToNotionNow", "CallEngine.writeTranslateConfig", "CallHistory.init",
         "CallHistory.renamedTitle", "CallHistory.scanDisk", "CallLanguage.loadMeta", "CallLanguage.readSidecar",
         "CallLanguage.writeSidecar", "CallLayout.files", "CallLists.read", "CallLists.situations",
@@ -79,7 +79,7 @@ enum MainThreadIOBaseline {
         "EvidenceService.webDirs", "EvidenceService.writeTrackerSnapshot", "FileHandle.forAppending",
         "FollowUpModel.revise", "FollowUpModel.write", "FollowUpWindow.language", "Freshness.writeSnapshot",
         "GoogleClientConfig.load", "GoogleDriveCopy.existing", "GoogleDriveCopy.sweep", "GooglePickerConfig.load",
-        "GoogleService.readLinks", "IndexService.tick", "LivePrep.prepFinished", "LivePrep.start",
+        "GoogleService.readLinks", "IndexService.tick", "LivePrep.prepFinished",
         "LocalAIService.apply", "LocalAIService.start", "LocalAIService.writeCoreConfig",
         "LocalAIService.writeLauncher", "LogFile.append", "MeetAfterCall.apply", "MeetingLauncher.readEnvironment",
         "MeetingSheetIO.save", "NotionCallLinks.all", "NotionTargets.configText", "NotionTargets.projectArgs",
@@ -93,7 +93,7 @@ enum MainThreadIOBaseline {
         "ResumableCall.recordedPageID", "ResumableCall.save", "ResumedRebuild.load", "ResumedRebuild.save",
         "SalesFile.save", "SeriesMemory.init", "SetupModel.run", "SheetCLI.writeRequest", "SheetDraft.addResearched",
         "SheetExportView.run", "SheetJob.control", "SheetJob.sync", "SheetOpen.source", "SheetRunner.run",
-        "SheetRunner.start", "SheetSeriesMemory.readDisk", "SiteResearchSession.loadPlan", "StartCallModel.agenda",
+        "SheetRunner.start", "SheetSeriesMemory.readDisk", "SiteResearchSession.loadPlan",
         "StartCallModel.findExistingPrepOnDisk", "StartCallModel.isDir", "StartCallModel.prepFitsOnDisk",
         "TalkFiles.load", "TalkFiles.save", "TalkModel.load", "TalkWindow.available", "Telemetry.batch",
         "TelemetrySender.load", "TelemetrySender.save", "TranscribeModel.decode", "UpNext.load", "UpNext.writeFile",
@@ -101,7 +101,7 @@ enum MainThreadIOBaseline {
     ]
 
     /// Main-thread functions of the six surfaces that still reach one of `remainingSinks` (or `foundRound10`).
-    static let maxRoots = 279
+    static let maxRoots = 271
 
     /// Review round 10: what the guard sees once it follows computed property reads and counts `stat(`. These were
     /// always there and are all behind a click, at launch or at quit (Check for updates, End call, Continue, quit, the

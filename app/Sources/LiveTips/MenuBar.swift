@@ -657,8 +657,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let t = tips else { return }
         t.markEnding()
         if !owned {
-            CallEngine.shared.finishOrphan { [weak t] file, saved in
-                t?.showCallEnded(["saved": saved, "file": file, "lines": EngineStatus.load(path: CallEngine.shared.statusPath).lines])
+            CallEngine.shared.finishOrphan { [weak t] file, saved, lines in
+                t?.showCallEnded(["saved": saved, "file": file, "lines": lines])
             }
         }
     }
@@ -685,9 +685,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                  cancelled: { NSApp.reply(toApplicationShouldTerminate: false) }) { _ in
                 // the stop file ends an orphan recorder too; it saves its transcript on its own
                 if AskRules.isLive(running: CallEngine.shared.isRunning, state: EngineStatus.load(path: CallEngine.shared.statusPath).state) {
-                    CallEngine.shared.stop()
+                    CallEngine.shared.stop {
+                        NSApp.reply(toApplicationShouldTerminate: true)
+                    }
+                } else {
+                    NSApp.reply(toApplicationShouldTerminate: true)
                 }
-                NSApp.reply(toApplicationShouldTerminate: true)
             }
         }
         return .terminateLater
@@ -804,11 +807,11 @@ final class StartCallModel: ObservableObject {
     @Published var note = ""
     /// 2026-10-26 (owner): a template instead of an empty field; empty lines of it are not sent.
     /// 2026-10-27 (owner): the template follows the interface language; no Ukrainian words in an English UI.
-    static let templates = ["en": "Goal: \nParticipants: \nOpen questions: \nWhere to look (document names, links): ",
+    nonisolated static let templates = ["en": "Goal: \nParticipants: \nOpen questions: \nWhere to look (document names, links): ",
                             "uk": "Мета: \nУчасники: \nВідкриті питання: \nДе дивитись (назви документів, посилання): "]
     static var uiLang: String { AppConfigStore.shared.config.uiLanguage == "uk" ? "uk" : "en" }
     static var contextTemplate: String { templates[uiLang]! }
-    static let allTemplates = templates.values.joined(separator: "\n") + "\nДе дивитись (документи, посилання): \nДе дивитись (папки, документи, посилання): "
+    nonisolated static let allTemplates = templates.values.joined(separator: "\n") + "\nДе дивитись (документи, посилання): \nДе дивитись (папки, документи, посилання): "
     @Published var context = ""          // 0.8.7 (G1): empty; the hint is a placeholder
     /// An untouched template in the other language (or an older one) is replaced by this language's.
     func refreshTemplate() {
@@ -845,6 +848,10 @@ final class StartCallModel: ObservableObject {
     /// Review round 10: the same text with the added folders already sorted into folders (`dirs`) and files, so a call
     /// start builds it on the main thread with no file check (the start looks the folders up in the background).
     func cleanContext(dirs: Set<String>) -> String {
+        Self.cleanContext(context, folders: folders, dirs: dirs, uiLanguage: Self.uiLang)
+    }
+
+    nonisolated static func cleanContext(_ context: String, folders: [String], dirs: Set<String>, uiLanguage: String) -> String {
         let lines = context.split(separator: "\n", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
         func isHeader(_ t: String) -> Bool { t.hasSuffix(":") && !t.dropLast().contains(":") }
         var out: [String] = []
@@ -857,8 +864,8 @@ final class StartCallModel: ObservableObject {
             out.append(t)
         }
         let fl = folders.filter { dirs.contains($0) }, fi = folders.filter { !dirs.contains($0) }
-        if !fl.isEmpty { out.append((StartCallModel.uiLang == "uk" ? "Папки: " : "Folders: ") + fl.joined(separator: "; ")) }
-        if !fi.isEmpty { out.append((StartCallModel.uiLang == "uk" ? "Файли: " : "Files: ") + fi.joined(separator: "; ")) }
+        if !fl.isEmpty { out.append((uiLanguage == "uk" ? "Папки: " : "Folders: ") + fl.joined(separator: "; ")) }
+        if !fi.isEmpty { out.append((uiLanguage == "uk" ? "Файли: " : "Files: ") + fi.joined(separator: "; ")) }
         return out.joined(separator: "\n")
     }
 
@@ -1025,12 +1032,16 @@ final class StartCallModel: ObservableObject {
 
     /// "Prepare now": the request for Claude Code (PrepRunner).
     func prepRequest() -> PrepRunner.Request? {
+        prepRequest(context: cleanContext)
+    }
+
+    func prepRequest(context: String) -> PrepRunner.Request? {
         guard let root = root, !root.isEmpty else { return nil }
         let ws = workspace ?? registry.workspaces.first { w in w.projects.contains(project?.slug ?? "\u{0}") }
         return PrepRunner.Request(title: effectiveTitle, date: callDate, projectName: targetName,
                                   slug: project?.slug ?? workspace?.name.lowercased() ?? "", root: root,
                                   config: project?.config ?? "", audience: audience, callType: callType, hiringRole: hiringRole,
-                                  languages: language.split(separator: "+").map(String.init), context: cleanContext,
+                                  languages: language.split(separator: "+").map(String.init), context: context,
                                   workspaceRoot: (ws?.root == root) ? "" : (ws?.root ?? ""), folders: folders,
                                   useProjectFolder: useProjectFolder && workspace?.name != ProjectRegistry.defaultWorkspaceName, callID: id,   // 0.9.0: never read the app folder
                                   deck: callType == "presentation" && deck.info != nil ? deck : nil,
@@ -1259,6 +1270,7 @@ extension AppDelegate {
     /// The answers that stop a start before anything runs and need no file: the module, the sign-in, the update.
     @MainActor
     private func launchGate() -> String? {
+        if CallEngine.shared.isFinalizing { return L("tw.ending") }
         guard ModuleGate.allow("live_tips") else { return L("lock.callClosed") }      // 0.18.0 (B3)
         if gatedToSignIn() { return L("gate.title") }      // 0.22.0 (D50): no new call without an account
         // PB-131 fix round 1: the background update after an app update installs a part of Python (pip half done or an
@@ -1363,7 +1375,7 @@ extension AppDelegate {
         CallEngine.shared.stop()
         tips?.markEnding()
         if !owned {
-            CallEngine.shared.finishOrphan { [weak self] _, _ in MainActor.assumeIsolated { self?.finishSwitch() } }
+            CallEngine.shared.finishOrphan { [weak self] _, _, _ in MainActor.assumeIsolated { self?.finishSwitch() } }
         }
         // The recorder normally stops in a few seconds; if it does not, say so instead of waiting forever.
         DispatchQueue.main.asyncAfter(deadline: .now() + 45) { [weak self] in

@@ -34,8 +34,10 @@ Pacenote. Earlier versions are described in the commit messages and in
   thread (a background refresh every 2 seconds keeps them current), so the app no longer even checks `config.json` on
   a cloud folder while you wait, and writing to its own log no longer does either. A project list that a cloud folder
   is still syncing no longer hides all your projects until the file changes. Transcribe waits for a call from the
-  moment the call starts, not one status poll later. The before and after numbers on the same Mac are not measured
-  yet.
+  moment the call starts, not one status poll later. The stop signal and transcript existence check at call end,
+  the transcript and agenda lookups for Prepare again, agenda saves from the call page, and opening the Transcribe
+  log now run in the background. A Meeting Sheet refresh keeps newer edits visible while they are being saved.
+  Before and after stall measurements follow after merge on the owner's Mac.
 - **Live tips: the "moved on" rule now checks meaning, not only words (PB-139).** The rule that hides a late tip
   when the talk has moved to another topic (still off by default, `rules/diet.yaml > moved_on`) used to treat the same
   subject in other words ("Let us talk about money" after a pricing tip) as a new topic. Now, before it hides a tip,

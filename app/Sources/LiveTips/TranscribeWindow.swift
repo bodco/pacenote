@@ -235,6 +235,9 @@ final class TranscribeModel: ObservableObject {
 
     /// A process whose stdout lines arrive on the main actor; Stop terminates it.
     private func runLines(_ exe: String, _ args: [String], onLine: @escaping (String) -> Void) async -> Int32 {
+        let logPath = (appRoot as NSString).appendingPathComponent("logs/transcribe.log")
+        let log = await Task.detached(priority: .utility) { FileHandle.forAppending(path: logPath) }.value
+        guard !Task.isCancelled else { return -1 }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: exe)
         p.arguments = args
@@ -245,7 +248,7 @@ final class TranscribeModel: ObservableObject {
         p.environment = env
         let out = Pipe()
         p.standardOutput = out
-        p.standardError = FileHandle.forAppending(path: (appRoot as NSString).appendingPathComponent("logs/transcribe.log"))
+        p.standardError = log
         proc = p
         return await withCheckedContinuation { cont in
             var buf = Data()

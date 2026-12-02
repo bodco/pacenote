@@ -100,8 +100,7 @@ enum CallPageEdit {
             .map { ($0.mine ? me : $0.owner) + ": " + $0.text + ($0.due.isEmpty ? "" : " (" + Register.dueText($0.due) + ")") }
     }
 
-    @MainActor
-    static func sections(file: String, ids: Set<String>) -> [String: [String]] {
+    static func sections(file: String, ids: Set<String>, actions: [String], agendaLabels: [String: String]) -> [String: [String]] {
         let o = CallOutcome.read(transcript: file) ?? CallOutcome()
         var out: [String: [String]] = [:]
         for id in ids {
@@ -112,9 +111,9 @@ enum CallPageEdit {
             case "risks": out[id] = o.risks
             case "agenda":
                 out[id] = StartCallModel.agenda(transcript: file).map { a in
-                    a.text + ": " + (a.state == "done" ? L("call.page.discussed") : (a.state == "now" || a.state == "raised") ? L("call.page.raised") : L("call.page.notRaised"))
+                    a.text + ": " + (agendaLabels[a.state] ?? agendaLabels["todo"] ?? "")
                 }
-            case "onYou", "onThem", "actions": out["actions"] = actionLines(file: file)
+            case "onYou", "onThem", "actions": out["actions"] = actions
             default: break
             }
         }
@@ -172,19 +171,28 @@ final class CallPageSync: ObservableObject {
         dirty = []
         inFlight = true
         state = .syncing
-        PyTool.run("notion_sections", ["--page", url, "--sections", CallPageEdit.sectionsJSON(CallPageEdit.sections(file: file, ids: ids)),
-                                       "--todo", "actions", "--lang", L10n.lang, "--call-md", file], notion: true) { [weak self] r in
-            guard let self else { return }
-            self.inFlight = false
-            if (r["ok"] as? Bool) == true {
-                self.at = Date()
-                let added = (r["appended"] as? [String]) ?? []
-                if !added.isEmpty { self.appended = added }
-                self.state = self.dirty.isEmpty ? .ok : .pending
-                if !self.dirty.isEmpty { self.run() }      // 0.8.7.1: edits made while it was syncing
-            } else {
-                self.dirty.formUnion(ids)
-                self.state = .failed(Self.reason((r["error"] as? String) ?? L("py.failed")))
+        let file = file, lang = L10n.lang
+        let actions = ids.isDisjoint(with: ["onYou", "onThem", "actions"]) ? [] : CallPageEdit.actionLines(file: file)
+        let raised = L("call.page.raised")
+        let agendaLabels = ["done": L("call.page.discussed"), "now": raised, "raised": raised, "todo": L("call.page.notRaised")]
+        BackgroundIO.saveQueue.async { [weak self] in
+            let payload = CallPageEdit.sectionsJSON(CallPageEdit.sections(file: file, ids: ids, actions: actions, agendaLabels: agendaLabels))
+            DispatchQueue.main.async { [weak self] in
+                PyTool.run("notion_sections", ["--page", url, "--sections", payload,
+                                               "--todo", "actions", "--lang", lang, "--call-md", file], notion: true) { [weak self] r in
+                    guard let self else { return }
+                    self.inFlight = false
+                    if (r["ok"] as? Bool) == true {
+                        self.at = Date()
+                        let added = (r["appended"] as? [String]) ?? []
+                        if !added.isEmpty { self.appended = added }
+                        self.state = self.dirty.isEmpty ? .ok : .pending
+                        if !self.dirty.isEmpty { self.run() }      // 0.8.7.1: edits made while it was syncing
+                    } else {
+                        self.dirty.formUnion(ids)
+                        self.state = .failed(Self.reason((r["error"] as? String) ?? L("py.failed")))
+                    }
+                }
             }
         }
     }

@@ -16,6 +16,8 @@ final class SheetDoc: ObservableObject {
     @Published var note = ""
     @Published var checking = false
 
+    private var editGeneration = 0
+
     init(path: String) {
         self.path = path
         self.sheet = SheetCache.shared.load(path)
@@ -25,8 +27,9 @@ final class SheetDoc: ObservableObject {
 
     func reload() {
         let currentPath = path
+        let generation = editGeneration
         SheetCache.shared.loadAsync(currentPath, force: true) { [weak self] loaded, vers in
-            guard let self, self.path == currentPath else { return }
+            guard let self, self.path == currentPath, generation == self.editGeneration else { return }
             self.sheet = loaded
             self.versions = vers
         }
@@ -50,29 +53,25 @@ final class SheetDoc: ObservableObject {
         guard let gone = SheetEdit.deleteFact(&s, factID: factID) else { return }
         let targetPath = path
         let updated = s
-        let prevSheet = sheet
+        editGeneration += 1
+        let generation = editGeneration
         sheet = updated
-        BackgroundIO.sheetQueue.async { [weak self] in
-            let before = try? Data(contentsOf: URL(fileURLWithPath: (targetPath as NSString).expandingTildeInPath))
-            let ok = (try? MeetingSheetIO.save(updated, to: targetPath)) != nil
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    guard let self else { return }
-                    guard ok else {
-                        self.sheet = prevSheet
-                        self.note = L("sheet.ui.err.save")
-                        return
-                    }
-                    self.undo = gone
-                    self.undoFile = before
-                    self.undoToken += 1
-                    let t = self.undoToken
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
-                        MainActor.assumeIsolated { if let self, self.undoToken == t { self.undo = nil } }
-                    }
-                    self.recheck()
-                }
+        SheetCache.shared.writeAsync(updated, to: targetPath, keepPrevious: true) { [weak self] ok, before in
+            guard let self, self.path == targetPath else { return }
+            guard ok else {
+                self.note = L("sheet.ui.err.save")
+                if generation == self.editGeneration { self.reload() }
+                return
             }
+            guard generation == self.editGeneration else { return }
+            self.undo = gone
+            self.undoFile = before
+            self.undoToken += 1
+            let t = self.undoToken
+            DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
+                if let self, self.undoToken == t { self.undo = nil }
+            }
+            self.recheck()
         }
     }
 
@@ -85,16 +84,18 @@ final class SheetDoc: ObservableObject {
     @discardableResult
     private func apply(layBack raw: Data? = nil, _ f: (inout MeetingSheet) -> Bool) -> Bool {
         guard var s = sheet, f(&s) else { return false }
-        let prev = sheet
+        let targetPath = path
+        editGeneration += 1
+        let generation = editGeneration
         sheet = s
-        SheetCache.shared.saveAsync(s, to: path, layBack: raw) { [weak self] ok in
-            guard let self else { return }
+        SheetCache.shared.writeAsync(s, to: targetPath, layBack: raw) { [weak self] ok, _ in
+            guard let self, self.path == targetPath else { return }
             if !ok {
-                self.sheet = prev
                 self.note = L("sheet.ui.err.save")
+                if generation == self.editGeneration { self.reload() }
                 return
             }
-            self.recheck()
+            if generation == self.editGeneration { self.recheck() }
         }
         return true
     }

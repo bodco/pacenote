@@ -105,6 +105,7 @@ final class SheetCache: ObservableObject {
 
     private var map: [String: (mtime: Date, checkedAt: Date, sheet: MeetingSheet?)] = [:]
     private var sheetLoading = Set<String>()
+    private var sheetEdits: [String: Int] = [:]
     private var pathCache: [UUID: (checkedAt: Date, path: String?)] = [:]
     private var pathLoading = Set<UUID>()
     private var earlierCache: [UUID: (checkedAt: Date, day: String, path: String?)] = [:]
@@ -215,6 +216,7 @@ final class SheetCache: ObservableObject {
         guard !path.isEmpty else { done?(nil, []); return }
         if !force, sheetLoading.contains(path) { return }
         sheetLoading.insert(path)
+        let edit = sheetEdits[path]
         let prevMtime = force ? nil : map[path]?.mtime
         let prevSheet = map[path]?.sheet
         BackgroundIO.sheetQueue.async {
@@ -224,6 +226,7 @@ final class SheetCache: ObservableObject {
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
                         self.sheetLoading.remove(path)
+                        guard self.sheetEdits[path] == edit else { return }
                         if var e = self.map[path] { e.checkedAt = Date(); self.map[path] = e }
                         self.versionsCache[path] = (Date(), versions)
                         done?(prevSheet, versions)
@@ -235,6 +238,7 @@ final class SheetCache: ObservableObject {
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     self.sheetLoading.remove(path)
+                    guard self.sheetEdits[path] == edit else { return }
                     let hadEntry = self.map[path] != nil
                     self.map[path] = (m ?? .distantPast, Date(), loaded)
                     self.versionsCache[path] = (Date(), versions)
@@ -252,22 +256,29 @@ final class SheetCache: ObservableObject {
         return true
     }
 
-    func saveAsync(_ s: MeetingSheet, to path: String, layBack raw: Data? = nil, done: @escaping @MainActor (Bool) -> Void) {
+    func writeAsync(_ s: MeetingSheet, to path: String, layBack raw: Data? = nil, keepPrevious: Bool = false,
+                    done: @escaping @MainActor (Bool, Data?) -> Void) {
+        sheetEdits[path, default: 0] += 1
+        let edit = sheetEdits[path]
         map[path] = (Date(), Date(), s)
         version += 1
         BackgroundIO.sheetQueue.async {
+            let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
+            let before = keepPrevious ? try? Data(contentsOf: url) : nil
             var ok = true
             do {
-                try MeetingSheetIO.save(s, to: path)
-                if let raw { try MeetingSheetIO.layBack(raw, to: path) }
+                try MeetingSheetIO.save(s, to: path, restoringUnknownKeysFrom: raw)
             } catch {
                 ok = false
             }
             let m = (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    if ok, let m { self.map[path] = (m, Date(), s) }
-                    done(ok)
+                    if self.sheetEdits[path] == edit {
+                        if ok, let m { self.map[path] = (m, Date(), s) }
+                        else { self.map.removeValue(forKey: path); self.version += 1 }
+                    }
+                    done(ok, before)
                 }
             }
         }

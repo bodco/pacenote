@@ -1148,11 +1148,13 @@ extension PrompterController {
                 // PB-164 (fix round 3): on ioQueue, in order with the window's other inbox lines
                 let inbox = args.inbox
                 ioQueue.async { appendLine(jsonLine(["kind": "context_correction", "text": text, "t": nowHMS()]), to: inbox) }
-                if let error = LivePrep.start(correction: text) {
-                    ioQueue.async { appendLine(jsonLine(["kind": "context_restore_agenda", "t": nowHMS()]), to: inbox) }
-                    push("window.toastMsg && window.toastMsg(" + jsString(L("liveprep.correctedNoPrep", ["error": error])) + ")")
-                } else {
-                    push("window.setPrep && window.setPrep({state:'running',progress:0})")
+                Task { @MainActor in
+                    if let error = await LivePrep.start(correction: text) {
+                        ioQueue.async { appendLine(jsonLine(["kind": "context_restore_agenda", "t": nowHMS()]), to: inbox) }
+                        push("window.toastMsg && window.toastMsg(" + jsString(L("liveprep.correctedNoPrep", ["error": error])) + ")")
+                    } else {
+                        push("window.setPrep && window.setPrep({state:'running',progress:0})")
+                    }
                 }
             }
         case "liveprep":
@@ -1165,7 +1167,11 @@ extension PrompterController {
                 else if (d["a"] as? String) == "open" {      // 0.10.1 (A4): the Meeting Sheet in live mode, no modal
                     if let e = LivePrep.openSheet() { push("window.toastMsg && window.toastMsg(" + jsString(e) + ")") }
                 }
-                else if let e = LivePrep.start() { push("window.toastMsg && window.toastMsg(" + jsString(e) + ")") }
+                else {
+                    Task { @MainActor in
+                        if let e = await LivePrep.start() { push("window.toastMsg && window.toastMsg(" + jsString(e) + ")") }
+                    }
+                }
             }
         case "shorter":
             // No engine change: a typed ask the tips engine answers as usual (the card says "Shorter").

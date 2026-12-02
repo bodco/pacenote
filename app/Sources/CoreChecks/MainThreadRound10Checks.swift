@@ -122,6 +122,17 @@ func mainThreadRound10PB164() {
         try? fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path)
         expect(kept.lastUsed == "project:northwind", "PB-164 r10 finding 3: a failed read keeps the last good registry")
         expect(offMain { ProjectRegistry.load(from: url) }.lastUsed == "project:orbit", "PB-164 r10 finding 3: then the new file is read")
+        // A File Provider replacement can temporarily make the same path disappear.
+        let away = url.appendingPathExtension("syncing")
+        do {
+            try fm.moveItem(at: url, to: away)
+            expect(offMain { ProjectRegistry.load(from: url) }.lastUsed == "project:orbit",
+                   "PB-164 r11: a missing projects file keeps the last good registry")
+            r2.lastUsed = "project:northwind"
+            try JSONEncoder().encode(r2).write(to: url, options: .atomic)
+            expect(offMain { ProjectRegistry.load(from: url) }.lastUsed == "project:northwind",
+                   "PB-164 r11: the registry retries after the file reappears")
+        } catch { expect(false, "PB-164 r11: set up a temporarily missing registry: \(error)") }
         // a half-synced file that does not decode, then the same bytes length repaired in place with the same stamp
         // (modification time, size, inode): the next read finds the projects
         ProjectRegistry.resetCache()

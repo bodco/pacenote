@@ -21,6 +21,7 @@ final class CallEngine {
     var appRoot: String { rawConfig.effectiveAppRoot(appSupport: AppPaths.support.path) }
     var statusPath: String { (appRoot as NSString).appendingPathComponent("state/status.json") }
     var isRunning: Bool { recorder?.isRunning ?? false }
+    var isFinalizing: Bool { !isRunning && poll?.isValid == true }
     /// 2026-10-27 (Up next): the id of the call being recorded (StartCallModel.id); preparations join only it.
     var currentCallID: UUID?
     /// 2026-10-28 (owner): the calendar event of the live call, so Up next and Home never show it twice.
@@ -267,6 +268,7 @@ final class CallEngine {
 
     /// PB-164 (fix round 8): the start's first step on the main thread: the usage event and the one-call check. No file.
     func beginOpen(request: [String: Any], resume: ResumableCall?) -> String? {
+        if isFinalizing { return L("tw.ending") }
         if resume == nil {      // PB-130: a continued call sends call_resumed, never a second call_started
             UsageLog.log("call_started", ["type": String(((request["call_type"] as? String) ?? "auto").prefix(20)),
                                           "sales": ((request["sales"] as? [String: Any])?["enabled"] as? Bool) ?? false,
@@ -400,12 +402,16 @@ final class CallEngine {
             guard self != nil else { t.invalidate(); return }
             guard !state.reading else { return }
             state.reading = true
+            let lastKnownFile = self?.lastFile
             Self.statusQueue.async {
+                let ended = !p.isRunning
                 let st = EngineStatus.load(path: path)
+                // A last known file is captured on main before the status read starts.
+                let saved = ended && (st.file ?? lastKnownFile).map { FileManager.default.fileExists(atPath: $0) } == true
                 DispatchQueue.main.async {
                     state.reading = false
                     guard let self, t.isValid, self.poll === t else { return }
-                    self.pollTick(t, st, state)
+                    self.pollTick(t, st, state, ended: ended, saved: saved)
                 }
             }
         }
@@ -415,7 +421,7 @@ final class CallEngine {
     /// PB-164 (fix round 8): one tick of the call's status poll, on the main thread, with the status read off it. Runs
     /// after the start, once a second while the recorder runs; the end of the call (its notes, quality and Notion steps)
     /// is handled here when the recorder has ended.
-    func pollTick(_ t: Timer, _ st: EngineStatus, _ p: CallPoll) {
+    func pollTick(_ t: Timer, _ st: EngineStatus, _ p: CallPoll, ended: Bool, saved: Bool) {
             if let f = st.file { self.lastFile = f }
             if let r = p.resume, p.accepted == nil, let n = st.resumedN, st.file != nil {
                 p.accepted = n
@@ -469,8 +475,9 @@ final class CallEngine {
                 self.sidecarRestarts += 1
                 self.startSidecar(file: file, status: st, fromStart: false)
             }
-            if !(self.recorder?.isRunning ?? false) {
+            if ended {
                 t.invalidate()
+                self.recorder = nil
                 self.meetingLock?.release(); self.meetingLock = nil      // PB-145: the meeting is free for another app
                 // PB-130: a Continue the recorder refused (or that never got going) recorded no part: no call_ended, no rebuild
                 let refused = p.resume != nil && p.accepted == nil
@@ -497,7 +504,6 @@ final class CallEngine {
                     return
                 }
                 let f = DateFormatter(); f.dateFormat = "HH:mm"
-                let saved = (st.file ?? self.lastFile).map { FileManager.default.fileExists(atPath: $0) } ?? false
                 let lines = prior + self.lastLines         // PB-130: a continued call counts every part
                 self.lastCall = ["tips_usd": (p.resume?.tipsUSD ?? 0) + self.liveSpent, "tips": (p.resume?.tips ?? 0) + self.liveTips,
                                  "lines": lines, "at": ISO8601DateFormatter().string(from: Date())]
@@ -1445,47 +1451,63 @@ final class CallEngine {
     /// 2026-10-26: the app was restarted during a call (an update), so it no longer owns the recorder.
     /// After End call, wait for the recorder to stop, then do what a normal end does: the Notion page
     /// (project config looked up by the call's slug) and the tips rating.
-    func finishOrphan(onDone: @escaping (String, Bool) -> Void) {
-        var waited = 0
+    func finishOrphan(onDone: @escaping (String, Bool, Int) -> Void) {
+        let deadline = ProcessInfo.processInfo.systemUptime + 60
+        var reading = false
+        let path = statusPath
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] t in
-            guard let self = self else { t.invalidate(); return }
-            waited += 1
-            let st = EngineStatus.load(path: self.statusPath)
-            guard st.state == "stopped" || waited > 60 else { return }
-            t.invalidate()
-            // PB-130: the recorder's own last write, before a dead recorder is marked stopped below (the part's end)
-            let written = (try? FileManager.default.attributesOfItem(atPath: self.statusPath))?[.modificationDate] as? Date
-            if st.state != "stopped" {
-                // QA 26.10: the recorder died without writing "stopped": mark it, or the menu shows a call forever.
-                if let d = FileManager.default.contents(atPath: self.statusPath),
-                   var o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
-                    let pid = (o["pid"] as? Int) ?? 0
-                    if pid <= 0 || kill(pid_t(pid), 0) != 0 {
-                        o["state"] = "stopped"
-                        if let out = try? JSONSerialization.data(withJSONObject: o, options: [.prettyPrinted]) {
-                            try? out.write(to: URL(fileURLWithPath: self.statusPath), options: .atomic)
+            guard let self else { t.invalidate(); return }
+            guard !reading else { return }
+            reading = true
+            let timedOut = ProcessInfo.processInfo.systemUptime > deadline
+            let lastKnownFile = self.lastFile
+            Self.statusQueue.async {
+                let st = EngineStatus.load(path: path)
+                guard st.state == "stopped" || timedOut else {
+                    DispatchQueue.main.async { reading = false }
+                    return
+                }
+                // PB-130: the recorder's own last write, before a dead recorder is marked stopped below (the part's end)
+                let written = (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
+                if st.state != "stopped" {
+                    // QA 26.10: the recorder died without writing "stopped": mark it, or the menu shows a call forever.
+                    if let d = FileManager.default.contents(atPath: path),
+                       var o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
+                        let pid = (o["pid"] as? Int) ?? 0
+                        if pid <= 0 || kill(pid_t(pid), 0) != 0 {
+                            o["state"] = "stopped"
+                            if let out = try? JSONSerialization.data(withJSONObject: o, options: [.prettyPrinted]) {
+                                try? out.write(to: URL(fileURLWithPath: path), options: .atomic)
+                            }
                         }
                     }
                 }
+                let file = st.file ?? lastKnownFile ?? ""
+                let saved = !file.isEmpty && FileManager.default.fileExists(atPath: file)
+                DispatchQueue.main.async {
+                    t.invalidate()
+                    self.publishOrphanEnd(st, file: file, saved: saved, written: written)
+                    onDone(file, saved, st.lines)
+                }
             }
-            let file = st.file ?? self.lastFile ?? ""
-            let saved = !file.isEmpty && FileManager.default.fileExists(atPath: file)
-            if self.projectConfig.isEmpty, let slug = st.slug {
-                let reg = ProjectRegistry.load(from: AppPaths.projects)
-                self.projectConfig = reg.projects.first { $0.slug == slug }?.config ?? ""
-            }
-            let api = ProjectRegistry.load(from: AppPaths.projects).projects.first { $0.slug == st.slug }?.apiAllowed ?? true
-            if saved { self.writeQuality(file: file, after: nil, facts: []) }     // PB-91: the call facts died with the old app
-            if saved, st.resumedN != nil {      // PB-130: an orphaned continued part runs the second end, never the normal chain
-                MainActor.assumeIsolated { self.orphanPartEnded(file: file, status: st, apiAllowed: api, statusWritten: written) }
-            } else if saved && api {
-                self.writeToNotion(file: file, lines: st.lines > 0 ? st.lines : nil)
-                self.runJudge(file: file)
-                self.notionTasksAfterCall(file: file)
-            } else if saved {
-                self.runJudge(file: file, why: "no_route")     // PB-92: AI off for the project, only the skip is written
-            }
-            onDone(file, saved)
+        }
+    }
+
+    private func publishOrphanEnd(_ st: EngineStatus, file: String, saved: Bool, written: Date?) {
+        if self.projectConfig.isEmpty, let slug = st.slug {
+            let reg = ProjectRegistry.load(from: AppPaths.projects)
+            self.projectConfig = reg.projects.first { $0.slug == slug }?.config ?? ""
+        }
+        let api = ProjectRegistry.load(from: AppPaths.projects).projects.first { $0.slug == st.slug }?.apiAllowed ?? true
+        if saved { self.writeQuality(file: file, after: nil, facts: []) }     // PB-91: the call facts died with the old app
+        if saved, st.resumedN != nil {      // PB-130: an orphaned continued part runs the second end, never the normal chain
+            MainActor.assumeIsolated { self.orphanPartEnded(file: file, status: st, apiAllowed: api, statusWritten: written) }
+        } else if saved && api {
+            self.writeToNotion(file: file, lines: st.lines > 0 ? st.lines : nil)
+            self.runJudge(file: file)
+            self.notionTasksAfterCall(file: file)
+        } else if saved {
+            self.runJudge(file: file, why: "no_route")     // PB-92: AI off for the project, only the skip is written
         }
     }
 
@@ -1601,17 +1623,23 @@ final class CallEngine {
         }
     }
 
-    func stop() {
+    func stop(done: (@MainActor () -> Void)? = nil) {
         stopAt = Date()
-        AppLog.app("call: End call pressed (state \(EngineStatus.load(path: statusPath).state))")
         lastCallSummary = ""
-        let control = (appRoot as NSString).appendingPathComponent("control")
-        FileManager.default.createFile(atPath: (control as NSString).appendingPathComponent("stop"), contents: Data())
-        // 0.24.1 (F6): End call while the speech model is still loading stops at once (the recorder reads the stop file
-        // only after the load: the first outside user waited minutes on "Ending…"). Nothing was recorded yet anyway.
-        if EngineStatus.load(path: statusPath).state == "loading_model", let r = recorder, r.isRunning {
-            AppLog.app("call: stopped during the model load")
-            r.terminate()
+        let status = statusPath
+        let stopFile = (appRoot as NSString).appendingPathComponent("control/stop")
+        let process = recorder
+        Self.statusQueue.async {
+            defer { if let done { DispatchQueue.main.async { done() } } }
+            let state = EngineStatus.load(path: status).state
+            AppLog.app("call: End call pressed (state \(state))")
+            if let process, !process.isRunning { return }
+            FileManager.default.createFile(atPath: stopFile, contents: Data())
+            // The recorder does not read its stop file until the speech model is loaded.
+            if state == "loading_model", let process, process.isRunning {
+                AppLog.app("call: stopped during the model load")
+                process.terminate()
+            }
         }
     }
 

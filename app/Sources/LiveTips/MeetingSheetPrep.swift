@@ -330,13 +330,13 @@ struct SheetQuickView: View {
                 if draft.live {
                     // 0.10.1 (A4): the old one-click run stays, as the second action
                     Button(L("sheet.ui.live.same")) {
-                        if let e = LivePrep.start() { draft.note = e } else { SheetPrepWindow.close(m) }
+                        Task { if let e = await LivePrep.start() { draft.note = e } else { SheetPrepWindow.close(m) } }
                     }.buttonStyle(.pnSecondary).help(L("sheet.ui.live.sameHelp"))
                 } else {
                     Button { startCall() } label: { CallStartLabel(title: L("sheet.ui.startWithout"), busy: callStart.starting != nil) }
                         .buttonStyle(.pnSecondary).disabled(ready.blocked || callStart.starting != nil)
                 }
-                Button(L("sheet.ui.quick.prepareBrief", ["n": "\(draft.estimateSeconds)"])) { if let e = draft.build() { draft.note = e } }
+                Button(L("sheet.ui.quick.prepareBrief", ["n": "\(draft.estimateSeconds)"])) { Task { if let e = await draft.build() { draft.note = e } } }
                     .buttonStyle(.pnPrimary).keyboardShortcut(.defaultAction).disabled(routeProblem != nil || draft.checking)
             }
         }
@@ -730,7 +730,7 @@ struct SheetExpertView: View {
         case 3: Button(nextLabel("sheet.ui.next.size")) { draft.step = 4; draft.checkSize() }.buttonStyle(.pnPrimary).keyboardShortcut(.defaultAction)
         default:
             Button(nextLabel("sheet.ui.build")) {
-                if let e = draft.build() { draft.note = e } else { draft.step = 5 }
+                Task { if let e = await draft.build() { draft.note = e } else { draft.step = 5 } }
             }
             .buttonStyle(.pnPrimary).keyboardShortcut(.defaultAction)
             .disabled(draft.size?.state == .tooMuch && draft.plan.isEmpty || SheetRoutes.problem(draft.route) != nil)

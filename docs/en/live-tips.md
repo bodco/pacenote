@@ -4079,6 +4079,10 @@ Writing a line to `logs/app.log` finds the log folder in the background too. A `
 a moment (a cloud folder still syncing it) keeps the last projects shown and is read again on the next refresh, instead
 of hiding every project until the file changes. Transcribe waits for a call from the moment it starts, also while the
 start still prepares in the background.
+End call writes the stop signal and checks for the transcript in the background. Prepare again reads the current
+transcript path and agenda in the background, as do call-page agenda saves and opening the Transcribe log.
+A Meeting Sheet refresh keeps newer edits visible while they are being saved.
+If the project registry is temporarily unreadable or missing, Pacenote keeps the last good copy and retries.
 
 **A participant's voice is named right away.** When a voice matches a person in the voice library closely (cosine
 0.72 or more, clearly ahead of the next person) and that person is a participant of this call (Start call or the
