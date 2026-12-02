@@ -149,14 +149,29 @@ final class CallSyncService: ObservableObject {
         let orgs = me.orgs.filter { $0.orgProjects }
         guard !orgs.isEmpty else { return }
         let email = PacenoteAccount.shared.session?.email ?? ""
-        var cursors = ((try? Data(contentsOf: cursorsPath)).flatMap { try? JSONDecoder().decode([String: String].self, from: $0) }) ?? [:]
-        var byID: [String: String] = [:]            // the server's call id -> the transcript on this Mac
-        for r in CallHistory.shared.records {
-            guard let st = CallSync.State.load(CallSync.statePath(transcript: r.file)), !st.callID.isEmpty, !st.removed,
-                  !st.deletedElsewhere else { continue }
-            byID[st.callID.lowercased()] = r.file
-        }
-        var merged = 0, allOK = true
+        // PB-164 (fix round 5): the cursors and every call state are read off the main thread. A state that cannot be
+        // read now hides its call id, so no cursor moves this pull (a colleague's change to that call comes next time).
+        let files = CallHistory.shared.records.map(\.file), cursorsURL = cursorsPath
+        let (loaded, byID, unreadable) = await Task.detached(priority: .utility) { () -> ([String: String], [String: String], Bool) in
+            let cur = ((try? Data(contentsOf: cursorsURL)).flatMap { try? JSONDecoder().decode([String: String].self, from: $0) }) ?? [:]
+            var ids: [String: String] = [:], bad = false   // the server's call id -> the transcript on this Mac
+            for f in files {
+                let sp = CallSync.statePath(transcript: f)
+                switch CallSync.State.read(sp) {
+                case .failed:
+                    // not readable now (a cloud folder syncing it): hold the cursors. A file that reads but never
+                    // decodes is damaged and would hold them forever, so it does not.
+                    if (try? Data(contentsOf: URL(fileURLWithPath: sp))) == nil { bad = true }
+                case .missing: break
+                case .state(let st):
+                    guard !st.callID.isEmpty, !st.removed, !st.deletedElsewhere else { continue }
+                    ids[st.callID.lowercased()] = f
+                }
+            }
+            return (cur, ids, bad)
+        }.value
+        var cursors = loaded
+        var merged = 0, allOK = !unreadable
         let t0 = Date()
         defer {   // S5: perf sync_pull, every organization read
             AnalyticsTracker.shared.perf("sync_pull", ms: Int(Date().timeIntervalSince(t0) * 1000), provider: "pacenote", ok: allOK)
@@ -179,9 +194,12 @@ final class CallSyncService: ObservableObject {
                 case .none: ok = false
                 }
             }
-            if ok { cursors[key] = cursor }
+            if ok && !unreadable { cursors[key] = cursor }
         }
-        if let d = try? JSONEncoder().encode(cursors) { try? d.write(to: cursorsPath, options: .atomic) }
+        let toWrite = cursors
+        await Task.detached(priority: .utility) {
+            if let d = try? JSONEncoder().encode(toWrite) { try? d.write(to: cursorsURL, options: .atomic) }
+        }.value
         if merged > 0 { UsageLog.log("sync_pull", ["items": merged]) }
     }
 
@@ -190,15 +208,16 @@ final class CallSyncService: ObservableObject {
         guard !running.contains(t) else { return nil }
         let path = CallSync.statePath(transcript: t)
         // PB-164 (fix round 4): not readable now: try again next pull (the cursor does not move past this call)
-        switch CallSync.State.read(path) {
+        switch await onStateQueue({ CallSync.State.read(path) }) {
         case .failed: return nil
         case .missing: return 0
         case .state(let s): if s.callID.isEmpty { return 0 }
         }
+        guard !running.contains(t) else { return nil }   // a sync may have started while the state was read
         running.insert(t)
         defer { running.remove(t); if syncAgain.remove(t) != nil { sync(t) } }
         do {
-            guard var st = CallSync.State.load(path) else { return nil }
+            guard var st = await onStateQueue({ CallSync.State.load(path) }) else { return nil }
             let started = st
             let (d, c) = try await PacenoteAccount.shared.api("GET", "/v1/calls/" + st.callID + CallSync.orgQuery(orgID))
             if c == 404 || c == 410 { return 0 }          // gone: the next PUT says so
@@ -410,7 +429,14 @@ final class CallSyncService: ObservableObject {
     /// is never sent again by itself. Returns the error to show, nil when done.
     func deleteFromServer(_ t: String) async -> String? {
         let path = CallSync.statePath(transcript: t)
-        guard let st = CallSync.State.load(path), CallSync.canDelete(st), !running.contains(t) else { return nil }
+        guard !running.contains(t) else { return nil }
+        // PB-164 (fix round 5): read off the main thread; an unreadable state is an error to show, never a quiet "done"
+        let st: CallSync.State
+        switch await onStateQueue({ CallSync.State.read(path) }) {
+        case .failed, .missing: return L("sync.readFailed")
+        case .state(let s): st = s
+        }
+        guard CallSync.canDelete(st), !running.contains(t) else { return nil }
         running.insert(t)
         defer { running.remove(t); if syncAgain.remove(t) != nil { sync(t) } }
         do {
@@ -605,11 +631,15 @@ final class CallSyncService: ObservableObject {
             }
         } catch { return (q, error.localizedDescription) }
         // the Mac follows: the project's calls on the server now belong to the target
-        for r in CallHistory.shared.records where (CallLayout.liveFolder(of: r.file) as NSString).deletingLastPathComponent == p.root {
-            let path = CallSync.statePath(transcript: r.file)
-            guard var st = CallSync.State.load(path), !st.callID.isEmpty || !st.orgID.isEmpty else { continue }
-            st.orgID = target; st.error = ""
-            st.save(path)
+        // PB-164 (fix round 5): read and written on the state queue, off the main thread
+        let paths = CallHistory.shared.records.filter { (CallLayout.liveFolder(of: $0.file) as NSString).deletingLastPathComponent == p.root }
+            .map { CallSync.statePath(transcript: $0.file) }
+        await onStateQueue {
+            for path in paths {
+                guard var st = CallSync.State.load(path), !st.callID.isEmpty || !st.orgID.isEmpty else { continue }
+                st.orgID = target; st.error = ""
+                st.save(path)
+            }
         }
         q.orgID = target
         if q.linkedToOrgProject && q.orgProjectOrg != target { q.orgProjectID = ""; q.orgProjectOrg = ""; q.orgProjectName = "" }

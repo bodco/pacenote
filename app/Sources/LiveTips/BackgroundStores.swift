@@ -33,11 +33,18 @@ final class AppConfigStore: ObservableObject {
         if cfg != config { config = cfg }
     }
 
+    /// PB-164 (fix round 5): a config read in the background is published only if no save happened since the read
+    /// began; a save publishes its own config through `onSave`.
+    func apply(_ cfg: AppConfig, generation: Int) {
+        guard AppConfig.isCurrent(generation, for: AppPaths.config) else { return }
+        apply(cfg)
+    }
+
     /// Reads `AppConfig` on the background poll queue and publishes any change.
     func refreshInBackground() {
         BackgroundIO.pollQueue.async {
-            let cfg = AppConfig.load(from: AppPaths.config)
-            DispatchQueue.main.async { MainActor.assumeIsolated { self.apply(cfg) } }
+            let (cfg, gen) = AppConfig.loadVersioned(from: AppPaths.config)
+            DispatchQueue.main.async { MainActor.assumeIsolated { self.apply(cfg, generation: gen) } }
         }
     }
 }
@@ -67,8 +74,10 @@ final class ProjectRegistryStore: ObservableObject {
 
     func refreshInBackground() {
         BackgroundIO.pollQueue.async {
-            let reg = ProjectRegistry.load(from: AppPaths.projects)
-            DispatchQueue.main.async { MainActor.assumeIsolated { self.apply(reg) } }
+            let (reg, gen) = ProjectRegistry.loadVersioned(from: AppPaths.projects)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { if ProjectRegistry.isCurrent(gen, for: AppPaths.projects) { self.apply(reg) } }
+            }
         }
     }
 }
@@ -247,8 +256,8 @@ final class LiveStatusStore: ObservableObject {
 
         BackgroundIO.pollQueue.async {
             let fm = FileManager.default
-            let cfg = AppConfig.load(from: AppPaths.config)
-            let reg = ProjectRegistry.load(from: AppPaths.projects)
+            let (cfg, cfgGen) = AppConfig.loadVersioned(from: AppPaths.config)
+            let (reg, regGen) = ProjectRegistry.loadVersioned(from: AppPaths.projects)
             let appRoot = cfg.effectiveAppRoot(appSupport: AppPaths.support.path)
             let stateDir = (appRoot as NSString).appendingPathComponent("state")
 
@@ -333,8 +342,8 @@ final class LiveStatusStore: ObservableObject {
                         self.lastSlowCheck = Date()
                         self.lastMirrorWorkRoot = cfg.workRoot
                     }
-                    AppConfigStore.shared.apply(cfg)
-                    ProjectRegistryStore.shared.apply(reg)
+                    AppConfigStore.shared.apply(cfg, generation: cfgGen)
+                    if ProjectRegistry.isCurrent(regGen, for: AppPaths.projects) { ProjectRegistryStore.shared.apply(reg) }
                     self.status = st
                     self.isLive = live
                     self.monthSpent = month

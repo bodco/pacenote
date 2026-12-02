@@ -445,6 +445,36 @@ func mainThreadFileIOPB164() {
         }
         let syncCode = extractMainThreadCode(in: svc, from: "func sync(_ t: String) {")
         expect(syncCode.contains("syncAgain.insert(t)"), "PB-164 r3: a sync asked for during a sync is kept for later")
+
+        // PB-164 fix round 5: the Transcribe result opens only once the transcript and speakers are read
+        let trSrc = readSource("TranscribeWindow.swift")
+        if let a = trSrc.range(of: "guard read else { throw"), let b = trSrc.range(of: "phase = .result") {
+            expect(a.upperBound <= b.lowerBound, "PB-164 r5: Transcribe reads the result before showing it")
+        } else { expect(false, "PB-164 r5: Transcribe awaits load() and then shows the result") }
+        let trLoad = extractMainThreadCode(in: trSrc, from: "func load() async -> Bool {")
+        expect(!trLoad.contains("String(contentsOf") && !trLoad.contains("FileManager.default"),
+               "PB-164 r5: Transcribe load reads its files off the main thread")
+        expect(!trLoad.contains("DispatchQueue.main.async"), "PB-164 r5: Transcribe load publishes before it returns")
+        // Delete from server: read off the main thread, an unreadable state is shown as an error
+        let del = extractMainThreadCode(in: svc, from: "func deleteFromServer(_ t: String) async -> String?")
+        expect(!del.contains("State.load("), "PB-164 r5: deleteFromServer does not read the state on the main thread")
+        expect(del.contains("case .failed, .missing: return L(\"sync.readFailed\")"), "PB-164 r5: deleteFromServer reports an unreadable state")
+        // pull: an unreadable call state keeps every cursor where it was
+        let pull = extractMainThreadCode(in: svc, from: "private func runPull() async {")
+        expect(pull.contains("if ok && !unreadable { cursors[key] = cursor }"), "PB-164 r5: an unreadable state holds the pull cursors")
+        let mergeCode = extractMainThreadCode(in: svc, from: "private func merge(_ t: String, orgID: String")
+        expect(mergeCode.components(separatedBy: "running.contains(t)").count == 3,
+               "PB-164 r5: merge checks for a running sync again after reading the state")
+        expect(readSource("BackgroundStores.swift").contains("AppConfigStore.shared.apply(cfg, generation: cfgGen)"),
+               "PB-164 r5: the poll publishes the config only when no save happened since its read")
+        expect(!pull.contains("State.load(") && !pull.contains("Data(contentsOf: cursorsPath)"),
+               "PB-164 r5: the pull reads states and cursors off the main thread")
+        for lang in ["en", "uk"] {
+            let p = liveTipsDir.deletingLastPathComponent().deletingLastPathComponent()
+                .appendingPathComponent("Resources/i18n/\(lang).json").path
+            let text = (try? String(contentsOfFile: p, encoding: .utf8)) ?? ""
+            expect(text.contains("\"sync.readFailed\""), "PB-164 r5: sync.readFailed in \(lang).json")
+        }
     }
     }
 
@@ -649,6 +679,37 @@ func mainThreadFileIOPB164() {
         expect(push.contains("CallSync.mayKeepSending(path, isPrivate: sentPrivate)"), "PB-164 r4: push's check reads the state on disk")
         expect(push.contains("if self.stateGen[t, default: 0] == gen { return true }"),
                "PB-164 r4: a toggle made while the check reads is checked again behind its write")
+    }
+
+    // 14. PB-164 fix round 5: one decode per config.json version under parallel readers; a read that began before a
+    // save is never published over it
+    do {
+        AppConfig.resetCache()
+        defer { AppConfig.resetCache() }
+        let url = tmp.appendingPathComponent("config-r5.json")
+        var c = AppConfig(); c.workRoot = "/tmp/example-r5"
+        try! JSONEncoder().encode(c).write(to: url, options: .atomic)
+        let group = DispatchGroup()
+        for _ in 0..<12 {
+            group.enter()
+            DispatchQueue.global(qos: .userInitiated).async { _ = AppConfig.load(from: url); group.leave() }
+        }
+        group.wait()
+        expect(AppConfig.decodeCount == 1, "PB-164 r5: 12 parallel loads of one version decode once (got \(AppConfig.decodeCount))")
+        let (old, gen) = AppConfig.loadVersioned(from: url)
+        expect(AppConfig.isCurrent(gen, for: url), "PB-164 r5: a fresh read is current")
+        var saved = old; saved.uiLanguage = "uk"
+        try! saved.save(to: url)
+        expect(!AppConfig.isCurrent(gen, for: url), "PB-164 r5: a read from before a save is stale after it")
+        let (now, gen2) = AppConfig.loadVersioned(from: url)
+        expect(now.uiLanguage == "uk" && AppConfig.isCurrent(gen2, for: url), "PB-164 r5: a read after the save is current and has it")
+        ProjectRegistry.resetCache()
+        defer { ProjectRegistry.resetCache() }
+        let rURL = tmp.appendingPathComponent("projects-r5.json")
+        try! ProjectRegistry().save(to: rURL)
+        let (_, rGen) = ProjectRegistry.loadVersioned(from: rURL)
+        try! ProjectRegistry().save(to: rURL)
+        expect(!ProjectRegistry.isCurrent(rGen, for: rURL), "PB-164 r5: a registry read from before a save is stale after it")
     }
 
     // 7. Micro-benchmark: AppConfig load (uncached vs cached) & 20-meeting call page switch (disk vs cached model)

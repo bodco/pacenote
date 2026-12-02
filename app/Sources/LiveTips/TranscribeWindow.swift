@@ -181,7 +181,12 @@ final class TranscribeModel: ObservableObject {
                     if isLink { try? FileManager.default.removeItem(at: input) }
                 }.value
                 md = out
-                load()
+                // PB-164 (fix round 5): the result opens only on a transcript that was read; a cancel or a reset
+                // during the read does not land on it
+                let read = await load()
+                try Task.checkCancellation()
+                guard md == out else { pruneCache(); return }
+                guard read else { throw Self.err(L("tr.failed")) }
                 phase = .result
                 // S5: perf transcribe_minute, the wall time per minute of sound (the whole run, download and speakers included)
                 let audioMin = stage >= 2 ? totalS / 60 : 0, ms = Date().timeIntervalSince(started) * 1000
@@ -313,56 +318,60 @@ final class TranscribeModel: ObservableObject {
 
     nonisolated static let tagged = try! NSRegularExpression(pattern: "^\\[(\\d\\d:\\d\\d:\\d\\d)\\] (.+?) \\[(S\\d+)\\] \\((\\w+)\\): (.*)$")
 
-    func load() {
-        guard let md = md else { return }
+    /// PB-164 (fix round 5): reads the transcript and its speakers off the main thread and publishes both before
+    /// returning, so the result screen and its exports never open on an empty transcript.
+    /// False when the transcript could not be read (or another one was opened meanwhile).
+    @discardableResult
+    func load() async -> Bool {
+        guard let md = md else { return false }
         let audioURL = audio
-        BackgroundIO.workQueue.async { [weak self] in
-            guard let text = try? String(contentsOf: md, encoding: .utf8) else { return }
-            var out: [Line] = []
-            for (i, raw) in text.split(separator: "\n").enumerated() {
-                let s = String(raw)
-                guard let m = Self.tagged.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) else { continue }
-                func g(_ k: Int) -> String { Range(m.range(at: k), in: s).map { String(s[$0]) } ?? "" }
-                out.append(Line(id: i, t: g(1), sid: g(3), lang: g(4), text: g(5)))
-            }
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    guard let self, self.md == md else { return }
-                    self.lines = out
-                    self.loadSpeakers()
-                    if let a = audioURL { self.player.replaceCurrentItem(with: AVPlayerItem(url: a)) }
-                }
-            }
+        let read = await Task.detached(priority: .userInitiated) { (Self.readLines(md), Self.readSpeakers(md)) }.value
+        guard self.md == md, let read0 = read.0 else { return false }
+        lines = read0
+        if let sp = read.1 { overrides = sp.ov; merged = sp.mg; speakers = sp.list }
+        if let a = audioURL { player.replaceCurrentItem(with: AVPlayerItem(url: a)) }
+        return true
+    }
+
+    nonisolated static func readLines(_ md: URL) -> [Line]? {
+        guard let text = try? String(contentsOf: md, encoding: .utf8) else { return nil }
+        var out: [Line] = []
+        for (i, raw) in text.split(separator: "\n").enumerated() {
+            let s = String(raw)
+            guard let m = tagged.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) else { continue }
+            func g(_ k: Int) -> String { Range(m.range(at: k), in: s).map { String(s[$0]) } ?? "" }
+            out.append(Line(id: i, t: g(1), sid: g(3), lang: g(4), text: g(5)))
         }
+        return out
     }
 
     func loadSpeakers() {
         guard let md = md else { return }
-        let spPath = Self.sp(md).path
-        BackgroundIO.workQueue.async { [weak self] in
-            guard let d = FileManager.default.contents(atPath: spPath),
-                  let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return }
-            let ov = (o["overrides"] as? [String: String]) ?? [:]
-            let mg = (o["merged"] as? [String: String]) ?? [:]
-            let rem = (o["remember"] as? [String: Bool]) ?? [:]
-            let cl = (o["clusters"] as? [String: [String: Any]]) ?? [:]
-            let list = cl.keys.sorted { (Int($0.dropFirst()) ?? 0) < (Int($1.dropFirst()) ?? 0) }.filter { mg[$0] == nil }.map { sid in
-                let c = cl[sid] ?? [:]
-                let smp = c["sample"] as? [String: Double]
-                return Speaker(id: sid, name: c["name"] as? String, seconds: c["seconds"] as? Double ?? 0, how: c["how"] as? String,
-                               score: c["score"] as? Double, firstQuote: ((c["first_quote"] as? [String: Any])?["text"] as? String) ?? ((c["last_quote"] as? [String: Any])?["text"] as? String) ?? "",
-                               suggestions: ((c["suggestions"] as? [[String: Any]]) ?? []).compactMap { x in (x["name"] as? String).map { ($0, x["score"] as? Double ?? 0) } },
-                               sample: smp.flatMap { s in s["start"].map { ($0, s["end"] ?? $0 + 5) } }, side: c["side"] as? String, remember: rem[sid] ?? true)
-            }
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    guard let self, self.md == md else { return }
-                    self.overrides = ov
-                    self.merged = mg
-                    self.speakers = list
-                }
-            }
+        Task {
+            let sp = await Task.detached(priority: .userInitiated) { Self.readSpeakers(md) }.value
+            guard let sp, self.md == md else { return }
+            overrides = sp.ov; merged = sp.mg; speakers = sp.list
         }
+    }
+
+    struct SpeakersFile { let ov: [String: String]; let mg: [String: String]; let list: [Speaker] }
+
+    nonisolated static func readSpeakers(_ md: URL) -> SpeakersFile? {
+        guard let d = FileManager.default.contents(atPath: sp(md).path),
+              let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return nil }
+        let ov = (o["overrides"] as? [String: String]) ?? [:]
+        let mg = (o["merged"] as? [String: String]) ?? [:]
+        let rem = (o["remember"] as? [String: Bool]) ?? [:]
+        let cl = (o["clusters"] as? [String: [String: Any]]) ?? [:]
+        let list = cl.keys.sorted { (Int($0.dropFirst()) ?? 0) < (Int($1.dropFirst()) ?? 0) }.filter { mg[$0] == nil }.map { sid in
+            let c = cl[sid] ?? [:]
+            let smp = c["sample"] as? [String: Double]
+            return Speaker(id: sid, name: c["name"] as? String, seconds: c["seconds"] as? Double ?? 0, how: c["how"] as? String,
+                           score: c["score"] as? Double, firstQuote: ((c["first_quote"] as? [String: Any])?["text"] as? String) ?? ((c["last_quote"] as? [String: Any])?["text"] as? String) ?? "",
+                           suggestions: ((c["suggestions"] as? [[String: Any]]) ?? []).compactMap { x in (x["name"] as? String).map { ($0, x["score"] as? Double ?? 0) } },
+                           sample: smp.flatMap { s in s["start"].map { ($0, s["end"] ?? $0 + 5) } }, side: c["side"] as? String, remember: rem[sid] ?? true)
+        }
+        return SpeakersFile(ov: ov, mg: mg, list: list)
     }
 
     nonisolated static func sp(_ md: URL) -> URL { md.deletingPathExtension().appendingPathExtension("speakers.json") }

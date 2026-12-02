@@ -177,6 +177,8 @@ public struct ProjectRegistry: Codable, Equatable {
         struct Entry { var stamp: FileStamp?; var registry: ProjectRegistry }
         let lock = NSLock()
         var entries: [String: Entry] = [:]
+        /// PB-164 (fix round 5): bumped by every save, as in AppConfig
+        var generations: [String: Int] = [:]
         var decodes = 0
     }
     private static let cache = RegistryCache()
@@ -189,7 +191,22 @@ public struct ProjectRegistry: Codable, Equatable {
     public static func resetCache() {
         cache.lock.lock(); defer { cache.lock.unlock() }
         cache.entries.removeAll()
+        cache.generations.removeAll()
         cache.decodes = 0
+    }
+
+    /// PB-164 (fix round 5): how many saves `url` has had; a background read publishes only while it is unchanged.
+    public static func generation(for url: URL) -> Int {
+        let key = url.standardizedFileURL.path
+        cache.lock.lock(); defer { cache.lock.unlock() }
+        return cache.generations[key] ?? 0
+    }
+
+    public static func isCurrent(_ generation: Int, for url: URL) -> Bool { Self.generation(for: url) == generation }
+
+    public static func loadVersioned(from url: URL) -> (registry: ProjectRegistry, generation: Int) {
+        let gen = generation(for: url)
+        return (load(from: url), gen)
     }
 
     /// Pure in-memory read of the last loaded/saved registry for `url` (no file system access).
@@ -203,6 +220,7 @@ public struct ProjectRegistry: Codable, Equatable {
         let key = url.standardizedFileURL.path
         let stamp = FileStamp.of(path: key)
         cache.lock.lock()
+        let startGen = cache.generations[key] ?? 0
         if let entry = cache.entries[key], entry.stamp == stamp {
             cache.lock.unlock()
             return entry.registry
@@ -218,10 +236,11 @@ public struct ProjectRegistry: Codable, Equatable {
             empty.addDefaultWorkspace(support: url.deletingLastPathComponent().path)
             result = empty
         }
-        cache.lock.lock()
+        cache.lock.lock(); defer { cache.lock.unlock() }
         if stamp != nil { cache.decodes += 1 }
+        // a save landed while this read ran: keep the saved registry
+        if (cache.generations[key] ?? 0) != startGen, let saved = cache.entries[key] { return saved.registry }
         cache.entries[key] = RegistryCache.Entry(stamp: stamp, registry: result)
-        cache.lock.unlock()
         return result
     }
 
@@ -246,6 +265,7 @@ public struct ProjectRegistry: Codable, Equatable {
         let stamp = FileStamp.of(path: key)
         Self.cache.lock.lock()
         Self.cache.entries[key] = RegistryCache.Entry(stamp: stamp, registry: cachedCopy)
+        Self.cache.generations[key, default: 0] += 1
         Self.cache.lock.unlock()
         Self.onSave?(url, cachedCopy)
     }

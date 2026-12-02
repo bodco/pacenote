@@ -499,7 +499,11 @@ public struct AppConfig: Codable, Equatable {
     private final class ConfigCache: @unchecked Sendable {
         struct Entry { var stamp: FileStamp?; var config: AppConfig }
         let lock = NSLock()
+        /// PB-164 (fix round 5): one reader at a time decodes a file version; the next reader finds it in `entries`.
+        let loadLock = NSLock()
         var entries: [String: Entry] = [:]
+        /// Bumped by every save: a read that started before a save never replaces what the save stored.
+        var generations: [String: Int] = [:]
         var decodes = 0
     }
     private static let cache = ConfigCache()
@@ -513,7 +517,24 @@ public struct AppConfig: Codable, Equatable {
     public static func resetCache() {
         cache.lock.lock(); defer { cache.lock.unlock() }
         cache.entries.removeAll()
+        cache.generations.removeAll()
         cache.decodes = 0
+    }
+
+    /// PB-164 (fix round 5): how many saves `url` has had in this process. A background read takes it before reading
+    /// and publishes its result only while it is unchanged (`isCurrent`), so a slow poll never undoes a Settings save.
+    public static func generation(for url: URL) -> Int {
+        let key = url.standardizedFileURL.path
+        cache.lock.lock(); defer { cache.lock.unlock() }
+        return cache.generations[key] ?? 0
+    }
+
+    public static func isCurrent(_ generation: Int, for url: URL) -> Bool { Self.generation(for: url) == generation }
+
+    /// A read for publishing: the config and the save generation it is valid for.
+    public static func loadVersioned(from url: URL) -> (config: AppConfig, generation: Int) {
+        let gen = generation(for: url)
+        return (load(from: url), gen)
     }
 
     /// Pure in-memory read of the last loaded/saved config for `url` (no file system access).
@@ -525,7 +546,7 @@ public struct AppConfig: Codable, Equatable {
 
     public static func load(from url: URL) -> AppConfig {
         let key = url.standardizedFileURL.path
-        let stamp: FileStamp?
+        var stamp: FileStamp?
         switch FileStamp.probe(path: key) {
         case .stamp(let s): stamp = s
         case .missing: stamp = nil
@@ -536,6 +557,21 @@ public struct AppConfig: Codable, Equatable {
             return cache.entries[key]?.config ?? AppConfig()
         }
         cache.lock.lock()
+        if let entry = cache.entries[key], entry.stamp == stamp {
+            cache.lock.unlock()
+            return entry.config
+        }
+        cache.lock.unlock()
+        // PB-164 (fix round 5): readers of the same version wait for the one decoding it instead of decoding it again
+        cache.loadLock.lock(); defer { cache.loadLock.unlock() }
+        // look again: the reader before this one may have stored a newer version while this one waited
+        switch FileStamp.probe(path: key) {
+        case .stamp(let s): stamp = s
+        case .missing: stamp = nil
+        case .failed: break
+        }
+        cache.lock.lock()
+        let startGen = cache.generations[key] ?? 0
         if let entry = cache.entries[key], entry.stamp == stamp {
             cache.lock.unlock()
             return entry.config
@@ -556,10 +592,11 @@ public struct AppConfig: Codable, Equatable {
         } else {
             decoded = AppConfig()
         }
-        cache.lock.lock()
+        cache.lock.lock(); defer { cache.lock.unlock() }
         if stamp != nil { cache.decodes += 1 }
+        // a save landed while this read ran: the save's config is newer, keep it and return it
+        if (cache.generations[key] ?? 0) != startGen, let saved = cache.entries[key] { return saved.config }
         cache.entries[key] = ConfigCache.Entry(stamp: stamp, config: decoded)
-        cache.lock.unlock()
         return decoded
     }
 
@@ -572,6 +609,7 @@ public struct AppConfig: Codable, Equatable {
         let stamp = FileStamp.of(path: key)
         Self.cache.lock.lock()
         Self.cache.entries[key] = ConfigCache.Entry(stamp: stamp, config: self)
+        Self.cache.generations[key, default: 0] += 1
         Self.cache.lock.unlock()
         Self.onSave?(url, self)
     }

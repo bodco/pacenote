@@ -4044,7 +4044,9 @@ custom blocks. Sending a call to the Pacenote server checks Private and Don't sy
 of them changed while the call was being sent, the sending stops and the call goes again with the new choice (or not
 at all with Don't sync on). If the call's sync file is
 there but cannot be read (a cloud folder still syncing it), the call is not sent and the file is not changed; it goes
-the next time it can be read.
+the next time it can be read. **Delete from server…** on such a call shows an error instead of quietly doing
+nothing, and receiving colleagues' changes waits until every call's sync file can be read again. A Transcribe result
+opens once its transcript and speakers are read, so its exports never start from an empty page.
 
 **A participant's voice is named right away.** When a voice matches a person in the voice library closely (cosine
 0.72 or more, clearly ahead of the next person) and that person is a participant of this call (Start call or the
