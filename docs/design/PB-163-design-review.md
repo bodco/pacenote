@@ -3,6 +3,8 @@
 Task: a never-started call is no longer Up next after its end time; it shows as Missed in Recent calls; a prep failure names its reason.
 
 ## Screenshots
+Round 2 re-check (gate `gate-dispatch-2026-12-02-PB-163-r2-dev-1925`, sha 9663886): steps denylist, swift, core, pytest only; `visual_review: false`; no appshots step, and `private/team/shots/` still does not exist. The `pb163` screenshot set added to `ShotMode.swift` was never rendered by a gate.
+
 No PB-163 screenshots were found. `private/team/shots/` does not exist, and the only gate record (`runs/gate-0001.json`) is the baseline-main gate from 2026-11-20 with no appshots step. The visual states below were therefore judged from the diff only and are NOT verified.
 
 ## Review of the diff (code-level)
