@@ -33,7 +33,7 @@ Two projects (plus the code repository as a daily file-change reference):
 - **Pacenote code repository (changed files reference)**: the tracked files of this repository at `36ef850` exported
   with `git archive`, replayed day by day over 7 full days (2026-11-23 to 2026-11-29) from git history. The owner's
   project folder run has dated calls (`calls_by_day`) but no day-by-day file changes yet, so the code repository is
-  kept as an upper bound for changed files per day until the owner's next run (section 6). Note that it is a busy code
+  kept as a stand-in for changed files per day until the owner's next run (section 6). Note that it is a busy code
   repository (111 commits on main in those 7 days), not a typical PM folder.
 - **Bench fixture**: the G0 prep project (gold v2 small set plus the prep overlay, as `run.py` builds it for the 9 of
   9 run): invented calls and documents of two clients. Its files do not change by day, so its day is the mean over the
@@ -104,7 +104,7 @@ percent, and other work on the same account in those minutes counts too, so each
 | Plan, route | Requests | 5-hour window, before > after | Weekly, before > after | Per request, at most |
 |---|---:|---|---|---|
 | ChatGPT Plus, `codex` (17 minutes) | 61 | 0% > 14% | 0% > 2% | 0.23% of 5 hours, 0.033% of the week |
-| Claude Max, `code` (12 minutes) | 61 | not reported by the account | 43% > 43% | under 1 point of the week for 61 requests (at most 1.6 points per 100 requests) |
+| Claude Max, `code` (12 minutes) | 61 | not in the probe's reading | 43% > 43% | under 1 point of the week for 61 requests (at most 1.6 points per 100 requests) |
 
 What this says about the anchors:
 
@@ -131,6 +131,13 @@ USD is on the cheapest API models in `cost.py` (Haiku 5.5 and GPT-6 Luna, both $
 tokens, with the fixed prompt prefix priced at the unseen-cache 5-minute write rate of $0.125 per 1M), from typical
 output (500 tokens/part) to the output cap (2,000 tokens/part). It does not include topic summaries.
 
+**Output above the cap.** The Claude Max run (route `code`, which sets no output limit) wrote 2,209 output tokens a
+part, above the 2,000 the "to" figures assume. On an API key each request is capped at 2,000, but an answer cut at the
+cap is split and read again, so longer answers cost more there too. At 2,209 a part (same input, the extra requests of
+the split not counted) the owner's first read on Haiku 5.5 is about **$1.96**, not $1.83, and the code repo's busiest
+day about $1.09 (`usd_haiku_at_measured_out` in `summary.json`). Whether the plan route's answer holds more than the
+API's would was not traced; the extra requests of a split are not counted either.
+
 | What | % of a 5-hour limit, 0.5% per request (assumed; what the app counts on both plans) | % of a 5-hour limit, 62.5K tokens per % (engine estimate, ChatGPT Plus) | % of a 5-hour limit, ChatGPT Plus, measured 0.23% per request scaled by parts | % of the week, ChatGPT Plus, the same scaled (5-hour / 7) | USD, Haiku 5.5 | USD, GPT-6 Luna | On this Mac (gemma4:26b) |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Pacenote (owner's project folder), first read | 615% | 86% | 283% | 40% | $0.91 to $1.83 | $0.82 to $1.75 | 5.4 hours |
@@ -142,7 +149,8 @@ output (500 tokens/part) to the output cap (2,000 tokens/part). It does not incl
 | Bench fixture, first read | 31% | 4% | 14% (measured) | 2% (measured) | $0.04 to $0.09 | $0.04 to $0.08 | 0.24 hours |
 | Bench fixture, a call day | 0.9% | 0.1% | 0.4% | 0.06% | under $0.01 | under $0.01 | under 1 minute |
 
-The measured columns scale the bench run's 0.23% a request by parts. The bench's parts are small (178 characters
+The measured columns scale the bench run's 0.23% a request by parts (`summarize.py` writes them as
+`pct_5h_measured` and `pct_week_measured`). The bench's parts are small (178 characters
 against 1,444 in the owner's folder), but the route's fixed text is most of each request, so by tokens the owner's
 parts come to about 0.24% a request (about 4% more than the column).
 
@@ -272,7 +280,7 @@ a 5-hour limit a day is about 0.4% of the week a day, about 3% of the week over 
 
 **What the app would actually do:** the `codex` route runs `--ephemeral` and reports no usage, so a pass on it counts
 the assumed 0.5% a request (`rules/evidence.yaml`). With a 3% ceiling the app would stop after **6 requests a day**,
-which on ChatGPT Plus spends about 1.4% of the 5-hour window (measured). On Claude Max the account reports no 5-hour
+which on ChatGPT Plus spends about 1.4% of the 5-hour window (measured). On Claude Max the probe's readings held no 5-hour
 window either, so the same 0.5% count applies.
 
 | What would be read | Fits in 3% a day? (app's 0.5% count; measured ChatGPT Plus 0.23%) |
@@ -304,12 +312,14 @@ Recommendation:
    1 to 3 of 9, so on this bench the plans gave no better links than this Mac. Routing files to this Mac and calls to
    the plan is also a **follow-up task**.
 4. **On an API key the cheapest model is cheap enough for everything**: the owner's Pacenote project folder's first
-   read is **$0.91 to $1.83** on Haiku 5.5 (**$0.82 to $1.75** on GPT-6 Luna), a call day is **$0.01 to $0.02**, and
+   read is **$0.91 to $1.83** on Haiku 5.5 (about $1.96 at 2,209 output tokens a part) (**$0.82 to $1.75** on GPT-6 Luna), a call day is **$0.01 to $0.02**, and
    the 7-day call average is **under $0.01** a day. Code-repo days of file edits cost $0.13 to $0.48 on 6 of the 7
    days, but the busiest day (2026-11-27, 662 parts) costs **$0.46 to $0.96** on GPT-6 Luna and **$0.53 to $1.02** on
-   Haiku 5.5. A ceiling of **$0.50 a day** covers daily calls and most days of file edits, and stops a runaway pass;
+   Haiku 5.5. A ceiling of **$0.50 a day** covers daily calls and most days of file edits (6 of 7 at the 2,000 cap, 5 of 7 at the
+   2,209 output tokens a part the Claude Max run wrote), and stops a runaway pass;
    on a day as busy as 2026-11-27 it stops the pass part way and the rest is read the next day (calls are read
-   first, so they are not held back). A ceiling of $1.10 would read even that day in one go.
+   first, so they are not held back). A ceiling of $1.10 would read even that day in one go at the
+   2,000 cap, with no headroom at 2,209 a part ($1.09).
 5. **The cheapest saving is in the engine, not the ceiling**: **85%** of input tokens in the owner's Pacenote folder
    (79% in the code repo) are the fixed instructions and the catalog repeated in each request. Fewer, larger parts or a
    smaller catalog cut every number above (a follow-up task, no product change here).
@@ -323,9 +333,15 @@ These parts remain unmeasured:
   this agent cannot read the owner's folder. On the owner's Mac, from `spikes/m0`:
   `python3 bench/cost/memory_cost.py size --root <project folder> --save /tmp/owner-size.json`, then copy
   `given.files_changed_by_day` (numbers only: files, documents, parts, characters, text tokens and input tokens per
-  day) into `results/owner-size-2026-12-01.json`. Until then the code repository's days stand in as an upper bound.
-- **Claude Max's 5-hour window (criterion 2).** The Claude account reports only the week to the probe; the 5-hour
-  share on Claude stays the assumed 0.5% a request. Its weekly move in 61 requests was under one point.
+  day) into `results/owner-size-2026-12-01.json`. Until then the code repository's days stand in for it (a busy code repository, not a PM folder).
+- **Claude Max's 5-hour window (criterion 2).** The probe's readings held only the week; the 5-hour share on Claude
+  stays the assumed 0.5% a request. Its weekly move in 61 requests was under one point. `rules/ai.yaml` says Claude
+  Code's rate_limit_event can carry the 5-hour window, so whether the account or the parser drops it was not checked; if
+  it is the parser, that is a product follow-up.
+- **Output above the cap (criterion 2).** The Claude Max run wrote 2,209 output tokens a part against the 2,000 cap the
+  USD figures assume (section 2); how often an API answer would be cut and split was not measured.
+- **The local row with bge-m3 found 0 of 9 link-only facts in column B** (section 3; 5 of 9 in column C) while the no-AI row found 5 with the same
+  embedder; whether that pass used the vectors was not traced (follow-up).
 - **A cloud run with bge-m3 (criterion 3).** Only runs without vectors were made on the plans.
 - **The app's own bge-m3 build (criterion 3)**: Ollama's bge-m3 stood in for it (needs the folder with
   `model_quantized.onnx` and `tokenizer.json`, `G0_BGE_M3_DIR`).

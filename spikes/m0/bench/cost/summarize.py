@@ -9,9 +9,13 @@ Plan shares rest on two ASSUMED anchors already in the repo (nothing here is a m
   per_token    spec PB-52 section 9: one Codex preparation took 4% of a 5-hour window and is assumed to be 250K
                tokens, so 1% = 62,500 tokens (input plus output)
 measured_cloud: the cloud runs' 5-hour and weekly readings (usage probe before and after), upper bounds per run.
+pct_5h_measured / pct_week_measured: parts times the ChatGPT Plus run's per-request 5-hour share (rounded to 0.23%,
+               as the doc states it); weekly = 5-hour / 7 (that run's weekly move was about one seventh of its 5-hour move).
+usd_haiku_at_measured_out: the USD upper figure at the Claude Max run's measured output per part instead of the cap.
 """
 from __future__ import annotations
 
+import datetime as dt
 import json
 import re
 import statistics
@@ -47,7 +51,9 @@ USD_PRE = 0.125
 USD_OUT = 0.50
 
 
-LOCAL_RUN = "three-ways-local-novec-2026-12-02.json"       # this Mac's speed (the rerun on the same store state)
+OWNER_FILE = "owner-size-2026-12-01.json"     # the owner's run; its date ends the last-days window
+MEASURED_PCT_PER_REQUEST = 0.0                 # set in main() from the ChatGPT Plus run
+LOCAL_RUN ="three-ways-local-novec-2026-12-02.json"       # this Mac's speed (the rerun on the same store state)
 # the measured cloud runs of the invented bench text, with the usage probe's readings before and after (PB-157 round 2)
 CLOUD_RUNS = ("three-ways-cloud-codex-novec-2026-12-02.json", "three-ways-cloud-code-novec-2026-12-02.json")
 
@@ -64,8 +70,8 @@ def window(reading: dict, name: str):
 
 
 def measured_cloud() -> dict:
-    """Per cloud run: requests, tokens and the 5-hour and weekly percent read before and after (None when the account
-    does not report a window). The percent moves in whole steps and other work on the same account in that time is
+    """Per cloud run: requests, tokens and the 5-hour and weekly percent read before and after (None when the probe's
+    reading holds no such window). The percent moves in whole steps and other work on the same account in that time is
     counted too, so a delta is an upper bound for the run, and a delta of 0 means under 1 point."""
     out = {}
     for name in CLOUD_RUNS:
@@ -100,6 +106,8 @@ def shares(e: dict) -> dict:
             "tokens_in": e["tokens_in"], "tokens_out": e["tokens_out_typical"],
             "pct_5h_per_request": round(e["segments"] * PCT_PER_REQUEST, 1),
             "pct_5h_per_token": round(tok / TOKENS_PER_PCT, 1),
+            "pct_5h_measured": round(e["segments"] * MEASURED_PCT_PER_REQUEST, 1),
+            "pct_week_measured": round(e["segments"] * MEASURED_PCT_PER_REQUEST / 7, 2),
             "usd_typical": e.get("usd_typical"), "usd_cap": e.get("usd_cap")}
 
 
@@ -123,11 +131,18 @@ def owner_call_estimates(parts: float, text_tokens_api: float, r_openai: float, 
 
 
 def main() -> int:
-    own = load("owner-size-2026-12-01.json")
+    global MEASURED_PCT_PER_REQUEST
+    own = load(OWNER_FILE)
     sd = load("size-daily-2026-11-30.json")
     local = load(LOCAL_RUN)["local_passes"][0]
     tps = (local["in_tokens"] + local["out_tokens"]) / local["seconds"]          # this Mac's model, measured
-    out = {"anchors": {"pct_per_request": PCT_PER_REQUEST, "tokens_per_pct": TOKENS_PER_PCT},
+    cloud = measured_cloud()
+    cx, cc = cloud["codex"], cloud["code"]
+    MEASURED_PCT_PER_REQUEST = round(cx["five_hour"]["delta"] / cx["requests"], 2)   # 14 points / 61 requests -> 0.23
+    out_per_part = cc["out_tokens"] / cc["requests"]                                # Claude Max run (`code`, no cap)
+    out = {"anchors": {"pct_per_request": PCT_PER_REQUEST, "tokens_per_pct": TOKENS_PER_PCT,
+                       "measured_pct_per_request_chatgpt_plus": MEASURED_PCT_PER_REQUEST,
+                       "measured_out_per_part_claude_max": round(out_per_part)},
            "local_tokens_per_second": round(tps), "rows": {}}
 
     def row(name, ests):
@@ -168,9 +183,13 @@ def main() -> int:
     call_text_mean = sum(d["text_tokens"] for d in by_day.values()) / call_days
     row("owner project call day (1 call)", owner_call_estimates(call_parts_mean, call_text_mean, r_oai, r_loc))
 
-    last7_days = [v for k, v in by_day.items() if "2026-11-24" <= k < "2026-12-01"]
-    last7_parts = sum(d["parts"] for d in last7_days) / own["calls_by_day"]["last_days"]
-    last7_text = sum(d["text_tokens"] for d in last7_days) / own["calls_by_day"]["last_days"]
+    # the owner's window, as memory_cost.py counts it: the last `last_days` days before the day of the run (file date)
+    n_days = own["calls_by_day"]["last_days"]
+    run_day = dt.date.fromisoformat(re.search(r"\d{4}-\d{2}-\d{2}", OWNER_FILE).group(0))
+    lo, hi = (run_day - dt.timedelta(days=n_days)).isoformat(), run_day.isoformat()
+    last7_days = [v for k, v in by_day.items() if lo <= k < hi]
+    last7_parts = sum(d["parts"] for d in last7_days) / n_days
+    last7_text = sum(d["text_tokens"] for d in last7_days) / n_days
     row("owner project last 7 days mean (calls)", owner_call_estimates(last7_parts, last7_text, r_oai, r_loc))
 
     # Code repository (reference for daily changed files) and bench fixture
@@ -217,18 +236,32 @@ def main() -> int:
     # the owner's direction: about 2 to 3 percent of a 5-hour limit a day
     out["budget_3pct"] = {"parts_per_request_anchor": 3 / PCT_PER_REQUEST,
                           "tokens_per_token_anchor": 3 * TOKENS_PER_PCT}
-    out["measured_cloud"] = measured_cloud()
+    out["measured_cloud"] = cloud
+    # Output above the cap: `code` sets no output limit and the Claude Max run wrote more than 2,000 tokens a part. On an
+    # API key the cap holds per request, but a cut answer is split and read again, so this is what a Haiku 5.5 read
+    # costs if its answers run as long (same input; the extra requests of split re-reads are not counted).
+    fr_api = fr["api_haiku-5-5"]
+    extra = {"owner project first read": usd_unseen_cache(fr_api["tokens_in"], segs, "api", segs * out_per_part)}
+    for d in days:
+        e = d["estimate"]["api"]
+        extra["repo day " + d["day"]] = usd_unseen_cache(e["tokens_in"], e["segments"], "api",
+                                                         e["segments"] * out_per_part)
+    out["usd_haiku_at_measured_out"] = {k: round(v, 2) for k, v in extra.items()}
     (RES / "summary.json").write_text(json.dumps(out, indent=1) + "\n", encoding="utf-8")
-    print("| What | Parts | Tokens in / out (Claude estimate) | % of 5h, 0.5%/request | % of 5h, 62.5K tokens/% | USD Haiku 5.5 | USD GPT-6 Luna | Hours on this Mac |")
-    print("|---|---:|---:|---:|---:|---:|---:|---:|")
+    print("| What | Parts | Tokens in / out (Claude estimate) | % of 5h, 0.5%/request | % of 5h, 62.5K tokens/% "
+          "| % of 5h, ChatGPT Plus measured | % of week, ChatGPT Plus measured | USD Haiku 5.5 | USD GPT-6 Luna "
+          "| Hours on this Mac |")
+    print("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
     for k, r in out["rows"].items():
         a, o, c = r["api"], r["openai"], r["codex"]
-        print("| {} | {:,} | {:,} / {:,} | {} | {} | ${} to ${} | ${} to ${} | {} |".format(
+        print("| {} | {:,} | {:,} / {:,} | {} | {} | {} | {} | ${} to ${} | ${} to ${} | {} |".format(
             k, a["parts"], a["tokens_in"], a["tokens_out"], a["pct_5h_per_request"], c["pct_5h_per_token"],
+            c["pct_5h_measured"], c["pct_week_measured"],
             a["usd_typical"], a["usd_cap"], o["usd_typical"], o["usd_cap"], r["local_hours"]))
     print(json.dumps({k: out[k] for k in ("anchors", "local_tokens_per_second", "median_day_parts",
                                            "owner_tokens_in_split", "owner_research_share",
-                                           "repo_tokens_in_split", "budget_3pct", "measured_cloud")}, indent=1))
+                                           "repo_tokens_in_split", "budget_3pct", "measured_cloud",
+                                           "usd_haiku_at_measured_out")}, indent=1))
     return 0
 
 
