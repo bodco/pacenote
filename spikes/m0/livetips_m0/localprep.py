@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from . import call_language, call_layout, prompt_additions as PA
+from . import untrusted as UT
 
 PACK_CHARS = 120_000          # about 35-40K tokens: what a 26-35B model on a 32 GB Mac can hold with room to answer
 NUM_CTX = 65_536
@@ -158,7 +159,8 @@ their wording and numbers), else from the deck text and its speaker notes; never
 numbers: up to 6 figures of the slide as short strings. qa: 1-2 likely questions {{"q", "a", "keywords"}} with answers
 from the material. short: one sentence the slide can be reduced to. skip: true on the 1-3 PM slides that matter least.
 EVERY slide gets body, numbers, qa and short, the colleague's ("other") slides too: they are the PM's backup when the
-colleague drops out. No long dashes."""
+colleague drops out. No long dashes.
+""" + UT.RULE       # PB-24 (SEC-01): the deck and the speech documents are fenced sources
 
 
 def as_slides(s: str) -> dict:
@@ -218,7 +220,8 @@ Questions: every question asked, who asked, answered fully / partly / not.
 Action items: who, what, when (as said).
 Promises from our side (the PM's team), with dates.
 The other side's concerns and moods (in one or two lines).
-Open after the call: what is still unanswered or undecided."""
+Open after the call: what is still unanswered or undecided.
+""" + UT.RULE       # PB-24 (SEC-01)
 
 BRIEF_SYS = """You prepare the PM for a work call: a Live Brief the PM reads before the call and keeps open during it.
 Use only the material given (notes of earlier calls, project config, Current State, digest, the PM's context and
@@ -257,7 +260,9 @@ Each person with the spellings speech recognition may produce; garbled product n
 ## Sources
 What was read, what is old, what was not available.
 
-Do not write a section 6 (the speech is written separately)."""
+Do not write a section 6 (the speech is written separately).
+
+""" + UT.RULE       # PB-24 (SEC-01): also in the pack itself (prepcontext), for every pass that gets the material
 
 SPEECH_SYS = """You write the PM's speech for the call: the update the PM gives when asked, from the brief and the notes.
 In the call language ({CALL_LANG}); the explanation lines in {BRIEF_LANG}. No long dashes. Only facts from the material;
@@ -405,12 +410,12 @@ def main(argv=None) -> int:
             stem = re.sub(r"(\.named)?\.md$", "", p)
             saved = str(call_layout.sidecar(stem, ".notes.md"))
             if i > 0 and os.path.exists(saved) and not r.get("own_notes"):
-                notes.append(f"### Notes: {os.path.basename(saved)}\n{read_text(saved, 40_000)}")
+                notes.append(UT.fence("Notes: " + os.path.basename(saved), read_text(saved, 40_000)))   # PB-24 (SEC-01)
                 res["sources"].append("Call notes: " + os.path.basename(saved))
                 continue
             say(stage="model", pass_="notes", n=i + 1, of=len(prev))
-            n = ask("notes", NOTES_SYS.format(BRIEF_LANG=brief_lang),
-                    f"{call}\n\nTranscript {os.path.basename(p)}:\n{read_text(p, 60_000)}")
+            n = ask("notes", NOTES_SYS.format(BRIEF_LANG=brief_lang),      # PB-24 (SEC-01): the transcript is data
+                    f"{call}\n\n" + UT.fence("Transcript " + os.path.basename(p), read_text(p, 60_000)))
             notes.append(f"### Notes: {os.path.basename(p)}\n{n.strip()}")
             res["sources"].append("Previous call of this meeting: " + os.path.basename(p))
         pack, used, manifest, ctx = build_pack_ex(dict(r, include_prev=False))   # the notes stand for the transcripts

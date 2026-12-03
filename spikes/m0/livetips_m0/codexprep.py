@@ -9,6 +9,7 @@ from . import call_layout
 
 from . import localprep as prep
 from . import prompt_additions as PA
+from . import untrusted as UT
 from .codex_provider import CodexProvider, MODEL, find_codex_cli
 
 
@@ -78,7 +79,8 @@ class Preparation:
         """The deck, the files the PM added (or the folder's speech documents) and the brief, for the talk passes."""
         from . import prepcontext
         request = self.request
-        parts = [request.get("deck_lines") or "", "## The deck\n" + prepcontext.deck_text(request["deck"])]
+        # PB-24 (SEC-01): the deck's lines are Pacenote's (who presents, timing); the deck and the documents are data
+        parts = [request.get("deck_lines") or "", "## The deck\n" + UT.fence("The deck (slide texts)", prepcontext.deck_text(request["deck"]))]
         docs = [m["path"] for m in self.manifest if m.get("kind") == "file"]
         if not docs:      # a folder only: its speech or talk documents that made it into the pack
             docs = [m["path"] for m in self.manifest if m.get("kind") == "folder_file" and m.get("status") in ("full", "compressed")
@@ -91,7 +93,7 @@ class Preparation:
         for d in docs:
             text, _ = prepcontext.compress(prepcontext.read_text(d), max(4000, room // max(1, len(docs))), d)
             label = "## Speech document (written for this deck, the PM's words per slide): " if d == sd else "## Speech document: "
-            parts.append(label + d + "\n" + text)
+            parts.append(label + d + "\n" + UT.fence(os.path.basename(d), text))
         return "\n\n".join(parts) + "\n\n## The brief\n" + brief
 
     def slides(self, brief, pack):

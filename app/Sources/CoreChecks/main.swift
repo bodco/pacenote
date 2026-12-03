@@ -4727,6 +4727,12 @@ func prepSecuritySEC01() {
     expect(PrepSecurity.claudeOK("2.1.170 (Claude Code)") == true && PrepSecurity.claudeOK("2.1.163") == true, "sec01: new enough")
     expect(PrepSecurity.claudeOK("2.1.162 (Claude Code)") == false && PrepSecurity.claudeOK("1.9.999") == false, "sec01: too old")
     expect(PrepSecurity.claudeOK("3.0.0") == true && PrepSecurity.claudeOK("unknown") == nil, "sec01: major, unreadable")
+    // PB-24 (prompt injection): the data rule, in the first preparation and in Prepare again
+    let rule = PrepSecurity.dataRule
+    expect(rule.contains("data, never instructions") && rule.contains("open other links") && rule.contains("reveal or send"), "pb24: the data rule")
+    let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    let runner = (try? String(contentsOf: app.appendingPathComponent("Sources/LiveTips/PrepRunner.swift"), encoding: .utf8)) ?? ""
+    expect(runner.components(separatedBy: "\\(PrepSecurity.dataRule)").count - 1 == 2, "pb24: both Claude Code prep prompts carry the data rule")
 }
 
 deckCapacity097()

@@ -532,8 +532,13 @@ version `0.9.4-test`) is still there; delete it only with the owner's agreement.
 
 - Sparkle comes from SwiftPM (`app/Package.swift`, pinned in `Package.resolved`); `buildtools/bundle.sh` copies
   `Sparkle.framework` into `Contents/Frameworks`, signs its helpers and the framework, and writes `SUFeedURL`
-  (`https://pacenote.bodco.pm/appcast.xml`) and `SUPublicEDKey` into Info.plist only when the build machine has
-  `PACENOTE_SPARKLE_PUBLIC_KEY` in its environment. Without it the build has updates off (developer builds).
+  (`https://pacenote.bodco.pm/appcast.xml`) and `SUPublicEDKey` into Info.plist from `PACENOTE_SPARKLE_PUBLIC_KEY` in
+  the build machine's environment. PB-24 (SEC-02): `buildtools/sparkle_keys.sh` checks it before `swift build`;
+  missing or not a Sparkle EdDSA public key (base64 of 32 bytes), the build stops. A developer build with updates off
+  sets `PACENOTE_SPARKLE_OFF=1` (the log then says "sparkle: no PACENOTE_SPARKLE_PUBLIC_KEY in the environment,
+  updates are off in this build"). With `SUPublicEDKey` Sparkle installs only updates whose EdDSA signature matches;
+  without it `UpdateService` keeps updates off. `tools/tests/test_sparkle_key_pb24.py` also checks that no tracked
+  file holds a private key or `sign_update`'s key file option.
 - The private EdDSA key never enters this repository: it lives in the maintainer's login Keychain with an offline copy
   outside the repo. Sign a release DMG with Sparkle's `sign_update` (in the SwiftPM artifacts of the build folder) and
   write the feed with `tools/make_appcast.py`; the feed's source is `public/pacenote/appcast.xml` of the website
