@@ -3,7 +3,7 @@
 Pacenote. Earlier versions are described in the commit messages and in
 [docs/en/live-tips.md](docs/en/live-tips.md), section 14.
 
-## 0.28.1 (2026-12-03)
+## 0.28.2 (2026-12-03)
 
 - **Project memory no longer starts a missing engine on every trigger (PB-165).** After the app folder moved (from
   `~/work/Tools` to `~/code/Tools`), `logs/evidence.log` filled with "nice: ...: No such file or directory": every
@@ -102,6 +102,8 @@ Pacenote. Earlier versions are described in the commit messages and in
   (it waited up to a second for an answer) and the index's log no longer run on the main thread, and a paused index
   continues only after that start. Whether this ends the repeated stalls seen while indexing is measured after merge.
   Before and after stall measurements follow after merge on the owner's Mac.
+## 0.28.1 (2026-12-03)
+
 - **Live tips: the "moved on" rule now checks meaning, not only words (PB-139).** The rule that hides a late tip
   when the talk has moved to another topic (still off by default, `rules/diet.yaml > moved_on`) used to treat the same
   subject in other words ("Let us talk about money" after a pricing tip) as a new topic. Now, before it hides a tip,

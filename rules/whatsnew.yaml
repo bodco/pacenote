@@ -333,3 +333,27 @@ items:
     title_uk: "Підказки тримаються правил брифу"
     body_en: "Ready phrases no longer name dates, hours or facts that are not in the preparation."
     body_uk: "Готові фрази більше не називають дат, годин і фактів, яких немає в підготовці."
+  - id: no_freeze
+    version: 0.28.2
+    title_en: "No more freezes when you switch screens"
+    title_uk: "Більше без зависань при перемиканні екранів"
+    body_en: "Home, the menu bar and the call pages no longer wait for files or a busy engine, so switching and preparing stay smooth."
+    body_uk: "Home, меню і сторінки дзвінків більше не чекають на файли чи зайнятий рушій, тож перемикання і підготовка не гальмують."
+  - id: gentle_index
+    version: 0.28.2
+    title_en: "Indexing no longer slows the Mac"
+    title_uk: "Індексація більше не гальмує Мак"
+    body_en: "The folder index and project memory run gently in the background and pause during calls and preparations."
+    body_uk: "Індекс папок і пам'ять проєктів працюють тихо у фоні та стають на паузу під час дзвінків і підготовки."
+  - id: missed_call
+    version: 0.28.2
+    title_en: "Missed calls leave Up next"
+    title_uk: "Пропущені дзвінки зникають з Up next"
+    body_en: "A call that was never started stops being Up next at its end time and moves to Recent calls as missed."
+    body_uk: "Дзвінок, який так і не почався, після свого кінця перестає бути Up next і переходить у Recent calls як пропущений."
+  - id: notion_local_copy
+    version: 0.28.2
+    title_en: "Local copy of Notion inside Pacenote"
+    title_uk: "Локальна копія Notion усередині Pacenote"
+    body_en: "Pacenote keeps it up to date by itself every 2 hours. Settings > Integrations > Notion."
+    body_uk: "Pacenote сам оновлює її кожні 2 години. Налаштування > Інтеграції > Notion."
