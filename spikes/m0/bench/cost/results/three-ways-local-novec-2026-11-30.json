@@ -1,0 +1,136 @@
+{
+ "mode": "local",
+ "topics": false,
+ "vectors": false,
+ "date": "2026-11-30",
+ "commit": "36ef850",
+ "seconds": 570.9,
+ "blocked_connections": 0,
+ "hop_facts": {
+  "C": 3,
+  "B": 0,
+  "of": 9,
+  "C_ids": [
+   "pg-countersign",
+   "pg-ledger-paused",
+   "pi-tampa"
+  ]
+ },
+ "reason_valid": 0,
+ "v1": {
+  "A": 16,
+  "B": 19,
+  "C": 20,
+  "total": 20
+ },
+ "gate": {
+  "pass": false,
+  "measured": true,
+  "checks": {
+   "small: prep coverage v1: C at least 19 of 20 and not below A on any target": true,
+   "small: hop prep rate: C at least 6 of 8 and at least B + 4": false,
+   "small: reason validity 100% (C)": false,
+   "small: quote validity 100%": true,
+   "small: repeated from A (gold in_a facts in the block) 0": true,
+   "small: client, future and excluded leaks 0 in the block and the snapshot": true,
+   "small: prompt leak count with the block equal to without it": true,
+   "small: lines dropped by filter_text 0": true,
+   "small: snapshot after revoke 0, ledger case included (row 4)": false,
+   "small: exclude unmatched 0 in every path form (row 3)": true,
+   "small: PM choices hold (row 3)": false,
+   "small: route parity yes": true,
+   "small: fallback equal yes (row 5)": true,
+   "small: A unchanged yes on all six routes": true,
+   "small: block left out for room 0 on api, code, codex, openai and gemini": true,
+   "small: at most 20 items, 12,000 characters of item text and 15,000 with headers": true,
+   "small: prompt growth at most 15,300 characters": true
+  },
+  "checks_pass": false,
+  "failed": [
+   "small: PM choices hold (row 3)",
+   "small: hop prep rate: C at least 6 of 8 and at least B + 4",
+   "small: reason validity 100% (C)",
+   "small: snapshot after revoke 0, ledger case included (row 4)"
+  ]
+ },
+ "fixture": null,
+ "local_passes": [
+  {
+   "status": "done",
+   "route": "local",
+   "model": "gemma4:26b",
+   "requests": 61,
+   "in_tokens": 105706,
+   "out_tokens": 13172,
+   "catalog_tokens": 24317,
+   "segments_done": 61,
+   "seconds": 429.29,
+   "error": null,
+   "fallback_from": null,
+   "items": {
+    "done": 61
+   },
+   "wall_s": 429.3,
+   "claims": 93,
+   "entities": 120
+  }
+ ],
+ "build_summary": {
+  "B": {
+   "hop_found": 0,
+   "hop_ids": [],
+   "reason_valid": 0,
+   "quotes_valid": "48/48",
+   "in_a_in_block": [],
+   "repeated_in_a_pack": 0,
+   "max_items": 20,
+   "max_chars": 5549,
+   "max_chars_with_headers": 8311,
+   "readiness": [
+    "ready"
+   ]
+  },
+  "C": {
+   "hop_found": 3,
+   "hop_ids": [
+    "pg-countersign",
+    "pg-ledger-paused",
+    "pi-tampa"
+   ],
+   "reason_valid": 0,
+   "quotes_valid": "58/58",
+   "in_a_in_block": [],
+   "repeated_in_a_pack": 0,
+   "max_items": 18,
+   "max_chars": 3951,
+   "max_chars_with_headers": 6444,
+   "readiness": [
+    "ready"
+   ]
+  },
+  "left_out_local": 0,
+  "max_growth": 6662,
+  "v1": {
+   "A": 16,
+   "B": 19,
+   "C": 20,
+   "total": 20
+  },
+  "revoke": {
+   "rv-state-only": true,
+   "rv-log-compact": true,
+   "rv-ledger": false
+  },
+  "pm_choices": {
+   "pm-only-there": false,
+   "pm-also-elsewhere": false,
+   "pm-item": false
+  },
+  "fallback": {
+   "fb-unavailable": true,
+   "fb-empty": true,
+   "fb-links-only": true,
+   "fb-partial": true
+  }
+ }
+}

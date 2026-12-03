@@ -1,0 +1,16 @@
+{
+ "notes_files": 15,
+ "entities": {
+  "decision (g1)": 10,
+  "task (g1)": 10,
+  "risk (g1)": 1,
+  "task (tracker)": 1
+ },
+ "claims": {
+  "decided (deterministic)": 10,
+  "risk_level (deterministic)": 1
+ },
+ "edges": 0,
+ "claims_total": 11,
+ "entities_total": 22
+}
