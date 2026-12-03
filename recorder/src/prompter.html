@@ -841,11 +841,11 @@
       late: 'late',
       from_src: 'from',
       late_tt: 'You had already started answering. Still useful if the topic is open.',
-      r_late: 'Late',
-      r_off_topic: 'Off topic',
+      r_late: 'Too late',
+      r_off_topic: 'Not relevant',
       r_wrong_fact: 'Wrong fact',
       r_too_long: 'Too long',
-      r_not_now: 'Not now',
+      r_not_for_client: 'Not for this client',
       why_ph: 'Comment (optional): e.g. part A useful, part B off. Enter to send',
       why_sent: '✓ sent',
       fr_none: 'Nothing in the fact book.',
@@ -952,7 +952,7 @@
         '<dt>+18s</dt><dd>How long after the phrase the tip appeared. Orange when over 20 s.</dd>' +
         '<dt>late</dt><dd>Came after you had started answering. Use it if the topic is still open.</dd>' +
         '<dt>📌</dt><dd>Pin the card to the top. Unpin returns it to its place.</dd>' +
-        '<dt>✓ ~ ✕</dt><dd>Used it, partly useful, not useful. After ~ or ✕ pick a reason (Late, Off topic, Wrong fact, Too long, Not now) and add a short comment if you like. Enter sends. One ✕ never mutes a topic by itself.</dd>' +
+        '<dt>✓ ~ ✕</dt><dd>Used it, partly useful, not useful. After ~ or ✕ pick a reason (Wrong fact, Too late, Too long, Not relevant, Not for this client) and add a short comment if you like. Enter sends. One ✕ never mutes a topic by itself.</dd>' +
         '<dt>📌 Fact</dt><dd>When the other side asks "how long / how much / when / status" about something in the fact book, the fact shows by itself in 1-2 s.</dd>' +
         '<dt>Agenda</dt><dd>Progress bar and the current point. Click to see all: ✓ covered, ○ not yet.</dd>' +
         '<dt>Now / Next</dt><dd>Presentation: the window follows what you say through your outline.</dd>' +
@@ -1132,10 +1132,10 @@
       from_src: 'джерело:',
       late_tt: 'Ти вже почав відповідати. Знадобиться, якщо тема ще відкрита.',
       r_late: 'Запізно',
-      r_off_topic: 'Не в тему',
+      r_off_topic: 'Не стосується',
       r_wrong_fact: 'Хибний факт',
       r_too_long: 'Задовго',
-      r_not_now: 'Не зараз',
+      r_not_for_client: 'Не для цього клієнта',
       why_ph: 'Коментар (необов\'язково): напр., частина А корисна, Б ні. Enter надсилає',
       why_sent: '✓ надіслано',
       fr_none: 'У книзі фактів нічого немає.',
@@ -1240,7 +1240,7 @@
         '<dt>+18s</dt><dd>Через скільки секунд після фрази з\'явилася підказка. Помаранчеве, якщо більше 20 с.</dd>' +
         '<dt>запізно</dt><dd>Прийшла, коли ти вже почав відповідати. Знадобиться, якщо тема ще відкрита.</dd>' +
         '<dt>📌</dt><dd>Закріпити картку вгорі. Відкріплена повертається на своє місце.</dd>' +
-        '<dt>✓ ~ ✕</dt><dd>Скористався, частково корисно, не допомогло. Після ~ або ✕ вибери причину (Запізно, Не в тему, Хибний факт, Задовго, Не зараз) і за бажання додай короткий коментар. Enter надсилає. Один ✕ сам по собі тему не вимикає.</dd>' +
+        '<dt>✓ ~ ✕</dt><dd>Скористався, частково корисно, не допомогло. Після ~ або ✕ вибери причину (Хибний факт, Запізно, Задовго, Не стосується, Не для цього клієнта) і за бажання додай короткий коментар. Enter надсилає. Один ✕ сам по собі тему не вимикає.</dd>' +
         '<dt>📌 Факт</dt><dd>Коли співрозмовники питають «скільки часу / скільки коштує / коли / який стан» про щось із книги фактів, факт з\'являється сам за 1-2 с.</dd>' +
         '<dt>План</dt><dd>Смуга прогресу і поточний пункт. Натисни, щоб побачити все: ✓ обговорено, ○ ще ні.</dd>' +
         '<dt>Зараз / Далі</dt><dd>Презентація: вікно стежить за тим, що ти кажеш, за твоїм планом виступу.</dd>' +
@@ -1817,7 +1817,7 @@
   }
   // Why a tip was only partly useful or not useful: reason chips plus a short comment.
   // Every change re-sends the whole verdict; the last one for a tip wins.
-  var REASONS = ['late', 'off_topic', 'wrong_fact', 'too_long', 'not_now'];   // codes sent to the skill stay English
+  var REASONS = ['wrong_fact', 'late', 'too_long', 'off_topic', 'not_for_client'];   // PB-124   // codes sent to the skill stay English
   function clean(str) { return String(str || '').replace(/[|\r\n]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300); }
   function closeWhy(el) { var w = el.querySelector('.why'); if (w) w.remove(); }
   function openWhy(el, verdict, key) {

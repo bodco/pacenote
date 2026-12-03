@@ -684,6 +684,14 @@ func usage087() {
     expect(UsageLog.line("tip_shown", ["kind": "risk"]) != nil, "a known event")
     expect(UsageLog.line("tip_shown", ["kind": String(repeating: "x", count: 81)]) == nil, "no text over 80 characters")
     expect(UsageLog.line("tip_shown", ["text": "Emily said"]) == nil, "no parameter outside the list")
+    // PB-124 (SX14): the five reason chips reach telemetry as codes; a comment never does
+    for r in ["wrong_fact", "late", "too_long", "off_topic", "not_for_client"] {
+        expect(UsageLog.line("tip_rated", ["kind": "tip", "verdict": "not_useful", "reason": r]) != nil
+               && Analytics.valid("tip_rated", "reason", "code", r, scr: nil), "PB-124: tip_rated reason \(r) is logged and accepted")
+    }
+    expect(!Analytics.valid("tip_rated", "reason", "code", "not_relevant_at_all", scr: nil)
+           && !Analytics.valid("tip_rated", "reason", "code", "Mike asked about pricing", scr: nil), "PB-124: a reason outside the chips or free text is refused")
+    expect(UsageLog.line("tip_rated", ["kind": "tip", "verdict": "partly", "comment": "Emily liked part A"]) == nil, "PB-124: no comment in tip_rated")
     // PB-119 review r8: a HELP NOW card and its update (uid "sos...") are no tip_shown, as on main (no uid there)
     expect(Analytics.shownTipUid(["kind": "tip", "uid": "h12-345"]) == "h12-345", "pb119 r8: a line tip counts")
     expect(Analytics.shownTipUid(["kind": "tip", "uid": "sos12-345"]) == nil
