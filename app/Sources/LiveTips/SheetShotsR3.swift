@@ -42,7 +42,7 @@ extension SheetShots {
         m.language = "en"
         m.audience = "client"
         m.salesEnabled = sales
-        m.callDate = Date().addingTimeInterval(minutes * 60)
+        m.callDate = ShotDemo.now.addingTimeInterval(minutes * 60)
         return m
     }
 

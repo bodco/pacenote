@@ -127,7 +127,7 @@ extension StartCallModel {
         // PB-109: the last call of the series (a series the PM put together too; a call taken out is not its last call)
         let store = CallSeriesStore.shared
         let manual = names.contains { store.book.manual(title: effectiveTitle, project: $0) != nil }
-        guard !names.isEmpty, let last = store.earlier(title: manual ? effectiveTitle : title, projects: names, before: Date()).first else { return }
+        guard !names.isEmpty, let last = store.earlier(title: manual ? effectiveTitle : title, projects: names, before: ShotDemo.now).first else { return }
         let lastFile = last.file
         BackgroundIO.workQueue.async { [weak self] in
             let left = Self.notRaised(transcript: lastFile)
@@ -229,7 +229,7 @@ extension StartCallModel {
     nonisolated static func findExistingPrepOnDisk(currentBase: String?, root: String, effectiveTitle: String,
                                                    callDate: Date, calEventID: String?, seriesKey: String?,
                                                    heldRecords: [CallHistory.Record],
-                                                   upcomingEvents: [CalendarService.CalEvent], now: Date = Date()) -> String? {
+                                                   upcomingEvents: [CalendarService.CalEvent], now: Date = ShotDemo.now) -> String? {
         let fm = FileManager.default
         if let b = currentBase, fm.fileExists(atPath: CallLayout.sidecar(b, ".brief.md")) { return b }
         let live = (root as NSString).appendingPathComponent("live")
@@ -395,7 +395,7 @@ extension StartCallModel {
         let names = Set([project?.name, workspace?.name].compactMap { $0 })
         var series: [String] = []
         if names.contains(where: { CallSeriesStore.shared.book.manual(title: effectiveTitle, project: $0) != nil }) {
-            series = CallSeriesStore.shared.earlier(title: effectiveTitle, projects: names, before: Date()).prefix(3).map(\.file)
+            series = CallSeriesStore.shared.earlier(title: effectiveTitle, projects: names, before: ShotDemo.now).prefix(3).map(\.file)
         }
         // PB-109: a call taken out of the series (or picked into another one) does not bring its people
         let projects = Set([project?.name, project?.slug, workspace?.name, root.map { ($0 as NSString).lastPathComponent }].compactMap { $0 })
@@ -538,7 +538,7 @@ final class CallHistory: ObservableObject {
     /// Renames found in the calls' inbox files (calls of the last 60 days).
     func applyRenames() {
         var changed = false
-        let since = Date().addingTimeInterval(-60 * 86400)
+        let since = ShotDemo.now.addingTimeInterval(-60 * 86400)
         for i in records.indices where records[i].start > since {
             if let t = Self.renamedTitle(records[i].file), t != records[i].title {
                 records[i].title = t; changed = true
@@ -655,7 +655,7 @@ final class CallHistory: ObservableObject {
         var existing = Set<String>()
         for r in snapshot where fm.fileExists(atPath: r.file) { existing.insert(r.file) }
         var added: [Record] = []
-        let now = Date()
+        let now = ShotDemo.now
         for (root, name) in roots {
             let live = (root as NSString).appendingPathComponent("live")
             for file in CallLayout.files(live: live) {

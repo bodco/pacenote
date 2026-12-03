@@ -14,8 +14,8 @@ struct StatsScreen: View {
     @AppStorage("statsPeriod") var period = "week"
     @AppStorage("statsScope2") private var scope = ""
     @AppStorage("statsSales") private var salesOnly = false
-    @State private var from = Calendar.current.date(byAdding: .day, value: -13, to: Date()) ?? Date()
-    @State private var to = Date()
+    @State private var from = Calendar.current.date(byAdding: .day, value: -13, to: ShotDemo.now) ?? ShotDemo.now
+    @State private var to = ShotDemo.now
     @State var day: Date? = StatsScreen.shotDay
     @State var allCalls = false
     @Environment(\.pnTheme) private var t
@@ -39,8 +39,8 @@ struct StatsScreen: View {
     }
 
     struct Model {
-        var start = Date(), end = Date()                  // the period (or the selected day)
-        var rangeStart = Date(), rangeEnd = Date()        // the period of the bars
+        var start = ShotDemo.now, end = ShotDemo.now                  // the period (or the selected day)
+        var rangeStart = ShotDemo.now, rangeEnd = ShotDemo.now        // the period of the bars
         var this: [CallHistory.Record] = []
         var prev: [CallHistory.Record] = []
         var bars: [DayBar] = []
@@ -51,7 +51,7 @@ struct StatsScreen: View {
 
     /// [start, end) of the chosen period; a week runs Monday to Sunday, a month to its last day (the bars show the
     /// whole period, the numbers count what has happened).
-    private func range(_ now: Date = Date()) -> (Date, Date) {
+    private func range(_ now: Date = ShotDemo.now) -> (Date, Date) {
         let today = cal.startOfDay(for: now)
         let tomorrow = cal.date(byAdding: .day, value: 1, to: today) ?? now
         switch period {
@@ -87,7 +87,7 @@ struct StatsScreen: View {
             }
         }()
         let recs = CallStats.calls(scope: scope, salesOnly: salesOnly)
-        let now = Date()
+        let now = ShotDemo.now
         let shownEnd = min(m.end, now)
         m.this = recs.filter { $0.start >= m.start && $0.start < m.end }.sorted { $0.start < $1.start }
         let ps = cal.date(byAdding: back, to: m.start) ?? m.start, pe = cal.date(byAdding: back, to: max(shownEnd, m.start)) ?? m.start
@@ -561,7 +561,7 @@ struct StatsScreen: View {
     /// PB-77: API spend of the month against the limit, and the accounts' usage; both layouts.
     var aiFacts: (spend: String, accounts: String) {
         let cfg = AppConfig.load(from: AppPaths.config)
-        let now = Date()
+        let now = ShotDemo.now
         let ms = cal.dateInterval(of: .month, for: now)?.start ?? now
         let spent = SpendDays.total(from: ms, to: now.addingTimeInterval(1))
         let cap = cfg.budget.monthlyHardUSD

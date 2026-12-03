@@ -44,6 +44,7 @@ final class LocalLLM: ObservableObject {
     }
 
     func refresh() {
+        guard !ShotDemo.active else { return }       // PB-2: no Ollama probe in the shot modes (always "not installed")
         BackgroundIO.pollQueue.async {
             let fm = FileManager.default
             let isInstalled = Self.appPath != nil || fm.fileExists(atPath: "/usr/local/bin/ollama")

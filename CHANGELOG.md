@@ -16,6 +16,17 @@ Pacenote. Earlier versions are described in the commit messages and in
   itself: Pacenote waits until you are signed in, fills in the call, and recording starts only when you press Start.
   The link carries no secret; a link with anything else in it, an unknown project or a meeting not in your calendars
   is refused with a notice on Home. The docs describe the same contract for the Windows client.
+- **A fixed demo state for the native screenshots (PB-2, release tooling).** `--shots` and `--render-sheet-shots` now
+  use a frozen clock (Wednesday 18 Nov 2026 10:25 local time, also inside the tips page), draw live timers and brand
+  animations as a still frame, show a fixed component and permission state instead of probing this Mac, start from
+  freshly written demo folders and, before each picture, wait for the background loads and for the tips page and its
+  fonts. Times counted from now ("in 37 min", minutes left, a brief's age, which preparation is still current) use the
+  frozen clock as well, and the Meeting Sheet reminder stays quiet in the shot modes. The aim is that two runs of the same build give the same pictures; two appshots gate runs on one commit are to
+  confirm it. `--render-sheet-shots <out>` deletes `<out>/work` only when a shot run wrote it; any other folder there
+  stops the run with an error and nothing is written into it. The pictures
+  change once (the frozen date and the fixed state), so the `app-win` and `app-sheet` baselines are made again. Outside
+  the two shot modes the clock is the real one and nothing changes. Tests: CoreChecks `shotDemoPB2`,
+  `tools/tests/test_shot_demo_pb2.py`.
 - **Project memory: free by default, AI only when needed, one simple line in Settings (PB-158).** The background
   update of project memory no longer asks an AI: it keeps the vectors (bge-m3 on this Mac) and the links Pacenote
   finds itself (calls, tasks, the Tracker, people, dates), at no cost. Facts from calls come from the after-call notes

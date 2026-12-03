@@ -20,11 +20,12 @@ final class OnboardingModel: ObservableObject {
             if step != oldValue { AppLog.app("onboarding: step \(step)") }
         }
     }
-    @Published var micState = AVCaptureDevice.authorizationStatus(for: .audio)
+    // PB-2: the shot modes draw the permissions as granted, the same on every Mac and every run.
+    @Published var micState = ShotDemo.active ? AVAuthorizationStatus.authorized : AVCaptureDevice.authorizationStatus(for: .audio)
     /// true granted, false denied, nil not asked yet (or macOS does not say).
-    @Published var sysAudio: Bool? = SystemAudioPermission.granted()
+    @Published var sysAudio: Bool? = ShotDemo.active ? true : SystemAudioPermission.granted()
     /// 0.9.5: Screen Recording, for call recordings with the screen (optional; asked here so a recording never asks mid-call)
-    @Published var screen = ScreenPermission.granted()
+    @Published var screen = ShotDemo.active ? true : ScreenPermission.granted()
     @Published var apiKey = ""
     @Published var notionToken = ""
     @Published var keyNote = ""
@@ -46,6 +47,7 @@ final class OnboardingModel: ObservableObject {
     }
 
     func refreshPermissions() {
+        guard !ShotDemo.active else { return }
         micState = AVCaptureDevice.authorizationStatus(for: .audio)
         sysAudio = SystemAudioPermission.granted()
         screen = ScreenPermission.granted()

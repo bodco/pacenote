@@ -158,7 +158,7 @@ public enum NotionMirrorBuiltin {
         }
 
         /// "ok", "partial", "failed", "skipped", "stale" (OK but older than 24 h).
-        public func health(now: Date = Date()) -> String {
+        public func health(now: Date = ShotDemo.now) -> String {
             switch result.uppercased() {
             case "OK":
                 guard let t = finishedAt else { return "failed" }

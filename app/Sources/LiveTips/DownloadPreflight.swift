@@ -2,7 +2,7 @@ import AppKit
 import LiveTipsCore
 
 enum DiskSpace {
-    static var free: Int64 { free(at: URL(fileURLWithPath: NSHomeDirectory())) }
+    static var free: Int64 { ShotDemo.active ? 412_000_000_000 : free(at: URL(fileURLWithPath: NSHomeDirectory())) }     // PB-2: fixed in the shot modes
 
     static func free(at url: URL) -> Int64 {
         var folder = url

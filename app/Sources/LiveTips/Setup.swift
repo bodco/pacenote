@@ -166,6 +166,7 @@ final class SetupModel: ObservableObject {
     }
 
     func checkAll() async {
+        guard !ShotDemo.active else { return }       // PB-2: the shot modes keep the fixed demo state (ShotDemoState)
         pinRoot()
         defer { unpinRoot() }
         for id in steps.map(\.id) + tools.map(\.id) {
@@ -615,6 +616,7 @@ final class AppSignature: ObservableObject {
     @Published var kind: Kind = .unknown
 
     func check() {
+        guard !ShotDemo.active else { return }       // PB-2: fixed in the shot modes (ShotDemoState)
         let path = Bundle.main.bundlePath
         DispatchQueue.global().async {
             let p = Process()

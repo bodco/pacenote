@@ -61,7 +61,7 @@ enum CallStats {
 
     /// 0.8.7 (B3): the week starts on Monday everywhere (Home and Statistics).
     static var calendar: Calendar { var c = Calendar.current; c.firstWeekday = 2; return c }
-    static func weekStart(_ now: Date = Date()) -> Date {
+    static func weekStart(_ now: Date = ShotDemo.now) -> Date {
         let c = calendar
         return c.dateInterval(of: .weekOfYear, for: now)?.start ?? c.startOfDay(for: now)
     }

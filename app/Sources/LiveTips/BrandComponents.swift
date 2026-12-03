@@ -9,6 +9,7 @@
 // PB-144: RouteMark, PNMotion and RouteGeometry are in the PacenoteDesign package (RouteMark.swift).
 // Reduce Motion: nothing loops. The spinner stands at 60% drawn, the ring and the bars stand still.
 
+import LiveTipsCore
 import SwiftUI
 
 /// The brand spinner. 16 in buttons and rows, 24 in lists, 40 for a whole panel, 96 for a window. Never under 16.
@@ -26,7 +27,7 @@ struct PNSpinner: View {
     var body: some View {
         let t = theme ?? appTheme
         let lineC = line ?? Color(pnHex: t.ink), trackC = track ?? Color(pnHex: t.rule), dotC = dot ?? Color(pnHex: t.spDot)
-        let still = reduce || SheetShots.active      // the shot harness draws one still frame: no display-link redraws offscreen
+        let still = reduce || SheetShots.active || ShotDemo.active     // the shot harness draws one still frame: no display-link redraws offscreen
         TimelineView(.animation(paused: still)) { tl in
             Canvas { ctx, sz in
                 let g = still ? (drawn: 0.6, opacity: 1.0) : PNMotion.draw(tl.date, steps: t.drawSteps)
@@ -58,7 +59,7 @@ struct ListeningDot: View {
 
     var body: some View {
         let c = color ?? Color(pnHex: t.rec)
-        let animated = ring && !reduce
+        let animated = ring && !reduce && !ShotDemo.active      // PB-2: a still frame in the shot modes
         TimelineView(.animation(paused: !animated)) { tl in
             let g = animated ? PNMotion.ring(tl.date, steps: t.ringSteps) : (scale: CGFloat(1), opacity: 0.0)
             ZStack {
@@ -86,7 +87,7 @@ struct LevelBars: View {
 
     var body: some View {
         let c = color ?? Color(pnHex: t.rec)
-        TimelineView(.animation(paused: reduce)) { tl in
+        TimelineView(.animation(paused: reduce || ShotDemo.active)) { tl in
             HStack(alignment: .bottom, spacing: gap) {
                 ForEach(0..<5, id: \.self) { i in
                     RoundedRectangle(cornerRadius: t.barRound ? barWidth / 2 : 0)
@@ -101,7 +102,7 @@ struct LevelBars: View {
     }
 
     private func scale(_ i: Int, _ date: Date) -> CGFloat {
-        if reduce && level == nil { return CGFloat(PNMotion.barRest[i]) }
+        if (reduce || ShotDemo.active) && level == nil { return CGFloat(PNMotion.barRest[i]) }     // PB-2: still in the shot modes
         if let level {
             let l = max(0, min(1, level))
             return CGFloat(0.2 + 0.8 * min(1, l * PNMotion.barRest[i] * 1.6))

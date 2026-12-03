@@ -135,7 +135,7 @@ struct HomeView: View {
     @ObservedObject var outcomes = OutcomeCache.shared
     @ObservedObject var freshness = FreshnessStore.shared
     @ObservedObject var sheetCache = SheetCache.shared
-    @State var now = Date()
+    @State var now = ShotDemo.now
     @State var note = ""
     @State var pickCalendars = false
     @State var showAllCalls = false
@@ -247,7 +247,7 @@ struct HomeView: View {
     }
 
     func tick() {
-        now = Date()
+        now = ShotDemo.now
         if callFilter.showsTeam { homeTeam.refreshIfDue(now) }       // PB-115 r7: every 5 minutes, at once after a clear
     }
 
@@ -558,7 +558,7 @@ struct HomeView: View {
         let numFont = t.homeDisplay(c.num, w), unitFont = t.homeDisplay(c.unit, w)
         let track = t.numTrack * c.num
         let plate = HStack(alignment: .firstTextBaseline, spacing: 0) {
-            if let d = timer { Text(d, style: .timer).monospacedDigit().font(numFont).tracking(track) }
+            if let d = timer { (ShotDemo.active ? Text(ShotDemo.elapsed(since: d)) : Text(d, style: .timer)).monospacedDigit().font(numFont).tracking(track) }
             else { Text(num).font(numFont).tracking(track) }
             if !unit.isEmpty { Text(" " + t.cased(unit)).font(unitFont) }
         }
@@ -604,8 +604,8 @@ struct HomeView: View {
         if m <= 0 { return (L("home.hero.now"), at, "") }
         if m <= 5 { return (L("home.hero.startsIn"), "\(m)", L("home.hero.min")) }
         if m < 90 { return (L("home.hero.nextIn"), "\(m)", L("home.hero.min")) }
-        if Calendar.current.isDateInToday(r.start) { return (L("home.hero.nextAt"), at, "") }
-        if Calendar.current.isDateInTomorrow(r.start) { return (L("home.hero.tomorrowAt"), at, "") }
+        if ShotDemo.isToday(r.start) { return (L("home.hero.nextAt"), at, "") }
+        if ShotDemo.isTomorrow(r.start) { return (L("home.hero.tomorrowAt"), at, "") }
         let df = DateFormatter(); df.locale = Locale(identifier: L10n.lang == "uk" ? "uk_UA" : "en_US"); df.setLocalizedDateFormatFromTemplate("EEEdMMM")
         return (L("home.hero.on", ["d": df.string(from: r.start)]), at, "")
     }
@@ -1003,7 +1003,7 @@ struct HomeView: View {
     func plannedRow(_ r: Ahead) -> some View {
         let st = state(of: r)
         let (k, txt) = tag(r, st)
-        let f = DateFormatter(); f.locale = Locale(identifier: L10n.lang == "uk" ? "uk_UA" : "en_US"); f.dateFormat = Calendar.current.isDateInToday(r.start) ? "HH:mm" : "EEE HH:mm"
+        let f = DateFormatter(); f.locale = Locale(identifier: L10n.lang == "uk" ? "uk_UA" : "en_US"); f.dateFormat = ShotDemo.isToday(r.start) ? "HH:mm" : "EEE HH:mm"
         return Button { openCall(r) } label: {
             HStack(spacing: 10) {
                 Text(f.string(from: r.start)).font(t.homeMono(13, .semibold)).foregroundStyle(PN.C.text).frame(width: 86, alignment: .leading)
@@ -1101,7 +1101,7 @@ struct HomeView: View {
     var comingUp: some View {
         let first = nextCall?.id
         let rest = ahead.filter { $0.id != first }
-        let near = rest.filter { Calendar.current.isDateInToday($0.start) || Calendar.current.isDateInTomorrow($0.start) || $0.start < now }
+        let near = rest.filter { ShotDemo.isToday($0.start) || ShotDemo.isTomorrow($0.start) || $0.start < now }
         return VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
                 Text(L("home.comingUp")).pnSection().foregroundStyle(PN.C.text).accessibilityAddTraits(.isHeader)
@@ -1134,7 +1134,7 @@ struct HomeView: View {
     }
 
     func timeline(_ rows: [Ahead]) -> some View {
-        let firstTomorrow = rows.firstIndex { Calendar.current.isDateInTomorrow($0.start) }
+        let firstTomorrow = rows.firstIndex { ShotDemo.isTomorrow($0.start) }
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(alignment: .top, spacing: 0) {
                 ForEach(Array(rows.enumerated()), id: \.element.id) { i, r in
@@ -1203,7 +1203,7 @@ struct HomeView: View {
         let (k, txt) = tag(r, st)
         let f = DateFormatter(); f.locale = Locale(identifier: L10n.lang == "uk" ? "uk_UA" : "en_US")
         f.dateFormat = "EEE HH:mm"
-        let when = Calendar.current.isDateInToday(r.start) ? L("home.today") + " " + Self.hhmm(r.start) : f.string(from: r.start)
+        let when = ShotDemo.isToday(r.start) ? L("home.today") + " " + Self.hhmm(r.start) : f.string(from: r.start)
         let m = r.model
         let people = (r.event?.attendees ?? m?.participants ?? []).prefix(3).joined(separator: ", ")
         let over = overlaps(r, ahead).first.map { L("home.check.overlaps", ["title": $0.title]) } ?? ""
@@ -1268,7 +1268,7 @@ struct HomeView: View {
 
     /// PB-163: calls missed in the last 2 days, at most 3, shown at the top of Recent calls (All past calls lists all of them).
     var recentMissed: [StartCallModel] {
-        Array(upnext.missed.filter { $0.callDate > Date().addingTimeInterval(-2 * 86400) }.prefix(3))
+        Array(upnext.missed.filter { $0.callDate > ShotDemo.now.addingTimeInterval(-2 * 86400) }.prefix(3))
     }
 
     var recentCalls: some View {
@@ -1358,8 +1358,8 @@ struct HomeView: View {
     var laterData: LaterData {
         let first = nextCall?.id
         let rest = ahead.filter { $0.id != first }
-        let today = rest.filter { Calendar.current.isDateInToday($0.start) }
-        let tomorrow = rest.filter { Calendar.current.isDateInTomorrow($0.start) }
+        let today = rest.filter { ShotDemo.isToday($0.start) }
+        let tomorrow = rest.filter { ShotDemo.isTomorrow($0.start) }
         return LaterData(rest: rest, today: today, tomorrow: tomorrow,
                          notReady: today.filter { [.notReady, .failed, .noBrief].contains(state(of: $0)) }.count)
     }
@@ -1447,7 +1447,7 @@ struct HomeView: View {
         let m = Int((d.timeIntervalSince(now) / 60).rounded())
         if m <= 0 { return "" }
         if m < 90 { return L("home.inMin", ["n": "\(m)"]) }
-        if Calendar.current.isDateInTomorrow(d) { return L("home.tomorrow") }
+        if ShotDemo.isTomorrow(d) { return L("home.tomorrow") }
         return ""
     }
 }
@@ -1528,7 +1528,7 @@ struct RecentCard: View {
         let c = Calendar.current
         let tf = DateFormatter(); tf.dateFormat = "HH:mm"
         let df = DateFormatter(); df.locale = Locale(identifier: L10n.lang == "uk" ? "uk_UA" : "en_US"); df.setLocalizedDateFormatFromTemplate("EEEdMMM")
-        let day = c.isDateInToday(r.start) ? L("home.today") : c.isDateInYesterday(r.start) ? L("home.yesterday") : df.string(from: r.start)
+        let day = ShotDemo.isToday(r.start, c) ? L("home.today") : ShotDemo.isYesterday(r.start, c) ? L("home.yesterday") : df.string(from: r.start)
         let mins = r.minutes.map { L("call.page.minutes", ["n": "\(max(1, Int($0.rounded())))"]) } ?? ""
         return [day, tf.string(from: r.start), mins].filter { !$0.isEmpty }.joined(separator: " · ")
     }
@@ -1561,7 +1561,7 @@ struct PastCallsView: View {
     /// This week, Last week, then one group a month ("October 2026").
     var groups: [(String, [CallHistory.Record])] {
         let cal = Calendar.current
-        let now = Date()
+        let now = ShotDemo.now
         let weekStart = cal.dateInterval(of: .weekOfYear, for: now)?.start ?? now
         let lastStart = cal.date(byAdding: .day, value: -7, to: weekStart) ?? weekStart
         let mf = DateFormatter(); mf.locale = Locale(identifier: L10n.lang == "uk" ? "uk_UA" : "en_US"); mf.setLocalizedDateFormatFromTemplate("LLLLyyyy")

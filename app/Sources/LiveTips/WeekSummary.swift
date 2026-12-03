@@ -5,7 +5,7 @@ import LiveTipsCore
 /// 0.9.0 (redesign): the week's numbers, moved from Home to Settings > Usage (owner, 2026-11-03).
 struct WeekSummaryView: View {
     @ObservedObject var history = CallHistory.shared
-    @State private var now = Date()
+    @State private var now = ShotDemo.now
     var body: some View { weekSection }
 
     private var weekSection: some View {

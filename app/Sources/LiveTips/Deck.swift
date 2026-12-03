@@ -347,7 +347,7 @@ struct DeckBlock: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(fileName).font(PN.Font.body.weight(.medium)).lineLimit(1)
                     Text(L("deck.meta", ["n": "\(d.count)", "format": d.info?.format ?? "",
-                                         "time": RelativeDateTimeFormatter().localizedString(for: d.info?.readAt ?? Date(), relativeTo: Date())]))
+                                         "time": RelativeDateTimeFormatter().localizedString(for: d.info?.readAt ?? ShotDemo.now, relativeTo: ShotDemo.now)]))
                         .font(PN.Font.caption).foregroundStyle(PN.C.text3)
                 }
                 Spacer()

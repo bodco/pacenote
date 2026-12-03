@@ -14,8 +14,8 @@ struct WeekStats: View {
     @AppStorage("statsPeriod") private var period = "week"
     @AppStorage("statsScope2") private var scope = ""           // 0.8.7: "" = all, "p:<project key>", "w:<workspace>"
     @AppStorage("statsSales") private var salesOnly = false    // 0.8.7 (B4): Sales calls only
-    @State private var from = Calendar.current.date(byAdding: .day, value: -13, to: Date()) ?? Date()
-    @State private var to = Date()
+    @State private var from = Calendar.current.date(byAdding: .day, value: -13, to: ShotDemo.now) ?? ShotDemo.now
+    @State private var to = ShotDemo.now
     @State private var day: Date?                                 // a clicked bar
     @State private var showCalls = false
 
@@ -24,7 +24,7 @@ struct WeekStats: View {
     static var periods: [(String, String)] { ["today", "week", "lastweek", "month", "30", "custom"].map { ($0, L("stats.period." + $0)) } }
 
     /// [start, end) of the chosen period.
-    private func range(_ now: Date = Date()) -> (Date, Date) {
+    private func range(_ now: Date = ShotDemo.now) -> (Date, Date) {
         let cal = CallStats.calendar          // 0.8.7 (B3): weeks start on Monday, as on Home
         let today = cal.startOfDay(for: now)
         let tomorrow = cal.date(byAdding: .day, value: 1, to: today) ?? now
@@ -62,7 +62,7 @@ struct WeekStats: View {
         let mins = this.reduce(0) { $0 + ($1.minutes ?? 0) }
         let prevMins = prev.reduce(0) { $0 + ($1.minutes ?? 0) }
         // Spend: the day ledger for everything; per call (tips and Notion summary) when a project is chosen.
-        let spend = scope.isEmpty ? SpendDays.total(from: start, to: min(end, Date().addingTimeInterval(1))) : this.reduce(0) { $0 + ($1.costUSD ?? 0) }
+        let spend = scope.isEmpty ? SpendDays.total(from: start, to: min(end, ShotDemo.now.addingTimeInterval(1))) : this.reduce(0) { $0 + ($1.costUSD ?? 0) }
         let prevSpend = scope.isEmpty ? SpendDays.total(from: prevStart, to: start) : prev.reduce(0) { $0 + ($1.costUSD ?? 0) }
         let prepared = this.filter { $0.prepared == true }.count
         let (rs, re) = range()

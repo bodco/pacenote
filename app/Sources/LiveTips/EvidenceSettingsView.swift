@@ -143,7 +143,7 @@ struct ProjectMemorySection: View {
                                                waiting: service.waiting(uid))))
                     .font(PN.Font.caption).foregroundStyle(PN.C.text3)
                 if !running, let problem = EvidenceText.problem(lastExtract: st["last_extract"] as? [String: Any],
-                                                                 updateFailed: service.failed.contains(uid)) {
+                                                                 updateFailed: service.failed.contains(uid), now: ShotDemo.now) {
                     Text(text(problem)).font(PN.Font.caption).foregroundStyle(PN.C.onMe).fixedSize(horizontal: false, vertical: true)
                 }
                 if let b = service.largeStores[uid] {    // PB-165: a store above the size limit
