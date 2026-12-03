@@ -129,15 +129,17 @@ def heard_card(obj: dict, uid: str, src: str, at: str, uk: bool, fast: bool) -> 
                               "pending": True, "at": at}.items() if v not in ("", None)}
 
 
-def not_found_card(res: dict, uk: bool) -> dict:
-    """The answer card for a heard question the project search did not answer: say so, nearest known, a bridge."""
+def not_found_card(res: dict, uk: bool, say_uk: Optional[bool] = None) -> dict:
+    """The answer card for a heard question the project search did not answer: say so, nearest known, a bridge.
+    The gist in the tips language (`uk`), the bridge phrase in the call's (`say_uk`, PB-106; default `uk`)."""
     near = str(res.get("gist") or "").lstrip("🔎 ").strip()
     if uk:
         gist = "🔎 У проєкті прямої відповіді нема" + ((": найближче, " + near) if near else "")
-        phrase = res.get("phrase") or "Хороше питання, я уточню і повернусь з відповіддю сьогодні."
     else:
         gist = "🔎 No direct answer in the project" + ((". Nearest: " + near) if near else "")
-        phrase = res.get("phrase") or "Good question. Let me check and come back to you today."
+    phrase = res.get("phrase") or ("Хороше питання, я уточню і повернусь з відповіддю сьогодні."
+                                   if (uk if say_uk is None else say_uk)
+                                   else "Good question. Let me check and come back to you today.")
     return {"gist": gist[:160], "phrase": phrase, "level": "info",
             "items": [str(x) for x in (res.get("items") or [])][:3]}
 

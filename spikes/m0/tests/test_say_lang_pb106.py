@@ -103,6 +103,16 @@ def test_replay_2411_shows_no_phrase_to_the_client_in_ukrainian(tmp_path):
     # acceptance 1: every tip request after the switch names English as the phrase language
     tip_prompts = [u for u in seen if "ROLE tip" in u]
     assert tip_prompts and all("Phrase language: English." in u for u in tip_prompts)
+    # fix round 2: an oracle that is not the checker itself: the model's exact Ukrainian text is nowhere the PM or the
+    # model sees it again (the window file, the engine's tips, the ask log)
+    raw = (tmp_path / "out" / "call-2411.app.tips.jsonl").read_text(encoding="utf-8")
+    assert "Реліз плануємо" not in raw
+    assert not any("Реліз плануємо" in str(t.get("phrase") or "") for t in eng.tips)
+    assert not any("Реліз плануємо" in a["a"] for a in eng.ask_log)
+    # each of the 7 moments got a card, or was held only as a repeat of the same red card (never on language)
+    shown = {t.get("src") for t in tips}
+    held = {s.get("src") for s in timing if s.get("outcome") == "diet_red_repeat"}
+    assert len(shown & set(ASKED)) >= 4 and set(ASKED) <= shown | held
 
 
 def test_say_lang_follows_the_call_and_the_pm_choice(tmp_path):
@@ -349,3 +359,47 @@ def test_no_ready_answer_and_primer_event_keep_the_phrase_in_the_call_language()
     assert no_ready_answer("sos", True)["phrase"].startswith("Дайте")          # unchanged without the call language
     ev = codriver.event_for("topic_primer", topic="release", lang="Ukrainian")
     assert "not in Ukrainian unless they are the same" in ev
+
+
+def test_teammate_speaking_the_call_language_gets_no_label(tmp_path):
+    """Fix round 2: Emily (our side) speaks English on the English call; a Ukrainian phrase is not "to her in the tips
+    language", so it gets no label and is not shown (before: labelled "→ Emily: ..." whenever the line was a teammate's)."""
+    eng, clock = make(tmp_path, ukrainian_model([]), output_language="en")
+    eng.speakers.side = lambda line: "team"
+    eng.speakers.who = lambda line: "Emily"
+    ln = parse_line("[19:40:00] Other [S3] (en): Alex, will you send them the test plan?", 1, "Me")
+    run = TipRun(line=ln, trigger="direct_question", span={}, gate=None, uid="t9", obj=dict(UK_TIP))
+    assert eng._tip_lang(run) is None
+    assert "phrase" not in run.obj and run.span["phrase_lang"] == {"dropped": True, "want": "en"}
+    eng.out_tips.write(dict(run.obj, kind="tip", uid="t9", src="19:40:00"))
+    last = rows(tmp_path, "tips")[-1]
+    assert last["uid"] == "t9" and "phrase" not in last and "Emily" not in json.dumps(last, ensure_ascii=False)
+
+
+def test_dropped_phrase_is_not_kept_in_memory(tmp_path):
+    """Fix round 2: a typed question on an English call, the model answers in Ukrainian: the phrase is dropped at the
+    source, so neither the engine's tips (STATE, repeats) nor the ask log (the next ask's prompt) keep it."""
+    def resp(model, user):
+        u = user if isinstance(user, str) else " ".join(p["text"] for p in user)
+        if "ROLE classify" in u:
+            return json.dumps({"skip": True})
+        return json.dumps({"gist": "Бюджет: 40 годин", "phrase": "Реліз плануємо на п'ятницю, лишилось 40 годин.",
+                           "answered": True})
+    eng, clock = make(tmp_path, resp, output_language="en")
+    for n, raw in enumerate(EN_PART, 1):
+        feed(eng, clock, raw, n)
+    eng.on_request("ask", "скільки годин лишилось?")
+    eng.drain(5)
+    assert eng.ask_log and not any("Реліз плануємо" in a["a"] for a in eng.ask_log)
+    answers = [t for t in eng.tips if t.get("kind") == "answer"]
+    assert answers and not any("Реліз плануємо" in str(t.get("phrase") or "") for t in answers)
+    assert "Реліз плануємо" not in (tmp_path / "out" / "call-2411.app.tips.jsonl").read_text(encoding="utf-8")
+
+
+def test_not_found_card_bridge_phrase_is_in_the_call_language():
+    """Fix round 2: Ukrainian tips on an English call: the gist stays Ukrainian, the bridge phrase is English (before:
+    a Ukrainian bridge that the backstop then dropped, so the PM lost it)."""
+    card = codriver.not_found_card({}, True, say_uk=False)
+    assert card["gist"].startswith("🔎 У проєкті") and card["phrase"].startswith("Good question")
+    assert codriver.not_found_card({}, True)["phrase"].startswith("Хороше питання")     # unchanged by default
+    assert codriver.not_found_card({"phrase": "Monday."}, True, say_uk=False)["phrase"] == "Monday."

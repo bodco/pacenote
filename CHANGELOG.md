@@ -15,8 +15,10 @@ Pacenote. Earlier versions are described in the commit messages and in
   language is dropped, and a tip whose gist is wholly in the other language or mixes two in one line is not shown
   (quotes, names, terms and file names do not count); on a red card, a question to the PM and an answer the PM asked
   for, Pacenote writes the gist itself in the tips language with the question quoted. A phrase to a teammate on our
-  side who spoke the tips language is kept with their name (`→ Emily: ...`, a label only Pacenote adds), and the
-  "heard a question" card quotes the question. The check compares Cyrillic and Latin only. Test:
+  side who spoke the tips language on that line is kept with their name (`→ Emily: ...`, a label only Pacenote adds;
+  a teammate speaking the call's language gets no label), and the "heard a question" card quotes the question. The
+  "no direct answer in the project" card gives its bridge phrase in the call's language, and a dropped phrase is not
+  remembered for later prompts either. The check compares Cyrillic and Latin only. Test:
   `spikes/m0/tests/test_say_lang_pb106.py` (a replay shaped like the 24.11 call and the 19:39:51 English gists).
 - **Project memory: free by default, AI only when needed, one simple line in Settings (PB-158).** The background
   update of project memory no longer asks an AI: it keeps the vectors (bge-m3 on this Mac) and the links Pacenote

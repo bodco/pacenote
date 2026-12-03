@@ -1232,10 +1232,10 @@ class Engine:
         if self._say_ok(phrase, line):
             return obj
         want = self._say_lang(line)
-        out = {k: v for k, v in obj.items() if k != "phrase"}
+        obj.pop("phrase", None)        # fix round 2: in place, so the card kept in self.tips loses it too
         self.out_timing.write({"outcome": "phrase_wrong_language", "uid": obj.get("uid"), "src": obj.get("src"),
                                "kind": obj.get("kind"), "want": want, "emit_at": self.clock()})
-        return out
+        return obj
 
     def _helper_tips(self) -> Optional[str]:
         """The tips language the helper text check uses: uk or en (the window's two); any other: no check."""
@@ -1306,7 +1306,10 @@ class Engine:
         if isinstance(phrase, str) and phrase.strip():
             want = self._say_lang(run.line)
             if not self._say_ok(phrase, run.line):
+                # fix round 2: only a teammate who spoke the tips language on this line gets a phrase in it; a
+                # teammate speaking the call's language gets no label (the phrase goes, as for the other side)
                 if (run.line.speaker != "me" and self.speakers.side(run.line) == "team"
+                        and call_language.normalize(run.line.lang) == self._tips_code()
                         and not say_lang.wrong_language(phrase, self._tips_code())):
                     who = self.speakers.who(run.line) or run.line.label
                     obj["phrase"] = "{}{}: {}".format(say_lang.TEAM_MARK, who, phrase)
@@ -3034,6 +3037,7 @@ class Engine:
         self._helper_lang(obj, True, q=text)                            # PB-106: the PM's own search
         item = find_item(obj, unique_sources(snips), text, span["src"], done)
         self.guard_phrase(item, span)          # PB-107: the PM's own search keeps its card, a breaking sentence goes
+        self._phrase_backstop(item)            # PB-106 r2: at the source, before tips, ask log and gate read it
         with self.lock:
             self.tips.append(item)
         self.out_tips.write(item)
@@ -3140,6 +3144,7 @@ class Engine:
             item.update({"uid": card_uid, "updated": True})
         said = bool(str(item.get("phrase") or "").strip())
         self.guard_phrase(item, span)          # PB-107: never held, only the sentence that breaks the brief goes
+        self._phrase_backstop(item)            # PB-106 r2: at the source, before tips, ask log and gate read it
         if card_uid and said and not str(item.get("phrase") or "").strip():
             # merge with PB-107: the guard cut the model's whole answer; the prepared card stays, no empty "updated"
             span.update({"outcome": "card_kept", "emit_at": done, "tip_ms": c.ms(c.t_done), "error": c.error})
@@ -3203,6 +3208,7 @@ class Engine:
         item = request_item(obj, "wrap", "", span["src"], done, sources=getattr(self.prompt, "fact_sources", None))
         item.update(kind="tip", level="red", trigger="timer_checkpoint", uid="wrap" + span["src"].replace(":", ""))
         self.guard_phrase(item, span)          # PB-107: the open items stay, a sentence that breaks the brief goes
+        self._phrase_backstop(item)            # PB-106 r2: at the source, before tips, ask log and gate read it
         with self.lock:
             self.tips.append(item)
         self.out_tips.write(item)
@@ -3483,7 +3489,11 @@ class Engine:
         body = deep_item(res, uk)
         if kind == "heard":                   # 0.10.0 co-driver: the heard card gets its answer, found or not
             if res.get("error") or res.get("answered") is not True:
-                body = dict(body, **codriver.not_found_card({} if res.get("error") else res, uk))
+                # PB-106 r2: the bridge phrase in the call's language; a model phrase in the wrong one gives way to it
+                base = {} if res.get("error") else dict(res)
+                if base.get("phrase") and not self._say_ok(str(base["phrase"]), self._last_theirs()):
+                    base.pop("phrase")
+                body = dict(body, **codriver.not_found_card(base, uk, say_uk=self._say_lang(self._last_theirs()) == "uk"))
             body["trigger"] = "heard_answer"
             with self.lock:           # the answer takes the heard card's place in the window (same uid)
                 uid, who = self.__dict__.get("cd_heard_uid", {}).pop(question, ("", ""))
@@ -3492,6 +3502,7 @@ class Engine:
         out = {"schema_version": 1, "engine": "app", "t": s_to_hms(done), "src": s_to_hms(t0), "kind": "answer",
                "q": question.split(" | ")[0], "at": s_to_hms(done), **body}
         out = {k: v for k, v in out.items() if v not in ("", [], None)}
+        self._phrase_backstop(out)             # PB-106 r2: at the source, before tips, ask log and gate read it
         # PB-105: auto, a search the engine started for a question to the PM, is gated like its own searches; the
         # search a typed question asked for answers the PM (never held, review round 10)
         if self._answer_held(out, question, "auto_ask" if auto else ("ask" if typed else kind), done):
@@ -3630,6 +3641,7 @@ class Engine:
         out = {"schema_version": 1, "engine": "app", "t": s_to_hms(done), "src": s_to_hms(t0), "kind": "answer",
                "q": question, "who": who, "at": s_to_hms(done), "auto": True, **deep_item(res, uk)}
         out = {k: v for k, v in out.items() if v not in ("", [], None)}
+        self._phrase_backstop(out)             # PB-106 r2: at the source, before tips and the gate read it
         if self._answer_held(out, question, "proactive", done):
             return
         with self.lock:
@@ -3687,8 +3699,12 @@ class Engine:
         return True
 
     def _log_ask(self, question: str, answer: dict) -> None:
-        """Earlier asks go into the next ask's prompt ("more detail", "and the other one")."""
-        self.ask_log.append({"q": question, "a": (str(answer.get("gist", "")) + " " + str(answer.get("phrase", "")))[:200]})
+        """Earlier asks go into the next ask's prompt ("more detail", "and the other one"). PB-106 r2: a phrase in
+        the wrong language was never shown, so it is not remembered either."""
+        phrase = str(answer.get("phrase", ""))
+        if phrase and not phrase.startswith(say_lang.TEAM_MARK) and not self._say_ok(phrase, self._last_theirs()):
+            phrase = ""
+        self.ask_log.append({"q": question, "a": (str(answer.get("gist", "")) + " " + phrase)[:200]})
 
     # ---------- situation tracker (2026-10-26) ----------
     def _maybe_situation(self, line: Line, sig, now: float) -> None:

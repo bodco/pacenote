@@ -377,8 +377,9 @@ on every path (tips, topic cards, Help now, your questions, project search):
   left on the card; a red tip with nothing left is not shown.
 
 A phrase to a teammate on your side who spoke your language stays in it and starts with their
-name: `→ Emily: ...` (only Pacenote adds that label). The card "heard a question, searching"
-quotes the question too. The check compares scripts (Cyrillic and Latin), so it cannot tell
+name: `→ Emily: ...` (only Pacenote adds that label). A teammate who spoke the call's language
+gets no label, the phrase follows the rule above. The card "heard a question, searching"
+quotes the question too, and its "no direct answer" bridge phrase comes in the call's language. The check compares scripts (Cyrillic and Latin), so it cannot tell
 English from Polish.
 
 **The meeting: audience, type, mode.** Since 1.8.0 a call is described by two settings, both
