@@ -105,3 +105,11 @@ New facts only; the shot set and the options above are unchanged.
 ## Dev note, fix round 10 (2026-12-03)
 
 Checked this round: the PB-158 entry in `plan.json` has no `shots` and no `design_prompt`, and it has `paused: false`, `core: true`, `max_rounds` 3 and `hard_cap` 12. No `settings-memory*.png` exists under `private/team/shots/`. `swift build` is green at 5ed60b9. The round 10 design finding says an edit is uncommitted, but that is stale: the worktree was clean and 5ed60b9 holds it. Nothing changed, so the blocker is still harness-side.
+
+## Design review, round 11 (2026-12-03)
+
+Checked `private/team/shots/` again: no PB-158 folder and no `settings-memory*` PNG exist, so no screenshot of Settings > Project memory can be judged. Code and scene list are unchanged since round 10. Nothing contradicts the owner UI rules (square buttons, inline delete confirm instead of NSAlert, no red for actions, US names), but that is a code reading, not a visual approval.
+
+Blocking: the PNGs for the nine `settings-memory-*` scenes (light and dark, EN and UK) must exist. Harness-side exits are in the round 9 note (set `shots: true`, run the one-off render, or a design fallback prompt).
+
+Verdict: CHANGES
