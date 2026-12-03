@@ -106,9 +106,14 @@ def test_shot_run_guards():
     assert st.count('NSLog("PB-2 shot demo:') == 2
     assert "ShotDemoState.stamp(path)" in read("ShotMode.swift")
     sh = read("SheetShots.swift")
-    assert "if ShotDemoState.isShotWorkFolder(work) { try? fm.removeItem(atPath: work) }" in sh
-    assert "try? fm.removeItem(atPath: work)       //" not in sh
-    assert "ShotDemoState.workMarker" in sh
+    prep = sh.split("nonisolated static func prepare(out: String) {", 1)[1]
+    # fix round 2: a foreign <out>/work stops the run before anything is written into it (no marker, no config, no stamp)
+    guard = prep.index("guard ShotDemo.claimWorkFolder(work) else {")
+    assert "exit(2)" in prep[guard:prep.index("}", guard + 45) + 1]
+    for first_write in ["createDirectory(", "setenv(", "active = true", "try? d.write(", "stampFiles()"]:
+        assert guard < prep.index(first_write), first_write
+    assert "removeItem(atPath: work)" not in sh and "kept as is" not in sh
+    assert "isShotWorkFolder" not in read("ShotDemoState.swift")
 
 
 def test_day_checks_use_the_frozen_clock():
@@ -191,7 +196,7 @@ def test_tips_page_clock_is_frozen_in_the_shot_demo():
 
 def test_every_run_starts_from_clean_demo_files():
     assert "for d in [sup, work, app] { try? fm.removeItem(atPath: d) }" in read("ShotMode.swift")
-    assert "try? fm.removeItem(atPath: work)" in read("SheetShots.swift")
+    assert "(try? fm.removeItem(atPath: work)) != nil" in (CORE / "ShotDemo.swift").read_text()
 
 
 def test_no_long_dash_in_the_change():

@@ -37,15 +37,6 @@ enum ShotDemoState {
         try? FileManager.default.setAttributes([.modificationDate: t, .creationDate: t], ofItemAtPath: path)
     }
 
-    /// A folder the shot mode may delete before a run: absent, or holding what an earlier shot run wrote (its marker or
-    /// its support config). Any other folder at `<out>/work` is left alone.
-    nonisolated static func isShotWorkFolder(_ path: String) -> Bool {
-        let fm = FileManager.default
-        guard fm.fileExists(atPath: path) else { return true }
-        return fm.fileExists(atPath: path + "/" + workMarker) || fm.fileExists(atPath: path + "/support/config.json")
-    }
-    nonisolated static let workMarker = ".pacenote-sheet-shots"
-
     static func apply() {
         guard ShotDemo.active else { return }
         let s = SetupWindow.model

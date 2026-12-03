@@ -10,7 +10,9 @@ Pacenote. Earlier versions are described in the commit messages and in
   animations as a still frame, show a fixed component and permission state instead of probing this Mac, start from
   freshly written demo folders and, before each picture, wait for the background loads and for the tips page and its
   fonts. Times counted from now ("in 37 min", minutes left, a brief's age, which preparation is still current) use the
-  frozen clock as well, and the Meeting Sheet reminder stays quiet in the shot modes. The aim is that two runs of the same build give the same pictures; the appshots gate confirms it. The pictures
+  frozen clock as well, and the Meeting Sheet reminder stays quiet in the shot modes. The aim is that two runs of the same build give the same pictures; two appshots gate runs on one commit are to
+  confirm it. `--render-sheet-shots <out>` deletes `<out>/work` only when a shot run wrote it; any other folder there
+  stops the run with an error and nothing is written into it. The pictures
   change once (the frozen date and the fixed state), so the `app-win` and `app-sheet` baselines are made again. Outside
   the two shot modes the clock is the real one and nothing changes. Tests: CoreChecks `shotDemoPB2`,
   `tools/tests/test_shot_demo_pb2.py`.

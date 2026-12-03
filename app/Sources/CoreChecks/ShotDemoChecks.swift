@@ -55,6 +55,8 @@ func shotDemoPB2() {
            "PB-2: the page clock is frozen at the same instant in milliseconds")
     expect(!js.contains("\u{2014}"), "PB-2: no long dash in the script")
 
+    shotWorkFolderPB2()
+
     ShotDemo.stop()
     expect(!ShotDemo.active && abs(ShotDemo.now.timeIntervalSinceNow) < 1, "PB-2: stop() gives the real clock back")
     let real = Date()
@@ -62,4 +64,52 @@ func shotDemoPB2() {
            && ShotDemo.isTomorrow(real.addingTimeInterval(86400)) == cal0.isDateInTomorrow(real.addingTimeInterval(86400))
            && ShotDemo.isYesterday(real.addingTimeInterval(-86400)) == cal0.isDateInYesterday(real.addingTimeInterval(-86400)),
            "PB-2: off, the day checks give the same answers as Calendar")
+}
+
+/// PB-2 fix round 2: `--render-sheet-shots <out>` deletes `<out>/work` only when a shot run wrote it. A foreign folder
+/// survives any number of runs untouched (no marker, no support folder, no new dates); the run stops instead.
+func shotWorkFolderPB2() {
+    let fm = FileManager.default
+    let base = NSTemporaryDirectory() + "pb2-work-" + UUID().uuidString
+    defer { try? fm.removeItem(atPath: base) }
+
+    // A foreign folder with a document: two runs, both refused, the document and its date unchanged.
+    let foreign = base + "/a/work", doc = foreign + "/notes.md"
+    try? fm.createDirectory(atPath: foreign, withIntermediateDirectories: true)
+    try? "Mike's notes".write(toFile: doc, atomically: true, encoding: .utf8)
+    let old = Date(timeIntervalSince1970: 1_700_000_000)
+    try? fm.setAttributes([.modificationDate: old], ofItemAtPath: doc)
+    let r1 = ShotDemo.claimWorkFolder(foreign), r2 = ShotDemo.claimWorkFolder(foreign)
+    expect(!r1 && !r2, "PB-2: a foreign <out>/work is refused on both runs")
+    expect((try? String(contentsOfFile: doc, encoding: .utf8)) == "Mike's notes", "PB-2: the foreign document survives two runs")
+    expect((try? fm.attributesOfItem(atPath: doc))?[.modificationDate] as? Date == old, "PB-2: the foreign document keeps its date")
+    expect(!fm.fileExists(atPath: foreign + "/" + ShotDemo.workMarker) && !fm.fileExists(atPath: foreign + "/support"),
+           "PB-2: nothing is written into a foreign folder")
+
+    // A foreign folder that has its own support/config.json (another app's) is not mistaken for a shot run's.
+    let other = base + "/b/work"
+    try? fm.createDirectory(atPath: other + "/support", withIntermediateDirectories: true)
+    let otherCfg = try! JSONSerialization.data(withJSONObject: ["workRoot": "~/Documents/Emily projects"])
+    fm.createFile(atPath: other + "/support/config.json", contents: otherCfg)
+    let o1 = ShotDemo.claimWorkFolder(other), o2 = ShotDemo.claimWorkFolder(other)
+    expect(!o1 && !o2 && fm.fileExists(atPath: other + "/support/config.json"), "PB-2: a folder with an unrelated support config survives two runs")
+
+    // A shot run's own folder: claimed, marked, and cleared on the next run.
+    let own = base + "/c/work"
+    expect(ShotDemo.claimWorkFolder(own) && fm.fileExists(atPath: own + "/" + ShotDemo.workMarker), "PB-2: an absent folder is made with the marker")
+    try? "x".write(toFile: own + "/left.md", atomically: true, encoding: .utf8)
+    expect(ShotDemo.claimWorkFolder(own) && !fm.fileExists(atPath: own + "/left.md") && fm.fileExists(atPath: own + "/" + ShotDemo.workMarker),
+           "PB-2: a second run starts from a clean folder of its own")
+
+    // An empty folder (a claim that stopped before its marker) is claimed.
+    let empty = base + "/e/work"
+    try? fm.createDirectory(atPath: empty, withIntermediateDirectories: true)
+    expect(ShotDemo.claimWorkFolder(empty) && fm.fileExists(atPath: empty + "/" + ShotDemo.workMarker), "PB-2: an empty folder is claimed")
+
+    // A folder an older build wrote (no marker, its support config points at <work>/projects and <work>/app).
+    let legacy = base + "/d/work"
+    try? fm.createDirectory(atPath: legacy + "/support", withIntermediateDirectories: true)
+    let cfg = try! JSONSerialization.data(withJSONObject: ["workRoot": legacy + "/projects", "appRoot": legacy + "/app"])
+    fm.createFile(atPath: legacy + "/support/config.json", contents: cfg)
+    expect(ShotDemo.claimWorkFolder(legacy) && !fm.fileExists(atPath: legacy + "/support"), "PB-2: a folder from an older shot run is cleared")
 }

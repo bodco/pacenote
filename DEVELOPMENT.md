@@ -479,7 +479,9 @@ give the same pictures and a screenshot compare before a release shows only real
   installed, the link downloader and the local model not installed, the app notarized, microphone, system audio and screen
   recording granted, a fixed free disk space; the live checks (`setup.sh check`, Ollama, `spctl`, disk sizes) do not run;
 - the demo folders are removed and written again at the start of every run (`<out>/work` only when an earlier shot run
-  wrote it), and files written outside them get the frozen date too; the Meeting Sheet reminder sends nothing;
+  wrote it: its `.pacenote-sheet-shots` marker, or from a build before the marker a support config pointing at
+  `<out>/work/projects` and `<out>/work/app`; an empty folder counts too, `ShotDemo.claimWorkFolder`; any other folder
+  there stops the run with exit code 2 and is not touched), and files written outside them get the frozen date too; the Meeting Sheet reminder sends nothing;
 - before each picture the run waits for the background loads (`ShotDemoState.settle`) and, for the tips window, for the
   page and its fonts (`ShotDemoState.webReady`); a picture taken at the wait limit leaves a `PB-2 shot demo` line in the
   system log.

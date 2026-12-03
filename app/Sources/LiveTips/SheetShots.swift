@@ -43,12 +43,14 @@ final class SheetShots: NSObject, NSApplicationDelegate {
     nonisolated static func prepare(out: String) {
         let work = (out as NSString).appendingPathComponent("work")
         let sup = work + "/support"
+        // PB-2: every run starts from the same demo files; only a folder an earlier shot run wrote is deleted, any other
+        // folder at <out>/work stops the run before anything is written into it
+        guard ShotDemo.claimWorkFolder(work) else {
+            FileHandle.standardError.write(Data("--render-sheet-shots: \(work) exists and was not written by a shot run; nothing was changed. Pick another output folder.\n".utf8))
+            exit(2)
+        }
         let fm = FileManager.default
-        // PB-2: every run starts from the same demo files; only a folder an earlier shot run wrote is deleted
-        if ShotDemoState.isShotWorkFolder(work) { try? fm.removeItem(atPath: work) }
-        else { NSLog("PB-2 sheet shots: %@ was not written by a shot run, kept as is", work) }
         for d in [sup, work + "/app/state", work + "/projects"] { try? fm.createDirectory(atPath: d, withIntermediateDirectories: true) }
-        fm.createFile(atPath: work + "/" + ShotDemoState.workMarker, contents: Data())
         setenv("LT_SUPPORT_DIR", sup, 1)
         active = true
         let cfg: [String: Any] = ["workRoot": work + "/projects", "appRoot": work + "/app", "uiLanguage": "en", "speakersEnabled": true]

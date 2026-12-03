@@ -46,6 +46,32 @@ public enum ShotDemo {
         return cal.isDate(d, inSameDayAs: other)
     }
 
+    /// The marker a sheet-shots run leaves in its `<out>/work` folder.
+    public static let workMarker = ".pacenote-sheet-shots"
+
+    /// Claims `<out>/work` for a `--render-sheet-shots` run: an absent or empty folder, or one an earlier shot run wrote (its
+    /// marker, or from a build before the marker the support config pointing at `<work>/projects`), is removed and made
+    /// again with the marker as its first file; true. Any other folder is not touched at all (nothing deleted, created
+    /// or stamped); false, and the run stops.
+    public static func claimWorkFolder(_ work: String) -> Bool {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: work) {
+            guard ownsWorkFolder(work) else { return false }
+            guard (try? fm.removeItem(atPath: work)) != nil else { return false }
+        }
+        guard (try? fm.createDirectory(atPath: work, withIntermediateDirectories: true)) != nil else { return false }
+        return fm.createFile(atPath: work + "/" + workMarker, contents: Data())
+    }
+
+    static func ownsWorkFolder(_ work: String) -> Bool {
+        if FileManager.default.fileExists(atPath: work + "/" + workMarker) { return true }
+        // an empty folder (a claim that stopped before its marker) holds nothing to lose
+        if (try? FileManager.default.contentsOfDirectory(atPath: work))?.isEmpty == true { return true }
+        guard let d = FileManager.default.contents(atPath: work + "/support/config.json"),
+              let cfg = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return false }
+        return cfg["workRoot"] as? String == work + "/projects" && cfg["appRoot"] as? String == work + "/app"
+    }
+
     /// A live timer drawn as text at the frozen time ("14:00", "1:02:03"), the way `Text(_, style: .timer)` shows it.
     public static func elapsed(since start: Date, now: Date = ShotDemo.now) -> String {
         let s = max(0, Int(now.timeIntervalSince(start)))
