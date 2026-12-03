@@ -362,17 +362,48 @@ final class SheetRunner: ObservableObject {
                 j2.prep.googleDone = true
                 // the links found become sources, so their access shows in the report
                 j2.prep.googleRead = res.files.map { $0.0.url }
-                if let err = self.run(j2, google: ["connected": true, "copies": copies, "status": status],
-                                      links: GoogleLink.find(in: linkText).map { $0.url }) { self.fail(j2, err) }
+                self.afterMemory(j2) {
+                    if let err = self.run(j2, google: ["connected": true, "copies": copies, "status": status],
+                                          links: GoogleLink.find(in: linkText).map { $0.url }) { self.fail(j2, err) }
+                }
             }
             return nil
         }
         let links = GoogleLink.find(in: linkText).map { $0.url }
-        if let err = run(j, google: ["connected": GoogleService.shared.connected], links: links) {
+        // with project memory off (or a project without a uid) afterMemory runs the build at once, so its error is returned
+        // here as before; after a memory read it ends the job itself
+        var now = true, syncErr: String?
+        afterMemory(j) {
+            guard let err = self.run(j, google: ["connected": GoogleService.shared.connected], links: links) else { return }
+            if now { syncErr = err } else { self.fail(j, err) }
+        }
+        now = false
+        if let err = syncErr {
             end(j, ok: false)
             return err
         }
         return nil
+    }
+
+    /// PB-158: project memory's AI reads the few documents it finds for this meeting first (once, cached by the
+    /// engine; at most a minute of waiting), then the build. At once with project memory off. Stop meanwhile: no build.
+    private func afterMemory(_ j: Job, _ then: @escaping @MainActor () -> Void) {
+        let r = j.prep
+        let iso = ISO8601DateFormatter(); iso.formatOptions = [.withInternetDateTime]; iso.timeZone = .current
+        let req: [String: Any] = ["meeting": ["title": r.title, "start": iso.string(from: r.date)], "instructions": r.context,
+                                  "project": ["root": r.root]]
+        let gen = generation
+        var waiting = false, finished = false
+        EvidenceService.shared.readForMeeting(req, root: r.root) { [weak self] in
+            finished = true
+            guard let self = self, self.generation == gen, self.running else { return }
+            if waiting { self.set(0.02, L("sheet.st.sources")) }
+            then()
+        }
+        if !finished, running, generation == gen {        // a read runs: the build view says so meanwhile
+            waiting = true
+            set(0.02, L("sheet.st.memory"))
+        }
     }
 
     private func begin(_ j: Job) {
