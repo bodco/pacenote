@@ -302,7 +302,8 @@ values:
                     interviewer_clarify, notice, observer_question, presentation_qa, retract, risk, speech, wrapup,
                     agreement_mismatch]
   tip_rated.verdict: [used, partly, not_useful]
-  tip_rated.reason: [off_topic, late, wrong_fact, too_long, not_now]
+  # PB-124: the five chips (codes only, never the comment); not_now stays for builds before PB-124
+  tip_rated.reason: [wrong_fact, late, too_long, off_topic, not_for_client, not_now]
   hotkey.name: [help, pause, mute, proactive, presentation, prev_slide, next_slide, add30, other]
   feature_try_it.feature: [start, prepare, presentation, rehearse, upnext, transcribe, search, followup, series, notion_tasks,
                            sales, demo, demo_presentation, components, settings_search]

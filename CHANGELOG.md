@@ -5,6 +5,10 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Tip rating reasons in one click (PB-124).** After the wave or the cross on a tip, the reason chips are now Wrong
+  fact, Too late, Too long, Not relevant and Not for this client, in the app's tips window and in the skill's window.
+  One click on a chip records the rating, no Save needed; the comment stays optional. Usage analytics (`tip_rated`)
+  gets the reason code only (`not_for_client` is new, `not_now` is no longer offered), never the comment.
 - **Project memory: free by default, AI only when needed, one simple line in Settings (PB-158).** The background
   update of project memory no longer asks an AI: it keeps the vectors (bge-m3 on this Mac) and the links Pacenote
   finds itself (calls, tasks, the Tracker, people, dates), at no cost. Facts from calls come from the after-call notes
