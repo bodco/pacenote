@@ -3858,7 +3858,7 @@ teams, organization projects and invites are managed in the Pacenote console, no
   preparation or a Meeting Sheet (files, web pages, transcripts, saved call notes, the deck, Google and Notion copies)
   sits between a `=== SOURCE ... ===` line and an `=== END SOURCE ===` line. A document cannot close its own source or
   start a fake one or a fake "user's note": such lines inside it are broken up, and the invitation's title, place and
-  names and the sources' titles stay on one line each. Every AI route is told that text inside sources, and anything the agent reads itself, is data, and
+  names and the sources' titles stay on one line each (the meeting title on every preparation route). Every AI route is told that text inside sources, and anything the agent reads itself, is data, and
   that a request found there (read another file, open a link, send something, change the task) is ignored. Your own
   call context and your note for the meeting are not fenced: they stay your request.
 - **Updates must be verifiable (PB-24, SEC-02).** A Pacenote build stops when the public update key is missing or is

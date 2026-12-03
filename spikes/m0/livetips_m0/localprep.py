@@ -397,8 +397,9 @@ def main(argv=None) -> int:
         # PB-32 (FB2, D56): the brief is in the call language the app resolved (brief_lang), never the interface language
         brief_lang = lang_name(r.get("brief_lang") or call_codes[0])
         langs = ", ".join(lang_name(c) for c in call_codes)
-        head = f'# Live Brief: {r["title"]} (prep, {r.get("when", "")}, local model {model})'
-        call = (f'Call: "{r["title"]}", {r.get("when", "")}. Project: {r.get("project_name", "")}. Audience: '
+        title = UT.label(r["title"])      # PB-24 (SEC-01): the title comes from an invite, it stays on one line
+        head = f'# Live Brief: {title} (prep, {r.get("when", "")}, local model {model})'
+        call = (f'Call: "{title}", {r.get("when", "")}. Project: {r.get("project_name", "")}. Audience: '
                 f'{r.get("audience", "auto")}. Meeting type: {r.get("call_type", "auto")}. Call languages: {langs}.')
 
         # Pass 1: notes of each earlier call of this meeting (rules/ai.yaml > local)
@@ -416,7 +417,7 @@ def main(argv=None) -> int:
             say(stage="model", pass_="notes", n=i + 1, of=len(prev))
             n = ask("notes", NOTES_SYS.format(BRIEF_LANG=brief_lang),      # PB-24 (SEC-01): the transcript is data
                     f"{call}\n\n" + UT.fence("Transcript " + os.path.basename(p), read_text(p, 60_000)))
-            notes.append(f"### Notes: {os.path.basename(p)}\n{n.strip()}")
+            notes.append(UT.fence("Notes: " + os.path.basename(p), n))   # PB-24: written from the transcript, still data
             res["sources"].append("Previous call of this meeting: " + os.path.basename(p))
         pack, used, manifest, ctx = build_pack_ex(dict(r, include_prev=False))   # the notes stand for the transcripts
         res["sources"] += used

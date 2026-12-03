@@ -49,6 +49,15 @@ def test_public_key_goes_into_info_plist_and_not_into_the_log():
     assert PUBLIC not in r.stderr
 
 
+def test_key_with_spaces_or_crlf_goes_into_info_plist_clean():
+    for padded in (PUBLIC + "\r", " " + PUBLIC, PUBLIC + "\r\n", "\t" + PUBLIC + " "):
+        r = run(PACENOTE_SPARKLE_PUBLIC_KEY=padded)
+        assert r.returncode == 0, r.stderr
+        assert f"<key>SUPublicEDKey</key><string>{PUBLIC}</string>" in r.stdout, repr(padded)
+    blank = run(PACENOTE_SPARKLE_PUBLIC_KEY=" \r\n")
+    assert blank.returncode == 1 and blank.stdout == ""          # only spaces is a missing key: the build stops
+
+
 def test_bundle_checks_the_key_before_building():
     sh = BUNDLE.read_text()
     check = sh.index('bash "$HERE/buildtools/sparkle_keys.sh"')

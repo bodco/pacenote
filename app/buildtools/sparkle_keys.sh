@@ -8,6 +8,8 @@
 # Never reads, takes or prints a private key, and never prints the key it is given. Messages go to stderr.
 set -euo pipefail
 KEY="${PACENOTE_SPARKLE_PUBLIC_KEY:-}"
+# a key copied from secrets.env edited on Windows can end in \r, or carry spaces: checked and written without them
+KEY="$(printf '%s' "$KEY" | tr -d '[:space:]')"
 if [ -z "$KEY" ]; then
   if [ "${PACENOTE_SPARKLE_OFF:-}" = "1" ]; then
     echo "sparkle: no PACENOTE_SPARKLE_PUBLIC_KEY in the environment, updates are off in this build (PACENOTE_SPARKLE_OFF=1)" >&2
@@ -19,7 +21,7 @@ if [ -z "$KEY" ]; then
 fi
 if ! printf '%s' "$KEY" | python3 -c 'import base64, sys
 try:
-    ok = len(base64.b64decode(sys.stdin.read().strip(), validate=True)) == 32
+    ok = len(base64.b64decode(sys.stdin.read(), validate=True)) == 32
 except Exception:
     ok = False
 sys.exit(0 if ok else 1)'; then
