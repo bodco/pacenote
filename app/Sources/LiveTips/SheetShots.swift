@@ -381,6 +381,7 @@ final class SheetShots: NSObject, NSApplicationDelegate {
         }))
         s += researchScenes()      // PB-37 (G6): the Research this website panel (SheetShotsResearch.swift)
         s += b7bScenes()
+        s += memoryScenes()        // PB-158: Settings > AI > Project memory (SheetShotsMemory.swift)
         s += d3Scenes()
         return s
     }
@@ -426,11 +427,13 @@ final class SheetShots: NSObject, NSApplicationDelegate {
         writeSheet()
         let only = ProcessInfo.processInfo.environment["LT_SHEETSHOTS_ONLY"] ?? ""   // a prefix, or several split by commas
         if Self.r3 { r3Queue() }       // 0.25 (R3a): only the preparation screens by the boards, every style
-        for (lang, themes) in Self.r3 ? [] : [("en", ["light", "dark"]), ("uk", ["light"])] {
+        for (lang, themes) in Self.r3 ? [] : [("en", ["light", "dark"]), ("uk", ["light", "dark"])] {
             queue.append { [unowned self] in L10n.set(lang); next(0.3) }
             for t in themes {
                 queue.append { [unowned self] in theme = t; NSApp.appearance = NSAppearance(named: t == "dark" ? .darkAqua : .aqua); next(0.3) }
                 for sc in scenes() where only.isEmpty || only.split(separator: ",").contains(where: { sc.name.hasPrefix(String($0)) }) {
+                    // PB-158: Ukrainian dark only for Settings > Project memory (the other sets stay as they were)
+                    if lang == "uk" && t == "dark" && !sc.name.hasPrefix("settings-memory") { continue }
                     queue.append { [unowned self] in shoot(sc, suffix: "-" + t + (lang == "uk" ? "-uk" : "")) }
                 }
             }
@@ -474,6 +477,7 @@ final class SheetShots: NSObject, NSApplicationDelegate {
                 w.contentView = nil
                 w.close()
                 SheetRunner.shared.pendingSwitch = nil
+                EvidenceService.shared.shotClear()     // PB-158: the project memory demo state stays in its own scene
                 next(0.1)
             }
         }

@@ -94,6 +94,15 @@ public enum StartLink {
         }
     }
 
+    /// Round 1 (review): what to do with a resolved link now. A meeting not found while the calendars are still on their
+    /// first load after app start (the Google accounts are read in the background, their events come after a network
+    /// request) waits for that load instead of being refused; it is resolved again once the load is done, still inside
+    /// the 3 minutes a link may wait. Everything else acts at once.
+    public enum Step: Equatable { case act(Outcome), wait }
+    public static func step(_ o: Outcome, calendarsLoading: Bool) -> Step {
+        o == .notice("startLink.noMeeting") && calendarsLoading ? .wait : .act(o)
+    }
+
     /// The link as another app builds it (query values percent-encoded); "" for an empty value.
     public static func url(project: String? = nil, meeting: String? = nil, title: String? = nil) -> String {
         var c = URLComponents()

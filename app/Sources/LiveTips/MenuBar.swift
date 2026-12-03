@@ -335,20 +335,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let onboarded = UserDefaults.standard.bool(forKey: "onboardingDone") || UserDefaults.standard.bool(forKey: "onboarded")
             guard PacenoteServer.gate(sessionKnown: a.sessionKnown, signedIn: a.signedIn, onboarded: onboarded, callLive: callIsLive,
                                       twoFactorSetup: a.twoFactorGate) == .home else { return }
-            pendingStartLink = nil
             // PB-161: the call form for the link's project or meeting. It only fills the form: the recording starts
             // with the person's Start there (Quick prep or the Meeting Sheet; during a live call the plan form, which
             // switches only after its own confirmation). Unknown projects and meetings, and malformed links, get a
             // notice on Home. Kept inside this entry point (no new main-thread root for the PB-164 call graph guard).
             guard case .request(let r) = start else {
+                pendingStartLink = nil
                 AppLog.app("start link: refused (malformed)")
                 openHome()
                 NoticeCenter.shared.post(L("startLink.bad"), level: .warning)
                 return
             }
             let cal = CalendarService.shared
-            let outcome = StartLink.resolve(r, projects: ProjectRegistryStore.shared.registry.projects.filter { $0.status != "archived" }.map { ($0.slug, $0.name) },
+            let found = StartLink.resolve(r, projects: ProjectRegistryStore.shared.registry.projects.filter { $0.status != "archived" }.map { ($0.slug, $0.name) },
                                             events: cal.events.map { ($0.id, $0.uid, $0.start, $0.end) }, now: Date())
+            // round 1: a meeting not found yet while the Google calendars are on their first load waits for that load
+            // (GoogleService.loaded takes the link again); the 3 minutes still count from the link's arrival
+            guard case .act(let outcome) = StartLink.step(found, calendarsLoading: GoogleService.shared.firstLoadPending) else {
+                AppLog.app("start link: waiting for the calendars to load"); return
+            }
+            pendingStartLink = nil
             let m: StartCallModel
             switch outcome {
             case .notice(let key):
@@ -359,8 +365,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case .project(let slug):
                 m = StartCallModel()
                 m.target = "project:" + slug
+                if let t = r.title { m.title = t }      // before the defaults: Sales follows the series of this title
                 m.applyProjectDefaults()
-                if let t = r.title { m.title = t }
             case .meeting(let id):
                 guard let e = cal.events.first(where: { $0.id == id }) else { return }
                 if let saved = UpNext.shared.items.first(where: { $0.calEventID == e.id }) { m = saved } else {

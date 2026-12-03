@@ -44,12 +44,12 @@ CHILD_PREFIX = "s-ev-"
 PARENT_TITLE = "Related evidence (project memory)"
 LINES = {
     "unavailable": "Project memory was not used: {reason}. The usual sources were used.",
-    "empty": "Project memory is not indexed yet. The usual sources were used.",
+    "empty": "Project memory is not ready yet. The usual sources were used.",
     "links_only": "Project memory has links from the task register only.",
     "partial": "Project memory covers {done} of {total} parts; older files may be missing.",
     "stale": "Project memory was last updated {when}. Newer changes are in the usual sources only.",
     "ready": "Project memory: {n} related items.",
-    "scope_stale": "Kept to {client}'s own folders: the folder list changed after the last index.",
+    "scope_stale": "Kept to {client}'s own folders: the folder list changed after the last memory update.",
     "left_out": "Project memory left out: no room on this model",
     "off": "Project memory was switched off for this sheet.",
     "truncated": "Project memory stopped at its time limit; the items found so far are used.",
@@ -191,15 +191,20 @@ def readiness(store: S.Store, taken_paths: Iterable[str] = (), now: Optional[_dt
         return out
     cov = coverage(store)
     out.update(cov)
-    extract_on = True
+    extract_on, on_demand = True, False
     try:
         from . import worker as W
-        extract_on = W.app_settings().get("extract") is not False
+        app = W.app_settings()
+        extract_on = app.get("extract") is not False
+        on_demand = app.get("mode") == "on_demand"
     except Exception:  # noqa: BLE001
         pass
+    on_demand = on_demand or store.meta("ai_mode") == "on_demand"     # the app's last pass (a build has no env)
     ran = store.one("SELECT 1 FROM run WHERE kind='extract' LIMIT 1")
     classes = []
-    if not extract_on or not ran:
+    if on_demand:
+        pass        # PB-158: unread documents are the normal state (read before a preparation), not a partial memory
+    elif not extract_on or not ran:
         classes.append("links_only")
     elif cov["done"] < cov["total"]:
         classes.append("partial")

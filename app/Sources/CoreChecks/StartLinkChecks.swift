@@ -66,6 +66,18 @@ func startLinkPB161() {
     expect(res(.init(target: .meeting("UID-2"))) == .meeting("F@1"), "PB-161: UID with only ended occurrences gives the latest")
     expect(res(.init(target: .meeting("nope"))) == .notice("startLink.noMeeting"), "PB-161: unknown meeting is refused")
 
+    // round 1 (review): a meeting link that started the app waits for the first Google calendar load, never refused early
+    expect(StartLink.step(res(.init(target: .meeting("nope"))), calendarsLoading: true) == .wait,
+           "PB-161: meeting not found while calendars load waits")
+    expect(StartLink.step(res(.init(target: .meeting("nope"))), calendarsLoading: false) == .act(.notice("startLink.noMeeting")),
+           "PB-161: meeting not found after the load is refused")
+    expect(StartLink.step(res(.init(target: .meeting("E@3"))), calendarsLoading: true) == .act(.meeting("E@3")),
+           "PB-161: a found meeting opens at once")
+    expect(StartLink.step(res(.init(target: .project("gamma"))), calendarsLoading: true) == .act(.notice("startLink.noProject")),
+           "PB-161: an unknown project never waits for calendars")
+    expect(StartLink.step(res(.init(target: .project("acme"))), calendarsLoading: true) == .act(.project("acme")),
+           "PB-161: a project opens at once while calendars load")
+
     // the link other apps build parses back (values with spaces, &, +, @)
     let built = StartLink.url(meeting: "EVT+1@1800000000", title: "Mike & Emily: Q1")
     expect(parse(built) == .init(target: .meeting("EVT+1@1800000000"), title: "Mike & Emily: Q1"), "PB-161: built link parses back (\(built))")
@@ -84,8 +96,24 @@ func startLinkPB161() {
         }
         expect(body.contains("StartCallWindow.getReady") && body.contains("StartCallWindow.startNow"), "PB-161: a link opens the call form")
         expect(body.contains("signedIn: a.signedIn"), "PB-161: the start link waits for the signed-in person")
+        if let t = body.range(of: "m.title = t"), let d = body.range(of: "m.applyProjectDefaults()") {
+            expect(t.upperBound <= d.lowerBound, "PB-161: the link's title is set before the project defaults (Sales follows its series)")
+        } else { expect(false, "PB-161: project title and defaults found in the start link block") }
+        expect(body.contains("StartLink.step(") && body.contains("GoogleService.shared.firstLoadPending"),
+               "PB-161: the start link block waits for the first Google calendar load")
+        if let s = body.range(of: "StartLink.step("), let n = body.range(of: "pendingStartLink = nil", range: s.upperBound..<body.endIndex) {
+            expect(body[s.upperBound..<n.lowerBound].contains("waiting for the calendars"),
+                   "PB-161: a waiting link returns before it is cleared")
+        } else { expect(false, "PB-161: the link is cleared only after StartLink.step") }
     } else { expect(false, "PB-161: the start link block found in MenuBar.swift") }
     expect(src.contains("PacenoteServer.gate(") && src.contains("pendingStartLink"), "PB-161: a start link waits for the signed-in gate")
+    let g = (try? String(contentsOf: repo.appendingPathComponent("Sources/LiveTips/GoogleService.swift"), encoding: .utf8)) ?? ""
+    if let a = g.range(of: "private func loaded("), let b = g.range(of: "func reload()", range: a.upperBound..<g.endIndex) {
+        let body = String(g[a.upperBound..<b.lowerBound])
+        let r = body.range(of: "await refreshAll()"), f = body.range(of: "firstLoadPending = false"), t = body.range(of: "takePendingCallLink()")
+        expect(r != nil && f != nil && t != nil && r!.upperBound <= f!.lowerBound && f!.upperBound <= t!.lowerBound,
+               "PB-161: after the first Google load the flag is cleared, then the waiting link is taken again")
+    } else { expect(false, "PB-161: GoogleService.loaded found") }
 
     // i18n: every notice exists in en and uk
     for lang in ["en", "uk"] {

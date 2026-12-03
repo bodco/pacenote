@@ -7,10 +7,33 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 - **Start a call from another app with one link (PB-161).** `pacenote://start?project=acme` opens the call form for
   that project, and `pacenote://start?meeting=<event id or iCalendar UID>` opens Get ready for that meeting from your
-  calendars; an optional `title` names the call (for example `title=Demo%20for%20Mike`). The link never records by
+  calendars; an optional `title` names a project call (for example `title=Demo%20for%20Mike`). A meeting link that starts the app
+  waits for the first load of the Google calendars connected in Pacenote before it is refused. The link never records by
   itself: Pacenote waits until you are signed in, fills in the call, and recording starts only when you press Start.
   The link carries no secret; a link with anything else in it, an unknown project or a meeting not in your calendars
   is refused with a notice on Home. The docs describe the same contract for the Windows client.
+- **Project memory: free by default, AI only when needed, one simple line in Settings (PB-158).** The background
+  update of project memory no longer asks an AI: it keeps the vectors (bge-m3 on this Mac) and the links Pacenote
+  finds itself (calls, tasks, the Tracker, people, dates), at no cost. Facts from calls come from the after-call notes
+  and the commitments register, with no extra AI request. Before a preparation the AI reads only the few documents
+  memory finds for that meeting (at most 4), once; a document read is not sent again, and the text of transcripts and notes is
+  never sent (only names memory already knows, such as people, clients, tasks and decisions, some taken from call notes, go with a document part so
+  the AI can link to them). Everything stays under one fixed daily allowance Pacenote sets for all projects and all AIs together;
+  over it, memory works without AI until the next day. Settings > AI > Project memory is now one line (on or off, how
+  many projects are up to date, today's use such as "today 1% of your limit"), the projects collapsed with a "..."
+  menu (Update now, Delete memory, asked inline under the project) and the progress of an update; a visible line
+  says which company gets a meeting's documents, or that they stay on this Mac; the ceiling fields, units and topic
+  choices are gone, the rest is under Advanced, and the words index and indexing are no longer used. Problems are
+  said in plain words. The allowance numbers are provisional until the cost is measured. Project memory is now on by
+  default for everyone, also after an update for people who never turned it on (it used to be off until you turned
+  it on); if you turned it off before, it stays off. With it on, what goes out goes only to the AI you use (Claude,
+  ChatGPT, your API key) under your own account or key, never to Pacenote: the few documents found for a meeting,
+  read before its preparation, and the facts and quotes memory found, added to the preparation, tips and questions
+  that AI already gets; with the model on this Mac nothing leaves the Mac. To stop it, turn off Remember my projects
+  in Settings > AI > Project memory: then nothing is updated and nothing is sent (Delete memory removes what was
+  kept). The privacy policy and the terms say the same. The read before a preparation does not wait for the pause
+  that gentle indexing (PB-166) keeps during that preparation, and on a Mac where Setup has not installed the engine
+  yet, Settings shows no "engine program is missing" line.
 - **Update notes show in the update window again (release tooling).** Every appcast since 0.16.0 had an empty description:
   the pattern for the CHANGELOG header ran across lines, so the section it found was always empty. The header now ends at
   its own line, `--max-items` sets how many items go in, and `--notes-link none` leaves the GitHub link out so Sparkle shows
