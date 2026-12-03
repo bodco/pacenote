@@ -37,7 +37,7 @@
 "input": 100,
 "line_id": 1,
 "model": "fake-sonnet",
-"output": 36,
+"output": 38,
 "reasoning": null,
 "retried": null,
 "role": "tip",
@@ -45,7 +45,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"gist\": \"Tip 64\", \"level\": \"red\", \"phrase\": \"We ship it on Tuesday, 3 users.\", \"topic\": \"topic 4\", \"items\": [\"Review on Monday\"], \"fact_ids\": []}",
+"text_head": "{\"gist\": \"Tip 67\", \"level\": \"orange\", \"phrase\": \"We ship it on Tuesday, 4 users.\", \"topic\": \"topic 3\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
 "usd": null
 },
 {
@@ -59,7 +59,7 @@
 "input": 100,
 "line_id": 1,
 "model": "fake-sonnet",
-"output": 8,
+"output": 37,
 "reasoning": null,
 "retried": null,
 "role": "tip",
@@ -67,7 +67,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"skip\": true, \"reason\": \"nothing\"}",
+"text_head": "{\"gist\": \"Tip 37\", \"level\": \"red\", \"phrase\": \"We ship it on Tuesday, 6 users.\", \"topic\": \"topic 1\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
 "usd": null
 },
 {
@@ -107,7 +107,7 @@
 "input": 100,
 "line_id": 4,
 "model": "fake-sonnet",
-"output": 37,
+"output": 3,
 "reasoning": null,
 "retried": null,
 "role": "tip",
@@ -115,7 +115,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"gist\": \"Tip 33\", \"level\": \"info\", \"phrase\": \"We ship it on Tuesday, 8 users.\", \"topic\": \"topic 1\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
+"text_head": "not json at all",
 "usd": null
 },
 {
@@ -155,7 +155,7 @@
 "input": 100,
 "line_id": 6,
 "model": "fake-sonnet",
-"output": 37,
+"output": 3,
 "reasoning": null,
 "retried": null,
 "role": "tip",
@@ -163,7 +163,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"gist\": \"Tip 45\", \"level\": \"red\", \"phrase\": \"We ship it on Tuesday, 3 users.\", \"topic\": \"topic 1\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
+"text_head": "not json at all",
 "usd": null
 },
 {
@@ -190,7 +190,7 @@
 "input": 100,
 "line_id": 7,
 "model": "fake-sonnet",
-"output": 38,
+"output": 37,
 "reasoning": null,
 "retried": null,
 "role": "tip",
@@ -198,7 +198,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"gist\": \"Tip 60\", \"level\": \"orange\", \"phrase\": \"We ship it on Tuesday, 7 users.\", \"topic\": \"topic 2\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
+"text_head": "{\"gist\": \"Tip 78\", \"level\": \"red\", \"phrase\": \"We ship it on Tuesday, 0 users.\", \"topic\": \"topic 1\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
 "usd": null
 },
 {
@@ -225,7 +225,7 @@
 "input": 100,
 "line_id": 8,
 "model": "fake-sonnet",
-"output": 37,
+"output": 8,
 "reasoning": null,
 "retried": null,
 "role": "tip",
@@ -233,7 +233,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"gist\": \"Tip 49\", \"level\": \"red\", \"phrase\": \"We ship it on Tuesday, 3 users.\", \"topic\": \"topic 2\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
+"text_head": "{\"skip\": true, \"reason\": \"nothing\"}",
 "usd": null
 },
 {
@@ -260,7 +260,7 @@
 "input": 100,
 "line_id": 9,
 "model": "fake-sonnet",
-"output": 8,
+"output": 37,
 "reasoning": null,
 "retried": null,
 "role": "tip",
@@ -268,7 +268,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"skip\": true, \"reason\": \"nothing\"}",
+"text_head": "{\"gist\": \"Tip 33\", \"level\": \"red\", \"phrase\": \"We ship it on Tuesday, 6 users.\", \"topic\": \"topic 4\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
 "usd": null
 },
 {
@@ -334,7 +334,7 @@
 "input": 100,
 "line_id": 13,
 "model": "fake-sonnet",
-"output": 36,
+"output": 37,
 "reasoning": null,
 "retried": null,
 "role": "tip",
@@ -342,7 +342,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"gist\": \"Tip 75\", \"level\": \"red\", \"phrase\": \"We ship it on Tuesday, 6 users.\", \"topic\": \"topic 2\", \"items\": [\"Review on Monday\"], \"fact_ids\": []}",
+"text_head": "{\"gist\": \"Tip 30\", \"level\": \"red\", \"phrase\": \"We ship it on Tuesday, 3 users.\", \"topic\": \"topic 2\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
 "usd": null
 },
 {
@@ -377,7 +377,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"gist\": \"Tip 22\", \"level\": \"orange\", \"phrase\": \"We ship it on Tuesday, 7 users.\", \"topic\": \"topic 3\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
+"text_head": "{\"gist\": \"Tip 38\", \"level\": \"orange\", \"phrase\": \"We ship it on Tuesday, 1 users.\", \"topic\": \"topic 1\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
 "usd": null
 },
 {
@@ -430,7 +430,7 @@
 "input": 100,
 "line_id": 19,
 "model": "fake-sonnet",
-"output": 8,
+"output": 3,
 "reasoning": null,
 "retried": null,
 "role": "tip",
@@ -438,7 +438,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"skip\": true, \"reason\": \"nothing\"}",
+"text_head": "not json at all",
 "usd": null
 },
 {
@@ -465,7 +465,7 @@
 "input": 100,
 "line_id": 20,
 "model": "fake-sonnet",
-"output": 3,
+"output": 38,
 "reasoning": null,
 "retried": null,
 "role": "tip",
@@ -473,7 +473,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "not json at all",
+"text_head": "{\"gist\": \"Tip 80\", \"level\": \"orange\", \"phrase\": \"We ship it on Tuesday, 4 users.\", \"topic\": \"topic 1\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
 "usd": null
 },
 {
@@ -500,7 +500,7 @@
 "input": 100,
 "line_id": 21,
 "model": "fake-sonnet",
-"output": 38,
+"output": 37,
 "reasoning": null,
 "retried": null,
 "role": "tip",
@@ -508,7 +508,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"gist\": \"Tip 1\", \"level\": \"orange\", \"phrase\": \"We ship it on Tuesday, 1 users.\", \"topic\": \"topic 4\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
+"text_head": "{\"gist\": \"Tip 15\", \"level\": \"orange\", \"phrase\": \"We ship it on Tuesday, 7 users.\", \"topic\": \"topic 2\", \"items\": [\"Review on Monday\"], \"fact_ids\": []}",
 "usd": null
 },
 {
@@ -535,7 +535,7 @@
 "input": 100,
 "line_id": 22,
 "model": "fake-sonnet",
-"output": 3,
+"output": 8,
 "reasoning": null,
 "retried": null,
 "role": "tip",
@@ -543,7 +543,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "not json at all",
+"text_head": "{\"skip\": true, \"reason\": \"nothing\"}",
 "usd": null
 },
 {
@@ -557,7 +557,7 @@
 "input": 100,
 "line_id": 22,
 "model": "fake-sonnet",
-"output": 38,
+"output": 36,
 "reasoning": null,
 "retried": null,
 "role": "tip",
@@ -565,7 +565,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"gist\": \"Tip 69\", \"level\": \"orange\", \"phrase\": \"We ship it on Tuesday, 4 users.\", \"topic\": \"topic 4\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
+"text_head": "{\"gist\": \"Tip 25\", \"level\": \"info\", \"phrase\": \"We ship it on Tuesday, 5 users.\", \"topic\": \"topic 1\", \"items\": [\"Review on Monday\"], \"fact_ids\": []}",
 "usd": null
 },
 {
@@ -592,7 +592,7 @@
 "input": 100,
 "line_id": 23,
 "model": "fake-sonnet",
-"output": 8,
+"output": 38,
 "reasoning": null,
 "retried": null,
 "role": "tip",
@@ -600,7 +600,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"skip\": true, \"reason\": \"nothing\"}",
+"text_head": "{\"gist\": \"Tip 74\", \"level\": \"orange\", \"phrase\": \"We ship it on Tuesday, 7 users.\", \"topic\": \"topic 1\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
 "usd": null
 },
 {
@@ -692,7 +692,7 @@
 "input": 100,
 "line_id": 31,
 "model": "fake-sonnet",
-"output": 37,
+"output": 38,
 "reasoning": null,
 "retried": null,
 "role": "tip",
@@ -700,7 +700,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"gist\": \"Tip 3\", \"level\": \"info\", \"phrase\": \"We ship it on Tuesday, 5 users.\", \"topic\": \"topic 2\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
+"text_head": "{\"gist\": \"Tip 67\", \"level\": \"orange\", \"phrase\": \"We ship it on Tuesday, 4 users.\", \"topic\": \"topic 1\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
 "usd": null
 },
 {
@@ -753,7 +753,7 @@
 "input": 100,
 "line_id": 35,
 "model": "fake-sonnet",
-"output": 36,
+"output": 38,
 "reasoning": null,
 "retried": null,
 "role": "tip",
@@ -761,7 +761,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"gist\": \"Tip 13\", \"level\": \"info\", \"phrase\": \"We ship it on Tuesday, 5 users.\", \"topic\": \"topic 1\", \"items\": [\"Review on Monday\"], \"fact_ids\": []}",
+"text_head": "{\"gist\": \"Tip 81\", \"level\": \"orange\", \"phrase\": \"We ship it on Tuesday, 7 users.\", \"topic\": \"topic 2\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
 "usd": null
 },
 {
@@ -801,7 +801,7 @@
 "input": 100,
 "line_id": 38,
 "model": "fake-sonnet",
-"output": 38,
+"output": 37,
 "reasoning": null,
 "retried": null,
 "role": "tip",
@@ -809,7 +809,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"gist\": \"Tip 32\", \"level\": \"orange\", \"phrase\": \"We ship it on Tuesday, 4 users.\", \"topic\": \"topic 1\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
+"text_head": "{\"gist\": \"Tip 38\", \"level\": \"red\", \"phrase\": \"We ship it on Tuesday, 3 users.\", \"topic\": \"topic 4\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
 "usd": null
 },
 {
@@ -849,7 +849,7 @@
 "input": 100,
 "line_id": 40,
 "model": "fake-sonnet",
-"output": 8,
+"output": 37,
 "reasoning": null,
 "retried": null,
 "role": "tip",
@@ -857,7 +857,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"skip\": true, \"reason\": \"nothing\"}",
+"text_head": "{\"gist\": \"Tip 75\", \"level\": \"info\", \"phrase\": \"We ship it on Tuesday, 8 users.\", \"topic\": \"topic 3\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
 "usd": null
 },
 {
@@ -966,7 +966,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"gist\": \"Tip 52\", \"level\": \"orange\", \"phrase\": \"We ship it on Tuesday, 4 users.\", \"topic\": \"topic 3\", \"items\": [\"Review on Monday\"], \"fact_ids\": []}",
+"text_head": "{\"gist\": \"Tip 15\", \"level\": \"info\", \"phrase\": \"We ship it on Tuesday, 2 users.\", \"topic\": \"topic 1\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
 "usd": null
 },
 {
@@ -1001,7 +1001,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"gist\": \"Tip 90\", \"level\": \"info\", \"phrase\": \"We ship it on Tuesday, 2 users.\", \"topic\": \"topic 2\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
+"text_head": "{\"gist\": \"Tip 65\", \"level\": \"red\", \"phrase\": \"We ship it on Tuesday, 6 users.\", \"topic\": \"topic 3\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
 "usd": null
 },
 {
@@ -1062,7 +1062,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"gist\": \"Tip 90\", \"level\": \"orange\", \"phrase\": \"We ship it on Tuesday, 7 users.\", \"topic\": \"topic 4\", \"items\": [\"Review on Monday\"], \"fact_ids\": []}",
+"text_head": "{\"gist\": \"Tip 94\", \"level\": \"red\", \"phrase\": \"We ship it on Tuesday, 0 users.\", \"topic\": \"topic 3\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
 "usd": null
 },
 {
@@ -1128,7 +1128,7 @@
 "input": 100,
 "line_id": 60,
 "model": "fake-sonnet",
-"output": 37,
+"output": 8,
 "reasoning": null,
 "retried": null,
 "role": "tip",
@@ -1136,7 +1136,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"gist\": \"Tip 71\", \"level\": \"info\", \"phrase\": \"We ship it on Tuesday, 2 users.\", \"topic\": \"topic 1\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
+"text_head": "{\"skip\": true, \"reason\": \"nothing\"}",
 "usd": null
 },
 {
@@ -1197,7 +1197,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"gist\": \"Tip 89\", \"level\": \"red\", \"phrase\": \"We ship it on Tuesday, 6 users.\", \"topic\": \"topic 3\", \"items\": [\"Review on Monday\"], \"fact_ids\": []}",
+"text_head": "{\"gist\": \"Tip 39\", \"level\": \"info\", \"phrase\": \"We ship it on Tuesday, 8 users.\", \"topic\": \"topic 4\", \"items\": [\"Review on Monday\"], \"fact_ids\": []}",
 "usd": null
 },
 {
@@ -1250,7 +1250,7 @@
 "input": 100,
 "line_id": 68,
 "model": "fake-sonnet",
-"output": 36,
+"output": 3,
 "reasoning": null,
 "retried": null,
 "role": "tip",
@@ -1258,7 +1258,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"gist\": \"Tip 26\", \"level\": \"red\", \"phrase\": \"We ship it on Tuesday, 3 users.\", \"topic\": \"topic 1\", \"items\": [\"Review on Monday\"], \"fact_ids\": []}",
+"text_head": "not json at all",
 "usd": null
 },
 {
@@ -1298,7 +1298,7 @@
 "input": 100,
 "line_id": 70,
 "model": "fake-sonnet",
-"output": 38,
+"output": 3,
 "reasoning": null,
 "retried": null,
 "role": "tip",
@@ -1306,7 +1306,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"gist\": \"Tip 77\", \"level\": \"orange\", \"phrase\": \"We ship it on Tuesday, 7 users.\", \"topic\": \"topic 4\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
+"text_head": "not json at all",
 "usd": null
 },
 {
@@ -1341,7 +1341,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"gist\": \"Tip 23\", \"level\": \"info\", \"phrase\": \"We ship it on Tuesday, 8 users.\", \"topic\": \"topic 2\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
+"text_head": "{\"gist\": \"Tip 7\", \"level\": \"orange\", \"phrase\": \"We ship it on Tuesday, 4 users.\", \"topic\": \"topic 1\", \"items\": [\"Review on Monday\"], \"fact_ids\": []}",
 "usd": null
 },
 {
@@ -1389,7 +1389,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"gist\": \"Tip 75\", \"level\": \"info\", \"phrase\": \"We ship it on Tuesday, 8 users.\", \"topic\": \"topic 4\", \"items\": [\"Review on Monday\"], \"fact_ids\": []}",
+"text_head": "{\"gist\": \"Tip 79\", \"level\": \"red\", \"phrase\": \"We ship it on Tuesday, 3 users.\", \"topic\": \"topic 3\", \"items\": [\"Review on Monday\"], \"fact_ids\": []}",
 "usd": null
 },
 {
@@ -1494,7 +1494,7 @@
 "input": 100,
 "line_id": 83,
 "model": "fake-sonnet",
-"output": 36,
+"output": 8,
 "reasoning": null,
 "retried": null,
 "role": "tip",
@@ -1502,7 +1502,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"gist\": \"Tip 95\", \"level\": \"info\", \"phrase\": \"We ship it on Tuesday, 8 users.\", \"topic\": \"topic 1\", \"items\": [\"Review on Monday\"], \"fact_ids\": []}",
+"text_head": "{\"skip\": true, \"reason\": \"nothing\"}",
 "usd": null
 },
 {
@@ -1529,7 +1529,7 @@
 "input": 100,
 "line_id": 84,
 "model": "fake-sonnet",
-"output": 8,
+"output": 3,
 "reasoning": null,
 "retried": null,
 "role": "tip",
@@ -1537,7 +1537,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"skip\": true, \"reason\": \"nothing\"}",
+"text_head": "not json at all",
 "usd": null
 },
 {
@@ -1564,7 +1564,7 @@
 "input": 100,
 "line_id": 86,
 "model": "fake-sonnet",
-"output": 36,
+"output": 3,
 "reasoning": null,
 "retried": null,
 "role": "tip",
@@ -1572,7 +1572,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"gist\": \"Tip 2\", \"level\": \"info\", \"phrase\": \"We ship it on Tuesday, 5 users.\", \"topic\": \"topic 4\", \"items\": [\"Review on Monday\"], \"fact_ids\": []}",
+"text_head": "not json at all",
 "usd": null
 },
 {
@@ -1599,7 +1599,7 @@
 "input": 100,
 "line_id": 88,
 "model": "fake-sonnet",
-"output": 8,
+"output": 37,
 "reasoning": null,
 "retried": null,
 "role": "tip",
@@ -1607,7 +1607,7 @@
 "stop": null,
 "tail": null,
 "text": null,
-"text_head": "{\"skip\": true, \"reason\": \"nothing\"}",
+"text_head": "{\"gist\": \"Tip 11\", \"level\": \"info\", \"phrase\": \"We ship it on Tuesday, 2 users.\", \"topic\": \"topic 1\", \"items\": [\"Review on Monday\"], \"fact_ids\": [\"F1\"]}",
 "usd": null
 }
 ],
@@ -1622,11 +1622,11 @@
 },
 {
 "model": "fake-sonnet",
-"user_sha": "b584291e19e7"
+"user_sha": "28690e6d8b5a"
 },
 {
 "model": "fake-sonnet",
-"user_sha": "310a73291093"
+"user_sha": "0f831a95cd6e"
 },
 {
 "model": "fake-haiku",
@@ -1638,7 +1638,7 @@
 },
 {
 "model": "fake-sonnet",
-"user_sha": "3642532139c2"
+"user_sha": "2b9f617e7e1a"
 },
 {
 "model": "fake-haiku",
@@ -1650,7 +1650,7 @@
 },
 {
 "model": "fake-sonnet",
-"user_sha": "a4c54e89446a"
+"user_sha": "9f5c52cca202"
 },
 {
 "model": "fake-haiku",
@@ -1658,7 +1658,7 @@
 },
 {
 "model": "fake-sonnet",
-"user_sha": "945e86e7a7a4"
+"user_sha": "0493e687050a"
 },
 {
 "model": "fake-haiku",
@@ -1666,7 +1666,7 @@
 },
 {
 "model": "fake-sonnet",
-"user_sha": "9841d74b7bfb"
+"user_sha": "31646316a850"
 },
 {
 "model": "fake-haiku",
@@ -1674,7 +1674,7 @@
 },
 {
 "model": "fake-sonnet",
-"user_sha": "e64abbbd4f11"
+"user_sha": "3c8464c5fffb"
 },
 {
 "model": "fake-haiku",
@@ -1694,7 +1694,7 @@
 },
 {
 "model": "fake-sonnet",
-"user_sha": "24faf218092f"
+"user_sha": "1c25241f2658"
 },
 {
 "model": "fake-haiku",
@@ -1702,7 +1702,7 @@
 },
 {
 "model": "fake-sonnet",
-"user_sha": "3daa18fd75fa"
+"user_sha": "952262b9b3c1"
 },
 {
 "model": "fake-haiku",
@@ -1718,7 +1718,7 @@
 },
 {
 "model": "fake-sonnet",
-"user_sha": "d8ec908b869c"
+"user_sha": "184f37c85824"
 },
 {
 "model": "fake-haiku",
@@ -1726,7 +1726,7 @@
 },
 {
 "model": "fake-sonnet",
-"user_sha": "e26c0f95de47"
+"user_sha": "9e81851faa76"
 },
 {
 "model": "fake-haiku",
@@ -1734,7 +1734,7 @@
 },
 {
 "model": "fake-sonnet",
-"user_sha": "2df052cf62bc"
+"user_sha": "6ff59c322c31"
 },
 {
 "model": "fake-haiku",
@@ -1742,11 +1742,11 @@
 },
 {
 "model": "fake-sonnet",
-"user_sha": "66c91b4aa170"
+"user_sha": "2385d392fb83"
 },
 {
 "model": "fake-sonnet",
-"user_sha": "eac04b2b6a8c"
+"user_sha": "f36c0d345d75"
 },
 {
 "model": "fake-haiku",
@@ -1754,7 +1754,7 @@
 },
 {
 "model": "fake-sonnet",
-"user_sha": "814321abc747"
+"user_sha": "f8670a0f0892"
 },
 {
 "model": "fake-haiku",
@@ -1782,7 +1782,7 @@
 },
 {
 "model": "fake-sonnet",
-"user_sha": "ca26cfb95d56"
+"user_sha": "403043e360e5"
 },
 {
 "model": "fake-haiku",
@@ -1798,7 +1798,7 @@
 },
 {
 "model": "fake-sonnet",
-"user_sha": "0e33160eee55"
+"user_sha": "8a47fedbabbc"
 },
 {
 "model": "fake-haiku",
@@ -1810,7 +1810,7 @@
 },
 {
 "model": "fake-sonnet",
-"user_sha": "024193938acf"
+"user_sha": "cba9943b7047"
 },
 {
 "model": "fake-haiku",
@@ -1822,7 +1822,7 @@
 },
 {
 "model": "fake-sonnet",
-"user_sha": "65fc03ef51bb"
+"user_sha": "1df9e50b6b05"
 },
 {
 "model": "fake-haiku",
@@ -1850,7 +1850,7 @@
 },
 {
 "model": "fake-sonnet",
-"user_sha": "73a998ded9e4"
+"user_sha": "abda44e56df4"
 },
 {
 "model": "fake-haiku",
@@ -1858,7 +1858,7 @@
 },
 {
 "model": "fake-sonnet",
-"user_sha": "48c637618741"
+"user_sha": "b6850d9b2c69"
 },
 {
 "model": "fake-haiku",
@@ -1874,7 +1874,7 @@
 },
 {
 "model": "fake-sonnet",
-"user_sha": "7a929f48d053"
+"user_sha": "f77b2de98a7a"
 },
 {
 "model": "fake-haiku",
@@ -1894,7 +1894,7 @@
 },
 {
 "model": "fake-sonnet",
-"user_sha": "51304823ec0d"
+"user_sha": "3a4b4fb29644"
 },
 {
 "model": "fake-haiku",
@@ -1910,7 +1910,7 @@
 },
 {
 "model": "fake-sonnet",
-"user_sha": "a3b05964ecd6"
+"user_sha": "58fe12685603"
 },
 {
 "model": "fake-haiku",
@@ -1926,7 +1926,7 @@
 },
 {
 "model": "fake-sonnet",
-"user_sha": "7ef3b13c82e9"
+"user_sha": "43cdf09f2314"
 },
 {
 "model": "fake-haiku",
@@ -1938,7 +1938,7 @@
 },
 {
 "model": "fake-sonnet",
-"user_sha": "ed22ae9fd797"
+"user_sha": "42d32fc01c09"
 },
 {
 "model": "fake-haiku",
@@ -1946,7 +1946,7 @@
 },
 {
 "model": "fake-sonnet",
-"user_sha": "91a4372bd578"
+"user_sha": "71ed7d7e5ff7"
 },
 {
 "model": "fake-haiku",
@@ -1958,7 +1958,7 @@
 },
 {
 "model": "fake-sonnet",
-"user_sha": "3763a90683a1"
+"user_sha": "947fb85422e9"
 },
 {
 "model": "fake-haiku",
@@ -1990,7 +1990,7 @@
 },
 {
 "model": "fake-sonnet",
-"user_sha": "3945259468b6"
+"user_sha": "e681385abf46"
 },
 {
 "model": "fake-haiku",
@@ -1998,7 +1998,7 @@
 },
 {
 "model": "fake-sonnet",
-"user_sha": "c29b4ea32611"
+"user_sha": "f5862a5202aa"
 },
 {
 "model": "fake-haiku",
@@ -2006,7 +2006,7 @@
 },
 {
 "model": "fake-sonnet",
-"user_sha": "7352539ab5ee"
+"user_sha": "24cdc441ae88"
 },
 {
 "model": "fake-haiku",
@@ -2014,7 +2014,7 @@
 },
 {
 "model": "fake-sonnet",
-"user_sha": "a8937661b493"
+"user_sha": "9687d4dbc779"
 }
 ],
 "timing": [
@@ -2027,7 +2027,7 @@
 "emit_at": 36015.0,
 "event": "Interview, role observer: the other side asked the candidate a question. Give ONE orange tip: gist = the interviewer's question VERBATIM (merge rephrasings into one question, the 7-word limit does not apply), phrase = what a strong answer contains, 4-5 sentences in the interview language, note = 'for comparison, not to say' written in the tips language. Never analyse the PM. trigger direct_question.",
 "force_level": "orange",
-"gist": "Tip 64",
+"gist": "Tip 67",
 "gist_at": 36015.0,
 "level": "orange",
 "line_id": 1,
@@ -2051,11 +2051,12 @@
 {
 "available_at": 36015.0,
 "context_revision": 0,
-"event": "topic_primer. The talk has moved to a new topic: \"release plan\". The PM may remember nothing about it. Give ONE info tip that works like a prompter: gist '📌 ' + the topic and where it stands BY THE SOURCES (not a retelling of what was just said aloud), one plain sentence; items = up to 3 short lines the PM knows about it from the brief, the fact book, the cards, the project state or PROJECT PASSAGES (status, numbers, owners, dates, what was agreed before, what is open), each with no invented number; phrase = one thing the PM can say or ask now about it. Skip when nothing in the context is about this topic beyond what was said aloud, or tips_given already covers it. Write each person's name exactly as the transcript spells it, never shortened, translated or replaced by a name from the examples. Write gist, why and items in English; phrase in the language of the call.",
+"event": "topic_primer. The talk has moved to a new topic: \"release plan\". The PM may remember nothing about it. Give ONE info tip that works like a prompter: gist '📌 ' + the topic and where it stands BY THE SOURCES (not a retelling of what was just said aloud), one plain sentence; items = up to 3 short lines the PM knows about it from the brief, the fact book, the cards, the project state or PROJECT PASSAGES (status, numbers, owners, dates, what was agreed before, what is open), each with no invented number; phrase = one thing the PM can say or ask now about it. Skip when nothing in the context is about this topic beyond what was said aloud, or tips_given already covers it. Write each person's name exactly as the transcript spells it, never shortened, translated or replaced by a name from the examples. Write gist, why and items in English; phrase in the language of the call (the Phrase language below when given), not in English unless they are the same.",
+"gist": "📌 Tip 37",
+"gist_at": 36015.0,
 "line_id": 1,
-"outcome": "skip",
+"outcome": "role_observer",
 "rate_exempt": true,
-"reason": "nothing",
 "route": "primer",
 "seg_end": 36014.0,
 "speaker": "them",
@@ -2068,22 +2069,15 @@
 {
 "available_at": 36042.0,
 "context_revision": 0,
-"e2e_gist_s": 1.0,
-"e2e_s": 1.0,
-"e2e_shown_s": 1.0,
-"emit_at": 36042.0,
+"error": null,
 "event": "Interview, role observer: the other side asked the candidate a question. Give ONE orange tip: gist = the interviewer's question VERBATIM (merge rephrasings into one question, the 7-word limit does not apply), phrase = what a strong answer contains, 4-5 sentences in the interview language, note = 'for comparison, not to say' written in the tips language. Never analyse the PM. trigger direct_question.",
 "force_level": "orange",
-"gist": "Tip 33",
-"gist_at": 36042.0,
-"level": "orange",
 "line_id": 4,
 "meeting": "observer_question",
-"outcome": "emitted",
+"outcome": "tip_invalid",
 "rate_exempt": true,
 "route": "direct",
 "seg_end": 36041.0,
-"shown_at": 36042.0,
 "signals": [
 "question"
 ],
@@ -2113,7 +2107,7 @@
 "emit_at": 36081.0,
 "event": "Interview, role observer: the other side asked the candidate a question. Give ONE orange tip: gist = the interviewer's question VERBATIM (merge rephrasings into one question, the 7-word limit does not apply), phrase = what a strong answer contains, 4-5 sentences in the interview language, note = 'for comparison, not to say' written in the tips language. Never analyse the PM. trigger direct_question.",
 "force_level": "orange",
-"gist": "Tip 60",
+"gist": "Tip 78",
 "gist_at": 36081.0,
 "level": "orange",
 "line_id": 7,
@@ -2140,12 +2134,11 @@
 "context_revision": 0,
 "event": "Interview, role observer: the other side asked the candidate a question. Give ONE orange tip: gist = the interviewer's question VERBATIM (merge rephrasings into one question, the 7-word limit does not apply), phrase = what a strong answer contains, 4-5 sentences in the interview language, note = 'for comparison, not to say' written in the tips language. Never analyse the PM. trigger direct_question.",
 "force_level": "orange",
-"gist": "Tip 49",
-"gist_at": 36093.0,
 "line_id": 8,
 "meeting": "observer_question",
-"outcome": "diet_phrase_repeat",
+"outcome": "skip",
 "rate_exempt": true,
+"reason": "nothing",
 "route": "direct",
 "seg_end": 36092.0,
 "signals": [
@@ -2161,15 +2154,22 @@
 {
 "available_at": 36099.0,
 "context_revision": 0,
+"e2e_gist_s": 1.0,
+"e2e_s": 1.0,
+"e2e_shown_s": 1.0,
+"emit_at": 36099.0,
 "event": "Interview, role observer: the other side asked the candidate a question. Give ONE orange tip: gist = the interviewer's question VERBATIM (merge rephrasings into one question, the 7-word limit does not apply), phrase = what a strong answer contains, 4-5 sentences in the interview language, note = 'for comparison, not to say' written in the tips language. Never analyse the PM. trigger direct_question.",
 "force_level": "orange",
+"gist": "Tip 33",
+"gist_at": 36099.0,
+"level": "orange",
 "line_id": 9,
 "meeting": "observer_question",
-"outcome": "skip",
+"outcome": "emitted",
 "rate_exempt": true,
-"reason": "nothing",
 "route": "direct",
 "seg_end": 36098.0,
+"shown_at": 36099.0,
 "signals": [
 "question",
 "second_person"
@@ -2190,7 +2190,7 @@
 "emit_at": 36145.0,
 "event": "Interview, role observer: the other side asked the candidate a question. Give ONE orange tip: gist = the interviewer's question VERBATIM (merge rephrasings into one question, the 7-word limit does not apply), phrase = what a strong answer contains, 4-5 sentences in the interview language, note = 'for comparison, not to say' written in the tips language. Never analyse the PM. trigger direct_question.",
 "force_level": "orange",
-"gist": "Tip 75",
+"gist": "Tip 30",
 "gist_at": 36145.0,
 "level": "orange",
 "line_id": 13,
@@ -2225,13 +2225,13 @@
 {
 "available_at": 36203.0,
 "context_revision": 0,
+"error": null,
 "event": "Interview, role observer: the other side asked the candidate a question. Give ONE orange tip: gist = the interviewer's question VERBATIM (merge rephrasings into one question, the 7-word limit does not apply), phrase = what a strong answer contains, 4-5 sentences in the interview language, note = 'for comparison, not to say' written in the tips language. Never analyse the PM. trigger direct_question.",
 "force_level": "orange",
 "line_id": 19,
 "meeting": "observer_question",
-"outcome": "skip",
+"outcome": "tip_invalid",
 "rate_exempt": true,
-"reason": "nothing",
 "route": "direct",
 "seg_end": 36202.0,
 "signals": [
@@ -2248,15 +2248,22 @@
 {
 "available_at": 36214.0,
 "context_revision": 0,
-"error": null,
+"e2e_gist_s": 1.0,
+"e2e_s": 1.0,
+"e2e_shown_s": 1.0,
+"emit_at": 36214.0,
 "event": "Interview, role observer: the other side asked the candidate a question. Give ONE orange tip: gist = the interviewer's question VERBATIM (merge rephrasings into one question, the 7-word limit does not apply), phrase = what a strong answer contains, 4-5 sentences in the interview language, note = 'for comparison, not to say' written in the tips language. Never analyse the PM. trigger direct_question.",
 "force_level": "orange",
+"gist": "Tip 80",
+"gist_at": 36214.0,
+"level": "orange",
 "line_id": 20,
 "meeting": "observer_question",
-"outcome": "tip_invalid",
+"outcome": "emitted",
 "rate_exempt": true,
 "route": "direct",
 "seg_end": 36213.0,
+"shown_at": 36214.0,
 "signals": [
 "question",
 "second_person"
@@ -2277,7 +2284,7 @@
 "emit_at": 36227.0,
 "event": "Interview, role observer: the other side asked the candidate a question. Give ONE orange tip: gist = the interviewer's question VERBATIM (merge rephrasings into one question, the 7-word limit does not apply), phrase = what a strong answer contains, 4-5 sentences in the interview language, note = 'for comparison, not to say' written in the tips language. Never analyse the PM. trigger direct_question.",
 "force_level": "orange",
-"gist": "Tip 1",
+"gist": "Tip 15",
 "gist_at": 36227.0,
 "level": "orange",
 "line_id": 21,
@@ -2300,13 +2307,13 @@
 {
 "available_at": 36236.0,
 "context_revision": 0,
-"error": null,
 "event": "Interview, role observer: the other side asked the candidate a question. Give ONE orange tip: gist = the interviewer's question VERBATIM (merge rephrasings into one question, the 7-word limit does not apply), phrase = what a strong answer contains, 4-5 sentences in the interview language, note = 'for comparison, not to say' written in the tips language. Never analyse the PM. trigger direct_question.",
 "force_level": "orange",
 "line_id": 22,
 "meeting": "observer_question",
-"outcome": "tip_invalid",
+"outcome": "skip",
 "rate_exempt": true,
+"reason": "nothing",
 "route": "direct",
 "seg_end": 36235.0,
 "signals": [
@@ -2334,11 +2341,12 @@
 "context_revision": 0,
 "event": "Interview, role observer: the other side asked the candidate a question. Give ONE orange tip: gist = the interviewer's question VERBATIM (merge rephrasings into one question, the 7-word limit does not apply), phrase = what a strong answer contains, 4-5 sentences in the interview language, note = 'for comparison, not to say' written in the tips language. Never analyse the PM. trigger direct_question.",
 "force_level": "orange",
+"gist": "Tip 74",
+"gist_at": 36241.0,
 "line_id": 23,
 "meeting": "observer_question",
-"outcome": "skip",
+"outcome": "diet_phrase_repeat",
 "rate_exempt": true,
-"reason": "nothing",
 "route": "direct",
 "seg_end": 36240.0,
 "signals": [
@@ -2360,7 +2368,7 @@
 "emit_at": 36320.0,
 "event": "Interview, role observer: the other side asked the candidate a question. Give ONE orange tip: gist = the interviewer's question VERBATIM (merge rephrasings into one question, the 7-word limit does not apply), phrase = what a strong answer contains, 4-5 sentences in the interview language, note = 'for comparison, not to say' written in the tips language. Never analyse the PM. trigger direct_question.",
 "force_level": "orange",
-"gist": "Tip 3",
+"gist": "Tip 67",
 "gist_at": 36320.0,
 "level": "orange",
 "line_id": 31,
@@ -2389,7 +2397,7 @@
 "emit_at": 36354.0,
 "event": "Interview, role observer: the other side asked the candidate a question. Give ONE orange tip: gist = the interviewer's question VERBATIM (merge rephrasings into one question, the 7-word limit does not apply), phrase = what a strong answer contains, 4-5 sentences in the interview language, note = 'for comparison, not to say' written in the tips language. Never analyse the PM. trigger direct_question.",
 "force_level": "orange",
-"gist": "Tip 13",
+"gist": "Tip 81",
 "gist_at": 36354.0,
 "level": "orange",
 "line_id": 35,
@@ -2414,7 +2422,7 @@
 "context_revision": 0,
 "event": "Interview, role observer: the other side asked the candidate a question. Give ONE orange tip: gist = the interviewer's question VERBATIM (merge rephrasings into one question, the 7-word limit does not apply), phrase = what a strong answer contains, 4-5 sentences in the interview language, note = 'for comparison, not to say' written in the tips language. Never analyse the PM. trigger direct_question.",
 "force_level": "orange",
-"gist": "Tip 32",
+"gist": "Tip 38",
 "gist_at": 36380.0,
 "line_id": 38,
 "meeting": "observer_question",
@@ -2453,7 +2461,7 @@
 "emit_at": 36487.0,
 "event": "Interview, role observer: the other side asked the candidate a question. Give ONE orange tip: gist = the interviewer's question VERBATIM (merge rephrasings into one question, the 7-word limit does not apply), phrase = what a strong answer contains, 4-5 sentences in the interview language, note = 'for comparison, not to say' written in the tips language. Never analyse the PM. trigger direct_question.",
 "force_level": "orange",
-"gist": "Tip 52",
+"gist": "Tip 15",
 "gist_at": 36487.0,
 "level": "orange",
 "line_id": 48,
@@ -2482,7 +2490,7 @@
 "emit_at": 36503.0,
 "event": "Interview, role observer: the other side asked the candidate a question. Give ONE orange tip: gist = the interviewer's question VERBATIM (merge rephrasings into one question, the 7-word limit does not apply), phrase = what a strong answer contains, 4-5 sentences in the interview language, note = 'for comparison, not to say' written in the tips language. Never analyse the PM. trigger direct_question.",
 "force_level": "orange",
-"gist": "Tip 90",
+"gist": "Tip 65",
 "gist_at": 36503.0,
 "level": "orange",
 "line_id": 50,
@@ -2507,7 +2515,7 @@
 "context_revision": 0,
 "event": "Interview, role observer: the other side asked the candidate a question. Give ONE orange tip: gist = the interviewer's question VERBATIM (merge rephrasings into one question, the 7-word limit does not apply), phrase = what a strong answer contains, 4-5 sentences in the interview language, note = 'for comparison, not to say' written in the tips language. Never analyse the PM. trigger direct_question.",
 "force_level": "orange",
-"gist": "Tip 90",
+"gist": "Tip 94",
 "gist_at": 36534.0,
 "line_id": 55,
 "meeting": "observer_question",
@@ -2544,7 +2552,7 @@
 "emit_at": 36628.0,
 "event": "Interview, role observer: the other side asked the candidate a question. Give ONE orange tip: gist = the interviewer's question VERBATIM (merge rephrasings into one question, the 7-word limit does not apply), phrase = what a strong answer contains, 4-5 sentences in the interview language, note = 'for comparison, not to say' written in the tips language. Never analyse the PM. trigger direct_question.",
 "force_level": "orange",
-"gist": "Tip 89",
+"gist": "Tip 39",
 "gist_at": 36628.0,
 "level": "orange",
 "line_id": 65,
@@ -2567,22 +2575,15 @@
 {
 "available_at": 36654.0,
 "context_revision": 0,
-"e2e_gist_s": 1.0,
-"e2e_s": 1.0,
-"e2e_shown_s": 1.0,
-"emit_at": 36654.0,
+"error": null,
 "event": "Interview, role observer: the other side asked the candidate a question. Give ONE orange tip: gist = the interviewer's question VERBATIM (merge rephrasings into one question, the 7-word limit does not apply), phrase = what a strong answer contains, 4-5 sentences in the interview language, note = 'for comparison, not to say' written in the tips language. Never analyse the PM. trigger direct_question.",
 "force_level": "orange",
-"gist": "Tip 26",
-"gist_at": 36654.0,
-"level": "orange",
 "line_id": 68,
 "meeting": "observer_question",
-"outcome": "emitted",
+"outcome": "tip_invalid",
 "rate_exempt": true,
 "route": "direct",
 "seg_end": 36653.0,
-"shown_at": 36654.0,
 "signals": [
 "question"
 ],
@@ -2596,13 +2597,12 @@
 {
 "available_at": 36678.0,
 "context_revision": 0,
+"error": null,
 "event": "Interview, role observer: the other side asked the candidate a question. Give ONE orange tip: gist = the interviewer's question VERBATIM (merge rephrasings into one question, the 7-word limit does not apply), phrase = what a strong answer contains, 4-5 sentences in the interview language, note = 'for comparison, not to say' written in the tips language. Never analyse the PM. trigger direct_question.",
 "force_level": "orange",
-"gist": "Tip 77",
-"gist_at": 36678.0,
 "line_id": 70,
 "meeting": "observer_question",
-"outcome": "diet_phrase_repeat",
+"outcome": "tip_invalid",
 "rate_exempt": true,
 "route": "direct",
 "seg_end": 36677.0,
@@ -2619,16 +2619,22 @@
 {
 "available_at": 36684.0,
 "context_revision": 0,
+"e2e_gist_s": 1.0,
+"e2e_s": 1.0,
+"e2e_shown_s": 1.0,
+"emit_at": 36684.0,
 "event": "Interview, role observer: the other side asked the candidate a question. Give ONE orange tip: gist = the interviewer's question VERBATIM (merge rephrasings into one question, the 7-word limit does not apply), phrase = what a strong answer contains, 4-5 sentences in the interview language, note = 'for comparison, not to say' written in the tips language. Never analyse the PM. trigger direct_question.",
 "force_level": "orange",
-"gist": "Tip 23",
+"gist": "Tip 7",
 "gist_at": 36684.0,
+"level": "orange",
 "line_id": 71,
 "meeting": "observer_question",
-"outcome": "diet_phrase_repeat",
+"outcome": "emitted",
 "rate_exempt": true,
 "route": "direct",
 "seg_end": 36683.0,
+"shown_at": 36684.0,
 "signals": [
 "question",
 "second_person"
@@ -2649,7 +2655,7 @@
 "emit_at": 36710.0,
 "event": "Interview, role observer: the other side asked the candidate a question. Give ONE orange tip: gist = the interviewer's question VERBATIM (merge rephrasings into one question, the 7-word limit does not apply), phrase = what a strong answer contains, 4-5 sentences in the interview language, note = 'for comparison, not to say' written in the tips language. Never analyse the PM. trigger direct_question.",
 "force_level": "orange",
-"gist": "Tip 75",
+"gist": "Tip 79",
 "gist_at": 36710.0,
 "level": "orange",
 "line_id": 73,
@@ -2673,22 +2679,15 @@
 {
 "available_at": 36794.0,
 "context_revision": 0,
-"e2e_gist_s": 1.0,
-"e2e_s": 1.0,
-"e2e_shown_s": 1.0,
-"emit_at": 36794.0,
 "event": "Interview, role observer: the other side asked the candidate a question. Give ONE orange tip: gist = the interviewer's question VERBATIM (merge rephrasings into one question, the 7-word limit does not apply), phrase = what a strong answer contains, 4-5 sentences in the interview language, note = 'for comparison, not to say' written in the tips language. Never analyse the PM. trigger direct_question.",
 "force_level": "orange",
-"gist": "Tip 95",
-"gist_at": 36794.0,
-"level": "orange",
 "line_id": 83,
 "meeting": "observer_question",
-"outcome": "emitted",
+"outcome": "skip",
 "rate_exempt": true,
+"reason": "nothing",
 "route": "direct",
 "seg_end": 36793.0,
-"shown_at": 36794.0,
 "signals": [
 "question"
 ],
@@ -2702,13 +2701,13 @@
 {
 "available_at": 36800.0,
 "context_revision": 0,
+"error": null,
 "event": "Interview, role observer: the other side asked the candidate a question. Give ONE orange tip: gist = the interviewer's question VERBATIM (merge rephrasings into one question, the 7-word limit does not apply), phrase = what a strong answer contains, 4-5 sentences in the interview language, note = 'for comparison, not to say' written in the tips language. Never analyse the PM. trigger direct_question.",
 "force_level": "orange",
 "line_id": 84,
 "meeting": "observer_question",
-"outcome": "skip",
+"outcome": "tip_invalid",
 "rate_exempt": true,
-"reason": "nothing",
 "route": "direct",
 "seg_end": 36799.0,
 "signals": [
@@ -2725,22 +2724,15 @@
 {
 "available_at": 36816.0,
 "context_revision": 0,
-"e2e_gist_s": 1.0,
-"e2e_s": 1.0,
-"e2e_shown_s": 1.0,
-"emit_at": 36816.0,
+"error": null,
 "event": "Interview, role observer: the other side asked the candidate a question. Give ONE orange tip: gist = the interviewer's question VERBATIM (merge rephrasings into one question, the 7-word limit does not apply), phrase = what a strong answer contains, 4-5 sentences in the interview language, note = 'for comparison, not to say' written in the tips language. Never analyse the PM. trigger direct_question.",
 "force_level": "orange",
-"gist": "Tip 2",
-"gist_at": 36816.0,
-"level": "orange",
 "line_id": 86,
 "meeting": "observer_question",
-"outcome": "emitted",
+"outcome": "tip_invalid",
 "rate_exempt": true,
 "route": "direct",
 "seg_end": 36815.0,
-"shown_at": 36816.0,
 "signals": [
 "question",
 "second_person"
@@ -2755,15 +2747,22 @@
 {
 "available_at": 36824.0,
 "context_revision": 0,
+"e2e_gist_s": 1.0,
+"e2e_s": 1.0,
+"e2e_shown_s": 1.0,
+"emit_at": 36824.0,
 "event": "Interview, role observer: the other side asked the candidate a question. Give ONE orange tip: gist = the interviewer's question VERBATIM (merge rephrasings into one question, the 7-word limit does not apply), phrase = what a strong answer contains, 4-5 sentences in the interview language, note = 'for comparison, not to say' written in the tips language. Never analyse the PM. trigger direct_question.",
 "force_level": "orange",
+"gist": "Tip 11",
+"gist_at": 36824.0,
+"level": "orange",
 "line_id": 88,
 "meeting": "observer_question",
-"outcome": "skip",
+"outcome": "emitted",
 "rate_exempt": true,
-"reason": "nothing",
 "route": "direct",
 "seg_end": 36823.0,
+"shown_at": 36824.0,
 "signals": [
 "question",
 "second_person"
@@ -2840,7 +2839,7 @@
 {
 "at": "10:00:15",
 "engine": "app",
-"gist": "Tip 64",
+"gist": "Tip 67",
 "kind": "tip",
 "level": "orange",
 "partial": true,
@@ -2852,18 +2851,22 @@
 {
 "at": "10:00:15",
 "engine": "app",
-"gist": "Tip 64",
+"fact_ids": [
+"F1"
+],
+"gist": "Tip 67",
 "items": [
 "Review on Monday"
 ],
 "kind": "tip",
 "late": false,
 "level": "orange",
-"phrase": "We ship it on Tuesday, 3 users.",
+"phrase": "We ship it on Tuesday, 4 users.",
 "schema_version": 1,
+"source": "tracker, 04.01",
 "src": "10:00:11",
 "t": "10:00:15",
-"topic": "topic 4",
+"topic": "topic 3",
 "trigger": "direct_question",
 "uid": "a1-15000"
 },
@@ -2918,40 +2921,6 @@
 "t": "10:00:42",
 "theirs": [],
 "topic": "release plan"
-},
-{
-"at": "10:00:42",
-"engine": "app",
-"gist": "Tip 33",
-"kind": "tip",
-"level": "orange",
-"partial": true,
-"schema_version": 1,
-"src": "10:00:38",
-"t": "10:00:42",
-"uid": "a4-42000"
-},
-{
-"at": "10:00:42",
-"engine": "app",
-"fact_ids": [
-"F1"
-],
-"gist": "Tip 33",
-"items": [
-"Review on Monday"
-],
-"kind": "tip",
-"late": false,
-"level": "orange",
-"phrase": "We ship it on Tuesday, 8 users.",
-"schema_version": 1,
-"source": "tracker, 04.01",
-"src": "10:00:38",
-"t": "10:00:42",
-"topic": "topic 1",
-"trigger": "direct_question",
-"uid": "a4-42000"
 },
 {
 "actions": [
@@ -3016,16 +2985,12 @@
 {
 "at": "10:01:08",
 "engine": "app",
-"gist": "Tip 45",
-"items": [
-"Review on Monday"
-],
+"gist": "No ready answer",
 "kind": "answer",
-"level": "red",
-"phrase": "We ship it on Tuesday, 3 users.",
+"level": "info",
+"phrase": "Give me a minute, I will check and tell you exactly.",
 "q": "When does the pilot start?",
 "schema_version": 1,
-"source": "tracker, 04.01",
 "src": "10:01:08",
 "t": "10:01:08"
 },
@@ -3058,7 +3023,7 @@
 {
 "at": "10:01:21",
 "engine": "app",
-"gist": "Tip 60",
+"gist": "Tip 78",
 "kind": "tip",
 "level": "orange",
 "partial": true,
@@ -3073,19 +3038,19 @@
 "fact_ids": [
 "F1"
 ],
-"gist": "Tip 60",
+"gist": "Tip 78",
 "items": [
 "Review on Monday"
 ],
 "kind": "tip",
 "late": false,
 "level": "orange",
-"phrase": "We ship it on Tuesday, 7 users.",
+"phrase": "We ship it on Tuesday, 0 users.",
 "schema_version": 1,
 "source": "tracker, 04.01",
 "src": "10:01:17",
 "t": "10:01:21",
-"topic": "topic 2",
+"topic": "topic 1",
 "trigger": "direct_question",
 "uid": "a7-81000"
 },
@@ -3114,6 +3079,40 @@
 "t": "10:01:39",
 "theirs": [],
 "topic": "release plan"
+},
+{
+"at": "10:01:39",
+"engine": "app",
+"gist": "Tip 33",
+"kind": "tip",
+"level": "orange",
+"partial": true,
+"schema_version": 1,
+"src": "10:01:35",
+"t": "10:01:39",
+"uid": "a9-99000"
+},
+{
+"at": "10:01:39",
+"engine": "app",
+"fact_ids": [
+"F1"
+],
+"gist": "Tip 33",
+"items": [
+"Review on Monday"
+],
+"kind": "tip",
+"late": false,
+"level": "orange",
+"phrase": "We ship it on Tuesday, 6 users.",
+"schema_version": 1,
+"source": "tracker, 04.01",
+"src": "10:01:35",
+"t": "10:01:39",
+"topic": "topic 4",
+"trigger": "direct_question",
+"uid": "a9-99000"
 },
 {
 "actions": [
@@ -3196,7 +3195,7 @@
 {
 "at": "10:02:25",
 "engine": "app",
-"gist": "Tip 75",
+"gist": "Tip 30",
 "kind": "tip",
 "level": "orange",
 "partial": true,
@@ -3208,15 +3207,19 @@
 {
 "at": "10:02:25",
 "engine": "app",
-"gist": "Tip 75",
+"fact_ids": [
+"F1"
+],
+"gist": "Tip 30",
 "items": [
 "Review on Monday"
 ],
 "kind": "tip",
 "late": false,
 "level": "orange",
-"phrase": "We ship it on Tuesday, 6 users.",
+"phrase": "We ship it on Tuesday, 3 users.",
 "schema_version": 1,
+"source": "tracker, 04.01",
 "src": "10:02:21",
 "t": "10:02:25",
 "topic": "topic 2",
@@ -3252,13 +3255,13 @@
 {
 "at": "10:02:36",
 "engine": "app",
-"gist": "Tip 22",
+"gist": "Tip 38",
 "items": [
 "Review on Monday"
 ],
 "kind": "tip",
 "level": "red",
-"phrase": "We ship it on Tuesday, 7 users.",
+"phrase": "We ship it on Tuesday, 1 users.",
 "schema_version": 1,
 "source": "tracker, 04.01",
 "src": "10:02:36",
@@ -3351,9 +3354,43 @@
 "topic": "release plan"
 },
 {
+"at": "10:03:34",
+"engine": "app",
+"gist": "Tip 80",
+"kind": "tip",
+"level": "orange",
+"partial": true,
+"schema_version": 1,
+"src": "10:03:30",
+"t": "10:03:34",
+"uid": "a20-214000"
+},
+{
+"at": "10:03:34",
+"engine": "app",
+"fact_ids": [
+"F1"
+],
+"gist": "Tip 80",
+"items": [
+"Review on Monday"
+],
+"kind": "tip",
+"late": false,
+"level": "orange",
+"phrase": "We ship it on Tuesday, 4 users.",
+"schema_version": 1,
+"source": "tracker, 04.01",
+"src": "10:03:30",
+"t": "10:03:34",
+"topic": "topic 1",
+"trigger": "direct_question",
+"uid": "a20-214000"
+},
+{
 "at": "10:03:47",
 "engine": "app",
-"gist": "Tip 1",
+"gist": "Tip 15",
 "kind": "tip",
 "level": "orange",
 "partial": true,
@@ -3365,22 +3402,18 @@
 {
 "at": "10:03:47",
 "engine": "app",
-"fact_ids": [
-"F1"
-],
-"gist": "Tip 1",
+"gist": "Tip 15",
 "items": [
 "Review on Monday"
 ],
 "kind": "tip",
 "late": false,
 "level": "orange",
-"phrase": "We ship it on Tuesday, 1 users.",
+"phrase": "We ship it on Tuesday, 7 users.",
 "schema_version": 1,
-"source": "tracker, 04.01",
 "src": "10:03:43",
 "t": "10:03:47",
-"topic": "topic 4",
+"topic": "topic 2",
 "trigger": "direct_question",
 "uid": "a21-227000"
 },
@@ -3413,16 +3446,15 @@
 {
 "at": "10:03:56",
 "engine": "app",
-"gist": "Tip 69",
+"gist": "Tip 25",
 "items": [
 "Review on Monday"
 ],
 "kind": "answer",
-"level": "orange",
-"phrase": "We ship it on Tuesday, 4 users.",
+"level": "info",
+"phrase": "We ship it on Tuesday, 5 users.",
 "q": "What did we promise on retention?",
 "schema_version": 1,
-"source": "tracker, 04.01",
 "src": "10:03:56",
 "t": "10:03:56"
 },
@@ -3575,7 +3607,7 @@
 {
 "at": "10:05:20",
 "engine": "app",
-"gist": "Tip 3",
+"gist": "Tip 67",
 "kind": "tip",
 "level": "orange",
 "partial": true,
@@ -3590,19 +3622,19 @@
 "fact_ids": [
 "F1"
 ],
-"gist": "Tip 3",
+"gist": "Tip 67",
 "items": [
 "Review on Monday"
 ],
 "kind": "tip",
 "late": false,
 "level": "orange",
-"phrase": "We ship it on Tuesday, 5 users.",
+"phrase": "We ship it on Tuesday, 4 users.",
 "schema_version": 1,
 "source": "tracker, 04.01",
 "src": "10:05:16",
 "t": "10:05:20",
-"topic": "topic 2",
+"topic": "topic 1",
 "trigger": "direct_question",
 "uid": "a31-320000"
 },
@@ -3669,7 +3701,7 @@
 {
 "at": "10:05:54",
 "engine": "app",
-"gist": "Tip 13",
+"gist": "Tip 81",
 "kind": "tip",
 "level": "orange",
 "partial": true,
@@ -3681,18 +3713,22 @@
 {
 "at": "10:05:54",
 "engine": "app",
-"gist": "Tip 13",
+"fact_ids": [
+"F1"
+],
+"gist": "Tip 81",
 "items": [
 "Review on Monday"
 ],
 "kind": "tip",
 "late": false,
 "level": "orange",
-"phrase": "We ship it on Tuesday, 5 users.",
+"phrase": "We ship it on Tuesday, 7 users.",
 "schema_version": 1,
+"source": "tracker, 04.01",
 "src": "10:05:50",
 "t": "10:05:54",
-"topic": "topic 1",
+"topic": "topic 2",
 "trigger": "direct_question",
 "uid": "a35-354000"
 },
@@ -3725,9 +3761,13 @@
 {
 "at": "10:06:46",
 "engine": "app",
-"gist": "🔎 Nothing found in the project folder",
+"gist": "🔎 Tip 75",
+"items": [
+"Review on Monday"
+],
 "kind": "answer",
 "level": "info",
+"phrase": "We ship it on Tuesday, 8 users.",
 "q": "find: pilot users",
 "schema_version": 1,
 "src": "10:06:46",
@@ -3913,7 +3953,7 @@
 {
 "at": "10:08:07",
 "engine": "app",
-"gist": "Tip 52",
+"gist": "Tip 15",
 "kind": "tip",
 "level": "orange",
 "partial": true,
@@ -3925,25 +3965,29 @@
 {
 "at": "10:08:07",
 "engine": "app",
-"gist": "Tip 52",
+"fact_ids": [
+"F1"
+],
+"gist": "Tip 15",
 "items": [
 "Review on Monday"
 ],
 "kind": "tip",
 "late": false,
 "level": "orange",
-"phrase": "We ship it on Tuesday, 4 users.",
+"phrase": "We ship it on Tuesday, 2 users.",
 "schema_version": 1,
+"source": "tracker, 04.01",
 "src": "10:08:03",
 "t": "10:08:07",
-"topic": "topic 3",
+"topic": "topic 1",
 "trigger": "direct_question",
 "uid": "a48-487000"
 },
 {
 "at": "10:08:23",
 "engine": "app",
-"gist": "Tip 90",
+"gist": "Tip 65",
 "kind": "tip",
 "level": "orange",
 "partial": true,
@@ -3958,19 +4002,19 @@
 "fact_ids": [
 "F1"
 ],
-"gist": "Tip 90",
+"gist": "Tip 65",
 "items": [
 "Review on Monday"
 ],
 "kind": "tip",
 "late": false,
 "level": "orange",
-"phrase": "We ship it on Tuesday, 2 users.",
+"phrase": "We ship it on Tuesday, 6 users.",
 "schema_version": 1,
 "source": "tracker, 04.01",
 "src": "10:08:19",
 "t": "10:08:23",
-"topic": "topic 2",
+"topic": "topic 3",
 "trigger": "direct_question",
 "uid": "a50-503000"
 },
@@ -4089,16 +4133,12 @@
 {
 "at": "10:09:44",
 "engine": "app",
-"gist": "Tip 71",
-"items": [
-"Review on Monday"
-],
+"gist": "No ready answer",
 "kind": "answer",
 "level": "info",
-"phrase": "We ship it on Tuesday, 2 users.",
+"phrase": "Give me a minute, I will check and tell you exactly.",
 "q": "What is the release date?",
 "schema_version": 1,
-"source": "tracker, 04.01",
 "src": "10:09:44",
 "t": "10:09:44"
 },
@@ -4133,7 +4173,7 @@
 {
 "at": "10:10:28",
 "engine": "app",
-"gist": "Tip 89",
+"gist": "Tip 39",
 "kind": "tip",
 "level": "orange",
 "partial": true,
@@ -4145,18 +4185,18 @@
 {
 "at": "10:10:28",
 "engine": "app",
-"gist": "Tip 89",
+"gist": "Tip 39",
 "items": [
 "Review on Monday"
 ],
 "kind": "tip",
 "late": false,
 "level": "orange",
-"phrase": "We ship it on Tuesday, 6 users.",
+"phrase": "We ship it on Tuesday, 8 users.",
 "schema_version": 1,
 "src": "10:10:24",
 "t": "10:10:28",
-"topic": "topic 3",
+"topic": "topic 4",
 "trigger": "direct_question",
 "uid": "a65-628000"
 },
@@ -4217,36 +4257,6 @@
 "topic": "release plan"
 },
 {
-"at": "10:10:54",
-"engine": "app",
-"gist": "Tip 26",
-"kind": "tip",
-"level": "orange",
-"partial": true,
-"schema_version": 1,
-"src": "10:10:50",
-"t": "10:10:54",
-"uid": "a68-654000"
-},
-{
-"at": "10:10:54",
-"engine": "app",
-"gist": "Tip 26",
-"items": [
-"Review on Monday"
-],
-"kind": "tip",
-"late": false,
-"level": "orange",
-"phrase": "We ship it on Tuesday, 3 users.",
-"schema_version": 1,
-"src": "10:10:50",
-"t": "10:10:54",
-"topic": "topic 1",
-"trigger": "direct_question",
-"uid": "a68-654000"
-},
-{
 "actions": [
 {
 "due": "Friday",
@@ -4273,6 +4283,36 @@
 "t": "10:11:24",
 "theirs": [],
 "topic": "release plan"
+},
+{
+"at": "10:11:24",
+"engine": "app",
+"gist": "Tip 7",
+"kind": "tip",
+"level": "orange",
+"partial": true,
+"schema_version": 1,
+"src": "10:11:20",
+"t": "10:11:24",
+"uid": "a71-684000"
+},
+{
+"at": "10:11:24",
+"engine": "app",
+"gist": "Tip 7",
+"items": [
+"Review on Monday"
+],
+"kind": "tip",
+"late": false,
+"level": "orange",
+"phrase": "We ship it on Tuesday, 4 users.",
+"schema_version": 1,
+"src": "10:11:20",
+"t": "10:11:24",
+"topic": "topic 1",
+"trigger": "direct_question",
+"uid": "a71-684000"
 },
 {
 "actions": [
@@ -4305,7 +4345,7 @@
 {
 "at": "10:11:50",
 "engine": "app",
-"gist": "Tip 75",
+"gist": "Tip 79",
 "kind": "tip",
 "level": "orange",
 "partial": true,
@@ -4317,18 +4357,18 @@
 {
 "at": "10:11:50",
 "engine": "app",
-"gist": "Tip 75",
+"gist": "Tip 79",
 "items": [
 "Review on Monday"
 ],
 "kind": "tip",
 "late": false,
 "level": "orange",
-"phrase": "We ship it on Tuesday, 8 users.",
+"phrase": "We ship it on Tuesday, 3 users.",
 "schema_version": 1,
 "src": "10:11:46",
 "t": "10:11:50",
-"topic": "topic 4",
+"topic": "topic 3",
 "trigger": "direct_question",
 "uid": "a73-710000"
 },
@@ -4389,64 +4429,38 @@
 "topic": "release plan"
 },
 {
-"at": "10:13:14",
+"at": "10:13:44",
 "engine": "app",
-"gist": "Tip 95",
+"gist": "Tip 11",
 "kind": "tip",
 "level": "orange",
 "partial": true,
 "schema_version": 1,
-"src": "10:13:10",
-"t": "10:13:14",
-"uid": "a83-794000"
+"src": "10:13:40",
+"t": "10:13:44",
+"uid": "a88-824000"
 },
 {
-"at": "10:13:14",
+"at": "10:13:44",
 "engine": "app",
-"gist": "Tip 95",
+"fact_ids": [
+"F1"
+],
+"gist": "Tip 11",
 "items": [
 "Review on Monday"
 ],
 "kind": "tip",
 "late": false,
 "level": "orange",
-"phrase": "We ship it on Tuesday, 8 users.",
+"phrase": "We ship it on Tuesday, 2 users.",
 "schema_version": 1,
-"src": "10:13:10",
-"t": "10:13:14",
+"source": "tracker, 04.01",
+"src": "10:13:40",
+"t": "10:13:44",
 "topic": "topic 1",
 "trigger": "direct_question",
-"uid": "a83-794000"
-},
-{
-"at": "10:13:36",
-"engine": "app",
-"gist": "Tip 2",
-"kind": "tip",
-"level": "orange",
-"partial": true,
-"schema_version": 1,
-"src": "10:13:32",
-"t": "10:13:36",
-"uid": "a86-816000"
-},
-{
-"at": "10:13:36",
-"engine": "app",
-"gist": "Tip 2",
-"items": [
-"Review on Monday"
-],
-"kind": "tip",
-"late": false,
-"level": "orange",
-"phrase": "We ship it on Tuesday, 5 users.",
-"schema_version": 1,
-"src": "10:13:32",
-"t": "10:13:36",
-"topic": "topic 4",
-"trigger": "direct_question",
-"uid": "a86-816000"
+"uid": "a88-824000"
 },
 {
 "at": "10:20:28",

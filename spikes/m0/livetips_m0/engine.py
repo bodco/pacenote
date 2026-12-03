@@ -18,6 +18,8 @@ from typing import Callable, Dict, List, Optional
 import jsonschema
 
 from . import call_layout
+from . import call_language
+from . import say_lang
 from . import usage
 from . import codriver
 from . import topic_gate
@@ -215,6 +217,20 @@ class JsonlWriter:
             f.write(json.dumps(obj, ensure_ascii=False, default=lambda o: str(type(o).__name__)) + "\n")
 
 
+class PhraseLangWriter(JsonlWriter):
+    """PB-106: the tips file's writer; every tip, answer and card with a phrase passes `check` (the phrase language
+    backstop) right before it is written, whichever path made it."""
+
+    def __init__(self, path: Path, check: Callable[[dict], dict]):
+        super().__init__(path)
+        self.check = check
+
+    def write(self, obj: dict) -> None:
+        if isinstance(obj, dict) and obj.get("phrase"):
+            obj = self.check(obj)
+        super().write(obj)
+
+
 # 2026-10-26 review: the engine keeps a running picture of the call (Haiku, every ~10 s) instead of
 # judging every line alone: the topic and whose it is, open asks to the PM, what the PM took on,
 # decisions, which speech points were said. The window shows it as a status line and an "On me" panel.
@@ -346,7 +362,9 @@ def not_answered(obj: Optional[dict]) -> bool:
     return (not obj) or bool(obj.get("skip")) or obj.get("answered") is False
 
 
-def no_ready_answer(kind: str, uk: bool, searching: bool = True, playbook: bool = False) -> dict:
+def no_ready_answer(kind: str, uk: bool, searching: bool = True, playbook: bool = False,
+                    say_uk: Optional[bool] = None) -> dict:
+    """The card when the model has no answer: the gist in the tips language, the phrase in the call's (PB-106)."""
     gist = ("🆘 " if kind == "sos" else "") + ("Готової відповіді немає, шукаю в папці проєкту" if uk else
                                                    "No ready answer, searching the project folder")
     if searching and playbook:   # PB-118 r1: the playbook holds nothing for it, the project folder is searched next
@@ -357,7 +375,8 @@ def no_ready_answer(kind: str, uk: bool, searching: bool = True, playbook: bool 
         if playbook:     # PB-118 (SX9): the Company playbook was searched too and holds nothing for it
             gist = ("🆘 " if kind == "sos" else "") + ("Немає підтвердження ні в брифі, ні в плейбуці компанії" if uk else
                                                            "No evidence in the brief or the company playbook")
-    phrase = ("Дайте мені хвилину, я перевірю і скажу точно." if uk else "Give me a minute, I will check and tell you exactly.")
+    phrase = ("Дайте мені хвилину, я перевірю і скажу точно." if (uk if say_uk is None else say_uk)
+              else "Give me a minute, I will check and tell you exactly.")
     return {"gist": gist, "phrase": phrase, "level": "info", "topic": kind}
 
 
@@ -961,7 +980,8 @@ class Engine:
         self.classify_busy = False
         self.classify_pending: Optional[Line] = None
         self.tipped_lines = set()
-        self.out_tips = JsonlWriter(Path(cfg["tips_out"]) if cfg.get("tips_out") else call_layout.sidecar(out_dir / stem, ".app.tips.jsonl"))
+        self.out_tips = PhraseLangWriter(Path(cfg["tips_out"]) if cfg.get("tips_out") else
+                                         call_layout.sidecar(out_dir / stem, ".app.tips.jsonl"), self._phrase_backstop)
         self.out_llm = JsonlWriter(call_layout.sidecar(out_dir / stem, ".app.llm.jsonl"))
         self.out_timing = JsonlWriter(call_layout.sidecar(out_dir / stem, ".app.timing.jsonl"))
         self.tip_validator = jsonschema.Draft202012Validator(rules.model_tip_schema)
@@ -1131,9 +1151,106 @@ class Engine:
         return self._agree_client
 
     def _reply_lang(self, line: Line) -> str:
-        """The language of a phrase to say: the call's output language when set, else the line's own language."""
-        lang = str(self.cfg.get("output_language") or self.meta().get("output_language") or line.lang or "").lower()
-        return "uk" if lang.startswith("uk") else "en"
+        """The language of a phrase to say, as the agreement card takes it: "uk" or "en"."""
+        return "uk" if self._say_lang(line) == "uk" else "en"
+
+    # ---------- PB-106: the phrase to say is in the call's output language ----------
+    def _explicit_lang(self) -> Optional[str]:
+        """The PM's Output language choice for this call: the outlang sidecar, the config, the call's meta."""
+        side = None
+        if self.cfg.get("call_file"):
+            try:
+                side = call_language.read_sidecar(self.cfg["call_file"])["output_language"]
+            except Exception:  # noqa: BLE001  (an unreadable sidecar is no choice)
+                side = None
+        for c in (side, self.cfg.get("output_language"), self.meta().get("output_language")):
+            if call_language.normalize(c):
+                return call_language.normalize(c)
+        return None
+
+    def _theirs(self, line: Optional[Line]) -> Optional[str]:
+        """The language of a line of the other side (not the PM, not a teammate), else None."""
+        if line is None or line.speaker == "me" or self.speakers.side(line) == "team":
+            return None
+        return call_language.normalize(line.lang)
+
+    def _recent_lang(self) -> Optional[str]:
+        """The language most of the last 20 lines were spoken in (a tie: the newest)."""
+        recent = [c for c in (call_language.normalize(h.lang) for h in list(getattr(self, "history", [])[-20:])) if c]
+        if not recent:
+            return None
+        last = {c: i for i, c in enumerate(recent)}
+        return max(last, key=lambda c: (recent.count(c), last[c]))
+
+    def _say_lang(self, line: Optional[Line] = None) -> str:
+        """The language of a phrase said to the other side (two letters): the PM's Output language choice for this
+        call, else the language the other side spoke on the trigger line or last (the language of the moment), else
+        the language of most of the last 20 lines, else the first language of Start call, else en. Never the tips or
+        interface language."""
+        langs = list(self.meta().get("langs") or [])
+        return (self._explicit_lang() or self._theirs(line) or self._theirs(self._last_theirs()) or self._recent_lang()
+                or call_language.normalize(line.lang if line else None)
+                or (call_language.normalize(langs[0]) if langs else None) or call_language.DEFAULT)
+
+    def _say_ok(self, phrase: str, line: Optional[Line] = None) -> bool:
+        """A phrase fits: the PM's choice when there is one; otherwise the language of the moment or of most recent
+        lines (right after a switch both are fine)."""
+        exp = self._explicit_lang()
+        wants = [exp] if exp else [c for c in (self._say_lang(line), self._recent_lang(),
+                                                self._theirs(self._last_theirs())) if c]
+        return not wants or any(not say_lang.wrong_language(phrase, c) for c in wants)
+
+    def _last_theirs(self) -> Optional[Line]:
+        for h in reversed(list(getattr(self, "history", [])[-20:])):
+            if self._theirs(h):
+                return h
+        return None
+
+    def _tips_code(self) -> str:
+        return "uk" if self._ui_uk() else "en"
+
+    def _lang_spec(self) -> str:
+        """The language words for a lookup's prompt: the tips language, and the phrase's own when it differs."""
+        tips = call_language.language_name(self._tips_code())
+        say = call_language.language_name(self._say_lang())
+        return tips if say == tips else "{} (the phrase, said aloud to the other side: {})".format(tips, say)
+
+    def _phrase_backstop(self, obj: dict) -> dict:
+        """The last check before a card is written: a phrase in the other script than the call's output language
+        is never shown, the card goes on without it. The PM's own speech card and a phrase labelled for a teammate
+        ("→ Emily: ...") are left as they are. Logged to the timing file."""
+        phrase = obj.get("phrase")
+        if obj.get("kind") == "speech" or not isinstance(phrase, str) or phrase.startswith(say_lang.TEAM_MARK):
+            return obj
+        if self._say_ok(phrase, self._last_theirs()):
+            return obj
+        want = self._say_lang(self._last_theirs())
+        out = {k: v for k, v in obj.items() if k != "phrase"}
+        self.out_timing.write({"outcome": "phrase_wrong_language", "uid": obj.get("uid"), "src": obj.get("src"),
+                               "kind": obj.get("kind"), "want": want, "emit_at": self.clock()})
+        return out
+
+    def _tip_lang(self, run: "TipRun") -> Optional[str]:
+        """A tip's language before it is shown: a phrase in the wrong language goes (to a teammate of our side who
+        spoke the tips language it stays, labelled with the name); a gist in the wrong language or mixing two stops it."""
+        obj = run.obj
+        phrase = obj.get("phrase")
+        if isinstance(phrase, str) and phrase.strip():
+            want = self._say_lang(run.line)
+            if not self._say_ok(phrase, run.line):
+                if (run.line.speaker != "me" and self.speakers.side(run.line) == "team"
+                        and not say_lang.wrong_language(phrase, self._tips_code())):
+                    who = self.speakers.who(run.line) or run.line.label
+                    obj["phrase"] = "{}{}: {}".format(say_lang.TEAM_MARK, who, phrase)
+                else:
+                    obj.pop("phrase", None)
+                    run.span["phrase_lang"] = {"dropped": True, "want": want}
+        if say_lang.mixed_line(str(obj.get("gist") or ""), self._tips_code()):
+            if obj.get("level") == "red" or run.trigger == "direct_question":
+                run.span["gist_lang"] = "mixed"       # a warning or a question to the PM is never lost on it
+                return None
+            return "gist_language"
+        return None
 
     def _agreement_card(self, line: Line, now: float) -> None:
         """PB-149: the other side holds us to an agreement or a date and the register says otherwise (a condition, a
@@ -1264,6 +1381,8 @@ class Engine:
         now = self.clock()
         with self.lock:
             self.history.append(line)
+        if hasattr(self.prompt, "say_lang"):      # PB-106: the tip prompt names the phrase language of this moment
+            self.prompt.say_lang = call_language.language_name(self._say_lang(line))
         if line.speaker == "me" or self.speakers.side(line) == "team":
             with self.lock:                   # PB-105: the PM or a teammate answered aloud: no follow-up cards
                 self.topic_gate.cover(line.text, now, teammate=line.speaker != "me")
@@ -1809,6 +1928,8 @@ class Engine:
                                opens=not self._topic_free(run, obj))
 
     def _show_early(self, run: "TipRun", part: dict, now: float) -> None:
+        if part.get("level") != "red" and say_lang.mixed_line(str(part.get("gist") or ""), self._tips_code()):
+            return                              # PB-106: a gist in the wrong language never shows, not even early
         line = run.line
         seg_end0 = line.seg_end if line.seg_end is not None else line.t_s
         self.out_tips.write({"schema_version": 1, "engine": "app", "uid": run.uid, "partial": True, "t": s_to_hms(now),
@@ -1841,7 +1962,8 @@ class Engine:
             if run.trigger == "topic_primer":
                 obj["gist"] = codriver.primer_gist(obj.get("gist"))     # Z3: 📌, never 🟢
         run.obj = obj
-        for step in (self._tip_blocked, self._tip_vetoed, self._tip_stale, self._tip_unseen_number, self._tip_brief,
+        for step in (self._tip_blocked, self._tip_vetoed, self._tip_stale, self._tip_unseen_number, self._tip_lang,
+                     self._tip_brief,
                      self._tip_aip_repeat, self._tip_diet):
             outcome = step(run)
             if outcome:
@@ -2152,7 +2274,7 @@ class Engine:
 
     # ---------- meeting concept and live mode ----------
     def meta(self) -> dict:
-        return getattr(self.prompt, "meta", None) or {}
+        return getattr(getattr(self, "prompt", None), "meta", None) or {}
 
     def set_meeting(self, change: dict) -> bool:
         """call_type / audience / hiring_role changed in the window's menu (status.json). Every meeting
@@ -3064,6 +3186,7 @@ class Engine:
         if not obj or obj.get("skip"):
             from . import company
             obj = no_ready_answer(kind, uk, self.cfg.get("deep_lookup", True) and self._lookup_ok(),
+                                  say_uk=self._say_lang(line) == "uk",
                                   playbook=bool(company.playbook_dir(self.cfg)) and not c.error)
         # 2026-11-10 (owner, MinuteDesk KT #2): the model decides whether the project must be searched and for what
         # ("search"), from the moment and the PM's intent; no rule on the PM's words. Answered but with a search: the
@@ -3225,7 +3348,7 @@ class Engine:
         from . import deep
         uk = self._ui_uk()
         t0 = self.clock()
-        lang = "Ukrainian" if uk else "English"
+        lang = self._lang_spec()                  # PB-106: the phrase in the call's output language
         try:
             res = None
             agent = self._call_agent()       # 0.9.6 (owner): one agent session for the call, behind a flag
@@ -3408,7 +3531,7 @@ class Engine:
         uk = self._ui_uk()
         t0 = self.clock()
         try:
-            res = agent.ask(question, tail, "Ukrainian" if uk else "English", background=True, who=who)
+            res = agent.ask(question, tail, self._lang_spec(), background=True, who=who)
         except Exception as e:  # noqa: BLE001
             res = {"error": "the call agent failed: " + type(e).__name__, "cost_usd": 0.0}
         if self.budget and res.get("cost_usd"):

@@ -360,6 +360,17 @@ Ukrainian. Add `ru` to `langs` only if a call really needs it.
 > **🟠 Тепер англійською: статус релізу** (Now in English: release status)
 > "Short update in English. The release is on track for Friday."
 
+**The phrase is always in the call's language (PB-106).** A phrase you say to the other side
+is written in the call's output language: your Output language choice for this call, else
+the language the other side just spoke (the language of the moment), else the language most
+of the last 20 lines were spoken in; right after a switch either of the last two is accepted. The gist, the detail and the note stay
+in the tips language and never mix two languages in one line. Every tip, answer and card is
+checked before it shows: a phrase in the wrong language is dropped (the card stays without it),
+and a gist that mixes two languages in one line is not shown (a quote of what was said does
+not count; a red card, a question to you and a gist wholly in the other language still show). A phrase to a teammate on your side
+who spoke your language stays in it and starts with their name: `→ Emily: ...`. The check
+compares scripts (Cyrillic and Latin), so it cannot tell English from Polish.
+
 **The meeting: audience, type, mode.** Since 1.8.0 a call is described by two settings, both
 `auto` by default, so you never have to pick anything to get a useful call. Correct them in
 the window's ⚙ menu (Call) or say them in the request.

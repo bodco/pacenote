@@ -5,6 +5,16 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Ready phrases come in the call's language, not the tips language (PB-106).** On an English call with tips in
+  Ukrainian, phrases for the client came in Ukrainian (the run of 24.11: 7 phrases). The tip prompt never named the
+  phrase language, and the Help now and project search paths asked for the tips language outright. The engine now
+  keeps one phrase language for the moment (the call's Output language choice, else the language the other side just
+  spoke, else the language of most of the last 20 lines) and names it on every tip request, in the topic card and in project search answers. Before
+  anything shows, a phrase in the wrong script is dropped (the card stays), a gist that mixes two languages in one
+  line is not shown (quotes do not count; red cards, questions to the PM and a gist wholly in the other language
+  still show), and a phrase to a teammate on our side who spoke the tips language is kept with their name (`→ Emily: ...`).
+  The check compares Cyrillic and Latin only. Test: `spikes/m0/tests/test_say_lang_pb106.py` (a replay shaped like
+  the 24.11 call).
 - **Update notes show in the update window again (release tooling).** Every appcast since 0.16.0 had an empty description:
   the pattern for the CHANGELOG header ran across lines, so the section it found was always empty. The header now ends at
   its own line, `--max-items` sets how many items go in, and `--notes-link none` leaves the GitHub link out so Sparkle shows

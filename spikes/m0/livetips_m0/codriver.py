@@ -78,7 +78,8 @@ def event_for(trigger: str, who: str = "", topic: str = "", passages: str = "", 
     ev += " " + NAMES_RULE
     if lang:
         # Z3 (2026-11-14): a primer came in English on a Ukrainian call; gist, why and items follow the tips window
-        ev += " Write gist, why and items in {}; phrase in the language of the call.".format(lang)
+        ev += (" Write gist, why and items in {}; phrase in the language of the call (the Phrase language below "
+               "when given), not in {} unless they are the same.").format(lang, lang)
     if passages:
         ev += "\n\nPROJECT PASSAGES (searched just now, newest first; facts only from here, the brief or the transcript):\n" + passages
     return ev
