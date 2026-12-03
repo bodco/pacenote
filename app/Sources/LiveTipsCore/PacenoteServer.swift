@@ -199,6 +199,85 @@ public enum PacenoteServer {
     /// 0.19.0: which tab of the Console a page belongs to (Platform for /platform and below).
     public static func isPlatformPath(_ path: String) -> Bool { path == "/platform" || path.hasPrefix("/platform/") }
 
+    /// PB-154: what the Console tab does with a navigation in its web view.
+    public enum ConsoleNav: Equatable {
+        case allow                  // a console page (or about:)
+        case platform(next: String) // a Platform page needs the Platform sign-in: the app's Platform handoff
+        case google                 // a Google sign-in link: Platform for staff, nothing for anyone else (invite page)
+        case reopen                 // the session ended: a new one-time link
+        case browser                // a link that leaves the console
+        case ignore
+    }
+
+    /// PB-154: the decision of `decidePolicyFor`. A /login?next=/platform/... asks for Platform whatever the app's
+    /// cached `staff` says: the console shows the Platform link from the server's own staff role, and the handoff answers
+    /// 403 for anyone else (the tab then says why). Before, a stale `staff` cancelled the click with no word.
+    public static func consoleNavigation(_ u: URL?, mainFrame: Bool) -> ConsoleNav {
+        guard let u else { return .ignore }
+        if u.scheme == "about" { return .allow }
+        if isConsoleURL(u) {
+            guard u.path == "/login", mainFrame else { return .allow }
+            return platformNext(u).map { .platform(next: $0) } ?? .reopen
+        }
+        // Google never runs in the web view (disallowed_useragent): staff get Platform the app's way
+        if u.host?.lowercased() == "accounts.google.com" { return .google }
+        return ["https", "http", "mailto"].contains(u.scheme ?? "") ? .browser : .ignore
+    }
+
+    /// PB-154: a failed load that is the tab's own doing, not a failure to show: a cancelled load, or a redirect the
+    /// tab cancelled in `decidePolicyFor` (WebKit's "Frame load interrupted", 102). Before, the redirect of a Platform
+    /// page to /login put "The console did not open: Frame load interrupted" over the console.
+    public static func consoleLoadOwnCancel(domain: String, code: Int) -> Bool {
+        (domain == "NSURLErrorDomain" && code == -999) || (domain == "WebKitErrorDomain" && code == 102)
+    }
+
+    /// PB-154: the page a Platform handoff asks for: `next` when its path part is a Platform page (a query stays), else
+    /// the Platform start.
+    public static func platformHandoffPath(_ next: String) -> String {
+        isPlatformPath(String(next.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).first ?? "")) ? next : "/platform"
+    }
+
+    /// PB-154 round 2: the page Reload asks Platform for: the console page the tab shows, its query included (search on
+    /// /platform/people stays), percent-encoded as the server redirects to it; nil when it is not a Platform page.
+    public static func consolePlatformReloadPath(_ u: URL?) -> String? {
+        guard let u, isConsoleURL(u), let c = URLComponents(url: u, resolvingAgainstBaseURL: false),
+              isPlatformPath(c.path) else { return nil }
+        let p = c.percentEncodedPath
+        return c.percentEncodedQuery.map { $0.isEmpty ? p : p + "?" + $0 } ?? p
+    }
+
+    /// PB-154 round 2: how the Console tab's Platform handoff ended. Every outcome but `opened` carries `retry`, the page
+    /// asked for, so Open Platform under the note asks for that page again (not the Platform start).
+    public enum PlatformOpen: Equatable {
+        case opened(URL, googleAgain: Bool)
+        case googleNotConfirmed(why: String, retry: String)
+        case refused(status: Int, retry: String)
+        case failed(why: String, retry: String)
+    }
+
+    /// PB-154 round 2: the Platform handoff of the Console tab: POST /v1/console/handoff with platform, Google again in
+    /// the app on 409 google_reauth (once), then the handoff again. `post` and `confirmGoogle` are the app's (CoreChecks
+    /// fakes them); the tab only applies the outcome.
+    public static func openPlatformHandoff(next: String,
+                                           post: (Data) async throws -> (Data, Int),
+                                           confirmGoogle: () async -> String?) async -> PlatformOpen {
+        let path = platformHandoffPath(next)
+        for attempt in 0..<2 {
+            do {
+                let (d, code) = try await post(consoleHandoffBody(next: path, platform: true))
+                if code == 200, let url = consoleHandoffURL(d) { return .opened(url, googleAgain: attempt > 0) }
+                if attempt == 0, needsGoogleAgain(d, status: code) {
+                    if let why = await confirmGoogle() { return .googleNotConfirmed(why: why, retry: path) }
+                    continue
+                }
+                return .refused(status: code, retry: path)
+            } catch {
+                return .failed(why: error.localizedDescription, retry: path)
+            }
+        }
+        return .refused(status: 409, retry: path)
+    }
+
     /// The one-time link from POST /v1/console/handoff: only an https link to the console's /auth/app with a code.
     public static func consoleHandoffURL(_ d: Data) -> URL? {
         guard let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any], let s = o["url"] as? String,

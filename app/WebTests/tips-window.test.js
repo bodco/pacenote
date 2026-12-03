@@ -142,9 +142,10 @@ const jsErrors = (b, s) => s.posts.filter((m) => m.action === 'jserror').map((m)
     };
     const posted = () => b.evaluate(`window.__posts.filter((m) => m.action === 'setting').map((m) => m.key + '=' + m.value)`);
     await open(b, 1100);
-    await test('wide window: Transcript button sits left of On me, is pressed while the panel shows it, a second click closes the panel', async () => {
-      const tb = await b.evaluate(rect('trBtn')), om = await b.evaluate(rect('onmeBtn'));
-      assert.ok(tb.left < om.left, 'left of On me'); assert.strictEqual(tb.w, 28);
+    await test('wide window: Transcript button sits right next to the mic (PB-125), is pressed while the panel shows it, a second click closes the panel', async () => {
+      const tb = await b.evaluate(rect('trBtn')), mic = await b.evaluate(rect('micBtn'));
+      assert.ok(tb.left + tb.w <= mic.left && mic.left - (tb.left + tb.w) <= 12, 'right before the mic ' + JSON.stringify({ tb, mic }));
+      assert.ok(Math.abs((tb.top + tb.h / 2) - (mic.top + mic.h / 2)) <= 4, 'same row as the mic'); assert.strictEqual(tb.w, 28);
       assert.strictEqual(await b.evaluate(`document.getElementById('trBtn').getAttribute('aria-expanded')`), 'true');
       await b.evaluate(`document.getElementById('trBtn').click(); true`); await sleep(150);
       assert.ok((await b.evaluate(SNAPSHOT)).paneOff, 'closed by the second click');
@@ -200,6 +201,8 @@ const jsErrors = (b, s) => s.posts.filter((m) => m.action === 'jserror').map((m)
       assert.ok(home.top < tr.top, 'the menu button (exit group) is above the Transcript button');
       assert.ok(tr.top > rec.top && ch.top > rec.top, 'views and language controls on the second row ' + JSON.stringify({ home, tr, ch, rec }));
       assert.ok(ch.left + ch.w <= 520, 'chip inside the window');
+      const mic = await b.evaluate(rect('micBtn'));
+      assert.ok(tr.left + tr.w <= mic.left && mic.left - (tr.left + tr.w) <= 12, 'Transcript right before the mic (PB-125) ' + JSON.stringify({ tr, mic }));
       assert.strictEqual(await b.evaluate(`document.querySelector('#langBtn .lc').textContent`), 'UK+EN');
       assert.ok(await b.evaluate(`document.documentElement.scrollWidth <= 520`), 'no horizontal overflow');
     });
@@ -228,7 +231,7 @@ const jsErrors = (b, s) => s.posts.filter((m) => m.action === 'jserror').map((m)
     });
     await openQ(520, '?call_lang=uk+en');
     await test('520 px: Tab goes through the narrow header in the order it is drawn (row 1, then row 2)', async () => {
-      const ids = ['endBtn', 'homeBtn', 'moreBtn', 'trBtn', 'onmeBtn', 'micBtn', 'langBtn'];
+      const ids = ['endBtn', 'homeBtn', 'moreBtn', 'onmeBtn', 'trBtn', 'micBtn', 'langBtn'];
       const pos = await b.evaluate(`(${JSON.stringify(ids)}).map((id) => { const e = document.getElementById(id), r = e.getBoundingClientRect(); return { id, mid: r.top + r.height / 2, left: Math.round(r.left), hidden: e.hidden || !r.width }; })`);
       const dom = await b.evaluate(`Array.from(document.querySelectorAll('header.bar button')).map((e) => e.id)`);
       // buttons on one row differ in height, so compare vertical centres: within 10 px is the same row
