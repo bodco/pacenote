@@ -2,6 +2,8 @@
 
 ## Screenshots
 
+Re-checked at HEAD 5f397ab (fix round 3 added the Settings > Project memory shot set to the gate code). The gate has not yet run it: no PB-158 folder exists in the shots directory, so there is still nothing to judge.
+
 Not judged. The only gate folder under `~/code/Bodco/Pacenote/private/team/shots/` is `gate-release-0282-shots/` (a release gate, tips window only: live, ready, empty, compact, speakers). It has no Settings > Project memory screen and no PB-158 gate folder. Those PNGs say nothing about this change, so every visual state of the settings block is unverified.
 
 ## Review from the spec and the SwiftUI source (HEAD 4d3795b, re-checked after fix round 2)
@@ -35,4 +37,4 @@ Fix round 2 added two caption lines to `EvidenceSettingsView.swift`, both in the
 Verdict: CHANGES
 
 Blocking:
-1. The gate has produced no screenshot of Settings > Project memory for PB-158. Add a settings-window shot set to the gate (EN and UK, light and dark, narrow, 0 projects, a long project name, the inline delete confirm, the engine-missing line, the large-store line), then re-run this review. If it shows no problems, the verdict becomes PASS. Code-level checks of the owner rules are clean, so this is the only blocker.
+1. The gate has produced no screenshot of Settings > Project memory for PB-158. The shot set now exists in code (fix round 3); run the gate so it writes the PNGs (EN and UK, light and dark, narrow, 0 projects, a long project name, the inline delete confirm, the engine-missing line, the large-store line), then re-run this review. If it shows no problems, the verdict becomes PASS. Code-level checks of the owner rules are clean, so this is the only blocker.
