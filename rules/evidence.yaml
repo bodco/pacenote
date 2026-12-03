@@ -1,6 +1,6 @@
 # The evidence store's extraction contract (PB-52 GraphRAG G2, S3; docs/specs/PB-52-g2-evidence-store.md sections
 # 7.2, 8.3, 8.4, 8.6 and 9.1). Shared by the app's evidence worker (livetips_m0/evidence/extract.py) and the live-tips
-# skill (rules/generated/skill_evidence.md). Behind the flag evidence_store (off by default).
+# skill (rules/generated/skill_evidence.md). Behind the flag evidence_store (on by default since PB-158).
 schema_version: 1
 # Bumped when the prompt, the enums or a validation rule change. The extractor of a request is
 # "<rules_version>:<sha256 of the prompt prefix>:10", so a change sends every segment again (spec section 8.2).
@@ -40,6 +40,17 @@ ceilings:
   usd: {pass: 1.00, day: 3.00, all_projects_day: 3.00}
   pct: {pass: 10, day: 30, all_projects_day: 30, stop_above: 80}
   minutes: {pass: 120, day: 360, all_projects_day: 360}
+# PB-158 (owner 30.11): the app's project memory is free by default. Its background update never asks an AI (vectors
+# on this Mac and the links Pacenote finds itself); facts from calls come from the after-call notes. An AI reads only
+# the few documents a preparation finds for its meeting, once (the segment cache), under one fixed daily allowance set
+# here, not by the PM: for all projects and all AIs together, each AI's spend counted as its share of its own unit
+# (USD on keys, percent of the plan's 5-hour limit on plans, minutes on this Mac) and the shares summed. Over it,
+# memory goes on without AI until the next day. PROVISIONAL: the numbers wait for the measuring task (Project memory >
+# Measure what it costs); the owner's target is about 2 to 3 percent of a limit or a small USD amount.
+daily_allowance: {usd: 0.25, pct: 3, minutes: 30}
+# the documents an AI may read before one preparation: the closest sources by meaning (bge-m3) and words, of the kinds
+# below only (never a transcript or notes: the after-call notes already hold their facts), at most this many parts
+meeting_read: {sources: 4, segments: 12, kinds: [file, web_page, project_state]}
 backoff_s: [60, 3600]       # a route error: wait 1 minute, doubling, at most 1 hour (spec section 13.2)
 # Codex in --ephemeral mode reports no usage: a pass on a plan route whose percent stays unknown counts this much of
 # the 5-hour window per request (an assumption, so the 10% pass ceiling is at most 20 requests)
