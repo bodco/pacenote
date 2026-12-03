@@ -183,6 +183,27 @@ public struct RecordingMeta: Codable, Equatable {
         change(&m)
         m.save(path)
     }
+    /// PB-164 (fix round 8): the app's read, change and save of an existing state (a rename, a Drive copy stamp, a move to
+    /// another project) under the same flock as `update`, so a rename never writes back a snapshot older than an upload's
+    /// stamp (or the other way round). The state is read inside the lock; `change` returns false to write nothing. A
+    /// missing or unreadable file is never replaced. Returns what was saved (nil: nothing written). Never on the main thread.
+    @discardableResult
+    public static func updateExisting(_ path: String, _ change: (inout RecordingMeta) -> Bool) -> RecordingMeta? {
+        guard FileManager.default.fileExists(atPath: path) else { return nil }     // no stray lock file for a call with no recording
+        let fd = open(path + ".lock", O_CREAT | O_RDWR, 0o644)
+        if fd >= 0 { flock(fd, LOCK_EX) }
+        defer { if fd >= 0 { flock(fd, LOCK_UN); close(fd) } }
+        guard var m = load(path), change(&m) else { return nil }
+        m.save(path)
+        return m
+    }
+    /// The Drive copy of one part was made: its id, link, account, folder and kind; the error is cleared. false: no such part.
+    public mutating func stampDrive(file: String, id: String, link: String, account: String, folder: String, kind: String) -> Bool {
+        guard let i = parts.firstIndex(where: { $0.file == file }) else { return false }
+        parts[i].driveID = id; parts[i].driveLink = link; parts[i].driveAccount = account; parts[i].driveError = ""
+        parts[i].driveFolderID = folder; parts[i].driveKind = kind
+        return true
+    }
     /// Parts that are finished and have no Drive copy yet.
     public var notUploaded: [Part] { parts.filter { $0.driveID.isEmpty && $0.seconds > 0 } }
     public var totalSeconds: Double { parts.reduce(0) { $0 + $1.seconds } }

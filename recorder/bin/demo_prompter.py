@@ -14,8 +14,8 @@ The interface language (⚙ Display: English / Українська) and "Hide f
 settings: try them during the demo. Speaker names are full "First Last" names, like the team list.
 Questions typed in the window get a canned answer; settings in ⚙ get a confirmation.
 
-  python3 ~/work/Tools/live-transcriber/bin/demo_prompter.py
-  python3 ~/work/Tools/live-transcriber/bin/demo_prompter.py --dry   # no window: fast run, prints a log
+  python3 ~/code/Tools/live-transcriber/bin/demo_prompter.py
+  python3 ~/code/Tools/live-transcriber/bin/demo_prompter.py --dry   # no window: fast run, prints a log
 Close the window or press Ctrl+C to end it. No network, no model. Works with an older
 bin/prompter too (only the HTML page changed).
 """

@@ -127,9 +127,12 @@ final class NotionTasks: ObservableObject {
     private func saveCache() {
         let list = (try? JSONSerialization.jsonObject(with: (try? JSONEncoder().encode(tasks)) ?? Data("[]".utf8))) ?? []
         let o: [String: Any] = ["tasks": list, "synced": (syncedAt ?? Date()).timeIntervalSince1970, "pending": pending]
-        if let d = try? JSONSerialization.data(withJSONObject: o) {
-            try? FileManager.default.createDirectory(atPath: (cachePath as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-            try? d.write(to: URL(fileURLWithPath: cachePath))
+        // PB-164 (fix round 7): encoded here, written in order on the save queue (the tips window's tick gets here)
+        guard let d = try? JSONSerialization.data(withJSONObject: o) else { return }
+        let path = cachePath
+        BackgroundIO.saveQueue.async {
+            try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+            try? d.write(to: URL(fileURLWithPath: path))
         }
     }
 
@@ -140,7 +143,7 @@ final class NotionTasks: ObservableObject {
         let s = settings
         guard s.ready else { return [] }
         guard let target = target else { return tasks }
-        let reg = ProjectRegistry.load(from: AppPaths.projects)
+        let reg = ProjectRegistryStore.shared.registry
         if target.hasPrefix("workspace:") {
             let w = String(target.dropFirst(10))
             let slugs = reg.projects.filter { $0.workspace == w }.map { $0.slug }
@@ -150,7 +153,7 @@ final class NotionTasks: ObservableObject {
     }
 
     func projectName(_ t: NotionTask) -> String {
-        let reg = ProjectRegistry.load(from: AppPaths.projects)
+        let reg = ProjectRegistryStore.shared.registry
         let names = NotionTasksCore.targets(t, settings).map { k -> String in
             k.hasPrefix("workspace:") ? String(k.dropFirst(10)) : (reg.projects.first { $0.slug == k }?.name ?? k)
         }
@@ -241,7 +244,7 @@ final class NotionTasks: ObservableObject {
         let s = settings
         if s.projectProperty.isEmpty { return [] }
         if let v = s.projectMap[slug], !v.isEmpty { return v }
-        let reg = ProjectRegistry.load(from: AppPaths.projects)
+        let reg = ProjectRegistryStore.shared.registry
         if let w = reg.workspaces.first(where: { $0.name == slug || slug == "workspace:" + $0.name }), let v = s.projectMap["workspace:" + w.name], !v.isEmpty { return v }
         return nil
     }
@@ -251,7 +254,7 @@ final class NotionTasks: ObservableObject {
     func workspaceValues(slug: String) -> [String] {
         let s = settings
         guard !s.workspaceProperty.isEmpty else { return [] }
-        let reg = ProjectRegistry.load(from: AppPaths.projects)
+        let reg = ProjectRegistryStore.shared.registry
         let w = reg.projects.first { $0.slug == slug }.flatMap { reg.workspace(of: $0) }
             ?? reg.workspaces.first { $0.name == slug || "workspace:" + $0.name == slug }
         guard let w else { return [] }
@@ -342,7 +345,7 @@ final class NotionTasks: ObservableObject {
             ["id": t.id, "text": t.title, "due": t.due.isEmpty ? "" : Register.dueText(t.due), "done": false, "mine": true,
              "badge": "N", "status": t.status, "fromCall": linkedCommitment(t) != nil]
         }
-        let reg2 = ProjectRegistry.load(from: AppPaths.projects)
+        let reg2 = ProjectRegistryStore.shared.registry
         let pname = target.map { k in k.hasPrefix("workspace:") ? String(k.dropFirst(10)) : (reg2.projects.first { $0.slug == k }?.name ?? k) } ?? ""
         return ["open": open, "notion": Array(ts), "project": pname]
     }

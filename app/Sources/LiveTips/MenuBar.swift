@@ -16,6 +16,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var menuLang = L10n.lang
     var clock: Timer?               // the elapsed time next to the menu bar icon while recording
     var lastStatus = EngineStatus()
+    /// PB-164 (fix round 7): true once the background poll has filled `lastStatus`.
+    var statusPolled = false
     var floatingControls: FloatingCallController?
     var launchedWindows = false     // 0.22.0 (D50): onboarding or Home opened once since launch
     var homeReady = false           // PB-117: the first screen is up (Home after the saved keys were read)
@@ -24,7 +26,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var pendingInviteLink: String?  // PB-14: a pacenote://invite/<id> link (the invitation email) waiting the same way
     var aiRouteWatch: AnyCancellable?     // 0.24.1 (F3): the AI of every job follows the accounts' sign-in
 
-    var config: AppConfig { AppConfig.load(from: AppPaths.config) }
+    var config: AppConfig {
+        Thread.isMainThread
+            ? MainActor.assumeIsolated { AppConfigStore.shared.config }
+            : AppConfig.load(from: AppPaths.config)
+    }
     var appRoot: String { config.effectiveAppRoot(appSupport: AppPaths.support.path) }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -34,6 +40,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 0.8.7 (M): the local usage log, on unless Settings > General > Privacy turned it off
         UsageLog.sink = LocalFileSink(dir: FeatureRegistry.usageDir)
         UsageLog.enabled = AppConfig.load(from: AppPaths.config).usageLog
+        // 0.8.3: the engine follows the app after a rename or a move. PB-156: before any service below starts an engine
+        // process (project memory, Notion fills), and also away from another app copy; its version is checked too.
+        SetupModel.repairEnginePaths()
+        SetupModel.checkEngineVersion()     // PB-156: a mismatch goes to app.log and Settings > Components
         MainActor.assumeIsolated { GoogleService.sweepDownloads() }  // PB-116: no Drive download outlives a quit or crash
         MainActor.assumeIsolated { AppSignature.shared.check() }     // 2026-10-29: onboarding and About show it
         MainActor.assumeIsolated { TelemetrySender.start() }         // 0.9.4: Help improve Pacenote (off by default)
@@ -53,12 +63,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { CallMigration.runAtLaunch() }
         // PB-92: calls a quit app left waiting for the judge go back to its queue (after the call folders moved)
         DispatchQueue.main.asyncAfter(deadline: .now() + 120) { CallEngine.shared.queueJudgeLeftovers() }
-        SetupModel.repairEnginePaths()      // 0.8.3: the engine follows the app after a rename or a move
         // PB-115 (SX1): the team calendar sync, after the accounts load
         DispatchQueue.main.asyncAfter(deadline: .now() + 20) { MainActor.assumeIsolated { TeamCalendarSync.shared.start() } }
         SetupModel.healEnginePython()       // 0.26.3: and runs a Python that has the engine's modules
         // 0.24.1 (F3, owner 18.11): the AI of each job follows what is connected: keys now, accounts once their
         // sign-in is checked (and again whenever it changes)
+        // PB-164 (fix round 2): the AI lookups (CLI paths, local models, routes) are read off the main thread first;
+        // autoAssign waits for that read (AIRouteCache.whenPrimed), so it never decides on empty lookups.
+        BackgroundIO.pollQueue.async { AIRouteCache.shared.prime() }
         MainActor.assumeIsolated {
             AIRoute.autoAssign()
             aiRouteWatch = PrepRunner.shared.$loggedIn.removeDuplicates()
@@ -141,6 +153,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                mute: { [weak self] in self?.toggleMute() },
                                proactive: { [weak self] in self?.pushTips("window.LiveTips && LiveTips.toggleProactive()") },
                                present: { [weak self] k in self?.pushTips("window.LiveTips && LiveTips.presentKey('\(k)')") })
+        // Review round 10: from here on a main-thread config or projects read is a memory read; the refresh in each tick
+        // keeps both current off the main thread
+        ConfigRefresh.start(config: AppPaths.config, projects: AppPaths.projects)
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.refresh() }
         // 0.22.0 (D50, Bohdan 18.11): Pacenote needs an account. The sign-in screen comes first, then onboarding or Home;
         // it comes back when the session ends (signed out, revoked, deleted), but never cuts a live call.
@@ -392,54 +407,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func refresh() {
-        let cfg = config
-        MainActor.assumeIsolated { CallReassignService.shared.tick() }     // 0.10.1 (A2): a live call's move waits for quiet
-        IndexService.shared.configure(projects: ProjectRegistry.load(from: AppPaths.projects).projects, appRoot: appRoot,
-                                      python: cfg.engine.python, enabled: cfg.localAI.enabled)
-        let st = EngineStatus.load(path: (appRoot as NSString).appendingPathComponent("state/status.json"))
-        let month = SpendLedger.monthSpent()
-        lastStatus = st
-        warnIfNoAudio(st)
-        warnIfMicMuted(st)
-        if menuLang != L10n.lang { menuLang = L10n.lang; installMainMenu() }     // the app menu follows the language
+        ConfigRefresh.refresh(config: AppPaths.config, projects: AppPaths.projects)
         MainActor.assumeIsolated {
-            fillPanel(st, month: month, cfg: cfg)
-            floatingControls?.refresh(st, config: cfg)
+            CallReassignService.shared.tick()     // 0.10.1 (A2): a live call's move waits for quiet
+            let ce = CallEngine.shared
+            let upNextBases = UpNext.shared.items.compactMap(\.prepBase)
+            let liveFile = ce.isRunning ? ce.lastFile : lastStatus.file
+            let needRestoreNotion = !ce.isRunning && ce.lastFile == nil
+            LiveStatusStore.shared.poll(upNextBases: upNextBases, liveFile: liveFile,
+                                        engineRunning: ce.isRunning, needRestoreNotion: needRestoreNotion) { [weak self] cfg, reg, st, isLive, month in
+                guard let self else { return }
+                let root = cfg.effectiveAppRoot(appSupport: AppPaths.support.path)
+                IndexService.shared.configure(projects: reg.projects, appRoot: root,
+                                              python: cfg.engine.python, enabled: cfg.localAI.enabled)
+                self.lastStatus = st
+                self.statusPolled = true
+                self.warnIfNoAudio(st)
+                self.warnIfMicMuted(st)
+                if self.menuLang != L10n.lang { self.menuLang = L10n.lang; self.installMainMenu() }     // the app menu follows the language
+                self.fillPanel(st, isLive: isLive, month: month, cfg: cfg)
+                self.floatingControls?.refresh(st, config: cfg)
+                SpendWatch.check(config: cfg)
+                let providerAlert = SpendWatch.anyAlert(config: cfg)
+                let nearLimit = st.callSpentUSD >= cfg.budget.callSoftUSD || month >= cfg.budget.monthlyHardUSD * 0.9 || providerAlert
+                let icon: Brand.MenuIconState = st.state == "recording" ? .recording
+                    : nearLimit ? .nearLimit
+                    : UpdateService.shared.newVersion != nil ? .update
+                    : st.state == "standby" ? .waiting : .idle
+                let unread = NoticeCenter.shared.unread
+                let muted: NoticeLevel? = self.mutedNotice.map { NoticeCenter.shared.isOpen($0) } == true ? .warning : nil
+                let s = AIStatusModel.shared
+                if AIStatusModel.shot == nil && AIRoute.rejected() != s.rejected { s.refresh(force: true) }
+                let rejected: NoticeLevel? = s.rejected.isEmpty ? nil : .error
+                let credit: NoticeLevel? = s.creditWarnings.isEmpty ? nil : s.creditWarnings.contains { $0.fallback == nil } ? .error : .warning
+                let dot = [unread, muted, rejected, credit].compactMap { $0 }.max { $0.rank < $1.rank }
+                self.item?.button?.image = Brand.menuBarImage(icon, notice: dot)
+                self.item?.button?.contentTintColor = nil
+                self.setClock(st.state == "recording")      // ticks the panel's elapsed time; nothing is written next to the icon
+            }
         }
-        // Redesign block 2 (MI-MenuIcon r15): the icon says the state: idle, waiting for the call (standby), recording, update
-        // available, near a spending limit. No clock beside it any more: the elapsed time lives in the panel and the floating controls.
-        // Orange near a spending limit, but never over a recording: the red dot says that.
-        // 0.9.6: also a provider at its alert share or limit (Settings > AI > Spending limits); the alerts fire here
-        let providerAlert = MainActor.assumeIsolated { () -> Bool in SpendWatch.check(config: cfg); return SpendWatch.anyAlert(config: cfg) }
-        let nearLimit = st.callSpentUSD >= cfg.budget.callSoftUSD || month >= cfg.budget.monthlyHardUSD * 0.9 || providerAlert
-        let icon: Brand.MenuIconState = st.state == "recording" ? .recording
-            : nearLimit ? .nearLimit
-            : UpdateService.shared.newVersion != nil ? .update
-            : st.state == "standby" ? .waiting : .idle
-        // PB-104: the muted-mic warning keeps its dot on the icon while it is open, also when the tips window showed it
-        let dot: NoticeLevel? = MainActor.assumeIsolated {
-            let unread = NoticeCenter.shared.unread
-            let muted: NoticeLevel? = mutedNotice.map { NoticeCenter.shared.isOpen($0) } == true ? .warning : nil
-            // PB-97: a rejected API key keeps a red dot until the key passes its check (the engine marks it out of
-            // process, so the file is read on every tick and the status follows a change at once)
-            let s = AIStatusModel.shared
-            if AIStatusModel.shot == nil && AIRoute.rejected() != s.rejected { s.refresh(force: true) }
-            let rejected: NoticeLevel? = s.rejected.isEmpty ? nil : .error
-            // PB-132: the notes or the tips would run on an AI with no credit or quota: red with no AI to take over
-            let credit: NoticeLevel? = s.creditWarnings.isEmpty ? nil : s.creditWarnings.contains { $0.fallback == nil } ? .error : .warning
-            return [unread, muted, rejected, credit].compactMap { $0 }.max { $0.rank < $1.rank }
-        }
-        item?.button?.image = Brand.menuBarImage(icon, notice: dot)
-        item?.button?.contentTintColor = nil
-        setClock(st.state == "recording")      // ticks the panel's elapsed time; nothing is written next to the icon
     }
 
     /// The menu bar panel's data (Pacenote 0.8, F1).
-    @MainActor func fillPanel(_ st: EngineStatus, month: Double, cfg: AppConfig) {
+    @MainActor func fillPanel(_ st: EngineStatus, isLive: Bool? = nil, month: Double, cfg: AppConfig) {
         guard let m = panel?.model else { return }
         let ce = CallEngine.shared
+        let live = isLive ?? CallLiveState.isLive(engineRunning: ce.isRunning, statusState: st.state)
         m.isRecording = st.state == "recording"
-        m.isLive = ce.isRunning || ["recording", "standby", "loading_model"].contains(st.state)
+        m.isLive = live
         m.elapsed = Self.elapsed(st)
         let failing = noAudioWarned != nil && noAudioWarned == st.file && st.lines == 0 && ["recording", "standby"].contains(st.state)
         m.warning = failing
@@ -454,7 +469,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         m.liveProject = liveProj           // 0.10.1 (A3)
         m.liveCallLine = callLine
         m.liveFile = ce.isRunning ? ce.lastFile : nil
-        let calls = AheadCall.list().map { a -> MenuBarModel.Call in
+        let calls = AheadCall.list(isLive: live).map { a -> MenuBarModel.Call in
             let target = a.model.map { $0.target.isEmpty ? "" : $0.targetName } ?? ""
             let note = [target, a.event?.timeRange ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
             return MenuBarModel.Call(id: a.id, title: a.title, startsAt: a.start,
@@ -471,10 +486,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 0.9.6 Б1: the economy switch shows when there is something to save: any API key (or the agent, or economy on)
         m.agentOn = cfg.callAgent.enabled || !SpendWatch.connected.isEmpty
         m.economy = SpendWatch.economyOn
-        m.canSendNotion = !m.isLive && (ce.lastFile != nil || (!ce.isRunning && ce.restoreLastCall()))
+        m.canSendNotion = !live && ce.canSendNotionCached
         // PB-130: Continue call, while the last ended call can be continued (no notice of any kind, only the row)
-        m.continueOffer = MainActor.assumeIsolated { ce.continueOffer() }
-        m.continueTip = m.continueOffer == nil ? "" : MainActor.assumeIsolated { ce.continueTooltip() }
+        m.continueOffer = ce.continueOffer(isLive: live)
+        m.continueTip = m.continueOffer == nil ? "" : ce.continueTooltip()
         m.notionResult = ce.notionResult
         m.micMissing = AVCaptureDevice.authorizationStatus(for: .audio) != .authorized
         m.helpKey = HotKeys.shared.combo(.help).display
@@ -547,7 +562,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                    "items": [L("tips.noAudio.body")],
                                    "t": DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .medium)]
         if let d = try? JSONSerialization.data(withJSONObject: [item]), let js = String(data: d, encoding: .utf8) {
-            if tips == nil { showTips() }
+            if tips == nil { showTips(status: st) }      // PB-164 (fix round 7): the status this tick just read
             MainActor.assumeIsolated { tips?.push("window.addItems && window.addItems(\(js))") }
         }
     }
@@ -587,10 +602,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// PB-164 (fix round 7): status.json is read on the poll queue; `then` runs on the main thread with it.
+    @MainActor
+    func readStatus(_ then: @escaping @MainActor (EngineStatus) -> Void) {
+        let path = CallEngine.shared.statusPath
+        BackgroundIO.pollQueue.async {
+            let st = EngineStatus.load(path: path)
+            DispatchQueue.main.async { MainActor.assumeIsolated { then(st) } }
+        }
+    }
+
     /// 0.26.0 (block 2): "End the call?" inline (no alert): End call, End and start <next> (Up next), Cancel.
     @MainActor
     func askEndCall(from origin: AskOrigin) {
-        let st = EngineStatus.load(path: CallEngine.shared.statusPath)
+        readStatus { [weak self] st in self?.askEndCall(from: origin, status: st) }
+    }
+
+    @MainActor
+    private func askEndCall(from origin: AskOrigin, status st: EngineStatus) {
         guard AskRules.isLive(running: CallEngine.shared.isRunning, state: st.state) else {
             if origin == .tips { tips?.window?.close() }      // the call is over: End call only closes the window
             return
@@ -614,9 +643,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AskCenter.shared.ask(kind: "end-call", origin: origin, title: L("tw.endQ"),
                              info: L(tips != nil ? "tw.endInfo" : "alert.endCall.body"), choices: choices) { [weak self] id in
             guard let self = self else { return }
-            let now = EngineStatus.load(path: CallEngine.shared.statusPath)
-            guard AskRules.isLive(running: CallEngine.shared.isRunning, state: now.state) else { return }   // it ended meanwhile
-            if id == "end-start", let n = next { self.performSwitch(to: n) } else { self.endCallNow() }
+            self.readStatus { [weak self] now in
+                guard let self, AskRules.isLive(running: CallEngine.shared.isRunning, state: now.state) else { return }   // it ended meanwhile
+                if id == "end-start", let n = next { self.performSwitch(to: n) } else { self.endCallNow() }
+            }
         }
     }
 
@@ -630,8 +660,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let t = tips else { return }
         t.markEnding()
         if !owned {
-            CallEngine.shared.finishOrphan { [weak t] file, saved in
-                t?.showCallEnded(["saved": saved, "file": file, "lines": EngineStatus.load(path: CallEngine.shared.statusPath).lines])
+            CallEngine.shared.finishOrphan { [weak t] file, saved, lines in
+                t?.showCallEnded(["saved": saved, "file": file, "lines": lines])
             }
         }
     }
@@ -641,8 +671,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         EvidenceService.callEnded()                    // PB-52 S5: no call-active.json outlives the app
         MainActor.assumeIsolated { AnalyticsTracker.shared.quit() }   // 0.19.0: app_quit, the queue sealed for next launch
         MainActor.assumeIsolated { LocalAIService.shared.stop() }
+        NotionMirrorService.shared.stopForQuit()       // PB-167: a paused mirror never outlives the app holding its lock
         MainActor.assumeIsolated { GoogleService.sweepDownloads() }  // PB-116: a download cut by the quit is deleted
         tips?.setSplit(false, animate: false)          // keep the saved tips window at its normal width
+        BackgroundIO.flushSaves()                      // PB-164 (fix round 7): queued saves (history, Up next, caches) land
     }
 
     /// 0.26.0 (block 3): Quit during a call asks in the menu bar panel (no alert) and answers later; every way the
@@ -657,25 +689,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                  cancelled: { NSApp.reply(toApplicationShouldTerminate: false) }) { _ in
                 // the stop file ends an orphan recorder too; it saves its transcript on its own
                 if AskRules.isLive(running: CallEngine.shared.isRunning, state: EngineStatus.load(path: CallEngine.shared.statusPath).state) {
-                    CallEngine.shared.stop()
+                    CallEngine.shared.stop {
+                        NSApp.reply(toApplicationShouldTerminate: true)
+                    }
+                } else {
+                    NSApp.reply(toApplicationShouldTerminate: true)
                 }
-                NSApp.reply(toApplicationShouldTerminate: true)
             }
         }
         return .terminateLater
     }
     @objc func requestMic() { AVCaptureDevice.requestAccess(for: .audio) { _ in } }
 
-    @objc func showTips() {
+    @objc func showTips() { showTips(status: nil) }
+
+    /// PB-164 (fix round 7): the status comes from the menu bar poll (or the caller's own fresh copy); status.json is
+    /// read on a background queue only before the first poll has landed, and the window opens when it is read.
+    func showTips(status given: EngineStatus?) {
+        // a status that opens no window may be a tick old (a call that just started): read the file then
+        if let st = given ?? (statusPolled ? lastStatus : nil), openTipsIfLive(st) { return }
+        MainActor.assumeIsolated {
+            readStatus { [weak self] st in
+                guard let self else { return }
+                self.lastStatus = st
+                self.openTipsIfLive(st)
+            }
+        }
+    }
+
+    @discardableResult private func openTipsIfLive(_ st: EngineStatus) -> Bool {
         // 2026-10-27 (owner): reopens a closed tips window for the call in progress, also in standby.
-        let st = EngineStatus.load(path: CallEngine.shared.statusPath)
-        lastStatus = st
         if ["recording", "standby", "loading_model"].contains(st.state) || CallEngine.shared.isRunning,
            let t = CallEngine.shared.appTipsFile ?? st.tipsFile {
             openTips(for: CallFiles(tips: t, inbox: st.inboxFile ?? "", status: CallEngine.shared.statusPath,
                                     control: (CallEngine.shared.appRoot as NSString).appendingPathComponent("control")))
-            return
+            return true
         }
+        return false
     }
 
     @objc func showDemo() { UsageLog.log("demo_opened", ["kind": "call"]); openDemo("--prompter-demo") }
@@ -735,6 +785,10 @@ final class StartCallModel: ObservableObject {
     /// The base path of this call's finished preparation (<root>/live/prep-...), set when it is ready.
     @Published var prepBase: String?
     @Published var prepFailed = false
+    /// PB-163: why the last preparation failed, one line without secrets (nil: unknown or not failed).
+    var prepFailReason: String?
+    /// PB-163: the calendar end of this call; nil for a call set up by hand (UpNextWindow takes a fallback length).
+    var callEnd: Date?
     /// 2026-10-27 (owner, calendars): the calendar event this call is, its series, and where the settings came from.
     @Published var calEventID: String?
     var seriesKey: String?
@@ -754,18 +808,18 @@ final class StartCallModel: ObservableObject {
     @Published var deck = DeckSetup()
     @Published var publicCall = false            // D3: a webinar or an event with strangers: new voices are not saved
     /// 0.9.5: record this call: "off", "audio" or "video" (Settings > Call recording gives the default)
-    @Published var recording = AppConfig.load(from: AppPaths.config).recording.defaultForCall
+    @Published var recording = AppConfigStore.shared.config.recording.defaultForCall
     @Published var hiringRole = "observer"      // interview: observer | interviewer | coach (as in the skill)
     @Published var tipModel = ""                // "" = the model from Settings > AI
     @Published var language = "uk"
     @Published var note = ""
     /// 2026-10-26 (owner): a template instead of an empty field; empty lines of it are not sent.
     /// 2026-10-27 (owner): the template follows the interface language; no Ukrainian words in an English UI.
-    static let templates = ["en": "Goal: \nParticipants: \nOpen questions: \nWhere to look (document names, links): ",
+    nonisolated static let templates = ["en": "Goal: \nParticipants: \nOpen questions: \nWhere to look (document names, links): ",
                             "uk": "Мета: \nУчасники: \nВідкриті питання: \nДе дивитись (назви документів, посилання): "]
-    static var uiLang: String { AppConfig.load(from: AppPaths.config).uiLanguage == "uk" ? "uk" : "en" }
+    static var uiLang: String { AppConfigStore.shared.config.uiLanguage == "uk" ? "uk" : "en" }
     static var contextTemplate: String { templates[uiLang]! }
-    static let allTemplates = templates.values.joined(separator: "\n") + "\nДе дивитись (документи, посилання): \nДе дивитись (папки, документи, посилання): "
+    nonisolated static let allTemplates = templates.values.joined(separator: "\n") + "\nДе дивитись (документи, посилання): \nДе дивитись (папки, документи, посилання): "
     @Published var context = ""          // 0.8.7 (G1): empty; the hint is a placeholder
     /// An untouched template in the other language (or an older one) is replaced by this language's.
     func refreshTemplate() {
@@ -797,7 +851,15 @@ final class StartCallModel: ObservableObject {
     }
 
     /// The call context without the template lines left empty ("Мета: " with nothing after it).
-    var cleanContext: String {
+    var cleanContext: String { cleanContext(dirs: Set(folders.filter { Self.isDir($0) })) }
+
+    /// Review round 10: the same text with the added folders already sorted into folders (`dirs`) and files, so a call
+    /// start builds it on the main thread with no file check (the start looks the folders up in the background).
+    func cleanContext(dirs: Set<String>) -> String {
+        Self.cleanContext(context, folders: folders, dirs: dirs, uiLanguage: Self.uiLang)
+    }
+
+    nonisolated static func cleanContext(_ context: String, folders: [String], dirs: Set<String>, uiLanguage: String) -> String {
         let lines = context.split(separator: "\n", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
         func isHeader(_ t: String) -> Bool { t.hasSuffix(":") && !t.dropLast().contains(":") }
         var out: [String] = []
@@ -809,9 +871,9 @@ final class StartCallModel: ObservableObject {
             }
             out.append(t)
         }
-        let fl = folders.filter { Self.isDir($0) }, fi = folders.filter { !Self.isDir($0) }
-        if !fl.isEmpty { out.append((StartCallModel.uiLang == "uk" ? "Папки: " : "Folders: ") + fl.joined(separator: "; ")) }
-        if !fi.isEmpty { out.append((StartCallModel.uiLang == "uk" ? "Файли: " : "Files: ") + fi.joined(separator: "; ")) }
+        let fl = folders.filter { dirs.contains($0) }, fi = folders.filter { !dirs.contains($0) }
+        if !fl.isEmpty { out.append((uiLanguage == "uk" ? "Папки: " : "Folders: ") + fl.joined(separator: "; ")) }
+        if !fi.isEmpty { out.append((uiLanguage == "uk" ? "Файли: " : "Files: ") + fi.joined(separator: "; ")) }
         return out.joined(separator: "\n")
     }
 
@@ -825,7 +887,7 @@ final class StartCallModel: ObservableObject {
     /// Names from the "Учасники:" / "Participants:" line: the only names the speaker cards offer.
     /// The PM's own names (Settings > General) are left out: the PM's voice is the microphone.
     var participants: [String] {
-        let me = Set(AppConfig.load(from: AppPaths.config).nameAliases.map { $0.lowercased() })
+        let me = Set(AppConfigStore.shared.config.nameAliases.map { $0.lowercased() })
         let lines = context.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
         guard let i = lines.firstIndex(where: { $0.range(of: "^(учасники|participants|attendees)\\s*:", options: [.regularExpression, .caseInsensitive]) != nil }) else { return [] }
         var text = String(lines[i].drop(while: { $0 != ":" }).dropFirst())
@@ -868,8 +930,8 @@ final class StartCallModel: ObservableObject {
     func loadMicInputs() {
         let appRoot = config.effectiveAppRoot(appSupport: AppPaths.support.path)
         let bin = (appRoot as NSString).appendingPathComponent("bin/audiocap")
-        guard FileManager.default.isExecutableFile(atPath: bin) else { return }
         DispatchQueue.global().async {
+            guard FileManager.default.isExecutableFile(atPath: bin) else { return }
             let p = Process()
             p.executableURL = URL(fileURLWithPath: bin)
             p.arguments = ["--list-inputs"]
@@ -884,8 +946,8 @@ final class StartCallModel: ObservableObject {
         }
     }
     var defaultInputName: String? { micInputs.first { $0.default }?.name }
-    let registry = ProjectRegistry.load(from: AppPaths.projects)
-    let config = AppConfig.load(from: AppPaths.config)
+    var registry: ProjectRegistry { ProjectRegistryStore.shared.registry }
+    var config: AppConfig { AppConfigStore.shared.config }
 
     init() {
         target = registry.lastUsed
@@ -896,7 +958,7 @@ final class StartCallModel: ObservableObject {
     struct PrepInfo { var heading: String; var made: Date; var file: String; var matches: Bool }
 
     /// Same as `slugify` in live-transcriber `lt` and transcriber.py.
-    static func slugify(_ s: String) -> String {
+    nonisolated static func slugify(_ s: String) -> String {
         let cleaned = s.replacingOccurrences(of: "[^\\p{L}\\p{M}\\p{N}_\\s-]", with: "", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let slug = cleaned.replacingOccurrences(of: "[\\s_]+", with: "-", options: .regularExpression)
@@ -904,7 +966,7 @@ final class StartCallModel: ObservableObject {
     }
 
     /// Same as `title_match` in `lt`: equal, or one contains the other (4+ characters), hyphens ignored.
-    static func titleMatch(_ a: String, _ b: String) -> Bool {
+    nonisolated static func titleMatch(_ a: String, _ b: String) -> Bool {
         // Spaces and hyphens do not count: "Standup" = "stand-up", and a project prefix still matches.
         let a = slugify(a).replacingOccurrences(of: "-", with: ""), b = slugify(b).replacingOccurrences(of: "-", with: "")
         return a == b || (min(a.count, b.count) >= 4 && (a.contains(b) || b.contains(a)))
@@ -913,49 +975,58 @@ final class StartCallModel: ObservableObject {
     /// The title the call will get (the same fallback as `requestJSON`).
     var effectiveTitle: String { title.isEmpty ? (project?.name ?? workspace?.name ?? "Meeting") : title }
 
+    private var scanPrepSeq = 0
+
     /// A prep made in Cowork (prep-*.brief.md in <project folder>/live, younger than 3 h). The recorder
-    /// adopts only a prep whose name matches the call title (`lt prep-check --adopt-prep`). The newest
-    /// matching prep is shown; when none matches, the newest prep of another call is shown as not used.
+    /// adopts only a prep whose name matches the call title (`lt prep-check --adopt-prep`). Runs off the main thread.
     func scanPrep() {
-        guard let root = root else { prep = nil; return }
+        guard let root = root else { prep = nil; prepList = []; return }
         let live = (root as NSString).appendingPathComponent("live")
-        let fm = FileManager.default
         let callTitle = effectiveTitle
-        var best: PrepInfo?
-        var all: [PrepInfo] = []
-        for path in CallLayout.prepFiles(live: live, suffix: ".brief.md") {
-            let n = (path as NSString).lastPathComponent
-            guard let m0 = (try? fm.attributesOfItem(atPath: path))?[.modificationDate] as? Date,
-                  Date().timeIntervalSince(m0) < 14 * 86400 else { continue }
-            // QA 26.10: a prep made in the morning for an evening call is still fresh: its age counts from
-            // the call time in its name (prep-YYYY-MM-DD-HHMM-...) when that time is ahead.
-            var m = m0
-            if let r = n.range(of: "^prep-\\d{4}-\\d\\d-\\d\\d-\\d{4}", options: .regularExpression) {
-                let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd-HHmm"
-                if let when = f.date(from: String(n[r].dropFirst(5))), when > m0, when.timeIntervalSinceNow < 12 * 3600 {
-                    m = min(Date(), max(m0, when.addingTimeInterval(-2 * 3600)))
+        let chosen = chosenPrep
+        scanPrepSeq += 1
+        let seq = scanPrepSeq
+        BackgroundIO.workQueue.async { [weak self] in
+            let fm = FileManager.default
+            var best: PrepInfo?
+            var all: [PrepInfo] = []
+            for path in CallLayout.prepFiles(live: live, suffix: ".brief.md") {
+                let n = (path as NSString).lastPathComponent
+                guard let m0 = (try? fm.attributesOfItem(atPath: path))?[.modificationDate] as? Date,
+                      Date().timeIntervalSince(m0) < 14 * 86400 else { continue }
+                var m = m0
+                if let r = n.range(of: "^prep-\\d{4}-\\d\\d-\\d\\d-\\d{4}", options: .regularExpression) {
+                    let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd-HHmm"
+                    if let when = f.date(from: String(n[r].dropFirst(5))), when > m0, when.timeIntervalSinceNow < 12 * 3600 {
+                        m = min(Date(), max(m0, when.addingTimeInterval(-2 * 3600)))
+                    }
+                }
+                let core = String(n.dropFirst("prep-".count).dropLast(".brief.md".count))
+                    .replacingOccurrences(of: "^(\\d{4}-\\d\\d-\\d\\d(-\\d{4})?-)+", with: "", options: .regularExpression)
+                let first = (try? String(contentsOfFile: path, encoding: .utf8))?.split(separator: "\n").first.map(String.init) ?? n
+                let heading = first.replacingOccurrences(of: "# Live Brief (prep):", with: "").replacingOccurrences(of: "# Live Brief:", with: "")
+                    .replacingOccurrences(of: "#", with: "").trimmingCharacters(in: .whitespaces)
+                let headTitle = heading.replacingOccurrences(of: "\\s*\\((prep|[^)]*\\d{4}-\\d\\d-\\d\\d)[^)]*\\)\\s*$", with: "", options: .regularExpression)
+                let matches = Self.titleMatch(core, callTitle) || (!headTitle.isEmpty && Self.titleMatch(headTitle, callTitle))
+                all.append(PrepInfo(heading: heading.isEmpty ? n : heading, made: m, file: n, matches: matches))
+                if Date().timeIntervalSince(m) >= 3 * 3600 { continue }
+                if let b = best, b.matches && !matches || (b.matches == matches && b.made > m) { continue }
+                best = PrepInfo(heading: heading.isEmpty ? n : heading, made: m, file: n, matches: matches)
+            }
+            let sorted = all.sorted { $0.made > $1.made }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, self.scanPrepSeq == seq else { return }
+                    self.prepList = sorted
+                    if let c = chosen ?? self.chosenPrep, let p = sorted.first(where: { $0.file == c }) {
+                        self.prep = PrepInfo(heading: p.heading, made: p.made, file: p.file, matches: true)
+                    } else {
+                        if self.chosenPrep != nil { self.chosenPrep = nil }
+                        self.pickedPrep = nil
+                        self.prep = best
+                    }
                 }
             }
-            let core = String(n.dropFirst("prep-".count).dropLast(".brief.md".count))
-                .replacingOccurrences(of: "^(\\d{4}-\\d\\d-\\d\\d(-\\d{4})?-)+", with: "", options: .regularExpression)
-            let first = (try? String(contentsOfFile: path, encoding: .utf8))?.split(separator: "\n").first.map(String.init) ?? n
-            let heading = first.replacingOccurrences(of: "# Live Brief (prep):", with: "").replacingOccurrences(of: "# Live Brief:", with: "")
-                .replacingOccurrences(of: "#", with: "").trimmingCharacters(in: .whitespaces)
-            // The call title is also in the heading: "Live Brief: <title> (prep, <date> ...)". Cowork may name the file differently.
-            let headTitle = heading.replacingOccurrences(of: "\\s*\\((prep|[^)]*\\d{4}-\\d\\d-\\d\\d)[^)]*\\)\\s*$", with: "", options: .regularExpression)
-            let matches = Self.titleMatch(core, callTitle) || (!headTitle.isEmpty && Self.titleMatch(headTitle, callTitle))
-            all.append(PrepInfo(heading: heading.isEmpty ? n : heading, made: m, file: n, matches: matches))
-            if Date().timeIntervalSince(m) >= 3 * 3600 { continue }
-            if let b = best, b.matches && !matches || (b.matches == matches && b.made > m) { continue }
-            best = PrepInfo(heading: heading.isEmpty ? n : heading, made: m, file: n, matches: matches)
-        }
-        prepList = all.sorted { $0.made > $1.made }
-        if let c = chosenPrep, let p = all.first(where: { $0.file == c }) {
-            prep = PrepInfo(heading: p.heading, made: p.made, file: p.file, matches: true)
-        } else {
-            if chosenPrep != nil { chosenPrep = nil }
-            pickedPrep = nil
-            prep = best
         }
     }
 
@@ -969,12 +1040,16 @@ final class StartCallModel: ObservableObject {
 
     /// "Prepare now": the request for Claude Code (PrepRunner).
     func prepRequest() -> PrepRunner.Request? {
+        prepRequest(context: cleanContext)
+    }
+
+    func prepRequest(context: String) -> PrepRunner.Request? {
         guard let root = root, !root.isEmpty else { return nil }
         let ws = workspace ?? registry.workspaces.first { w in w.projects.contains(project?.slug ?? "\u{0}") }
         return PrepRunner.Request(title: effectiveTitle, date: callDate, projectName: targetName,
                                   slug: project?.slug ?? workspace?.name.lowercased() ?? "", root: root,
                                   config: project?.config ?? "", audience: audience, callType: callType, hiringRole: hiringRole,
-                                  languages: language.split(separator: "+").map(String.init), context: cleanContext,
+                                  languages: language.split(separator: "+").map(String.init), context: context,
                                   workspaceRoot: (ws?.root == root) ? "" : (ws?.root ?? ""), folders: folders,
                                   useProjectFolder: useProjectFolder && workspace?.name != ProjectRegistry.defaultWorkspaceName, callID: id,   // 0.9.0: never read the app folder
                                   deck: callType == "presentation" && deck.info != nil ? deck : nil,
@@ -1018,9 +1093,9 @@ final class StartCallModel: ObservableObject {
         } else {
             parts.append(L("call.det.first"))
         }
-        let cfg = AppConfig.load(from: AppPaths.config)
+        let cfg = AppConfigStore.shared.config
         if !cfg.workRoot.isEmpty {
-            let st = MirrorStatus.load(workRoot: cfg.workRoot)
+            let st = LiveStatusStore.shared.mirrorStatus
             switch st.health() {
             case "ok", "stale": parts.append(L("call.det.mirror") + rel.localizedString(for: st.lastRunUTC ?? Date(), relativeTo: Date()) + (st.health() == "stale" ? L("call.det.stale") : ""))
             case "failed": parts.append(L("call.det.mirrorFailed"))
@@ -1044,29 +1119,43 @@ final class StartCallModel: ObservableObject {
         // QA 26.10: the language follows the project (English client -> English) until the PM picks one.
         guard !languageTouched else { return }
         // 0.25 (R5): otherwise the languages of Settings > Transcription (Ukrainian when not set)
-        let own = AppConfig.load(from: AppPaths.config).callLanguage
+        let own = AppConfigStore.shared.config.callLanguage
         language = (project?.clientLanguage.lowercased().hasPrefix("english") ?? false) ? "en" : (own.isEmpty ? "uk" : own)
     }
 
-    func requestJSON() -> [String: Any]? {
+    /// `participants`: the people of this call and of the series' earlier calls (StartCallModel.lookUp, read off the main
+    /// thread).
+    /// Review round 10: everything it needs from files comes in `found` (looked up off the main thread by `lookUp`), so
+    /// the start builds its request on the main thread with no file check.
+    func requestJSON(participants people: [String], found: StartFound) -> [String: Any]? {
         guard let root = root, !root.isEmpty else { note = L("call.noFolder"); return nil }
         let langs: (String, [String]) = language == "en" ? ("en", ["en"]) : language == "en+es" ? ("en", ["en", "es"])
             : language == "uk" ? ("uk", ["uk"]) : ("uk", ["uk", "en"])
-        var reg = registry
-        reg.lastUsed = target
-        reg.lastUsedAt[target] = ISO8601DateFormatter().string(from: Date())
-        try? reg.save(to: AppPaths.projects)
+        // PB-164 (fix round 8): the last used project is written on the ordered save queue, as a change of these two
+        // fields of the saved registry (never a whole older copy over a Settings save). A file that is there but cannot be
+        // read (a cloud folder still syncing it) is left as it is; with no file yet, this window's registry is saved
+        let used = target, at = ISO8601DateFormatter().string(from: Date()), mine = registry
+        BackgroundIO.saveQueue.async {
+            let url = AppPaths.projects
+            var reg: ProjectRegistry
+            if !FileManager.default.fileExists(atPath: url.path) { reg = mine }
+            else if let d = try? Data(contentsOf: url), let r = try? JSONDecoder().decode(ProjectRegistry.self, from: d) { reg = r }
+            else { return }
+            reg.lastUsed = used
+            reg.lastUsedAt[used] = at
+            try? reg.save(to: url)
+        }
         return ["project_dir": root, "title": title.isEmpty ? (project?.name ?? workspace?.name ?? "Meeting") : title,
                 "slug": project?.slug ?? workspace?.name.lowercased() ?? "", "call_type": callType, "audience": audience,
                 "hiring_role": callType == "interview" ? hiringRole : "", "tip_model": tipModel,
                 "me_lang": langs.0, "langs": langs.1, "me_langs": language == "uk+en" ? ["uk", "en"] : [langs.0],
-                "context": cleanContext, "participants": participantsWithPrevious, "pm_projects": pmProjects,
+                "context": cleanContext(dirs: found.folderDirs), "participants": people, "pm_projects": pmProjects,
                 "workspace": workspace?.name ?? registry.workspaces.first { w in w.projects.contains(project?.slug ?? "\u{0}") }?.name ?? "",
                 "scheduled_at": ISO8601DateFormatter().string(from: callDate), "mic_device": micDevice, "standby": standby,
                 "project_config": project?.config ?? "", "people": people, "people_team": peopleTeam,
-                "voices_remember": !publicCall, "prep_file": chosenPrepPath ?? "",
-                "crm_base": crmBase ?? "",       // H2 (PB-58): the HubSpot link this window showed goes with the call
-                "crm_event": crmOccurrence, "crm_chosen": crmChosen,     // fix round 6: what proves the link is this call's
+                "voices_remember": !publicCall, "prep_file": found.prepFile ?? "",
+                "crm_base": crmBase(prepFile: found.prepFile, briefPath: found.briefPath) ?? "",       // H2 (PB-58): the HubSpot link this window showed goes with the call
+                "crm_event": crmOccurrence, "crm_chosen": crmChosen(prepFile: found.prepFile),     // fix round 6: what proves the link is this call's
                 "recording": recording,
                 "folders": folders,
                 "sales": { () -> [String: Any] in
@@ -1077,7 +1166,7 @@ final class StartCallModel: ObservableObject {
     }
 
     var tipModelChoices: [String] {
-        let c = AppConfig.load(from: AppPaths.config)
+        let c = AppConfigStore.shared.config
         let base = c.knownModels.isEmpty ? AppConfig.fallbackModels : c.knownModels
         return base.filter { ($0.contains("haiku") || $0.contains("sonnet") || $0.contains("opus") || $0.contains("fable")) && $0 != c.models.tip }
     }
@@ -1105,52 +1194,105 @@ final class StartCallModel: ObservableObject {
 extension AppDelegate {
     /// A call is being recorded or waits for the other side (also a call the app lost track of).
     var callIsLive: Bool {
-        CallEngine.shared.isRunning || ["recording", "standby", "loading_model"].contains(EngineStatus.load(path: CallEngine.shared.statusPath).state)
+        CallLiveState.isLive(engineRunning: CallEngine.shared.isRunning, statusState: lastStatus.state)
     }
 
     /// Starts a call set up in Start call or kept in Up next. Its finished preparation is used by name; one still
-    /// being written joins the call when done. Returns an error line, or nil.
+    /// being written joins the call when done. `done` gets the error line or nil, on the main thread.
+    ///
+    /// PB-99: the refusals answer at once and a second click meanwhile starts nothing (the button shows Starting).
+    /// PB-164 (fix round 8): every start (Home, the call page, Get ready, Up next, the switch, the automatic start) goes
+    /// this one way, in four steps, and only the two main-thread steps touch the app's state:
+    /// 1. main: the gates that need no file (module, sign-in, the update), the model's values;
+    /// 2. off main: the base set check, the preparation on disk, the people of earlier calls;
+    /// 3. main: the readiness answer, the model's preparation, the request;
+    /// 4. off main: the audio helper and Local AI (PB-99), the meeting lock, every file of the start (CallEngine.prepareStart);
+    /// 5. main: the engine's state, the recorder's run, the windows (launchCommit).
+    /// `busyAnswer`: a start already running answers with "Starting" (the switch and Up next; the buttons show it themselves).
     @MainActor
-    func launch(_ model: StartCallModel, openMeeting: Bool = true) -> String? {
-        if CallStartState.shared.starting != nil { return L("call.starting") }    // PB-99: a start from Home or Get ready is running
-        if let e = launchRefusal(model) { return e }
-        return launchChecked(model, openMeeting: openMeeting, preflighted: false)
-    }
-
-    /// PB-99 (owner 25.11): Start call from Home, its call page and Get ready. The refusals answer at once; the slow
-    /// part of the start (audio helper, Local AI) runs off the main thread while the button shows Starting, and a
-    /// second click meanwhile starts nothing. `done` gets the error line or nil, on the main thread.
-    @MainActor
-    func launchAsync(_ model: StartCallModel, openMeeting: Bool = true, done: @escaping (String?) -> Void) {
+    func launchAsync(_ model: StartCallModel, openMeeting: Bool = true, busyAnswer: Bool = false, done: @escaping (String?) -> Void) {
         let state = CallStartState.shared
-        guard state.begin(model.id) else { return }
-        if let e = launchRefusal(model) { state.end(); done(e); return }
+        guard state.begin(model.id) else { if busyAnswer { done(L("call.starting")) }; return }
+        func finish(_ e: String?) { state.end(); done(e) }
+        if let e = launchGate() { finish(e); return }
+        model.useDefaultTargetIfEmpty()
         let engine = CallEngine.shared
-        let running = engine.isRunning || !engine.problems().isEmpty     // start() answers these itself, before its checks
-        DispatchQueue.global(qos: .userInitiated).async {
-            let err = running ? nil : engine.preflight()
+        let look = model.startLookup
+        BackgroundIO.workQueue.async {
+            let missing = engine.baseMissing
+            let found = StartCallModel.lookUp(look)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    let e = err ?? self.launchChecked(model, openMeeting: openMeeting, preflighted: true)
-                    state.end()
-                    done(e)
+                    if let e = self.launchReadiness(model, missing: missing) { finish(e); return }
+                    // H2 (PB-58, fix round 7): the prep picked here by title and time becomes chosenPrep too, but never
+                    // pickedPrep, so crm_chosen stays false on this and every retry; a failed start gives the window back its
+                    // own choice
+                    let prepBefore = model.chosenPrep
+                    model.adopt(found)
+                    guard let req = model.requestJSON(participants: found.participants, found: found) else {
+                        model.chosenPrep = prepBefore
+                        finish(model.note.isEmpty ? L("call.cannotStart") : model.note)
+                        return
+                    }
+                    // a call already recording here: the answer start always gave (its usage event, then "already
+                    // running"), and nothing of the running call's files is touched
+                    if engine.isRunning { model.chosenPrep = prepBefore; finish(engine.beginOpen(request: req, resume: nil)); return }
+                    // PB-145: one call per meeting on this Mac. With no call running here, a lock still kept from the last
+                    // call is stale and never refuses our own start
+                    let lockKey = MeetingCallLock.key(calendarEventID: model.calEventID)
+                    let stale = engine.meetingLock
+                    engine.meetingLock = nil
+                    let apiAllowed = model.project?.apiAllowed ?? true
+                    BackgroundIO.workQueue.async {
+                        stale?.release()
+                        // the order of the refusals is the one a start always had: the core and Python checks (after the
+                        // usage event, prepareStart gives their line), then the audio helper and Local AI, then the
+                        // meeting lock (these two before any usage event)
+                        let problem = engine.problems().first
+                        var early = problem == nil ? engine.preflight() : nil
+                        var lock: MeetingCallLock?
+                        if problem == nil, early == nil, let key = lockKey {
+                            switch MeetingCallLock.acquire(key: key, holder: L("app.name")) {
+                            case .success(let l): lock = l
+                            case .failure(let h):
+                                AppLog.app("call: not started, the meeting's call runs in another app")
+                                early = h.holder.map { L("call.heldElsewhere", ["app": $0]) } ?? L("call.heldElsewhere.unnamed")
+                            }
+                        }
+                        let prep: CallEngine.StartPrep? = early != nil ? nil : problem.map { .refused($0) }
+                            ?? engine.prepareStart(request: req, apiAllowed: apiAllowed, preflighted: true, resume: nil)
+                        let before = early
+                        DispatchQueue.main.async {
+                            MainActor.assumeIsolated {
+                                let e = self.launchCommit(model, early: before, prep, request: req, lock: lock, openMeeting: openMeeting)
+                                if e != nil { model.chosenPrep = prepBefore }
+                                finish(e)
+                            }
+                        }
+                    }
                 }
             }
         }
     }
 
-    /// The answers that stop a start before anything runs: the module, the sign-in, the base set.
+    /// The answers that stop a start before anything runs and need no file: the module, the sign-in, the update.
     @MainActor
-    private func launchRefusal(_ model: StartCallModel) -> String? {
+    private func launchGate() -> String? {
+        if CallEngine.shared.isFinalizing { return L("tw.ending") }
         guard ModuleGate.allow("live_tips") else { return L("lock.callClosed") }      // 0.18.0 (B3)
         if gatedToSignIn() { return L("gate.title") }      // 0.22.0 (D50): no new call without an account
         // PB-131 fix round 1: the background update after an app update installs a part of Python (pip half done or an
         // empty venv would fail the call): the call waits until that step is done; the update then gives way.
         if let hold = ComponentRefresher.shared.holdStart() { return hold }
-        // 0.24.1 (F6, decision 9): no call without the base set (no transcript, tips or notes would come); without any AI
-        // a call is recording and transcript only. The same answer for every start point.
-        let verdict = CallEngine.shared.readiness()
-        switch verdict {
+        return nil
+    }
+
+    /// 0.24.1 (F6, decision 9): no call without the base set (no transcript, tips or notes would come); without any AI a
+    /// call is recording and transcript only. The same answer for every start point. `missing`: the base set check, read
+    /// off the main thread.
+    @MainActor
+    private func launchReadiness(_ model: StartCallModel, missing: [String]) -> String? {
+        switch CallEngine.shared.readiness(missing: missing) {
         case .blocked(let missing):
             AppLog.app("call: not started, missing " + missing.joined(separator: ","))
             AnalyticsTracker.shared.track("call_blocked", ["reason": "base_missing"])
@@ -1167,49 +1309,31 @@ extension AppDelegate {
         return nil
     }
 
+    /// The last step of a start, on the main thread: the files are written (or the start was refused off the main thread).
     @MainActor
-    private func launchChecked(_ model: StartCallModel, openMeeting: Bool, preflighted: Bool) -> String? {
-        model.useDefaultTargetIfEmpty()
-        // H2 (PB-58, fix round 7): the prep picked below by title and time becomes chosenPrep too, but never pickedPrep, so
-        // crm_chosen stays false on this and every retry; a failed start gives the window back its own choice
-        let prepBefore = model.chosenPrep
-        if model.chosenPrep == nil { model.adoptExistingPrep() }
-        if model.chosenPrep == nil, let b = model.prepBase, let root = model.root {
-            let name = (b as NSString).lastPathComponent + ".brief.md"
-            if CallLayout.prepPath(live: (root as NSString).appendingPathComponent("live"), name: name) != nil {
-                model.chosenPrep = name
-            }
-        }
-        guard let req = model.requestJSON() else {
-            model.chosenPrep = prepBefore
-            return model.note.isEmpty ? L("call.cannotStart") : model.note
-        }
-        // PB-145: one call per meeting on this Mac. A host app built on PacenoteCalls that runs this meeting's call holds
-        // its lock; the start is refused with that app's name. With a call already running here, start() answers as before.
-        var lock: MeetingCallLock?
-        if !CallEngine.shared.isRunning, let key = MeetingCallLock.key(calendarEventID: model.calEventID) {
-            // no call runs here: a lock still kept from the last call is stale and never refuses our own start
-            CallEngine.shared.meetingLock?.release(); CallEngine.shared.meetingLock = nil
-            switch MeetingCallLock.acquire(key: key, holder: L("app.name")) {
-            case .success(let l): lock = l
-            case .failure(let held):
-                model.chosenPrep = prepBefore
-                AppLog.app("call: not started, the meeting's call runs in another app")
-                return held.holder.map { L("call.heldElsewhere", ["app": $0]) } ?? L("call.heldElsewhere.unnamed")
-            }
+    private func launchCommit(_ model: StartCallModel, early: String?, _ prep: CallEngine.StartPrep?, request req: [String: Any],
+                              lock: MeetingCallLock?, openMeeting: Bool) -> String? {
+        let free = { if let lock { BackgroundIO.workQueue.async { lock.release() } } }     // the lock file, off the main thread
+        if let early { free(); return early }          // the audio helper, Local AI or the meeting lock said no
+        if let e = CallEngine.shared.beginOpen(request: req, resume: nil) { free(); return e }     // call_started, one call
+        let files: CallEngine.StartFiles
+        switch prep {
+        case .refused(let e)?: free(); return e
+        case .ready(let f)?: files = f
+        case nil: free(); return L("call.cannotStart")
         }
         let before = CallEngine.shared.currentCallID
         CallEngine.shared.currentCallID = model.id
         CallEngine.shared.startFrom = model.startFrom          // PB-89: call_started.from, once (a kept model starts again
         model.startFrom = ""                                     // elsewhere without it)
-        let err = CallEngine.shared.start(request: req, apiAllowed: model.project?.apiAllowed ?? true, preflighted: preflighted) { [weak self] st in
+        let err = CallEngine.shared.beginCommit(files, request: req, apiAllowed: model.project?.apiAllowed ?? true, resume: nil) { [weak self] st in
             self?.openTips(for: CallFiles(tips: st.tipsFile ?? "", inbox: st.inboxFile ?? "",
                                           status: CallEngine.shared.statusPath,
                                           control: (CallEngine.shared.appRoot as NSString).appendingPathComponent("control")))
         }
-        if err != nil { lock?.release(); CallEngine.shared.currentCallID = before; model.chosenPrep = prepBefore; return err }
-        if let lock { CallEngine.shared.meetingLock?.release(); CallEngine.shared.meetingLock = lock }
-        UpNext.shared.remove(model, keepPrep: true)
+        if err != nil { free(); CallEngine.shared.currentCallID = before; return err }
+        if let lock { CallEngine.shared.meetingLock = lock }     // the stale one was let go in step 4
+        UpNext.shared.removeStarted(model)
         UpNext.shared.removeMatching(model)          // 2026-10-28: no second entry of the call just started
         CallEngine.shared.liveEventID = model.calEventID
         SeriesMemory.shared.remember(model)          // the next call of this series starts from these settings
@@ -1224,7 +1348,7 @@ extension AppDelegate {
     @MainActor
     func confirmSwitch(to model: StartCallModel, on window: NSWindow?) {
         guard callIsLive else {
-            if let e = launch(model) { model.note = e } else { StartCallWindow.window?.close() }
+            launchAsync(model, busyAnswer: true) { e in if let e { model.note = e } else { StartCallWindow.window?.close() } }
             return
         }
         let cur = CallEngine.shared.renamed ?? (CallEngine.shared.callRequest["title"] as? String) ?? L("sw.current")
@@ -1249,14 +1373,17 @@ extension AppDelegate {
     @MainActor
     func performSwitch(to model: StartCallModel) {
         StartCallWindow.window?.close()
-        guard callIsLive else { if let e = launch(model) { notifySwitchFailed(e, model) }; return }
+        guard callIsLive else {
+            launchAsync(model, busyAnswer: true) { [weak self] e in if let e { self?.notifySwitchFailed(e, model) } }
+            return
+        }
         UpNext.shared.switchingTo = model
         let owned = CallEngine.shared.isRunning
         CallEngine.shared.endReason = "up_next"         // PB-130: offered again only when the next call does not start
         CallEngine.shared.stop()
         tips?.markEnding()
         if !owned {
-            CallEngine.shared.finishOrphan { [weak self] _, _ in MainActor.assumeIsolated { self?.finishSwitch() } }
+            CallEngine.shared.finishOrphan { [weak self] _, _, _ in MainActor.assumeIsolated { self?.finishSwitch() } }
         }
         // The recorder normally stops in a few seconds; if it does not, say so instead of waiting forever.
         DispatchQueue.main.asyncAfter(deadline: .now() + 45) { [weak self] in
@@ -1277,7 +1404,7 @@ extension AppDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self = self else { return }
-                if let e = self.launch(m) { self.notifySwitchFailed(e, m) }
+                self.launchAsync(m, busyAnswer: true) { [weak self] e in if let e { self?.notifySwitchFailed(e, m) } }
             }
         }
     }

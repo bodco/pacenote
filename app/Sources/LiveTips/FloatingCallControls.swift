@@ -79,7 +79,7 @@ final class FloatingCallModel: ObservableObject {
     private var micFile: String { (CallEngine.shared.appRoot as NSString).appendingPathComponent("control/mic_muted") }
     func syncMic() {
         guard Date().timeIntervalSince(micSentAt) > 2 else { return }   // let the window write the file first
-        let off = FileManager.default.fileExists(atPath: micFile)
+        let off = LiveStatusStore.shared.micMutedFile
         if off != micOff { micOff = off }
     }
     func toggleMic() {

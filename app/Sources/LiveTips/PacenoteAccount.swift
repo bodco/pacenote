@@ -13,8 +13,11 @@ import LocalAuthentication
 
 enum PacenoteAccountError: LocalizedError {
     case noClient, notSignedIn, server(Int, String), network(String)
+    /// PB-164 (fix round 6): a call sync request not sent because Private or Don't sync changed (never shown).
+    case held
     var errorDescription: String? {
         switch self {
+        case .held: return nil
         case .noClient: return L("google.err.noClient")
         case .notSignedIn: return L("account.err.notSignedIn")
         case .server(let c, let m): return L("account.err.server", ["code": String(c), "msg": m])
@@ -840,6 +843,18 @@ final class PacenoteAccount: ObservableObject {
     func apiWithHeaders(_ method: String, _ path: String, headers: [String: String] = [:]) async throws -> (Data, Int, [String: String]) {
         var r = try await rawFull(method, path, body: nil, token: try await accessToken(), headers: headers)
         if r.1 == 401 { access = nil; r = try await rawFull(method, path, body: nil, token: try await accessToken(), headers: headers) }
+        return r
+    }
+
+    /// PB-164 (fix round 6): the call sync's request. `allowed` is asked after the token and before each send, also
+    /// before the retry after a 401, so a Private or Don't sync change made while the token refreshed stops it.
+    /// Throws `.held` when `allowed` said no (nothing more was sent).
+    func api(_ method: String, _ path: String, body: Data? = nil, allowed: @escaping @MainActor () async -> Bool) async throws -> (Data, Int) {
+        guard let r = try await CallSync.authorizedSend(token: { try await self.accessToken() }, dropToken: { self.access = nil },
+                                                        allowed: allowed,
+                                                        send: { try await self.raw(method, path, body: body, token: $0) }) else {
+            throw PacenoteAccountError.held
+        }
         return r
     }
 

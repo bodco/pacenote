@@ -22,8 +22,13 @@ final class HomeNav: ObservableObject {
     }
     @Published var path: [Route] = [] {
         // review 17.11: back on Home after a pushed screen (onAppear of Home's root does not fire again there)
-        didSet { if path.isEmpty && !oldValue.isEmpty { AnalyticsTracker.shared.screen("home") } }
+        didSet {
+            if path.isEmpty && !oldValue.isEmpty { AnalyticsTracker.shared.screen("home") }
+            changedAt = ProcessInfo.processInfo.systemUptime     // PB-164: the start of a call page switch (SwitchTiming)
+        }
     }
+    /// PB-164 (fix round 8): when the screen last changed (monotonic seconds), for the call page's switch timing line.
+    private(set) var changedAt: TimeInterval = 0
     @Published var followUp: String?         // the call page whose follow-up panel is open (A3)
     private var reassigned: Any?
 

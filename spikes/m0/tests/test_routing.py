@@ -199,7 +199,10 @@ def test_claude_code_without_a_final_event_reports_the_exit(tmp_path):
 def test_state_file_location_and_new_folders(tmp_path, monkeypatch):
     from livetips_m0.routing import default_state_path
     monkeypatch.delenv("LT_AI_STATE", raising=False)
+    monkeypatch.delenv("LT_SUPPORT_DIR", raising=False)
     assert default_state_path().endswith("Library/Application Support/LiveTips/state/ai-routes.json")
+    monkeypatch.setenv("LT_SUPPORT_DIR", str(tmp_path / "LiveTips-pacenote"))
+    assert default_state_path() == str(tmp_path / "LiveTips-pacenote" / "state" / "ai-routes.json")
     monkeypatch.setenv("LT_AI_STATE", str(tmp_path / "x.json"))
     assert default_state_path() == str(tmp_path / "x.json")
     st = RouteState(str(tmp_path / "a" / "b" / "s.json"))

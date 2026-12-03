@@ -52,6 +52,10 @@ struct ProjectMemorySection: View {
                                                     }))
             Text(summary).font(PN.sys(12, .semibold)).fixedSize(horizontal: false, vertical: true)
             Text(L("mem.help")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
+            if on, let missing = service.engineMissing {     // PB-165: one line while the engine program is missing
+                Text(L("mem.engineMissing", ["path": (missing as NSString).abbreviatingWithTildeInPath]))
+                    .font(PN.Font.caption).foregroundStyle(PN.C.onMe).fixedSize(horizontal: false, vertical: true)
+            }
             // owner 24.11: where the text goes stays visible, not under Advanced (never "go to ." for an unknown route)
             if on && prefs.wrappedValue.useAI && (route == "local" || !EvidenceText.provider(route: route).isEmpty) {
                 Text(text(EvidenceText.who(route: route))).font(PN.Font.caption).foregroundStyle(PN.C.text3)
@@ -134,6 +138,10 @@ struct ProjectMemorySection: View {
                 if !running, let problem = EvidenceText.problem(lastExtract: st["last_extract"] as? [String: Any],
                                                                  updateFailed: service.failed.contains(uid)) {
                     Text(text(problem)).font(PN.Font.caption).foregroundStyle(PN.C.onMe).fixedSize(horizontal: false, vertical: true)
+                }
+                if let b = service.largeStores[uid] {    // PB-165: a store above the size limit
+                    Text(L("mem.storeLarge", ["size": EvidenceStoreSize.label(b), "limit": EvidenceStoreSize.label(EvidenceStoreSize.warnBytes)]))
+                        .font(PN.Font.caption).foregroundStyle(PN.C.onMe).fixedSize(horizontal: false, vertical: true)
                 }
             }
             Spacer()

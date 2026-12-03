@@ -25,7 +25,9 @@ re-enacting a page of prose. Runs inside device_bash (Linux VM) or on the Mac it
   lt speakers <transcript>  JSON: the speaker mapping of a call (S2 -> name or "Speaker 2", seconds,
                             merges, per-line fixes) and lines per speaker
   lt index <project_root> [--extra <dir>]... [--rebuild] [--url <ollama url>]
-                            build or update the semantic project index <project_root>/.livetips-index
+                            build or update the semantic project index (kept under Application
+                            Support/LiveTips/index, never in the project folder; an old
+                            <project_root>/.livetips-index is read until then and can be removed)
                             (local Ollama, bge-m3): .md/.txt/.csv/.json incl. the _notion/ mirror,
                             incremental by mtime + size; run it on the Mac before calls
   lt search "<query>" --root <project_root> [-k 5] [--json] [--url <ollama url>]
@@ -1012,9 +1014,14 @@ def cmd_index(args):
     stop = threading.Event()
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: stop.set())
+    # PB-166 (owner, 02.12): background priority, small batches with a pause, a wait while the Mac is under load
+    g = S.gentle_settings(tool_cfg())
+    S.lower_priority(g)
     try:
-        res = idx.update(rebuild=rebuild, batch=16, progress=progress, lock_wait=120, timeout=120,
-                         stop=stop, checkpoint_s=300)
+        res = idx.update(rebuild=rebuild, batch=int(g["batch"]), progress=progress, lock_wait=120, timeout=120,
+                         stop=stop, checkpoint_s=300, pause_s=float(g["pause_s"]),
+                         should_yield=S.load_yield(g, on_wait=S.keepalive(client.url)),
+                         yield_sleep=float(g["check_s"]))
     except S.IndexBusy:
         raise LtError("the index is being updated by the recorder right now; try again in a minute")
     except S.SemanticError as e:

@@ -370,7 +370,7 @@ final class SheetRunner: ObservableObject {
             return nil
         }
         let links = GoogleLink.find(in: linkText).map { $0.url }
-        // with project memory off (or nothing to read) afterMemory runs the build at once, so its error is returned
+        // with project memory off (or a project without a uid) afterMemory runs the build at once, so its error is returned
         // here as before; after a memory read it ends the job itself
         var now = true, syncErr: String?
         afterMemory(j) {

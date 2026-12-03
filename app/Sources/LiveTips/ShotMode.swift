@@ -145,6 +145,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
             if env["LT_SHOTS_ONLY"] == "st" { if lang == "en" || theme == "light" { st(theme, uk: lang == "uk") }; continue }   // 0.25 (R4): Statistics by the board ST
             if env["LT_SHOTS_ONLY"] == "r4" { if lang == "en" { r4(theme) }; continue }   // 0.25 (R4): Tracker and All past calls by the boards TR, TX, PC
             if env["LT_SHOTS_ONLY"] == "r2" { if lang == "en" || (env["LT_R2_UK"] == "1" && theme == "light") { r2(theme, uk: lang == "uk") }; continue }   // 0.25 (R2): the call pages by the boards CP, CT, UP, UT, SL
+            if env["LT_SHOTS_ONLY"] == "pb163" { pb163(theme, uk: lang == "uk"); continue }   // PB-163: Missed calls and the prep failure reason
             if env["LT_SHOTS_ONLY"] == "redesign" { if lang == "en" || theme == "light" { redesignShots(theme, uk: lang == "uk") }; continue }   // redesign 0.23.0: every style   // 0.10.0: co-driver cards for the site
             if !tipsOnly {
             steps.append { [unowned self] in self.splash(theme) }
@@ -432,7 +433,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
         CalendarService.shared.useDemo(evs)
         planned.calEventID = "e3"
         UpNext.shared.save(planned)
-        CallHistory.shared.scan()
+        CallHistory.shared.scanSync()
         if let r = CallHistory.shared.visible.first { CallHistory.shared.setNotion(file: r.file, url: "https://www.notion.so/demo") }
         HomeNav.shared.path = []      // 0.8.7.1: the pictures of Home showed the series left open by an earlier step
         HomeWindow.show(delegate: AppDelegate())
@@ -826,6 +827,107 @@ final class ShotMode: NSObject, NSApplicationDelegate {
         steps.append { [unowned self] in HomeNav.shared.path = []; PNThemeModel.shared.style = PNStyle.buildDefault; self.next() }
     }
 
+    /// PB-163 (design review): the states the gate captures for Missed calls, in both modes and both languages.
+    /// Files: pb163-home-1-<style>-<tt> (1 Missed row, short reason), pb163-home-3-<style>-<tt> (3 rows, a reason at the
+    /// 160-character cap), pb163-narrow-<style>-<tt> (820 pt: the long title and the hero line), pb163-past-<style>-<tt>
+    /// (All past calls with the Missed section head), pb163-menubar-short/long-<style>-<tt> (the menu bar panel: Up next
+    /// with the prep failure reason, short and at the cap), for the default style, Broadsheet (its own hero line) and Volya (narrow at its 680 pt minimum).
+    /// The next call has a title no demo record has, so no demo preparation is attached to it.
+    func pb163(_ theme: String, uk: Bool) {
+        _ = PNFonts.once
+        let tt = theme + (uk ? "-uk" : "")
+        let short = "OpenAI API: key rejected (401)"
+        let long = "OpenAI API: key rejected (401). Check the key in Settings, AI, then press Prepare brief again. Until then the call has "
+            + "no brief, and the tips during the call use only the notes of earlier calls in this series."
+        var styles = [PNStyle.buildDefault]
+        for x in [PNStyle.broadsheet, .volya] where !styles.contains(x) { styles.append(x) }      // Broadsheet has its own hero line
+        for st in styles {
+            let s = st.rawValue + "-" + tt
+            steps.append { [unowned self] in PNThemeModel.shared.style = st; self.next(after: 0.6) }
+            steps.append { [unowned self] in Self.pb163Seed(missed: 1, reason: short); self.pb163Home("pb163-home-1-" + s, width: 1280) }
+            steps.append { [unowned self] in self.pb163Menu("pb163-menubar-short-" + s) }
+            steps.append { [unowned self] in Self.pb163Seed(missed: 3, reason: long); self.pb163Home("pb163-home-3-" + s, width: 1280) }
+            steps.append { [unowned self] in self.pb163Menu("pb163-menubar-long-" + s) }
+            steps.append { [unowned self] in self.pb163Home("pb163-narrow-" + s, width: st == .volya ? 680 : 820) }
+            steps.append { [unowned self] in self.r4Route(.pastCalls, "pb163-past-" + s) }
+        }
+        steps.append { [unowned self] in
+            HomeWindow.window?.close(); HomeWindow.window = nil; HomeNav.shared.path = []
+            for m in UpNext.shared.items { UpNext.shared.remove(m) }
+            PNThemeModel.shared.style = PNStyle.buildDefault; self.next()
+        }
+    }
+
+    /// Demo data of pb163(): `missed` calls never started (today and yesterday, ended), the next call with a failed
+    /// preparation and its reason, and a later call. Shot mode runs on its own demo folder, so Up next is replaced.
+    static func pb163Seed(missed: Int, reason: String) {
+        let now = Date()
+        func ev(_ id: String, _ t: String, _ s: Date, _ mins: Double) -> CalendarService.CalEvent {
+            .init(id: id, seriesKey: "cal:" + id, title: t, start: s, end: s.addingTimeInterval(mins * 60), calendar: "Work",
+                  account: "mike.johnson@gmail.example", color: .systemBlue, attendees: ["Emily Clark", "David Kim"], link: nil, recurring: true)
+        }
+        let next = ev("pb163-next", "Vendor sync", now.addingTimeInterval(25 * 60), 30)
+        let later = ev("pb163-later", "Team retro", now.addingTimeInterval(3 * 3600), 45)
+        CalendarService.shared.useDemo([next, later])
+        for m in UpNext.shared.items { UpNext.shared.remove(m) }
+        let titles = [("PM stand-up", -3.0), ("Quarterly planning with Emily Clark and David Kim: the export rollout, the pilot accounts and the release checklist", -5.0),
+                      ("Design review", -26.0)]
+        for (t, h) in titles.prefix(missed) {
+            let m = StartCallModel()
+            m.target = "project:orbit-saas-launch"; m.language = "en"; m.title = t
+            m.callDate = now.addingTimeInterval(h * 3600); m.callEnd = m.callDate.addingTimeInterval(30 * 60)
+            UpNext.shared.save(m)
+        }
+        let f = StartCallModel()
+        f.applyEvent(next)
+        f.target = "project:orbit-saas-launch"; f.language = "en"
+        f.prepFailed = true; f.prepFailReason = UpNext.safeReason(reason)
+        UpNext.shared.save(f)
+    }
+
+    /// The menu bar panel on the pb163() data, captured as `name`: Up next and Later come from AheadCall.list() through
+    /// a copy of the fillPanel mapping (MenuBar.swift is not touched, PB-164), so the shot shows the real rule (the
+    /// missed calls are not Up next) and the prep failure reason under the title.
+    func pb163Menu(_ name: String) {
+        let app = AppDelegate()
+        let c = MenuBarPanelController(app: app, button: nil)
+        let calls = AheadCall.list().map { a -> MenuBarModel.Call in
+            let target = a.model.map { $0.target.isEmpty ? "" : $0.targetName } ?? ""
+            let note = [target, a.event?.timeRange ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+            return MenuBarModel.Call(id: a.id, title: a.title, startsAt: a.start,
+                                     state: a.model.map { UpNext.shared.prepState($0) } ?? .none, note: note, ahead: a)
+        }
+        c.model.next = calls.first
+        c.model.later = Array(calls.dropFirst().prefix(2))
+        c.model.monthSpend = 12.40
+        c.model.monthCap = 100
+        keep.append(c); keep.append(app)
+        guard let w = c.windowForShots() else { next(); return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [self] in
+            c.place()
+            capture(w, name)
+            w.orderOut(nil)
+            next()
+        }
+    }
+
+    /// Home at `width` on the pb163() data, captured as `name`.
+    func pb163Home(_ name: String, width: CGFloat) {
+        HomeView.shotState = ""
+        CallHistory.shared.scan()
+        HomeNav.shared.path = []
+        HomeWindow.window?.close(); HomeWindow.window = nil
+        HomeWindow.show(delegate: AppDelegate())
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [self] in
+            guard let w = HomeWindow.window else { next(); return }
+            w.setContentSize(NSSize(width: width, height: 1100))
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [self] in
+                capture(w, name)
+                next()
+            }
+        }
+    }
+
     /// One picture of Home on the demo day of home(): 1280 pt wide like the boards, and 820 pt for the narrow layout.
     func homeR1(_ theme: String, state: String, narrow: Bool) {
         let now = Date()
@@ -841,7 +943,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
         CalendarService.shared.useDemo(evs)
         planned.calEventID = "e3"
         UpNext.shared.save(planned)
-        CallHistory.shared.scan()
+        CallHistory.shared.scanSync()
         HomeNav.shared.path = []
         HomeWindow.window?.close(); HomeWindow.window = nil
         HomeWindow.show(delegate: AppDelegate())

@@ -574,11 +574,12 @@ public enum MeetingSheetIO {
     /// 0.10.0 (Meeting Sheet, hardening): a save patches the file that is there: fields this model does not know
     /// (top-level gone_facts, fact.was, source.checked_at, value.minutes / backup, any later key) stay as Python wrote
     /// them; the fields the model knows are written from the model (so a value it cleared stays cleared).
-    public static func save(_ sheet: MeetingSheet, to path: String) throws {
+    public static func save(_ sheet: MeetingSheet, to path: String, restoringUnknownKeysFrom original: Data? = nil) throws {
         let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         var data = try encode(sheet)
         if let old = try? Data(contentsOf: url), let merged = try? patched(original: old, new: data) { data = merged }
+        if let original { data = try patched(original: original, new: data) }
         try data.write(to: url, options: .atomic)
     }
 

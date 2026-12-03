@@ -208,12 +208,81 @@ public struct AppConfig: Codable, Equatable {
         /// 0.8.3: the engine follows the app. An empty or vanished path (the app was renamed or moved) points at what
         /// setup installed (`defaultPython`) and at the app's own engine (`bundleEngine`); a working path, the PM's own
         /// choice included, stays. nil when nothing changes.
+        /// PB-156: a path inside another app copy (an older Pacenote.app left in another folder) is replaced too, even
+        /// when it exists, so the running app runs its own engine; a path outside any app (a developer checkout, the
+        /// PM's own Python) stays. Only when what replaces it exists (`bundleEngine`, `defaultPython`), so a working
+        /// path is never swapped for a missing one. A Python counts as another app copy's only when that app has a
+        /// Pacenote engine (Contents/Resources/engine), so a Python inside an unrelated app (Xcode.app) stays.
         public func resolved(defaultPython: String, bundleEngine: String, exists: (String) -> Bool) -> Engine? {
+            let own = Self.appBundle(of: bundleEngine)
+            func foreign(_ p: String, _ replacement: String, pacenoteOnly: Bool = false) -> Bool {
+                guard let b = Self.appBundle(of: p), b != own else { return false }
+                if pacenoteOnly && !exists((b as NSString).appendingPathComponent("Contents/Resources/engine")) { return false }
+                return exists(replacement)
+            }
             var e = self
-            if e.python.isEmpty || !exists(e.python) { e.python = defaultPython }
-            if e.sidecarPython.isEmpty || !exists(e.sidecarPython) { e.sidecarPython = defaultPython }
-            if e.sidecarDir.isEmpty || !exists(e.sidecarDir) { e.sidecarDir = bundleEngine }
+            if e.python.isEmpty || !exists(e.python) || foreign(e.python, defaultPython, pacenoteOnly: true) { e.python = defaultPython }
+            if e.sidecarPython.isEmpty || !exists(e.sidecarPython) || foreign(e.sidecarPython, defaultPython, pacenoteOnly: true) { e.sidecarPython = defaultPython }
+            if e.sidecarDir.isEmpty || !exists(e.sidecarDir) || foreign(e.sidecarDir, bundleEngine) { e.sidecarDir = bundleEngine }
             return e == self ? nil : e
+        }
+
+        /// PB-156: the app bundle (".../Name.app") a path lies inside, nil outside any app. Standardized first, so
+        /// "Pacenote.app.bak" or "Pacenote 2.app" is its own bundle, never the same as "Pacenote.app".
+        public static func appBundle(of path: String) -> String? {
+            let c = ((path as NSString).standardizingPath as NSString).pathComponents
+            guard let i = c.indices.dropLast().first(where: { c[$0].hasSuffix(".app") && c[$0 + 1] == "Contents" }) else { return nil }
+            return NSString.path(withComponents: Array(c[...i]))
+        }
+
+        /// PB-156: the engine's version file, written by bundle.sh at the engine's root
+        /// (<app>/Contents/Resources/engine/VERSION, next to spikes/m0). nil outside an app.
+        public static func versionFile(sidecarDir: String) -> String? {
+            guard let b = appBundle(of: sidecarDir) else { return nil }
+            return (b as NSString).appendingPathComponent("Contents/Resources/engine/VERSION")
+        }
+
+        /// PB-156: what the repair changed, for its app.log line ("engine folder", "python" or both). nil when nothing.
+        public static func repairLabel(from old: Engine, to new: Engine) -> String? {
+            let dir = old.sidecarDir != new.sidecarDir
+            let py = old.python != new.python || old.sidecarPython != new.sidecarPython
+            return dir && py ? "engine folder and python" : dir ? "engine folder" : py ? "python" : nil
+        }
+
+        /// PB-156: Settings > Components shows Version mismatch instead of Installed only on the engine row, only when
+        /// all its steps are ok and the version check reported a mismatch.
+        public static func showsVersionMismatch(groupID: String, allStepsOK: Bool, mismatch: String?) -> Bool {
+            groupID == "engine" && allStepsOK && mismatch != nil
+        }
+
+        /// PB-156: what `versionMismatch` reports for an engine inside an app without a version file.
+        public static let unknownVersion = "unknown"
+
+        /// PB-156: the i18n key and arguments of the line explaining a mismatch, shared by Settings > Components and
+        /// the setup checklist.
+        public static func mismatchText(_ mismatch: String, appVersion: String) -> (key: String, args: [String: String]) {
+            mismatch == unknownVersion
+                ? ("cl.engine.mismatch.unknown", ["app": appVersion])
+                : ("cl.engine.mismatch", ["engine": mismatch, "app": appVersion])
+        }
+
+        /// PB-156: the explanation line under a Components row, or nil. Shown exactly when the pill says Version
+        /// mismatch (same gate as `showsVersionMismatch`), so Settings and the setup checklist never show it under
+        /// Failed or Installing.
+        public static func mismatchLine(groupID: String, allStepsOK: Bool, mismatch: String?,
+                                        appVersion: String) -> (key: String, args: [String: String])? {
+            guard let mismatch, showsVersionMismatch(groupID: groupID, allStepsOK: allStepsOK, mismatch: mismatch) else { return nil }
+            return mismatchText(mismatch, appVersion: appVersion)
+        }
+
+        /// PB-156: the engine's version when it is not the app's (`appVersion` is "<version>-<build>", as in the
+        /// VERSION file), "unknown" when an engine inside an app has no version file (built before PB-156). nil when
+        /// they match, and when nothing can be compared: a developer checkout, a dev binary without a version, no engine.
+        public static func versionMismatch(sidecarDir: String, appVersion: String, read: (String) -> String?) -> String? {
+            guard !appVersion.isEmpty, let f = versionFile(sidecarDir: sidecarDir) else { return nil }
+            let v = read(f)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if v.isEmpty { return unknownVersion }
+            return v == appVersion ? nil : v
         }
 
         /// 0.26.3: the app folder moved from `old` to `new`: the paths inside the old folder follow it; a path outside it
@@ -494,11 +563,149 @@ public struct AppConfig: Codable, Equatable {
     /// Default model choices when the API was not asked yet.
     public static let fallbackModels = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-sonnet-5", "claude-opus-5"]
 
+    /// PB-164: thread-safe mtime/size/inode cache for config.json so AppConfig is decoded once and only re-read when
+    /// the file changes on disk or Settings saves it.
+    private final class ConfigCache: @unchecked Sendable {
+        /// `fallback`: the defaults kept after a failed read with no good copy yet (review round 10). The main thread is
+        /// served it (it never goes back to the disk on its own), but it is never a hit for a disk read, so the next
+        /// refresh reads the file again.
+        struct Entry { var stamp: FileStamp?; var config: AppConfig; var fallback = false }
+        let lock = NSLock()
+        /// PB-164 (fix round 5): one reader at a time decodes a file version; the next reader finds it in `entries`.
+        let loadLock = NSLock()
+        var entries: [String: Entry] = [:]
+        /// Bumped by every save: a read that started before a save never replaces what the save stored.
+        var generations: [String: Int] = [:]
+        var decodes = 0
+        var mainReads = 0
+    }
+    private static let cache = ConfigCache()
+    /// Hook called on save (e.g. AppConfigStore in the app updates its @Published copy immediately).
+    nonisolated(unsafe) public static var onSave: ((URL, AppConfig) -> Void)?
+
+    public static var decodeCount: Int {
+        cache.lock.lock(); defer { cache.lock.unlock() }; return cache.decodes
+    }
+
+    public static func resetCache() {
+        cache.lock.lock(); defer { cache.lock.unlock() }
+        cache.entries.removeAll()
+        cache.generations.removeAll()
+        cache.decodes = 0
+        cache.mainReads = 0
+    }
+
+    /// PB-164 (fix round 5): how many saves `url` has had in this process. A background read takes it before reading
+    /// and publishes its result only while it is unchanged (`isCurrent`), so a slow poll never undoes a Settings save.
+    public static func generation(for url: URL) -> Int {
+        let key = url.standardizedFileURL.path
+        cache.lock.lock(); defer { cache.lock.unlock() }
+        return cache.generations[key] ?? 0
+    }
+
+    public static func isCurrent(_ generation: Int, for url: URL) -> Bool { Self.generation(for: url) == generation }
+
+    /// A read for publishing: the config and the save generation it is valid for.
+    public static func loadVersioned(from url: URL) -> (config: AppConfig, generation: Int) {
+        let gen = generation(for: url)
+        return (load(from: url), gen)
+    }
+
+    /// Pure in-memory read of the last loaded/saved config for `url` (no file system access).
+    public static func cached(from url: URL) -> AppConfig? {
+        let key = url.standardizedFileURL.path
+        cache.lock.lock(); defer { cache.lock.unlock() }
+        return cache.entries[key]?.config
+    }
+
+    /// Review round 10: set by the app once its refresher (`ConfigRefresh`) keeps the cache current off the main thread
+    /// (every 2 s and on every save). From then on a main-thread `load` is a memory read: no `stat`, no file, even on a
+    /// cloud folder. Off in CoreChecks and the command line modes, which have no refresher.
+    nonisolated(unsafe) public static var mainServesCache = false
+
     public static func load(from url: URL) -> AppConfig {
-        guard let d = try? Data(contentsOf: url), let c = try? JSONDecoder().decode(AppConfig.self, from: d) else {
-            return AppConfig()
+        if Thread.isMainThread {
+            if mainServesCache, let c = cached(from: url) { return c }
+            return mainRead(from: url)
         }
-        return c
+        return loadFromDisk(url)
+    }
+
+    /// The main thread's read when nothing is cached yet (the first one at launch) or no refresher runs (CoreChecks,
+    /// the command line modes). The call graph guard does not follow it (MainThreadIOBaseline.coldReads); CoreChecks
+    /// checks at run time that a warm cache never gets here.
+    static func mainRead(from url: URL) -> AppConfig {
+        cache.lock.lock(); cache.mainReads += 1; cache.lock.unlock()
+        return loadFromDisk(url)
+    }
+
+    /// How many main-thread reads went to disk (`mainRead`), for CoreChecks.
+    public static var mainReadCount: Int { cache.lock.lock(); defer { cache.lock.unlock() }; return cache.mainReads }
+
+    /// A failed read (the caller holds `cache.lock`): the last good config, else the defaults kept as a fallback entry.
+    private static func fallbackLocked(_ key: String) -> AppConfig {
+        if let e = cache.entries[key] { return e.config }
+        cache.entries[key] = ConfigCache.Entry(stamp: nil, config: AppConfig(), fallback: true)
+        return AppConfig()
+    }
+
+    private static func loadFromDisk(_ url: URL) -> AppConfig {
+        let key = url.standardizedFileURL.path
+        var stamp: FileStamp?
+        switch FileStamp.probe(path: key) {
+        case .stamp(let s): stamp = s
+        case .missing: stamp = nil
+        case .failed:
+            // PB-164 (fix round 4): the file's details could not be read now (not "no such file"): keep the last good
+            // config and look again next time, instead of taking the defaults
+            cache.lock.lock(); defer { cache.lock.unlock() }
+            return fallbackLocked(key)
+        }
+        cache.lock.lock()
+        if let entry = cache.entries[key], entry.stamp == stamp, !entry.fallback {
+            cache.lock.unlock()
+            return entry.config
+        }
+        cache.lock.unlock()
+        // PB-164 (fix round 5): readers of the same version wait for the one decoding it instead of decoding it again
+        cache.loadLock.lock(); defer { cache.loadLock.unlock() }
+        // look again: the reader before this one may have stored a newer version while this one waited
+        switch FileStamp.probe(path: key) {
+        case .stamp(let s): stamp = s
+        case .missing: stamp = nil
+        case .failed: break
+        }
+        cache.lock.lock()
+        let startGen = cache.generations[key] ?? 0
+        if let entry = cache.entries[key], entry.stamp == stamp, !entry.fallback {
+            cache.lock.unlock()
+            return entry.config
+        }
+        cache.lock.unlock()
+        let decoded: AppConfig
+        if stamp != nil {
+            // PB-164 (fix round 3): the file is there but could not be read now (Drive syncing it, a save in
+            // progress): keep the last good config and read again next time, instead of remembering the defaults.
+            guard let d = try? Data(contentsOf: url) else {
+                cache.lock.lock(); defer { cache.lock.unlock() }
+                return fallbackLocked(key)
+            }
+            // a half-synced file that does not decode keeps the last good config too. Review round 10: and nothing is
+            // remembered under this file version, so the next load reads it again instead of keeping the fallback
+            guard let c = try? JSONDecoder().decode(AppConfig.self, from: d) else {
+                cache.lock.lock(); defer { cache.lock.unlock() }
+                return fallbackLocked(key)
+            }
+            decoded = c
+        } else {
+            decoded = AppConfig()
+        }
+        cache.lock.lock(); defer { cache.lock.unlock() }
+        if stamp != nil { cache.decodes += 1 }
+        // a save landed while this read ran: the save's config is newer, keep it and return it
+        if (cache.generations[key] ?? 0) != startGen, let saved = cache.entries[key] { return saved.config }
+        cache.entries[key] = ConfigCache.Entry(stamp: stamp, config: decoded)
+        return decoded
     }
 
     public func save(to url: URL) throws {
@@ -506,6 +713,13 @@ public struct AppConfig: Codable, Equatable {
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         try enc.encode(self).write(to: url, options: .atomic)
+        let key = url.standardizedFileURL.path
+        let stamp = FileStamp.of(path: key)
+        Self.cache.lock.lock()
+        Self.cache.entries[key] = ConfigCache.Entry(stamp: stamp, config: self)
+        Self.cache.generations[key, default: 0] += 1
+        Self.cache.lock.unlock()
+        Self.onSave?(url, self)
     }
 }
 

@@ -17,18 +17,20 @@ struct AheadCall: Identifiable {
     @MainActor var title: String { model?.effectiveTitle ?? event?.title ?? "" }
 
     /// The same list as Home's "Ahead": the calendars and Up next, without the call being recorded.
-    @MainActor static func list(now: Date = Date()) -> [AheadCall] {
+    @MainActor static func list(now: Date = Date(), isLive: Bool? = nil) -> [AheadCall] {
         let cal = CalendarService.shared, upnext = UpNext.shared, ce = CallEngine.shared
+        let callLive = isLive ?? LiveStatusStore.shared.isLive
+        let visibleItems = upnext.visible(callLive: callLive)
         var rows: [AheadCall] = []
         var used = Set<ObjectIdentifier>()
         let liveKey = ce.isRunning ? EditLog.seriesKey(ce.renamed ?? (ce.callRequest["title"] as? String) ?? "") : ""
         for e in cal.upcoming(now) where e.start > now.addingTimeInterval(-10 * 60) {
             if ce.isRunning, e.has(ce.liveEventID) || (!liveKey.isEmpty && EditLog.seriesKey(e.title) == liveKey && e.start <= now.addingTimeInterval(15 * 60)) { continue }
-            let m = upnext.visible.first { e.has($0.calEventID) }
+            let m = visibleItems.first { e.has($0.calEventID) }
             if let m = m { used.insert(ObjectIdentifier(m)) }
             rows.append(AheadCall(id: e.id, event: e, model: m, start: e.start))
         }
-        for m in upnext.visible where !used.contains(ObjectIdentifier(m)) {
+        for m in visibleItems where !used.contains(ObjectIdentifier(m)) {
             rows.append(AheadCall(id: m.id.uuidString, event: nil, model: m, start: m.callDate))
         }
         return rows.sorted { $0.start < $1.start }
@@ -212,6 +214,10 @@ struct MenuBarPanel: View {
                     Text(n.title).font(PN.sys(15, .bold)).foregroundStyle(PN.C.text).lineLimit(2).multilineTextAlignment(.leading)
                 }.buttonStyle(.plain).help(L("home.openCall.help")).padding(.top, 2)
                 if !n.note.isEmpty { Text(n.note).font(PN.Font.caption).foregroundStyle(PN.C.text3).lineLimit(1) }
+                // PB-163: the same prep failure reason as on Home (in memory, already masked); the Prepare button below is the retry
+                if n.state == .failed, let why = n.ahead.model?.prepFailReason {
+                    Text(why).font(PN.Font.caption).foregroundStyle(PN.C.text2).lineLimit(2).help(L("home.prepFailedWhy", ["why": why]))
+                }
                 // 0.9.0: the same rule as Home: one main button and one more next to it
                 HStack(spacing: 8) {
                     let st = CallState.of(n.state, ai: HomeView.aiReadyNow())
@@ -413,7 +419,7 @@ struct MenuBarPanel: View {
         model.run { app in
             let m = c.ahead.setup()
             m.startFrom = "menu_bar"        // PB-89: call_started.from
-            if let e = app.launch(m) { CallEngine.shared.notify(e, level: .error) }
+            app.launchAsync(m, busyAnswer: true) { e in if let e { CallEngine.shared.notify(e, level: .error) } }   // PB-164
         }
     }
 

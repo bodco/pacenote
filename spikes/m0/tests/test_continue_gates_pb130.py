@@ -12,17 +12,32 @@ from pathlib import Path
 
 SRC = Path(__file__).resolve().parents[3] / "app/Sources/LiveTips"
 
-# the gate tokens of a normal start and what each one refuses
+# the gates of a normal start and what each one refuses: (patterns on the start path, patterns on the Continue path).
+# PB-164 fix round 8 split the start into launchAsync (PB-99 begin, base set and lock off the main thread), launchGate,
+# launchReadiness (readiness(missing:)) and launchCommit, so a gate is matched by the call it makes, not by one spelling
 GATES = {
-    'ModuleGate.allow("live_tips")': "the live tips module is closed",
-    "gatedToSignIn()": "no account or the required two-factor setup",
-    "readiness()": "the base set is missing (or transcript only)",
-    "CallStartState.shared.starting": "PB-99: a start from Home or Get ready is running",
-    "holdStart()": "PB-131: the background update holds the start",
-    "MeetingCallLock.acquire": "PB-145: the meeting's call runs in another app",
+    'ModuleGate.allow("live_tips")': (('ModuleGate.allow("live_tips")',), ('ModuleGate.allow("live_tips")',),
+                                      "the live tips module is closed"),
+    "gatedToSignIn()": (("gatedToSignIn()",), ("gatedToSignIn()",),
+                        "no account or the required two-factor setup"),
+    "readiness()": (("readiness(",), ("readiness(",), "the base set is missing (or transcript only)"),
+    "CallStartState.shared.starting": (("CallStartState.shared.starting", "CallStartState.shared"),
+                                       ("CallStartState.shared.starting",),
+                                       "PB-99: a start from Home or Get ready is running"),
+    "holdStart()": (("holdStart()",), ("holdStart()",), "PB-131: the background update holds the start"),
+    "MeetingCallLock.acquire": (("MeetingCallLock.acquire",), ("MeetingCallLock.acquire",),
+                                "PB-145: the meeting's call runs in another app"),
 }
-START_FUNCS = ("launch", "launchRefusal", "launchChecked")
+# the names before PB-164 fix round 8 and after it (body() gives '' for a name the file does not have)
+START_FUNCS = ("launch", "launchRefusal", "launchChecked", "launchAsync", "launchGate", "launchReadiness", "launchCommit")
 
+
+def _has(text: str, pats) -> bool:
+    return any(p in text for p in pats)
+
+
+def start_text(menu_bar: str) -> str:
+    return "\n".join(body(menu_bar, f) for f in START_FUNCS)
 
 def body(text: str, name: str) -> str:
     """The text of every `func name(` body in the file ('' when none), by brace counting outside string literals."""
@@ -51,19 +66,70 @@ def body(text: str, name: str) -> str:
 
 
 def missing_on_continue(menu_bar: str, engine_continue: str) -> list:
-    start = "\n".join(body(menu_bar, f) for f in START_FUNCS)
+    start = start_text(menu_bar)
     cont = body(menu_bar, "continueCall") + "\n" + body(engine_continue, "continueCall")
-    assert "func launch(" in menu_bar and cont.strip(), "the start or the Continue path was not found"
-    return [f"{g} ({why})" for g, why in GATES.items() if g in start and g not in cont]
+    assert start.strip() and cont.strip(), "the start or the Continue path was not found"
+    return [f"{g} ({why})" for g, (sp, cp, why) in GATES.items() if _has(start, sp) and not _has(cont, cp)]
 
 
 def test_continue_passes_every_gate_of_a_normal_start():
     menu = (SRC / "MenuBar.swift").read_text()
-    start = "\n".join(body(menu, f) for f in START_FUNCS)
-    for g in ('ModuleGate.allow("live_tips")', "gatedToSignIn()", "readiness()"):
-        assert g in start, f"the start path was not read in full ({g} not found): the check would pass on nothing"
+    start = start_text(menu)
+    # every gate must be found on the real start path, else a renamed helper makes the check pass on nothing
+    unread = [g for g, (sp, _, _) in GATES.items() if not _has(start, sp)]
+    assert not unread, f"the start path was not read in full ({unread} not found): the check would pass on nothing"
     miss = missing_on_continue(menu, (SRC / "CallEngineContinue.swift").read_text())
     assert not miss, "Continue call skips start gates of a normal start: " + "; ".join(miss)
+
+
+ROUND_8_START = '''
+    func launchAsync(_ model: StartCallModel, openMeeting: Bool = true, busyAnswer: Bool = false, done: @escaping (String?) -> Void) {
+        let state = CallStartState.shared
+        guard state.begin(model.id) else { return }
+        if let e = launchGate() { done(e); return }
+        BackgroundIO.workQueue.async {
+            let missing = engine.baseMissing
+            DispatchQueue.main.async {
+                if let e = self.launchReadiness(model, missing: missing) { done(e); return }
+                BackgroundIO.workQueue.async {
+                    switch MeetingCallLock.acquire(key: key, holder: L("app.name")) { case .success: break; case .failure: break }
+                }
+            }
+        }
+    }
+    private func launchGate() -> String? {
+        guard ModuleGate.allow("live_tips") else { return L("lock.callClosed") }
+        if gatedToSignIn() { return L("gate.title") }
+        if let hold = ComponentRefresher.shared.holdStart() { return hold }
+        return nil
+    }
+    private func launchReadiness(_ model: StartCallModel, missing: [String]) -> String? {
+        switch CallEngine.shared.readiness(missing: missing) { default: return nil }
+    }
+    func continueCall() {
+        if let e = CallEngine.shared.continueCall(signInRequired: { self.gatedToSignIn() }, onReady: { _ in }) { _ = e }
+    }
+'''
+
+
+def test_the_check_reads_the_round_8_start_path():
+    """PB-164 fix round 9: the start split of fix round 8 is read in full (every gate found, nested closures included)
+    and a Continue path missing gates is named; with the old helper names only, the same text read nothing."""
+    start = start_text(ROUND_8_START)
+    assert all(_has(start, sp) for sp, _, _ in GATES.values())
+    old_names = "\n".join(body(ROUND_8_START, f) for f in ("launch", "launchRefusal", "launchChecked"))
+    assert not old_names.strip()
+    cont = '''
+    @MainActor func continueCall(signInRequired: () -> Bool, onReady: @escaping (EngineStatus) -> Void) -> String? {
+        if let key = ResumableCall.startGate(liveTipsAllowed: ModuleGate.allow("live_tips"), signInRequired: signInRequired) {
+            return L(key)
+        }
+        switch readiness() { default: break }
+        return nil
+    }
+    '''
+    miss = missing_on_continue(ROUND_8_START, cont)
+    assert [m.split(" (")[0] for m in miss] == ["CallStartState.shared.starting", "holdStart()", "MeetingCallLock.acquire"], miss
 
 
 # T30 glue (fix round 9): the app uses the open part rule at every place that can remove the state or end a part

@@ -136,11 +136,17 @@ def notion_alias(page_id: str) -> str:
 
 def voices_path() -> str:
     """The voice library the app and the recorder keep: $LT_VOICES when set (empty = none), else <app root>/voices/
-    voices.json next to the app's state folder ($LT_AI_STATE), else the default app root in Application Support."""
+    voices.json next to the app's state folder ($LT_AI_STATE), else $LT_SUPPORT_DIR/voices/voices.json, else the
+    default app root in Application Support."""
     if "LT_VOICES" in os.environ:
         return os.environ["LT_VOICES"]
     state = os.environ.get("LT_AI_STATE")
-    root = Path(state).expanduser().parent.parent if state else Path("~/Library/Application Support/LiveTips").expanduser()
+    if state:
+        root = Path(state).expanduser().parent.parent
+    elif os.environ.get("LT_SUPPORT_DIR"):
+        root = Path(os.environ["LT_SUPPORT_DIR"]).expanduser()
+    else:
+        root = Path("~/Library/Application Support/LiveTips").expanduser()
     return str(root / "voices" / "voices.json")
 
 def voice_aliases(path=None) -> Dict[str, str]:

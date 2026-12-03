@@ -47,6 +47,10 @@ struct UpcomingCallPage: View {
     @AppStorage("moduleTracker") private var trackerOn = true
     @ObservedObject var jobs = SheetJobs.shared
     @ObservedObject private var callStart = CallStartState.shared     // PB-99: Starting... on the Start button at once
+    @ObservedObject private var sheetCache = SheetCache.shared
+    @ObservedObject private var outcomes = OutcomeCache.shared
+    @ObservedObject private var liveStore = LiveStatusStore.shared
+    @ObservedObject private var freshness = FreshnessStore.shared
     @State private var tab = UpcomingCallPage.shotTab ?? "setup"
     /// Shot mode only: the tab the page opens on.
     static var shotTab: String? = nil
@@ -67,7 +71,7 @@ struct UpcomingCallPage: View {
 
     private var app: AppDelegate? { NSApp.delegate as? AppDelegate }
     private var dirty: Bool { snap.map { $0 != SetupSnap(model) } ?? false }
-    private var briefPath: String? { PrepDocWindow.path(for: model) }
+    private var briefPath: String? { PrepDocWindow.cachedPath(for: model) }
 
     var body: some View {
         Group {
@@ -79,7 +83,7 @@ struct UpcomingCallPage: View {
                     head
                     PageTabBar(tabs: tabs, selection: $tab, counts: ["tasks": series.count, "earlier": earlier.count,
                         "readiness": doc?.sheet?.readinessBadge.gaps ?? 0, "sources": doc?.sheet?.sources.count ?? 0,
-                        "versions": doc.map { SheetFiles.versions(of: $0.path).count + 1 } ?? 0],
+                        "versions": doc.map { $0.versions.count + 1 } ?? 0],
                                badges: doc == nil && jobs.job(for: model.id) == nil ? ["sheet": L("page.sheet.notBuilt")] : [:],
                                warn: doc == nil ? ["sheet"] : [])
                     Group {
@@ -278,10 +282,11 @@ struct UpcomingCallPage: View {
         SheetActions.refresh(doc: d, call: model)
     }
 
-    /// The page follows the sheet file: built, refreshed, or another version chosen.
+    /// The page follows the sheet file off the main thread: built, refreshed, or another version chosen.
     private func syncDoc() {
-        let p = SheetFiles.path(for: model)
-        if p != doc?.path { doc = p.map { SheetDoc(path: $0) } } else { doc?.reload() }
+        SheetCache.shared.refreshPath(for: model, force: true) { p in
+            if p != doc?.path { doc = p.map { SheetDoc(path: $0) } } else { doc?.reload() }
+        }
     }
 
     @ViewBuilder private func sheetOr<C: View>(@ViewBuilder _ c: (SheetDoc) -> C) -> some View {

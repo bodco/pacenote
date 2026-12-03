@@ -140,7 +140,9 @@ final class SheetDraft: ObservableObject {
     private var evidenceGen = 0
     var evidenceOn: Bool { EvidenceService.shared.on }
 
-    init(model: StartCallModel) {
+    /// PB-164 (fix round 2): `preload` is what SheetCache.preload read off the main thread for Get ready (the sheet,
+    /// the earlier sheet); without it (screenshot mode) the cached lookups answer as before.
+    init(model: StartCallModel, preload: SheetCache.Preload? = nil) {
         self.model = model
         let mem = SheetSeriesMemory.shared.lookup(model)
         if EvidenceService.shared.on, let e = mem?.evidence {
@@ -149,14 +151,14 @@ final class SheetDraft: ObservableObject {
             evidencePaths = e.excludePaths ?? []
         }
         let lib = SheetLibrary.shared
-        presetID = mem?.preset ?? Self.suggestedPreset(model)
+        presetID = mem?.preset ?? Self.suggestedPreset(model, hasEarlier: preload.map { $0.earlier != nil })
         presetSuggested = mem == nil
         remembered = mem != nil
         let preset = lib.preset(presetID)
         mode = mem.map { SheetMode(rawValue: $0.mode) } ?? SheetPrefs.shared.mode(for: model, preset: preset)
         if let r = mem?.route, !r.isEmpty { route = AppConfig.AIRoutes.migratedRoute(r) }
         applyPreset(presetID)
-        restoreVerbatim()
+        restoreVerbatim(preload.map { $0.sheet } ?? SheetFiles.path(for: model).flatMap { SheetCache.shared.load($0) })
         goal = Self.goalLine(model.cleanContext)
         // 0.14.0 (D1 smoke): an internal call has no other side; a team member is found under any spelling
         // ("Olena S.", "O. Starodubtseva"), and one person written two ways is one chip.
@@ -165,15 +167,31 @@ final class SheetDraft: ObservableObject {
         withEvent = model.calEventID != nil
         // The files and folders already added in Start call, and the call's text, are sources from the start.
         for f in model.folders {
-            // 0.10.0 (Meeting Sheet, folders): a folder added in Start call is a folder source, never a failing file
-            sources.append(DraftSource(type: SheetFolders.sourceType(isDir: StartCallModel.isDir(f)), path: f, title: (f as NSString).lastPathComponent))
+            sources.append(DraftSource(type: "file", path: f, title: (f as NSString).lastPathComponent))
         }
         if let m = mem {
             for s in m.sources where !sources.contains(where: { $0.path == s["path"] && $0.uri == s["uri"] }) {
-                // 0.10.0 (Meeting Sheet, folders): a folder remembered as "folder_file" or "file" is a folder source
-                let type = SheetFolders.migrate(type: s["type"] ?? "file", isDir: s["path"].map { StartCallModel.isDir($0) } ?? false)
-                sources.append(DraftSource(type: type, path: s["path"], uri: s["uri"], title: s["title"] ?? (s["path"] ?? s["uri"] ?? ""), auto: true,
+                sources.append(DraftSource(type: s["type"] ?? "file", path: s["path"], uri: s["uri"], title: s["title"] ?? (s["path"] ?? s["uri"] ?? ""), auto: true,
                                            why: [L("sheet.ui.why.lastTime")], days: s["days"].flatMap { Int($0) }))
+            }
+        }
+        let pathsToCheck = sources.compactMap { s -> (String, String, String)? in
+            guard let p = s.path else { return nil }
+            return (s.id, p, s.type)
+        }
+        if !pathsToCheck.isEmpty {
+            BackgroundIO.sheetQueue.async { [weak self] in
+                let results = pathsToCheck.map { ($0.0, SheetFolders.migrate(type: $0.2, isDir: StartCallModel.isDir($0.1))) }
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        guard let self else { return }
+                        for (id, migrated) in results {
+                            if let idx = self.sources.firstIndex(where: { $0.id == id }), self.sources[idx].type != migrated {
+                                self.sources[idx].type = migrated
+                            }
+                        }
+                    }
+                }
             }
         }
         if model.callType == "presentation", let p = model.deck.path, !sources.contains(where: { $0.path == p }) {
@@ -184,14 +202,9 @@ final class SheetDraft: ObservableObject {
 
     // MARK: presets and blocks
 
-    static func suggestedPreset(_ m: StartCallModel) -> String {
-        let t = m.effectiveTitle.lowercased()
-        if m.callType == "interview" { return "interview" }
-        if m.callType == "presentation" { return "internal_presentation" }
-        if t.contains("stand") || t.contains("daily") || t.contains("стендап") { return "standup" }
-        if m.salesActive { return SheetFiles.earlier(for: m) == nil ? "sales_intro" : "repeat_call" }
-        if m.audience == "client" { return "client_sync" }
-        return "blank"
+    static func suggestedPreset(_ m: StartCallModel, hasEarlier: Bool? = nil) -> String {
+        SheetPresetRule.suggested(callType: m.callType, title: m.effectiveTitle, salesActive: m.salesActive,
+                                  hasEarlierSheet: { hasEarlier ?? (SheetFiles.earlier(for: m) != nil) }, audience: m.audience)
     }
 
     /// Their side: names from the call's participants that are not on the team, with the company of the project.
@@ -257,8 +270,9 @@ final class SheetDraft: ObservableObject {
     /// PB-102: the Verbatim blocks of the call's sheet come back into the wizard with their settings, at their place
     /// (after the block that was before them), so preparing again keeps them. PB-101: the custom blocks too (a
     /// Verbatim block made from a custom block comes back as that custom block).
-    func restoreVerbatim() {
-        guard let p = SheetFiles.path(for: model), let s = try? MeetingSheetIO.load(p) else { return }
+    /// PB-164 (fix round 2): the sheet comes in (read off the main thread), never from disk here.
+    func restoreVerbatim(_ sheet: MeetingSheet?) {
+        guard let s = sheet else { return }
         let old = s.blocks.sorted { $0.order < $1.order }
         let own: (SheetBlock) -> Bool = { $0.type == .verbatim || $0.type == .custom }
         for (i, b) in old.enumerated() where own(b) && !blocks.contains(where: { $0.id == b.id }) {
@@ -572,16 +586,36 @@ final class SheetDraft: ObservableObject {
         }
     }
 
-    /// Without the sidecar: files on this Mac are readable, links wait for the check.
+    /// Without the sidecar: files on this Mac are checked off the main thread, links wait for the check.
     private func localCheck() {
-        for i in sources.indices where sources[i].access == "pending" {
-            if let p = sources[i].path {
+        let pending = sources.compactMap { s -> (String, String)? in
+            guard s.access == "pending", let p = s.path else { return nil }
+            return (s.id, p)
+        }
+        guard !pending.isEmpty else { return }
+        BackgroundIO.sheetQueue.async { [weak self] in
+            let fm = FileManager.default
+            let results: [(id: String, readable: Bool, tokens: Int?)] = pending.map { id, p in
                 let full = (p as NSString).expandingTildeInPath
-                if FileManager.default.isReadableFile(atPath: full) {
-                    sources[i].access = "ok"
-                    let sz = (try? FileManager.default.attributesOfItem(atPath: full))?[.size] as? Int ?? 0
-                    if !StartCallModel.isDir(full) { sources[i].tokens = max(1, sz / 4) }
-                } else { sources[i].access = "denied"; sources[i].reason = L("sheet.ui.access.noFile") }
+                guard fm.isReadableFile(atPath: full) else { return (id, false, nil) }
+                let sz = (try? fm.attributesOfItem(atPath: full))?[.size] as? Int ?? 0
+                let tok = StartCallModel.isDir(full) ? nil : max(1, sz / 4)
+                return (id, true, tok)
+            }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    for r in results {
+                        guard let i = self.sources.firstIndex(where: { $0.id == r.id }), self.sources[i].access == "pending" else { continue }
+                        if r.readable {
+                            self.sources[i].access = "ok"
+                            if let tok = r.tokens { self.sources[i].tokens = tok }
+                        } else {
+                            self.sources[i].access = "denied"
+                            self.sources[i].reason = L("sheet.ui.access.noFile")
+                        }
+                    }
+                }
             }
         }
     }
@@ -639,7 +673,7 @@ final class SheetDraft: ObservableObject {
     /// Prepare / Build: through Up next and SheetRunner (pipeline) like every preparation, with the wizard's choices
     /// laid over its request; the job mirrors the runner's progress. The series remembers the setup.
     @discardableResult
-    func build() -> String? {
+    func build() async -> String? {
         if let p = SheetRoutes.problem(route) { return p }
         guard model.root != nil else { return L("call.chooseProjectFirst") }
         var o = request(out: nil)
@@ -648,7 +682,7 @@ final class SheetDraft: ObservableObject {
         if live {
             // 0.10.1 (A4): the same run as Prepare again in the tips window (the transcript so far joins the sources),
             // with what the PM chose here; the live call adopts the result when it is ready
-            if let e = LivePrep.start() { return e }
+            if let e = await LivePrep.start() { return e }
         } else {
             if !UpNext.shared.contains(model) { UpNext.shared.save(model) }
             if let e = UpNext.shared.prepare(model) { return e }

@@ -254,17 +254,22 @@ extension StartCallModel {
     var crmOccurrence: String { calEventID ?? "" }
     /// The preparation was chosen by hand in this window (sent as crm_chosen): its link is the PM's own choice. Not the
     /// one Start call filled by title and time (fix round 7).
-    var crmChosen: Bool { CRMLinkCarry.chosenByHand(picked: pickedPrep, current: chosenPrep, path: chosenPrepPath) }
+    var crmChosen: Bool { crmChosen(prepFile: chosenPrepPath) }
+    /// Review round 10: the same answer with the chosen preparation's file already looked up (a call start, off main).
+    func crmChosen(prepFile: String?) -> Bool { CRMLinkCarry.chosenByHand(picked: pickedPrep, current: chosenPrep, path: prepFile) }
     /// The link at crmBase goes to the call (fix round 6): chosen by hand, or Refresh saved it for this occurrence. The
     /// planned preparation is found by title and time, which never proves it is this call's, so its link alone is not used.
     var crmLinkVerified: Bool { crmBase.map { CRMLinkCarry.verified(base: $0, occurrence: crmOccurrence, chosen: crmChosen) } ?? false }
 
     /// The preparation the CRM row's Refresh saves the HubSpot link with, sent with the call as crm_base: the call gets
     /// exactly the link this window showed (fix round 5), never one found by title.
-    var crmBase: String? {
+    var crmBase: String? { crmBase(prepFile: chosenPrepPath, briefPath: PrepDocWindow.path(for: self)) }
+
+    /// Review round 10: the same answer with the files already looked up (a call start looks them up off main).
+    func crmBase(prepFile: String?, briefPath: @autoclosure () -> String?) -> String? {
         // the same preparation Start call copies to the call (CallEngine.adoptPrep): the one chosen by hand, else the planned one
-        if let b = CRMLinkCarry.prepBase(chosen: chosenPrepPath, planned: prepBase) { return b }
-        if let p = PrepDocWindow.path(for: self), p.hasSuffix(".brief.md") { return String(p.dropLast(".brief.md".count)) }
+        if let b = CRMLinkCarry.prepBase(chosen: prepFile, planned: prepBase) { return b }
+        if let p = briefPath(), p.hasSuffix(".brief.md") { return String(p.dropLast(".brief.md".count)) }
         // 0.8.7.1: before Prepare, the snapshot goes where Prepare will write the brief (PrepRunner's base), so the first
         // brief already reads it; Refresh was greyed out until a brief existed
         guard let root = root, !root.isEmpty else { return nil }

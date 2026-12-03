@@ -160,6 +160,28 @@ def call_active(path: Optional[Path] = None, now: Optional[float] = None) -> boo
     return True
 
 
+def hold_path() -> Path:
+    """PB-166: the app's hold file (a call, a preparation, a Meeting Sheet build), next to call-active.json."""
+    from .. import gentle as GT
+    return state_path().with_name(str(GT.load().get("hold_file") or "index-hold.json"))
+
+
+def wait_hold(sleep: Callable[[float], None] = time.sleep, check_s: float = 5.0, path: Optional[Path] = None,
+              max_wait_s: Optional[float] = None) -> float:
+    """PB-166: before a request (no store write is open there), wait while the app holds project memory, at most
+    rules/index.yaml > gentle > yield > max_wait_s, then go on. A request already sent is never cancelled for a hold
+    (only a call cancels it). A call starting during the wait stops the pass as before. Seconds waited."""
+    from .. import gentle as GT
+    p, waited = path or hold_path(), 0.0
+    cap = float(GT.load()["yield"].get("max_wait_s", 1800) if max_wait_s is None else max_wait_s)
+    while waited < cap and GT.hold_active(p):
+        if call_active():
+            raise Stop("paused_call", "a call is in progress")
+        sleep(check_s)
+        waited += check_s
+    return waited
+
+
 def five_hour_pct(route: str, sp: Optional[Path] = None) -> Optional[float]:
     """The used percent of the route's 5-hour window from ai-accounts.json (codex and code)."""
     try:
@@ -419,6 +441,7 @@ class Pass:
         self.prefix = X.prefix(self.rules)
         self.transport = transport or ChildTransport()
         self.sleep = sleep
+        self.hold_wait = True       # PB-166: a background pass waits out the app's hold; the meeting read is the hold's own work
         self.route = self.set.get("route") or os.environ.get("LT_AI_ROUTE") or ""   # neither set: no request (off)
         self.fallback_from: Optional[str] = None
         self.kind = ceiling_kind(self.route)
@@ -545,6 +568,8 @@ class Pass:
              model: Optional[str] = None) -> dict:
         if call_active():
             raise Stop("paused_call", "a call is in progress")
+        if self.hold_wait:
+            wait_hold(self.sleep)            # PB-166: a preparation or a Meeting Sheet build: wait, then go on
         req = {"route": self.route, "model": model or self.model, "system": system or self.prefix, "user": user,
                "max_tokens": max_tokens, "cache": True}
         if view is not None:            # for the G0 recorder (bench --extract); the request child ignores them
@@ -905,8 +930,11 @@ def meeting_docs(store: S.Store, query: str, scope: Optional[dict] = None, rules
 def meeting_pass(store: S.Store, root: str, revisions: List[int], settings: Optional[dict] = None, transport=None,
                  **kw) -> dict:
     """PB-158: the AI reads the documents a preparation found for its meeting, once (a read revision is done, its
-    parts cached), at most meeting_read.segments parts, under the same ceilings, allowance and call pause as a pass."""
+    parts cached), at most meeting_read.segments parts, under the same ceilings, allowance and call pause as a pass.
+    It runs inside the preparation that holds project memory (index-hold.json, PB-166), so it never waits for that
+    hold: waiting would send the documents only after the preparation they were read for."""
     p = Pass(store, root, settings, transport, **kw)
+    p.hold_wait = False
     cap = int((p.rules.get("meeting_read") or {}).get("segments", 12))
     return p.run(only=list(revisions), max_segments=cap)
 

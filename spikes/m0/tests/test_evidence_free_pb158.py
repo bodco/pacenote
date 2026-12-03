@@ -157,6 +157,23 @@ def test_meeting_read_takes_only_the_closest_documents_once(app_mode, monkeypatc
     assert tr2.requests == []
 
 
+def test_meeting_read_does_not_wait_for_the_preparation_hold(app_mode, monkeypatch):
+    """Round 2 (merge with PB-166): the meeting read runs inside the preparation that writes index-hold.json. A wait
+    there would send the documents only after that preparation; a background pass still waits."""
+    root = app_mode
+    project(root)
+    st = open_store(root)
+    ingest(st, root)
+    revs = W.meeting_docs(st, "Halberd rollout Acme", rules=RULES)
+    waits = []
+    monkeypatch.setattr(W, "wait_hold", lambda *a, **k: waits.append(1) or 0.0)
+    tr = FakeTransport()
+    run = W.meeting_pass(st, str(root), revs, {"route": "api", "poll_s": 0.05}, tr, sleep=lambda s: None)
+    assert run["status"] == "done" and tr.requests and waits == []
+    p = W.Pass(st, str(root), {"route": "api"}, FakeTransport(), sleep=lambda s: None)
+    assert p.hold_wait is True                      # a background pass keeps waiting out the hold
+
+
 def test_meeting_read_caps_parts_and_resumes_from_the_cache(app_mode, monkeypatch):
     root = app_mode
     body = "".join("## Part {}\nThe Halberd rollout step {} for Acme is planned.\n{}\n".format(i, i, "x " * 2500)

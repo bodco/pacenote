@@ -23,7 +23,7 @@ final class NotesRewrite: ObservableObject {
     init(file: String) { self.file = file }
 
     /// The PM changed the speakers after the notes were written (speakers.json edited_at newer than <stem>.notes.md).
-    static func stale(_ file: String) -> Bool {
+    nonisolated static func stale(_ file: String) -> Bool {
         let snap = FileManager.default.contents(atPath: CallLayout.sidecar(of: file, ".speakers.json"))
             .flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
         let notes = (try? FileManager.default.attributesOfItem(atPath: CallNotes.path(file)))?[.modificationDate] as? Date

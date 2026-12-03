@@ -131,21 +131,13 @@ struct PNQuietButtonStyle: ButtonStyle {
     }
 }
 
-/// How long a preparation usually takes (PrepEstimate over state/spend-ledger.jsonl), read again only when the file changes.
+/// How long a preparation usually takes (PrepEstimate over state/spend-ledger.jsonl), read off the main thread.
 enum HomePrepEstimate {
-    nonisolated(unsafe) private static var stamp: Date?
-    nonisolated(unsafe) private static var value: Int?
-    static func seconds() -> Int? {
-        let path = ((AIRoute.statePath as NSString).deletingLastPathComponent as NSString).appendingPathComponent("spend-ledger.jsonl")
-        let m = (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
-        if m != stamp {
-            stamp = m
-            value = m == nil ? nil : (try? String(contentsOfFile: path, encoding: .utf8)).flatMap { PrepEstimate.seconds(ledger: $0) }
-        }
-        return value
+    @MainActor static func seconds() -> Int? {
+        LiveStatusStore.shared.prepEstimateSeconds
     }
     /// "Prepare brief · ~40 s", or "Prepare brief" without an estimate.
-    static var label: String {
+    @MainActor static var label: String {
         guard let s = seconds() else { return L("home.prepareBrief") }
         let (n, min) = PrepEstimate.rounded(s)
         return L("home.prepareBrief.est", ["t": L(min ? "home.est.min" : "home.est.sec", ["n": "\(n)"])])
@@ -399,12 +391,14 @@ struct HomeBanner: View {
 struct HomeRecentRow: View {
     let r: CallHistory.Record
     var onHide: () -> Void
+    @ObservedObject private var outcomes = OutcomeCache.shared
+    @ObservedObject private var seriesStore = CallSeriesStore.shared
     @Environment(\.pnTheme) private var t
 
     /// What a row says (shared with the Volya layout): the state of its notes, its word and the line under the title.
-    static func facts(_ r: CallHistory.Record) -> (kind: HomeTag, tag: String, sub: String) {
+    @MainActor static func facts(_ r: CallHistory.Record) -> (kind: HomeTag, tag: String, sub: String) {
         let transcribed = (r.lines ?? 1) > 0
-        let notes = transcribed && RecentCard.summary(r.file) != nil
+        let notes = transcribed && OutcomeCache.shared.summary(r.file) != nil
         let kind: HomeTag = !transcribed ? .notReady : notes ? .ready : .neutral
         let tag = L(!transcribed ? "home.tag.notTranscribed" : notes ? "home.tag.notesReady" : "home.tag.transcriptOnly")
         let mins = r.minutes.map { L("call.page.minutes", ["n": "\(max(1, Int($0.rounded())))"]) } ?? ""
@@ -458,6 +452,37 @@ struct HomeRecentRow: View {
         f.locale = Locale(identifier: L10n.lang == "uk" ? "uk_UA" : "en_US")
         f.setLocalizedDateFormatFromTemplate("EEEdMMM")
         return f.string(from: d)
+    }
+}
+
+/// PB-163: a call that was scheduled and never started. Its time window is over, so it is no longer Up next; it waits here
+/// as Missed, not recorded (no notes). Click: its call page. The menu opens it or deletes it.
+struct MissedCallRow: View {
+    let m: StartCallModel
+    @Environment(\.pnTheme) private var t
+
+    var body: some View {
+        Button { UpcomingPages.open(m) } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(HomeRecentRow.day(m.callDate)).font(t.homeMono(12)).foregroundStyle(PN.C.text3).frame(width: 86, alignment: .leading)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(m.effectiveTitle).font(t.homeText(16, .semibold)).foregroundStyle(PN.C.text).lineLimit(1)
+                    Text(L("home.missed.sub")).font(t.homeText(13)).foregroundStyle(PN.C.text2).lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                HomeTagView(kind: .notReady, text: L("home.tag.missed"))
+            }
+            .padding(.vertical, 10)
+            .overlay(alignment: .top) { Rectangle().fill(PN.C.rule).frame(height: 1) }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(L("home.missed.help"))
+        .contextMenu {
+            Button(L("home.missed.open")) { UpcomingPages.open(m) }
+            Divider()
+            Button(L("home.missed.delete")) { UpNext.shared.remove(m) }
+        }
     }
 }
 

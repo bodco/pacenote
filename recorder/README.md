@@ -16,8 +16,8 @@ Nothing goes to the network except the one-time model download.
 ## Install (Apple Silicon, macOS 14.2+, Python 3.10+)
 
 ```
-cp -R recorder ~/work/Tools/live-transcriber
-bash ~/work/Tools/live-transcriber/install.sh
+cp -R recorder ~/code/Tools/live-transcriber
+bash ~/code/Tools/live-transcriber/install.sh
 ```
 
 Allow Terminal both the microphone and System Audio Recording when macOS asks. The log is
@@ -49,7 +49,7 @@ the `sys` test).
 By hand, without the skill:
 
 ```
-cd ~/work/Tools/live-transcriber
+cd ~/code/Tools/live-transcriber
 .venv/bin/python src/transcriber.py --project-dir "$HOME/work/Test" --title "Test" --me-lang uk --langs uk+en
 ```
 
@@ -79,7 +79,7 @@ The fact search, 🆘 and answers to typed questions still work. `status.json` s
 Install once in Terminal (also offered at the end of `install.sh`; safe to re-run):
 
 ```
-bash ~/work/Tools/live-transcriber/bin/install-voices.sh
+bash ~/code/Tools/live-transcriber/bin/install-voices.sh
 ```
 
 It installs `sherpa-onnx` into `.venv`, downloads `wespeaker_en_voxceleb_resnet34_LM.onnx` (~26 MB) into
@@ -124,10 +124,10 @@ Pre-index the project before calls (the first run takes a few minutes for a big 
 later runs only re-embed new or changed files):
 
 ```
-~/work/Tools/live-transcriber/bin/lt index "$HOME/work/Acme"
-~/work/Tools/live-transcriber/bin/lt index "$HOME/work/Acme" --extra "$HOME/work/_notion"   # plus a workspace mirror
-~/work/Tools/live-transcriber/bin/lt index "$HOME/work/Acme" --rebuild                      # after changing the model
-~/work/Tools/live-transcriber/bin/lt search "who approves prod deploys" --root "$HOME/work/Acme" -k 5
+~/code/Tools/live-transcriber/bin/lt index "$HOME/work/Acme"
+~/code/Tools/live-transcriber/bin/lt index "$HOME/work/Acme" --extra "$HOME/work/_notion"   # plus a workspace mirror
+~/code/Tools/live-transcriber/bin/lt index "$HOME/work/Acme" --rebuild                      # after changing the model
+~/code/Tools/live-transcriber/bin/lt search "who approves prod deploys" --root "$HOME/work/Acme" -k 5
 ```
 
 `lt search` prints score, date (`last_edited` from front matter, else the file date), path and a
@@ -138,7 +138,10 @@ What the index holds: `.md`, `.txt`, `.csv` (first 30 rows) and small `.json` fi
 folder, its `_notion/` mirror and `--extra` folders, in chunks of about 1000 characters split at
 headings and paragraphs. Skipped: `.git`, `node_modules`, `repos/`, `_archived/`, call artefacts in
 `live/` (only the transcripts are indexed), `*.timing*`, binaries and files over 2 MB. It lives in
-`<project>/.livetips-index/` (float16 vectors, `meta-*.jsonl`, `manifest.json`); add it to `.gitignore`.
+`~/Library/Application Support/LiveTips/index/<folder name>-<12 hex of the path hash>/` (float16 vectors,
+`meta-*.jsonl`, `manifest.json`; shared by every Pacenote build on this Mac; `$LT_SUPPORT_DIR` replaces the support folder), never in the project
+folder. An old
+`<project>/.livetips-index/` is read until the new index exists, never written or deleted; it can be removed.
 Updates are incremental (mtime + size) and atomic, and a lock keeps the recorder and `lt index` from
 writing at the same time.
 
@@ -227,7 +230,7 @@ in a row the recorder switches to the Mac's built-in microphone by itself (`mic_
 Record 2-3 minutes of a real call (Voice Memos or QuickTime, export as m4a), then run in Terminal:
 
 ```
-~/work/Tools/live-transcriber/.venv/bin/python ~/work/Tools/live-transcriber/bin/bench.py ~/Desktop/sample.m4a
+~/code/Tools/live-transcriber/.venv/bin/python ~/code/Tools/live-transcriber/bin/bench.py ~/Desktop/sample.m4a
 ```
 
 For each model the script prints the load time, the transcription time, the speed (`x realtime`)

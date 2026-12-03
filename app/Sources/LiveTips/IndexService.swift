@@ -1,21 +1,30 @@
+import Combine
 import CoreServices
 import Foundation
 import IOKit.ps
 import LiveTipsCore
 
-/// Keeps each project's search index (<project>/.livetips-index) fresh (M1 step 6).
+/// Keeps each project's search index fresh (M1 step 6). PB-168: the index lives under Application Support
+/// (IndexLocation.dir, <support>/index/<key>), never in the project folder; an old <project>/.livetips-index is only read.
 /// - FSEvents watch the project folders (and their extra folders); a changed project is reindexed
 ///   after 60 s of quiet with `lt index <root>` (incremental: only new or changed files).
 /// - Never during a call: the indexer is paused (SIGSTOP) while the recorder runs, so Whisper and the
 ///   tips engine keep the CPU, and continues (SIGCONT) after the call.
 /// - One writer at a time per project: `lt index` and the recorder take the flock on
-///   <root>/.livetips-index/lock (semantic.IndexLock), so the app, the recorder and the Cowork skill
+///   <support>/index/<key>/lock (semantic.IndexLock), so the app, the recorder and the Cowork skill
 ///   never write the same index at once (the second one waits up to 2 min, then reports busy).
 /// - 0.9.6: only on mains power. On battery nothing starts, and a running `lt index` gets SIGTERM: it
 ///   commits what it already embedded and the project runs again once the Mac is plugged in
 ///   (defaults key `indexOnBattery` = true turns this off). Changes in folders the index skips
 ///   (rules/index.yaml > skip_dirs, skip_dir_globs, hidden folders, each folder's .livetipsignore)
 ///   do not trigger a reindex.
+/// - PB-166 (owner, 02.12): a call, a preparation and a Meeting Sheet build hold indexing
+///   (LiveTipsCore/IndexGentle.swift). The running `lt index` is stopped while one lasts and continued when the last
+///   one ends (signals only on a change of the reasons; battery keeps its SIGTERM above), the hold file tells a running
+///   evidence pass to stop embedding and wait, and the embedding server leaves the background band meanwhile.
+///   `lt index` itself runs at background priority in small batches with pauses and waits under load. Progress
+///   ("Indexing 120 of 800 files", "Paused: preparation") shows under Search this folder; while a pass runs the app's
+///   own CPU goes to logs/index.log once a minute.
 final class IndexService: @unchecked Sendable {
     nonisolated(unsafe) static let shared = IndexService()
 
@@ -25,35 +34,174 @@ final class IndexService: @unchecked Sendable {
     private var forced = Set<String>()
     private var running: Process?
     private var runningRoot: String?
-    private var paused = false
+    private var paused = false                           // a call (CallEngine pause / resume)
     private var stoppingForBattery = false
+    /// PB-166: what holds project memory now (main thread). Read by EvidenceService before a pass starts.
+    private(set) var holdReasons: [IndexGentle.Reason] = []
+    private var stoppedForHold = false                   // the running lt index got SIGSTOP for a hold
+    private var observers: [AnyCancellable] = []
+    private(set) var progress: [String: (done: Int, total: Int)] = [:]   // project root -> files done of the pass
+    private var cpuMark: (cpu: Double, wall: Date)?
+    private var lastGentleLog = Date.distantPast
     private var ignores: [String: IgnoreList] = [:]      // watched folder -> its .livetipsignore
     private var timer: Timer?
     private(set) var results: [String: String] = [:]     // project root -> "Updated 14:05" / problem
     var appRoot = ""
     var python = ""
     var enabled = true                                   // Local AI on: the index needs the embedding engine
+    private let scanQueue = DispatchQueue(label: "pacenote.index.scan", qos: .utility)
+    private var scanInFlight = false
+    private var lastScanKey = ""
+    private var lastScanAt = Date.distantPast
 
     /// Watches the projects whose index switch is on. Projects without an index yet are built once.
+    /// Folder existence and `.livetipsignore` checks run off the main thread.
     func configure(projects: [Project], appRoot: String, python: String, enabled: Bool) {
         self.appRoot = appRoot
         self.python = python
         self.enabled = enabled
-        var r: [String: [String]] = [:]
-        for p in projects where p.index.enabled && !p.root.isEmpty && FileManager.default.fileExists(atPath: p.root) {
-            r[p.root] = [p.root] + p.index.extra.filter { FileManager.default.fileExists(atPath: $0) }
-            let idx = (p.root as NSString).appendingPathComponent(".livetips-index")
-            if !FileManager.default.fileExists(atPath: idx) { forced.insert(p.root) }
-        }
-        if r != roots {
-            roots = r
-            ignores = [:]
-            for w in r.values.flatMap({ $0 }) { ignores[w] = IgnoreList(folder: w) }
-            restartStream()
-        }
         if timer == nil {
             timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in self?.tick() }
         }
+        if observers.isEmpty {                           // PB-166: a preparation or a Meeting Sheet build holds at once
+            MainActor.assumeIsolated {
+                // @Published sends before the value is stored: read it on the next turn of the main queue
+                let again: (Bool) -> Void = { [weak self] _ in DispatchQueue.main.async { self?.applyHold() } }
+                observers = [PrepRunner.shared.$running.removeDuplicates().sink(receiveValue: again),
+                             SheetRunner.shared.$running.removeDuplicates().sink(receiveValue: again)]
+            }
+        }
+        let specs = projects.filter { $0.index.enabled && !$0.root.isEmpty }.map { ($0.root, $0.index.extra) }
+        let key = "\(appRoot)|\(enabled)|" + specs.map { $0.0 + ":" + $0.1.joined(separator: ",") }.joined(separator: ";")
+        guard !scanInFlight, key != lastScanKey || Date().timeIntervalSince(lastScanAt) >= 30 else { return }
+        scanInFlight = true
+        lastScanKey = key
+        let support = IndexLocation.support(buildSupport: AppPaths.support)   // a path only, no file access
+        scanQueue.async { [weak self] in
+            let fm = FileManager.default
+            var r: [String: [String]] = [:]
+            var missingIdx: [String] = []
+            for (root, extra) in specs where fm.fileExists(atPath: root) {
+                r[root] = [root] + extra.filter { fm.fileExists(atPath: $0) }
+                if !IndexLocation.exists(support: support, root: root) { missingIdx.append(root) }   // PB-168
+            }
+            var newIgnores: [String: IgnoreList] = [:]
+            for w in r.values.flatMap({ $0 }) { newIgnores[w] = IgnoreList(folder: w) }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.scanInFlight = false
+                self.lastScanAt = Date()
+                for root in missingIdx { self.forced.insert(root) }
+                if r != self.roots {
+                    self.roots = r
+                    self.ignores = newIgnores
+                    self.restartStream()
+                }
+            }
+        }
+    }
+
+    /// PB-166: the hold reasons now, and what changes with them. Main thread only.
+    func applyHold() {
+        guard Thread.isMainThread else { DispatchQueue.main.async { self.applyHold() }; return }
+        let now: [IndexGentle.Reason] = MainActor.assumeIsolated {
+            IndexGentle.reasons(call: paused, preparation: PrepRunner.shared.running, meetingSheet: SheetRunner.shared.running,
+                                onPower: Self.onACPower(), allowBattery: UserDefaults.standard.bool(forKey: "indexOnBattery"))
+        }
+        let old = holdReasons
+        let c = IndexGentle.change(from: old, to: now)
+        holdReasons = now
+        if IndexGentle.interactive(now) { LocalAIService.shared.setInteractive(true) }   // again each tick: a server woken later
+        else if c.interactive == false { LocalAIService.shared.setInteractive(false) }
+        if let p = running, p.isRunning {
+            if IndexGentle.stopsIndexer(now), !stoppedForHold { kill(p.processIdentifier, SIGSTOP); stoppedForHold = true }
+            else if !IndexGentle.stopsIndexer(now), stoppedForHold {
+                // the server may have quit while lt waited; started here it runs at normal priority, woken by the
+                // niced lt it would inherit nice 10 and serve the next call with it. PB-164 (round 11): the start waits up
+                // to a second for the server's answer, so it runs off the main thread and lt continues after it; a hold
+                // that came meanwhile (stoppedForHold again) keeps it stopped
+                stoppedForHold = false
+                let pid = p.processIdentifier
+                LocalAIService.startQueue.async {
+                    LocalAIService.shared.ensure()
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, self.running === p, p.isRunning, !self.stoppedForHold else { return }
+                        kill(pid, SIGCONT)
+                    }
+                }
+            }
+        } else {
+            stoppedForHold = false
+        }
+        let memNow = now.filter { $0 != .battery }, memOld = old.filter { $0 != .battery }
+        if memNow != memOld {
+            writeHoldFile(memNow)                        // written with the reasons, removed when none is left
+        } else if !memNow.isEmpty, Date().timeIntervalSince(holdWrittenAt) > 3600 {
+            writeHoldFile(memNow)                        // a long hold is written again hourly (6-hour stale rule)
+        }
+        if now != old {
+            AppLog.app("index hold: " + (now.isEmpty ? "none" : now.map(\.rawValue).joined(separator: ",")))
+        }
+        if c.released { holdReleased() }
+    }
+
+    /// PB-166: the last reason ended, so a queued project memory pass may start (EvidenceService.drain, which still
+    /// reads its project files on the main thread when a pass starts). PB-164 (round 11): a named step, so the call
+    /// graph guard can tell it apart: a call start (`pause`) adds a reason and never releases (checked in CoreChecks with
+    /// IndexGentle.change), and a timer tick releases only once, when the hold ends.
+    private func holdReleased() {
+        MainActor.assumeIsolated { EvidenceService.shared.drain() }
+    }
+
+    private let holdIO = DispatchQueue(label: "pacenote.index.hold", qos: .utility)   // serial: writes keep their order
+
+    private var holdWrittenAt = Date.distantPast
+
+    private func writeHoldFile(_ r: [IndexGentle.Reason]) {
+        holdWrittenAt = Date()
+        let path = IndexGentle.holdPath(statePath: AIRoute.statePath)
+        let data = r.isEmpty ? nil : IndexGentle.holdPayload(r, pid: getpid(), at: Date())
+        holdIO.async {
+            guard let data else { try? FileManager.default.removeItem(atPath: path); return }
+            try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+            try? data.write(to: URL(fileURLWithPath: path), options: .atomic)
+        }
+    }
+
+    /// PB-166 criterion 4: while `lt index` or an evidence pass runs, the app's own CPU (percent of one core) once a
+    /// minute to logs/index.log, against IndexGentle.appCPUBudgetPct. Stalls over 250 ms are in logs/app.log.
+    private func logGentle() {
+        let busy = isIndexing || MainActor.assumeIsolated { !EvidenceService.shared.running.isEmpty }
+        guard busy else { cpuMark = nil; return }
+        var u = rusage()
+        getrusage(RUSAGE_SELF, &u)
+        let cpu = Double(u.ru_utime.tv_sec + u.ru_stime.tv_sec) + Double(u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1e6
+        guard let m = cpuMark else { cpuMark = (cpu, Date()); return }
+        guard Date().timeIntervalSince(lastGentleLog) >= IndexGentle.logEvery else { return }
+        var load = [0.0, 0.0, 0.0]
+        getloadavg(&load, 3)
+        let pct = IndexGentle.cpuPercent(cpuSeconds: cpu - m.cpu, wallSeconds: Date().timeIntervalSince(m.wall))
+        let line = IndexGentle.logLine(appCPU: pct, load1: load[0], cores: ProcessInfo.processInfo.activeProcessorCount,
+                                       reasons: holdReasons, interactive: IndexGentle.interactive(holdReasons))
+        let path = (appRoot as NSString).appendingPathComponent("logs/index.log")
+        let text = "\(ISO8601DateFormatter().string(from: Date())) \(line)\n"
+        DispatchQueue.global(qos: .utility).async {      // no file IO on the main thread (PB-164)
+            guard let h = FileHandle.forAppending(path: path) else { return }
+            h.write(Data(text.utf8))
+            try? h.close()
+        }
+        cpuMark = (cpu, Date())
+        lastGentleLog = Date()
+    }
+
+    /// The line under Search this folder: progress of a running pass, why it waits, or the last result.
+    func statusText(_ root: String) -> String? {
+        if runningRoot == root, isIndexing {
+            if let r = holdReasons.first(where: { $0 != .battery }) { return L("idx.paused." + r.rawValue) }
+            if let p = progress[root] { return L("idx.progress", ["done": "\(p.done)", "total": "\(p.total)"]) }
+            return L("idx.running")
+        }
+        return results[root]
     }
 
     func reindex(_ root: String) { forced.insert(root); tick() }
@@ -61,15 +209,16 @@ final class IndexService: @unchecked Sendable {
     var isIndexing: Bool { running?.isRunning ?? false }
     var indexingRoot: String? { isIndexing ? runningRoot : nil }
 
-    /// Called by CallEngine when a call starts and ends.
+    /// Called by CallEngine when a call starts and ends. PB-166: one of the hold reasons; the indexer continues only
+    /// when no other reason (a preparation, a Meeting Sheet build) is left.
     func pause() {
         paused = true
-        if let p = running, p.isRunning { kill(p.processIdentifier, SIGSTOP) }
+        applyHold()
     }
 
     func resume() {
         paused = false
-        if let p = running, p.isRunning { kill(p.processIdentifier, SIGCONT) }
+        applyHold()
         tick()
     }
 
@@ -172,37 +321,82 @@ final class IndexService: @unchecked Sendable {
     private var powerOK: Bool { UserDefaults.standard.bool(forKey: "indexOnBattery") || Self.onACPower() }
 
     private func tick() {
+        guard Thread.isMainThread else { DispatchQueue.main.async { self.tick() }; return }
+        applyHold()                                      // PB-166: battery and a missed change are picked up here
+        logGentle()
         let power = powerOK
         if !power, !stoppingForBattery, let p = running, p.isRunning, let r = runningRoot {
             stoppingForBattery = true
             forced.insert(r)                             // runs again (incremental) once plugged in
             kill(p.processIdentifier, SIGTERM)           // lt index commits what it embedded, then exits
-            // during a call the indexer is SIGSTOPped: it acts on SIGTERM when resume() continues it after the call
+            // during a hold the indexer is SIGSTOPped: it acts on SIGTERM when the hold ends and it continues
         }
-        guard enabled, !paused, power, !(running?.isRunning ?? false), !python.isEmpty else { return }
+        guard enabled, holdReasons.isEmpty, power, !launching, !(running?.isRunning ?? false), !python.isEmpty else { return }
         let lt = (appRoot as NSString).appendingPathComponent("bin/lt")
-        guard FileManager.default.fileExists(atPath: lt) else { return }
         let quiet = changedAt.filter { Date().timeIntervalSince($0.value) > 60 }.map(\.key)
         guard let root = forced.first ?? quiet.first, let watched = roots[root] else {
             forced = forced.filter { roots[$0] != nil }
             return
         }
+        // PB-164 (fix round 11, owner 03.12): the program check, the engine start (it waits up to a second for the
+        // server), the log and the launch run on the scan queue; the main thread only picks the project and keeps the
+        // state. One launch at a time (`launching`); a hold or the battery that comes meanwhile keeps the project queued.
+        launching = true
+        let (py, root0) = (python, appRoot)
+        scanQueue.async { [weak self] in
+            guard FileManager.default.fileExists(atPath: lt) else {
+                DispatchQueue.main.async { self?.launching = false }      // no lt yet: the project stays queued
+                return
+            }
+            // 0.26.3: the engine sleeps between uses; `lt` would also wake it. On the engine's own start queue (one start at
+            // a time), waited for here on the scan queue so lt starts after it, as before
+            LocalAIService.startQueue.sync { LocalAIService.shared.ensure() }
+            let logPath = (root0 as NSString).appendingPathComponent("logs/index.log")
+            let log = FileHandle.forAppending(path: logPath)
+            log?.write("== \(Date()) lt index \(root)\n".data(using: .utf8)!)
+            DispatchQueue.main.async { self?.launch(root: root, watched: watched, lt: lt, python: py, appRoot: root0, log: log) }
+        }
+    }
+
+    private var launching = false
+
+    /// The `lt index` run itself, on the main thread with its log already open (the state it changes lives here).
+    private func launch(root: String, watched: [String], lt: String, python: String, appRoot: String, log: FileHandle?) {
+        launching = false
+        guard enabled, holdReasons.isEmpty, powerOK, !(running?.isRunning ?? false) else {
+            forced.insert(root)                          // a hold or the battery came meanwhile: the project runs later
+            try? log?.close()
+            return
+        }
         forced.remove(root)
         changedAt[root] = nil
-        LocalAIService.shared.ensure()                   // 0.26.3: the engine sleeps between uses; `lt` would also wake it
         let p = Process()
         p.executableURL = URL(fileURLWithPath: python)
         p.arguments = [lt, "index", root] + watched.dropFirst().flatMap { ["--extra", $0] }
         p.currentDirectoryURL = URL(fileURLWithPath: appRoot)
         p.qualityOfService = .background                 // 0.16.2: the index is never urgent
-        let logPath = (appRoot as NSString).appendingPathComponent("logs/index.log")
-        let log = FileHandle.forAppending(path: logPath)
-        log?.write("== \(Date()) lt index \(root)\n".data(using: .utf8)!)
-        p.standardOutput = log
+        // PB-166: stdout through a pipe, so the progress lines ("[120/800] ...") show under Search this folder
+        let out = Pipe()
+        var pending = ""
+        out.fileHandleForReading.readabilityHandler = { [weak self] h in
+            let d = h.availableData
+            guard !d.isEmpty else { h.readabilityHandler = nil; return }
+            log?.write(d)
+            pending += String(decoding: d, as: UTF8.self)
+            let lines = pending.components(separatedBy: "\n")
+            pending = lines.last ?? ""
+            if let p = lines.dropLast().reversed().lazy.compactMap(IndexGentle.progress(line:)).first {
+                DispatchQueue.main.async { self?.progress[root] = p }
+            }
+        }
+        p.standardOutput = out
         p.standardError = log
+        progress[root] = nil
         p.terminationHandler = { [weak self] proc in
             DispatchQueue.main.async {
                 guard let self else { return }
+                self.progress[root] = nil
+                self.stoppedForHold = false
                 let f = DateFormatter(); f.dateFormat = "HH:mm"
                 if self.stoppingForBattery {
                     self.stoppingForBattery = false      // keep the previous result; the root is queued again

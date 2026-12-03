@@ -1,0 +1,1139 @@
+{
+ "measured_at": "2026-11-30T23:44:51",
+ "size": {
+  "repo": {
+   "root": "spikes/m0/runs/pb157/repo",
+   "sources": {
+    "active": 389,
+    "by_kind": {
+     "file": 389
+    },
+    "to_read": 389
+   },
+   "estimate": {
+    "api": {
+     "model": "haiku-5-5",
+     "segments": 2856,
+     "documents": 387,
+     "chars": 7178044,
+     "tokens_in": 13780459,
+     "tokens_out_typical": 1428000,
+     "tokens_out_cap": 5712000,
+     "usd_typical": 2.22,
+     "usd_cap": 4.36,
+     "typical_out": 500,
+     "catalog_tokens": 2000
+    },
+    "openai": {
+     "model": "gpt-6-luna",
+     "segments": 2856,
+     "documents": 387,
+     "chars": 7178044,
+     "tokens_in": 11742213,
+     "tokens_out_typical": 1428000,
+     "tokens_out_cap": 5712000,
+     "usd_typical": 1.99,
+     "usd_cap": 4.13,
+     "typical_out": 500,
+     "catalog_tokens": 2000
+    },
+    "code": {
+     "model": "haiku",
+     "segments": 2856,
+     "documents": 387,
+     "chars": 7178044,
+     "tokens_in": 13780459,
+     "tokens_out_typical": 1428000,
+     "tokens_out_cap": 5712000,
+     "usd_typical": null,
+     "usd_cap": null,
+     "typical_out": 500,
+     "catalog_tokens": 2000
+    },
+    "codex": {
+     "model": "codex/default",
+     "segments": 2856,
+     "documents": 387,
+     "chars": 7178044,
+     "tokens_in": 11742213,
+     "tokens_out_typical": 1428000,
+     "tokens_out_cap": 5712000,
+     "usd_typical": null,
+     "usd_cap": null,
+     "typical_out": 500,
+     "catalog_tokens": 2000
+    },
+    "local": {
+     "model": "gemma4:26b",
+     "segments": 2856,
+     "documents": 387,
+     "chars": 7178044,
+     "tokens_in": 11926186,
+     "tokens_out_typical": 1428000,
+     "tokens_out_cap": 5712000,
+     "usd_typical": null,
+     "usd_cap": null,
+     "typical_out": 500,
+     "catalog_tokens": 2000
+    }
+   },
+   "breakdown": {
+    "spikes/": {
+     "documents": 224,
+     "segments": 1112,
+     "chars": 3535131,
+     "text_tokens": 1434758
+    },
+    "docs/": {
+     "documents": 20,
+     "segments": 631,
+     "chars": 1660791,
+     "text_tokens": 696609
+    },
+    "rules/": {
+     "documents": 53,
+     "segments": 405,
+     "chars": 360157,
+     "text_tokens": 137200
+    },
+    "(top level)": {
+     "documents": 8,
+     "segments": 171,
+     "chars": 482562,
+     "text_tokens": 182024
+    },
+    "skill/": {
+     "documents": 18,
+     "segments": 104,
+     "chars": 240119,
+     "text_tokens": 91686
+    },
+    "design/": {
+     "documents": 18,
+     "segments": 83,
+     "chars": 102290,
+     "text_tokens": 46388
+    },
+    "research/": {
+     "documents": 2,
+     "segments": 83,
+     "chars": 217292,
+     "text_tokens": 82638
+    },
+    "app/": {
+     "documents": 10,
+     "segments": 78,
+     "chars": 421810,
+     "text_tokens": 184007
+    },
+    "notion-mirror/": {
+     "documents": 4,
+     "segments": 61,
+     "chars": 34404,
+     "text_tokens": 14506
+    },
+    "claude/": {
+     "documents": 4,
+     "segments": 57,
+     "chars": 38113,
+     "text_tokens": 18287
+    },
+    "recorder/": {
+     "documents": 4,
+     "segments": 25,
+     "chars": 30861,
+     "text_tokens": 13779
+    },
+    "Packages/": {
+     "documents": 6,
+     "segments": 23,
+     "chars": 30147,
+     "text_tokens": 12916
+    },
+    "Fixtures/": {
+     "documents": 12,
+     "segments": 13,
+     "chars": 20442,
+     "text_tokens": 8300
+    },
+    "keepalive/": {
+     "documents": 3,
+     "segments": 9,
+     "chars": 3039,
+     "text_tokens": 1364
+    },
+    "telemetry/": {
+     "documents": 1,
+     "segments": 1,
+     "chars": 886,
+     "text_tokens": 341
+    }
+   },
+   "commit": "36ef850"
+  },
+  "bench": {
+   "root": "spikes/m0/runs/pb157/bench/size/northpoint",
+   "sources": {
+    "active": 58,
+    "by_kind": {
+     "file": 28,
+     "link_sidecar": 2,
+     "notes": 15,
+     "project_state": 2,
+     "register": 1,
+     "tracker": 1,
+     "transcript": 9
+    },
+    "to_read": 60
+   },
+   "estimate": {
+    "api": {
+     "model": "haiku-5-5",
+     "segments": 61,
+     "documents": 54,
+     "chars": 10864,
+     "tokens_in": 236147,
+     "tokens_out_typical": 30500,
+     "tokens_out_cap": 122000,
+     "usd_typical": 0.04,
+     "usd_cap": 0.09,
+     "typical_out": 500,
+     "catalog_tokens": 2000
+    },
+    "openai": {
+     "model": "gpt-6-luna",
+     "segments": 61,
+     "documents": 54,
+     "chars": 10864,
+     "tokens_in": 209578,
+     "tokens_out_typical": 30500,
+     "tokens_out_cap": 122000,
+     "usd_typical": 0.04,
+     "usd_cap": 0.08,
+     "typical_out": 500,
+     "catalog_tokens": 2000
+    },
+    "code": {
+     "model": "haiku",
+     "segments": 61,
+     "documents": 54,
+     "chars": 10864,
+     "tokens_in": 236147,
+     "tokens_out_typical": 30500,
+     "tokens_out_cap": 122000,
+     "usd_typical": null,
+     "usd_cap": null,
+     "typical_out": 500,
+     "catalog_tokens": 2000
+    },
+    "codex": {
+     "model": "codex/default",
+     "segments": 61,
+     "documents": 54,
+     "chars": 10864,
+     "tokens_in": 209578,
+     "tokens_out_typical": 30500,
+     "tokens_out_cap": 122000,
+     "usd_typical": null,
+     "usd_cap": null,
+     "typical_out": 500,
+     "catalog_tokens": 2000
+    },
+    "local": {
+     "model": "gemma4:26b",
+     "segments": 61,
+     "documents": 54,
+     "chars": 10864,
+     "tokens_in": 211874,
+     "tokens_out_typical": 30500,
+     "tokens_out_cap": 122000,
+     "usd_typical": null,
+     "usd_cap": null,
+     "typical_out": 500,
+     "catalog_tokens": 2000
+    }
+   },
+   "breakdown": {
+    "docs/": {
+     "documents": 28,
+     "segments": 31,
+     "chars": 2815,
+     "text_tokens": 1050
+    },
+    "calls (notes)": {
+     "documents": 15,
+     "segments": 15,
+     "chars": 3757,
+     "text_tokens": 1506
+    },
+    "calls (transcript)": {
+     "documents": 9,
+     "segments": 9,
+     "chars": 3936,
+     "text_tokens": 1589
+    },
+    "_notion/": {
+     "documents": 1,
+     "segments": 3,
+     "chars": 187,
+     "text_tokens": 73
+    },
+    "pacenote/": {
+     "documents": 1,
+     "segments": 3,
+     "chars": 169,
+     "text_tokens": 68
+    }
+   }
+  }
+ },
+ "daily": {
+  "from": "2026-11-23",
+  "to": "2026-11-29",
+  "start_commit": "744873b3d",
+  "days": [
+   {
+    "day": "2026-11-23",
+    "commit": "d858bbd77",
+    "changed_files": 161,
+    "estimate": {
+     "api": {
+      "model": "haiku-5-5",
+      "segments": 288,
+      "documents": 40,
+      "chars": 755996,
+      "tokens_in": 1404644,
+      "tokens_out_typical": 144000,
+      "tokens_out_cap": 576000,
+      "usd_typical": 0.23,
+      "usd_cap": 0.44,
+      "typical_out": 500,
+      "catalog_tokens": 2000
+     },
+     "openai": {
+      "model": "gpt-6-luna",
+      "segments": 288,
+      "documents": 40,
+      "chars": 755996,
+      "tokens_in": 1182523,
+      "tokens_out_typical": 144000,
+      "tokens_out_cap": 576000,
+      "usd_typical": 0.2,
+      "usd_cap": 0.42,
+      "typical_out": 500,
+      "catalog_tokens": 2000
+     },
+     "code": {
+      "model": "haiku",
+      "segments": 288,
+      "documents": 40,
+      "chars": 755996,
+      "tokens_in": 1404644,
+      "tokens_out_typical": 144000,
+      "tokens_out_cap": 576000,
+      "usd_typical": null,
+      "usd_cap": null,
+      "typical_out": 500,
+      "catalog_tokens": 2000
+     },
+     "codex": {
+      "model": "codex/default",
+      "segments": 288,
+      "documents": 40,
+      "chars": 755996,
+      "tokens_in": 1182523,
+      "tokens_out_typical": 144000,
+      "tokens_out_cap": 576000,
+      "usd_typical": null,
+      "usd_cap": null,
+      "typical_out": 500,
+      "catalog_tokens": 2000
+     },
+     "local": {
+      "model": "gemma4:26b",
+      "segments": 288,
+      "documents": 40,
+      "chars": 755996,
+      "tokens_in": 1203403,
+      "tokens_out_typical": 144000,
+      "tokens_out_cap": 576000,
+      "usd_typical": null,
+      "usd_cap": null,
+      "typical_out": 500,
+      "catalog_tokens": 2000
+     }
+    },
+    "breakdown": {
+     "docs/": {
+      "documents": 10,
+      "segments": 166,
+      "chars": 394627,
+      "text_tokens": 158056
+     },
+     "spikes/": {
+      "documents": 19,
+      "segments": 47,
+      "chars": 29442,
+      "text_tokens": 12217
+     },
+     "app/": {
+      "documents": 2,
+      "segments": 45,
+      "chars": 248682,
+      "text_tokens": 108675
+     },
+     "rules/": {
+      "documents": 7,
+      "segments": 20,
+      "chars": 46850,
+      "text_tokens": 18043
+     },
+     "(top level)": {
+      "documents": 1,
+      "segments": 9,
+      "chars": 35081,
+      "text_tokens": 12484
+     },
+     "skill/": {
+      "documents": 1,
+      "segments": 1,
+      "chars": 1314,
+      "text_tokens": 481
+     }
+    }
+   },
+   {
+    "day": "2026-11-24",
+    "commit": "08aa9b086",
+    "changed_files": 136,
+    "estimate": {
+     "api": {
+      "model": "haiku-5-5",
+      "segments": 218,
+      "documents": 94,
+      "chars": 511149,
+      "tokens_in": 1037464,
+      "tokens_out_typical": 109000,
+      "tokens_out_cap": 436000,
+      "usd_typical": 0.17,
+      "usd_cap": 0.33,
+      "typical_out": 500,
+      "catalog_tokens": 2000
+     },
+     "openai": {
+      "model": "gpt-6-luna",
+      "segments": 218,
+      "documents": 94,
+      "chars": 511149,
+      "tokens_in": 893364,
+      "tokens_out_typical": 109000,
+      "tokens_out_cap": 436000,
+      "usd_typical": 0.15,
+      "usd_cap": 0.31,
+      "typical_out": 500,
+      "catalog_tokens": 2000
+     },
+     "code": {
+      "model": "haiku",
+      "segments": 218,
+      "documents": 94,
+      "chars": 511149,
+      "tokens_in": 1037464,
+      "tokens_out_typical": 109000,
+      "tokens_out_cap": 436000,
+      "usd_typical": null,
+      "usd_cap": null,
+      "typical_out": 500,
+      "catalog_tokens": 2000
+     },
+     "codex": {
+      "model": "codex/default",
+      "segments": 218,
+      "documents": 94,
+      "chars": 511149,
+      "tokens_in": 893364,
+      "tokens_out_typical": 109000,
+      "tokens_out_cap": 436000,
+      "usd_typical": null,
+      "usd_cap": null,
+      "typical_out": 500,
+      "catalog_tokens": 2000
+     },
+     "local": {
+      "model": "gemma4:26b",
+      "segments": 218,
+      "documents": 94,
+      "chars": 511149,
+      "tokens_in": 906011,
+      "tokens_out_typical": 109000,
+      "tokens_out_cap": 436000,
+      "usd_typical": null,
+      "usd_cap": null,
+      "typical_out": 500,
+      "catalog_tokens": 2000
+     }
+    },
+    "breakdown": {
+     "spikes/": {
+      "documents": 86,
+      "segments": 143,
+      "chars": 287501,
+      "text_tokens": 123630
+     },
+     "docs/": {
+      "documents": 3,
+      "segments": 54,
+      "chars": 194694,
+      "text_tokens": 74456
+     },
+     "rules/": {
+      "documents": 3,
+      "segments": 16,
+      "chars": 9347,
+      "text_tokens": 3702
+     },
+     "(top level)": {
+      "documents": 1,
+      "segments": 4,
+      "chars": 17541,
+      "text_tokens": 6254
+     },
+     "skill/": {
+      "documents": 1,
+      "segments": 1,
+      "chars": 2066,
+      "text_tokens": 804
+     }
+    }
+   },
+   {
+    "day": "2026-11-25",
+    "commit": "1c5fc6cce",
+    "changed_files": 172,
+    "estimate": {
+     "api": {
+      "model": "haiku-5-5",
+      "segments": 253,
+      "documents": 71,
+      "chars": 881157,
+      "tokens_in": 1331809,
+      "tokens_out_typical": 126500,
+      "tokens_out_cap": 506000,
+      "usd_typical": 0.21,
+      "usd_cap": 0.4,
+      "typical_out": 500,
+      "catalog_tokens": 2000
+     },
+     "openai": {
+      "model": "gpt-6-luna",
+      "segments": 253,
+      "documents": 71,
+      "chars": 881157,
+      "tokens_in": 1118521,
+      "tokens_out_typical": 126500,
+      "tokens_out_cap": 506000,
+      "usd_typical": 0.18,
+      "usd_cap": 0.37,
+      "typical_out": 500,
+      "catalog_tokens": 2000
+     },
+     "code": {
+      "model": "haiku",
+      "segments": 253,
+      "documents": 71,
+      "chars": 881157,
+      "tokens_in": 1331809,
+      "tokens_out_typical": 126500,
+      "tokens_out_cap": 506000,
+      "usd_typical": null,
+      "usd_cap": null,
+      "typical_out": 500,
+      "catalog_tokens": 2000
+     },
+     "codex": {
+      "model": "codex/default",
+      "segments": 253,
+      "documents": 71,
+      "chars": 881157,
+      "tokens_in": 1118521,
+      "tokens_out_typical": 126500,
+      "tokens_out_cap": 506000,
+      "usd_typical": null,
+      "usd_cap": null,
+      "typical_out": 500,
+      "catalog_tokens": 2000
+     },
+     "local": {
+      "model": "gemma4:26b",
+      "segments": 253,
+      "documents": 71,
+      "chars": 881157,
+      "tokens_in": 1138402,
+      "tokens_out_typical": 126500,
+      "tokens_out_cap": 506000,
+      "usd_typical": null,
+      "usd_cap": null,
+      "typical_out": 500,
+      "catalog_tokens": 2000
+     }
+    },
+    "breakdown": {
+     "docs/": {
+      "documents": 6,
+      "segments": 101,
+      "chars": 338753,
+      "text_tokens": 138301
+     },
+     "spikes/": {
+      "documents": 42,
+      "segments": 76,
+      "chars": 275328,
+      "text_tokens": 120443
+     },
+     "app/": {
+      "documents": 2,
+      "segments": 30,
+      "chars": 165352,
+      "text_tokens": 72106
+     },
+     "rules/": {
+      "documents": 9,
+      "segments": 25,
+      "chars": 22456,
+      "text_tokens": 8346
+     },
+     "(top level)": {
+      "documents": 4,
+      "segments": 10,
+      "chars": 51302,
+      "text_tokens": 19492
+     },
+     "notion-mirror/": {
+      "documents": 3,
+      "segments": 6,
+      "chars": 12246,
+      "text_tokens": 5162
+     },
+     "skill/": {
+      "documents": 3,
+      "segments": 3,
+      "chars": 13791,
+      "text_tokens": 5417
+     },
+     "recorder/": {
+      "documents": 2,
+      "segments": 2,
+      "chars": 1929,
+      "text_tokens": 889
+     }
+    }
+   },
+   {
+    "day": "2026-11-26",
+    "commit": "3e299dbcb",
+    "changed_files": 179,
+    "estimate": {
+     "api": {
+      "model": "haiku-5-5",
+      "segments": 309,
+      "documents": 37,
+      "chars": 1019955,
+      "tokens_in": 1599055,
+      "tokens_out_typical": 154500,
+      "tokens_out_cap": 618000,
+      "usd_typical": 0.25,
+      "usd_cap": 0.48,
+      "typical_out": 500,
+      "catalog_tokens": 2000
+     },
+     "openai": {
+      "model": "gpt-6-luna",
+      "segments": 309,
+      "documents": 37,
+      "chars": 1019955,
+      "tokens_in": 1329785,
+      "tokens_out_typical": 154500,
+      "tokens_out_cap": 618000,
+      "usd_typical": 0.22,
+      "usd_cap": 0.45,
+      "typical_out": 500,
+      "catalog_tokens": 2000
+     },
+     "code": {
+      "model": "haiku",
+      "segments": 309,
+      "documents": 37,
+      "chars": 1019955,
+      "tokens_in": 1599055,
+      "tokens_out_typical": 154500,
+      "tokens_out_cap": 618000,
+      "usd_typical": null,
+      "usd_cap": null,
+      "typical_out": 500,
+      "catalog_tokens": 2000
+     },
+     "codex": {
+      "model": "codex/default",
+      "segments": 309,
+      "documents": 37,
+      "chars": 1019955,
+      "tokens_in": 1329785,
+      "tokens_out_typical": 154500,
+      "tokens_out_cap": 618000,
+      "usd_typical": null,
+      "usd_cap": null,
+      "typical_out": 500,
+      "catalog_tokens": 2000
+     },
+     "local": {
+      "model": "gemma4:26b",
+      "segments": 309,
+      "documents": 37,
+      "chars": 1019955,
+      "tokens_in": 1355603,
+      "tokens_out_typical": 154500,
+      "tokens_out_cap": 618000,
+      "usd_typical": null,
+      "usd_cap": null,
+      "typical_out": 500,
+      "catalog_tokens": 2000
+     }
+    },
+    "breakdown": {
+     "docs/": {
+      "documents": 8,
+      "segments": 102,
+      "chars": 331640,
+      "text_tokens": 142063
+     },
+     "rules/": {
+      "documents": 10,
+      "segments": 63,
+      "chars": 95032,
+      "text_tokens": 36180
+     },
+     "app/": {
+      "documents": 2,
+      "segments": 54,
+      "chars": 300411,
+      "text_tokens": 132951
+     },
+     "research/": {
+      "documents": 1,
+      "segments": 45,
+      "chars": 107264,
+      "text_tokens": 40709
+     },
+     "(top level)": {
+      "documents": 6,
+      "segments": 26,
+      "chars": 117379,
+      "text_tokens": 45954
+     },
+     "spikes/": {
+      "documents": 5,
+      "segments": 9,
+      "chars": 26512,
+      "text_tokens": 10788
+     },
+     "skill/": {
+      "documents": 3,
+      "segments": 8,
+      "chars": 39485,
+      "text_tokens": 15032
+     },
+     "Fixtures/": {
+      "documents": 1,
+      "segments": 1,
+      "chars": 1824,
+      "text_tokens": 653
+     },
+     "claude/": {
+      "documents": 1,
+      "segments": 1,
+      "chars": 408,
+      "text_tokens": 216
+     }
+    }
+   },
+   {
+    "day": "2026-11-27",
+    "commit": "1ead9f0b6",
+    "changed_files": 216,
+    "estimate": {
+     "api": {
+      "model": "haiku-5-5",
+      "segments": 662,
+      "documents": 58,
+      "chars": 1992711,
+      "tokens_in": 3304099,
+      "tokens_out_typical": 331000,
+      "tokens_out_cap": 1324000,
+      "usd_typical": 0.53,
+      "usd_cap": 1.02,
+      "typical_out": 500,
+      "catalog_tokens": 2000
+     },
+     "openai": {
+      "model": "gpt-6-luna",
+      "segments": 662,
+      "documents": 58,
+      "chars": 1992711,
+      "tokens_in": 2764868,
+      "tokens_out_typical": 331000,
+      "tokens_out_cap": 1324000,
+      "usd_typical": 0.46,
+      "usd_cap": 0.96,
+      "typical_out": 500,
+      "catalog_tokens": 2000
+     },
+     "code": {
+      "model": "haiku",
+      "segments": 662,
+      "documents": 58,
+      "chars": 1992711,
+      "tokens_in": 3304099,
+      "tokens_out_typical": 331000,
+      "tokens_out_cap": 1324000,
+      "usd_typical": null,
+      "usd_cap": null,
+      "typical_out": 500,
+      "catalog_tokens": 2000
+     },
+     "codex": {
+      "model": "codex/default",
+      "segments": 662,
+      "documents": 58,
+      "chars": 1992711,
+      "tokens_in": 2764868,
+      "tokens_out_typical": 331000,
+      "tokens_out_cap": 1324000,
+      "usd_typical": null,
+      "usd_cap": null,
+      "typical_out": 500,
+      "catalog_tokens": 2000
+     },
+     "local": {
+      "model": "gemma4:26b",
+      "segments": 662,
+      "documents": 58,
+      "chars": 1992711,
+      "tokens_in": 2814651,
+      "tokens_out_typical": 331000,
+      "tokens_out_cap": 1324000,
+      "usd_typical": null,
+      "usd_cap": null,
+      "typical_out": 500,
+      "catalog_tokens": 2000
+     }
+    },
+    "breakdown": {
+     "spikes/": {
+      "documents": 33,
+      "segments": 459,
+      "chars": 1194125,
+      "text_tokens": 439508
+     },
+     "docs/": {
+      "documents": 7,
+      "segments": 77,
+      "chars": 328305,
+      "text_tokens": 145671
+     },
+     "app/": {
+      "documents": 3,
+      "segments": 52,
+      "chars": 289106,
+      "text_tokens": 132723
+     },
+     "rules/": {
+      "documents": 8,
+      "segments": 45,
+      "chars": 39974,
+      "text_tokens": 14828
+     },
+     "(top level)": {
+      "documents": 6,
+      "segments": 26,
+      "chars": 127853,
+      "text_tokens": 50004
+     },
+     "skill/": {
+      "documents": 1,
+      "segments": 3,
+      "chars": 13348,
+      "text_tokens": 5103
+     }
+    }
+   },
+   {
+    "day": "2026-11-28",
+    "commit": "08d419547",
+    "changed_files": 156,
+    "estimate": {
+     "api": {
+      "model": "haiku-5-5",
+      "segments": 295,
+      "documents": 56,
+      "chars": 849154,
+      "tokens_in": 1461017,
+      "tokens_out_typical": 147500,
+      "tokens_out_cap": 590000,
+      "usd_typical": 0.23,
+      "usd_cap": 0.45,
+      "typical_out": 500,
+      "catalog_tokens": 2000
+     },
+     "openai": {
+      "model": "gpt-6-luna",
+      "segments": 295,
+      "documents": 56,
+      "chars": 849154,
+      "tokens_in": 1234157,
+      "tokens_out_typical": 147500,
+      "tokens_out_cap": 590000,
+      "usd_typical": 0.21,
+      "usd_cap": 0.43,
+      "typical_out": 500,
+      "catalog_tokens": 2000
+     },
+     "code": {
+      "model": "haiku",
+      "segments": 295,
+      "documents": 56,
+      "chars": 849154,
+      "tokens_in": 1461017,
+      "tokens_out_typical": 147500,
+      "tokens_out_cap": 590000,
+      "usd_typical": null,
+      "usd_cap": null,
+      "typical_out": 500,
+      "catalog_tokens": 2000
+     },
+     "codex": {
+      "model": "codex/default",
+      "segments": 295,
+      "documents": 56,
+      "chars": 849154,
+      "tokens_in": 1234157,
+      "tokens_out_typical": 147500,
+      "tokens_out_cap": 590000,
+      "usd_typical": null,
+      "usd_cap": null,
+      "typical_out": 500,
+      "catalog_tokens": 2000
+     },
+     "local": {
+      "model": "gemma4:26b",
+      "segments": 295,
+      "documents": 56,
+      "chars": 849154,
+      "tokens_in": 1254867,
+      "tokens_out_typical": 147500,
+      "tokens_out_cap": 590000,
+      "usd_typical": null,
+      "usd_cap": null,
+      "typical_out": 500,
+      "catalog_tokens": 2000
+     }
+    },
+    "breakdown": {
+     "spikes/": {
+      "documents": 33,
+      "segments": 150,
+      "chars": 357863,
+      "text_tokens": 139666
+     },
+     "docs/": {
+      "documents": 7,
+      "segments": 64,
+      "chars": 239528,
+      "text_tokens": 100882
+     },
+     "(top level)": {
+      "documents": 2,
+      "segments": 23,
+      "chars": 110162,
+      "text_tokens": 39836
+     },
+     "Packages/": {
+      "documents": 6,
+      "segments": 23,
+      "chars": 30144,
+      "text_tokens": 12916
+     },
+     "rules/": {
+      "documents": 5,
+      "segments": 17,
+      "chars": 13912,
+      "text_tokens": 5202
+     },
+     "app/": {
+      "documents": 2,
+      "segments": 17,
+      "chars": 95339,
+      "text_tokens": 40211
+     },
+     "design/": {
+      "documents": 1,
+      "segments": 1,
+      "chars": 2206,
+      "text_tokens": 1009
+     }
+    }
+   },
+   {
+    "day": "2026-11-29",
+    "commit": "3f97b36af",
+    "changed_files": 96,
+    "estimate": {
+     "api": {
+      "model": "haiku-5-5",
+      "segments": 182,
+      "documents": 29,
+      "chars": 669998,
+      "tokens_in": 955186,
+      "tokens_out_typical": 91000,
+      "tokens_out_cap": 364000,
+      "usd_typical": 0.15,
+      "usd_cap": 0.29,
+      "typical_out": 500,
+      "catalog_tokens": 2000
+     },
+     "openai": {
+      "model": "gpt-6-luna",
+      "segments": 182,
+      "documents": 29,
+      "chars": 669998,
+      "tokens_in": 793758,
+      "tokens_out_typical": 91000,
+      "tokens_out_cap": 364000,
+      "usd_typical": 0.13,
+      "usd_cap": 0.27,
+      "typical_out": 500,
+      "catalog_tokens": 2000
+     },
+     "code": {
+      "model": "haiku",
+      "segments": 182,
+      "documents": 29,
+      "chars": 669998,
+      "tokens_in": 955186,
+      "tokens_out_typical": 91000,
+      "tokens_out_cap": 364000,
+      "usd_typical": null,
+      "usd_cap": null,
+      "typical_out": 500,
+      "catalog_tokens": 2000
+     },
+     "codex": {
+      "model": "codex/default",
+      "segments": 182,
+      "documents": 29,
+      "chars": 669998,
+      "tokens_in": 793758,
+      "tokens_out_typical": 91000,
+      "tokens_out_cap": 364000,
+      "usd_typical": null,
+      "usd_cap": null,
+      "typical_out": 500,
+      "catalog_tokens": 2000
+     },
+     "local": {
+      "model": "gemma4:26b",
+      "segments": 182,
+      "documents": 29,
+      "chars": 669998,
+      "tokens_in": 808645,
+      "tokens_out_typical": 91000,
+      "tokens_out_cap": 364000,
+      "usd_typical": null,
+      "usd_cap": null,
+      "typical_out": 500,
+      "catalog_tokens": 2000
+     }
+    },
+    "breakdown": {
+     "rules/": {
+      "documents": 8,
+      "segments": 42,
+      "chars": 53071,
+      "text_tokens": 20226
+     },
+     "docs/": {
+      "documents": 4,
+      "segments": 42,
+      "chars": 192891,
+      "text_tokens": 85786
+     },
+     "research/": {
+      "documents": 1,
+      "segments": 38,
+      "chars": 110027,
+      "text_tokens": 41929
+     },
+     "app/": {
+      "documents": 2,
+      "segments": 35,
+      "chars": 200297,
+      "text_tokens": 73185
+     },
+     "spikes/": {
+      "documents": 11,
+      "segments": 15,
+      "chars": 70414,
+      "text_tokens": 26186
+     },
+     "skill/": {
+      "documents": 1,
+      "segments": 5,
+      "chars": 20000,
+      "text_tokens": 7700
+     },
+     "(top level)": {
+      "documents": 2,
+      "segments": 5,
+      "chars": 23298,
+      "text_tokens": 8392
+     }
+    }
+   }
+  ],
+  "mean": {
+   "segments": 315.3,
+   "documents": 55.0,
+   "tokens_in": 1584753.4,
+   "tokens_out_typical": 157642.9,
+   "tokens_out_cap": 630571.4,
+   "usd_typical": 0.3,
+   "usd_cap": 0.5
+  },
+  "max": {
+   "segments": 662,
+   "tokens_in": 3304099,
+   "usd_cap": 1.02
+  }
+ },
+ "calls": {
+  "calls": 16,
+  "segments_per_call": 1.5,
+  "chars_per_call": 481,
+  "max_chars": 1105
+ },
+ "notes": {
+  "notes_files": 15,
+  "entities": {
+   "decision (g1)": 10,
+   "task (g1)": 10,
+   "risk (g1)": 1,
+   "task (tracker)": 1
+  },
+  "claims": {
+   "decided (deterministic)": 10,
+   "risk_level (deterministic)": 1
+  },
+  "edges": 0,
+  "claims_total": 11,
+  "entities_total": 22
+ }
+}

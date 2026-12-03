@@ -34,7 +34,7 @@ inside the code on purpose: renaming it would reset macOS permissions, move the 
 | `live-tips` skill (`skill/`) | the Cowork skill that runs the same loop in a chat; Pacenote's other half | skill names are what people type and what other skills call |
 | `LiveTips.app`, the `LiveTips` executable, `io.github.example.livetips` | the app's file, binary and bundle id | macOS ties the microphone and screen recording permissions to them |
 | `LiveTipsCore`, `Sources/LiveTips/` | Swift module and folder names | internal only |
-| `~/Library/Application Support/LiveTips`, `<work>/Tools/LiveTips`, `Library/Logs/LiveTips`, `.livetips-index/` | where settings, the recorder core, logs and the local search index live | moving them would lose the users' data; the skill reads the same folders |
+| `~/Library/Application Support/LiveTips` (or `LiveTips-<last bundle id part>` for another bundle id), `<work>/Tools/LiveTips`, `Library/Logs/LiveTips`, `<support>/index/<key>` (PB-168; the old `<project>/.livetips-index/` is read only) | where settings, the recorder core, logs and the local search index live | moving them would lose the users' data; the skill reads the same folders; another bundle id keeps its own settings folder (`SupportFolder` in `LiveTipsCore`, e.g. `io.github.bodco.pacenote` -> `LiveTips-pacenote`, and `LT_SUPPORT_DIR` still wins); exception: `Packages/PacenoteCalls/Sources/PacenoteCallsCore/MeetingCallLock.swift` intentionally keeps `Application Support/LiveTips/call-locks` shared across builds and host apps so two apps never start calls for the same meeting |
 | `livetips_m0` (Python), the prompts ("You are Live Tips, ...") | the tips engine and its model prompts | a prompt change is a behaviour change: it goes through `rules/`, not through a rename |
 | `window.LiveTips`, the `liveTips` message handler | the bridge between Swift and the tips window | internal API name |
 | `live-transcriber`, `recorder/` | the recorder the skill uses and the app copies | not changed without the owner |
@@ -184,7 +184,7 @@ window, even at low opacity.
 - **A different model for one call?** Start call > Tip model. Settings > AI sets the default.
 - **What if Claude is slow?** With "Second request when Claude is slow" on (Settings > AI), a request with no answer after 2 s (classify) or 3 s (tip), or one that fails at once, is sent again and the first good answer wins. Both are billed and counted in the limits.
 - **Whose voices are remembered?** Your team's for every project, a client's for that project only, nobody's on a call marked Public call in Start call. Settings > AI > Speakers lists the library; Forget removes a person.
-- **Notion mirror?** Settings > General > Notion mirror > Set up sync copies `notion-mirror/` to `<work>/Tools/notion-mirror`, finds your Control Tower databases with the Notion token and runs it every 2 hours outside calls. A mirror you already run yourself is left alone.
+- **Notion mirror?** Settings > Integrations > Notion > Local copy of Notion > Set up sync runs the bundled `notion-mirror/mirror.py` from the app with its config, state and logs in `Application Support/<app folder>/notion-mirror/` (PB-167, `LiveTips/NotionMirror.swift`, rules in `LiveTipsCore/NotionMirrorBuiltin.swift`, CoreChecks `notionMirrorBuiltinPB167`). Every 2 hours at background priority, paused during calls, preparations and Meeting Sheet builds. A mirror you run yourself is left alone until you press Move into Pacenote.
 - **Shortcuts?** Control-Option-H is HELP NOW and Control-Option-P pauses tips, also while the meeting app has the focus. They are shown in the menu bar menu, on the HELP button and in Settings > General > Shortcuts.
 - **Where are the files?** Transcript, tips and wrap-up data: `<project folder>/live/`. App logs: `<app folder>/logs/`.
 
@@ -701,10 +701,10 @@ The call parts another Mac app uses with the same implementation. In Ukrainian:
   server client, display name, log), `MeetingCallLock` and `CallStartPlan`. It imports nothing of the app and reads
   no app state; `tools/tests/test_calls_package.py` checks that. The app (`LiveTipsCore`, `LiveTips` and
   `CoreChecks`) depends on it by path in `app/Package.swift` and imports it where used.
-- **One call per meeting.** `AppDelegate.launchChecked` takes `MeetingCallLock.acquire` for the call's calendar event
-  before `CallEngine.start` (not when a call already runs here: `start` answers that as before; a lock the engine
-  still keeps from the last call is freed first, so Pacenote never refuses itself), frees it when the
-  start fails, and hands it to `CallEngine.meetingLock`, which frees it when the recorder ends. A host app holding the
+- **One call per meeting.** `AppDelegate.launchAsync` takes `MeetingCallLock.acquire` for the call's calendar event
+  off the main thread, before `CallEngine.prepareStart` writes the start's files (not when a call already runs here:
+  `beginOpen` answers that as before; a lock the engine still keeps from the last call is freed first, so Pacenote
+  never refuses itself). `launchCommit` frees it when the start fails and hands it to `CallEngine.meetingLock`, which frees it when the recorder ends. A host app holding the
   same meeting refuses the start with `call.heldElsewhere` ("This meeting's call is already running in {app}"). The
   key is the calendar event id (`MeetingCallLock.calendarEventID`, which `CalendarService` uses for its ids); a call
   without a calendar event takes no lock. Only a held lock (`EWOULDBLOCK`) refuses; any other error gives no guard
@@ -713,7 +713,7 @@ The call parts another Mac app uses with the same implementation. In Ukrainian:
   An orphan recorder left by a quit app holds no lock. Checks: CoreChecks `callLockPB145` (a real second process
   holds the lock).
 - **Start plan.** `CallStartPlan.plan(for:)`: `.hostApp` opens only the tips window; `.pacenote(openMeeting:)` is
-  what `launchChecked` uses and keeps the old behaviour.
+  what `launchCommit` uses and keeps the old behaviour.
 - **Sample host.** `Samples/HostSample` (a command line program, no window) depends on both packages by path and
   starts a call the host way. The gate's `swift` step builds `app/`; the sample is built by the `tools` step
   (`test_sample_host_builds`; `PN_SAMPLE_SCRATCH` points it at a cache).
@@ -764,9 +764,9 @@ analyze; their output goes to `.metrics/` (ignored by git):
 
 ```bash
 cd spikes/m0
-~/work/Tools/crapper/crapper --coverage-command 'python -m coverage run -m pytest -q tests && python -m coverage lcov -o target/coverage/python/lcov.info'
-~/work/Tools/dryer/dryer --threshold 0.8
-~/work/Tools/mutator/mutator --use-existing-coverage --test-command 'python -m pytest -q -x tests/test_routing.py' livetips_m0/routing.py
+~/code/Tools/crapper/crapper --coverage-command 'python -m coverage run -m pytest -q tests && python -m coverage lcov -o target/coverage/python/lcov.info'
+~/code/Tools/dryer/dryer --threshold 0.8
+~/code/Tools/mutator/mutator --use-existing-coverage --test-command 'python -m pytest -q -x tests/test_routing.py' livetips_m0/routing.py
 ```
 
 The tools cover Python and TypeScript. The Swift app and the tips window's JavaScript are not covered by

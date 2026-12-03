@@ -34,16 +34,42 @@ final class UpNext: ObservableObject {
     func item(_ id: String) -> StartCallModel? { items.first { $0.id.uuidString == id } }
     /// 2026-10-28 (owner): "no duplicate meetings". The call being recorded is not shown as the next one.
     var first: StartCallModel? { visible.first }
-    var visible: [StartCallModel] { items.filter { !isLive($0) } }
+    var visible: [StartCallModel] { visible(callLive: LiveStatusStore.shared.isLive) }
+
+    /// Filters out the currently live call using a precomputed `callLive` flag (computed once per tick)
+    /// and, PB-163, every missed call (its window is over; Home shows it in Recent calls).
+    func visible(callLive: Bool) -> [StartCallModel] {
+        let now = Date()
+        return items.filter { !isLive($0, callLive: callLive) && !isMissed($0, now: now) }
+    }
+
+    /// PB-163: a call never started whose time window is over. It is no longer Up next or Now; Home shows it in Recent calls.
+    /// The end is the calendar event's, else the stored one, else a fallback length (UpNextWindow). In-memory data only.
+    func isMissed(_ m: StartCallModel, now: Date = Date()) -> Bool {
+        UpNextWindow.isMissed(start: m.callDate, calendarEnd: endOf(m), now: now)
+    }
+    private func endOf(_ m: StartCallModel) -> Date? {
+        if let id = m.calEventID, let e = CalendarService.shared.events.first(where: { $0.id == id }) { return e.end }
+        return m.callEnd
+    }
+    /// Missed calls, newest first (not the one being recorded; a held one is taken off by pruneHeld).
+    var missed: [StartCallModel] {
+        let callLive = LiveStatusStore.shared.isLive
+        return items.filter { !isLive($0, callLive: callLive) && isMissed($0) }.sorted { $0.callDate > $1.callDate }
+    }
 
     /// The same call as the live one: its own setup, the same calendar event, or the same title within 2 hours.
-    func isLive(_ m: StartCallModel) -> Bool {
+    func isLive(_ m: StartCallModel, callLive: Bool? = nil) -> Bool {
+        let live = callLive ?? LiveStatusStore.shared.isLive
+        guard live else { return false }
         let ce = CallEngine.shared
-        guard (NSApp.delegate as? AppDelegate)?.callIsLive ?? ce.isRunning else { return false }
-        if ce.currentCallID == m.id { return true }
-        if let a = m.calEventID, let b = ce.liveEventID { return a == b }      // both from the calendar: exact
-        let t = EditLog.seriesKey(ce.renamed ?? (ce.callRequest["title"] as? String) ?? "")
-        return !t.isEmpty && t == EditLog.seriesKey(m.effectiveTitle) && abs(m.callDate.timeIntervalSinceNow) < 2 * 3600
+        let liveKey = EditLog.seriesKey(ce.renamed ?? (ce.callRequest["title"] as? String) ?? "")
+        return CallLiveState.matchesLive(
+            callLive: true,
+            engineCallID: ce.currentCallID, engineEventID: ce.liveEventID, engineTitleKey: liveKey,
+            itemID: m.id, itemEventID: m.calEventID, itemTitleKey: EditLog.seriesKey(m.effectiveTitle),
+            itemDate: m.callDate, now: Date()
+        )
     }
 
     /// A call has started: every Up next entry for it goes (set up twice, from the calendar and from Up next).
@@ -58,20 +84,113 @@ final class UpNext: ObservableObject {
         if items.count != before { persist() }
     }
 
+    private var adoptingPrepared = false
+
     /// Calendar calls of the next 36 hours with a preparation not used yet join Up next as prepared.
+    /// All folder and file-attribute checks run off the main thread.
     func adoptPreparedEvents() {
-        var changed = false
-        // 0.7.4 gave a regular meeting's preparation to every occurrence; it belongs to one (prepFits).
-        let wrong = items.filter { m in m.calEventID != nil && m.prepBase.map { !m.prepFits($0) } == true }
-        if !wrong.isEmpty { items.removeAll { m in wrong.contains { $0 === m } }; changed = true }
-        for e in CalendarService.shared.upcoming() where !items.contains(where: { e.has($0.calEventID) }) {
-            let m = StartCallModel()
-            m.applyEvent(e)
-            guard !m.target.isEmpty, m.prepBase != nil, !isLive(m) else { continue }
-            items.append(m); changed = true
+        guard !adoptingPrepared else { return }
+        adoptingPrepared = true
+
+        let callLive = LiveStatusStore.shared.isLive
+        let upcomingEvents = CalendarService.shared.upcoming()
+        let heldRecords = CallHistory.shared.records
+        let currentItems = items
+
+        struct ExistingCheck {
+            var id: UUID
+            var hasCalEvent: Bool
+            var prepBase: String?
+            var root: String?
+            var effectiveTitle: String
+            var callDate: Date
+            var calEventID: String?
+            var seriesKey: String?
         }
-        for m in items where m.prepBase == nil { if m.adoptExistingPrep() { changed = true } }
-        if changed { items.sort { $0.callDate < $1.callDate }; persist() }
+
+        let existingChecks: [ExistingCheck] = currentItems.map {
+            ExistingCheck(id: $0.id, hasCalEvent: $0.calEventID != nil, prepBase: $0.prepBase, root: $0.root,
+                          effectiveTitle: $0.effectiveTitle, callDate: $0.callDate, calEventID: $0.calEventID, seriesKey: $0.seriesKey)
+        }
+
+        let newEvents = upcomingEvents.filter { e in !currentItems.contains(where: { e.has($0.calEventID) }) }
+        var candidateModels: [(event: CalendarService.CalEvent, model: StartCallModel, root: String)] = []
+        for e in newEvents {
+            let m = StartCallModel()
+            m.applyEvent(e, scanDisk: false)
+            if !m.target.isEmpty, let root = m.root, !isLive(m, callLive: callLive) {
+                candidateModels.append((e, m, root))
+            }
+        }
+        let candidateSpecs = candidateModels.map { (id: $0.model.id, root: $0.root, title: $0.model.effectiveTitle, date: $0.model.callDate, calEventID: $0.model.calEventID, seriesKey: $0.model.seriesKey) }
+
+        BackgroundIO.workQueue.async {
+            let now = Date()
+            var wrongIDs = Set<UUID>()
+            var adoptedExisting: [UUID: String] = [:]
+            var briefMap: [String: Bool] = [:]
+
+            for item in existingChecks {
+                if item.hasCalEvent, let b = item.prepBase {
+                    if !StartCallModel.prepFitsOnDisk(base: b, effectiveTitle: item.effectiveTitle, callDate: item.callDate,
+                                                      calEventID: item.calEventID, seriesKey: item.seriesKey,
+                                                      heldRecords: heldRecords, upcomingEvents: upcomingEvents) {
+                        wrongIDs.insert(item.id)
+                    } else {
+                        briefMap[b] = FileManager.default.fileExists(atPath: CallLayout.sidecar(b, ".brief.md"))
+                    }
+                }
+                if item.prepBase == nil, let root = item.root,
+                   let found = StartCallModel.findExistingPrepOnDisk(currentBase: nil, root: root, effectiveTitle: item.effectiveTitle,
+                                                                     callDate: item.callDate, calEventID: item.calEventID,
+                                                                     seriesKey: item.seriesKey, heldRecords: heldRecords,
+                                                                     upcomingEvents: upcomingEvents, now: now) {
+                    adoptedExisting[item.id] = found
+                    briefMap[found] = true
+                }
+            }
+
+            var candidateFound: [UUID: String] = [:]
+            for c in candidateSpecs {
+                if let found = StartCallModel.findExistingPrepOnDisk(currentBase: nil, root: c.root, effectiveTitle: c.title,
+                                                                     callDate: c.date, calEventID: c.calEventID,
+                                                                     seriesKey: c.seriesKey, heldRecords: heldRecords,
+                                                                     upcomingEvents: upcomingEvents, now: now) {
+                    candidateFound[c.id] = found
+                    briefMap[found] = true
+                }
+            }
+
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self.adoptingPrepared = false
+                    for (b, ok) in briefMap { LiveStatusStore.shared.markBriefExists(b, exists: ok) }
+                    var changed = false
+                    if !wrongIDs.isEmpty {
+                        let before = self.items.count
+                        self.items.removeAll { wrongIDs.contains($0.id) }
+                        if self.items.count != before { changed = true }
+                    }
+                    for item in self.items {
+                        if item.prepBase == nil, let found = adoptedExisting[item.id] {
+                            item.prepBase = found
+                            item.prepFailed = false
+                            changed = true
+                        }
+                    }
+                    let liveNow = LiveStatusStore.shared.isLive
+                    for (ev, m, _) in candidateModels {
+                        guard let found = candidateFound[m.id] else { continue }
+                        guard !self.items.contains(where: { ev.has($0.calEventID) }), !self.isLive(m, callLive: liveNow) else { continue }
+                        m.prepBase = found
+                        m.prepFailed = false
+                        self.items.append(m)
+                        changed = true
+                    }
+                    if changed { self.items.sort { $0.callDate < $1.callDate }; self.persist() }
+                }
+            }
+        }
     }
 
     /// Calls already held (a transcript of the same meeting that day) are not "up next" any more.
@@ -79,6 +198,7 @@ final class UpNext: ObservableObject {
         let held = CallHistory.shared.records
         let before = items.count
         items.removeAll { m in
+            if UpNextWindow.isStale(start: m.callDate, calendarEnd: endOf(m), now: Date()) { return true }      // PB-163
             guard m.callDate < Date().addingTimeInterval(-30 * 60) else { return false }
             let key = EditLog.seriesKey(m.effectiveTitle)
             return held.contains { EditLog.seriesKey($0.title) == key && abs($0.start.timeIntervalSince(m.callDate)) < 3 * 3600 }
@@ -90,17 +210,22 @@ final class UpNext: ObservableObject {
     @discardableResult func save(_ m: StartCallModel) -> Bool {
         if !contains(m) { items.append(m) }
         items.sort { $0.callDate < $1.callDate }
-        return persist()
+        return persistNow()
     }
 
     /// Takes a call off the list. `keepPrep`: the call is being started, so its preparation goes on
     /// (and joins the call when done); otherwise a running or queued preparation for it is dropped.
     func remove(_ m: StartCallModel, keepPrep: Bool = false) {
+        if keepPrep { removeStarted(m); return }
         items.removeAll { $0 === m }
-        if !keepPrep {
-            queue.removeAll { $0 === m }
-            if PrepRunner.shared.running && PrepRunner.shared.callID == m.id { PrepRunner.shared.cancel() }
-        }
+        queue.removeAll { $0 === m }
+        if PrepRunner.shared.running && PrepRunner.shared.callID == m.id { PrepRunner.shared.cancel() }
+        persist()
+    }
+
+    /// The call is being started: off the list, its preparation goes on (PB-164: the start's own step, no file here).
+    func removeStarted(_ m: StartCallModel) {
+        items.removeAll { $0 === m }
         persist()
     }
 
@@ -111,7 +236,7 @@ final class UpNext: ObservableObject {
     func prepState(_ m: StartCallModel) -> PrepState {
         if PrepRunner.shared.running && PrepRunner.shared.callID == m.id { return .running }
         if queue.contains(where: { $0 === m }) { return .queued }
-        if let b = m.prepBase, FileManager.default.fileExists(atPath: CallLayout.sidecar(b, ".brief.md")) { return .ready }
+        if let b = m.prepBase, LiveStatusStore.shared.briefExists[b] == true { return .ready }
         return m.prepFailed ? .failed : .none
     }
 
@@ -119,7 +244,7 @@ final class UpNext: ObservableObject {
     /// Returns an error line, or nil.
     func prepare(_ m: StartCallModel) -> String? {
         guard let r = m.prepRequest() else { return L("call.chooseProjectFirst") }
-        m.prepFailed = false
+        m.prepFailed = false; m.prepFailReason = nil
         AIRoute.checkCredit("preparation")      // PB-132 fix round 5: a queued preparation checks now (PrepRunner.start too)
         let runner = PrepRunner.shared
         if runner.running {
@@ -130,6 +255,17 @@ final class UpNext: ObservableObject {
         return runner.start(r)
     }
 
+    /// PB-163: why a preparation failed, for the call's card (one line from PrepRunner, no secret values).
+    func noteFailReason(id: UUID?, _ why: String?) {
+        guard let id = id, let why = Self.safeReason(why) else { return }
+        let owners = items.filter { $0.id == id } + queue.filter { $0.id == id }
+        for m in owners where m.prepFailed { m.prepFailReason = why }
+        if !owners.isEmpty { persist() }
+    }
+
+    /// One line, at most 160 characters, long token-like runs (a key or a fragment of one) replaced by "...".
+    nonisolated static func safeReason(_ s: String?) -> String? { UpNextWindow.safeReason(s) }     // checked in CoreChecks
+
     func unqueue(_ m: StartCallModel) { queue.removeAll { $0 === m } }
 
     /// Called by PrepRunner when a preparation ends (done, failed or stopped): remember the result on its
@@ -139,7 +275,12 @@ final class UpNext: ObservableObject {
         if let id = id {
             let owners = items.filter { $0.id == id } + queue.filter { $0.id == id }
             for m in owners {
-                if ok, let b = base { m.prepBase = b; m.prepFailed = false } else if !stopped { m.prepFailed = true }
+                if ok, let b = base {
+                    m.prepBase = b
+                    m.prepFailed = false
+                    m.prepFailReason = nil
+                    LiveStatusStore.shared.markBriefExists(b, exists: true)
+                } else if !stopped { m.prepFailed = true }
             }
             if !owners.isEmpty { persist() }
         }
@@ -150,8 +291,10 @@ final class UpNext: ObservableObject {
         while !PrepRunner.shared.running, !queue.isEmpty {
             let m = queue.removeFirst()
             PrepRunner.shared.startQueued = true      // 0.10.0 (Meeting Sheet): nobody to ask about a route switch
-            if let r = m.prepRequest(), PrepRunner.shared.start(r) == nil { break }
-            m.prepFailed = true
+            let req = m.prepRequest()
+            let err = req.flatMap { PrepRunner.shared.start($0) }
+            if req != nil, err == nil { break }
+            m.prepFailed = true; m.prepFailReason = Self.safeReason(err)      // PB-163
         }
     }
 
@@ -184,26 +327,50 @@ final class UpNext: ObservableObject {
         var pickedPrep: String?           // PB-58: picked by hand; older files have none (automatic)
         var calEventID: String?; var seriesKey: String?
         var deck: DeckSetup?              // 0.8.5; older files have none
+        var callEnd: Date?                // PB-163; older files have none (a fallback length is used)
+        var prepFailReason: String?       // PB-163
     }
 
     /// False when the list could not be encoded or written (PB-134, review 1: the page's Save must not close then).
-    @discardableResult private func persist() -> Bool {
+    /// PB-164 (fix round 7): housekeeping (pruning, a finished preparation, a removed call) writes on the save queue
+    /// without blocking the main thread.
+    private func persist() {
+        guard let d = encoded() else { return }
+        let url = path
+        BackgroundIO.saveQueue.async { _ = Self.writeFile(d, to: url) }
+    }
+
+    /// Save (PB-134) waits for its own write, queued after any earlier one, to know it landed.
+    private func persistNow() -> Bool {
+        guard let d = encoded() else { return false }
+        let url = path
+        return BackgroundIO.saveQueue.sync { Self.writeFile(d, to: url) }
+    }
+
+    nonisolated private static func writeFile(_ d: Data, to url: URL) -> Bool {
+        do {
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try d.write(to: url, options: .atomic)
+            return true
+        } catch {
+            AppLog.app("upnext: save failed: \(error.localizedDescription)")
+            return false
+        }
+    }
+
+    private func encoded() -> Data? {
         let list = items.map { m in
             Saved(id: m.id.uuidString, target: m.target, title: m.title, audience: m.audience, callType: m.callType,
                   publicCall: m.publicCall, hiringRole: m.hiringRole, tipModel: m.tipModel, language: m.language,
                   context: m.context, folders: m.folders, useProjectFolder: m.useProjectFolder, callDate: m.callDate,
                   chosenPrep: m.chosenPrep, prepBase: m.prepBase, prepFailed: m.prepFailed, pickedPrep: m.pickedPrep,
-                  calEventID: m.calEventID, seriesKey: m.seriesKey, deck: m.deck.phase == .none ? nil : m.deck)
+                  calEventID: m.calEventID, seriesKey: m.seriesKey, deck: m.deck.phase == .none ? nil : m.deck,
+                  callEnd: m.callEnd, prepFailReason: m.prepFailReason)
         }
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601; enc.outputFormatting = [.prettyPrinted]
-        do {
-            let d = try enc.encode(list)
-            try? FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try d.write(to: path, options: .atomic)
-            return true
-        } catch {
+        do { return try enc.encode(list) } catch {
             AppLog.app("upnext: save failed: \(error.localizedDescription)")
-            return false
+            return nil
         }
     }
 
@@ -218,6 +385,7 @@ final class UpNext: ObservableObject {
             m.language = s.language; m.languageTouched = true; m.context = s.context; m.folders = s.folders
             m.useProjectFolder = s.useProjectFolder; m.callDate = s.callDate; m.chosenPrep = s.chosenPrep; m.pickedPrep = s.pickedPrep
             m.prepBase = s.prepBase; m.prepFailed = s.prepFailed; m.calEventID = s.calEventID; m.seriesKey = s.seriesKey
+            m.callEnd = s.callEnd; m.prepFailReason = s.prepFailReason
             if var dk = s.deck { if case .reading = dk.phase { dk.phase = dk.info == nil ? .none : .ready }; m.deck = dk }
             return m
         }

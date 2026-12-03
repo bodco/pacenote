@@ -105,3 +105,26 @@ def test_rating_in_the_call_reaches_the_tip_prompt():
     st = {"pm_ratings": [{"verdict": "partly", "reasons": ["too_long"], "tip": "x"}]}
     assert "STATE.pm_ratings" in pb.user("tip", "ask", ["a"], st)
     assert "STATE.pm_ratings" not in pb.user("tip", "ask", ["a"], {})
+
+
+def test_default_log_follows_lt_support_dir(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("LT_SUPPORT_DIR", raising=False)
+    assert learning.default_log() == learning.LOG
+    sup = tmp_path / "LiveTips-pacenote"
+    sup.mkdir()
+    monkeypatch.setenv("LT_SUPPORT_DIR", str(sup))
+    assert learning.default_log() == sup / "edits.jsonl"
+    (sup / "edits.jsonl").write_text(
+        "\n".join(json.dumps(r) for r in [
+            {"kind": "followup_instruction", "file": "c1.md", "text": "keep summary shorter"},
+            {"kind": "followup_instruction", "file": "c2.md", "text": "keep the summary shorter"},
+        ]) + "\n",
+        encoding="utf-8",
+    )
+    assert learning.main([]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert len(out["standing"]) == 1 and out["standing"][0]["calls"] == 2
+    other = tmp_path / "empty.jsonl"
+    other.write_text("", encoding="utf-8")
+    assert learning.main(["--log", str(other)]) == 0
+    assert json.loads(capsys.readouterr().out) == {"standing": []}

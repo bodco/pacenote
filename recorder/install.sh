@@ -1,5 +1,5 @@
 #!/bin/bash
-# live-transcriber installer. Run once in Terminal:  bash ~/work/Tools/live-transcriber/install.sh
+# live-transcriber installer. Run once in Terminal:  bash ~/code/Tools/live-transcriber/install.sh
 # Safe to re-run. Full log: logs/install.log
 set -u
 ROOT="$(cd "$(dirname "$0")" && pwd)"

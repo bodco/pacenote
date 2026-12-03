@@ -36,7 +36,9 @@ final class AIStatusModel: ObservableObject {
     @Published private(set) var noCredit: [String] = []
     @Published private(set) var creditWarnings: [AICredit.Warning] = []
     private var lastRefresh = Date.distantPast
-    private var codexCache: (at: Date, usage: AIAccountUsage.Usage?)?
+    private var refreshInFlight = false
+    private let ioQueue = DispatchQueue(label: "pacenote.aistatus.io", qos: .utility)
+    private nonisolated(unsafe) static var codexCache: (at: Date, usage: AIAccountUsage.Usage?)?
     static var shot: (level: AIStatus.Level, rows: [RowText], recent: [String])?   // offscreen pictures only
 
     private var timer: Timer?
@@ -53,7 +55,7 @@ final class AIStatusModel: ObservableObject {
     var title: String { L(level == .out ? "ai.status.title.out" : level == .warn ? "ai.status.title.warn" : "ai.status.title.ok") }
 
     /// A line with its variables localized: a value that is an i18n key ("ai.reason.limit") or a comma list of keys.
-    static func text(_ l: AIStatus.Line) -> String {
+    nonisolated static func text(_ l: AIStatus.Line) -> String {
         var vars: [String: String] = [:]
         for (k, v) in l.vars {
             vars[k] = v.hasPrefix("ai.") ? v.split(separator: ",").map { L(String($0)) }.joined(separator: ", ") : v
@@ -63,57 +65,117 @@ final class AIStatusModel: ObservableObject {
 
     func refresh(force: Bool = false) {
         if let s = Self.shot { level = s.level; rows = s.rows; recent = s.recent; rejected = [:]; return }
+        guard !refreshInFlight else { return }
         guard force || Date().timeIntervalSince(lastRefresh) >= 4 else { return }
+        refreshInFlight = true
         lastRefresh = Date()
-        let rej = AIRoute.rejected()
-        if rej != rejected {
-            rejected = rej
-            AIRoute.autoAssign()        // PB-97: the jobs leave a rejected key
-        }
-        let c = AIRoute.effective(AppConfig.load(from: AppPaths.config))
-        let connectedSet = AIRoute.connected()
-        let connected = AIChain.normalized(c.ai.chain).map { $0.route }.filter { connectedSet.contains($0) }
-        var accounts: [String: AIAccountUsage.Usage] = [:]
-        if let d = FileManager.default.contents(atPath: AIRoute.accountsPath),
-           let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] { accounts = AIAccountUsage.parseFile(o) }
-        if let cx = codexSessionUsage(), (accounts["codex"]?.at ?? 0) < cx.at {
-            accounts["codex"] = cx
-            AIRoute.noteAccountUsage(AIRoute.codex, cx)      // a seed: known at the next launch too
-        }
-        var limits: [String: Double] = [:]
-        for p in AIUsage.providers { limits[p] = c.providerBudgets[p].monthlyUSD }
-        let input = AIStatus.Input(connected: connected, chosen: ["tips": c.ai.tips, "prep": c.ai.prep, "after": c.ai.after],
-                                   chain: c.ai.chain, auto: c.ai.autoSwitch, out: AIRoute.outStates(), accounts: accounts,
-                                   spend: SpendWatch.monthSpend(), limits: limits, now: Date().timeIntervalSince1970)
-        let rs = AIStatus.rows(input)
-        level = AIStatus.level(rs)
-        let outs = AIRoute.outStates()
-        let t = Date().timeIntervalSince1970
-        let nc = AICredit.outRoutes(outs, order: AIChain.defaultOrder, now: t).filter { connectedSet.contains($0) }
-        if nc != noCredit { noCredit = nc }
-        let cw = AICredit.warnings(chosen: ["tips": c.ai.tips, "after": c.ai.after], chain: c.ai.chain, connected: AIRoute.confirmed(),
-                                   auto: c.ai.autoSwitch, out: outs, rejected: Set(rej.keys),
-                                   capped: AIStatus.cappedRoutes(input), now: t)    // fix round 8: never a capped fallback
-        if cw != creditWarnings { creditWarnings = cw }
-        let now = Date().timeIntervalSince1970
-        rows = rs.map { r in
-            // 0.10.0 (owner 12.11): the time of the account's last report, its own run or the usage probe
-            let updated = r.updatedAt.map { L("ai.status.updated", ["time": AIStatus.when($0, now: now)]) }
-            return RowText(id: r.route, name: AIRoute.name(r.route), jobs: AIStatus.jobsLines(r).map(Self.text).joined(separator: "; "),
-                           status: Self.text(r.status), usage: ([r.usage] + r.usageMore).map(Self.text).joined(separator: "; ") + (updated.map { " · " + $0 } ?? ""),
-                           state: "\(r.state)")
-        }
-        recent = recentSwitches()
-    }
 
-    /// The switches of the last hour from state/ai-switches.jsonl, and a notification for a new switch of an
-    /// after-the-call job (the tips window shows the call's, the Meeting Sheet build its own with a banner).
-    private func recentSwitches() -> [String] {
-        guard let t = try? String(contentsOfFile: AIRoute.switchesPath, encoding: .utf8) else { return [] }
-        let now = Date().timeIntervalSince1970
+        // Snapshot MainActor-only state before leaving the main thread.
+        let prep = PrepRunner.shared
+        let claudeLoggedIn = prep.loggedIn
+        let codexSignedIn = CodexAccount.shared.signedIn
+        let hasAPIKey = prep.hasAPIKey
+        let hasOpenAIKey = prep.hasOpenAIKey
+        let hasGeminiKey = prep.hasGeminiKey
         let seenKey = "aiSwitchSeen"
         let seen = UserDefaults.standard.double(forKey: seenKey)
-        var out: [String] = [], newest = seen
+
+        ioQueue.async {
+            let rawCfg = AppConfig.load(from: AppPaths.config)
+            let appRoot = rawCfg.effectiveAppRoot(appSupport: AppPaths.support.path)
+            let stateDir = (appRoot as NSString).appendingPathComponent("state")
+            let routesPath = (stateDir as NSString).appendingPathComponent("ai-routes.json")
+            let accountsPath = (stateDir as NSString).appendingPathComponent("ai-accounts.json")
+            let switchesPath = (stateDir as NSString).appendingPathComponent("ai-switches.jsonl")
+            let ledgerPath = (stateDir as NSString).appendingPathComponent("spend-ledger.jsonl")
+
+            let routesRaw = AIRoute.readFromDisk(statePath: routesPath)
+            let econ = Economy.isOn(stateDir: stateDir)
+            let localModels = LocalLLM.downloaded()
+            let claudePath = PrepRunner.findClaudePath()
+            let codexPath = CodexAccount.findCLIPath()
+            AIRouteCache.shared.updateRoutes(routesRaw)
+            AIRouteCache.shared.updateEconomy(econ)
+            AIRouteCache.shared.updateLocalModels(localModels)
+            AIRouteCache.shared.updateCLI(claude: claudePath, codex: codexPath)
+
+            let rej = AIKeyRejected.parse(routesRaw)
+            let outs = AIOut.parse(routesRaw)
+            let c = AIRoute.effective(rawCfg)
+
+            var connectedSet = Set<String>()
+            if claudePath != nil && claudeLoggedIn != false { connectedSet.insert(AIRoute.code) }
+            if codexPath != nil && codexSignedIn != false { connectedSet.insert(AIRoute.codex) }
+            if hasAPIKey { connectedSet.insert(AIRoute.api) }
+            if hasOpenAIKey { connectedSet.insert(AIRoute.openai) }
+            if hasGeminiKey { connectedSet.insert(AIRoute.gemini) }
+            if !localModels.isEmpty { connectedSet.insert(AIRoute.local) }
+
+            var confirmedRaw = Set<String>()
+            if claudePath != nil && claudeLoggedIn == true { confirmedRaw.insert(AIRoute.code) }
+            if codexPath != nil && codexSignedIn == true { confirmedRaw.insert(AIRoute.codex) }
+            if hasAPIKey { confirmedRaw.insert(AIRoute.api) }
+            if hasOpenAIKey { confirmedRaw.insert(AIRoute.openai) }
+            if hasGeminiKey { confirmedRaw.insert(AIRoute.gemini) }
+            if !localModels.isEmpty { confirmedRaw.insert(AIRoute.local) }
+            let confirmedSet = AIKeyRejected.usable(confirmedRaw, rejected: rej)
+
+            let connected = AIChain.normalized(c.ai.chain).map { $0.route }.filter { connectedSet.contains($0) }
+
+            var accounts: [String: AIAccountUsage.Usage] = [:]
+            if let d = FileManager.default.contents(atPath: accountsPath),
+               let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] { accounts = AIAccountUsage.parseFile(o) }
+            if let cx = Self.codexSessionUsage(), (accounts["codex"]?.at ?? 0) < cx.at {
+                accounts["codex"] = cx
+                AIRoute.noteAccountUsage(AIRoute.codex, cx)
+            }
+
+            let spend = ProviderLimits.monthSpend(AIUsage.load(path: ledgerPath), month: ProviderLimits.month())
+            var limits: [String: Double] = [:]
+            for p in AIUsage.providers { limits[p] = c.providerBudgets[p].monthlyUSD }
+
+            let now = Date().timeIntervalSince1970
+            let input = AIStatus.Input(connected: connected, chosen: ["tips": c.ai.tips, "prep": c.ai.prep, "after": c.ai.after],
+                                       chain: c.ai.chain, auto: c.ai.autoSwitch, out: outs, accounts: accounts,
+                                       spend: spend, limits: limits, now: now)
+            let rs = AIStatus.rows(input)
+            let newLevel = AIStatus.level(rs)
+            let nc = AICredit.outRoutes(outs, order: AIChain.defaultOrder, now: now).filter { connectedSet.contains($0) }
+            let cw = AICredit.warnings(chosen: ["tips": c.ai.tips, "after": c.ai.after], chain: c.ai.chain, connected: confirmedSet,
+                                       auto: c.ai.autoSwitch, out: outs, rejected: Set(rej.keys),
+                                       capped: AIStatus.cappedRoutes(input), now: now)
+            let rowTexts = rs.map { r in
+                let updated = r.updatedAt.map { L("ai.status.updated", ["time": AIStatus.when($0, now: now)]) }
+                return RowText(id: r.route, name: AIRoute.name(r.route), jobs: AIStatus.jobsLines(r).map(Self.text).joined(separator: "; "),
+                               status: Self.text(r.status), usage: ([r.usage] + r.usageMore).map(Self.text).joined(separator: "; ") + (updated.map { " · " + $0 } ?? ""),
+                               state: "\(r.state)")
+            }
+            let (recentList, newSeen, toNotify) = Self.readRecentSwitches(path: switchesPath, seen: seen, now: now)
+
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self.refreshInFlight = false
+                    SpendWatch.updateMonthSpend(spend)
+                    if rej != self.rejected {
+                        self.rejected = rej
+                        AIRoute.autoAssign()        // PB-97: the jobs leave a rejected key
+                    }
+                    self.level = newLevel
+                    if nc != self.noCredit { self.noCredit = nc }
+                    if cw != self.creditWarnings { self.creditWarnings = cw }
+                    self.rows = rowTexts
+                    self.recent = recentList
+                    if let ns = newSeen { UserDefaults.standard.set(ns, forKey: seenKey) }
+                    for msg in toNotify { self.notify(msg) }
+                }
+            }
+        }
+    }
+
+    /// The switches of the last hour from state/ai-switches.jsonl, read off the main thread.
+    private nonisolated static func readRecentSwitches(path: String, seen: Double, now: Double) -> ([String], Double?, [String]) {
+        guard let t = try? String(contentsOfFile: path, encoding: .utf8) else { return ([], nil, []) }
+        var out: [String] = [], newest = seen, toNotify: [String] = []
         for line in t.split(separator: "\n").suffix(30).reversed() {
             guard let o = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any],
                   let at = (o["at"] as? NSNumber)?.doubleValue, now - at < 3600 else { continue }
@@ -125,12 +187,11 @@ final class AIStatusModel: ObservableObject {
             out.append(text)
             if at > seen {
                 newest = max(newest, at)
-                // the tips window shows tips and typed questions, the build views and their banner the preparation
-                if jobKey == "after" && seen > 0 { notify(text) }
+                if jobKey == "after" && seen > 0 { toNotify.append(text) }
             }
         }
-        if newest > seen || seen == 0 { UserDefaults.standard.set(max(newest, now), forKey: seenKey) }
-        return Array(out.prefix(5))
+        let updatedSeen: Double? = (newest > seen || seen == 0) ? max(newest, now) : nil
+        return (Array(out.prefix(5)), updatedSeen, toNotify)
     }
 
     private func notify(_ text: String) {
@@ -140,11 +201,8 @@ final class AIStatusModel: ObservableObject {
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "pn-ai-switch-" + UUID().uuidString, content: n, trigger: nil))
     }
 
-    /// Codex's own session logs (~/.codex/sessions) carry `rate_limits` in their token_count events; `codex exec
-    /// --json` printed none in the check of 2026-11-12 (the app's own runs read their log and remove it, see
-    /// codex_provider.run_usage). A seed from the PM's other Codex sessions: only the newest rate_limits object of the
-    /// newest log of the last 6 hours is read (the tail of the file, nothing else is kept), at most once a minute.
-    private func codexSessionUsage() -> AIAccountUsage.Usage? {
+    /// Codex's own session logs (~/.codex/sessions) carry `rate_limits` in their token_count events.
+    private nonisolated static func codexSessionUsage() -> AIAccountUsage.Usage? {
         if let c = codexCache, Date().timeIntervalSince(c.at) < 60 { return c.usage }
         var result: AIAccountUsage.Usage?
         let root = NSHomeDirectory() + "/.codex/sessions"

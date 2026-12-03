@@ -135,7 +135,10 @@ final class EvidenceService: ObservableObject {
         }
     }
 
-    func updateNow(_ p: Project) { request(p, .indexNow) }
+    func updateNow(_ p: Project) {
+        engineBackoff.retryNow()                  // PB-165: the PM's click tries a missing engine again at once
+        request(p, .indexNow)
+    }
 
     private func lastPass(_ uid: String) -> Date? {
         lastPassAt[uid] ?? (status[uid]?["last_pass"] as? String).flatMap { ISO8601DateFormatter().date(from: $0) }
@@ -173,7 +176,10 @@ final class EvidenceService: ObservableObject {
     /// One pass at a time across all projects (the engine also holds a global worker lock). A queued pass waits while
     /// a call runs and starts when it ends.
     func drain() {
-        guard on, let next = queue.next(busy: busy, callActive: Self.callActiveNow) else { return }
+        // PB-166: a call, a preparation or a Meeting Sheet build holds project memory (battery keeps its meaning from
+        // before, EvidenceSchedule); IndexService drains again when the hold ends
+        guard on, !IndexGentle.holdsMemory(IndexService.shared.holdReasons),
+              let next = queue.next(busy: busy, callActive: Self.callActiveNow) else { return }
         guard let p = projects().first(where: { $0.evidenceUid == next.uid }), let t = target(p) else { drain(); return }
         busy = true
         running.insert(next.uid)
@@ -342,18 +348,21 @@ final class EvidenceService: ObservableObject {
 
     func refreshStatus(_ p: Project, then: @escaping () -> Void = {}) {
         guard on, let uid = p.evidenceUid, let t = target(p) else { then(); return }
-        guard FileManager.default.fileExists(atPath: storePath(uid)) else { status[uid] = [:]; then(); return }
+        guard FileManager.default.fileExists(atPath: storePath(uid)) else { status[uid] = [:]; largeStores[uid] = nil; then(); return }
+        checkSize(uid)                                    // PB-165: also while the engine is missing
         run(EvidenceCommand.status(t), env: [:], uid: uid, nice: false) { [weak self] o in
-            self?.status[uid] = o
+            // PB-165: a missing engine keeps the last status on screen instead of "Not indexed yet"
+            if !EvidenceEngine.isMissing(o) { self?.status[uid] = o }
             then()
         }
     }
 
     func delete(_ p: Project) {
         guard on, let uid = p.evidenceUid, let t = target(p), !running.contains(uid) else { return }   // not under a running pass
-        run(EvidenceCommand.delete(t), env: [:], uid: uid, nice: false) { [weak self] _ in
-            guard let self = self else { return }
+        run(EvidenceCommand.delete(t), env: [:], uid: uid, nice: false) { [weak self] o in
+            guard let self = self, !EvidenceEngine.isMissing(o) else { return }     // PB-165: nothing was deleted
             self.status[uid] = [:]
+            self.largeStores[uid] = nil
             // The sent requests and the Tracker snapshot go with the store; the revoked list stays, so a document that
             // lost access is not indexed again as active.
             self.saveRequests(uid, self.loadRequests(uid).afterDelete())
@@ -381,7 +390,8 @@ final class EvidenceService: ObservableObject {
         let c = config
         for uid in orphanUIDs {
             let t = EvidenceCommand.Target(uid: uid, root: "", slug: "", config: AppPaths.config.path)
-            run(EvidenceCommand.delete(t), env: [:], uid: uid, nice: false, engine: c.engine) { [weak self] _ in
+            run(EvidenceCommand.delete(t), env: [:], uid: uid, nice: false, engine: c.engine) { [weak self] o in
+                guard !EvidenceEngine.isMissing(o) else { return }               // PB-165: nothing was deleted
                 self?.removeAppFiles(uid)
                 self?.refreshOrphans()
             }
@@ -447,26 +457,37 @@ final class EvidenceService: ObservableObject {
     /// PB-158: before a preparation, the AI reads the few documents project memory finds for this meeting, once
     /// (cached by the engine), under the fixed daily allowance. Never during a call, never in the offscreen pictures.
     /// `done` runs once: when the read ends, after `wait` seconds (the read goes on and serves the next preparation),
-    /// or at once when memory is off or the project has no memory yet.
+    /// at once when memory is off or the project has no uid, and right after a background check when a call runs or
+    /// the project has no memory yet (the build view may show "Reading the documents" for that moment).
     func readForMeeting(_ req: [String: Any], root: String, wait: TimeInterval = 60, done: @escaping @MainActor () -> Void) {
-        guard on, !SheetShots.active, !Self.callActiveNow, let uid = uid(root: root),
-              let p = projects().first(where: { $0.evidenceUid == uid }), let t = target(p),
-              FileManager.default.fileExists(atPath: storePath(uid)) else { done(); return }
+        guard on, !SheetShots.active, let uid = uid(root: root),
+              let p = projects().first(where: { $0.evidenceUid == uid }), let t = target(p) else { done(); return }
         var r = req
         prepare(&r, choices: nil)
         let path = (SheetCLI.stateDir as NSString).appendingPathComponent("evidence-meeting-\(UUID().uuidString.prefix(8)).request.json")
-        guard SheetCLI.writeRequest(r, to: path) else { done(); return }
+        let store = storePath(uid)
         var called = false
         let finish: @MainActor () -> Void = { if !called { called = true; done() } }
         var env = AIRoute.env(job: AIChain.evidenceJob, config: config)
         if let d = try? JSONSerialization.data(withJSONObject: (config.evidencePrefs ?? EvidencePrefs()).limits),
            let s = String(data: d, encoding: .utf8) { env["LT_EVIDENCE_LIMITS"] = s }
-        run(EvidenceCommand.meeting(t, requestPath: path), env: env, uid: uid, nice: false) { [weak self] _ in
-            try? FileManager.default.removeItem(atPath: path)
-            self?.refreshStatus(p)
-            finish()
-        }
         DispatchQueue.main.asyncAfter(deadline: .now() + wait) { MainActor.assumeIsolated { finish() } }
+        // PB-164 (merge with main): the call check, the store check and the request file are file access, so they run
+        // off the main thread; no call, a store and a written request start the read, anything else finishes at once
+        nonisolated(unsafe) let request = r
+        DispatchQueue.global(qos: .userInitiated).async {
+            let go = !Self.callActiveNow && FileManager.default.fileExists(atPath: store) && SheetCLI.writeRequest(request, to: path)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard go else { finish(); return }
+                    EvidenceService.shared.run(EvidenceCommand.meeting(t, requestPath: path), env: env, uid: uid, nice: false) { _ in
+                        DispatchQueue.global(qos: .utility).async { try? FileManager.default.removeItem(atPath: path) }
+                        EvidenceService.shared.refreshStatus(p)
+                        finish()
+                    }
+                }
+            }
+        }
     }
 
     /// The snapshot of a sheet as the loader gives it (every pending hide applied) with the changed count; nil with the
@@ -554,24 +575,115 @@ final class EvidenceService: ObservableObject {
         if FileManager.default.contents(atPath: path) != data { try? data.write(to: URL(fileURLWithPath: path), options: .atomic) }
     }
 
-    /// One CLI run off the main thread; the last JSON line of its output comes back on the main thread.
+    // MARK: PB-165: the engine program, its backoff, the store size
+
+    /// The missing engine program, while project memory waits for it (Settings shows one line; nil when it runs).
+    @Published private(set) var engineMissing: String?
+    private var engineBackoff = EvidenceEngineBackoff()
+    private var repairSaved: AppConfig.Engine?
+    /// Stores above `EvidenceStoreSize.warnBytes`, uid to size; each is logged once per launch.
+    @Published private(set) var largeStores: [String: Int64] = [:]
+
+    private var evidenceLog: String {
+        (config.effectiveAppRoot(appSupport: AppPaths.support.path) as NSString).appendingPathComponent("logs/evidence.log")
+    }
+
+    private static var bundleEngine: String { ((Bundle.main.resourcePath ?? "") as NSString).appendingPathComponent("engine/spikes/m0") }
+
+    /// The engine one run uses, from the configured app folder and the running app (never only the saved path). A
+    /// repaired engine is saved through the launch repair, which also logs it.
+    private func enginePlan(_ saved: AppConfig.Engine) -> EvidenceEngine.Plan {
+        let fm = FileManager.default
+        let plan = EvidenceEngine.plan(saved: saved, appRoot: config.effectiveAppRoot(appSupport: AppPaths.support.path),
+                                       bundleEngine: Self.bundleEngine,
+                                       exists: { fm.fileExists(atPath: $0) }, isExecutable: { fm.isExecutableFile(atPath: $0) })
+        if case let .ready(e, true) = plan, e != repairSaved { repairSaved = e; SetupModel.repairEnginePaths() }   // once per repaired engine
+        return plan
+    }
+
+    /// The engine program is missing or did not start: reported once (app.log, evidence.log, Settings), the saved
+    /// engine `saved` is tried again after the backoff.
+    private func engineFailed(_ path: String, saved: AppConfig.Engine) {
+        let report = engineBackoff.failed(path: path, engine: saved, now: Date())
+        let wait = Int(EvidenceEngineBackoff.delay(afterFailures: engineBackoff.failures) / 60)
+        guard report else { return }
+        engineMissing = path
+        let line = "project memory: the engine program is missing or did not start (\((path as NSString).abbreviatingWithTildeInPath)); next try in \(wait) min"
+        AppLog.app(line)
+        if let h = FileHandle.forAppending(path: evidenceLog) {   // creates the file when it is not there yet
+            h.write(Data((ISO8601DateFormatter().string(from: Date()) + " " + line + "\n").utf8))
+            try? h.close()
+        }
+    }
+
+    /// The engine started again after it was missing: logged, and the hides and revokes it missed go again.
+    private func engineStarted() {
+        guard engineBackoff.succeeded() else { return }
+        engineMissing = nil
+        AppLog.app("project memory: the engine program is back")
+        for p in projects() { resendPending(p, all: true) }
+    }
+
+    /// PB-165: Setup installed or repaired parts. A venv reinstalled at the same path leaves the saved engine as it
+    /// was, so the wait is lifted here and one status run checks the engine at once (the Settings line clears when it
+    /// starts). Not called from Check again, which runs on every Setup window open.
+    func engineRepaired() {
+        guard on, engineBackoff.repaired() else { return }
+        for p in projects() { refreshStatus(p) }
+    }
+
+    /// The store's size (file and write-ahead log); one above the limit warns in Settings and once in app.log.
+    private func checkSize(_ uid: String) {
+        let path = storePath(uid)
+        let b = EvidenceStoreSize.bytes(storePath: path) {
+            ((try? FileManager.default.attributesOfItem(atPath: $0))?[.size] as? NSNumber)?.int64Value
+        }
+        guard EvidenceStoreSize.warns(bytes: b) else { largeStores[uid] = nil; return }
+        if largeStores[uid] == nil {
+            var e = config.engine                                         // the engine a run would use, not a stale saved one
+            if case let .ready(r, _) = EvidenceEngine.plan(saved: e, appRoot: config.effectiveAppRoot(appSupport: AppPaths.support.path),
+                                                           bundleEngine: Self.bundleEngine,
+                                                           exists: { FileManager.default.fileExists(atPath: $0) },
+                                                           isExecutable: { FileManager.default.isExecutableFile(atPath: $0) }) { e = r }
+            AppLog.app("project memory: store \(uid) is \(EvidenceStoreSize.label(b)) (above \(EvidenceStoreSize.label(EvidenceStoreSize.warnBytes))); "
+                       + "to see what fills it: cd '\(e.sidecarDir)' && LT_EVIDENCE=1 LT_SUPPORT_DIR='\(AppPaths.support.path)' "
+                       + "'\(e.sidecarPython)' -m livetips_m0.evidence status --project-uid \(uid) --sizes")
+        }
+        largeStores[uid] = b
+    }
+
+    /// One CLI run off the main thread; the last JSON line of its output comes back on the main thread. PB-165: the
+    /// engine is resolved from the configured app folder first; a missing program answers `EvidenceEngine.missingOutput`
+    /// at once, without starting a process, until its backoff ends.
     private func run(_ args: [String], env extra: [String: String], uid: String, nice: Bool, engine e0: AppConfig.Engine? = nil,
                      line onLine: (@MainActor ([String: Any]) -> Void)? = nil, done: @escaping @MainActor ([String: Any]) -> Void) {
-        let e = e0 ?? config.engine
-        guard on, !e.sidecarPython.isEmpty, !e.sidecarDir.isEmpty else { done([:]); return }
+        guard on else { done([:]); return }
+        let saved = e0 ?? config.engine
+        guard engineBackoff.mayTry(saved: saved, now: Date()) else { done(EvidenceEngine.missingOutput); return }
+        let e: AppConfig.Engine
+        switch enginePlan(saved) {
+        // PB-158 (on by default): an engine Setup never installed (empty saved path, nothing at the default one) gets no
+        // warning line or log; callers still get the missing answer, so no pass, failure or delete is recorded
+        case .missing where saved.sidecarPython.isEmpty: done(EvidenceEngine.missingOutput); return
+        case let .missing(path): engineFailed(path, saved: saved); done(EvidenceEngine.missingOutput); return
+        case let .ready(engine, _): e = engine
+        }
         let base = extra.isEmpty ? ProcessInfo.processInfo.environment : extra
         var env = EvidenceCommand.env(base: base, support: AppPaths.support.path, statePath: AIRoute.statePath, uid: uid)
         env["PYTHONDONTWRITEBYTECODE"] = "1"
+        // PB-166: a pass stops embedding on battery (livetips_m0.gentle.Pacer) unless indexOnBattery allows it
+        if UserDefaults.standard.bool(forKey: "indexOnBattery") { env["LT_INDEX_ON_BATTERY"] = "1" }
         let p = Process()
-        p.executableURL = URL(fileURLWithPath: nice ? "/usr/bin/nice" : e.sidecarPython)
-        p.arguments = (nice ? ["-n", "10", e.sidecarPython] : []) + args
+        let cmd = EvidenceEngine.command(python: e.sidecarPython, args: args, nice: nice)
+        p.executableURL = URL(fileURLWithPath: cmd.executable)
+        p.arguments = cmd.arguments
         p.currentDirectoryURL = URL(fileURLWithPath: e.sidecarDir)
         p.environment = env
+        if nice { p.qualityOfService = .background }     // PB-166: a pass is never urgent (it also lowers itself)
         let out = Pipe()
         p.standardOutput = out
-        p.standardError = FileHandle.forAppending(path: (config.effectiveAppRoot(appSupport: AppPaths.support.path) as NSString)
-            .appendingPathComponent("logs/evidence.log"))
-        do { try p.run() } catch { done([:]); return }
+        p.standardError = FileHandle.forAppending(path: evidenceLog)
+        do { try p.run() } catch { engineFailed(e.sidecarPython, saved: saved); done(EvidenceEngine.missingOutput); return }
         // The output is read while the process runs, so a long one (a status with many request ids) never fills the
         // pipe and blocks the process. PB-158: each line goes to `onLine` as it comes (an update's progress); the last
         // line is the result.
@@ -594,8 +706,18 @@ final class EvidenceService: ObservableObject {
             }
             if !buf.isEmpty { last = buf }
             p.waitUntilExit()
+            let status = p.terminationStatus
             let o = (try? JSONSerialization.jsonObject(with: last)) as? [String: Any] ?? [:]
-            DispatchQueue.main.async { MainActor.assumeIsolated { done(o) } }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    let s = EvidenceService.shared
+                    if EvidenceEngine.niceMissedProgram(status: status, nice: nice) {
+                        s.engineFailed(e.sidecarPython, saved: saved); done(EvidenceEngine.missingOutput); return
+                    }
+                    s.engineStarted()
+                    done(o)
+                }
+            }
         }
     }
 

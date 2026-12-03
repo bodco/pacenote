@@ -7,7 +7,6 @@ import LiveTipsCore
 final class LocalAIService: @unchecked Sendable {
     nonisolated(unsafe) static let shared = LocalAIService()
     static let builtinPort = 11435
-    static let defaultThreads = 2
     /// 0.26.3 (owner, 20.11): the server quits after this many seconds without use (embed_server --idle-exit) and is
     /// started again when a call, the index or a brief needs it. Defaults key `embedIdleExit` overrides, 0 = never.
     static let defaultIdleExit = 600
@@ -42,15 +41,30 @@ final class LocalAIService: @unchecked Sendable {
         writeCoreConfig()
     }
 
-    /// Starts the built-in engine when Local AI uses it (index, prep). No-op otherwise.
+    /// Starts the built-in engine when Local AI uses it (index, prep). No-op otherwise. Waits up to a second for the
+    /// server to answer (`ping`) and checks the model files: never on the main thread (`ensureInBackground`).
     func ensure() { if embedded { start() } }
 
+    /// PB-164 (fix round 11, owner 03.12): the same start from the main thread (the index's tick, a hold that ends).
+    /// One serial queue, so two starts never race over `process`; the main thread does not wait for the answer.
+    static let startQueue = DispatchQueue(label: "pacenote.localai.start", qos: .utility)
+    func ensureInBackground() { Self.startQueue.async { self.ensure() } }
+
     var arguments: [String] {
-        // 0.16.2: 2 threads (was 4) and utility QoS, so background indexing no longer takes four cores for hours;
-        // a live line is short and the indexer is paused during a call. Defaults key `embedThreads` overrides.
+        // 0.16.2: 2 threads (was 4). PB-166: the server takes its threads, the background band and low-priority IO from
+        // rules/index.yaml > gentle > embed_server itself, whoever starts it; defaults key `embedThreads` (> 0) overrides.
         let threads = UserDefaults.standard.integer(forKey: "embedThreads")
-        return ["-m", "livetips_m0.embed_server", "--model-dir", modelDir, "--port", String(Self.builtinPort),
-                "--threads", String(threads > 0 ? threads : Self.defaultThreads), "--idle-exit", String(max(0, idleExit))]
+        return ["-m", "livetips_m0.embed_server", "--model-dir", modelDir, "--port", String(Self.builtinPort)]
+            + (threads > 0 ? ["--threads", String(threads)] : []) + ["--idle-exit", String(max(0, idleExit))]
+    }
+
+    /// PB-166: the server's band. Interactive while a call, a preparation or a Meeting Sheet build needs it, background
+    /// otherwise. Never wakes a sleeping server (one started later begins in the background band and IndexService
+    /// sends this again within 15 s while a hold lasts).
+    func setInteractive(_ on: Bool) {
+        guard embedded else { return }
+        let url = Self.builtinURL + "/api/priority?mode=" + (on ? "interactive" : "background")
+        DispatchQueue.global(qos: .utility).async { _ = Self.get(url) }
     }
 
     func start() {
@@ -61,6 +75,8 @@ final class LocalAIService: @unchecked Sendable {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: c.engine.sidecarPython)
         p.arguments = arguments
+        // PB-166: stays utility at spawn; the server puts itself in the background band and leaves it during a call or a
+        // preparation (/api/priority), which a background spawn could pin
         p.qualityOfService = .utility
         p.currentDirectoryURL = URL(fileURLWithPath: c.engine.sidecarDir)
         var env = ProcessInfo.processInfo.environment
@@ -112,7 +128,7 @@ final class LocalAIService: @unchecked Sendable {
         keepAlive = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             guard let self else { return }
             DispatchQueue.global(qos: .utility).async {
-                if !Self.get(Self.builtinURL + "/api/keepalive") { DispatchQueue.main.async { self.ensure() } }
+                if !Self.get(Self.builtinURL + "/api/keepalive") { self.ensureInBackground() }     // PB-164: started off the main thread, as at a call start
             }
         }
     }

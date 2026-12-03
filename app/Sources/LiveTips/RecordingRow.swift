@@ -6,13 +6,19 @@ import LiveTipsCore
 /// Found by itself from the transcript's name (<project>/video/<stem>.recording.json).
 struct RecordingRow: View {
     let file: String
+    @ObservedObject private var page: CallPageModel
     @ObservedObject private var drive = DriveRecordings.shared
     @ObservedObject private var rec = CallRecorder.shared
     @State private var tick = 0
 
+    init(file: String) {
+        self.file = file
+        _page = ObservedObject(wrappedValue: CallPageModel.of(file))
+    }
+
     var body: some View {
         let _ = tick
-        if let meta = RecordingMeta.load(RecordingFiles.metaPath(transcript: file)), !meta.parts.isEmpty {
+        if let meta = page.recordingMeta, !meta.parts.isEmpty {
             let folder = RecordingFiles.folder(transcript: file)
             let paths = meta.parts.map { (folder as NSString).appendingPathComponent($0.file) }
             let uploading = drive.isUploading(file)
@@ -26,7 +32,14 @@ struct RecordingRow: View {
             PageStatusLine(key: L("rec.page.title"), kind: problem == nil ? .ready : .notReady,
                            value: problem.map { _ in L("rec.line.notUploaded") } ?? summary(meta),
                            sub: problem ?? (drive.progress[file] ?? "")) {
-                PageLineLink(L("rec.page.play")) { if let p = paths.first(where: { FileManager.default.fileExists(atPath: $0) }) { NSWorkspace.shared.open(URL(fileURLWithPath: p)) } }
+                PageLineLink(L("rec.page.play")) {
+                    let candidates = paths
+                    BackgroundIO.workQueue.async {
+                        if let p = candidates.first(where: { FileManager.default.fileExists(atPath: $0) }) {
+                            DispatchQueue.main.async { NSWorkspace.shared.open(URL(fileURLWithPath: p)) }
+                        }
+                    }
+                }
                 PageLineLink(L("home.recent.finder")) { NSWorkspace.shared.activateFileViewerSelecting(paths.map { URL(fileURLWithPath: $0) }) }
                 if let l = link { PageLineLink(L("rec.page.openDrive")) { MeetingLauncher.shared.openGoogle(l, account: linkAccount) } }
                 if let l = drive.transcriptLink(file) { PageLineLink(L("rec.page.openTranscript")) { MeetingLauncher.shared.openGoogle(l, account: drive.transcriptAccount(file)) } }
@@ -39,13 +52,13 @@ struct RecordingRow: View {
                         .help(drive.account.map { L("rec.page.uploadTo", ["email": $0]) } ?? L("rec.drive.noAccount"))
                 }
             }
-            .onReceive(drive.objectWillChange) { _ in DispatchQueue.main.async { tick += 1 } }
+            .onReceive(drive.objectWillChange) { _ in DispatchQueue.main.async { tick += 1; page.reload() } }
         } else if let l = drive.transcriptLink(file) {
             // 0.11.0 (B7b): a call without a recording whose transcript is in Drive ("For every call").
             PageStatusLine(key: L("rec.page.title"), kind: .neutral, value: L("rec.page.transcriptInDrive")) {
                 PageLineLink(L("rec.page.openTranscript")) { MeetingLauncher.shared.openGoogle(l, account: drive.transcriptAccount(file)) }
             }
-            .onReceive(drive.objectWillChange) { _ in DispatchQueue.main.async { tick += 1 } }
+            .onReceive(drive.objectWillChange) { _ in DispatchQueue.main.async { tick += 1; page.reload() } }
         }
     }
 

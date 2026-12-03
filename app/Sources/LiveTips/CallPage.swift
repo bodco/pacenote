@@ -11,11 +11,142 @@ enum CallPageWindow {
     static func show(file: String) { HomeNav.shared.open(.call(file)) }
 }
 
+/// Background-loaded data model for a held call page so switching between calls and redrawing tabs never touches disk on the main thread.
+@MainActor
+final class CallPageModel: ObservableObject {
+    private static var cache: [String: CallPageModel] = [:]
+    private static var order: [String] = []
+
+    static func of(_ file: String) -> CallPageModel {
+        if let m = cache[file] { return m }
+        let m = CallPageModel(file: file)
+        cache[file] = m
+        order.append(file)
+        if order.count > 40 {
+            let drop = order.removeFirst()
+            cache.removeValue(forKey: drop)
+        }
+        return m
+    }
+
+    let file: String
+    @Published private(set) var loaded = false
+    @Published private(set) var outcome = CallOutcome()
+    @Published private(set) var agenda: [(text: String, state: String)] = []
+    @Published private(set) var meeting: MeetingNotes.Notes?
+    @Published private(set) var lists = CallLists.Lists()
+    @Published private(set) var inShort: [String] = []
+    @Published private(set) var topics: [CallNotes.Topic] = []
+    @Published private(set) var nextCall: [String] = []
+    @Published private(set) var hasNotesFile = false
+    @Published private(set) var notesStale = false
+    @Published private(set) var hasSales = false
+    @Published private(set) var salesBadge = ""
+    @Published private(set) var salesData: [String: Any]?
+    @Published private(set) var recordingMeta: RecordingMeta?
+    @Published private(set) var followUpLanguage = CallLanguage.defaultCode
+    @Published private(set) var notionLinks: [String: [String: [String: String]]] = [:]
+
+    private var seq = 0
+    private var agendaWrite = 0
+    private var savingAgenda = false
+
+    init(file: String) {
+        self.file = file
+        reload()
+    }
+
+    func notionURL(_ kind: String, _ text: String) -> String? {
+        notionLinks[kind]?[NotionCallLinks.norm(text)].map { $0["url"] ?? "" }
+    }
+
+    func saveAgenda(_ items: [(text: String, state: String)], done: @escaping @MainActor () -> Void) {
+        agendaWrite += 1
+        let write = agendaWrite, path = file
+        savingAgenda = true
+        agenda = items
+        BackgroundIO.saveQueue.async {
+            let saved = CallPageEdit.saveAgenda(file: path, items: items)
+            DispatchQueue.main.async {
+                if self.agendaWrite == write {
+                    self.savingAgenda = false
+                    self.reload()
+                }
+                if saved { done() }
+            }
+        }
+    }
+
+    /// `timed`: the page was just opened (a switch); the time until its data shows goes to app.log (SwitchTiming).
+    func reload(timed: Bool = false) {
+        seq += 1
+        let mySeq = seq
+        let path = file
+        let appeared = ProcessInfo.processInfo.systemUptime, changed = HomeNav.shared.changedAt
+        if timed && loaded {          // reopened: the data is on screen with the first frame
+            AppLog.app(SwitchTiming.line(ms: SwitchTiming.ms(changed: changed, appeared: appeared, shown: appeared), cached: true))
+        }
+        let logFirst = timed && !loaded
+        BackgroundIO.workQueue.async { [weak self] in
+            let outcome = CallOutcome.read(transcript: path) ?? CallOutcome()
+            let agenda = StartCallModel.agenda(transcript: path)
+            let meeting = CallNotes.meeting(path)
+            let lists = CallLists.read(transcript: path)
+            let inShort = CallNotes.inShort(path)
+            let topics = CallNotes.topics(path)
+            let nextCall = CallNotes.nextCall(path)
+            let hasNotesFile = FileManager.default.fileExists(atPath: CallNotes.path(path))
+            let notesStale = NotesRewrite.stale(path)
+            let stem = path.hasSuffix(".md") ? String(path.dropLast(3)) : path
+            let salesPath = CallLayout.sidecar(stem, ".sales.json")
+            let hasSales = FileManager.default.fileExists(atPath: salesPath)
+            let salesData = hasSales ? SalesFile.load(path) : nil
+            let salesBadge: String = {
+                guard let d = salesData, let crit = d["criteria"] as? [[String: Any]], !crit.isEmpty else { return "" }
+                let known = crit.filter { ($0["state"] as? String) == "known" }.count
+                return "\(known)/\(crit.count)"
+            }()
+            let recMeta = RecordingMeta.load(RecordingFiles.metaPath(transcript: path))
+            let transcriptText = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
+            let fuLang = CallLanguage.outputLanguage(transcript: path, text: transcriptText)
+            let nLinks = NotionCallLinks.all(path)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, self.seq == mySeq else { return }
+                    self.outcome = outcome
+                    if !self.savingAgenda { self.agenda = agenda }
+                    self.meeting = meeting
+                    self.lists = lists
+                    self.inShort = inShort
+                    self.topics = topics
+                    self.nextCall = nextCall
+                    self.hasNotesFile = hasNotesFile
+                    self.notesStale = notesStale
+                    self.hasSales = hasSales
+                    self.salesBadge = salesBadge
+                    self.salesData = salesData
+                    self.recordingMeta = recMeta
+                    self.followUpLanguage = fuLang
+                    self.notionLinks = nLinks
+                    self.loaded = true
+                    if logFirst {
+                        let shown = ProcessInfo.processInfo.systemUptime
+                        AppLog.app(SwitchTiming.line(ms: SwitchTiming.ms(changed: changed, appeared: appeared, shown: shown), cached: false))
+                    }
+                }
+            }
+        }
+    }
+}
+
 struct CallPageView: View {
     let file: String
+    @ObservedObject var page: CallPageModel
     @ObservedObject var register = Register.shared
     @ObservedObject var history = CallHistory.shared
     @ObservedObject var sync: CallPageSync
+    @ObservedObject private var serverSync = CallSyncService.shared
+    @ObservedObject private var regStore = ProjectRegistryStore.shared
     @State private var note = ""
     @State private var added: [String: String] = [:]     // risk text -> its Notion page URL ("" when none came back)
     @State private var tick = 0
@@ -45,6 +176,7 @@ struct CallPageView: View {
 
     init(file: String) {
         self.file = file
+        _page = ObservedObject(wrappedValue: CallPageModel.of(file))
         _sync = ObservedObject(wrappedValue: CallPageSync.of(file))
         _tab = State(initialValue: Self.shotTab ?? "summary")
         _exportOpen = State(initialValue: Self.shotExport)
@@ -88,8 +220,8 @@ struct CallPageView: View {
 
     var body: some View {
         Group {
-        let o = CallOutcome.read(transcript: file) ?? CallOutcome()
-        let agenda = StartCallModel.agenda(transcript: file)
+        let o = page.outcome
+        let agenda = page.agenda
         let pw = PyTool.project(of: file)
         let proj = pw.project, ws = pw.workspace
         // 0.25 (R2, boards CP, CT, SL): the bar stays, the page scrolls under it; everything is flat sections
@@ -142,10 +274,14 @@ struct CallPageView: View {
                 })
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: CallReassignService.changed)) { _ in tick += 1 }   // 0.10.1 (A3)
+        .onReceive(NotificationCenter.default.publisher(for: CallReassignService.changed)) { _ in tick += 1; page.reload() }   // 0.10.1 (A3)
         .onChange(of: seriesPicking) { if !seriesPicking { tick += 1 } }      // PB-109: the series' count after the picker
-        .onReceive(NotificationCenter.default.publisher(for: NotesRewrite.finished)) { n in if (n.object as? String) == file { tick += 1 } }
+        .onReceive(NotificationCenter.default.publisher(for: NotesRewrite.finished)) { n in if (n.object as? String) == file { tick += 1; page.reload() } }
+        .onChange(of: tick) { page.reload() }
+        .onChange(of: links.n) { page.reload() }
+        .onChange(of: file) { page.reload(timed: true) }     // PB-164: a page view reused for another call times it too
         .onAppear {
+            page.reload(timed: true)          // PB-164: the switch timing line (acceptance 6)
             DriveRecordings.shared.syncTranscript(file, create: false)   // 0.11.0 (B7b): a changed transcript in Drive
             CallSyncService.shared.sync(file)                            // 0.12.0 (B8b): changed notes to the server
             takeFollowUp()
@@ -178,7 +314,7 @@ struct CallPageView: View {
     /// written from on the right.
     @ViewBuilder private func followUpTab(_ o: CallOutcome) -> some View {
         let people = attendees
-        let lang = FollowUpWindow.language(of: file)
+        let lang = page.followUpLanguage
         let langName = Locale(identifier: L10n.lang == "uk" ? "uk_UA" : "en_US").localizedString(forLanguageCode: lang)?.capitalized ?? lang
         PageColumns(side: 320) {
             FollowUpView(file: file, page: true)
@@ -251,10 +387,10 @@ struct CallPageView: View {
 
     /// The state of the call after the title (board TAG): ended and how it was recorded, transcript only, or not synced.
     private func callTag(_ o: CallOutcome) -> (HomeTag, String) {
-        let notes = CallNotes.meeting(file).map { !$0.isEmpty } ?? false
+        let notes = page.meeting.map { !$0.isEmpty } ?? false
         if !notes && o.isEmpty { return (.notReady, L("page.tag.transcriptOnly")) }
         if case .failed = sync.state { return (.notReady, L("page.tag.notSynced")) }
-        if let m = RecordingMeta.load(RecordingFiles.metaPath(transcript: file)), !m.parts.isEmpty {
+        if let m = page.recordingMeta, !m.parts.isEmpty {
             return (.ready, L(m.parts.contains { $0.kind == "video" } ? "page.tag.screen" : "page.tag.sound"))
         }
         return (.ready, L("page.tag.ended"))
@@ -323,7 +459,7 @@ struct CallPageView: View {
     /// the other sections: the criterion's state is a chip (a click moves it on), what is known and the next step are
     /// edited in place; an objection's menu has Save as answer card. Changes go to the Notion page's Sales heading.
     @ViewBuilder private func salesSection(_ root: String) -> some View {
-        if let d = SalesFile.load(file) {
+        if let d = page.salesData {
             let crit = (d["criteria"] as? [[String: Any]]) ?? []
             let objections = ((d["objections"] as? [Any]) ?? []).map { o -> [String: Any] in (o as? [String: Any]) ?? ["what": (o as? String) ?? ""] }
             let next = (d["next_step"] as? [String: Any]) ?? ["what": (d["next_step"] as? String) ?? ""]
@@ -507,7 +643,7 @@ struct CallPageView: View {
 
     // MARK: 0.9.0 tabs
 
-    private var hasSales: Bool { FileManager.default.fileExists(atPath: CallLayout.sidecar((file.hasSuffix(".md") ? String(file.dropLast(3)) : file), ".sales.json")) }
+    private var hasSales: Bool { page.hasSales }
 
     /// Decisions of the call: the call picture's, else the "## Decisions" of the notes (the follow-up email reads those too).
     /// 0.12.1: a line that only says there are none ("Жодних рішень не приймалося.") is not a decision, so the tab no
@@ -523,13 +659,7 @@ struct CallPageView: View {
     }
 
     /// "2/4": the criteria of the sales method known so far (board SL).
-    private var salesBadge: String {
-        guard let d = SalesFile.load(file) else { return "" }
-        let crit = (d["criteria"] as? [[String: Any]]) ?? []
-        guard !crit.isEmpty else { return "" }
-        let known = crit.filter { ($0["state"] as? String) == "known" }.count
-        return "\(known)/\(crit.count)"
-    }
+    private var salesBadge: String { page.salesBadge }
 
     /// 2026-11-05 (redesign): the counts are badges on the tabs, not part of the name.
     private func tabCounts(_ o: CallOutcome) -> [String: Int] {
@@ -547,11 +677,11 @@ struct CallPageView: View {
     /// Theme pass stage 2 (prototype "After the call"): Decisions with who made them, Next steps with the owner and the
     /// date, Risks on the left; the follow-up card, In short and Topics on the right.
     @ViewBuilder private func meetingTab(_ o: CallOutcome) -> some View {
-        if !(CallEngine.shared.isRunning && CallEngine.shared.lastFile == file) && NotesRewrite.stale(file) {
+        if !(CallEngine.shared.isRunning && CallEngine.shared.lastFile == file) && page.notesStale {
             NotesStaleBar(file: file).padding(.bottom, 20)     // 0.26.2 (B3): the speakers changed after these notes
         }
-        if let m = CallNotes.meeting(file), !m.isEmpty {
-            let lists = CallLists.read(transcript: file)
+        if let m = page.meeting, !m.isEmpty {
+            let lists = page.lists
             PageColumns(side: 380) {
                 VStack(alignment: .leading, spacing: 26) { summaryLists(m, lists) }
             } right: {
@@ -751,8 +881,8 @@ struct CallPageView: View {
 
     /// No notes yet (board CT row 7): what this call has, and one button that writes the notes from the transcript.
     @ViewBuilder private func noNotes(_ o: CallOutcome) -> some View {
-        let hasNotes = FileManager.default.fileExists(atPath: CallNotes.path(file))
-        let rec = RecordingMeta.load(RecordingFiles.metaPath(transcript: file))
+        let hasNotes = page.hasNotesFile
+        let rec = page.recordingMeta
         let mins = record?.minutes.map { L("call.page.minutes", ["n": "\(max(1, Int($0.rounded())))"]) } ?? ""
         PageColumns(side: 360) {
             VStack(alignment: .leading, spacing: 12) {
@@ -867,7 +997,7 @@ struct CallPageView: View {
     }
 
     @ViewBuilder private func summaryMain(_ o: CallOutcome, _ agenda: [(text: String, state: String)]) -> some View {
-        let short = CallNotes.inShort(file), topics = CallNotes.topics(file)
+        let short = page.inShort, topics = page.topics
         PageCard(spacing: 0) {
             if short.isEmpty && topics.isEmpty {
                 Text(o.line.isEmpty ? L("home.noNotes") : o.line).font(PN.Font.body).foregroundStyle(PN.C.text2)
@@ -947,7 +1077,7 @@ struct CallPageView: View {
     }
 
     @ViewBuilder private func summarySide(_ o: CallOutcome, _ agenda: [(text: String, state: String)]) -> some View {
-        let next = CallNotes.nextCall(file)
+        let next = page.nextCall
         VStack(alignment: .leading, spacing: 24) {
             if !next.isEmpty {
                 PageCard(tint: PN.C.accent) {
@@ -1023,12 +1153,12 @@ struct CallPageView: View {
                 Button(L("home.recent.finder")) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: file)]) }
                 Button(L("reassign.menu")) { reassigning = true }       // 0.10.1 (A3)
                 // 0.12.0 (B8b): one call kept off the server in a project that syncs
-                if CallSyncService.shared.project(for: file) != nil {
-                    let skipped = CallSync.State.load(CallSync.statePath(transcript: file))?.skip ?? false
-                    Button(L(skipped ? "sync.call.allow" : "sync.call.skip")) { CallSyncService.shared.setSkip(!skipped, transcript: file) }
+                if serverSync.project(for: file) != nil {
+                    let skipped = serverSync.isSkipped(file)
+                    Button(L(skipped ? "sync.call.allow" : "sync.call.skip")) { serverSync.setSkip(!skipped, transcript: file) }
                 }
                 // 0.12.1 (B8): remove the server's copy of this call; the files on this Mac stay
-                if CallSyncService.shared.canDelete(file) {
+                if serverSync.canDelete(file) {
                     Button(L("sync.call.delete")) { confirmServerDelete = true }
                 }
                 Button(L("call.page.transcript")) { TranscriptWindow.show(file: file) }
@@ -1067,7 +1197,10 @@ struct CallPageView: View {
 
     /// Every change: EditLog and the usage log as other PM edits, a redraw, and the Notion sync 2 s later.
     private func changed(_ section: String) {
-        EditLog.add(kind: "call_page_edit", title: Self.title(file), project: record?.project ?? "", file: file)
+        let title = Self.title(file), project = record?.project ?? "", file = file
+        BackgroundIO.saveQueue.async {
+            EditLog.add(kind: "call_page_edit", title: title, project: project, file: file)
+        }
         UsageLog.log("call_page_edited", ["section": section])
         tick += 1
         sync.changed(section)
@@ -1245,7 +1378,9 @@ struct CallPageView: View {
 
     /// 0.8.7 (E3): the agenda; the state is a chip on the right, a click moves it on and saves a new agenda line.
     @ViewBuilder private func agendaSection(_ agenda: [(text: String, state: String)]) -> some View {
-        let save: ([(text: String, state: String)]) -> Void = { CallPageEdit.saveAgenda(file: file, items: $0); changed("agenda") }
+        let save: ([(text: String, state: String)]) -> Void = { items in
+            page.saveAgenda(items) { changed("agenda") }
+        }
         VStack(alignment: .leading, spacing: 2) {
             let done = agenda.filter { $0.state == "done" }.count
             heading(L("call.page.agenda"), L("page.agenda.progress", ["done": "\(done)", "n": "\(agenda.count)"]))
@@ -1287,7 +1422,7 @@ struct CallPageView: View {
             let _ = links.n
             if o.risks.isEmpty { PageEmpty(icon: "exclamationmark.triangle", title: L("page.empty.risks"), text: L("page.empty.risks.body")) }
             ForEach(Array(o.risks.enumerated()), id: \.offset) { i, r in
-                let known = added[r] ?? NotionCallLinks.url(file, "risks", r)     // 0.8.8: kept next to the call
+                let known = added[r] ?? page.notionURL("risks", r)     // 0.8.8: kept next to the call
                 let inRegister = known != nil
                 let addAction = PageRowAction(title: L("risk.add"), icon: "exclamationmark.shield", enabled: hasDB, note: L("risk.noDB"),
                                               run: { _ in addRisk(r, proj) })
@@ -1323,7 +1458,7 @@ struct CallPageView: View {
         let _ = links.n
         let decs = decisions(o)
         let by = decs.indices.map { $0 < o.decisionBy.count ? o.decisionBy[$0] : "" }   // theme pass stage 2: who decided
-        let pending = decs.filter { NotionCallLinks.url(file, "decisions", $0) == nil }
+        let pending = decs.filter { page.notionURL("decisions", $0) == nil }
         let set: ([String], [String]) -> Void = { saveLists(o, decisions: $0, owners: $1, section: "decisions") }
         let root = cardRoot(proj, ws)
         PageCard(spacing: 2) {
@@ -1341,7 +1476,7 @@ struct CallPageView: View {
                 }
             }
             ForEach(Array(decs.enumerated()), id: \.offset) { i, d in
-                let url = NotionCallLinks.url(file, "decisions", d)
+                let url = page.notionURL("decisions", d)
                 let add = PageRowAction(title: L("dec.add"), icon: "checkmark.seal", enabled: hasDB && !adding.contains(d), note: reason,
                                         run: { _ in addDecisions([d], proj, owners: o) })
                 EditableRow(text: d, copy: d,
@@ -1483,7 +1618,11 @@ struct CallConsentLine: View {
     var body: some View {
         let ok = state.mode == .said || state.mode == .posted
         PageStatusLine(key: L("consent.line.key"), kind: ok ? .ready : .neutral, value: value)
-            .onAppear { state = CallConsent.read(transcript: file) }
+            .task(id: file) {
+                let path = file
+                let loaded = await Task.detached(priority: .utility) { CallConsent.read(transcript: path) }.value
+                state = loaded
+            }
     }
 }
 
@@ -1524,6 +1663,7 @@ struct TranscriptView: View {
     @State private var saidBy: String? = nil     // the line (hh:mm:ss) being given to someone typed by hand
     @State private var typed = ""
     @State private var notesWritten: Date? = nil
+    @State private var nothingReason: String? = nil
     @Environment(\.pnTheme) private var t
 
     private var lines: [CallSpeakers.Line] { sp.lines }
@@ -1623,7 +1763,7 @@ struct TranscriptView: View {
                         }
                         if lines.isEmpty {
                             // 0.24.1 (F6): a call with no line says "Nothing was recorded" and why
-                            if let why = NothingRecordedNote.reason(file) {
+                            if let why = nothingReason {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(L("transcript.nothing.title")).font(PN.Font.body.weight(.semibold)).foregroundStyle(PN.C.text)
                                     Text(L("transcript.nothing.\(why)")).font(PN.Font.caption).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
@@ -1752,20 +1892,31 @@ struct TranscriptView: View {
     }
 
     private func load() {
-        let md = (try? String(contentsOfFile: file, encoding: .utf8)) ?? ""
-        func json(_ suffix: String) -> [String: Any]? {
-            FileManager.default.contents(atPath: CallLayout.sidecar(of: file, suffix))
-                .flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
+        let path = file
+        BackgroundIO.workQueue.async {
+            let md = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
+            func json(_ suffix: String) -> [String: Any]? {
+                FileManager.default.contents(atPath: CallLayout.sidecar(of: path, suffix))
+                    .flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
+            }
+            let parsed = CallSpeakers.parse(md: md, snapshot: json(".speakers.json"), voicesFile: json(".voices.json"), me: PyTool.meLabel)
+            let written = (try? FileManager.default.attributesOfItem(atPath: CallNotes.path(path)))?[.modificationDate] as? Date
+            let reason = parsed.lines.isEmpty ? NothingRecordedNote.reason(path) : nil
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    sp = parsed
+                    notesWritten = written
+                    nothingReason = reason
+                    if let w = who, !lines.contains(where: { key($0) == w }) { who = nil }   // a merged speaker's chip is gone
+                }
+            }
         }
-        sp = CallSpeakers.parse(md: md, snapshot: json(".speakers.json"), voicesFile: json(".voices.json"), me: PyTool.meLabel)
-        notesWritten = (try? FileManager.default.attributesOfItem(atPath: CallNotes.path(file)))?[.modificationDate] as? Date
-        if let w = who, !lines.contains(where: { key($0) == w }) { who = nil }   // a merged speaker's chip is gone
     }
 
     /// One change through src/fromfile.py edit (the same names logic as Transcribe), then the page reads it back.
     private func apply(_ e: CallSpeakers.Edit) {
         guard canEdit, !busy else { return }
-        let c = AppConfig.load(from: AppPaths.config)
+        let c = AppConfigStore.shared.config
         let root = CallEngine.shared.appRoot
         let pw = PyTool.project(of: file)
         let args = [(root as NSString).appendingPathComponent("src/fromfile.py"), "edit", "--md", file,
@@ -1842,6 +1993,7 @@ struct FollowUpView: View {
     @State private var offeredLanguage: String?
     @State private var showLanguageOffer = false
     @State private var confirmRewrite = false
+    @State private var lessons = 0
     @Environment(\.pnTheme) private var t
 
     init(file: String, page: Bool = false) { self.file = file; self.page = page; self.model = FollowUpModel.of(file) }
@@ -1851,6 +2003,10 @@ struct FollowUpView: View {
             if page { pageBody } else { panelBody }
         }
         .onAppear {
+            BackgroundIO.workQueue.async {
+                let count = Learning.standing(EditLog.all(), kinds: ["followup_instruction", "followup_edit"]).count
+                DispatchQueue.main.async { MainActor.assumeIsolated { lessons = count } }
+            }
             guard !model.busy, !model.hasDraft else { return }
             if let language = model.languageOffer {
                 offeredLanguage = language
@@ -1871,8 +2027,6 @@ struct FollowUpView: View {
         }
         .onDisappear { model.logHandEdits() }
     }
-
-    private var lessons: Int { Learning.standing(EditLog.all(), kinds: ["followup_instruction", "followup_edit"]).count }
 
     private var pageBody: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -1920,8 +2074,7 @@ struct FollowUpView: View {
                 HStack(spacing: 8) { PNSpinner(size: 16); Text(L("followup.writing")).foregroundStyle(PN.C.text2) }
             }
             if !model.error.isEmpty { Text(model.error).font(PN.Font.caption).foregroundStyle(PN.C.danger) }
-            let n = Learning.standing(EditLog.all(), kinds: ["followup_instruction", "followup_edit"]).count
-            if n > 0 && model.body.isEmpty { Text(L("after.lessons", ["n": "\(n)"])).font(PN.Font.caption).foregroundStyle(PN.C.text3) }
+            if lessons > 0 && model.body.isEmpty { Text(L("after.lessons", ["n": "\(lessons)"])).font(PN.Font.caption).foregroundStyle(PN.C.text3) }
             if !model.body.isEmpty || !model.subject.isEmpty {
                 Text(L("followup.subject")).font(PN.Font.caption.weight(.semibold)).foregroundStyle(PN.C.text3)
                 TextField("", text: $model.subject).textFieldStyle(.roundedBorder).labelsHidden().disabled(model.busy)

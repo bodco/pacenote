@@ -2,7 +2,7 @@
 """Compare Whisper models on one recording (run it in Terminal on the Mac).
 
 Usage:
-  ~/work/Tools/live-transcriber/.venv/bin/python bin/bench.py SAMPLE [--models REPO ...] [--lang uk] [--prompt "..."]
+  ~/code/Tools/live-transcriber/.venv/bin/python bin/bench.py SAMPLE [--models REPO ...] [--lang uk] [--prompt "..."]
 
 SAMPLE is any audio file ffmpeg can read (m4a, wav, mp3). A 2-3 minute clip of a real call is enough.
 Each model transcribes the whole file once with the same settings the live recorder uses. For every

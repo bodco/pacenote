@@ -48,7 +48,7 @@ final class TranscribeModel: ObservableObject {
     private var waitTimer: Timer?
     let player = AVPlayer()
 
-    var cfg: AppConfig { AppConfig.load(from: AppPaths.config) }
+    var cfg: AppConfig { AppConfigStore.shared.config }
     var appRoot: String { CallEngine.shared.appRoot }
     var python: String { cfg.engine.python }
 
@@ -69,9 +69,12 @@ final class TranscribeModel: ObservableObject {
         if langs.isEmpty { langs = [cfg.uiLanguage == "en" ? "en" : "uk"] }
     }
 
+    /// Review round 10, finding 4: the recorder's state and a start in progress are read in memory at once; the polled
+    /// status (up to one 2 s tick old) adds a recorder this app does not own.
     var duringCall: Bool {
-        let st = EngineStatus.load(path: CallEngine.shared.statusPath)
-        return CallEngine.shared.isRunning || ["recording", "standby", "loading_model"].contains(st.state)
+        CallLiveState.blocksTranscribe(engineRunning: CallEngine.shared.isRunning,
+                                       startPending: CallStartState.shared.starting != nil,
+                                       polledLive: LiveStatusStore.shared.isLive)
     }
 
     func start() {
@@ -99,18 +102,21 @@ final class TranscribeModel: ObservableObject {
         if phase == .running || phase == .waiting { phase = .input }
     }
 
-    private var workDir: URL {
-        let d = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Pacenote/transcribe")
-        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
-        return d
+    private nonisolated static var workDirPath: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Pacenote/transcribe")
     }
 
     private func run() {
         phase = .running; stage = 0; doneS = 0; totalS = 0; soFar = []; started = Date(); note = ""
         UsageLog.log("transcribe_run", ["source": link.trimmingCharacters(in: .whitespaces).isEmpty ? "file" : "link"])
         work = Task {
-            let job = workDir.appendingPathComponent(UUID().uuidString)
-            try? FileManager.default.createDirectory(at: job, withIntermediateDirectories: true)
+            let job = await Task.detached(priority: .userInitiated) { () -> URL in
+                let d = Self.workDirPath
+                try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+                let j = d.appendingPathComponent(UUID().uuidString)
+                try? FileManager.default.createDirectory(at: j, withIntermediateDirectories: true)
+                return j
+            }.value
             do {
                 var src = file
                 sourceKind = file == nil ? "link" : "file"
@@ -130,20 +136,25 @@ final class TranscribeModel: ObservableObject {
                 }
                 guard let input = src else { return }
                 if title.isEmpty { title = input.deletingPathExtension().lastPathComponent }
-                if date == nil, sourceKind == "file" { date = (try? input.resourceValues(forKeys: [.creationDateKey]))?.creationDate }
+                if date == nil, sourceKind == "file" {
+                    date = await Task.detached(priority: .utility) {
+                        (try? input.resourceValues(forKeys: [.creationDateKey]))?.creationDate
+                    }.value
+                }
                 stage = 1                                              // 2. preparing the audio (AVFoundation, no ffmpeg)
                 let wav = job.appendingPathComponent("audio.wav")
                 totalS = try await Self.decode(input, to: wav)
                 let m4a = job.appendingPathComponent("audio.m4a")
                 try? await Self.exportM4A(wav, to: m4a)
-                audio = FileManager.default.fileExists(atPath: m4a.path) ? m4a : wav
+                let hasM4A = await Task.detached(priority: .utility) { FileManager.default.fileExists(atPath: m4a.path) }.value
+                audio = hasM4A ? m4a : wav
                 stage = 2                                              // 3. transcribing, 4. telling the voices apart
                 let out = job.appendingPathComponent(StartCallModel.slugify(title) + ".md")
                 var args = [(appRoot as NSString).appendingPathComponent("src/transcriber.py"), "--from-file", wav.path, "--out", out.path,
                             "--langs", langs.joined(separator: "+"), "--title", title, "--source", sourceKind, "--source-ref", sourceRef,
                             "--ui-lang", cfg.uiLanguage, "--when", Self.stamp.string(from: date ?? Date())]
                 if people > 0 { args += ["--speakers", "\(people)"] }
-                let reg = ProjectRegistry.load(from: AppPaths.projects)
+                let reg = ProjectRegistryStore.shared.registry
                 if target.hasPrefix("project:"), let p = reg.projects.first(where: { "project:" + $0.slug == target }) {
                     args += ["--slug", p.slug, "--people", p.people.map(\.name).joined(separator: ","), "--workspace", p.workspace]
                 } else if target.hasPrefix("workspace:") {
@@ -168,10 +179,18 @@ final class TranscribeModel: ObservableObject {
                     }
                 }
                 guard rc == 0, final["stage"] as? String == "done" else { throw Self.err((final["error"] as? String) ?? L("tr.failed")) }
-                try? FileManager.default.removeItem(at: wav)           // rules/transcribe.yaml > files
-                if sourceKind == "link" { try? FileManager.default.removeItem(at: input) }
+                let isLink = sourceKind == "link"
+                await Task.detached(priority: .utility) {
+                    try? FileManager.default.removeItem(at: wav)
+                    if isLink { try? FileManager.default.removeItem(at: input) }
+                }.value
                 md = out
-                load()
+                // PB-164 (fix round 5): the result opens only on a transcript that was read; a cancel or a reset
+                // during the read does not land on it
+                let read = await load()
+                try Task.checkCancellation()
+                guard md == out else { pruneCache(); return }
+                guard read else { throw Self.err(L("tr.failed")) }
                 phase = .result
                 // S5: perf transcribe_minute, the wall time per minute of sound (the whole run, download and speakers included)
                 let audioMin = stage >= 2 ? totalS / 60 : 0, ms = Date().timeIntervalSince(started) * 1000
@@ -189,12 +208,15 @@ final class TranscribeModel: ObservableObject {
         }
     }
 
-    /// Cached results (no project) are kept 7 days.
+    /// Cached results (no project) are kept 7 days (runs off the main thread).
     private func pruneCache() {
-        let fm = FileManager.default
-        for d in (try? fm.contentsOfDirectory(at: workDir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] {
-            if let m = (try? d.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate, Date().timeIntervalSince(m) > 7 * 86400 {
-                try? fm.removeItem(at: d)
+        Task.detached(priority: .utility) {
+            let fm = FileManager.default
+            let dir = Self.workDirPath
+            for d in (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] {
+                if let m = (try? d.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate, Date().timeIntervalSince(m) > 7 * 86400 {
+                    try? fm.removeItem(at: d)
+                }
             }
         }
     }
@@ -213,6 +235,9 @@ final class TranscribeModel: ObservableObject {
 
     /// A process whose stdout lines arrive on the main actor; Stop terminates it.
     private func runLines(_ exe: String, _ args: [String], onLine: @escaping (String) -> Void) async -> Int32 {
+        let logPath = (appRoot as NSString).appendingPathComponent("logs/transcribe.log")
+        let log = await Task.detached(priority: .utility) { FileHandle.forAppending(path: logPath) }.value
+        guard !Task.isCancelled else { return -1 }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: exe)
         p.arguments = args
@@ -223,7 +248,7 @@ final class TranscribeModel: ObservableObject {
         p.environment = env
         let out = Pipe()
         p.standardOutput = out
-        p.standardError = FileHandle.forAppending(path: (appRoot as NSString).appendingPathComponent("logs/transcribe.log"))
+        p.standardError = log
         proc = p
         return await withCheckedContinuation { cont in
             var buf = Data()
@@ -298,30 +323,54 @@ final class TranscribeModel: ObservableObject {
 
     // MARK: the result
 
-    static let tagged = try! NSRegularExpression(pattern: "^\\[(\\d\\d:\\d\\d:\\d\\d)\\] (.+?) \\[(S\\d+)\\] \\((\\w+)\\): (.*)$")
+    nonisolated static let tagged = try! NSRegularExpression(pattern: "^\\[(\\d\\d:\\d\\d:\\d\\d)\\] (.+?) \\[(S\\d+)\\] \\((\\w+)\\): (.*)$")
 
-    func load() {
-        guard let md = md, let text = try? String(contentsOf: md, encoding: .utf8) else { return }
+    /// PB-164 (fix round 5): reads the transcript and its speakers off the main thread and publishes both before
+    /// returning, so the result screen and its exports never open on an empty transcript.
+    /// False when the transcript could not be read (or another one was opened meanwhile).
+    @discardableResult
+    func load() async -> Bool {
+        guard let md = md else { return false }
+        let audioURL = audio
+        let read = await Task.detached(priority: .userInitiated) { (Self.readLines(md), Self.readSpeakers(md)) }.value
+        guard self.md == md, let read0 = read.0 else { return false }
+        lines = read0
+        if let sp = read.1 { overrides = sp.ov; merged = sp.mg; speakers = sp.list }
+        if let a = audioURL { player.replaceCurrentItem(with: AVPlayerItem(url: a)) }
+        return true
+    }
+
+    nonisolated static func readLines(_ md: URL) -> [Line]? {
+        guard let text = try? String(contentsOf: md, encoding: .utf8) else { return nil }
         var out: [Line] = []
         for (i, raw) in text.split(separator: "\n").enumerated() {
             let s = String(raw)
-            guard let m = Self.tagged.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) else { continue }
+            guard let m = tagged.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) else { continue }
             func g(_ k: Int) -> String { Range(m.range(at: k), in: s).map { String(s[$0]) } ?? "" }
             out.append(Line(id: i, t: g(1), sid: g(3), lang: g(4), text: g(5)))
         }
-        lines = out
-        loadSpeakers()
-        if let a = audio { player.replaceCurrentItem(with: AVPlayerItem(url: a)) }
+        return out
     }
 
     func loadSpeakers() {
-        guard let md = md, let d = FileManager.default.contents(atPath: Self.sp(md).path),
-              let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return }
-        overrides = (o["overrides"] as? [String: String]) ?? [:]
-        merged = (o["merged"] as? [String: String]) ?? [:]
+        guard let md = md else { return }
+        Task {
+            let sp = await Task.detached(priority: .userInitiated) { Self.readSpeakers(md) }.value
+            guard let sp, self.md == md else { return }
+            overrides = sp.ov; merged = sp.mg; speakers = sp.list
+        }
+    }
+
+    struct SpeakersFile { let ov: [String: String]; let mg: [String: String]; let list: [Speaker] }
+
+    nonisolated static func readSpeakers(_ md: URL) -> SpeakersFile? {
+        guard let d = FileManager.default.contents(atPath: sp(md).path),
+              let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return nil }
+        let ov = (o["overrides"] as? [String: String]) ?? [:]
+        let mg = (o["merged"] as? [String: String]) ?? [:]
         let rem = (o["remember"] as? [String: Bool]) ?? [:]
         let cl = (o["clusters"] as? [String: [String: Any]]) ?? [:]
-        speakers = cl.keys.sorted { (Int($0.dropFirst()) ?? 0) < (Int($1.dropFirst()) ?? 0) }.filter { merged[$0] == nil }.map { sid in
+        let list = cl.keys.sorted { (Int($0.dropFirst()) ?? 0) < (Int($1.dropFirst()) ?? 0) }.filter { mg[$0] == nil }.map { sid in
             let c = cl[sid] ?? [:]
             let smp = c["sample"] as? [String: Double]
             return Speaker(id: sid, name: c["name"] as? String, seconds: c["seconds"] as? Double ?? 0, how: c["how"] as? String,
@@ -329,9 +378,10 @@ final class TranscribeModel: ObservableObject {
                            suggestions: ((c["suggestions"] as? [[String: Any]]) ?? []).compactMap { x in (x["name"] as? String).map { ($0, x["score"] as? Double ?? 0) } },
                            sample: smp.flatMap { s in s["start"].map { ($0, s["end"] ?? $0 + 5) } }, side: c["side"] as? String, remember: rem[sid] ?? true)
         }
+        return SpeakersFile(ov: ov, mg: mg, list: list)
     }
 
-    static func sp(_ md: URL) -> URL { md.deletingPathExtension().appendingPathExtension("speakers.json") }
+    nonisolated static func sp(_ md: URL) -> URL { md.deletingPathExtension().appendingPathExtension("speakers.json") }
 
     func resolve(_ sid: String) -> String { var s = sid; var seen = Set<String>(); while let n = merged[s], !seen.contains(s) { seen.insert(s); s = n }; return s }
     func label(_ l: Line) -> String {
@@ -347,7 +397,7 @@ final class TranscribeModel: ObservableObject {
     /// Renames, merges, line fixes and Remember go through src/fromfile.py edit (the same names logic as a call).
     func edit(_ args: [String]) {
         guard let md = md else { return }
-        let reg = ProjectRegistry.load(from: AppPaths.projects)
+        let reg = ProjectRegistryStore.shared.registry
         let slug = saveTarget.hasPrefix("project:") ? String(saveTarget.dropFirst(8)) : ""
         let ws = reg.projects.first { $0.slug == slug }?.workspace ?? (saveTarget.hasPrefix("workspace:") ? String(saveTarget.dropFirst(10)) : "")
         busy = true
@@ -375,38 +425,51 @@ final class TranscribeModel: ObservableObject {
 
     // MARK: save (rules/transcribe.yaml > save)
 
-    /// With a project: the transcript joins that project's live/ folder, named like a call, and call notes run.
+    /// With a project: the transcript joins that project's live/ folder off the main thread, and call notes run.
     func addToProject() {
         guard let md = md else { return }
-        let reg = ProjectRegistry.load(from: AppPaths.projects)
+        let reg = ProjectRegistryStore.shared.registry
         var root = ""
         if saveTarget.hasPrefix("project:") { root = reg.projects.first { "project:" + $0.slug == saveTarget }?.root ?? "" }
         if saveTarget.hasPrefix("workspace:") { root = reg.workspaces.first { "workspace:" + $0.name == saveTarget }?.root ?? "" }
         guard !root.isEmpty else { return }
-        let live = URL(fileURLWithPath: root).appendingPathComponent("live")
-        try? FileManager.default.createDirectory(at: live, withIntermediateDirectories: true)
-        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd-HHmm"; f.locale = Locale(identifier: "en_US_POSIX")
-        let slug = StartCallModel.slugify(title.isEmpty ? "recording" : title)
-        let stem = f.string(from: date ?? Date()) + "-" + slug
-        // call folders: live/<date>-<slug>/<stem>.md, the service files in .work/
-        let day = DateFormatter(); day.dateFormat = "yyyy-MM-dd"; day.locale = Locale(identifier: "en_US_POSIX")
-        let dir = CallLayout.folder(live: live.path, date: day.string(from: date ?? Date()), slug: slug, create: true)
-        let dstStem = (dir as NSString).appendingPathComponent(stem)
-        let dst = URL(fileURLWithPath: dstStem + ".md")
-        if md.deletingLastPathComponent().path == live.path || md.deletingLastPathComponent().path == dir { return }
-        let fm = FileManager.default
-        for (a, b) in [(md, dst), (Self.sp(md), URL(fileURLWithPath: CallLayout.sidecar(dstStem, ".speakers.json"))),
-                       (md.deletingPathExtension().appendingPathExtension("named.md"), URL(fileURLWithPath: CallLayout.sidecar(dstStem, ".named.md")))] {
-            try? fm.removeItem(at: b); try? fm.copyItem(at: a, to: b)
+        let titleVal = title.isEmpty ? "recording" : title
+        let dateVal = date ?? Date()
+        let audioVal = audio
+        let cfgVal = cfg
+        busy = true
+        Task {
+            let moved: (dst: URL, newAudio: URL?)? = await Task.detached(priority: .userInitiated) {
+                let live = URL(fileURLWithPath: root).appendingPathComponent("live")
+                let fm = FileManager.default
+                try? fm.createDirectory(at: live, withIntermediateDirectories: true)
+                let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd-HHmm"; f.locale = Locale(identifier: "en_US_POSIX")
+                let slug = StartCallModel.slugify(titleVal)
+                let stem = f.string(from: dateVal) + "-" + slug
+                let day = DateFormatter(); day.dateFormat = "yyyy-MM-dd"; day.locale = Locale(identifier: "en_US_POSIX")
+                let dir = CallLayout.folder(live: live.path, date: day.string(from: dateVal), slug: slug, create: true)
+                let dstStem = (dir as NSString).appendingPathComponent(stem)
+                let dst = URL(fileURLWithPath: dstStem + ".md")
+                if md.deletingLastPathComponent().path == live.path || md.deletingLastPathComponent().path == dir { return nil }
+                for (a, b) in [(md, dst), (Self.sp(md), URL(fileURLWithPath: CallLayout.sidecar(dstStem, ".speakers.json"))),
+                               (md.deletingPathExtension().appendingPathExtension("named.md"), URL(fileURLWithPath: CallLayout.sidecar(dstStem, ".named.md")))] {
+                    try? fm.removeItem(at: b); try? fm.copyItem(at: a, to: b)
+                }
+                var newAudio: URL?
+                if let a = audioVal, a.pathExtension == "m4a" {
+                    let b = URL(fileURLWithPath: dstStem + ".m4a")
+                    try? fm.removeItem(at: b); try? fm.copyItem(at: a, to: b); newAudio = b
+                }
+                return (dst, newAudio)
+            }.value
+            busy = false
+            guard let moved else { return }
+            self.md = moved.dst
+            if let na = moved.newAudio { self.audio = na }
+            CallHistory.shared.scan()
+            CallEngine.shared.writeCallNotes(file: moved.dst.path, config: cfgVal, hasConfig: false)
+            note = L("tr.addedToProject")
         }
-        if let a = audio, a.pathExtension == "m4a" {
-            let b = URL(fileURLWithPath: dstStem + ".m4a")
-            try? fm.removeItem(at: b); try? fm.copyItem(at: a, to: b); audio = b
-        }
-        self.md = dst
-        CallHistory.shared.scan()
-        CallEngine.shared.writeCallNotes(file: dst.path, config: cfg, hasConfig: false)
-        note = L("tr.addedToProject")
     }
 
     /// The transcript as people read it: names applied.
@@ -422,7 +485,16 @@ final class TranscribeModel: ObservableObject {
         let p = NSSavePanel(); p.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
         p.nameFieldStringValue = (title.isEmpty ? "transcript" : title) + ".md"
         guard p.runModal() == .OK, let u = p.url else { return }
-        try? namedText().write(to: u, atomically: true, encoding: .utf8)
+        writeExport(Data(namedText().utf8), to: u)
+    }
+
+    /// PB-164 (fix round 7): an export is written off the main thread (the folder can be on Drive or iCloud); a
+    /// failed write shows its reason under the buttons, for Markdown as for Word.
+    func writeExport(_ data: Data, to u: URL) {
+        Task {
+            let err = await Task.detached(priority: .userInitiated) { ExportWrite.write(data, to: u) }.value
+            if let err { note = L("tr.exportFailed", ["error": err]) }
+        }
     }
 
     func saveWord() {
@@ -441,8 +513,8 @@ final class TranscribeModel: ObservableObject {
         }
         do {
             let d = try doc.data(from: NSRange(location: 0, length: doc.length), documentAttributes: [.documentType: NSAttributedString.DocumentType.officeOpenXML])
-            try d.write(to: u)
-        } catch { note = error.localizedDescription }
+            writeExport(d, to: u)
+        } catch { note = L("tr.exportFailed", ["error": error.localizedDescription]) }
     }
 
     /// Add to Notion: a page in the meetings database (the project's meetings_db, else Settings > Notion), the speakers,
@@ -450,20 +522,24 @@ final class TranscribeModel: ObservableObject {
     func addToNotion() {
         let c = cfg
         guard let tok = NotionAuth.token() else { note = L("nset.saveToken"); return }
-        let reg = ProjectRegistry.load(from: AppPaths.projects)
+        let reg = ProjectRegistryStore.shared.registry
         let proj = reg.projects.first { "project:" + $0.slug == saveTarget }
-        var db = c.notionMeetingsDB      // 0.8.7 (F3): one Meetings database for all projects
-        if db.isEmpty, let p = proj, !p.config.isEmpty, let cfgText = try? String(contentsOfFile: p.config, encoding: .utf8),
-           let m = cfgText.range(of: "meetings_db[^:\\n]*:\\s*\"?([0-9a-fA-F-]{32,36})", options: .regularExpression) {
-            let s = String(cfgText[m]); if let id = s.range(of: "[0-9a-fA-F-]{32,36}", options: .regularExpression) { db = String(s[id]) }
-        }
-        guard !db.isEmpty else { note = L("tr.noMeetingsDb"); return }
+        let defaultDB = c.notionMeetingsDB
+        let projConfig = proj?.config ?? ""
         busy = true; note = L("nset.checking", ["name": "Notion"])
         let text = namedText(), titleV = title.isEmpty ? "Transcript" : title, d = date
         let who = speakers.map { $0.name ?? L("tr.speakerN", ["n": String($0.id.dropFirst())]) }
         let pname = proj?.name ?? ""
         Task {
             defer { busy = false }
+            let db: String = await Task.detached(priority: .userInitiated) {
+                if !defaultDB.isEmpty { return defaultDB }
+                guard !projConfig.isEmpty, let cfgText = try? String(contentsOfFile: projConfig, encoding: .utf8),
+                      let m = cfgText.range(of: "meetings_db[^:\\n]*:\\s*\"?([0-9a-fA-F-]{32,36})", options: .regularExpression) else { return "" }
+                let s = String(cfgText[m])
+                return s.range(of: "[0-9a-fA-F-]{32,36}", options: .regularExpression).map { String(s[$0]) } ?? ""
+            }.value
+            guard !db.isEmpty else { note = L("tr.noMeetingsDb"); return }
             do {
                 var props = (try? await NotionAPI.call(tok, "GET", "/data_sources/\(db)"))?["properties"] as? [String: [String: Any]] ?? [:]
                 var dsId = db
@@ -512,6 +588,8 @@ enum TranscribeWindow {
 
     static func show(file: URL? = nil) {
         guard ModuleGate.allow("transcribe") else { return }        // 0.18.0 (B3)
+        // review round 10 (acceptance 6): the catalog's screen, so stall lines and heartbeats name this window
+        AnalyticsTracker.shared.screen("transcribe_window")
         let m = TranscribeModel.shared
         if let f = file, m.phase != .running, m.phase != .waiting { m.reset(); m.file = f }
         else if m.langs.isEmpty { m.reset() }
@@ -535,6 +613,8 @@ enum TranscribeWindow {
 
 struct TranscribeView: View {
     @ObservedObject var m = TranscribeModel.shared
+    @ObservedObject private var regStore = ProjectRegistryStore.shared
+    @ObservedObject private var liveStore = LiveStatusStore.shared
     @State private var dropHover = false
     @State private var query = ""
     @State private var nameFor: [String: String] = [:]
@@ -557,7 +637,7 @@ struct TranscribeView: View {
     // MARK: 1. input
 
     private var input: some View {
-        let reg = ProjectRegistry.load(from: AppPaths.projects)
+        let reg = regStore.registry
         return VStack(alignment: .leading, spacing: 16) {
             WindowHeader(symbol: "waveform", title: L("tr.window"), subtitle: L("tr.subtitle"))
             VStack(spacing: 10) {
@@ -711,7 +791,7 @@ struct TranscribeView: View {
     }
 
     private var speakersCard: some View {
-        let team = ProjectRegistry.load(from: AppPaths.projects).projects.first { "project:" + $0.slug == m.saveTarget }?.people.map(\.name) ?? []
+        let team = regStore.registry.projects.first { "project:" + $0.slug == m.saveTarget }?.people.map(\.name) ?? []
         return VStack(alignment: .leading, spacing: 10) {
             HStack { Text(L("tr.speakers")).pnSection(); Spacer(); if m.busy { PNSpinner(size: 16) } }
             ForEach(m.speakers) { s in
@@ -758,7 +838,7 @@ struct TranscribeView: View {
     }
 
     private var saveCard: some View {
-        let reg = ProjectRegistry.load(from: AppPaths.projects)
+        let reg = regStore.registry
         return VStack(alignment: .leading, spacing: 10) {
             Text(L("tr.save")).pnSection()
             TextField(L("tr.title"), text: $m.title).textFieldStyle(.roundedBorder)

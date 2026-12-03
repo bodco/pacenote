@@ -9,11 +9,24 @@ final class CallReadyState: ObservableObject {
     static let shared = CallReadyState()
     @Published var verdict: CallReadiness.Verdict = .ready
     @Published var degraded: [String] = []
+    private var inFlight = false
     func refresh() {
-        let v = CallEngine.shared.readiness()
-        if v != verdict { verdict = v }
-        let d = CallReadiness.degraded(missing: CallEngine.shared.baseMissing)
-        if d != degraded { degraded = d }
+        guard !inFlight else { return }
+        inFlight = true
+        let ce = CallEngine.shared
+        BackgroundIO.pollQueue.async {
+            let missing = ce.baseMissing
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self.inFlight = false
+                    let c = AIRoute.effective(AppConfigStore.shared.config)
+                    let v = CallReadiness.check(missing: missing, connected: AIRoute.connected(), routes: [c.ai.prep, c.ai.tips, c.ai.after])
+                    if v != self.verdict { self.verdict = v }
+                    let d = CallReadiness.degraded(missing: missing)
+                    if d != self.degraded { self.degraded = d }
+                }
+            }
+        }
     }
     var blocked: Bool { if case .blocked = verdict { return true }; return false }
 }

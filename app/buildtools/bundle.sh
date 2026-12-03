@@ -48,6 +48,8 @@ echo "$VER-$BUILD" > "$CORE/VERSION"
 ENG="$APP/Contents/Resources/engine"; mkdir -p "$ENG/spikes/m0"
 rsync -a --exclude __pycache__ --exclude generated "$HERE/../rules/" "$ENG/rules/"
 rsync -a --exclude __pycache__ "$HERE/../spikes/m0/livetips_m0" "$ENG/spikes/m0/"
+# PB-156: the engine's version; at launch the app compares it with its own (app.log, Settings > Components)
+echo "$VER-$BUILD" > "$ENG/VERSION"
 cp "$HERE/Resources/setup.sh" "$APP/Contents/Resources/setup.sh"
 # 0.24.1 (F1): the locked Python packages setup.sh installs (exact versions and hashes)
 mkdir -p "$APP/Contents/Resources/python"; cp "$HERE/Resources/python/"*.lock "$APP/Contents/Resources/python/"
@@ -73,7 +75,7 @@ fi
 mkdir -p "$APP/Contents/Resources/skill/references"
 cp "$HERE/../skill/SKILL.md" "$APP/Contents/Resources/skill/"
 cp "$HERE/../skill/references/"*.md "$APP/Contents/Resources/skill/references/"
-# Notion mirror (Settings > General > Set up sync copies it into <work>/Tools/notion-mirror)
+# Notion mirror (PB-167: the app runs mirror.py from here; its config and state live in Application Support)
 mkdir -p "$APP/Contents/Resources/notion-mirror"
 cp "$HERE/../notion-mirror/"{mirror.py,run.sh,install.sh,README.md,README.uk.md,mirror.config.example.json} "$APP/Contents/Resources/notion-mirror/"
 mkdir -p "$APP/Contents/Helpers"

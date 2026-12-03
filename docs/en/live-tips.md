@@ -237,16 +237,16 @@ written in the last minutes waits for the next launch; a clashing file stays whe
 ## 4. Installing from scratch
 
 1. **Put the tool on the Mac.** Copy `recorder/` from this repository to
-   `~/work/Tools/live-transcriber` (another path is fine, then change it in `settings.yaml`):
+   `~/code/Tools/live-transcriber` (another path is fine, then change it in `settings.yaml`):
    ```
-   mkdir -p ~/work/Tools
-   cp -R "<repo clone>/recorder" ~/work/Tools/
+   mkdir -p ~/code/Tools
+   cp -R "<repo clone>/recorder" ~/code/Tools/
    ```
 2. **LaunchAgent name.** Default `com.pm-control-tower.live-transcriber`. For your own
    prefix change `launchd_label` in `config.json` before installing.
 3. **Install:**
    ```
-   bash ~/work/Tools/live-transcriber/install.sh
+   bash ~/code/Tools/live-transcriber/install.sh
    ```
    Takes 5-10 minutes, mostly the model download. During the permissions test macOS asks
    to let Terminal use the microphone and record system audio: allow both. When the script
@@ -255,17 +255,17 @@ written in the last minutes waits for the next launch; a clashing file stays whe
    and `sys: ... peak` should be above zero. `sys: 0.0 s, peak 0.0000` means one of two
    things: nothing was playing during the test (most common) or the permission is missing.
    Check: play YouTube and run
-   `~/work/Tools/live-transcriber/bin/audiocap --source system --seconds 5 | wc -c`.
+   `~/code/Tools/live-transcriber/bin/audiocap --source system --seconds 5 | wc -c`.
    A number above zero (~330,000 for 5 s) means it works. Zero: see section 10.
 4a. **Speaker identification (optional).** `install.sh` offers it at the end, or run
-   `bash ~/work/Tools/live-transcriber/bin/install-voices.sh` (safe to re-run). It installs
+   `bash ~/code/Tools/live-transcriber/bin/install-voices.sh` (safe to re-run). It installs
    `sherpa-onnx`, downloads the WeSpeaker model (~26 MB) into `models/` and runs a
    self-test. Without it everything works, with one label for the whole other side.
 4b. **Semantic layer (optional).** Install Ollama (`brew install ollama` or the app from
    ollama.com; it must be running during calls) and the model: `ollama pull bge-m3`
    (~1.2 GB). Then pre-index each project once, so the recorder has little to do during a call:
    ```
-   ~/work/Tools/live-transcriber/bin/lt index "$HOME/work/Acme Portal"
+   ~/code/Tools/live-transcriber/bin/lt index "$HOME/work/Acme Portal"
    ```
    Later runs only re-embed new or changed files, and in a changed file only the parts whose text changed.
    Details: section 5, "Local semantic layer".
@@ -291,7 +291,7 @@ written in the last minutes waits for the next launch; a clashing file stays whe
    and the team and client tables give the full names the window offers for speakers.
 8. **A test recording without the skill** (checks everything except Cowork):
    ```
-   cd ~/work/Tools/live-transcriber
+   cd ~/code/Tools/live-transcriber
    .venv/bin/python src/transcriber.py --project-dir ~/work/Test --title "Test" --me-lang en --langs en+uk
    ```
    Talk for a minute, stop with Ctrl+C, open `~/work/Test/live/…-test.md`.
@@ -617,7 +617,7 @@ The layout since 1.8.0, top to bottom (hover any control for a hint):
   and close it (red button or Cmd+W). Closing it does not stop the recording. It remembers
   its position and size.
 - **Closed it by accident?** Write "відкрий суфлер" (open the prompter) in the chat, or run
-  `touch ~/work/Tools/live-transcriber/control/prompter` in Terminal. The window opens again
+  `touch ~/code/Tools/live-transcriber/control/prompter` in Terminal. The window opens again
   within a second with every tip since the start of the call.
 - **Stealth and screen sharing.** ⚙ Display, Stealth is on by default: the window asks macOS
   to keep it out of screen sharing and screenshots (`sharingType = none`). Turn it off when
@@ -629,7 +629,7 @@ The layout since 1.8.0, top to bottom (hover any control for a hint):
   share a window or a tab, not the entire screen.
 - **Where tips go** is set by `tips.output` in `settings.yaml`: `window` (the template
   default), `chat` or `both` (when the key is missing). The chat stays as a fallback.
-- **Demo without a call:** `python3 ~/work/Tools/live-transcriber/bin/demo_prompter.py`
+- **Demo without a call:** `python3 ~/code/Tools/live-transcriber/bin/demo_prompter.py`
   opens the real window with a scripted call (about 2 minutes). `bin/prompter --demo` shows
   only three static tips.
 
@@ -752,13 +752,16 @@ admin history take?" finds the fact "Admin audit logs: 16 h".
 - **The project index.** `lt index "<project folder>"` embeds the project's text files
   (`.md`, `.txt`, `.csv`, small `.json`), including the local Notion mirror (`_notion/`, made by
   [`notion-mirror`](../../notion-mirror/README.md)),
-  into `<project>/.livetips-index/`. It is incremental (only new or changed files; in a changed or
+  into Pacenote's own folder on this Mac (`~/Library/Application Support/LiveTips/index/<folder name>-<code>/`),
+  never into the project folder, so Google Drive or another sync app does not upload it. It is incremental (only new or changed files; in a changed or
   moved file only the chunks whose text changed are embedded again, the rest keep their vectors) and
   during a call the recorder indexes fresh files in the background, only while transcription
   is idle. Skipped: `.git`, `repos/`, archives, binaries, files over 2 MB, call artefacts
   (only transcripts are indexed) and anything that looks like a secret (`secrets` folders,
-  `.env`, names with password, token, credential or API key). Add `.livetips-index/` to
-  `.gitignore`.
+  `.env`, names with password, token, credential or API key). Older versions kept the index in
+  `<project>/.livetips-index/`: Pacenote still reads it until the new index is built (unchanged files are not
+  embedded again), never writes to it and never deletes it. Once the project has been indexed again you can remove
+  `.livetips-index/` from your project folders yourself. Moving a project folder builds its index once more.
 - **Per project, not the whole work folder.** One index per project keeps clients apart (a
   snippet from another client's folder must never surface on a call), stays small enough to
   build in minutes instead of hours, and keeps the hits precise. A shared folder can be added
@@ -862,7 +865,7 @@ Three equivalent ways. Each closes the transcript with a
 Important (the skill): **closing Zoom/Meet does not stop the recording** (the app stops by itself, see "Stop the call when the meeting ends"). The tool keeps listening to
 the system audio (music, videos). One of the three ways above is required.
 
-By hand, without the skill: `touch ~/work/Tools/live-transcriber/control/stop`.
+By hand, without the skill: `touch ~/code/Tools/live-transcriber/control/stop`.
 
 ### 6.1 Continue an ended call (the app)
 
@@ -1052,7 +1055,7 @@ layers are tuned there too: `speakers_enabled`, `speaker_join` (0.45), `speaker_
 | `lt start` prints `BUSY` | Another project is being recorded. Stop it first (`lt stop`); the skill never mixes two calls |
 | `@@STATUS stale` | The recorder stopped updating `status.json` (Terminal window closed, the Mac asleep, a crash). `lt status` and the tail of `logs/transcriber.log` say which |
 | Two pages for one meeting in the Meetings DB | An older skill version created a page without looking for the Notion AI one. Current versions search first; merge the two by hand once |
-| Closed the tips window by accident during a call | Write "відкрий суфлер" (open the prompter) in the chat, or `touch ~/work/Tools/live-transcriber/control/prompter`. It reopens within a second with every tip so far; the recording never stopped |
+| Closed the tips window by accident during a call | Write "відкрий суфлер" (open the prompter) in the chat, or `touch ~/code/Tools/live-transcriber/control/prompter`. It reopens within a second with every tip so far; the recording never stopped |
 | The tips window did not open | `bin/prompter` is not built: re-run `install.sh` and check the `build prompter` block in `logs/install.log`; launch errors are in `logs/prompter.log`. Tips go to the chat meanwhile |
 | Participants see the window while you share the entire screen | The meeting app captures the screen in a way that ignores `sharingType = none`. Share a window or a tab instead of the entire screen, or minimise the window while sharing |
 | `start.json` is there but the recording does not start within 60 s | The LaunchAgent is not loaded or the install was never run. `launchctl list \| grep live-transcriber`; if empty, run `install.sh`. The skill then renames the file to `start.json.pending` so the recording does not start by surprise later |
@@ -1096,9 +1099,9 @@ codes (14.1z10, PB-93). The AI's written reasons always stay on this Mac.
   Tell participants, follow your company's and the client's rules, and do not use the layer
   where you may not. Delete a person from `voices/voices.json` when asked; delete the folder to
   forget everyone. Never put `voices/` in a repository.
-- The semantic index (`.livetips-index/`) and its logs are local files in the project folder;
-  the recorder talks only to Ollama on `127.0.0.1`. Secrets are excluded from the index;
-  keep the index out of git.
+- The semantic index is a local file set in `~/Library/Application Support/LiveTips/index/`, outside the project
+  folder (older versions used `<project>/.livetips-index/`, which you can remove); its log is in the app's `logs/`.
+  The recorder talks only to Ollama on `127.0.0.1`. Secrets are excluded from the index.
 - Tell participants you are keeping a transcript, as with any note taker. Consent rules
   differ by country and by client contract.
 
@@ -1107,7 +1110,7 @@ codes (14.1z10, PB-93). The AI's written reasons always stay on this Mac.
 ## 12. Checklist for a colleague
 
 1. Apple Silicon Mac, macOS 14.2+, Python 3.10+, Xcode CLT.
-2. `recorder` → `~/work/Tools/live-transcriber`, `bash install.sh`, both
+2. `recorder` → `~/code/Tools/live-transcriber`, `bash install.sh`, both
    permissions for Terminal, both peaks above zero in `install.log`.
 3. The `live-tips` skill from the release (with its `references/` folder),
    `live-tips/settings.yaml` filled in, including `user.name_aliases`.
@@ -1228,6 +1231,11 @@ What it does:
 - Python 3.10 or newer. The **Setup** window checks it and installs the rest (Python modules,
   the speech model, the local AI model; about 2.5 GB in total) with a tick next to each step.
   Nothing needs an administrator password.
+- Settings, projects and local app data live in `~/Library/Application Support/LiveTips` for the standard
+  build (`io.github.example.livetips` or an empty bundle id). A side-by-side build with another bundle id keeps
+  its own folder `~/Library/Application Support/LiveTips-<last part of the id>` (for example
+  `io.github.bodco.pacenote` uses `LiveTips-pacenote`), and `LT_SUPPORT_DIR` still overrides it. Existing folders
+  are kept as is; nothing is moved or deleted on disk.
 - Expect rough edges, and report them with log lines, never with transcripts.
 
 ### 14.1 App or skill
@@ -1307,6 +1315,13 @@ switch joins B when ready. A finished preparation is used by name when its call 
 **Kept across restarts.** Up next is saved in `upnext.json` in the app folder (Application
 Support/LiveTips). Removing a call from Up next stops or unqueues its preparation; files already
 written stay in the project's `live/` folder.
+
+**A call that was never started (PB-163).** "Now" means the call is inside its time window. At the calendar end time
+a call that was never started is no longer Up next: Home and the menu bar show the nearest upcoming call instead. A
+call set up by hand without an end time counts as 1 hour long. The missed call moves to **Recent calls** on Home
+and to **All past calls** (section Missed) as "Missed, not recorded, no notes"; click it to open its page, or
+right-click to delete it. It leaves the list after 14 days. When its preparation failed, the card on Home and in the menu bar says why
+("Preparation failed: <reason>", up to two lines, the full text on hover) and **Prepare brief** tries again.
 
 **One call per meeting, also across apps (PB-145).** When another Mac app built on Pacenote's calls package already
 runs the call of a calendar meeting, Pacenote does not start that meeting again: Start says "This meeting's call is
@@ -1464,6 +1479,27 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   (PB-70, PB-73) is not applied to it, it is never searched as a project folder and never goes to Project memory, so
   put there only what you would show any client. The server only stores the playbook and sends nothing to an AI.
   Without a playbook, or with an empty one, nothing changes.
+- **Indexing runs gently (PB-166).** The search index of a project folder (`lt index`), project memory passes and
+  the built-in meaning model (bge-m3) work in the background so you do not feel them; a full pass may take longer.
+  All numbers are in `rules/index.yaml > gentle`. The model server uses 2 threads, idle threads sleep instead of
+  spinning, and it runs in the macOS background band with low-priority disk IO; while a call, a preparation or a
+  Meeting Sheet build needs it, the app lifts the band and puts it back after. Each pass runs at nice 10 in the
+  background band, sends 8 text chunks per request (16 before) and sleeps 1 s after each. Before every batch the
+  folder index waits while the Mac is busy (1-minute load average above 0.6 per core, until it falls under 0.4; after
+  30 minutes one batch goes anyway, and it keeps the model server awake meanwhile); a project memory pass stops
+  embedding for the current file instead (it holds its locks) and goes on with the next file once the load is under
+  0.4; the missing vectors are filled at the end of the pass or by a later one. Indexing pauses during a call, a
+  preparation and a Meeting Sheet build, and continues when the last of them ends. On battery the folder index stops
+  and runs again on power, as before; the hourly project memory pass needs power, and Update now or the pass after a
+  call's notes still run on battery but skip embedding, the vectors are filled on power (defaults key
+  `indexOnBattery` allows battery for both). While `index-hold.json` sits next to `call-active.json` (a call, a
+  preparation or a Meeting Sheet build, rewritten hourly), a running project memory pass stops embedding until it is
+  gone and waits before its next AI request (at most 30 minutes). The read of a meeting's documents before its
+  preparation (PB-158) is that preparation's own work and does not wait for the hold. Settings > Projects shows under Search this folder "Indexing in the background: 120 of 800
+  files" or why it is paused. While a pass runs, the app writes its own CPU once a minute to `logs/index.log`
+  (`gentle:` lines, budget 15% of one core); a main thread stall over 250 ms goes to `logs/app.log` (`stall:`).
+  Defaults key `embedThreads` (above 0) still sets the server's threads; core `config.json` key `index_gentle`
+  overrides a number for `lt index`.
 - **Project memory (GraphRAG G2, PB-52; on by default since PB-158, turn it off in Settings > AI > Project memory).** A local store per project in
   `~/Library/Application Support/LiveTips/evidence/` (never in the project folder, never synced, never sent to the
   Pacenote server) that keeps who and what your calls, notes, files, the commitments register, the Tracker items and
@@ -1758,6 +1794,19 @@ Link.
 **C. Notion settings in one place.** The Keys tab is gone: the token, its status, meeting pages, your tasks and the
 local copy of Notion are on one page. Since 0.8.7 it is **Settings > Integrations > Notion** (next to Calendars and
 HubSpot), with one Meetings database for all projects: the project is a property of each page.
+
+**C2. The Notion mirror is built in (PB-167).** The local copy of Notion runs inside Pacenote: the app runs the
+mirror from its own bundle, keeps its settings, state and log in its own folder (Application Support) and uses the
+Notion connection it already has. No launchd job and no tools folder, so moving folders or machines does not stop
+it. It runs every 2 hours from 7:00 to 22:00 at background priority; a call, a preparation or a Meeting Sheet build
+pauses it. Settings > Integrations > Notion > Local copy of Notion shows the last run (when and how many pages), what
+went wrong in plain words (for example a database not shared with Pacenote, no internet, or a run that did not start
+because Notion is not connected or the Python Pacenote uses was not found; it tries again 2 hours later), and **Run now** and
+**Check** (reads every database of the copy once with Pacenote's connection). A mirror you ran with your own
+launchd job moves in with **Move into Pacenote** or **Move my mirror in…**: the same databases and folders, only
+when Pacenote's connection sees all of them and the work folder is the same. Your old folder and its job are left
+as they are; once the row shows a good run, switch the job off with
+`launchctl bootout gui/$(id -u)/<your job label>` (details in [`notion-mirror`](../../notion-mirror/README.md)).
 
 **D. Your Notion tasks in On you** (rules/notion-tasks.yaml, off by default). Choose the tasks database, optionally who "me" is
 (a person property and a person; leave Anyone when you keep the database alone and every task is shown), Show only when (one or more conditions), what a tick sets, the due date property
@@ -3998,6 +4047,29 @@ Settings > Components is checked again: what is missing installs by itself, as w
 launch, after Repair and after a "No module named" error that its Python has the engine's modules, and switches to the
 one it installed when that one works.
 
+**The engine of the app you started (PB-156).** Tips, preparation, meeting notes and project memory always run the
+engine of the app that is open now. When the settings point at an engine or a Python inside another copy of the app
+(for example an older Pacenote.app in another folder), Pacenote replaces them with its own at launch; an engine outside
+any app (a developer checkout) stays. At launch Pacenote also checks the engine's version against the app's: a
+mismatch goes to `logs/app.log`, and Settings > Components shows Version mismatch on the engine row instead of
+Installed.
+
+**Project memory when the engine is missing (PB-165).** Before every project memory run Pacenote checks that the
+engine's Python and folder are there, and takes them from the configured app folder (`<appRoot>/.venv/bin/python`)
+and the running app when the saved paths are gone (for example after the app folder moved), saving the repaired
+paths. When the Python is still missing, nothing is started; a Python that is there but fails to start is treated
+the same way: Settings > AI > Project memory shows one line "Project
+memory is waiting: the engine program is missing or did not start", `logs/app.log` and `logs/evidence.log` get one line, and Pacenote
+waits 2, 5, 15, 30 and then 60 minutes before the next project memory run may try again (Update now, and a reinstall started with Repair… in
+Settings > Components, even one that puts the engine back at the same path, try at once); when the engine starts again, hides and revokes it missed are sent again. Before Setup has installed the engine (no engine saved, nothing at the default path) project memory, on by default since PB-158, simply waits: no line in Settings and no log line. A project whose memory file (with its write-ahead log) is above 1 GB shows a line under the project with
+its size and gets one line in `logs/app.log` with the command that shows what fills it, with this Mac's paths:
+`cd <engine folder> && LT_EVIDENCE=1 LT_SUPPORT_DIR=<settings folder> <engine Python> -m livetips_m0.evidence status
+--project-uid <id> --sizes`. Per source kind it lists sources, revisions (older revisions are kept as history), parts
+with their text and vector bytes; then the sources with the most revisions and every table with its rows and bytes.
+A cause seen on one store: large CSV files. They are cut into many parts, and every part carries name marks (every
+folder and file-name word of the file's path, plus names found on its lines). One 3.8 GB store had no old revisions;
+1,070,476 of its 1,080,831 parts came from 66 CSV files, and the marks with their indexes took 2.6 GB.
+
 **Accounts.** Connect a Claude account (Settings > AI or the onboarding) and
 Pacenote installs Claude Code with Anthropic's installer, then runs its sign-in from the app: your browser opens, and
 if the program asks for a code, paste it in the field Pacenote shows. A ChatGPT account installs OpenAI's Codex
@@ -4043,6 +4115,65 @@ Get ready) shows Starting… (with a small spinner on most of these buttons) the
 click until the call has started or said why it cannot; the checks before a call (the audio helper, Local AI) no longer
 freeze the window. A second click on Get ready brings the window that is already open to the front, with what was typed
 in it, instead of opening another one.
+
+**No file reads on the main thread (PB-164).** The app no longer freezes when switching screens or preparing a meeting,
+even when your project folders sit in Google Drive or another cloud-synced folder. Home, the menu bar panel, call pages,
+the Meeting Sheet, the tips window, and the Transcribe window read files on background queues and publish ready data to
+the UI. `config.json` and the project registry stay cached in memory and are re-read only when their file metadata
+changes or Settings saves them. Whether a call is live is computed once per timer tick instead of per upcoming meeting,
+and the tips window polling timer stops when no call is running. After End call a slower refresh keeps the
+after-call screen (decisions, On me, the Notion link), the last transcript lines and the speaker names coming until the
+window is closed. Get ready reads the call's sheet, the series' earlier sheet and the remembered setup in the
+background before its window opens, so it opens a moment after the click and preparing again keeps the Verbatim and
+custom blocks. Sending a call to the Pacenote server checks Private and Don't sync again before every request, also right
+before a request is repeated after the app renewed its server sign-in: when one of them changed while the call was being sent, the sending stops and the call goes again with the new choice (or not
+at all with Don't sync on). If the call's sync file is
+there but cannot be read (a cloud folder still syncing it), the call is not sent and the file is not changed; it goes
+the next time it can be read. **Delete from server…** on such a call shows an error instead of quietly doing
+nothing, and receiving colleagues' changes waits until every call's sync file can be read again. A Transcribe result
+opens once its transcript and speakers are read, so its exports never start from an empty page. A call moved to
+another project during the call is moved in the background once it ends, and Refresh in the Meeting Sheet reads the
+sheet's saved request in the background too. Opening a call page updates its Google Drive transcript copy and sends it
+to the Pacenote server with every file read in the background; the page's Drive transcript link appears once its state
+is read. **Show tips** uses the status the menu bar already has (it reads it in the background only right after
+launch, and the window opens when that read is done). In the Transcribe window, **Save as Markdown** and **Save as
+Word** write the file in the background, and a file that cannot be saved shows the reason under the buttons (Markdown
+failed silently before). The call history, the Up next list and an AI switch made for you are written in the
+background; quitting the app waits for these writes. A source check in CoreChecks follows every helper call from the
+main-thread code of these windows to any file access, fails when one of the reads listed here comes back, and lists
+what is still read or written on the main thread after a click (saving, editing a list, ending a call) so that list
+only shrinks. Starting a call goes one way from every place (Home, a call page, Get ready, Up next, the menu bar, the
+tips window, the switch to the next call): the gates that need no file answer at once, then the base set check, the
+preparation on disk and the people of earlier calls are read in the background, then the request is made, then the
+audio helper, Local AI, the meeting lock, `control/start.json`, the translate command and the recorder's log are done
+in the background, and only the recorder's run and the windows happen on the main thread. During the call the status
+file is read in the background once a second. The source check holds every step of the start to no file access on
+the main thread. A rename of a call and its Google Drive upload change the recording's state file one at a time
+under one lock, so neither loses the other's change, and a missing or unreadable state file is never replaced.
+To measure the result, the app writes one line per call page switch to `logs/app.log`
+(`call page: switch 84 ms`, from the click to the page showing that call's data, no title or name), and
+`python3 tools/stall_report.py <app.log> --rest --screen home --since ... --until ...` (no stall of 250 ms or longer in
+the window) and `--switches` (at least 20 switches, each under 200 ms) print PASS or FAIL for a measured window. The
+stall watch also writes a heartbeat once a minute (`watch: alive, longest wait 31 ms (screen home)`); `--rest` needs a
+window of at least 10 minutes that the heartbeats on that screen cover with no gap over 2 minutes, and says NO DATA
+otherwise (an empty log, the app not running, a build without the heartbeat), never PASS. The Transcribe window
+reports its own screen, `transcribe_window`, so it is measured with `--screen transcribe_window`. The app's settings and
+project list are kept in memory: the main thread reads that copy, and a background refresh every 2 seconds (and every
+save from Settings) keeps it current, so even checking whether `config.json` changed never waits on a cloud folder.
+Writing a line to `logs/app.log` finds the log folder in the background too. A `projects.json` that cannot be read for
+a moment (a cloud folder still syncing it) keeps the last projects shown and is read again on the next refresh, instead
+of hiding every project until the file changes. Transcribe waits for a call from the moment it starts, also while the
+start still prepares in the background.
+End call writes the stop signal and checks for the transcript in the background. Prepare again reads the current
+transcript path and agenda in the background, as do call-page agenda saves and opening the Transcribe log.
+A Meeting Sheet refresh keeps newer edits visible while they are being saved.
+If the project registry is temporarily unreadable or missing, Pacenote keeps the last good copy and retries.
+Nothing the app does on its own on the main thread (the menu bar refresh every 2 seconds, the call's status poll, the
+index's 15 second check, Home's and the tips window's ticks) reads a file or waits for other work: the index checks for
+`lt`, starts the local AI engine (a start waits up to a second for the engine's answer) and opens its log in the
+background, and a paused index continues only after that start. CoreChecks follows these timers through every helper and fails on any file access or wait (a
+semaphore, `queue.sync`, a process run, `Thread.sleep`); `swift run CoreChecks --pb164-waits` lists every
+main-thread function of the windows that still waits for other work after a click.
 
 **A participant's voice is named right away.** When a voice matches a person in the voice library closely (cosine
 0.72 or more, clearly ahead of the next person) and that person is a participant of this call (Start call or the

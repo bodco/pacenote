@@ -172,15 +172,108 @@ public struct ProjectRegistry: Codable, Equatable {
         projects = out
     }
 
+    /// PB-164: thread-safe mtime/size/inode cache for projects.json so views and timers do not re-decode it on every tick.
+    private final class RegistryCache: @unchecked Sendable {
+        /// `fallback`: as AppConfig's: served to the main thread after a failed read with no good copy, never a disk hit.
+        struct Entry { var stamp: FileStamp?; var registry: ProjectRegistry; var fallback = false }
+        let lock = NSLock()
+        var entries: [String: Entry] = [:]
+        /// PB-164 (fix round 5): bumped by every save, as in AppConfig
+        var generations: [String: Int] = [:]
+        var decodes = 0
+        var mainReads = 0
+    }
+    private static let cache = RegistryCache()
+    nonisolated(unsafe) public static var onSave: ((URL, ProjectRegistry) -> Void)?
+
+    public static var decodeCount: Int {
+        cache.lock.lock(); defer { cache.lock.unlock() }; return cache.decodes
+    }
+
+    public static func resetCache() {
+        cache.lock.lock(); defer { cache.lock.unlock() }
+        cache.entries.removeAll()
+        cache.generations.removeAll()
+        cache.decodes = 0
+        cache.mainReads = 0
+    }
+
+    /// PB-164 (fix round 5): how many saves `url` has had; a background read publishes only while it is unchanged.
+    public static func generation(for url: URL) -> Int {
+        let key = url.standardizedFileURL.path
+        cache.lock.lock(); defer { cache.lock.unlock() }
+        return cache.generations[key] ?? 0
+    }
+
+    public static func isCurrent(_ generation: Int, for url: URL) -> Bool { Self.generation(for: url) == generation }
+
+    public static func loadVersioned(from url: URL) -> (registry: ProjectRegistry, generation: Int) {
+        let gen = generation(for: url)
+        return (load(from: url), gen)
+    }
+
+    /// Pure in-memory read of the last loaded/saved registry for `url` (no file system access).
+    public static func cached(from url: URL) -> ProjectRegistry? {
+        let key = url.standardizedFileURL.path
+        cache.lock.lock(); defer { cache.lock.unlock() }
+        return cache.entries[key]?.registry
+    }
+
+    /// Review round 10: as `AppConfig.mainServesCache`. Set by the app once its refresher keeps the cache current off the
+    /// main thread; a main-thread `load` is then a memory read.
+    nonisolated(unsafe) public static var mainServesCache = false
+
     public static func load(from url: URL) -> ProjectRegistry {
-        guard let d = try? Data(contentsOf: url), var r = try? JSONDecoder().decode(ProjectRegistry.self, from: d) else {
+        if Thread.isMainThread {
+            if mainServesCache, let r = cached(from: url) { return r }
+            return mainRead(from: url)
+        }
+        return loadFromDisk(url)
+    }
+
+    /// The main thread's read with nothing cached yet or no refresher (see `AppConfig.mainRead`).
+    static func mainRead(from url: URL) -> ProjectRegistry {
+        cache.lock.lock(); cache.mainReads += 1; cache.lock.unlock()
+        return loadFromDisk(url)
+    }
+
+    public static var mainReadCount: Int { cache.lock.lock(); defer { cache.lock.unlock() }; return cache.mainReads }
+
+    private static func loadFromDisk(_ url: URL) -> ProjectRegistry {
+        let key = url.standardizedFileURL.path
+        let support = url.deletingLastPathComponent().path
+        /// Review round 10, finding 3: a read that fails (the file's details or its bytes could not be read now, or a
+        /// half-synced file does not decode) keeps the last good registry (or an empty one marked as a fallback, which
+        /// is never a hit), so the next load reads again; before, an empty registry was kept under the valid stamp and
+        /// every project stayed hidden until the file changed.
+        func lastGood() -> ProjectRegistry {
+            cache.lock.lock(); defer { cache.lock.unlock() }
+            if let r = cache.entries[key]?.registry { return r }
             var empty = ProjectRegistry()
-            empty.addDefaultWorkspace(support: url.deletingLastPathComponent().path)
+            empty.addDefaultWorkspace(support: support)
+            cache.entries[key] = RegistryCache.Entry(stamp: nil, registry: empty, fallback: true)
             return empty
         }
-        r.dedupe()
-        r.addDefaultWorkspace(support: url.deletingLastPathComponent().path)
-        return r
+        // File Provider can report a missing file while it replaces the local copy.
+        guard case .stamp(let stamp) = FileStamp.probe(path: key) else { return lastGood() }
+        cache.lock.lock()
+        let startGen = cache.generations[key] ?? 0
+        if let entry = cache.entries[key], entry.stamp == stamp, !entry.fallback {
+            cache.lock.unlock()
+            return entry.registry
+        }
+        cache.lock.unlock()
+        guard let d = try? Data(contentsOf: url), var result = try? JSONDecoder().decode(ProjectRegistry.self, from: d) else {
+            return lastGood()
+        }
+        result.dedupe()
+        result.addDefaultWorkspace(support: support)
+        cache.lock.lock(); defer { cache.lock.unlock() }
+        cache.decodes += 1
+        // a save landed while this read ran: keep the saved registry
+        if (cache.generations[key] ?? 0) != startGen, let saved = cache.entries[key] { return saved.registry }
+        cache.entries[key] = RegistryCache.Entry(stamp: stamp, registry: result)
+        return result
     }
 
     /// 0.9.0 (owner, 2026-11-03): a call can start without a project. It goes to the app's own folder
@@ -197,6 +290,16 @@ public struct ProjectRegistry: Codable, Equatable {
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         try enc.encode(self).write(to: url, options: .atomic)
+        var cachedCopy = self
+        cachedCopy.dedupe()
+        cachedCopy.addDefaultWorkspace(support: url.deletingLastPathComponent().path)
+        let key = url.standardizedFileURL.path
+        let stamp = FileStamp.of(path: key)
+        Self.cache.lock.lock()
+        Self.cache.entries[key] = RegistryCache.Entry(stamp: stamp, registry: cachedCopy)
+        Self.cache.generations[key, default: 0] += 1
+        Self.cache.lock.unlock()
+        Self.onSave?(url, cachedCopy)
     }
 
     /// 0.8.8: the workspace of a project (Project.workspace), by name.
