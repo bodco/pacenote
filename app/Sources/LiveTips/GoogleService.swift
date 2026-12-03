@@ -129,11 +129,15 @@ final class GoogleService: ObservableObject {
     var store: SecretStore { SecretStore(service: Bundle.main.bundleIdentifier ?? "io.github.example.livetips") }
     var configured: Bool { GoogleClientConfig.load() != nil }
     var connected: Bool { !accounts.isEmpty }
+    /// PB-161 round 1: Google accounts are saved but their first load after app start (accounts, calendars, events)
+    /// is not done yet, so a pacenote://start?meeting= link waits for it instead of saying the meeting is not there.
+    private(set) var firstLoadPending = false
 
     private init() {
         // presence first (no Keychain prompt on the main thread); the list is read once the cache is warm
         // 0.8.7.1 lesson: a Keychain read on the main thread can wait on macOS's "allow access" prompt and freeze Home
         if store.has(.googleAccounts) {
+            firstLoadPending = true
             let st = store
             DispatchQueue.global(qos: .userInitiated).async {
                 let list = GoogleAccount.decode(st.get(.googleAccounts))
@@ -146,7 +150,16 @@ final class GoogleService: ObservableObject {
     }
 
     // round 3 (PB-116): the accounts are known only now, so the sweep of temporary .xls copies runs here at app start
-    private func loaded(_ list: [GoogleAccount]) { accounts = list; Task { await refreshAll(); await sweepTempCopies() } }
+    private func loaded(_ list: [GoogleAccount]) {
+        accounts = list
+        Task {
+            await refreshAll()
+            // PB-161 round 1: the first load is done (events or not, offline too): a start link waiting for it goes on
+            firstLoadPending = false
+            (NSApp.delegate as? AppDelegate)?.takePendingCallLink()
+            await sweepTempCopies()
+        }
+    }
 
     func reload() { accounts = GoogleAccount.decode(store.get(.googleAccounts)); Task { await refreshAll() } }
 
