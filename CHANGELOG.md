@@ -5,6 +5,17 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Platform > Apps and every other Platform page open from the Console tab (PB-154).** For Pacenote staff the console
+  in the app shows the same pages and the same menu as in the browser (it is the same page), but reaching Platform from
+  it could fail quietly: the console's own Platform link redirects to its sign-in page and the tab cancels that to ask
+  for Platform the app's way; WebKit can report such a cancelled redirect as "Frame load interrupted", which the tab
+  showed as "The console did not open" over the page, and when the app's saved account data did not yet say staff, the
+  click did nothing. Now the Platform link and any Platform page, such as Platform > Apps, ask for Platform in the app
+  and land on the page asked for (Google again in the app when the last one is older than 12 hours, as before); a
+  refusal shows as a line under the tab bar and the page stays (with no page yet, your own console page opens under
+  it). Reload on a Platform page stays on it instead of dropping to the Organization zone. No server change. Test:
+  CoreChecks `consolePlatformApps154`.
+
 - **Update notes show in the update window again (release tooling).** Every appcast since 0.16.0 had an empty description:
   the pattern for the CHANGELOG header ran across lines, so the section it found was always empty. The header now ends at
   its own line, `--max-items` sets how many items go in, and `--notes-link none` leaves the GitHub link out so Sparkle shows

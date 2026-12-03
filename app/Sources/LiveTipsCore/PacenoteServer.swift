@@ -199,6 +199,38 @@ public enum PacenoteServer {
     /// 0.19.0: which tab of the Console a page belongs to (Platform for /platform and below).
     public static func isPlatformPath(_ path: String) -> Bool { path == "/platform" || path.hasPrefix("/platform/") }
 
+    /// PB-154: what the Console tab does with a navigation in its web view.
+    public enum ConsoleNav: Equatable {
+        case allow                  // a console page (or about:)
+        case platform(next: String) // a Platform page needs the Platform sign-in: the app's Platform handoff
+        case google                 // a Google sign-in link: Platform for staff, nothing for anyone else (invite page)
+        case reopen                 // the session ended: a new one-time link
+        case browser                // a link that leaves the console
+        case ignore
+    }
+
+    /// PB-154: the decision of `decidePolicyFor`. A /login?next=/platform/... asks for Platform whatever the app's
+    /// cached `staff` says: the console shows the Platform link from the server's own staff role, and the handoff answers
+    /// 403 for anyone else (the tab then says why). Before, a stale `staff` cancelled the click with no word.
+    public static func consoleNavigation(_ u: URL?, mainFrame: Bool) -> ConsoleNav {
+        guard let u else { return .ignore }
+        if u.scheme == "about" { return .allow }
+        if isConsoleURL(u) {
+            guard u.path == "/login", mainFrame else { return .allow }
+            return platformNext(u).map { .platform(next: $0) } ?? .reopen
+        }
+        // Google never runs in the web view (disallowed_useragent): staff get Platform the app's way
+        if u.host?.lowercased() == "accounts.google.com" { return .google }
+        return ["https", "http", "mailto"].contains(u.scheme ?? "") ? .browser : .ignore
+    }
+
+    /// PB-154: a failed load that is the tab's own doing, not a failure to show: a cancelled load, or a redirect the
+    /// tab cancelled in `decidePolicyFor` (WebKit's "Frame load interrupted", 102). Before, the redirect of a Platform
+    /// page to /login put "The console did not open: Frame load interrupted" over the console.
+    public static func consoleLoadOwnCancel(domain: String, code: Int) -> Bool {
+        (domain == "NSURLErrorDomain" && code == -999) || (domain == "WebKitErrorDomain" && code == 102)
+    }
+
     /// The one-time link from POST /v1/console/handoff: only an https link to the console's /auth/app with a code.
     public static func consoleHandoffURL(_ d: Data) -> URL? {
         guard let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any], let s = o["url"] as? String,

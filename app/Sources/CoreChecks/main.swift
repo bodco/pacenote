@@ -5547,6 +5547,38 @@ func selfServe0190() {
     }
 }
 
+/// PB-154: Platform > Apps (and every Platform page) from the Console tab. The web nav's Platform link, a Platform page
+/// asked for by path, and the Google button all go to the app's Platform handoff; the tab's own cancel of that /login
+/// is not a failure; Reload keeps Platform.
+func consolePlatformApps154() {
+    let host = "https://pacenote-admin.bodco.pm"
+    let nav = { (s: String) in PacenoteServer.consoleNavigation(URL(string: s), mainFrame: true) }
+    expect(nav(host + "/login?next=%2Fplatform%2Fapps") == .platform(next: "/platform/apps")
+           && nav(host + "/login?next=/platform/apps") == .platform(next: "/platform/apps")
+           && nav(host + "/login?next=%2Fplatform") == .platform(next: "/platform"), "PB-154: Platform > Apps goes to the Platform handoff")
+    let body = (try? JSONSerialization.jsonObject(with: PacenoteServer.consoleHandoffBody(next: "/platform/apps", platform: true))) as? [String: Any]
+    expect(body?["next"] as? String == "/platform/apps" && body?["platform"] as? Bool == true, "PB-154: the handoff asks for Apps itself")
+    expect(nav(host + "/platform/apps") == .allow && nav(host + "/me/apps") == .allow && nav("about:blank") == .allow,
+           "PB-154: console pages load in the tab")
+    expect(nav(host + "/login") == .reopen && nav(host + "/login?next=%2Forg%2Fx") == .reopen, "PB-154: an ended session reopens")
+    expect(PacenoteServer.consoleNavigation(URL(string: host + "/login?next=%2Fplatform%2Fapps"), mainFrame: false) == .allow,
+           "PB-154: a subframe /login is left alone")
+    expect(nav("https://accounts.google.com/o/oauth2/v2/auth?x=1") == .google, "PB-154: Google in the tab is its own case (staff: Platform)")
+    expect(nav("https://evil.example/login?next=%2Fplatform%2Fapps") == .browser && nav("mailto:mike@example.com") == .browser
+           && nav("file:///etc/passwd") == .ignore && PacenoteServer.consoleNavigation(nil, mainFrame: true) == .ignore,
+           "PB-154: other links leave the tab")
+    expect(PacenoteServer.consoleLoadOwnCancel(domain: "WebKitErrorDomain", code: 102)
+           && PacenoteServer.consoleLoadOwnCancel(domain: "NSURLErrorDomain", code: -999)
+           && !PacenoteServer.consoleLoadOwnCancel(domain: "NSURLErrorDomain", code: -1009)
+           && !PacenoteServer.consoleLoadOwnCancel(domain: "WebKitErrorDomain", code: 101), "PB-154: own cancel is not a failure")
+    // the tab's source: no cached-staff gate on Platform, the own cancel is used, Reload keeps the zone
+    let src = (try? String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("LiveTips/ConsoleTab.swift"), encoding: .utf8)) ?? ""
+    expect(!src.isEmpty && !src.contains("guard PacenoteAccount.shared.me?.staff == true") && !src.contains("staff == true { Task { await self.openPlatform(next: next)")
+           && src.contains("consoleLoadOwnCancel(") && src.contains("consoleNavigation(") && src.contains("session.reload()"),
+           "PB-154: Console tab wiring")
+}
+
 /// 0.19.0 (server 0.11.0, Bohdan 17.11): staff open Platform in the Console tab; Google again in the app after 12 hours.
 func consolePlatform0190() {
     let pb = (try? JSONSerialization.jsonObject(with: PacenoteServer.consoleHandoffBody(next: "/platform", platform: true))) as? [String: Any]
@@ -6424,6 +6456,7 @@ callTagPB127()
 notionPageRunPB127()
 selfServe0190()
 consolePlatform0190()
+consolePlatformApps154()
 componentsD3()
 whatsNewD3()
 updatesD3()

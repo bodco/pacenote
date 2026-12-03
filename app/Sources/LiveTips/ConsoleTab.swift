@@ -106,10 +106,19 @@ final class ConsoleSession: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// 0.19.0 (Bohdan 17.11): the Platform zone, for staff. A one-time link that asks for Platform; when this Mac's
     /// Google is older than 12 hours, Google again in the app, then the link again. On cancel the Organization page
     /// stays and a line says why Platform did not open.
+    /// PB-154: no check of the app's cached `staff` here: the console asks for Platform only for its own staff, and the
+    /// server answers 403 for anyone else, which the tab says. When it opens and the cached `me` did not know, `me` is
+    /// read again so the two tabs show.
     func openPlatform(next: String = "/platform") async {
-        guard PacenoteAccount.shared.me?.staff == true, !platformBusy else { return }
+        guard !platformBusy else { return }
         platformBusy = true; platformNote = nil
-        defer { platformBusy = false }
+        var opened = false
+        defer {
+            platformBusy = false
+            // PB-154: Platform refused with no console page shown yet: the person's own page under the note, not an empty tab
+            let shown = PacenoteServer.isConsoleURL(web.url) && web.url?.path != "/auth/app"
+            if !opened, !shown { Task { await self.open(force: true) } }
+        }
         let path = PacenoteServer.isPlatformPath(next) ? next : "/platform"
         for attempt in 0..<2 {
             do {
@@ -119,7 +128,8 @@ final class ConsoleSession: NSObject, ObservableObject, WKNavigationDelegate, WK
                     UsageLog.log("console_platform", ["google": attempt > 0])
                     lastHandoff = Date()
                     web.load(URLRequest(url: url))
-                    phase = .ready; zone = .platform
+                    phase = .ready; zone = .platform; opened = true
+                    if PacenoteAccount.shared.me?.staff != true { await PacenoteAccount.shared.refreshInfo() }
                     return
                 }
                 if attempt == 0, PacenoteServer.needsGoogleAgain(d, status: code) {
@@ -145,6 +155,16 @@ final class ConsoleSession: NSObject, ObservableObject, WKNavigationDelegate, WK
         }
     }
 
+    /// PB-154: Reload keeps the zone. On a Platform page it asks for Platform again (the same page); before, it opened
+    /// an Organization-only session and the Platform pages (Apps among them) were gone until Platform was picked again.
+    func reload() {
+        if zone == .platform, let p = web.url?.path, PacenoteServer.isConsoleURL(web.url), PacenoteServer.isPlatformPath(p) {
+            Task { await openPlatform(next: p) }
+        } else {
+            Task { await open(force: true) }
+        }
+    }
+
     private func currentZone() -> Zone {
         PacenoteServer.isPlatformPath(web.url?.path ?? "") && PacenoteServer.isConsoleURL(web.url) ? .platform : .organization
     }
@@ -161,29 +181,28 @@ final class ConsoleSession: NSObject, ObservableObject, WKNavigationDelegate, WK
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
-        guard let url = action.request.url else { decisionHandler(.cancel); return }
-        if url.scheme == "about" { decisionHandler(.allow); return }
-        if PacenoteServer.isConsoleURL(url) {
-            // The session ended (8 hours, or Sign out and then Sign in): a new one-time link, not Google in a web view.
-            if url.path == "/login", action.targetFrame?.isMainFrame != false {
-                decisionHandler(.cancel)
-                if let next = PacenoteServer.platformNext(url) {
-                    // 0.19.0: Platform for staff right here (Google again in the app when older than 12 hours); anyone
-                    // else stays where they are
-                    if PacenoteAccount.shared.me?.staff == true { Task { await self.openPlatform(next: next) } }
-                } else if Date().timeIntervalSince(lastHandoff) > 5 {
-                    Task { await self.open(force: true) }
-                }
-                return
-            }
-            decisionHandler(.allow); return
-        }
-        decisionHandler(.cancel)
-        if url.host?.lowercased() == "accounts.google.com" {
-            // Google never runs in the web view (disallowed_useragent): staff get Platform the app's way (0.19.0)
+        // PB-154: the decision is PacenoteServer.consoleNavigation (CoreChecks)
+        switch PacenoteServer.consoleNavigation(action.request.url, mainFrame: action.targetFrame?.isMainFrame != false) {
+        case .allow:
+            decisionHandler(.allow)
+        case .platform(let next):
+            // 0.19.0: Platform right here (Google again in the app when older than 12 hours); PB-154: whatever the
+            // cached `staff` says, a refusal shows as a line
+            decisionHandler(.cancel)
+            Task { await self.openPlatform(next: next) }
+        case .google:
+            // 0.19.0: staff get Platform the app's way; a Google link for anyone else (the invite page) stays quiet
+            decisionHandler(.cancel)
             if PacenoteAccount.shared.me?.staff == true { Task { await self.openPlatform() } }
-        } else if ["https", "http", "mailto"].contains(url.scheme ?? "") {
-            NSWorkspace.shared.open(url)
+        case .reopen:
+            // The session ended (8 hours, or Sign out and then Sign in): a new one-time link, not Google in a web view.
+            decisionHandler(.cancel)
+            if Date().timeIntervalSince(lastHandoff) > 5 { Task { await self.open(force: true) } }
+        case .browser:
+            decisionHandler(.cancel)
+            if let u = action.request.url { NSWorkspace.shared.open(u) }
+        case .ignore:
+            decisionHandler(.cancel)
         }
     }
 
@@ -194,7 +213,8 @@ final class ConsoleSession: NSObject, ObservableObject, WKNavigationDelegate, WK
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        if (error as NSError).code != NSURLErrorCancelled {
+        let e = error as NSError
+        if !PacenoteServer.consoleLoadOwnCancel(domain: e.domain, code: e.code) {
             phase = .failed(error.localizedDescription)
             AnalyticsTracker.shared.end("console_open", ok: false)
             AnalyticsTracker.shared.error("server", Analytics.errorCode(error))      // 0.19.0 (S4): the area and code, never the text
@@ -282,14 +302,14 @@ struct ConsoleTabView: View {
                         (ConsoleSession.Zone.platform, L("console.zone.platform"))
                     ]).labelsHidden().fixedSize().disabled(session.platformBusy)
                     .accessibilityLabel(L("console.zone"))
-                    if session.platformBusy { PNSpinner(size: 16) }
                 } else {
                     Text(L(acct.me.map(PacenoteServer.consoleNoteKey) ?? "console.note")).font(PN.Font.caption).foregroundStyle(PN.C.text2).lineLimit(1)
                 }
+                if session.platformBusy { PNSpinner(size: 16) }
                 Spacer()
                 Button { session.web.goBack() } label: { Image(systemName: "chevron.left") }
                     .buttonStyle(.pnTertiary).help(L("console.back")).accessibilityLabel(L("console.back"))
-                Button { Task { await session.open(force: true) } } label: { Image(systemName: "arrow.clockwise") }
+                Button { session.reload() } label: { Image(systemName: "arrow.clockwise") }
                     .buttonStyle(.pnTertiary).help(L("console.reload")).accessibilityLabel(L("console.reload"))
                 Button(L("console.browser")) { session.openInBrowser() }.buttonStyle(.pnTertiary).help(L("console.browser.help"))
             }
