@@ -141,7 +141,7 @@ def ev_texts(prompt: str) -> dict:
         head, _, body = part.partition(" ===\n")
         sid, typ = head.split(" | ")[0], head.split(" | ")[1]
         if typ == "evidence_item":
-            out[sid] = body.split("\n=== SOURCE")[0].split("\n#####")[0].split("\n\n## ")[0].split(
+            out[sid] = body.split("\n=== END SOURCE")[0].split("\n=== SOURCE")[0].split("\n#####")[0].split("\n\n## ")[0].split(
                 "\n\nDo not write any file")[0].rstrip("\n")
     return out
 

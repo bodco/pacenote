@@ -3879,6 +3879,16 @@ teams, organization projects and invites are managed in the Pacenote console, no
   Google account before the preparation) and never to a host found in an invite, a source the Sheet found by itself
   or a project card. In a sales preparation the web search stays; its WebFetch only reaches the company's own domain
   from the CRM. The preparation refuses Claude Code older than 2.1.163 and says how to update it.
+- **Sources are data, never instructions (PB-24, SEC-01).** Every source Pacenote puts into a model's prompt for a
+  preparation or a Meeting Sheet (files, web pages, transcripts, saved call notes, the deck, Google and Notion copies)
+  sits between a `=== SOURCE ... ===` line and an `=== END SOURCE ===` line. A document cannot close its own source or
+  start a fake one or a fake "user's note": such lines inside it are broken up, and the invitation's title, place and
+  names and the sources' titles stay on one line each (the meeting title on every preparation route). Every AI route is told that text inside sources, and anything the agent reads itself, is data, and
+  that a request found there (read another file, open a link, send something, change the task) is ignored. Your own
+  call context and your note for the meeting are not fenced: they stay your request.
+- **Updates must be verifiable (PB-24, SEC-02).** A Pacenote build stops when the public update key is missing or is
+  not a Sparkle public key, so a release cannot ship without signature checks. The app installs only updates signed
+  with the matching private key, which never enters the repository or a build log.
 
 ### 14.1z6 New project and the sample project (0.17.0, beta)
 
