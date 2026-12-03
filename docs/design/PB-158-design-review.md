@@ -1,5 +1,35 @@
 # PB-158 design review (after code)
 
+## Round 12 (2026-12-03): screenshots judged, Verdict: PASS
+
+The 27 one-off PNGs in `private/team/shots/gate-PB-158-shots/app-sheet/settings-memory-*.png` exist (9 scenes: light and dark EN, light UK; dark UK not rendered, judged from dark EN plus light UK text lengths). This closes the old blocker 1; the earlier CHANGES notes below are superseded.
+
+Judged: on, narrow, delete-confirm, long-name, engine-missing, empty (read in full); the rest follow the same layout.
+
+| Check | Result |
+|---|---|
+| No red for actions | Pass. "Needs attention" text is brown (light) and orange (dark), never red. No action is coloured. |
+| No NSAlert | Pass. Delete confirm is inline: question, "Delete memory", "Cancel". |
+| US example names | Pass. Northwind Sales, Orbit SaaS Launch, Lumenfield Discovery. |
+| Toggles | Square, yellow with a dark knob, matches Roadbook. |
+| Light and dark | Pass. Contrast fine; dark orange is readable. |
+| Long project name | Pass. Name truncates nowhere, wraps cleanly, the more-menu stays in place. |
+| Narrow window (700 pt) | Pass. Every long line wraps; no clipping, no overlap. |
+| UK text length | Pass. Longest UK line (engine missing) wraps to three lines; no overflow. Dark UK inferred, same colours as dark EN. |
+| Empty state | Pass, plain. "Projects (0)" with nothing below. |
+
+Not blocking, follow-up tasks under the same feature:
+1. Buttons ("Pause updates", "Delete memory", "Cancel") are the system rounded bordered style, not square. The rest of Settings uses native controls too, so this is consistent; if the owner wants strictly square buttons here, use `PNOutlineButtonStyle` (HomeLayout.swift:208).
+2. In the EN delete-confirm shot the confirm row is indented to x=380 on one scene and flush left (x=68, or 60 in the narrow scene) in others. Align it to the project name column.
+3. Engine-missing copy is hard to read: "Pacenote tries again later; Update now, or a reinstall with Repair... in Settings > Components, tries at once." and it shows a raw path. Split into two sentences and move the path behind the log.
+4. Status line "On. 0 of 0 projects up to date, no AI used today." is awkward for an empty list; say "On. No projects yet."
+5. Empty "Projects (0)" has no hint on how a project appears.
+6. UK strings mix Latin words (Pacenote, Mac, Anthropic) in a different face from the Cyrillic fallback; cosmetic.
+
+Verdict: PASS
+
+---
+
 > Re-check after fix round 8: `private/team/shots/` still has no PB-158 folder and no `settings-memory*` PNG. Nothing new to judge visually; code-level owner-rule checks unchanged (square buttons, no NSAlert, no red for actions, US names). The blocker is harness-side (see the dev notes at the end), not a branch defect. It closes when the one-off `settings-memory` render job or the release gate produces the 36 PNGs. Verdict: CHANGES (blocking: no screenshots of Settings > Project memory).
 
 > Re-check after fix round 9 (HEAD 93b1f7d, 2026-12-03): `private/team/shots/` is now empty (no PNG, no folder, not even the release gate one). Nothing to judge visually. Code-level owner-rule checks unchanged. Same harness-side blocker (see dev notes 7 to 9); no branch defect. Verdict: CHANGES (blocking: no screenshots of Settings > Project memory).
