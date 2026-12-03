@@ -1316,6 +1316,13 @@ switch joins B when ready. A finished preparation is used by name when its call 
 Support/LiveTips). Removing a call from Up next stops or unqueues its preparation; files already
 written stay in the project's `live/` folder.
 
+**A call that was never started (PB-163).** "Now" means the call is inside its time window. At the calendar end time
+a call that was never started is no longer Up next: Home and the menu bar show the nearest upcoming call instead. A
+call set up by hand without an end time counts as 1 hour long. The missed call moves to **Recent calls** on Home
+and to **All past calls** (section Missed) as "Missed, not recorded, no notes"; click it to open its page, or
+right-click to delete it. It leaves the list after 14 days. When its preparation failed, the card on Home and in the menu bar says why
+("Preparation failed: <reason>", up to two lines, the full text on hover) and **Prepare brief** tries again.
+
 **One call per meeting, also across apps (PB-145).** When another Mac app built on Pacenote's calls package already
 runs the call of a calendar meeting, Pacenote does not start that meeting again: Start says "This meeting's call is
 already running in <app>. End it there first." The meeting is free again as soon as that call ends or that app quits.

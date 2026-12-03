@@ -108,6 +108,11 @@ extension MenuBarPanel {
                 Button { openPage(n) } label: { VTitle(text: n.title, size: .section) }
                     .buttonStyle(.plain).help(L("home.openCall.help"))
                 if !n.note.isEmpty { VolyaCaption(text: n.note) }
+                // PB-163: the prep failure reason, as in the default menu bar and on Home
+                if n.state == .failed, let why = n.ahead.model?.prepFailReason {
+                    // 2 lines as in the default panel; the full reason in the help
+                    VolyaCaption(text: why).lineLimit(2).help(L("home.prepFailedWhy", ["why": why]))
+                }
                 // the panel is narrow: the two buttons side by side when they fit, else one under the other
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: VM.gap) { volyaNextButtons(n) }

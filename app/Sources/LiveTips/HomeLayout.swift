@@ -461,6 +461,37 @@ struct HomeRecentRow: View {
     }
 }
 
+/// PB-163: a call that was scheduled and never started. Its time window is over, so it is no longer Up next; it waits here
+/// as Missed, not recorded (no notes). Click: its call page. The menu opens it or deletes it.
+struct MissedCallRow: View {
+    let m: StartCallModel
+    @Environment(\.pnTheme) private var t
+
+    var body: some View {
+        Button { UpcomingPages.open(m) } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(HomeRecentRow.day(m.callDate)).font(t.homeMono(12)).foregroundStyle(PN.C.text3).frame(width: 86, alignment: .leading)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(m.effectiveTitle).font(t.homeText(16, .semibold)).foregroundStyle(PN.C.text).lineLimit(1)
+                    Text(L("home.missed.sub")).font(t.homeText(13)).foregroundStyle(PN.C.text2).lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                HomeTagView(kind: .notReady, text: L("home.tag.missed"))
+            }
+            .padding(.vertical, 10)
+            .overlay(alignment: .top) { Rectangle().fill(PN.C.rule).frame(height: 1) }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(L("home.missed.help"))
+        .contextMenu {
+            Button(L("home.missed.open")) { UpcomingPages.open(m) }
+            Divider()
+            Button(L("home.missed.delete")) { UpNext.shared.remove(m) }
+        }
+    }
+}
+
 /// One row of a key and a value under This week (board HM: AI spend, account limits, not transcribed yet).
 struct HomeFactRow<V: View>: View {
     let key: String
