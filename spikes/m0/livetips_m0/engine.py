@@ -1193,12 +1193,18 @@ class Engine:
                 or (call_language.normalize(langs[0]) if langs else None) or call_language.DEFAULT)
 
     def _say_ok(self, phrase: str, line: Optional[Line] = None) -> bool:
-        """A phrase fits: the PM's choice when there is one; otherwise the language of the moment or of most recent
-        lines (right after a switch both are fine)."""
-        exp = self._explicit_lang()
-        wants = [exp] if exp else [c for c in (self._say_lang(line), self._recent_lang(),
-                                                self._theirs(self._last_theirs())) if c]
-        return not wants or any(not say_lang.wrong_language(phrase, c) for c in wants)
+        """A phrase fits the one language `_say_lang` names for its line (the PM's choice first); no second language
+        is accepted, not even right after a switch (fix round 1: a Ukrainian phrase passed at the switch moment)."""
+        return not say_lang.wrong_language(phrase, self._say_lang(line))
+
+    def _line_at(self, src) -> Optional[Line]:
+        """The transcript line a card was made for (its "src"), so a card in flight is judged by its own moment."""
+        if not src:
+            return None
+        for h in reversed(list(getattr(self, "history", []))):
+            if h.t == src:
+                return h
+        return None
 
     def _last_theirs(self) -> Optional[Line]:
         for h in reversed(list(getattr(self, "history", [])[-20:])):
@@ -1222,18 +1228,80 @@ class Engine:
         phrase = obj.get("phrase")
         if obj.get("kind") == "speech" or not isinstance(phrase, str) or phrase.startswith(say_lang.TEAM_MARK):
             return obj
-        if self._say_ok(phrase, self._last_theirs()):
+        line = self._line_at(obj.get("src")) or self._last_theirs()
+        if self._say_ok(phrase, line):
             return obj
-        want = self._say_lang(self._last_theirs())
+        want = self._say_lang(line)
         out = {k: v for k, v in obj.items() if k != "phrase"}
         self.out_timing.write({"outcome": "phrase_wrong_language", "uid": obj.get("uid"), "src": obj.get("src"),
                                "kind": obj.get("kind"), "want": want, "emit_at": self.clock()})
         return out
 
+    def _helper_tips(self) -> Optional[str]:
+        """The tips language the helper text check uses: uk or en (the window's two); any other: no check."""
+        code = call_language.normalize(self.cfg.get("tips_lang") or self.meta().get("tips_lang") or "uk")
+        return code if code in ("uk", "en") else None
+
+    @staticmethod
+    def _strip_label(obj: dict) -> None:
+        """A "→ Name:" label the model wrote goes: only the engine labels a phrase to a teammate."""
+        ph = obj.get("phrase")
+        if isinstance(ph, str) and ph.startswith(say_lang.TEAM_MARK.strip()):
+            obj["phrase"] = re.sub(r"^→\s*(?:[^:\n]{1,40}:\s*)?", "", ph)
+
+    def _helper_lang(self, obj: dict, keep: bool, line: Optional[Line] = None, q: str = "",
+                     phrase_ok: Optional[bool] = None, strip: bool = True) -> Optional[str]:
+        """The model's helper text before it is shown (PB-106 acceptance 2): gist, detail and note in the tips
+        language, never wholly in the other one, never two in one line. A detail or note that fails goes (the card
+        stays). A gist that fails: `keep` False, the caller drops the card; `keep` True (a red card, a question to
+        the PM, an answer the PM asked for) the engine writes the gist itself in the tips language: the question
+        quoted, else a pointer to what is left below (the phrase only if it passes the phrase check, `phrase_ok`).
+        Returns "mixed" or "other" when the gist failed, else None. `strip` False: the label is the engine's own."""
+        if strip:
+            self._strip_label(obj)
+        tips = self._helper_tips()
+        if not tips:
+            return None
+        for k in ("detail", "why", "note"):
+            if isinstance(obj.get(k), str) and say_lang.off_line(obj[k], tips):
+                obj.pop(k)
+        gist = str(obj.get("gist") or "")
+        off = say_lang.off_line(gist, tips)
+        if off and keep:
+            if phrase_ok is None:
+                ph = str(obj.get("phrase") or "").strip()
+                phrase_ok = bool(ph) and self._say_ok(ph, line or self._last_theirs())
+            obj["gist"] = self._own_gist(gist, line, q, phrase_ok, bool(obj.get("items") or tip_detail(obj)))
+        return off
+
+    def _own_gist(self, gist: str, line: Optional[Line], q: str, phrase: bool, facts: bool) -> str:
+        """The engine's gist in the tips language for a card whose gist failed the language check: the model's
+        leading mark ("🆘 ", "🔎 ") kept, then who asks what (quoted, in the language it was said in) or a pointer
+        to what is left below, or that the answer came in the wrong language."""
+        uk = self._ui_uk()
+        lead = re.match(r"^[^\w«“\"]*", gist).group(0)
+        said = re.sub(r"[«»“”\"]", "", (q or (line.text if line else "") or "").strip())[:120]
+        if said and line is not None and not q:
+            who = self.speakers.who(line) or line.label
+            body = ("{} питає: «{}»" if uk else "{} asks: “{}”").format(who, said)
+        elif said:
+            body = ("Питання: «{}»" if uk else "Question: “{}”").format(said)
+        elif phrase:
+            body = "Готова фраза нижче" if uk else "Ready phrase below"
+        elif facts:
+            body = "Факти нижче" if uk else "Facts below"
+        else:
+            body = ("Відповідь прийшла не тією мовою, спробуй ще раз" if uk
+                    else "The answer came in the wrong language, try again")
+        return lead + body
+
     def _tip_lang(self, run: "TipRun") -> Optional[str]:
         """A tip's language before it is shown: a phrase in the wrong language goes (to a teammate of our side who
-        spoke the tips language it stays, labelled with the name); a gist in the wrong language or mixing two stops it."""
+        spoke the tips language it stays, labelled with the name); then a gist wholly in the other language or mixing
+        two stops the tip, or on a red card and a question to the PM is written by the engine instead. A red card
+        with nothing left under such a gist (no phrase, facts or detail) is not shown."""
         obj = run.obj
+        self._strip_label(obj)
         phrase = obj.get("phrase")
         if isinstance(phrase, str) and phrase.strip():
             want = self._say_lang(run.line)
@@ -1245,11 +1313,15 @@ class Engine:
                 else:
                     obj.pop("phrase", None)
                     run.span["phrase_lang"] = {"dropped": True, "want": want}
-        if say_lang.mixed_line(str(obj.get("gist") or ""), self._tips_code()):
-            if obj.get("level") == "red" or run.trigger == "direct_question":
-                run.span["gist_lang"] = "mixed"       # a warning or a question to the PM is never lost on it
-                return None
-            return "gist_language"
+        question = run.trigger == "direct_question"
+        keep = obj.get("level") == "red" or question
+        off = self._helper_lang(obj, keep, run.line if question else None,
+                                phrase_ok=bool(str(obj.get("phrase") or "").strip()), strip=False)
+        if off:
+            run.span["gist_lang"] = off + ("_rewritten" if keep else "")
+            if keep and not question and not (obj.get("phrase") or obj.get("items") or tip_detail(obj)):
+                return "gist_language"
+            return None if keep else "gist_language"
         return None
 
     def _agreement_card(self, line: Line, now: float) -> None:
@@ -1834,7 +1906,11 @@ class Engine:
         hold = self._early_hold(run)
         if hold == "wait":
             return                             # classify still running: the gist waits for its verdict
-        if hold or self._moved_on(run, part) or not self._early_admit(run, part, now):
+        # PB-106: a gist in the wrong language never shows early; checked before admission, so an early card that is
+        # not shown never counts against the full one (it would hold it as a repeat)
+        tips = self._helper_tips()
+        off = bool(tips) and say_lang.off_line(str(part.get("gist") or ""), tips)
+        if hold or off or self._moved_on(run, part) or not self._early_admit(run, part, now):
             run.shown = None                   # decided: wait for the full tip, no early card
             return
         self._show_early(run, part, now)
@@ -1928,8 +2004,6 @@ class Engine:
                                opens=not self._topic_free(run, obj))
 
     def _show_early(self, run: "TipRun", part: dict, now: float) -> None:
-        if part.get("level") != "red" and say_lang.mixed_line(str(part.get("gist") or ""), self._tips_code()):
-            return                              # PB-106: a gist in the wrong language never shows, not even early
         line = run.line
         seg_end0 = line.seg_end if line.seg_end is not None else line.t_s
         self.out_tips.write({"schema_version": 1, "engine": "app", "uid": run.uid, "partial": True, "t": s_to_hms(now),
@@ -2957,6 +3031,7 @@ class Engine:
             obj = {"gist": "Nothing found in the project folder" if not c.error else "Search failed: " + c.error[:80]}
         if not snips or "Nothing found" in str(obj.get("gist", "")):
             self._start_deep(text, "ask")
+        self._helper_lang(obj, True, q=text)                            # PB-106: the PM's own search
         item = find_item(obj, unique_sources(snips), text, span["src"], done)
         self.guard_phrase(item, span)          # PB-107: the PM's own search keeps its card, a breaking sentence goes
         with self.lock:
@@ -3059,6 +3134,7 @@ class Engine:
                 self.out_timing.write(span)
                 return
         obj = self._request_answer(c, kind, text, line)
+        self._helper_lang(obj, True, q=text if kind == "ask" else "")     # PB-106: the PM asked, never dropped
         item = request_item(obj, kind, text, span["src"], done, sources=getattr(self.prompt, "fact_sources", None))
         if card_uid:                 # PB-119 r6: the answer takes the card's place in the window, marked "updated"
             item.update({"uid": card_uid, "updated": True})
@@ -3123,6 +3199,7 @@ class Engine:
         obj = first_json(c.text) if not c.error else None
         if not obj or obj.get("skip") or not obj.get("gist"):
             return
+        self._helper_lang(obj, True)                                    # PB-106: a red wrap card
         item = request_item(obj, "wrap", "", span["src"], done, sources=getattr(self.prompt, "fact_sources", None))
         item.update(kind="tip", level="red", trigger="timer_checkpoint", uid="wrap" + span["src"].replace(":", ""))
         self.guard_phrase(item, span)          # PB-107: the open items stay, a sentence that breaks the brief goes
@@ -3401,6 +3478,8 @@ class Engine:
         self.out_llm.write(row)
         if kind == "quiet" and (res.get("error") or res.get("skipped") or res.get("answered") is not True):
             return                            # a search the model asked for on its own: "not found" stays silent
+        if not res.get("error"):
+            self._helper_lang(res, True, q=question.split(" | ")[0])    # PB-106: the model's text, not the engine's
         body = deep_item(res, uk)
         if kind == "heard":                   # 0.10.0 co-driver: the heard card gets its answer, found or not
             if res.get("error") or res.get("answered") is not True:
@@ -3542,6 +3621,11 @@ class Engine:
                             "cost_usd": res.get("cost_usd"), "turns": res.get("turns")})
         # Quiet: a card only when the sources hold the answer (no "not found" noise during the call).
         if res.get("error") or res.get("skipped") or res.get("answered") is not True:
+            return
+        off = self._helper_lang(res, False)     # PB-106: a card nobody asked for, in the wrong language: not shown
+        if off:
+            self.out_timing.write({"outcome": "gist_language", "kind": "answer", "gist_lang": off, "q": question[:200],
+                                   "emit_at": done})
             return
         out = {"schema_version": 1, "engine": "app", "t": s_to_hms(done), "src": s_to_hms(t0), "kind": "answer",
                "q": question, "who": who, "at": s_to_hms(done), "auto": True, **deep_item(res, uk)}

@@ -146,6 +146,36 @@ def test_switch_moment_keeps_an_english_phrase_after_a_ukrainian_part(tmp_path):
     assert any("Phrase language: English." in u for u in seen[n:] if "ROLE classify" not in u)
 
 
+def test_switch_moment_drops_a_ukrainian_phrase(tmp_path):
+    """Fix round 1: 12 Ukrainian lines, then the client asks in English at 19:30:00 and the model answers in Ukrainian.
+    The phrase language of the moment is English and only English is accepted: the Ukrainian phrase never shows
+    (before the fix the Ukrainian majority of recent lines let it through)."""
+    def resp(model, user):
+        u = user if isinstance(user, str) else " ".join(p["text"] for p in user)
+        if "ROLE classify" in u:
+            return json.dumps({"need_tip": True, "level": "red", "trigger": "direct_question", "topic": "release"})
+        return json.dumps(UK_TIP)
+    eng, clock = make(tmp_path, resp)
+    for n in range(1, 13):
+        feed(eng, clock, "[19:{:02d}:00] Other [S1] (uk): Добре, рухаємося далі по плану номер {}.".format(10 + n, n), n)
+    feed(eng, clock, "[19:30:00] Other [S2] (en): Alex, when is the release planned?", 13)
+    tips = [t for t in rows(tmp_path, "tips") if t.get("src") == "19:30:00" and not t.get("partial")]
+    assert tips and all("phrase" not in t for t in tips)
+    assert not eng._say_ok(UK_TIP["phrase"], eng.history[-1])
+
+
+def test_backstop_judges_a_card_by_its_own_line(tmp_path):
+    """A card in flight: the client asked in English, then spoke Ukrainian before the card was written. The card's
+    own line (its src) decides, so the right English phrase stays and a Ukrainian one goes."""
+    eng, clock = make(tmp_path, ukrainian_model([]))
+    feed(eng, clock, "[19:30:00] Other [S2] (en): Alex, when is the release planned?", 1)
+    feed(eng, clock, "[19:30:05] Other [S1] (uk): І ще питання про бюджет, будь ласка.", 2)
+    eng.out_tips.write({"kind": "tip", "uid": "f1", "src": "19:30:00", "gist": "🎯 Реліз", "phrase": "Friday, after the tests."})
+    eng.out_tips.write({"kind": "tip", "uid": "f2", "src": "19:30:00", "gist": "🎯 Реліз", "phrase": "У п'ятницю, після тестів."})
+    by = {t["uid"]: t for t in rows(tmp_path, "tips") if t.get("uid") in ("f1", "f2")}
+    assert by["f1"]["phrase"] == "Friday, after the tests." and "phrase" not in by["f2"]
+
+
 def test_backstop_drops_a_wrong_phrase_on_every_path(tmp_path):
     """Acceptance 3: answers, deep lookups, cards: whatever writes a card, a phrase in the wrong language never
     reaches the window; the PM's own speech card is left alone."""
@@ -177,19 +207,121 @@ def test_teammate_phrase_in_the_owner_language_is_labelled(tmp_path):
     assert eng._tip_lang(run) is None and "phrase" not in run.obj and run.span["phrase_lang"]["want"] == "en"
 
 
-def test_gist_mixing_two_languages_is_not_shown(tmp_path):
-    """Acceptance 2: the gist stays in the tips language and never mixes two languages in one line."""
+def test_gist_in_the_wrong_language_is_not_shown(tmp_path):
+    """Acceptance 2: the gist stays in the tips language: not mixing two in one line, not wholly the other one. A plain
+    tip goes; a red card or a question to the PM gets the engine's own gist in the tips language (never lost)."""
     eng, clock = make(tmp_path, ukrainian_model([]), output_language="en")
     ln = parse_line("[19:59:06] Other [S2] (en): Alex, what is the status of the rollout?", 1, "Me")
-    mixed = dict(UK_TIP, gist="🟠 Mike asks about the rollout status і що блокує", level="orange")
-    run = TipRun(line=ln, trigger="add_fact", span={}, gate=None, uid="t3", obj=mixed)
+    mixed = dict(UK_TIP, gist="🟠 Mike asks about the rollout status і що блокує", level="orange",
+                 phrase="The rollout waits for the security review.")
+    run = TipRun(line=ln, trigger="add_fact", span={}, gate=None, uid="t3", obj=dict(mixed))
     assert eng._tip_lang(run) == "gist_language"
-    # a red card or a question to the PM is never lost on it, only logged
+    english = dict(mixed, gist="🟠 Mike asks what blocks the rollout")       # the 19:39:51 symptom, wholly English
+    run = TipRun(line=ln, trigger="add_fact", span={}, gate=None, uid="t6", obj=dict(english))
+    assert eng._tip_lang(run) == "gist_language" and run.span["gist_lang"] == "other"
     run = TipRun(line=ln, trigger="direct_question", span={}, gate=None, uid="t5", obj=dict(mixed, level="red"))
-    assert eng._tip_lang(run) is None and run.span["gist_lang"] == "mixed"
+    assert eng._tip_lang(run) is None and run.span["gist_lang"] == "mixed_rewritten"
+    assert run.obj["gist"] == "🟠 Other [S2] питає: «Alex, what is the status of the rollout?»"
+    assert not say_lang.off_line(run.obj["gist"], "uk")
+    run = TipRun(line=ln, trigger="add_fact", span={}, gate=None, uid="t7", obj=dict(english, level="red"))
+    assert eng._tip_lang(run) is None and run.obj["gist"] == "🟠 Готова фраза нижче"
     run = TipRun(line=ln, trigger="direct_question", span={}, gate=None, uid="t4",
                  obj=dict(UK_TIP, gist="🎯 Mike питає про Phase 4 і API", phrase="Phase 4 ships on Friday."))
     assert eng._tip_lang(run) is None and run.obj["phrase"] == "Phase 4 ships on Friday."
+    assert run.obj["gist"] == "🎯 Mike питає про Phase 4 і API"        # English terms in a Ukrainian gist are fine
+
+
+def test_replay_193951_question_cards_keep_a_ukrainian_gist(tmp_path):
+    """The 19:39:51 symptom end to end: the client asks, the model writes the gist in English (and an English detail)
+    on a direct question; the card shows with a gist in the tips language and no English detail (an orange tip with
+    such a gist does not show at all: test_gist_in_the_wrong_language_is_not_shown)."""
+    def resp(model, user):
+        u = user if isinstance(user, str) else " ".join(p["text"] for p in user)
+        if "ROLE classify" in u:
+            return json.dumps({"need_tip": True, "level": "red", "trigger": "direct_question", "topic": "rollout"})
+        return json.dumps({"gist": "🎯 Mike asks what blocks the rollout", "level": "red", "topic": "rollout",
+                           "detail": "the security review is still open", "trigger": "direct_question",
+                           "phrase": "The rollout waits for the security review, we expect it on Monday."})
+    eng, clock = make(tmp_path, resp)
+    for n, raw in enumerate(EN_PART, 1):
+        feed(eng, clock, raw, n)
+    feed(eng, clock, "[19:39:51] Other [S2] (en): Alex, what blocks the rollout?", 20)
+    tips = [t for t in rows(tmp_path, "tips") if t.get("kind") == "tip"]
+    assert tips and all(not say_lang.off_line(t.get("gist") or "", "uk") for t in tips)
+    final = [t for t in tips if t.get("src") == "19:39:51" and not t.get("partial")]
+    assert final and final[-1]["gist"] == "🎯 Other [S2] питає: «Alex, what blocks the rollout?»"
+    assert final[-1]["phrase"].startswith("The rollout waits") and "detail" not in final[-1]
+
+
+def test_answers_and_searches_get_the_same_gist_check(tmp_path):
+    """Acceptance 2 on the answer paths: Help now, a typed question, a project search, a deep lookup. The PM asked,
+    so the card shows, with the engine's gist; a quiet card nobody asked for in the wrong language is not shown."""
+    def resp(model, user):
+        u = user if isinstance(user, str) else " ".join(p["text"] for p in user)
+        if "ROLE classify" in u:
+            return json.dumps({"skip": True})
+        return json.dumps({"gist": "🆘 The budget left is 40 hours", "phrase": "We have about 40 hours left.",
+                           "note": "from the budget sheet of last week", "answered": True})
+    eng, clock = make(tmp_path, resp)
+    for n, raw in enumerate(EN_PART, 1):
+        feed(eng, clock, raw, n)
+    eng.on_request("sos")
+    eng.on_request("ask", "скільки годин лишилось?")
+    eng.drain(5)
+    cards = [t for t in rows(tmp_path, "tips") if t.get("kind") in ("tip", "answer")]
+    assert len(cards) >= 2 and all(not say_lang.off_line(c.get("gist") or "", "uk") for c in cards)
+    assert all("note" not in c and c["phrase"] == "We have about 40 hours left." for c in cards)
+    assert any(c.get("gist") == "🆘 Готова фраза нижче" for c in cards)
+    assert any(c.get("gist") == "🆘 Питання: «скільки годин лишилось?»" for c in cards)
+    # a deep lookup result and a quiet one
+    res = {"gist": "Rollout waits for review", "phrase": "Monday.", "items": ["Review: Monday"]}
+    assert eng._helper_lang(res, True, q="what blocks the rollout?") == "other"
+    assert res["gist"] == "Питання: «what blocks the rollout?»"
+    assert eng._helper_lang({"gist": "Rollout waits for review"}, False) == "other"
+
+
+def test_a_rewritten_gist_never_points_at_a_dropped_phrase(tmp_path):
+    """The engine's gist points only at what is left: the phrase is judged first. On an English call a red tip with an
+    English gist and a Ukrainian phrase has nothing left and is not shown; with a fact it points at the facts. Help
+    now with the same model output says the answer came in the wrong language."""
+    eng, clock = make(tmp_path, ukrainian_model([]), output_language="en")
+    ln = parse_line("[19:45:00] Other [S2] (en): We also looked at the retries.", 1, "Me")
+    bad = {"gist": "🔴 Mike pushes for a date", "level": "red", "phrase": "Реліз у п'ятницю.", "topic": "date"}
+    run = TipRun(line=ln, trigger="add_fact", span={}, gate=None, uid="r1", obj=dict(bad))
+    assert eng._tip_lang(run) == "gist_language" and "phrase" not in run.obj
+    run = TipRun(line=ln, trigger="add_fact", span={}, gate=None, uid="r2", obj=dict(bad, items=["Release: Friday"]))
+    assert eng._tip_lang(run) is None and run.obj["gist"] == "🔴 Факти нижче"
+    ans = dict(bad, gist="🆘 Mike pushes for a date")
+    assert eng._helper_lang(ans, True) == "other"
+    assert ans["gist"] == "🆘 Відповідь прийшла не тією мовою, спробуй ще раз"
+
+
+def test_the_gist_check_needs_a_tips_language_of_the_window(tmp_path):
+    """The window's tips language is uk or en; any other code is not judged against English by mistake."""
+    eng, clock = make(tmp_path, ukrainian_model([]), output_language="en", tips_lang="ru")
+    obj = {"gist": "Майк спрашивает о сроках релиза", "detail": "нужно ответить сегодня"}
+    assert eng._helper_lang(obj, False) is None and obj["detail"] == "нужно ответить сегодня"
+
+
+def test_a_heard_card_with_a_long_english_question_still_shows(tmp_path):
+    """The heard card quotes the question in the language it was said: not a two-language line."""
+    c = codriver.heard_card({"heard": "When do we see the demo of the export and the retries?", "who": "Mike"},
+                            "h1", "19:38:29", "19:38:30", True, True)
+    assert c["gist"] == "🔎 Mike питає: «When do we see the demo of the export and the retries?»"
+    assert not say_lang.off_line(c["gist"], "uk") and not say_lang.off_line(c["note"], "uk")
+    long = codriver.heard_card({"heard": "When " + "do we see the demo " * 20 + "?", "who": "Mike"}, "h2", "1", "2",
+                               False, True)
+    assert long["gist"].endswith("”") and len(long["gist"]) <= 160
+
+
+def test_a_label_the_model_wrote_is_not_a_pass(tmp_path):
+    """Only the engine labels a phrase to a teammate: a model phrase "→ Emily: ..." in Ukrainian to the client goes."""
+    eng, clock = make(tmp_path, ukrainian_model([]), output_language="en")
+    eng.speakers.side = lambda line: "client"
+    ln = parse_line("[19:40:00] Other [S2] (en): Alex, when is the release?", 1, "Me")
+    run = TipRun(line=ln, trigger="direct_question", span={}, gate=None, uid="t8",
+                 obj=dict(UK_TIP, phrase="→ Emily: Реліз у п'ятницю."))
+    assert eng._tip_lang(run) is None and "phrase" not in run.obj
 
 
 def test_language_checks_by_script():
@@ -201,7 +333,10 @@ def test_language_checks_by_script():
     assert not say_lang.wrong_language("OK", "en") and not say_lang.wrong_language("Так", "xx")
     assert not say_lang.mixed_line("Mike питає про Phase 4 і API", "uk")
     assert not say_lang.mixed_line('🎯 Mike питає: "when is the release planned?"', "uk")   # a quote is not mixing
-    assert not say_lang.mixed_line("🎯 Mike asks about the release date", "uk")    # wholly English: not mixed
+    assert not say_lang.mixed_line("🎯 Mike asks about the release date", "uk")    # wholly English: not mixed,
+    assert say_lang.off_line("🎯 Mike asks about the release date", "uk") == "other"   # but not the tips language
+    assert say_lang.off_line("📌 Phase 4 API rollout", "uk") is None              # terms alone are fine
+    assert say_lang.off_line("Джерела: release-plan.md, api-notes.md", "uk") is None   # file names are not words
     assert not say_lang.mixed_line("🔴 Без цифр зараз", "en")                     # a red warning still shows
     assert say_lang.mixed_line("🎯 Mike asks about the rollout status і що блокує", "uk")
     assert say_lang.mixed_line("🎯 Mike питає про release", "en")

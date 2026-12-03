@@ -345,9 +345,11 @@ def born_state(ctx: Ctx, kind: str, call_key: Optional[str], ext_id: Optional[st
 
 def ingest(store: S.Store, root: str, *, hidden_calls=None, revoked=None, web_dirs=(), valid_from=None,
            embedder=None, tracker_path: Optional[str] = None, voices: Optional[Dict[str, str]] = None, slug: str = "",
-           quiet_s: float = 600.0, call_active: bool = False, between: Optional[Callable] = None) -> dict:
+           quiet_s: float = 600.0, call_active: bool = False, between: Optional[Callable] = None,
+           progress: Optional[Callable[[int, int], None]] = None) -> dict:
     """One deterministic pass. The caller holds the project lock. Pending state requests are applied first, between
-    sources (the stand-in for segments in S1) and before return."""
+    sources (the stand-in for segments in S1) and before return. progress(done, total) (PB-158): before a file, at most
+    once per whole percent (a project of thousands of files does not redraw Settings thousands of times)."""
     root = os.path.realpath(os.path.expanduser(root))
     observed = S.now_utc()
     if slug:
@@ -404,7 +406,12 @@ def ingest(store: S.Store, root: str, *, hidden_calls=None, revoked=None, web_di
     moved_old = {o["id"] for o, _u in moves}
     ingest_register(ctx)
     order = sorted(found, key=lambda u: (found[u]["kind"] == "link_sidecar", u))
-    for u in order:
+    last_pct = -1
+    for n, u in enumerate(order):
+        pct = n * 100 // len(order)
+        if progress and pct != last_pct:
+            last_pct = pct
+            progress(n, len(order))
         i = found[u]
         if i.get("busy") or u in moved_new:
             ctx.report["skipped" if i.get("busy") else "unchanged"] += 1

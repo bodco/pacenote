@@ -28,6 +28,8 @@ tips_language:
   # The phrase to say follows answer_lang as before. PB-106: the engine names it on every tip request (the call's
   # Output language, else the other side's language of the moment, else most of the last 20 lines) and drops a phrase in the wrong script before display
   # (livetips_m0/say_lang.py); a phrase to a teammate of our side in the tips language is kept as "→ Name: ...".
+  # The gist, detail and note stay in the tips language: wholly the other language or two in a line does not show
+  # (a red card, a question to the PM and an asked answer get the engine's own gist instead).
   default: the call's main language (me_lang)
   switch: setting tips_lang = uk | en, shown only for a mixed call
 tips:

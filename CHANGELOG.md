@@ -9,12 +9,37 @@ Pacenote. Earlier versions are described in the commit messages and in
   Ukrainian, phrases for the client came in Ukrainian (the run of 24.11: 7 phrases). The tip prompt never named the
   phrase language, and the Help now and project search paths asked for the tips language outright. The engine now
   keeps one phrase language for the moment (the call's Output language choice, else the language the other side just
-  spoke, else the language of most of the last 20 lines) and names it on every tip request, in the topic card and in project search answers. Before
-  anything shows, a phrase in the wrong script is dropped (the card stays), a gist that mixes two languages in one
-  line is not shown (quotes do not count; red cards, questions to the PM and a gist wholly in the other language
-  still show), and a phrase to a teammate on our side who spoke the tips language is kept with their name (`→ Emily: ...`).
-  The check compares Cyrillic and Latin only. Test: `spikes/m0/tests/test_say_lang_pb106.py` (a replay shaped like
-  the 24.11 call).
+  spoke, else the language of most of the last 20 lines) and names it on every tip request, in the topic card and in project search answers. Only that one language is
+  accepted, also right after a switch. Before anything the model wrote shows (tips, topic cards, Help now, typed
+  questions, project search), a phrase in the wrong script is dropped (the card stays), a detail or note in the wrong
+  language is dropped, and a tip whose gist is wholly in the other language or mixes two in one line is not shown
+  (quotes, names, terms and file names do not count); on a red card, a question to the PM and an answer the PM asked
+  for, Pacenote writes the gist itself in the tips language with the question quoted. A phrase to a teammate on our
+  side who spoke the tips language is kept with their name (`→ Emily: ...`, a label only Pacenote adds), and the
+  "heard a question" card quotes the question. The check compares Cyrillic and Latin only. Test:
+  `spikes/m0/tests/test_say_lang_pb106.py` (a replay shaped like the 24.11 call and the 19:39:51 English gists).
+- **Project memory: free by default, AI only when needed, one simple line in Settings (PB-158).** The background
+  update of project memory no longer asks an AI: it keeps the vectors (bge-m3 on this Mac) and the links Pacenote
+  finds itself (calls, tasks, the Tracker, people, dates), at no cost. Facts from calls come from the after-call notes
+  and the commitments register, with no extra AI request. Before a preparation the AI reads only the few documents
+  memory finds for that meeting (at most 4), once; a document read is not sent again, and the text of transcripts and notes is
+  never sent (only names memory already knows, such as people, clients, tasks and decisions, some taken from call notes, go with a document part so
+  the AI can link to them). Everything stays under one fixed daily allowance Pacenote sets for all projects and all AIs together;
+  over it, memory works without AI until the next day. Settings > AI > Project memory is now one line (on or off, how
+  many projects are up to date, today's use such as "today 1% of your limit"), the projects collapsed with a "..."
+  menu (Update now, Delete memory, asked inline under the project) and the progress of an update; a visible line
+  says which company gets a meeting's documents, or that they stay on this Mac; the ceiling fields, units and topic
+  choices are gone, the rest is under Advanced, and the words index and indexing are no longer used. Problems are
+  said in plain words. The allowance numbers are provisional until the cost is measured. Project memory is now on by
+  default for everyone, also after an update for people who never turned it on (it used to be off until you turned
+  it on); if you turned it off before, it stays off. With it on, what goes out goes only to the AI you use (Claude,
+  ChatGPT, your API key) under your own account or key, never to Pacenote: the few documents found for a meeting,
+  read before its preparation, and the facts and quotes memory found, added to the preparation, tips and questions
+  that AI already gets; with the model on this Mac nothing leaves the Mac. To stop it, turn off Remember my projects
+  in Settings > AI > Project memory: then nothing is updated and nothing is sent (Delete memory removes what was
+  kept). The privacy policy and the terms say the same. The read before a preparation does not wait for the pause
+  that gentle indexing (PB-166) keeps during that preparation, and on a Mac where Setup has not installed the engine
+  yet, Settings shows no "engine program is missing" line.
 - **Update notes show in the update window again (release tooling).** Every appcast since 0.16.0 had an empty description:
   the pattern for the CHANGELOG header ran across lines, so the section it found was always empty. The header now ends at
   its own line, `--max-items` sets how many items go in, and `--notes-link none` leaves the GitHub link out so Sparkle shows

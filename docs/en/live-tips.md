@@ -363,13 +363,23 @@ Ukrainian. Add `ru` to `langs` only if a call really needs it.
 **The phrase is always in the call's language (PB-106).** A phrase you say to the other side
 is written in the call's output language: your Output language choice for this call, else
 the language the other side just spoke (the language of the moment), else the language most
-of the last 20 lines were spoken in; right after a switch either of the last two is accepted. The gist, the detail and the note stay
-in the tips language and never mix two languages in one line. Every tip, answer and card is
-checked before it shows: a phrase in the wrong language is dropped (the card stays without it),
-and a gist that mixes two languages in one line is not shown (a quote of what was said does
-not count; a red card, a question to you and a gist wholly in the other language still show). A phrase to a teammate on your side
-who spoke your language stays in it and starts with their name: `→ Emily: ...`. The check
-compares scripts (Cyrillic and Latin), so it cannot tell English from Polish.
+of the last 20 lines were spoken in. Only that one language is accepted, also right after a
+switch. The gist, the detail and the note stay in the tips language: never wholly in the other
+language and never two languages in one line (a quote of what was said, names, product terms
+and file names do not count). Every tip and answer the model writes is checked before it shows,
+on every path (tips, topic cards, Help now, your questions, project search):
+
+- a phrase in the wrong language is dropped, the card stays without it;
+- a detail or note in the wrong language is dropped, the card stays;
+- a tip with a gist in the wrong language is not shown; on a red card, a question to you and an
+  answer you asked for the gist is written by Pacenote instead, in the tips language, with the
+  question quoted as it was said (`Mike питає: «When is the release?»`), or a pointer to what is
+  left on the card; a red tip with nothing left is not shown.
+
+A phrase to a teammate on your side who spoke your language stays in it and starts with their
+name: `→ Emily: ...` (only Pacenote adds that label). The card "heard a question, searching"
+quotes the question too. The check compares scripts (Cyrillic and Latin), so it cannot tell
+English from Polish.
 
 **The meeting: audience, type, mode.** Since 1.8.0 a call is described by two settings, both
 `auto` by default, so you never have to pick anything to get a useful call. Correct them in
@@ -1501,34 +1511,49 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   embedding for the current file instead (it holds its locks) and goes on with the next file once the load is under
   0.4; the missing vectors are filled at the end of the pass or by a later one. Indexing pauses during a call, a
   preparation and a Meeting Sheet build, and continues when the last of them ends. On battery the folder index stops
-  and runs again on power, as before; the hourly project memory pass needs power, and Index now or the pass after a
+  and runs again on power, as before; the hourly project memory pass needs power, and Update now or the pass after a
   call's notes still run on battery but skip embedding, the vectors are filled on power (defaults key
   `indexOnBattery` allows battery for both). While `index-hold.json` sits next to `call-active.json` (a call, a
   preparation or a Meeting Sheet build, rewritten hourly), a running project memory pass stops embedding until it is
-  gone and waits before its next AI request (at most 30 minutes). Settings > Projects shows under Search this folder "Indexing in the background: 120 of 800
+  gone and waits before its next AI request (at most 30 minutes). The read of a meeting's documents before its
+  preparation (PB-158) is that preparation's own work and does not wait for the hold. Settings > Projects shows under Search this folder "Indexing in the background: 120 of 800
   files" or why it is paused. While a pass runs, the app writes its own CPU once a minute to `logs/index.log`
   (`gentle:` lines, budget 15% of one core); a main thread stall over 250 ms goes to `logs/app.log` (`stall:`).
   Defaults key `embedThreads` (above 0) still sets the server's threads; core `config.json` key `index_gentle`
   overrides a number for `lt index`.
-- **Project memory (GraphRAG G2, PB-52; off by default, turn it on in Settings > AI > Project memory).** A local store per project in
+- **Project memory (GraphRAG G2, PB-52; on by default since PB-158, turn it off in Settings > AI > Project memory).** A local store per project in
   `~/Library/Application Support/LiveTips/evidence/` (never in the project folder, never synced, never sent to the
   Pacenote server) that keeps who and what your calls, notes, files, the commitments register, the Tracker items and
-  the stored site pages of your Meeting Sheets mention, with quotes. It is off until you turn on Use project memory
-  in Settings > AI > Project memory (since 0.28.0 the section shows also while it is off; the switch writes
-  `"features": {"evidence_store": true}` in `config.json`); with it off nothing runs and nothing is written. With it on, Settings > AI > Project memory says in one line that project text will be
-  sent to the AI provider chosen for indexing and the estimated cost of the first index (for now: "not available
-  yet"; the numbers come once extraction is calibrated). Turning the feature on is the consent: there is no extra
-  question before the first index (owner decision 24.11). The row has the off switch, "Use for indexing" (by
-  default the AI of after the call; it falls back only to the model on this Mac, never to another cloud AI; when
-  indexing runs on the model on this Mac and that model is removed or missing, it stays set to it, also when after
-  the call moves to a cloud AI; once AI reading lands, that pass stops with "Local model not installed"; when the AI
-  of after the call changes by itself, for example a key removed or another account connected, indexing stays on
-  the AI it used, and you move it in "Use for indexing"), the
-  ceilings per pass, per project and day and for all projects a day (in USD, percent of the 5-hour limit or minutes
-  on this Mac), topic summaries after each pass or only when asked, "Use AI to read sources", Pause, and per project
-  its status, "Index now" and "Delete this project's memory" (both unavailable while its pass runs). A pass runs after a call's notes are written, 10
-  minutes after the project folder last changed, at most once an hour while the Mac is idle and on power, and on
-  "Index now"; never during a call (the app keeps `call-active.json` next to `ai-routes.json` for the whole call).
+  the stored site pages of your Meeting Sheets mention, with quotes. Since PB-158 (owner decision 01.12) it is on by
+  default for everyone, also after an update for people who never turned it on: at launch the app writes
+  `"features": {"evidence_store": true}` in `config.json` once when the key is missing; if you turned it off before,
+  it stays off. What goes out goes only to the AI you use, under your own account or key, never to Pacenote: the few
+  documents found for a meeting, read before its preparation (below), and the facts and quotes memory found, added
+  to the preparation, tips and questions that AI already gets (G3, G4 below); with the model on this
+  Mac nothing leaves the Mac. To stop it, turn off Remember my projects in Settings > AI > Project memory (the switch
+  writes `false`); with it off nothing runs, nothing is written and nothing is sent.
+  Since PB-158 project memory is free by default and Settings has one simple line: Remember my projects, then "On.
+  3 of 4 projects up to date, today 1% of your limit." (on a key "today $0.02", with the model on this Mac "today
+  only the model on this Mac"). Below it, while a project updates, "Updating Northpoint: 40%"; the projects,
+  collapsed, each with its state (Up to date, Changes waiting, Not ready yet, or what went wrong in plain words) and
+  a "..." menu with Update now and Delete memory (both unavailable while it updates; Delete memory asks inline under
+  the project, with Cancel); while AI reading is on, a visible line says which company gets a meeting's documents,
+  or that they stay on this Mac; and Advanced, collapsed: "Let AI read the documents for a meeting before its
+  preparation" (on by default) with the AI that reads them (by default the AI of after the call),
+  Pause updates, and the memories of projects no longer in Pacenote. There are no ceilings, units or topic choices
+  to set. How it works: the background update never asks an AI (vectors from bge-m3 on this Mac and the links
+  Pacenote finds itself: calls, tasks, the Tracker, people, dates); a call's facts come from its after-call notes
+  (decisions, risks) and the commitments register (tasks, agreements), with no extra AI request; before a preparation
+  the AI reads only the few documents bge-m3 and the meeting's words find for that meeting (at most 4 documents and 12
+  parts; never the text of a transcript or notes, only names memory already knows, such as people, clients, tasks and
+  decisions, some taken from call notes, so the AI can link to them), once: a document read is not sent again. The build waits for it at most a
+  minute ("Reading the documents for this meeting"). All of it stays under one fixed daily allowance Pacenote sets
+  for all projects and all AIs together (`rules/evidence.yaml` `daily_allowance`, for now about 3% of a plan's limit,
+  $0.25 on keys or 30 minutes on this Mac, each AI counted as its share; provisional until the cost is measured).
+  Over it, memory keeps working without AI until the next day. Ceilings saved before PB-158 are ignored. An update
+  runs after a call's notes are written, 10 minutes after the project folder last changed, at most once an hour while
+  the Mac is idle and on power, and on Update now; never during a call (the app keeps `call-active.json` next to
+  `ai-routes.json` for the whole call).
   Hiding a call on Home, a Google document a Meeting Sheet can no longer read, a Notion page the Notion mirror can no
   longer read (its database stopped sharing with Pacenote, or a full mirror run found the page deleted or unshared and
   moved it to `_notion/_archived/`; it counts again once the mirror reads it), and the supersede click on
@@ -1540,11 +1565,10 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   searchable. A pass that was waiting when a call began starts after the call. Deleting a
   project's memory keeps its list of documents that lost access. The Tracker items come from what the app already holds (the Notion mirror and the
   HubSpot tasks last loaded, a HubSpot task in the project of its linked commitment), with no new request. Memories
-  of projects no longer in Pacenote are listed in the row and deleted only after you confirm. With "Use AI to read
-  sources" off, a pass is the free part only (no AI request). With AI reading, a pass also groups what it
-  read into topics (one client per topic) and writes a short dated summary of each new or changed topic with the
-  after-call model, inside the same ceilings and never during a call; with "only when asked" the summaries wait for a
-  preparation or a question about a topic over all time. Each summary sentence names the facts it comes from and is
+  of projects no longer in Pacenote are listed in the row and deleted only after you confirm. With "Let AI read
+  the documents for a meeting" off, no AI request is ever sent for project memory. Each update also groups what it
+  holds into topics (one client per topic), with no AI; since PB-158 the app writes no new topic summary (that would be
+  an extra AI request), and summaries written before stay shown under the rules below. Each summary sentence names the facts it comes from and is
   shown only when every one of them is still allowed for that call: hiding a call, losing access to a document or
   deleting a file hides the sentences written from it until the topic is summarised again. A call for one client
   never gets another client's topic, nor a summary written from a line about another client of that call (a new
@@ -2998,7 +3022,7 @@ suggestions come last. What can go in:
   memory in section 14.1d; with it off this row, its CLI calls and its request fields do not exist). Expert step 3 shows
   one row **Related evidence (project memory)** with how ready the memory is ("Project memory covers 412 of 678
   parts; older files may be missing.", "Project memory was last updated Nov 20, 14:10. Newer changes are in the
-  usual sources only.", "Project memory is not indexed yet.", "Project memory has links from the task register
+  usual sources only.", "Project memory is not ready yet.", "Project memory has links from the task register
   only.") and how many items the build would add, found locally with no AI and no network. Show items lists each
   item with the line that says why it is there; every item is ticked, untick the ones you do not want, or untick the
   row to leave project memory out of this sheet. Every source you untick in Expert step 3 is also kept out of the
@@ -4057,8 +4081,8 @@ and the running app when the saved paths are gone (for example after the app fol
 paths. When the Python is still missing, nothing is started; a Python that is there but fails to start is treated
 the same way: Settings > AI > Project memory shows one line "Project
 memory is waiting: the engine program is missing or did not start", `logs/app.log` and `logs/evidence.log` get one line, and Pacenote
-waits 2, 5, 15, 30 and then 60 minutes before the next project memory run may try again (Index now, and a reinstall started with Repair… in
-Settings > Components, even one that puts the engine back at the same path, try at once); when the engine starts again, hides and revokes it missed are sent again. A project whose memory file (with its write-ahead log) is above 1 GB shows a line under the project with
+waits 2, 5, 15, 30 and then 60 minutes before the next project memory run may try again (Update now, and a reinstall started with Repair… in
+Settings > Components, even one that puts the engine back at the same path, try at once); when the engine starts again, hides and revokes it missed are sent again. Before Setup has installed the engine (no engine saved, nothing at the default path) project memory, on by default since PB-158, simply waits: no line in Settings and no log line. A project whose memory file (with its write-ahead log) is above 1 GB shows a line under the project with
 its size and gets one line in `logs/app.log` with the command that shows what fills it, with this Mac's paths:
 `cd <engine folder> && LT_EVIDENCE=1 LT_SUPPORT_DIR=<settings folder> <engine Python> -m livetips_m0.evidence status
 --project-uid <id> --sizes`. Per source kind it lists sources, revisions (older revisions are kept as history), parts

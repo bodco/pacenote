@@ -1,11 +1,12 @@
 """PB-106: the language check of a phrase to say and of a tip's gist, by script (no model, no dictionary).
 
 A phrase meant to be said to the other side is in the call's output language; the gist and helper text are in the tips
-language and never mix two languages in one line. Only the script is checked: Cyrillic against Latin. Two languages of
+language: never wholly in the other language and never two languages in one line. Only the script is checked: Cyrillic against Latin. Two languages of
 one script (English and Polish, Ukrainian and Russian) are not told apart here.
 
   wrong_language("Так, реліз у п'ятницю.", "en") -> True
   mixed_line("Mike питає про Phase 4 і API", "uk") -> False
+  off_line("🟠 Mike asks what blocks the rollout", "uk") -> "other"
 """
 from __future__ import annotations
 
@@ -18,6 +19,7 @@ LATIN = {"en", "pl", "de", "es", "fr", "it", "pt", "nl", "cs", "sk", "hu", "ro",
          "hr", "sl", "lt", "lv", "et", "ca", "id", "ms", "vi"}
 TEAM_MARK = "→ "                 # a phrase to a teammate of our side starts with "→ Name: " (acceptance 5)
 _QUOTED = re.compile(r"\"[^\"]*\"|“[^”]*”|«[^»]*»|„[^“”]*[“”]")
+_FILEISH = re.compile(r"\S*[./\\_@]\w\S*")     # release-plan.md, docs/a.txt, a link: not words of a language
 _WORD = re.compile(r"[^\W\d_]+(?:['’ʼ][^\W\d_]+)*")
 
 
@@ -53,19 +55,39 @@ def wrong_language(text: str, want) -> bool:
     return cyr / total < 0.30
 
 
+def _word_counts(text: str):
+    """Lower-case words of 3+ letters in one script (Cyrillic, Latin); names, acronyms, capitalised terms, quotes of
+    what was said and file names or links do not count."""
+    text = _FILEISH.sub(" ", _QUOTED.sub(" ", text or ""))
+    words = [w for w in _WORD.findall(text) if w.islower()]
+    cyr = sum(1 for w in words if _scripts(w)[0] >= 3 and _scripts(w)[1] == 0)
+    lat = sum(1 for w in words if _scripts(w)[1] >= 3 and _scripts(w)[0] == 0)
+    return cyr, lat
+
+
 def mixed_line(text: str, want) -> bool:
-    """True when a gist in tips language `want` mixes two languages in one line. Only lower-case words of 3+ letters
-    count (names, acronyms and capitalised terms like 'Phase 4' do not). A Cyrillic tips language: a Cyrillic word
-    with 4+ Latin ones (Ukrainian gists carry English terms); a Latin one: a Latin word with 2+ Cyrillic ones.
-    A line wholly in the other language is not mixed: the prompt keeps it in the tips language, a red warning in
-    the other language still shows."""
+    """True when a line in tips language `want` mixes two languages. A Cyrillic tips language: a Cyrillic word with
+    4+ Latin ones (Ukrainian gists carry English terms); a Latin one: a Latin word with 2+ Cyrillic ones."""
     s = script_of(want)
     if not s or not (text or "").strip():
         return False
-    text = _QUOTED.sub(" ", text)          # a quote of what was said ("when is the release?") is not mixing
-    words = [w for w in _WORD.findall(text) if w.islower()]
-    cyr_words = sum(1 for w in words if _scripts(w)[0] >= 3 and _scripts(w)[1] == 0)
-    lat_words = sum(1 for w in words if _scripts(w)[1] >= 3 and _scripts(w)[0] == 0)
+    cyr, lat = _word_counts(text)
     if s == "latin":
-        return lat_words >= 1 and cyr_words >= 2
-    return cyr_words >= 1 and lat_words >= 4
+        return lat >= 1 and cyr >= 2
+    return cyr >= 1 and lat >= 4
+
+
+def other_line(text: str, want) -> bool:
+    """True when a line meant for tips language `want` is wholly in the other script: 2+ words of it and none of
+    its own ("Mike asks what blocks the rollout" for Ukrainian tips; "Phase 4 API rollout" still passes)."""
+    s = script_of(want)
+    if not s:
+        return False
+    cyr, lat = _word_counts(text)
+    own, other = (lat, cyr) if s == "latin" else (cyr, lat)
+    return own == 0 and other >= 2
+
+
+def off_line(text: str, want) -> Optional[str]:
+    """The helper text check (gist, detail, note): "mixed", "other" (wholly the other language) or None."""
+    return "mixed" if mixed_line(text, want) else "other" if other_line(text, want) else None

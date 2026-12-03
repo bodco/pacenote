@@ -116,11 +116,13 @@ def heard_card(obj: dict, uid: str, src: str, at: str, uk: bool, fast: bool) -> 
     """The card shown at once for a question the context does not answer: heard, searching."""
     q = heard_text(obj.get("heard"))
     who = str(obj.get("who") or "").strip()
+    qq = q[:max(40, 140 - len(who))]   # PB-106: cut before the quotes (gist[:160]), the closing quote stays
     if uk:
-        gist = "🔎 " + ((who + " питає: ") if who else "Питання: ") + q
+        # PB-106: the question is quoted, it is said in the call's language (a quote is not two languages in a line)
+        gist = "🔎 " + ((who + " питає: ") if who else "Питання: ") + "«" + qq + "»"
         note = "чую питання, шукаю в проєкті" + (", кілька секунд" if fast else ", до хвилини")
     else:
-        gist = "🔎 " + ((who + " asks: ") if who else "Question: ") + q
+        gist = "🔎 " + ((who + " asks: ") if who else "Question: ") + "“" + qq + "”"
         note = "heard the question, searching the project" + (", a few seconds" if fast else ", up to a minute")
     return {k: v for k, v in {"schema_version": 1, "engine": "app", "uid": uid, "t": at, "src": src, "kind": "answer",
                               "level": "orange", "gist": gist[:160], "q": q, "who": who, "note": note, "trigger": "heard",
