@@ -31,6 +31,9 @@ final class ConsoleSession: NSObject, ObservableObject, WKNavigationDelegate, WK
     @Published private(set) var zone: Zone = .organization
     @Published private(set) var platformNote: String?
     @Published private(set) var platformBusy = false
+    /// PB-154 round 2: the Platform page the last failed handoff asked for (Apps, say); Open Platform under the note asks
+    /// for it again.
+    private(set) var platformRetry = "/platform"
     @Published private(set) var web: WKWebView
     private var signedOut: AnyCancellable?
     private var lastHandoff = Date.distantPast
@@ -119,34 +122,31 @@ final class ConsoleSession: NSObject, ObservableObject, WKNavigationDelegate, WK
             let shown = PacenoteServer.isConsoleURL(web.url) && web.url?.path != "/auth/app"
             if !opened, !shown { Task { await self.open(force: true) } }
         }
-        let path = PacenoteServer.isPlatformPath(next) ? next : "/platform"
-        for attempt in 0..<2 {
-            do {
-                let (d, code) = try await PacenoteAccount.shared.api("POST", "/v1/console/handoff",
-                                                                     body: PacenoteServer.consoleHandoffBody(next: path, platform: true))
-                if code == 200, let url = PacenoteServer.consoleHandoffURL(d) {
-                    UsageLog.log("console_platform", ["google": attempt > 0])
-                    lastHandoff = Date()
-                    web.load(URLRequest(url: url))
-                    phase = .ready; zone = .platform; opened = true
-                    if PacenoteAccount.shared.me?.staff != true { await PacenoteAccount.shared.refreshInfo() }
-                    return
-                }
-                if attempt == 0, PacenoteServer.needsGoogleAgain(d, status: code) {
-                    if let why = await PacenoteAccount.shared.confirmGoogle() { platformNote = why; zone = currentZone(); return }
-                    continue
-                }
-                platformNote = code == 403 ? L("console.platform.notStaff") : L("console.err.server", ["code": String(code)])
-                zone = currentZone(); return
-            } catch {
-                platformNote = error.localizedDescription; zone = currentZone(); return
-            }
+        // PB-154 round 2: the flow is PacenoteServer.openPlatformHandoff (CoreChecks); a failure keeps the page asked for
+        let outcome = await PacenoteServer.openPlatformHandoff(next: next,
+            post: { try await PacenoteAccount.shared.api("POST", "/v1/console/handoff", body: $0) },
+            confirmGoogle: { await PacenoteAccount.shared.confirmGoogle() })
+        switch outcome {
+        case .opened(let url, let googleAgain):
+            UsageLog.log("console_platform", ["google": googleAgain])
+            lastHandoff = Date()
+            platformRetry = "/platform"
+            web.load(URLRequest(url: url))
+            phase = .ready; zone = .platform; opened = true
+            if PacenoteAccount.shared.me?.staff != true { await PacenoteAccount.shared.refreshInfo() }
+        case .googleNotConfirmed(let why, let retry):
+            platformNote = why; platformRetry = retry; zone = currentZone()
+        case .refused(let code, let retry):
+            platformNote = code == 403 ? L("console.platform.notStaff") : L("console.err.server", ["code": String(code)])
+            platformRetry = retry; zone = currentZone()
+        case .failed(let why, let retry):
+            platformNote = why; platformRetry = retry; zone = currentZone()
         }
     }
 
     /// The Organization tab: the person's organization page (or their own page).
     func openOrganization() {
-        platformNote = nil
+        platformNote = nil; platformRetry = "/platform"
         zone = .organization
         if let me = PacenoteAccount.shared.me, let u = PacenoteServer.consolePageURL(me.consolePath), phase == .ready {
             web.load(URLRequest(url: u))
@@ -158,7 +158,7 @@ final class ConsoleSession: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// PB-154: Reload keeps the zone. On a Platform page it asks for Platform again (the same page); before, it opened
     /// an Organization-only session and the Platform pages (Apps among them) were gone until Platform was picked again.
     func reload() {
-        if zone == .platform, let p = web.url?.path, PacenoteServer.isConsoleURL(web.url), PacenoteServer.isPlatformPath(p) {
+        if zone == .platform, let p = PacenoteServer.consolePlatformReloadPath(web.url) {
             Task { await openPlatform(next: p) }
         } else {
             Task { await open(force: true) }
@@ -319,7 +319,7 @@ struct ConsoleTabView: View {
                     Image(systemName: "lock.shield").foregroundStyle(PN.C.pending).accessibilityHidden(true)
                     Text(n).font(PN.Font.caption).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
                     Spacer()
-                    Button(L("console.platform.retry")) { Task { await session.openPlatform() } }.buttonStyle(.pnTertiary)
+                    Button(L("console.platform.retry")) { Task { await session.openPlatform(next: session.platformRetry) } }.buttonStyle(.pnTertiary)
                 }
                 .padding(.horizontal, 16).padding(.bottom, 6)
             }

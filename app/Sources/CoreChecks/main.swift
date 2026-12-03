@@ -5577,6 +5577,65 @@ func consolePlatformApps154() {
     expect(!src.isEmpty && !src.contains("guard PacenoteAccount.shared.me?.staff == true") && !src.contains("staff == true { Task { await self.openPlatform(next: next)")
            && src.contains("consoleLoadOwnCancel(") && src.contains("consoleNavigation(") && src.contains("session.reload()"),
            "PB-154: Console tab wiring")
+    // round 2: the tab hands the page from the redirect, and the retry page, to the flow
+    expect(src.contains("case .platform(let next):") && src.contains("Task { await self.openPlatform(next: next) }")
+           && src.contains("await session.openPlatform(next: session.platformRetry)")
+           && src.contains("PacenoteServer.openPlatformHandoff(next: next,") && src.contains("consolePlatformReloadPath(web.url)")
+           && src.contains("Task { await openPlatform(next: p) }")
+           && src.components(separatedBy: "platformRetry = retry").count - 1 == 3,
+           "PB-154: the tab passes the Platform page through (redirect, retry, Reload)")
+}
+
+/// PB-154 round 2: the in-app console from /login?next=/platform/apps to the Apps page: the redirect asks Platform for
+/// Apps, Google is confirmed once in the app, the handoff opens Apps (the fake server answers as main.py console_handoff
+/// does, from the body's own `next`). A cancelled Google keeps Apps for Open Platform.
+final class FakePlatformServer: @unchecked Sendable {
+    var bodies: [[String: Any]] = []
+    var fresh: Bool
+    init(fresh: Bool) { self.fresh = fresh }
+    func post(_ b: Data) -> (Data, Int) {
+        let o = (try? JSONSerialization.jsonObject(with: b)) as? [String: Any] ?? [:]
+        bodies.append(o)
+        if !fresh { return (CallSync.json(["type": "google_reauth", "status": 409]), 409) }
+        var c = URLComponents(string: "https://pacenote-admin.bodco.pm/auth/app")!
+        c.queryItems = [URLQueryItem(name: "code", value: "pnh_x"), URLQueryItem(name: "next", value: o["next"] as? String ?? "/")]
+        return (CallSync.json(["url": c.url!.absoluteString]), 200)
+    }
+}
+
+func consolePlatformAppsFlow154() async {
+    let host = "https://pacenote-admin.bodco.pm"
+    guard case .platform(let next) = PacenoteServer.consoleNavigation(URL(string: host + "/login?next=%2Fplatform%2Fapps"), mainFrame: true)
+    else { expect(false, "PB-154 flow: the redirect is a Platform handoff"); return }
+    let s = FakePlatformServer(fresh: false)
+    var asked = 0
+    let r = await PacenoteServer.openPlatformHandoff(next: next, post: { s.post($0) },
+                                                     confirmGoogle: { asked += 1; s.fresh = true; return nil })
+    guard case .opened(let url, let googleAgain) = r else { expect(false, "PB-154 flow: Apps opens after Google"); return }
+    let opened = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "next" }?.value
+    expect(googleAgain && asked == 1 && opened == "/platform/apps", "PB-154 flow: /login?next=/platform/apps opens /platform/apps after Google")
+    expect(s.bodies.count == 2 && s.bodies.allSatisfy { $0["next"] as? String == "/platform/apps" && $0["platform"] as? Bool == true },
+           "PB-154 flow: both handoffs ask for Apps")
+    let c = FakePlatformServer(fresh: false)
+    let r2 = await PacenoteServer.openPlatformHandoff(next: next, post: { c.post($0) }, confirmGoogle: { "cancelled" })
+    expect(r2 == .googleNotConfirmed(why: "cancelled", retry: "/platform/apps") && c.bodies.count == 1,
+           "PB-154 flow: Google cancelled keeps Apps for Open Platform")
+    let r3 = await PacenoteServer.openPlatformHandoff(next: "/platform/apps", post: { _ in (Data(), 503) }, confirmGoogle: { nil })
+    expect(r3 == .refused(status: 503, retry: "/platform/apps"), "PB-154 flow: a server error keeps Apps")
+    struct Down: Error {}
+    let r4 = await PacenoteServer.openPlatformHandoff(next: "/platform/apps", post: { _ in throw Down() }, confirmGoogle: { nil })
+    if case .failed(_, let retry) = r4 { expect(retry == "/platform/apps", "PB-154 flow: no network keeps Apps") } else { expect(false, "PB-154 flow: no network") }
+    let o = FakePlatformServer(fresh: true)
+    _ = await PacenoteServer.openPlatformHandoff(next: "/org/x", post: { o.post($0) }, confirmGoogle: { nil })
+    expect(o.bodies.first?["next"] as? String == "/platform", "PB-154 flow: a non-Platform page asks for the Platform start")
+    // Reload keeps the page and its query
+    expect(PacenoteServer.consolePlatformReloadPath(URL(string: host + "/platform/people?q=a%20b#x")) == "/platform/people?q=a%20b"
+           && PacenoteServer.consolePlatformReloadPath(URL(string: host + "/platform?x=1")) == "/platform?x=1"
+           && PacenoteServer.consolePlatformReloadPath(URL(string: host + "/platform/apps")) == "/platform/apps"
+           && PacenoteServer.consolePlatformReloadPath(URL(string: host + "/org/x?q=1")) == nil
+           && PacenoteServer.consolePlatformReloadPath(URL(string: "https://evil.example/platform")) == nil, "PB-154: Reload keeps the Platform page and query")
+    expect(PacenoteServer.platformHandoffPath("/platform?x=1") == "/platform?x=1" && PacenoteServer.platformHandoffPath("/platformx") == "/platform",
+           "PB-154: a Platform page with a query is asked for as is")
 }
 
 /// 0.19.0 (server 0.11.0, Bohdan 17.11): staff open Platform in the Console tab; Google again in the app after 12 hours.
@@ -6457,6 +6516,7 @@ notionPageRunPB127()
 selfServe0190()
 consolePlatform0190()
 consolePlatformApps154()
+await consolePlatformAppsFlow154()
 componentsD3()
 whatsNewD3()
 updatesD3()

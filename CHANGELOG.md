@@ -13,8 +13,10 @@ Pacenote. Earlier versions are described in the commit messages and in
   click did nothing. Now the Platform link and any Platform page, such as Platform > Apps, ask for Platform in the app
   and land on the page asked for (Google again in the app when the last one is older than 12 hours, as before); a
   refusal shows as a line under the tab bar and the page stays (with no page yet, your own console page opens under
-  it). Reload on a Platform page stays on it instead of dropping to the Organization zone. No server change. Test:
-  CoreChecks `consolePlatformApps154`.
+  it). **Open Platform** under that line asks for the same page again (Platform > Apps stays Apps after a cancelled
+  Google or a server error), and Reload on a Platform page stays on it, its search included, instead of dropping to the
+  Organization zone. No server change. Tests: CoreChecks `consolePlatformApps154` and `consolePlatformAppsFlow154`
+  (from the console's redirect to Platform > Apps through Google in the app to the Apps page).
 
 - **Update notes show in the update window again (release tooling).** Every appcast since 0.16.0 had an empty description:
   the pattern for the CHANGELOG header ran across lines, so the section it found was always empty. The header now ends at
