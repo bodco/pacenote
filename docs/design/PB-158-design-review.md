@@ -2,6 +2,8 @@
 
 ## Screenshots
 
+Re-checked at HEAD 3af97e9 (2026-12-03): the shots directory contains no PNG at all, so there is still no PB-158 gate output. Blocker 1 stays open; see the fix round 7 dev note below (the gate drops appshots without `shots: true`).
+
 Re-checked at HEAD 83b84ae (2026-12-03): the shots directory contains no PNG at all (not even the release gate folder), so there is still no PB-158 gate output to judge.
 
 Re-checked once more at HEAD 6567f41 (2026-12-03): same result, only `gate-release-0282-shots/` (tips window PNGs), no PB-158 folder.
