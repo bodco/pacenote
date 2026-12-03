@@ -31,6 +31,18 @@ Pacenote. Earlier versions are described in the commit messages and in
   button moved from the left of On me to just before the mic, pause and bulb, so it is found where the call controls are
   and not only in the ⋯ menu. It still shows in every call state (Ready and Ended too), `⌘⇧T` and the ⋯ menu item still
   work. Below 760 px it stays next to the mic on the second row. Test: `app/WebTests/feed.test.js`.
+- **Platform > Apps and every other Platform page open from the Console tab (PB-154).** For Pacenote staff the console
+  in the app shows the same pages and the same menu as in the browser (it is the same page), but reaching Platform from
+  it could fail quietly: the console's own Platform link redirects to its sign-in page and the tab cancels that to ask
+  for Platform the app's way; WebKit can report such a cancelled redirect as "Frame load interrupted", which the tab
+  showed as "The console did not open" over the page, and when the app's saved account data did not yet say staff, the
+  click did nothing. Now the Platform link and any Platform page, such as Platform > Apps, ask for Platform in the app
+  and land on the page asked for (Google again in the app when the last one is older than 12 hours, as before); a
+  refusal shows as a line under the tab bar and the page stays (with no page yet, your own console page opens under
+  it). **Open Platform** under that line asks for the same page again (Platform > Apps stays Apps after a cancelled
+  Google or a server error), and Reload on a Platform page stays on it, its search included, instead of dropping to the
+  Organization zone. No server change. Tests: CoreChecks `consolePlatformApps154` and `consolePlatformAppsFlow154`
+  (from the console's redirect to Platform > Apps through Google in the app to the Apps page).
 
 - **Update notes show in the update window again (release tooling).** Every appcast since 0.16.0 had an empty description:
   the pattern for the CHANGELOG header ran across lines, so the section it found was always empty. The header now ends at

@@ -3991,7 +3991,10 @@ teams, organization projects and invites are managed in the Pacenote console, no
   Platform opens in the app only on a Mac that is not revoked and signed in with Google within the last 12 hours.
   When it is older, Pacenote asks Google again itself, the same sign-in as the first one with your account picked
   already, and Platform opens right after; no error page and no Platform in the browser. Cancelled, the organization
-  stays open with a line that says why.
+  stays open with a line that says why. Since PB-154 the console's own **Platform** link in its top menu, any Platform
+  page (such as **Platform > Apps**, where client apps are registered, edited and disabled) and Reload on a Platform
+  page do the same and land on the page asked for (a Platform search stays on Reload, and **Open Platform** under the
+  line asks for the same page again); the menu is the browser console's, same labels and order.
 - **Help improve Pacenote, product analytics.** The switch in Settings > General > Privacy now sends which screens and
   features you use, errors by fixed code and how fast things are, every hour instead of once a week; never the words of
   a call, names, titles or files. Every event is checked against a fixed list before it is written (rules/analytics.yaml,
