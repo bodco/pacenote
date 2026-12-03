@@ -5,6 +5,11 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **The Transcript button sits right next to the microphone (PB-125):** in the tips window strip the `💬` Transcript
+  button moved from the left of On me to just before the mic, pause and bulb, so it is found where the call controls are
+  and not only in the ⋯ menu. It still shows in every call state (Ready and Ended too), `⌘⇧T` and the ⋯ menu item still
+  work. Below 760 px it stays next to the mic on the second row. Test: `app/WebTests/feed.test.js`.
+
 - **Update notes show in the update window again (release tooling).** Every appcast since 0.16.0 had an empty description:
   the pattern for the CHANGELOG header ran across lines, so the section it found was always empty. The header now ends at
   its own line, `--max-items` sets how many items go in, and `--notes-link none` leaves the GitHub link out so Sparkle shows
