@@ -89,3 +89,13 @@ Example: `settings-memory-narrow-dark-uk.png`.
 Orchestrator options (unchanged, recommendation 1):
 1. One-off job: `appshots.bundle(wt)`, then `appshots.render(exe, '--render-sheet-shots', out_dir, env_extra={'LT_SHEETSHOTS_ONLY': 'settings-memory'})` (signature `render(exe, mode, out_dir, timeout=420, env_extra=None)`). Write into `private/team/shots/PB-158-settings-memory/app-sheet/`, the same layout `gate.py:257` uses, because the design step globs `private/team/shots/`. Then re-run the design step on those PNGs. L37 is an owner rule; the orchestrator decides whether an offscreen render falls under it.
 2. Move the visual check to the release gate (`RELEASE` includes `appshots`). `gate.py:39` marks `appshots` as advisory there, so the design re-check of these PNGs has to be scheduled explicitly; nothing forces it.
+
+## Dev note, fix round 9 (2026-12-03): why the rounds loop
+
+New facts only; the shot set and the options above are unchanged.
+
+- Root cause of the loop: `DESIGN_TAIL` (`dispatcher.py:132-136`) tells the design step to judge the newest gate folder for the task and has no branch for "no folder". `night.py:245-246` drops `appshots` when the task has no `shots: true`, so there is never a folder and the design verdict is CHANGES every round, whatever the branch contains.
+- A dev step cannot stop this. The dev path (`dispatcher.py:171-188`) sends every green gate to review and design. `OWNER DECISION` is read only from reviewer results. With `hard_cap` 12, design CHANGES at rounds 9, 10 and 11 start rounds 10, 11 and 12. CHANGES at round 12 moves the task to `stuck` (`dispatcher.py:204-211`).
+- Checked this round: the round 8 dev gate file has 0 `appshots` entries. The round 8 review planned `swift, core, pytest` with roles `copy, design`, and the code review verdict was PASS. There is no `settings-memory*` file under `private/team/shots/`. `swift build` is green at 1c12df7.
+- Orchestrator exits (any one closes the loop): set `shots: true` on PB-158 or run the one-off `settings-memory` render (option 1 above). Or give `DESIGN_TAIL` a no-screenshots fallback, or PB-158 a `design_prompt` (`dispatcher.py:233`) that judges code and the shot scene list and defers the PNG check to the release gate. Meanwhile set `paused: true` in `plan.json` so rounds 10 to 12 are not spent.
+- Proposed harness test, not written here because it lives in `private/team/tests`: a task with `design: true` whose diff plans `appshots` either keeps that step in the night plan or gets the design fallback prompt. It fails on today's `night.py` plus `DESIGN_TAIL`.
