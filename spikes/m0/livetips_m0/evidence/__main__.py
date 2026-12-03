@@ -105,6 +105,55 @@ def cmd_status(a) -> dict:
     out["topics"] = {r[0]: r[1] for r in st.q("SELECT state, count(*) FROM topic GROUP BY state")}    # S4
     from .related import coverage
     out["coverage"] = coverage(st)      # PB-53 G3 (8): current revisions of active sources, done or not needed
+    if a.sizes:
+        out["sizes"] = sizes(st)
+    return out
+
+
+def sizes(st: S.Store, top: int = 10) -> dict:
+    """PB-165: what fills a store (`status --sizes`; it reads every snippet, so the app never asks for it). Bytes of the
+    file and its write-ahead log, free pages, and per source kind the sources, revisions (superseded ones are kept as
+    history), snippets with their text and vector bytes; the sources with the most revisions; the extraction cache."""
+    c = lambda sql: st.one(sql)[0] or 0
+    wal = Path(str(st.path) + "-wal")
+    page = c("PRAGMA page_size")
+    out = {"file_bytes": st.path.stat().st_size if st.path.exists() else 0,
+           "wal_bytes": wal.stat().st_size if wal.exists() else 0,
+           "free_bytes": c("PRAGMA freelist_count") * page, "kinds": {}}
+    for r in st.q("SELECT kind, count(*) FROM source GROUP BY kind"):
+        out["kinds"][r[0]] = {"sources": r[1], "revisions": 0, "superseded": 0, "snippets": 0, "superseded_snippets": 0,
+                              "text_bytes": 0, "vec_bytes": 0}
+    for r in st.q("SELECT s.kind, count(*), sum(r.superseded_at IS NOT NULL) FROM revision r JOIN source s ON s.id=r.source_id"
+                  " GROUP BY s.kind"):
+        out["kinds"].setdefault(r[0], {}).update(revisions=r[1], superseded=r[2] or 0)
+    for r in st.q("SELECT s.kind, count(*), sum(r.superseded_at IS NOT NULL), sum(length(CAST(sn.text AS BLOB))),"
+                  " sum(coalesce(length(sn.vec), 0)) FROM snippet sn JOIN revision r ON r.id=sn.revision_id"
+                  " JOIN source s ON s.id=r.source_id GROUP BY s.kind"):
+        out["kinds"].setdefault(r[0], {}).update(snippets=r[1], superseded_snippets=r[2] or 0, text_bytes=r[3] or 0,
+                                                 vec_bytes=r[4] or 0)
+    out["top_sources"] = [{"uri": r[0], "kind": r[1], "revisions": r[2], "snippets": r[3]} for r in st.q(
+        "SELECT s.uri, s.kind, count(DISTINCT r.id) AS n, count(sn.id) FROM source s JOIN revision r ON r.source_id=s.id"
+        " LEFT JOIN snippet sn ON sn.revision_id=r.id GROUP BY s.id ORDER BY n DESC, count(sn.id) DESC LIMIT ?", (top,))]
+    out["segment_cache"] = {"rows": c("SELECT count(*) FROM segment_cache"),
+                            "bytes": c("SELECT sum(length(CAST(output AS BLOB))) FROM segment_cache")}
+    out["evidence_rows"] = c("SELECT count(*) FROM evidence")
+    out["run_items"] = c("SELECT count(*) FROM run_item")
+    # Every table and index (the full-text shadow tables included): bytes from dbstat when SQLite has it, rows always.
+    names = [r[0] for r in st.q("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")]
+    try:
+        used = {r[0]: r[1] for r in st.q("SELECT name, sum(pgsize) FROM dbstat GROUP BY name")}
+    except Exception:  # noqa: BLE001  (SQLite built without dbstat)
+        used = {}
+    tables = {}
+    for n in names:
+        try:
+            rows = c('SELECT count(*) FROM "{}"'.format(n.replace('"', '""')))
+        except Exception:  # noqa: BLE001  (a virtual table the build cannot read)
+            rows = None
+        tables[n] = {"rows": rows, "bytes": used.get(n)}
+    for n, b in used.items():
+        tables.setdefault(n, {"rows": None, "bytes": b})                  # indexes: bytes only
+    out["tables"] = dict(sorted(tables.items(), key=lambda kv: -(kv[1]["bytes"] or 0)))
     return out
 
 
@@ -465,6 +514,7 @@ def parser() -> argparse.ArgumentParser:
     ap.add_argument("--review", default="", help="the call's stem: print its block and record the owner's answers")
     ap.add_argument("--answers", action="append", help="with --review: one answer per item in order (u, n, c, f, o, s)")
     ap.add_argument("--report", action="store_true", help="with measure: the summary of the measure log")
+    ap.add_argument("--sizes", action="store_true", help="with status: what fills the store (PB-165; reads every snippet)")
     return ap
 
 

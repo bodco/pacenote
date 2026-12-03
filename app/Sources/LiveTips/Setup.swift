@@ -233,6 +233,7 @@ final class SetupModel: ObservableObject {
         AppLog.header("setup.log", "install \(id)", extra: AppLog.runtimeExtra)
         await install(id)
         if allRequiredOK { applyEngineSettings() }
+        EvidenceService.shared.engineRepaired()   // PB-165: a reinstalled engine is tried at once, not after the backoff
         AnalyticsTracker.shared.snapshotIfDue(force: true)
     }
 
@@ -271,6 +272,7 @@ final class SetupModel: ObservableObject {
         } else if !failed.isEmpty {
             log.append(L("setup.log.someFailed", ["n": "\(failed.count)"]))
         }
+        EvidenceService.shared.engineRepaired()   // PB-165: a reinstalled engine is tried at once, not after the backoff
         AnalyticsTracker.shared.snapshotIfDue(force: true)
     }
 
