@@ -52,6 +52,13 @@ enum MainThreadCallGraph {
         ".write(to:", "write(toFile:", "FileHandle(", "createFile(atPath", "attributesOfItem", "fopen(",
         " stat(path", // review round 10: FileStamp.probe, the stamp every cached load takes first
     ]
+    /// Round 11 (owner 03.12, "3.3-3.8 s every few seconds while the index ran"): calls that make the calling thread wait
+    /// for other work (another queue, a process, a lock held elsewhere, a local server). On the main thread each one is a
+    /// stall as long as that work takes; under load (load average 35) that is seconds.
+    static let blockingPrimitives: [String] = [
+        ".wait(timeout:", "sem.wait(", "semaphore.wait(", ".wait()", "waitUntilExit()", "readDataToEndOfFile()",
+        "Thread.sleep(", "usleep(", "Queue.sync {", "queue.sync {", "queue.sync(", "Queue.sync(", ".sync { ",
+    ]
     /// FileManager calls that never wait on a cloud folder.
     static let harmless: [String] = [
         "FileManager.default.homeDirectoryForCurrentUser", "FileManager.default.temporaryDirectory",
@@ -517,15 +524,19 @@ enum MainThreadCallGraph {
     static func hits(root: URL) -> [Hit] { hits(sources: sources(root: root)) }
 
     /// The file system primitive a body uses itself (main-thread part only), or nil.
-    static func touchesDisk(_ d: Decl) -> String? {
+    static func touchesDisk(_ d: Decl) -> String? { touches(d, primitives) }
+
+    /// The first of `prims` the body uses itself (main-thread part only), or nil.
+    static func touches(_ d: Decl, _ prims: [String]) -> String? {
         var b = d.body
         for h in harmless { let p = Array(h.utf8); var f = 0; while let r = find(b, p, from: f) { for k in r..<(r + p.count) { b[k] = 32 }; f = r + p.count } }
-        return primitives.first { contains(b, $0) }
+        return prims.first { contains(b, $0) }
     }
 
     /// `cut`: functions whose file access is not counted for the roots (PB-164 r8: the start's later steps, each checked
     /// on its own); the walk stops there.
-    static func hits(sources src: [(String, String)], cut: Set<String> = [], roots named: Set<String>? = nil) -> [Hit] {
+    static func hits(sources src: [(String, String)], cut: Set<String> = [], roots named: Set<String>? = nil,
+                     primitives prims: [String] = primitives) -> [Hit] {
         let decls = index(sources: src)
         var byOwnerName: [String: [Int]] = [:]
         var byName: [String: [Int]] = [:]
@@ -582,7 +593,7 @@ enum MainThreadCallGraph {
             }
         }
         // direct file access
-        var reach: [String?] = decls.map { touchesDisk($0) }
+        var reach: [String?] = decls.map { touches($0, prims) }
         let direct = reach.map { $0 != nil }
         var via: [Int?] = Array(repeating: nil, count: decls.count)
         func label(_ i: Int) -> String { (decls[i].owner.isEmpty ? "" : decls[i].owner + ".") + decls[i].name }
@@ -691,7 +702,7 @@ func mainThreadCallGraphPB164() {
     }
     // 3. What is left (actions behind a click, AC 1 not closed yet): recorded by name. A new one, or more roots, fails;
     //    the list only shrinks.
-    for s in reached.subtracting(MainThreadIOBaseline.remainingSinks.union(MainThreadIOBaseline.foundRound10)).sorted() {
+    for s in reached.subtracting(MainThreadIOBaseline.remainingSinks.union(MainThreadIOBaseline.foundRound10).union(MainThreadIOBaseline.fromMain70e60c6)).sorted() {
         let via = hits.filter { $0.sinks.contains(s) }.map(\.root).prefix(3).joined(separator: "; ")
         expect(false, "PB-164 call graph: new main-thread file access \(s) (\(via))")
     }
@@ -713,6 +724,19 @@ func mainThreadCallGraphPB164() {
     for name in MainThreadIOBaseline.startLater {
         expect(decls.contains { label($0) == name && !$0.nested }, "PB-164 call graph: later step \(name) exists")
     }
+    // 5. Round 11 (owner 03.12): the code that runs on the main thread on its own (timers, a poll's answer) touches no
+    //    file and waits for nothing, through any helper.
+    let cutLater = MainThreadIOBaseline.startLater.union(MainThreadIOBaseline.coldReads)
+    let periodic = Set(MainThreadIOBaseline.periodicRoots)
+    for name in MainThreadIOBaseline.periodicRoots {
+        expect(decls.contains { label($0) == name && !$0.nested }, "PB-164 r11: periodic root \(name) exists")
+    }
+    for h in MainThreadCallGraph.hits(sources: tree, cut: cutLater, roots: periodic) {
+        expect(false, "PB-164 r11: \(h.root) runs on its own on the main thread and touches the file system: \(h.path)")
+    }
+    for h in MainThreadCallGraph.hits(sources: tree, cut: cutLater, roots: periodic, primitives: MainThreadCallGraph.blockingPrimitives) {
+        expect(false, "PB-164 r11: \(h.root) runs on its own on the main thread and waits for other work: \(h.path)")
+    }
     // `--pb164-probe A.f,B.g`: any functions, same rules (where a sink comes from)
     if let probe = args.firstIndex(of: "--pb164-probe").flatMap({ $0 + 1 < args.count ? args[$0 + 1] : nil }) {
         let names = Set(probe.split(separator: ",").map(String.init))
@@ -720,12 +744,17 @@ func mainThreadCallGraphPB164() {
             print("PB164 PROBE \(h.root) :: \(h.sinks.joined(separator: ", ")) :: \(h.path)")
         }
     }
+    if args.contains("--pb164-waits") {
+        for h in MainThreadCallGraph.hits(sources: tree, primitives: MainThreadCallGraph.blockingPrimitives).sorted(by: { $0.root < $1.root }) {
+            print("PB164 WAIT \(h.root) :: \(h.sinks.joined(separator: ", ")) :: \(h.path)")
+        }
+    }
     if args.contains("--pb164-list") {
         for h in startHits { print("PB164 START \(h.root) :: \(h.sinks.joined(separator: ", ")) :: \(h.path)") }
     }
     expect(hits.count <= MainThreadIOBaseline.maxRoots,
            "PB-164 call graph: \(hits.count) main-thread roots reach the file system, at most \(MainThreadIOBaseline.maxRoots)")
-    let stale = MainThreadIOBaseline.remainingSinks.union(MainThreadIOBaseline.foundRound10).subtracting(reached)
+    let stale = MainThreadIOBaseline.remainingSinks.union(MainThreadIOBaseline.foundRound10).union(MainThreadIOBaseline.fromMain70e60c6).subtracting(reached)
     expect(stale.isEmpty, "PB-164 call graph: fixed, take off the remaining list: \(stale.sorted().joined(separator: ", "))")
 
     mainThreadCallGraphFixturesPB164()

@@ -175,6 +175,7 @@ final class SetupModel: ObservableObject {
             setState(id, from: out)
         }
         if allRequiredOK { applyEngineSettings() }
+        Self.checkEngineVersion()
         AppLog.app("components checked: " + steps.map { "\($0.id)=\($0.state == .ok ? "ok" : "missing")" }.joined(separator: " "))
     }
 
@@ -232,6 +233,7 @@ final class SetupModel: ObservableObject {
         AppLog.header("setup.log", "install \(id)", extra: AppLog.runtimeExtra)
         await install(id)
         if allRequiredOK { applyEngineSettings() }
+        EvidenceService.shared.engineRepaired()   // PB-165: a reinstalled engine is tried at once, not after the backoff
         AnalyticsTracker.shared.snapshotIfDue(force: true)
     }
 
@@ -270,6 +272,7 @@ final class SetupModel: ObservableObject {
         } else if !failed.isEmpty {
             log.append(L("setup.log.someFailed", ["n": "\(failed.count)"]))
         }
+        EvidenceService.shared.engineRepaired()   // PB-165: a reinstalled engine is tried at once, not after the backoff
         AnalyticsTracker.shared.snapshotIfDue(force: true)
     }
 
@@ -329,15 +332,57 @@ final class SetupModel: ObservableObject {
 
     /// The engine paths follow the app (also at every launch: a renamed or moved app must not leave the tips engine
     /// pointing at a folder that is gone).
+    /// PB-156: through the Settings model when there is one (it saves the file and would otherwise write its older copy
+    /// over the repair later); the success line is written only when the file really holds the repaired paths.
     static func repairEnginePaths() {
-        var c = AppConfig.load(from: AppPaths.config)
+        let live = SettingsModel.live
+        var c = live?.config ?? AppConfig.load(from: AppPaths.config)
         let root = c.effectiveAppRoot(appSupport: AppPaths.support.path)
         let fm = FileManager.default
         guard let e = c.engine.resolved(defaultPython: (root as NSString).appendingPathComponent(".venv/bin/python"),
                                         bundleEngine: ((Bundle.main.resourcePath ?? "") as NSString).appendingPathComponent("engine/spikes/m0"),
                                         exists: { fm.fileExists(atPath: $0) }) else { return }
+        let what = AppConfig.Engine.repairLabel(from: c.engine, to: e) ?? "python"
+        if let live {
+            live.config.engine = e
+            if AppConfig.load(from: AppPaths.config).engine == e {
+                AppLog.app("engine paths: now the running app's (\(what) changed)")
+            } else {
+                AppLog.app("engine paths: could not save the running app's (\(what))")
+            }
+            return
+        }
         c.engine = e
-        try? c.save(to: AppPaths.config)
+        do {
+            try c.save(to: AppPaths.config)
+            AppLog.app("engine paths: now the running app's (\(what) changed)")
+        } catch {
+            AppLog.app("engine paths: could not save the running app's (\(what)): \(error.localizedDescription)")
+        }
+    }
+
+    /// PB-156: the engine's version against the app's ("<version>-<build>", the VERSION file bundle.sh writes). Nil
+    /// when they match or nothing can be compared (a developer checkout, a dev binary).
+    @Published private(set) var engineVersionMismatch: String?
+
+    /// PB-156: the running app's "<version>-<build>", as bundle.sh writes it into the engine's VERSION ("" in a dev binary).
+    nonisolated static var appVersionLabel: String {
+        let info = Bundle.main.infoDictionary
+        let ver = info?["CFBundleShortVersionString"] as? String ?? "", build = info?["CFBundleVersion"] as? String ?? ""
+        return ver.isEmpty || build.isEmpty ? "" : "\(ver)-\(build)"
+    }
+
+    /// PB-156: checked at launch (after `repairEnginePaths`) and with Check again; a mismatch goes to app.log and
+    /// Settings > Components shows it on the engine row instead of Installed.
+    static func checkEngineVersion() {
+        let app = appVersionLabel
+        let dir = AppConfig.load(from: AppPaths.config).engine.sidecarDir
+        let m = AppConfig.Engine.versionMismatch(sidecarDir: dir, appVersion: app,
+                                                 read: { try? String(contentsOfFile: $0, encoding: .utf8) })
+        if let m, m != SetupWindow.model.engineVersionMismatch {
+            AppLog.app("engine version mismatch: app \(app), engine \(m) (\((dir as NSString).abbreviatingWithTildeInPath))")
+        }
+        SetupWindow.model.engineVersionMismatch = m
     }
 
     /// 0.26.3: the engine Python must import what the engine needs. A config left pointing at another Python (it

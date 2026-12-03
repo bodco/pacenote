@@ -312,6 +312,115 @@ func enginePathsFollowTheApp() {
     expect(custom.resolved(defaultPython: "/v/bin/python", bundleEngine: "/New.app/e", exists: { _ in true }) == nil, "the PM's own engine is kept")
 }
 
+func engineFollowsTheRunningApp() {
+    // PB-156 (incident 30.11): the config pointed at an older app copy (~/Applications/Pacenote.app, 0.27.2) that still
+    // exists, so the 0.28.0 app ran the old engine ("No module named livetips_m0.evidence").
+    let own = "/Applications/Pacenote.app/Contents/Resources/engine/spikes/m0"
+    let other = "/Users/example/Applications/Pacenote.app/Contents/Resources/engine/spikes/m0"
+    let venv = "/Users/example/LiveTips/.venv/bin/python"
+    func eng(_ py: String, _ dir: String) -> AppConfig.Engine { var e = AppConfig.Engine(); e.python = py; e.sidecarPython = py; e.sidecarDir = dir; return e }
+    let all: (String) -> Bool = { _ in true }
+    // own bundle kept
+    expect(eng(venv, own).resolved(defaultPython: venv, bundleEngine: own, exists: all) == nil, "pb156 r1: the running app's own engine stays")
+    // another bundle that exists is replaced
+    let r2 = eng(venv, other).resolved(defaultPython: venv, bundleEngine: own, exists: all)
+    expect(r2?.sidecarDir == own, "pb156 r2: an engine inside another app copy moves to the running app's")
+    expect(r2?.python == venv && r2?.sidecarPython == venv, "pb156 r2: setup's Python stays")
+    // a look-alike folder is another bundle too
+    let near = "/Applications/Pacenote.app/../Old/Pacenote.app/Contents/Resources/engine/spikes/m0"
+    expect(eng(venv, near).resolved(defaultPython: venv, bundleEngine: own, exists: all)?.sidecarDir == own, "pb156 r3a: a path through the own app into another is another app copy")
+    let renamed = "/Applications/Pacenote 2.app/Contents/Resources/engine/spikes/m0"
+    expect(eng(venv, renamed).resolved(defaultPython: venv, bundleEngine: own, exists: all)?.sidecarDir == own, "pb156 r3b: Pacenote 2.app is another app copy")
+    // developer checkout kept
+    let dev = "/Users/example/code/pacenote/spikes/m0"
+    expect(eng(venv, dev).resolved(defaultPython: venv, bundleEngine: own, exists: all) == nil, "pb156 r4: a developer checkout stays")
+    // empty and missing replaced
+    expect(eng(venv, "").resolved(defaultPython: venv, bundleEngine: own, exists: all)?.sidecarDir == own, "pb156 r5: an empty engine folder gets the app's")
+    expect(eng(venv, "/gone/engine").resolved(defaultPython: venv, bundleEngine: own, exists: { $0 != "/gone/engine" })?.sidecarDir == own,
+           "pb156 r5: a missing engine folder gets the app's")
+    // python and sidecarPython only when inside another bundle
+    let otherPy = "/Users/example/Applications/Pacenote.app/Contents/Resources/python/bin/python3"
+    var mixed = eng(otherPy, own); mixed.sidecarPython = "/opt/mine/bin/python"
+    let r6 = mixed.resolved(defaultPython: venv, bundleEngine: own, exists: all)
+    expect(r6?.python == venv, "pb156 r6: a Python inside another app copy moves to setup's")
+    expect(r6?.sidecarPython == "/opt/mine/bin/python", "pb156 r6: the PM's own Python outside any app stays")
+    var sp = eng("/opt/mine/bin/python", own); sp.sidecarPython = otherPy
+    expect(sp.resolved(defaultPython: venv, bundleEngine: own, exists: all)?.sidecarPython == venv, "pb156 r6: sidecarPython inside another app copy moves")
+    let ownPy = "/Applications/Pacenote.app/Contents/Resources/python/bin/python3"
+    expect(eng(ownPy, own).resolved(defaultPython: venv, bundleEngine: own, exists: all) == nil, "pb156 r6: a Python inside the running app stays")
+    // a Python inside an unrelated app (no Pacenote engine in it) is the PM's own choice and stays
+    let xcodePy = "/Applications/Xcode.app/Contents/Developer/usr/bin/python3"
+    let noXcodeEngine: (String) -> Bool = { $0 != "/Applications/Xcode.app/Contents/Resources/engine" }
+    var xc = eng(xcodePy, own); xc.sidecarPython = xcodePy
+    expect(xc.resolved(defaultPython: venv, bundleEngine: own, exists: noXcodeEngine) == nil,
+           "pb156 r9: a Python inside an app that is not a Pacenote copy stays")
+    expect(eng(otherPy, own).resolved(defaultPython: venv, bundleEngine: own, exists: noXcodeEngine)?.python == venv,
+           "pb156 r9: a Python inside another Pacenote copy (it has an engine) still moves")
+    // a running binary without its own engine (a dev build) never swaps a working engine for a missing one
+    let devBin = "/Users/example/code/pacenote/app/.build/debug/engine/spikes/m0"
+    expect(eng(venv, other).resolved(defaultPython: venv, bundleEngine: devBin, exists: { $0 != devBin }) == nil,
+           "pb156 r7: no own engine: another app copy's working engine stays")
+    expect(eng(otherPy, own).resolved(defaultPython: venv, bundleEngine: own, exists: { $0 != venv }) == nil,
+           "pb156 r8: setup's Python not installed: another app copy's working Python stays")
+    // bundle roots
+    expect(AppConfig.Engine.appBundle(of: other) == "/Users/example/Applications/Pacenote.app", "pb156 b1: the bundle of a path inside an app")
+    expect(AppConfig.Engine.appBundle(of: dev) == nil, "pb156 b2: no bundle outside an app")
+    expect(AppConfig.Engine.appBundle(of: "/x/Foo.app") == nil, "pb156 b3: the .app folder itself without Contents is not inside")
+    expect(AppConfig.Engine.appBundle(of: "/Applications/Pacenote.app/Contents/../Contents/Resources/engine") == "/Applications/Pacenote.app", "pb156 b4: standardized")
+    // the repair's success line compares the saved file with the repaired paths: a save and a load keep them equal
+    let rt = URL(fileURLWithPath: NSTemporaryDirectory() + "livetips-check-pb156-\(getpid()).json")
+    var saved = AppConfig(); saved.engine = r2 ?? eng(venv, own)
+    try? saved.save(to: rt)
+    expect(AppConfig.load(from: rt).engine == saved.engine, "pb156 s1: repaired engine paths survive a save and a load")
+    try? FileManager.default.removeItem(at: rt)
+}
+
+func engineVersionMatchesTheApp() {
+    // PB-156: at launch the engine's version is checked against the app's; a mismatch is logged and shown in Components.
+    let own = "/Applications/Pacenote.app/Contents/Resources/engine/spikes/m0"
+    let file = "/Applications/Pacenote.app/Contents/Resources/engine/VERSION"
+    expect(AppConfig.Engine.versionFile(sidecarDir: own) == file, "pb156 v0: the version file sits at the engine's root")
+    let M = AppConfig.Engine.versionMismatch
+    expect(M(own, "0.28.0-9276", { $0 == file ? "0.28.0-9276\n" : nil }) == nil, "pb156 v1: the same version: ok")
+    expect(M(own, "0.28.0-9276", { $0 == file ? "0.27.2-9100\n" : nil }) == "0.27.2-9100", "pb156 v2: another version is reported")
+    expect(M(own, "0.28.0-9276", { _ in nil }) == AppConfig.Engine.unknownVersion, "pb156 v3: an engine in an app without a version file is reported")
+    expect(M("/Users/example/code/pacenote/spikes/m0", "0.28.0-9276", { _ in nil }) == nil, "pb156 v4: a developer checkout is not checked")
+    expect(M(own, "", { _ in "0.27.2-9100" }) == nil, "pb156 v5: a dev binary without a version: not checked")
+    expect(M("", "0.28.0-9276", { _ in nil }) == nil, "pb156 v6: no engine folder: not checked here")
+    // the Components row: Version mismatch replaces Installed only on the engine row with all steps ok
+    let S = AppConfig.Engine.showsVersionMismatch
+    expect(S("engine", true, "0.27.2-9100"), "pb156 p1: engine row, all ok, a mismatch: Version mismatch")
+    expect(!S("engine", true, nil), "pb156 p2: engine row, all ok, no mismatch: Installed")
+    expect(!S("speech", true, "0.27.2-9100"), "pb156 p3: another row never shows the engine's mismatch")
+    expect(!S("engine", false, "0.27.2-9100"), "pb156 p4: an engine row not fully installed is not a mismatch")
+    // the explanation line under the row: one text source for Settings > Components and the setup checklist
+    let T = AppConfig.Engine.mismatchText(_:appVersion:)
+    let t1 = T("0.27.2-9100", "0.28.0-9276")
+    expect(t1.key == "cl.engine.mismatch" && t1.args == ["engine": "0.27.2-9100", "app": "0.28.0-9276"], "pb156 t1: a known engine version names both")
+    let t2 = T(AppConfig.Engine.unknownVersion, "0.28.0-9276")
+    expect(t2.key == "cl.engine.mismatch.unknown" && t2.args == ["app": "0.28.0-9276"], "pb156 t2: an engine without a version file has its own text")
+    // the line shows exactly when the pill says Version mismatch (round 7: Settings showed it under Failed or Installing)
+    let ML = AppConfig.Engine.mismatchLine(groupID:allStepsOK:mismatch:appVersion:)
+    let l1 = ML("engine", true, "0.27.2-9100", "0.28.0-9276")
+    expect(l1?.key == "cl.engine.mismatch" && l1?.args == ["engine": "0.27.2-9100", "app": "0.28.0-9276"], "pb156 l1: engine row, all ok, a mismatch: the line")
+    expect(ML("engine", false, "0.27.2-9100", "0.28.0-9276") == nil, "pb156 l2: engine row Failed or Installing: no mismatch line under that pill")
+    expect(ML("speech", true, "0.27.2-9100", "0.28.0-9276") == nil, "pb156 l3: another row never shows the engine's line")
+    expect(ML("engine", true, nil, "0.28.0-9276") == nil, "pb156 l4: no mismatch, no line")
+    expect(ML("engine", true, AppConfig.Engine.unknownVersion, "0.28.0-9276")?.key == "cl.engine.mismatch.unknown", "pb156 l5: an engine without a version file gets its own line")
+}
+
+func engineRepairLabel() {
+    // PB-156: the repair's app.log line names what changed
+    var a = AppConfig.Engine(); a.python = "/a/py"; a.sidecarPython = "/a/py"; a.sidecarDir = "/a/e"
+    var dir = a; dir.sidecarDir = "/b/e"
+    var py = a; py.sidecarPython = "/b/py"
+    var both = dir; both.python = "/b/py"
+    expect(AppConfig.Engine.repairLabel(from: a, to: dir) == "engine folder", "pb156 pl1: only the folder")
+    expect(AppConfig.Engine.repairLabel(from: a, to: py) == "python", "pb156 pl2: only a Python")
+    expect(AppConfig.Engine.repairLabel(from: a, to: both) == "engine folder and python", "pb156 pl3: both")
+    expect(AppConfig.Engine.repairLabel(from: a, to: a) == nil, "pb156 pl4: nothing changed")
+}
+
 func engineHealsAPythonWithoutModules() {
     // 0.26.3 (beta report 20.11): the config kept another Python (it exists), so the Meeting Sheet and the notes failed
     // with "No module named 'anthropic'" while Settings > Components said Installed.
@@ -2070,6 +2179,9 @@ await crmTimeline()
 floatingStripPlacement()
 learningPatterns()
 enginePathsFollowTheApp()
+engineFollowsTheRunningApp()
+engineVersionMatchesTheApp()
+engineRepairLabel()
 engineHealsAPythonWithoutModules()
 engineFollowsAMovedAppFolder()
 versions()
@@ -8693,7 +8805,67 @@ callsPackagePB145s2()
 mainThreadFileIOPB164()
 mainThreadCallGraphPB164()
 mainThreadRound10PB164()
+mainThreadRound11PB164()
 recordingMetaLockPB164()
 switchTimingPB164()
+supportFolderPB155()
+evidenceEnginePB165()
+gentleIndexPB166()
+
+/// PB-166 (owner, 02.12): project memory holds during a call, a preparation, a Meeting Sheet build and on battery; the
+/// indexer gets a signal only when the reasons change; the copy of the numbers equals rules/index.yaml > gentle.
+func gentleIndexPB166() {
+    typealias G = IndexGentle
+    // the reasons, in rules order
+    expect(G.reasons(call: false, preparation: false, meetingSheet: false, onPower: true).isEmpty, "PB-166: nothing holds on power and idle")
+    expect(G.reasons(call: true, preparation: true, meetingSheet: true, onPower: false) == [.call, .preparation, .meetingSheet, .battery],
+           "PB-166: every reason, in hold_when order")
+    expect(G.reasons(call: false, preparation: false, meetingSheet: false, onPower: false) == [.battery], "PB-166: battery holds")
+    expect(G.reasons(call: false, preparation: false, meetingSheet: false, onPower: false, allowBattery: true).isEmpty,
+           "PB-166: indexOnBattery lets it run on battery")
+    // what stops the indexer and what lifts the server's band
+    expect(G.stopsIndexer([.preparation]) && G.stopsIndexer([.meetingSheet]) && G.stopsIndexer([.call]), "PB-166: call, preparation, sheet stop the indexer")
+    expect(!G.stopsIndexer([.battery]) && !G.stopsIndexer([]), "PB-166: battery has its own way out (SIGTERM)")
+    expect(G.interactive([.call]) && G.interactive([.preparation, .battery]) && !G.interactive([.battery]), "PB-166: the band lifts for a call or a preparation only")
+    // transitions: a call ending in the middle of a preparation does not continue the indexer
+    let callEnds = G.change(from: [.call, .preparation], to: [.preparation])
+    expect(callEnds.stop == nil && callEnds.interactive == nil && !callEnds.released, "PB-166: call ends during a preparation: no SIGCONT, still held")
+    let prepEnds = G.change(from: [.preparation], to: [])
+    expect(prepEnds.stop == false && prepEnds.interactive == false && prepEnds.holdFile == false && prepEnds.released, "PB-166: the last reason ends: continue, background, file gone, drain")
+    let prepStarts = G.change(from: [], to: [.preparation])
+    expect(prepStarts.stop == true && prepStarts.interactive == true && prepStarts.holdFile == true && !prepStarts.released, "PB-166: a preparation starts: stop, interactive, file")
+    let unplug = G.change(from: [], to: [.battery])
+    expect(unplug == .init(stop: nil, interactive: nil, holdFile: nil, released: false),
+           "PB-166: battery: no SIGSTOP and no hold file (lt index gets SIGTERM; Index now still runs project memory)")
+    expect(!G.holdsMemory([.battery]) && G.holdsMemory([.meetingSheet, .battery]), "PB-166: battery alone does not hold project memory")
+    let sheetEndsOnBattery = G.change(from: [.meetingSheet, .battery], to: [.battery])
+    expect(sheetEndsOnBattery.released && sheetEndsOnBattery.holdFile == false && sheetEndsOnBattery.stop == false,
+           "PB-166: the sheet ends on battery: queued passes may start, the file goes")
+    expect(G.change(from: [.battery], to: [.battery]) == .init(stop: nil, interactive: nil, holdFile: nil, released: false), "PB-166: no change, no signal")
+    // the hold file and the numbers of the budget
+    let d = G.holdPayload([.preparation, .battery], pid: 4242, at: Date(timeIntervalSince1970: 0))
+    let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] ?? [:]
+    expect(o["pid"] as? Int == 4242 && o["reasons"] as? [String] == ["preparation"], "PB-166: the hold file carries pid and reasons, never battery")
+    expect(G.holdPath(statePath: "/x/state/ai-routes.json") == "/x/state/index-hold.json", "PB-166: the hold file sits next to call-active.json")
+    expect(abs(G.cpuPercent(cpuSeconds: 6, wallSeconds: 60) - 10) < 1e-9 && G.cpuPercent(cpuSeconds: 1, wallSeconds: 0) == 0, "PB-166: app CPU percent of one core")
+    expect(G.logLine(appCPU: 20, load1: 3.5, cores: 10, reasons: [], interactive: false).contains("budget 15% OVER"), "PB-166: over the budget is marked")
+    expect(G.logLine(appCPU: 2, load1: 1, cores: 10, reasons: [.call], interactive: true).hasSuffix("hold call, server interactive"), "PB-166: the log line")
+    expect(G.progress(line: "  [120/800] notes/plan.md (4 chunks, 31 s)").map { [$0.done, $0.total] } == [120, 800], "PB-166: progress from lt index")
+    expect(G.progress(line: "index /x: files=3") == nil && G.progress(line: "[a/b]") == nil && G.progress(line: "[9/3]") == nil, "PB-166: not a progress line")
+    expect(G.stallBudgetMs == Int(StallMeter.budget * 1000), "PB-166: the stall budget is MainThreadWatch's")
+    // the copy equals rules/index.yaml > gentle
+    let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent()
+    let y = (try? String(contentsOf: repo.appendingPathComponent("rules/index.yaml"), encoding: .utf8)) ?? ""
+    expect(y.contains("hold_when: [" + G.holdWhen.map(\.rawValue).joined(separator: ", ") + "]"), "PB-166: hold_when as in rules/index.yaml")
+    expect(y.contains("interactive_when: [" + G.interactiveWhen.map(\.rawValue).joined(separator: ", ") + "]"), "PB-166: interactive_when as in rules/index.yaml")
+    expect(y.contains("hold_file: " + G.holdFile + "\n"), "PB-166: hold_file as in rules/index.yaml")
+    expect(y.contains("main_thread_stall_ms: \(G.stallBudgetMs)") && y.contains("app_cpu_pct: \(Int(G.appCPUBudgetPct))")
+           && y.contains("log_every_s: \(Int(G.logEvery))"), "PB-166: budget as in rules/index.yaml")
+}
+
+indexLocationPB168()
+upNextWindowPB163()
+notionMirrorBuiltinPB167()
 print("core checks: \(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

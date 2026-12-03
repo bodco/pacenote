@@ -65,6 +65,13 @@ public enum EvidenceLive {
               let s = String(data: d, encoding: .utf8) else { return [] }
         return ["--evidence", s]
     }
+
+    /// PB-54/PB-155: the live tips engine gets `LT_SUPPORT_DIR` from `AppPaths.support` only when `sidecarBlock`
+    /// turned project memory on in `sidecar-config.json`, so it opens `<support>/evidence/<uid>.sqlite` even when
+    /// `LT_AI_STATE` points to a work folder.
+    public static func env(_ e: inout [String: String], sidecarConfig: [String: Any], support: String) {
+        EvidencePrep.env(&e, on: sidecarConfig["evidence"] != nil, support: support)
+    }
 }
 
 /// `call-active.json` in the state folder next to ai-routes.json (spec section 8.5): written at call start, removed
@@ -466,8 +473,12 @@ public enum EvidenceSchedule {
     public static let hourly: TimeInterval = 3600
 
     /// A finished pass counts for the hourly idle check unless the engine answered busy (its worker or project lock
-    /// held, e.g. by the skill): then nothing ran and the next idle check may try again.
-    public static func countsAsPass(_ output: [String: Any]) -> Bool { (output["status"] as? String) != "busy" }
+    /// held, e.g. by the skill): then nothing ran and the next idle check may try again. PB-165: nor when the engine
+    /// program is missing (the engine backoff decides when it is tried again).
+    public static func countsAsPass(_ output: [String: Any]) -> Bool {
+        let s = output["status"] as? String
+        return s != "busy" && s != EvidenceEngine.missingStatus
+    }
 
     public static func shouldRun(_ t: Trigger, now: Date, lastPass: Date?, lastChange: Date?, callActive: Bool,
                                  idle: Bool, onPower: Bool, paused: Bool) -> Bool {

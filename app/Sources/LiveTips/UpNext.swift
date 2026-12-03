@@ -36,22 +36,26 @@ final class UpNext: ObservableObject {
     var first: StartCallModel? { visible.first }
     var visible: [StartCallModel] { visible(callLive: LiveStatusStore.shared.isLive) }
 
-    /// Filters out the currently live call using a precomputed `callLive` flag (computed once per tick).
+    /// Filters out the currently live call using a precomputed `callLive` flag (computed once per tick)
+    /// and, PB-163, every missed call (its window is over; Home shows it in Recent calls).
     func visible(callLive: Bool) -> [StartCallModel] {
-        guard callLive else { return items }
-        let ce = CallEngine.shared
-        let liveID = ce.currentCallID
-        let liveEventID = ce.liveEventID
-        let liveKey = EditLog.seriesKey(ce.renamed ?? (ce.callRequest["title"] as? String) ?? "")
         let now = Date()
-        return items.filter { m in
-            !CallLiveState.matchesLive(
-                callLive: true,
-                engineCallID: liveID, engineEventID: liveEventID, engineTitleKey: liveKey,
-                itemID: m.id, itemEventID: m.calEventID, itemTitleKey: EditLog.seriesKey(m.effectiveTitle),
-                itemDate: m.callDate, now: now
-            )
-        }
+        return items.filter { !isLive($0, callLive: callLive) && !isMissed($0, now: now) }
+    }
+
+    /// PB-163: a call never started whose time window is over. It is no longer Up next or Now; Home shows it in Recent calls.
+    /// The end is the calendar event's, else the stored one, else a fallback length (UpNextWindow). In-memory data only.
+    func isMissed(_ m: StartCallModel, now: Date = Date()) -> Bool {
+        UpNextWindow.isMissed(start: m.callDate, calendarEnd: endOf(m), now: now)
+    }
+    private func endOf(_ m: StartCallModel) -> Date? {
+        if let id = m.calEventID, let e = CalendarService.shared.events.first(where: { $0.id == id }) { return e.end }
+        return m.callEnd
+    }
+    /// Missed calls, newest first (not the one being recorded; a held one is taken off by pruneHeld).
+    var missed: [StartCallModel] {
+        let callLive = LiveStatusStore.shared.isLive
+        return items.filter { !isLive($0, callLive: callLive) && isMissed($0) }.sorted { $0.callDate > $1.callDate }
     }
 
     /// The same call as the live one: its own setup, the same calendar event, or the same title within 2 hours.
@@ -194,6 +198,7 @@ final class UpNext: ObservableObject {
         let held = CallHistory.shared.records
         let before = items.count
         items.removeAll { m in
+            if UpNextWindow.isStale(start: m.callDate, calendarEnd: endOf(m), now: Date()) { return true }      // PB-163
             guard m.callDate < Date().addingTimeInterval(-30 * 60) else { return false }
             let key = EditLog.seriesKey(m.effectiveTitle)
             return held.contains { EditLog.seriesKey($0.title) == key && abs($0.start.timeIntervalSince(m.callDate)) < 3 * 3600 }
@@ -239,7 +244,7 @@ final class UpNext: ObservableObject {
     /// Returns an error line, or nil.
     func prepare(_ m: StartCallModel) -> String? {
         guard let r = m.prepRequest() else { return L("call.chooseProjectFirst") }
-        m.prepFailed = false
+        m.prepFailed = false; m.prepFailReason = nil
         AIRoute.checkCredit("preparation")      // PB-132 fix round 5: a queued preparation checks now (PrepRunner.start too)
         let runner = PrepRunner.shared
         if runner.running {
@@ -249,6 +254,17 @@ final class UpNext: ObservableObject {
         }
         return runner.start(r)
     }
+
+    /// PB-163: why a preparation failed, for the call's card (one line from PrepRunner, no secret values).
+    func noteFailReason(id: UUID?, _ why: String?) {
+        guard let id = id, let why = Self.safeReason(why) else { return }
+        let owners = items.filter { $0.id == id } + queue.filter { $0.id == id }
+        for m in owners where m.prepFailed { m.prepFailReason = why }
+        if !owners.isEmpty { persist() }
+    }
+
+    /// One line, at most 160 characters, long token-like runs (a key or a fragment of one) replaced by "...".
+    nonisolated static func safeReason(_ s: String?) -> String? { UpNextWindow.safeReason(s) }     // checked in CoreChecks
 
     func unqueue(_ m: StartCallModel) { queue.removeAll { $0 === m } }
 
@@ -262,6 +278,7 @@ final class UpNext: ObservableObject {
                 if ok, let b = base {
                     m.prepBase = b
                     m.prepFailed = false
+                    m.prepFailReason = nil
                     LiveStatusStore.shared.markBriefExists(b, exists: true)
                 } else if !stopped { m.prepFailed = true }
             }
@@ -274,8 +291,10 @@ final class UpNext: ObservableObject {
         while !PrepRunner.shared.running, !queue.isEmpty {
             let m = queue.removeFirst()
             PrepRunner.shared.startQueued = true      // 0.10.0 (Meeting Sheet): nobody to ask about a route switch
-            if let r = m.prepRequest(), PrepRunner.shared.start(r) == nil { break }
-            m.prepFailed = true
+            let req = m.prepRequest()
+            let err = req.flatMap { PrepRunner.shared.start($0) }
+            if req != nil, err == nil { break }
+            m.prepFailed = true; m.prepFailReason = Self.safeReason(err)      // PB-163
         }
     }
 
@@ -308,6 +327,8 @@ final class UpNext: ObservableObject {
         var pickedPrep: String?           // PB-58: picked by hand; older files have none (automatic)
         var calEventID: String?; var seriesKey: String?
         var deck: DeckSetup?              // 0.8.5; older files have none
+        var callEnd: Date?                // PB-163; older files have none (a fallback length is used)
+        var prepFailReason: String?       // PB-163
     }
 
     /// False when the list could not be encoded or written (PB-134, review 1: the page's Save must not close then).
@@ -343,7 +364,8 @@ final class UpNext: ObservableObject {
                   publicCall: m.publicCall, hiringRole: m.hiringRole, tipModel: m.tipModel, language: m.language,
                   context: m.context, folders: m.folders, useProjectFolder: m.useProjectFolder, callDate: m.callDate,
                   chosenPrep: m.chosenPrep, prepBase: m.prepBase, prepFailed: m.prepFailed, pickedPrep: m.pickedPrep,
-                  calEventID: m.calEventID, seriesKey: m.seriesKey, deck: m.deck.phase == .none ? nil : m.deck)
+                  calEventID: m.calEventID, seriesKey: m.seriesKey, deck: m.deck.phase == .none ? nil : m.deck,
+                  callEnd: m.callEnd, prepFailReason: m.prepFailReason)
         }
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601; enc.outputFormatting = [.prettyPrinted]
         do { return try enc.encode(list) } catch {
@@ -363,6 +385,7 @@ final class UpNext: ObservableObject {
             m.language = s.language; m.languageTouched = true; m.context = s.context; m.folders = s.folders
             m.useProjectFolder = s.useProjectFolder; m.callDate = s.callDate; m.chosenPrep = s.chosenPrep; m.pickedPrep = s.pickedPrep
             m.prepBase = s.prepBase; m.prepFailed = s.prepFailed; m.calEventID = s.calEventID; m.seriesKey = s.seriesKey
+            m.callEnd = s.callEnd; m.prepFailReason = s.prepFailReason
             if var dk = s.deck { if case .reading = dk.phase { dk.phase = dk.info == nil ? .none : .ready }; m.deck = dk }
             return m
         }

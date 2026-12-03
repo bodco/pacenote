@@ -1,0 +1,61 @@
+{
+ "source": "owner ran memory_cost.py size --root <project folder> on 2026-12-01 (numbers only, no text)",
+ "sources": {
+  "active": 213,
+  "to_read": 202,
+  "by_kind": {
+   "brief": 4,
+   "file": 193,
+   "link_sidecar": 2,
+   "notes": 4,
+   "project_state": 1,
+   "register": 1,
+   "sheet": 4,
+   "transcript": 4
+  }
+ },
+ "first_read": {
+  "segments": 1230,
+  "documents": 202,
+  "chars": 1775842,
+  "api_haiku-5-5": {
+   "tokens_in": 5492643,
+   "tokens_out_typical": 615000,
+   "tokens_out_cap": 2460000,
+   "usd_typical": 0.91,
+   "usd_cap": 1.83
+  },
+  "openai_gpt-6-luna": {
+   "tokens_in": 4738989,
+   "usd_typical": 0.82,
+   "usd_cap": 1.75
+  },
+  "local_gemma4:26b": {
+   "tokens_in": 4809999
+  }
+ },
+ "breakdown_text_tokens": {
+  "research/": [181, 1151, 694183],
+  "calls (transcript)": [4, 22, 53955],
+  "calls (notes)": [4, 21, 55086],
+  "_notion/": [3, 17, 8807],
+  "qa/": [5, 7, 1001],
+  "(top level)": [2, 6, 3057],
+  "docs/": [2, 5, 1254],
+  "pacenote/": [1, 1, 70],
+  "_columns": ["documents", "segments", "text_tokens"]
+ },
+ "calls_by_day": {
+  "by_day": {
+   "2026-11-18": {"calls": 1, "parts": 2, "chars": 5219, "text_tokens": 2662},
+   "2026-11-20": {"calls": 1, "parts": 16, "chars": 84784, "text_tokens": 44627},
+   "2026-11-24": {"calls": 1, "parts": 11, "chars": 54096, "text_tokens": 22094},
+   "2026-11-25": {"calls": 1, "parts": 14, "chars": 75311, "text_tokens": 39658}
+  },
+  "last_days": 7,
+  "last_days_mean": {"calls": 0.3, "parts": 3.6, "text_tokens": 8821.7},
+  "call_day_mean": {"calls": 1.0, "parts": 10.8, "text_tokens": 27260.2},
+  "call_days": 4
+ },
+ "note": "This folder is mostly research docs (181 of 202 documents, 1,151 of 1,230 parts, 694,183 of 817,413 text tokens) and has 4 calls; a client project would have more calls and fewer research docs."
+}

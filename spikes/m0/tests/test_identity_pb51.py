@@ -643,8 +643,15 @@ def test_voice_library_default_path_is_the_apps(tmp_path, monkeypatch):
     (tmp_path / "voices").mkdir()
     (tmp_path / "voices" / "voices.json").write_text(json.dumps({"aliases": {"m. t.": "Mike Turner"}}), encoding="utf-8")
     monkeypatch.delenv("LT_VOICES", raising=False)
-    monkeypatch.setenv("LT_AI_STATE", str(tmp_path / "state" / "ai-routes.json"))
+    monkeypatch.delenv("LT_AI_STATE", raising=False)
+    monkeypatch.setenv("LT_SUPPORT_DIR", str(tmp_path))
+    assert ID.voices_path() == str(tmp_path / "voices" / "voices.json")
     assert ID.voice_aliases() == {"m. t.": "Mike Turner"}
+    other = tmp_path / "work"
+    (other / "voices").mkdir(parents=True)
+    (other / "voices" / "voices.json").write_text(json.dumps({"aliases": {"s. p.": "Sarah Park"}}), encoding="utf-8")
+    monkeypatch.setenv("LT_AI_STATE", str(other / "state" / "ai-routes.json"))
+    assert ID.voice_aliases() == {"s. p.": "Sarah Park"}       # LT_AI_STATE still wins over LT_SUPPORT_DIR
     monkeypatch.setenv("LT_VOICES", "")                         # set but empty: no library
     assert ID.voice_aliases() == {}
 

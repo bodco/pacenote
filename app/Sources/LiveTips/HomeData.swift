@@ -176,6 +176,7 @@ extension StartCallModel {
         calendarKey = ev.account + "|" + ev.calendar
         title = ev.title
         callDate = ev.start
+        callEnd = ev.end
         if let e = SeriesMemory.shared.lookup(seriesKey: ev.seriesKey, title: ev.title) {
             apply(e)
         } else {

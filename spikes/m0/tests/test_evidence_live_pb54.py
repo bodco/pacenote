@@ -130,6 +130,45 @@ def test_a_typed_question_and_help_now_carry_the_snapshot_item(world, tmp_path):
     assert any(t.get("request") == "sos" and t.get("memory_items") == 1 for t in timing)   # a count, never text
 
 
+def test_live_memory_uses_lt_support_dir_over_work_folder_ai_state(world, tmp_path, monkeypatch):
+    """PB-155: when a work folder sets LT_AI_STATE to <work>/Tools/LiveTips/state/ai-routes.json, the live engine
+    finds project memory via LT_SUPPORT_DIR (both standard LiveTips and side-by-side LiveTips-pacenote), not under
+    the work folder."""
+    import shutil
+    src_evidence = Path(world["path"]).parent
+    uid = Path(world["path"]).stem
+    work_state = tmp_path / "work" / "Tools" / "LiveTips" / "state" / "ai-routes.json"
+    work_state.parent.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("LT_AI_STATE", str(work_state))
+    cfg = {"features": {"evidence_store": True}, "evidence": {"uid": uid, "stem": STEM}}
+
+    # Without LT_SUPPORT_DIR, LiveMemory falls back to LT_AI_STATE's app root and misses the store in Application Support
+    monkeypatch.delenv("LT_SUPPORT_DIR", raising=False)
+    seen_missing = []
+    eng_missing = _engine(tmp_path / "missing", seen_missing, **cfg)
+    assert eng_missing._memory().store_path == tmp_path / "work" / "Tools" / "LiveTips" / "evidence" / (uid + ".sqlite")
+    eng_missing.history.append(Line(1, "10:00:10", "them", "Other", None, "en", ITEM13))
+    eng_missing.on_request("sos")
+    _wait(eng_missing)
+    sos_missing = [u for u in seen_missing if "HELP NOW" in u]
+    assert sos_missing and eng_missing.MEMORY_HEAD not in sos_missing[-1]
+
+    # With LT_SUPPORT_DIR from AppPaths.support, HELP NOW sees project memory for both standard and own builds
+    for folder in ("LiveTips", "LiveTips-pacenote"):
+        support = tmp_path / "Application Support" / folder
+        shutil.copytree(src_evidence, support / "evidence")
+        monkeypatch.setenv("LT_SUPPORT_DIR", str(support))
+        seen = []
+        eng = _engine(tmp_path / ("run-" + folder), seen, **cfg)
+        assert eng._memory().store_path == support / "evidence" / (uid + ".sqlite")
+        eng.history.append(Line(1, "10:00:10", "them", "Other", None, "en", ITEM13))
+        eng.on_request("sos")
+        _wait(eng)
+        sos = [u for u in seen if "HELP NOW" in u]
+        assert sos and eng.MEMORY_HEAD in sos[-1] and "Item 13 blocks the SSO integration." in sos[-1]
+    _wait_threads()
+
+
 def test_the_request_thread_opens_no_store_no_socket_and_adds_no_model_call(world, tmp_path, monkeypatch):
     seen_off, seen_on = [], []
     root = {"project_root": str(world["root"])}       # a folder to search: the question's query model call happens

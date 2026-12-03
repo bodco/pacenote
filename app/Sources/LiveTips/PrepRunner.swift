@@ -386,6 +386,7 @@ final class PrepRunner: ObservableObject {
                     if let err = self.start(r2, route: forced) {
                         self.result = err
                         UpNext.shared.prepFinished(id: r.callID, base: nil, ok: false, stopped: false)
+                        UpNext.shared.noteFailReason(id: r.callID, String(err.prefix(160)))
                     }
                 }
                 return nil
@@ -880,6 +881,7 @@ final class PrepRunner: ObservableObject {
                 }
                 if !ok, self.result != L("prep.stopped") {
                     self.failure = String(self.result.prefix(160))     // 2026-11-17 (owner): the tips window and Home say why
+                    UpNext.shared.noteFailReason(id: forID, self.failure)      // PB-163: the call's card names the cause too
                 }
             }
         }

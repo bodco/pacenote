@@ -21,7 +21,23 @@ enum MainThreadIOBaseline {
     /// What runs after the start, not in it, each with its own check or entry: the status poll's tick (once a second
     /// while the recorder runs, the status read is off the main thread; the end of the call is handled there) and the
     /// after-call add an ended Continue offer still held (at most once per call).
-    static let startLater: Set<String> = ["CallEngine.pollTick", "NotionAutoAdd.afterCall"]
+    /// Round 11 (review finding 5): the poll's once-a-second tick is no longer here; it is a clean root (`periodicRoots`).
+    /// Only its two steps that run once per call are: the first recording's steps (`pollStartSteps`, behind its flags) and
+    /// the end of the recorder (`pollEnded`, after the timer is invalidated). `IndexService.holdReleased` runs when the
+    /// last hold reason ends; a call start adds a reason and never gets there (CoreChecks `indexHoldNeverReleasesOnStart`).
+    /// `CallReassignService.afterMove` runs once when a call's files have finished moving to another project (the PM
+    /// changed the project; the move itself is on the reassign queue).
+    static let startLater: Set<String> = ["CallEngine.pollStartSteps", "CallEngine.pollEnded", "NotionAutoAdd.afterCall",
+                                          "IndexService.holdReleased", "CallReassignService.afterMove"]
+    /// Round 11 (owner 03.12: "stall: main thread busy 3.3-3.8 s" again and again while the project memory index ran):
+    /// what runs on the main thread on its own, on a timer or a poll's answer. None of it may touch a file or wait for
+    /// other work (a semaphore, `queue.sync`, a process, `Thread.sleep`): under load each wait is seconds.
+    static let periodicRoots: [String] = [
+        "AppDelegate.refresh", "AppDelegate.fillPanel", "CallEngine.pollTick", "HomeView.tick",
+        "PrompterController.tick", "PrompterController.afterTick", "TranscribeModel.runLines",
+        "IndexService.tick", "IndexService.applyHold", "IndexService.configure", "IndexService.pause", "IndexService.resume",
+        "UpNext.visible", "AheadCall.list",
+    ]
     /// Review round 10: the main thread's config and projects read when nothing is cached yet (once, at launch) or no
     /// refresher runs (CoreChecks, the command line modes). With the app's refresher on, a main-thread load is a memory
     /// read; `mainThreadFileIOPB164` checks that at run time (a warm cache never reaches these).
@@ -79,7 +95,7 @@ enum MainThreadIOBaseline {
         "EvidenceService.webDirs", "EvidenceService.writeTrackerSnapshot", "FileHandle.forAppending",
         "FollowUpModel.revise", "FollowUpModel.write", "FollowUpWindow.language", "Freshness.writeSnapshot",
         "GoogleClientConfig.load", "GoogleDriveCopy.existing", "GoogleDriveCopy.sweep", "GooglePickerConfig.load",
-        "GoogleService.readLinks", "IndexService.tick", "LivePrep.prepFinished",
+        "GoogleService.readLinks", "LivePrep.prepFinished",
         "LocalAIService.apply", "LocalAIService.start", "LocalAIService.writeCoreConfig",
         "LocalAIService.writeLauncher", "LogFile.append", "MeetAfterCall.apply", "MeetingLauncher.readEnvironment",
         "MeetingSheetIO.save", "NotionCallLinks.all", "NotionTargets.configText", "NotionTargets.projectArgs",
@@ -100,8 +116,19 @@ enum MainThreadIOBaseline {
         "Zip.stored", "appendLine", "prompterArgs",
     ]
 
-    /// Main-thread functions of the six surfaces that still reach one of `remainingSinks` (or `foundRound10`).
-    static let maxRoots = 271
+    /// Main-thread functions of the six surfaces that still reach one of `remainingSinks` (or `foundRound10`, or
+    /// `fromMain70e60c6`). Round 11: 272 after the merge of main 70e60c6 (one more launch root through its new code).
+    static let maxRoots = 272
+
+    /// Round 11: main-thread file access that came with the merge of main 70e60c6 (PB-165 store size, PB-167 built-in
+    /// mirror, the engine version check). Reached at launch, behind a click (End call, Check for updates, Export
+    /// diagnostics) and when a project memory pass starts or reports (EvidenceService.drain after a hold ends, its own
+    /// 600 s timer); not from the menu bar refresh, the call's poll or the Home and tips window ticks (`periodicRoots`
+    /// is clean with `IndexService.holdReleased` cut). Recorded with `--pb164-list`; only shrinks.
+    static let fromMain70e60c6: Set<String> = [
+        "EvidenceService.checkSize", "NotionMirrorService.hasBuiltin", "NotionMirrorService.readJSON",
+        "NotionMirrorService.writeJSON", "SetupModel.checkEngineVersion",
+    ]
 
     /// Review round 10: what the guard sees once it follows computed property reads and counts `stat(`. These were
     /// always there and are all behind a click, at launch or at quit (Check for updates, End call, Continue, quit, the

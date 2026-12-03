@@ -182,7 +182,7 @@ enum AfterCall {
             let s = CallPageView.series(of: r)
             if s.count > 1 {
                 let key = CommitmentRegister.seriesKey(project: r.project, title: r.title)
-                let next = UpNext.shared.items.first { m in
+                let next = UpNext.shared.visible.first { m in
                     CommitmentRegister.seriesKey(project: m.project?.slug ?? "", title: m.effectiveTitle) == key || EditLog.seriesKey(m.effectiveTitle) == EditLog.seriesKey(r.title)
                 }
                 let named = CallSeriesStore.shared.name(file: r.file, title: r.title, project: r.project)     // PB-109

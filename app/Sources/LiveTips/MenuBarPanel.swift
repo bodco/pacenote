@@ -214,6 +214,10 @@ struct MenuBarPanel: View {
                     Text(n.title).font(PN.sys(15, .bold)).foregroundStyle(PN.C.text).lineLimit(2).multilineTextAlignment(.leading)
                 }.buttonStyle(.plain).help(L("home.openCall.help")).padding(.top, 2)
                 if !n.note.isEmpty { Text(n.note).font(PN.Font.caption).foregroundStyle(PN.C.text3).lineLimit(1) }
+                // PB-163: the same prep failure reason as on Home (in memory, already masked); the Prepare button below is the retry
+                if n.state == .failed, let why = n.ahead.model?.prepFailReason {
+                    Text(why).font(PN.Font.caption).foregroundStyle(PN.C.text2).lineLimit(2).help(L("home.prepFailedWhy", ["why": why]))
+                }
                 // 0.9.0: the same rule as Home: one main button and one more next to it
                 HStack(spacing: 8) {
                     let st = CallState.of(n.state, ai: HomeView.aiReadyNow())

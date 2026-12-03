@@ -752,13 +752,16 @@ admin history take?" finds the fact "Admin audit logs: 16 h".
 - **The project index.** `lt index "<project folder>"` embeds the project's text files
   (`.md`, `.txt`, `.csv`, small `.json`), including the local Notion mirror (`_notion/`, made by
   [`notion-mirror`](../../notion-mirror/README.md)),
-  into `<project>/.livetips-index/`. It is incremental (only new or changed files; in a changed or
+  into Pacenote's own folder on this Mac (`~/Library/Application Support/LiveTips/index/<folder name>-<code>/`),
+  never into the project folder, so Google Drive or another sync app does not upload it. It is incremental (only new or changed files; in a changed or
   moved file only the chunks whose text changed are embedded again, the rest keep their vectors) and
   during a call the recorder indexes fresh files in the background, only while transcription
   is idle. Skipped: `.git`, `repos/`, archives, binaries, files over 2 MB, call artefacts
   (only transcripts are indexed) and anything that looks like a secret (`secrets` folders,
-  `.env`, names with password, token, credential or API key). Add `.livetips-index/` to
-  `.gitignore`.
+  `.env`, names with password, token, credential or API key). Older versions kept the index in
+  `<project>/.livetips-index/`: Pacenote still reads it until the new index is built (unchanged files are not
+  embedded again), never writes to it and never deletes it. Once the project has been indexed again you can remove
+  `.livetips-index/` from your project folders yourself. Moving a project folder builds its index once more.
 - **Per project, not the whole work folder.** One index per project keeps clients apart (a
   snippet from another client's folder must never surface on a call), stays small enough to
   build in minutes instead of hours, and keeps the hits precise. A shared folder can be added
@@ -1096,9 +1099,9 @@ codes (14.1z10, PB-93). The AI's written reasons always stay on this Mac.
   Tell participants, follow your company's and the client's rules, and do not use the layer
   where you may not. Delete a person from `voices/voices.json` when asked; delete the folder to
   forget everyone. Never put `voices/` in a repository.
-- The semantic index (`.livetips-index/`) and its logs are local files in the project folder;
-  the recorder talks only to Ollama on `127.0.0.1`. Secrets are excluded from the index;
-  keep the index out of git.
+- The semantic index is a local file set in `~/Library/Application Support/LiveTips/index/`, outside the project
+  folder (older versions used `<project>/.livetips-index/`, which you can remove); its log is in the app's `logs/`.
+  The recorder talks only to Ollama on `127.0.0.1`. Secrets are excluded from the index.
 - Tell participants you are keeping a transcript, as with any note taker. Consent rules
   differ by country and by client contract.
 
@@ -1228,6 +1231,11 @@ What it does:
 - Python 3.10 or newer. The **Setup** window checks it and installs the rest (Python modules,
   the speech model, the local AI model; about 2.5 GB in total) with a tick next to each step.
   Nothing needs an administrator password.
+- Settings, projects and local app data live in `~/Library/Application Support/LiveTips` for the standard
+  build (`io.github.example.livetips` or an empty bundle id). A side-by-side build with another bundle id keeps
+  its own folder `~/Library/Application Support/LiveTips-<last part of the id>` (for example
+  `io.github.bodco.pacenote` uses `LiveTips-pacenote`), and `LT_SUPPORT_DIR` still overrides it. Existing folders
+  are kept as is; nothing is moved or deleted on disk.
 - Expect rough edges, and report them with log lines, never with transcripts.
 
 ### 14.1 App or skill
@@ -1307,6 +1315,13 @@ switch joins B when ready. A finished preparation is used by name when its call 
 **Kept across restarts.** Up next is saved in `upnext.json` in the app folder (Application
 Support/LiveTips). Removing a call from Up next stops or unqueues its preparation; files already
 written stay in the project's `live/` folder.
+
+**A call that was never started (PB-163).** "Now" means the call is inside its time window. At the calendar end time
+a call that was never started is no longer Up next: Home and the menu bar show the nearest upcoming call instead. A
+call set up by hand without an end time counts as 1 hour long. The missed call moves to **Recent calls** on Home
+and to **All past calls** (section Missed) as "Missed, not recorded, no notes"; click it to open its page, or
+right-click to delete it. It leaves the list after 14 days. When its preparation failed, the card on Home and in the menu bar says why
+("Preparation failed: <reason>", up to two lines, the full text on hover) and **Prepare brief** tries again.
 
 **One call per meeting, also across apps (PB-145).** When another Mac app built on Pacenote's calls package already
 runs the call of a calendar meeting, Pacenote does not start that meeting again: Start says "This meeting's call is
@@ -1464,6 +1479,26 @@ The skill and the app follow the same rules, in `rules/agenda.yaml`, `rules/comm
   (PB-70, PB-73) is not applied to it, it is never searched as a project folder and never goes to Project memory, so
   put there only what you would show any client. The server only stores the playbook and sends nothing to an AI.
   Without a playbook, or with an empty one, nothing changes.
+- **Indexing runs gently (PB-166).** The search index of a project folder (`lt index`), project memory passes and
+  the built-in meaning model (bge-m3) work in the background so you do not feel them; a full pass may take longer.
+  All numbers are in `rules/index.yaml > gentle`. The model server uses 2 threads, idle threads sleep instead of
+  spinning, and it runs in the macOS background band with low-priority disk IO; while a call, a preparation or a
+  Meeting Sheet build needs it, the app lifts the band and puts it back after. Each pass runs at nice 10 in the
+  background band, sends 8 text chunks per request (16 before) and sleeps 1 s after each. Before every batch the
+  folder index waits while the Mac is busy (1-minute load average above 0.6 per core, until it falls under 0.4; after
+  30 minutes one batch goes anyway, and it keeps the model server awake meanwhile); a project memory pass stops
+  embedding for the current file instead (it holds its locks) and goes on with the next file once the load is under
+  0.4; the missing vectors are filled at the end of the pass or by a later one. Indexing pauses during a call, a
+  preparation and a Meeting Sheet build, and continues when the last of them ends. On battery the folder index stops
+  and runs again on power, as before; the hourly project memory pass needs power, and Index now or the pass after a
+  call's notes still run on battery but skip embedding, the vectors are filled on power (defaults key
+  `indexOnBattery` allows battery for both). While `index-hold.json` sits next to `call-active.json` (a call, a
+  preparation or a Meeting Sheet build, rewritten hourly), a running project memory pass stops embedding until it is
+  gone and waits before its next AI request (at most 30 minutes). Settings > Projects shows under Search this folder "Indexing in the background: 120 of 800
+  files" or why it is paused. While a pass runs, the app writes its own CPU once a minute to `logs/index.log`
+  (`gentle:` lines, budget 15% of one core); a main thread stall over 250 ms goes to `logs/app.log` (`stall:`).
+  Defaults key `embedThreads` (above 0) still sets the server's threads; core `config.json` key `index_gentle`
+  overrides a number for `lt index`.
 - **Project memory (GraphRAG G2, PB-52; off by default, turn it on in Settings > AI > Project memory).** A local store per project in
   `~/Library/Application Support/LiveTips/evidence/` (never in the project folder, never synced, never sent to the
   Pacenote server) that keeps who and what your calls, notes, files, the commitments register, the Tracker items and
@@ -1745,6 +1780,19 @@ Link.
 **C. Notion settings in one place.** The Keys tab is gone: the token, its status, meeting pages, your tasks and the
 local copy of Notion are on one page. Since 0.8.7 it is **Settings > Integrations > Notion** (next to Calendars and
 HubSpot), with one Meetings database for all projects: the project is a property of each page.
+
+**C2. The Notion mirror is built in (PB-167).** The local copy of Notion runs inside Pacenote: the app runs the
+mirror from its own bundle, keeps its settings, state and log in its own folder (Application Support) and uses the
+Notion connection it already has. No launchd job and no tools folder, so moving folders or machines does not stop
+it. It runs every 2 hours from 7:00 to 22:00 at background priority; a call, a preparation or a Meeting Sheet build
+pauses it. Settings > Integrations > Notion > Local copy of Notion shows the last run (when and how many pages), what
+went wrong in plain words (for example a database not shared with Pacenote, no internet, or a run that did not start
+because Notion is not connected or the Python Pacenote uses was not found; it tries again 2 hours later), and **Run now** and
+**Check** (reads every database of the copy once with Pacenote's connection). A mirror you ran with your own
+launchd job moves in with **Move into Pacenote** or **Move my mirror in…**: the same databases and folders, only
+when Pacenote's connection sees all of them and the work folder is the same. Your old folder and its job are left
+as they are; once the row shows a good run, switch the job off with
+`launchctl bootout gui/$(id -u)/<your job label>` (details in [`notion-mirror`](../../notion-mirror/README.md)).
 
 **D. Your Notion tasks in On you** (rules/notion-tasks.yaml, off by default). Choose the tasks database, optionally who "me" is
 (a person property and a person; leave Anyone when you keep the database alone and every task is shown), Show only when (one or more conditions), what a tick sets, the due date property
@@ -3985,6 +4033,29 @@ Settings > Components is checked again: what is missing installs by itself, as w
 launch, after Repair and after a "No module named" error that its Python has the engine's modules, and switches to the
 one it installed when that one works.
 
+**The engine of the app you started (PB-156).** Tips, preparation, meeting notes and project memory always run the
+engine of the app that is open now. When the settings point at an engine or a Python inside another copy of the app
+(for example an older Pacenote.app in another folder), Pacenote replaces them with its own at launch; an engine outside
+any app (a developer checkout) stays. At launch Pacenote also checks the engine's version against the app's: a
+mismatch goes to `logs/app.log`, and Settings > Components shows Version mismatch on the engine row instead of
+Installed.
+
+**Project memory when the engine is missing (PB-165).** Before every project memory run Pacenote checks that the
+engine's Python and folder are there, and takes them from the configured app folder (`<appRoot>/.venv/bin/python`)
+and the running app when the saved paths are gone (for example after the app folder moved), saving the repaired
+paths. When the Python is still missing, nothing is started; a Python that is there but fails to start is treated
+the same way: Settings > AI > Project memory shows one line "Project
+memory is waiting: the engine program is missing or did not start", `logs/app.log` and `logs/evidence.log` get one line, and Pacenote
+waits 2, 5, 15, 30 and then 60 minutes before the next project memory run may try again (Index now, and a reinstall started with Repair… in
+Settings > Components, even one that puts the engine back at the same path, try at once); when the engine starts again, hides and revokes it missed are sent again. A project whose memory file (with its write-ahead log) is above 1 GB shows a line under the project with
+its size and gets one line in `logs/app.log` with the command that shows what fills it, with this Mac's paths:
+`cd <engine folder> && LT_EVIDENCE=1 LT_SUPPORT_DIR=<settings folder> <engine Python> -m livetips_m0.evidence status
+--project-uid <id> --sizes`. Per source kind it lists sources, revisions (older revisions are kept as history), parts
+with their text and vector bytes; then the sources with the most revisions and every table with its rows and bytes.
+A cause seen on one store: large CSV files. They are cut into many parts, and every part carries name marks (every
+folder and file-name word of the file's path, plus names found on its lines). One 3.8 GB store had no old revisions;
+1,070,476 of its 1,080,831 parts came from 66 CSV files, and the marks with their indexes took 2.6 GB.
+
 **Accounts.** Connect a Claude account (Settings > AI or the onboarding) and
 Pacenote installs Claude Code with Anthropic's installer, then runs its sign-in from the app: your browser opens, and
 if the program asks for a code, paste it in the field Pacenote shows. A ChatGPT account installs OpenAI's Codex
@@ -4083,6 +4154,12 @@ End call writes the stop signal and checks for the transcript in the background.
 transcript path and agenda in the background, as do call-page agenda saves and opening the Transcribe log.
 A Meeting Sheet refresh keeps newer edits visible while they are being saved.
 If the project registry is temporarily unreadable or missing, Pacenote keeps the last good copy and retries.
+Nothing the app does on its own on the main thread (the menu bar refresh every 2 seconds, the call's status poll, the
+index's 15 second check, Home's and the tips window's ticks) reads a file or waits for other work: the index checks for
+`lt`, starts the local AI engine (a start waits up to a second for the engine's answer) and opens its log in the
+background, and a paused index continues only after that start. CoreChecks follows these timers through every helper and fails on any file access or wait (a
+semaphore, `queue.sync`, a process run, `Thread.sleep`); `swift run CoreChecks --pb164-waits` lists every
+main-thread function of the windows that still waits for other work after a click.
 
 **A participant's voice is named right away.** When a voice matches a person in the voice library closely (cosine
 0.72 or more, clearly ahead of the next person) and that person is a participant of this call (Start call or the

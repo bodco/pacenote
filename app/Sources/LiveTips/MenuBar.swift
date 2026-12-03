@@ -40,6 +40,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 0.8.7 (M): the local usage log, on unless Settings > General > Privacy turned it off
         UsageLog.sink = LocalFileSink(dir: FeatureRegistry.usageDir)
         UsageLog.enabled = AppConfig.load(from: AppPaths.config).usageLog
+        // 0.8.3: the engine follows the app after a rename or a move. PB-156: before any service below starts an engine
+        // process (project memory, Notion fills), and also away from another app copy; its version is checked too.
+        SetupModel.repairEnginePaths()
+        SetupModel.checkEngineVersion()     // PB-156: a mismatch goes to app.log and Settings > Components
         MainActor.assumeIsolated { GoogleService.sweepDownloads() }  // PB-116: no Drive download outlives a quit or crash
         MainActor.assumeIsolated { AppSignature.shared.check() }     // 2026-10-29: onboarding and About show it
         MainActor.assumeIsolated { TelemetrySender.start() }         // 0.9.4: Help improve Pacenote (off by default)
@@ -59,7 +63,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { CallMigration.runAtLaunch() }
         // PB-92: calls a quit app left waiting for the judge go back to its queue (after the call folders moved)
         DispatchQueue.main.asyncAfter(deadline: .now() + 120) { CallEngine.shared.queueJudgeLeftovers() }
-        SetupModel.repairEnginePaths()      // 0.8.3: the engine follows the app after a rename or a move
         // PB-115 (SX1): the team calendar sync, after the accounts load
         DispatchQueue.main.asyncAfter(deadline: .now() + 20) { MainActor.assumeIsolated { TeamCalendarSync.shared.start() } }
         SetupModel.healEnginePython()       // 0.26.3: and runs a Python that has the engine's modules
@@ -668,6 +671,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         EvidenceService.callEnded()                    // PB-52 S5: no call-active.json outlives the app
         MainActor.assumeIsolated { AnalyticsTracker.shared.quit() }   // 0.19.0: app_quit, the queue sealed for next launch
         MainActor.assumeIsolated { LocalAIService.shared.stop() }
+        NotionMirrorService.shared.stopForQuit()       // PB-167: a paused mirror never outlives the app holding its lock
         MainActor.assumeIsolated { GoogleService.sweepDownloads() }  // PB-116: a download cut by the quit is deleted
         tips?.setSplit(false, animate: false)          // keep the saved tips window at its normal width
         BackgroundIO.flushSaves()                      // PB-164 (fix round 7): queued saves (history, Up next, caches) land
@@ -781,6 +785,10 @@ final class StartCallModel: ObservableObject {
     /// The base path of this call's finished preparation (<root>/live/prep-...), set when it is ready.
     @Published var prepBase: String?
     @Published var prepFailed = false
+    /// PB-163: why the last preparation failed, one line without secrets (nil: unknown or not failed).
+    var prepFailReason: String?
+    /// PB-163: the calendar end of this call; nil for a call set up by hand (UpNextWindow takes a fallback length).
+    var callEnd: Date?
     /// 2026-10-27 (owner, calendars): the calendar event this call is, its series, and where the settings came from.
     @Published var calEventID: String?
     var seriesKey: String?

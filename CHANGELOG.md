@@ -3,7 +3,68 @@
 Pacenote. Earlier versions are described in the commit messages and in
 [docs/en/live-tips.md](docs/en/live-tips.md), section 14.
 
-## Unreleased
+## 0.28.1 (2026-12-03)
+
+- **Project memory no longer starts a missing engine on every trigger (PB-165).** After the app folder moved (from
+  `~/work/Tools` to `~/code/Tools`), `logs/evidence.log` filled with "nice: ...: No such file or directory": every
+  project memory pass started the saved Python again without checking it was there. Every project memory run now checks the engine first and takes it from the configured app folder and the
+  running app when the saved paths are gone, saving the repaired paths (before, this happened only at launch). A Python
+  that is still missing starts nothing, and a Python that is there but fails to start is treated the same way:
+  Settings > AI > Project memory and the logs say so once, and the next run may try only after 2, 5, 15, 30 and then
+  60 minutes (Index now and a reinstall started with Repair… in Settings > Components try at once, also when
+  the engine comes back at the same path). A project memory file above 1 GB shows its size under the project in
+  Settings and in `logs/app.log`, with the command (`evidence status --sizes`) that shows what fills it. The 3.8 GB
+  store measured on 02.12 had no old revisions: 1,070,476 of its 1,080,831 parts came from 66 CSV files, and the name
+  marks of the parts (every folder and file-name word of the file's path on every part, plus names per line) with
+  their indexes took 2.6 GB.
+- **Indexing no longer slows the Mac (PB-166).** On 02.12 the built-in meaning model ran at 184% CPU for 2.5 hours
+  while it indexed, load average reached 35 on 10 cores and the app froze before a meeting. Now the folder index and
+  project memory run gently, with every number in `rules/index.yaml > gentle`: the model server keeps 2 threads, its
+  idle threads are set not to spin, and it works in the macOS background band with low-priority disk IO (lifted while
+  a call, a preparation or a Meeting Sheet build needs it). Each pass runs at nice 10, sends 8 chunks per request
+  instead of 16 and sleeps 1 s after each. The folder index waits while the Mac is busy (load above 0.6 per core, until
+  under 0.4); a project memory pass stops embedding for the current file then and goes on with the next one once the
+  load is under 0.4, the vectors it skipped are filled at the end of the pass or on a later one. Indexing pauses during
+  a call, a preparation and a Meeting Sheet build and continues after; on battery the folder index stops as before,
+  and a project memory pass (Index now, the pass after a call's notes) skips embedding and fills the vectors on power
+  (`indexOnBattery` allows battery for both). A full pass takes longer; under
+  Search this folder Settings shows "Indexing in the background: 120 of 800 files" or why it is paused. Budgets: no
+  main thread stall over 250 ms and the app's own CPU under 15% of one core while a pass runs; the app logs both
+  (`logs/app.log` `stall:`, `logs/index.log` `gentle:`). Not measured yet: the owner's Mac numbers (stalls, app CPU,
+  the server's CPU during a pass) and a live line's latency in the background band; they are added to this entry after
+  a pass runs with this build.
+- **The search index no longer lives in your project folders (PB-168).** The project search index (`lt index`, the
+  background indexing in the app and during calls) used to sit in `<project>/.livetips-index/`, 26 to 51 MB per
+  project, so Google Drive kept uploading files you never made. It now lives in
+  `~/Library/Application Support/LiveTips/index/` (one folder per project, shared by every Pacenote build on this
+  Mac). Nothing to do: until a project is indexed again, Pacenote reads the old `.livetips-index/`, and the first
+  update reuses its vectors, so unchanged files are not embedded again. The old folders are never written or deleted;
+  once your projects show "Updated" in the app you can remove them. Moving a project folder builds its index once more.
+
+- **Project memory cost benchmark (PB-157).** The English and Ukrainian reports cover first-read and daily
+  costs, including a no-AI baseline. The benchmark reports an unavailable Claude Max weekly reading as unknown
+  and cleans up the temporary index after measuring a local project. The recommended 3% daily ceiling now states how
+  many calls a day it keeps up with (0.56 at the app's count) and how fast the queue grows on a busier project.
+
+- **Home and menu bar: a missed call no longer stays as "Up next · Now" (PB-163).** A call that was never started
+  (for example an 11:00 stand-up whose preparation failed) used to sit on top until the end of the day and hide the
+  real next call. Now it stops being Up next at its calendar end time (1 hour after the start when no end is known),
+  and Home and the menu bar show the nearest upcoming call. The missed call moves to Recent calls and All past calls
+  as "Missed, not recorded, no notes"; open it or delete it there. When a preparation failed, the card on Home and
+  in the menu bar names the reason (up to two lines, the full text on hover) and Prepare brief tries again.
+
+- **Notion: the local copy of Notion is built into Pacenote (PB-167).** Pacenote now runs the Notion mirror itself,
+  from inside the app, with its settings, state and log in the app's own folder and the Notion connection it already
+  has. There is no separate launchd job or tools folder any more, so moving folders or changing machines no longer
+  stops it. It runs every 2 hours from 7:00 to 22:00 at background priority and pauses during calls, preparations
+  and Meeting Sheet builds. Settings > Integrations > Notion > Local copy of Notion shows the last run, the number of
+  pages and what went wrong in plain words, including a run that did not start (Notion not connected, or the
+  Python Pacenote uses was not found after a folder move; the next try is 2 hours later), with **Run now** and
+  **Check** (Check confirms that Pacenote's connection sees every database of the copy and names the ones it does
+  not). If you ran the mirror with your own job, **Move into Pacenote** (or **Move my mirror in…** for a mirror kept
+  anywhere, also offered when an older copy sits in `<work>/Tools`) keeps the same databases and folders. It moves nothing unless Pacenote's connection sees all of them. Your old folder and job are left as they
+  are; the docs say how to switch the job off. A copy an older version made in `<work>/Tools/notion-mirror` moves in
+  by itself.
 
 - **The app no longer freezes when switching screens or preparing a meeting (PB-164).** With project folders on
   Google Drive, iCloud or Dropbox, Home, the menu bar, call pages, Get ready, the tips window and the Transcribe window
@@ -37,6 +98,9 @@ Pacenote. Earlier versions are described in the commit messages and in
   moment the call starts, not one status poll later. The stop signal and transcript existence check at call end,
   the transcript and agenda lookups for Prepare again, agenda saves from the call page, and opening the Transcribe
   log now run in the background. A Meeting Sheet refresh keeps newer edits visible while they are being saved.
+  While project memory indexes in the background, the index's 15 second check, the start of the local AI engine
+  (it waited up to a second for an answer) and the index's log no longer run on the main thread, and a paused index
+  continues only after that start. Whether this ends the repeated stalls seen while indexing is measured after merge.
   Before and after stall measurements follow after merge on the owner's Mac.
 - **Live tips: the "moved on" rule now checks meaning, not only words (PB-139).** The rule that hides a late tip
   when the talk has moved to another topic (still off by default, `rules/diet.yaml > moved_on`) used to treat the same
@@ -60,6 +124,19 @@ Pacenote. Earlier versions are described in the commit messages and in
   A proposal gets its own ready reply, and a date card shows the due date the notes recorded. A one-word condition
   ("if approved") said again hides the card, and the recorded fields survive linking a task to one from an earlier
   call and the same task kept in two registers. The setting and its default stay as they were.
+- **Own build keeps its settings folder (PB-155).** `AppPaths.support` now picks its folder under
+  `~/Library/Application Support` from the app's bundle id (`SupportFolder` in `LiveTipsCore`): the default bundle id
+  `io.github.example.livetips` (or an empty id) keeps `LiveTips`, while any other bundle id uses
+  `LiveTips-<last part of the id>` (for example `io.github.bodco.pacenote` uses `LiveTips-pacenote`). `LT_SUPPORT_DIR`
+  still takes precedence, and the Settings > General footer shows the build's bundle-id folder name (while Show in
+  Finder opens the active config path). The live tips engine also receives `LT_SUPPORT_DIR` from `AppPaths.support`
+  when project memory is enabled, so it reads the project memory store from Application Support instead of the app
+  root. Nothing is moved or deleted on disk; an existing `LiveTips-pacenote` folder is used as is.
+- **The app runs its own engine, not an older copy's (PB-156).** When the settings pointed at the engine of another
+  Pacenote.app left in another folder, a new version kept running the old engine: project memory stayed Not indexed
+  yet, the Notion page was not written and new engine features did not run. At launch Pacenote now replaces an engine
+  or Python inside another app copy with its own (a developer checkout stays), checks the engine's version against the
+  app's, logs a mismatch to `logs/app.log` and shows Version mismatch in Settings > Components.
 
 ## 0.28.0 (2026-11-30)
 

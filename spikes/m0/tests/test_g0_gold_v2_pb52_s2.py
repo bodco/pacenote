@@ -150,7 +150,9 @@ def test_b_and_c_meet_the_s2_gate(results):
         assert gate["pass"], (v, [k for k, x in gate["checks"].items() if x is False])
         scale = results[v]["v2"]["sets"]["scale"]["no_vectors"]
         assert scale["latency"]["live_p95_ms"] <= 150
-        assert results[v]["_wall"] < 300, (v, results[v]["_wall"])      # wall: a hang or a wait guard, not a speed gate
+        # wall: a hang or a wait guard, not a speed gate. B alone took 174 s at load 17 and 375 s inside the full gate
+        # run (PB-165 round 3), so 300 s flaked under load; 900 s still catches a hang.
+        assert results[v]["_wall"] < 900, (v, results[v]["_wall"])
         for s in ("small", "scale"):            # mode live is checked on gold v2 too, not only on the v1 targets
             assert gate["checks"]["{}/no_vectors live_leaks_0".format(s)] is True, v
             run = results[v]["v2"]["sets"][s]["no_vectors"]
