@@ -154,7 +154,10 @@ final class EvidenceService: ObservableObject {
     /// One pass at a time across all projects (the engine also holds a global worker lock). A queued pass waits while
     /// a call runs and starts when it ends.
     func drain() {
-        guard on, let next = queue.next(busy: busy, callActive: Self.callActiveNow) else { return }
+        // PB-166: a call, a preparation or a Meeting Sheet build holds project memory (battery keeps its meaning from
+        // before, EvidenceSchedule); IndexService drains again when the hold ends
+        guard on, !IndexGentle.holdsMemory(IndexService.shared.holdReasons),
+              let next = queue.next(busy: busy, callActive: Self.callActiveNow) else { return }
         guard let p = projects().first(where: { $0.evidenceUid == next.uid }), let t = target(p) else { drain(); return }
         busy = true
         running.insert(next.uid)
@@ -600,12 +603,15 @@ final class EvidenceService: ObservableObject {
         let base = extra.isEmpty ? ProcessInfo.processInfo.environment : extra
         var env = EvidenceCommand.env(base: base, support: AppPaths.support.path, statePath: AIRoute.statePath, uid: uid)
         env["PYTHONDONTWRITEBYTECODE"] = "1"
+        // PB-166: a pass stops embedding on battery (livetips_m0.gentle.Pacer) unless indexOnBattery allows it
+        if UserDefaults.standard.bool(forKey: "indexOnBattery") { env["LT_INDEX_ON_BATTERY"] = "1" }
         let p = Process()
         let cmd = EvidenceEngine.command(python: e.sidecarPython, args: args, nice: nice)
         p.executableURL = URL(fileURLWithPath: cmd.executable)
         p.arguments = cmd.arguments
         p.currentDirectoryURL = URL(fileURLWithPath: e.sidecarDir)
         p.environment = env
+        if nice { p.qualityOfService = .background }     // PB-166: a pass is never urgent (it also lowers itself)
         let out = Pipe()
         p.standardOutput = out
         p.standardError = FileHandle.forAppending(path: evidenceLog)

@@ -7,6 +7,7 @@ code change: it only points `ollama_url` at this server.
   GET  /api/tags      -> {"models": [{"name": "bge-m3:latest"}]}
   GET  /api/ps        -> {"models": [{"name": "bge-m3", "size": <rss bytes>}]}
   GET  /api/keepalive -> {"ok": true}   (0.26.3: counts as use, the app sends it during a call)
+  GET  /api/priority?mode=interactive|background -> {"ok": true, "priority": mode}   (PB-166)
   POST /api/embed     {"model", "input": str | [str]} -> {"model", "embeddings": [[...]]}
   POST /api/embeddings {"model", "prompt": str}      -> {"embedding": [...]}
 
@@ -19,6 +20,11 @@ Listens on 127.0.0.1 only. Text in, vectors out; nothing leaves the Mac.
 keepalive (status calls such as /api/version do not count), so the model does not hold memory and CPU for days after a
 call. It binds the port before it loads the model: a second copy started at the same moment exits at once instead of
 loading the model twice. The app and the recorder core start it again when they need it (semantic.wake_builtin).
+
+PB-166 (owner, 02.12): bge-m3 ran at 184% CPU for 2.5 h and the Mac froze. The server now takes its threads, the
+macOS background band and low-priority disk IO from rules/index.yaml > gentle > embed_server whoever starts it (the
+app, the core's launcher, the skill); idle ONNX threads no longer spin, and the model lock is taken per batch of 16.
+While a call, a preparation or a Meeting Sheet build needs it, the app lifts the band (/api/priority).
 """
 from __future__ import annotations
 
@@ -31,16 +37,22 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 import numpy as np
 
-VERSION = "livetips-embedded-2"     # 2: /api/version also gives pid and idle_exit_s, /api/keepalive
+try:
+    from . import gentle as G
+except ImportError:                 # run as a plain script
+    from livetips_m0 import gentle as G
+
+VERSION = "livetips-embedded-3"     # 2: /api/version gives pid and idle_exit_s, /api/keepalive; 3 (PB-166): /api/priority
 MODEL_NAME = "bge-m3"
 BATCH = 16
 
 
 class Engine:
-    def __init__(self, model_dir: Path, threads: int = 0):
+    def __init__(self, model_dir: Path, threads: int = 0, inter_op: int = 1, spinning: bool = False):
         import onnxruntime as ort
         from tokenizers import Tokenizer
         model = model_dir / "model_quantized.onnx"
@@ -50,6 +62,12 @@ class Engine:
         so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
         if threads:
             so.intra_op_num_threads = threads
+        # PB-166: one inter-op thread, and idle threads sleep instead of spinning on a core between requests
+        if inter_op:
+            so.inter_op_num_threads = inter_op
+        if not spinning:
+            so.add_session_config_entry("session.intra_op.allow_spinning", "0")
+            so.add_session_config_entry("session.inter_op.allow_spinning", "0")
         self.sess = ort.InferenceSession(str(model), so, providers=["CPUExecutionProvider"])
         self.tok = Tokenizer.from_file(str(model_dir / "tokenizer.json"))
         self.tok.enable_truncation(max_length=512)
@@ -72,12 +90,12 @@ class Engine:
         # Short texts first in each batch keeps padding small (live queries are one short line).
         order = sorted(range(len(texts)), key=lambda i: len(texts[i]))
         res: list[np.ndarray | None] = [None] * len(texts)
-        with self.lock:
-            for s in range(0, len(order), BATCH):
-                idx = order[s:s + BATCH]
+        for s in range(0, len(order), BATCH):
+            idx = order[s:s + BATCH]
+            with self.lock:                 # PB-166: per batch, so a live or preparation line never waits for a bulk request
                 vec = self._run([texts[i] or " " for i in idx])
-                for j, i in enumerate(idx):
-                    res[i] = vec[j]
+            for j, i in enumerate(idx):
+                res[i] = vec[j]
         return np.stack(res) if res else np.zeros((0, 1024), dtype=np.float32)
 
 
@@ -128,8 +146,28 @@ def post_reply(engine, path: str, body):
     return 404, {"error": "not found"}
 
 
-def make_handler(engine, activity: "Activity | None" = None):
+class Priority:
+    """PB-166: the server works in the macOS background band; a call, a preparation or a Meeting Sheet build lifts it
+    (GET /api/priority?mode=interactive) and their end puts it back (mode=background)."""
+
+    def __init__(self, cfg: "dict | None" = None, apply=None):
+        c = (cfg or G.DEFAULTS)["embed_server"]
+        self.background_default = bool(c.get("background", True))
+        self.io_throttle = bool(c.get("io_throttle", True))
+        self.apply = apply or (lambda bg: G.set_band(bg, self.io_throttle))
+        self.mode = "background" if self.background_default else "interactive"
+
+    def set(self, mode: str) -> bool:
+        if mode not in ("interactive", "background"):
+            return False
+        self.apply(mode == "background" and self.background_default)
+        self.mode = mode
+        return True
+
+
+def make_handler(engine, activity: "Activity | None" = None, priority: "Priority | None" = None):
     act = activity or Activity()
+    prio = priority or Priority(apply=lambda bg: None)
 
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):  # quiet: no request text in logs
@@ -148,7 +186,13 @@ def make_handler(engine, activity: "Activity | None" = None):
                 act.touch()
                 return self._send(200, {"ok": True})
             if self.path == "/api/version":
-                return self._send(200, {"version": VERSION, "pid": os.getpid(), "idle_exit_s": act.idle_exit_s})
+                return self._send(200, {"version": VERSION, "pid": os.getpid(), "idle_exit_s": act.idle_exit_s,
+                                        "priority": prio.mode})
+            if self.path.startswith("/api/priority"):
+                mode = (parse_qs(urlparse(self.path).query).get("mode") or [""])[0]
+                if not prio.set(mode):
+                    return self._send(400, {"error": "mode is interactive or background"})
+                return self._send(200, {"ok": True, "priority": prio.mode})
             get = GET_ROUTES.get(self.path)
             return self._send(200, get()) if get else self._send(404, {"error": "not found"})
 
@@ -193,11 +237,17 @@ def watch_idle(srv, activity: Activity, check_s: float = 15.0) -> threading.Thre
     return t
 
 
+def server_threads(arg: int, cfg: "dict | None" = None) -> int:
+    """--threads when given (> 0), otherwise rules/index.yaml > gentle > embed_server > threads."""
+    return arg if arg and arg > 0 else int(((cfg or G.DEFAULTS)["embed_server"]).get("threads") or 2)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--model-dir", required=True, type=Path)
     ap.add_argument("--port", type=int, default=11435)
-    ap.add_argument("--threads", type=int, default=int(os.environ.get("LT_EMBED_THREADS", "4")))
+    # PB-166: threads and priority from rules/index.yaml > gentle > embed_server; --threads (or LT_EMBED_THREADS) wins
+    ap.add_argument("--threads", type=int, default=int(os.environ.get("LT_EMBED_THREADS", "0")))
     ap.add_argument("--idle-exit", type=float, default=float(os.environ.get("LT_EMBED_IDLE_EXIT", "0")),
                     help="quit after this many seconds without use; 0 = never")
     a = ap.parse_args(argv)
@@ -208,13 +258,22 @@ def main(argv=None) -> int:
     except OSError as e:            # another copy already serves the port: nothing to do
         print(json.dumps({"ready": False, "port": a.port, "error": "port in use (%s)" % e.strerror}), flush=True)
         return 0
-    later.engine = Engine(a.model_dir, a.threads)
+    cfg = G.load()
+    es = cfg["embed_server"]
+    threads = server_threads(a.threads, cfg)
+    os.environ.setdefault("RAYON_NUM_THREADS", str(int(es.get("tokenizer_threads") or 1)))   # the tokenizer's pool
+    os.environ.setdefault("OMP_NUM_THREADS", str(threads))
+    prio = Priority(cfg)
+    G.apply_priority(int(es.get("nice") or 0), prio.background_default, prio.io_throttle)
+    srv.RequestHandlerClass = make_handler(later, activity, prio)
+    later.engine = Engine(a.model_dir, threads, int(es.get("inter_op_threads") or 1), bool(es.get("spinning", False)))
     later.engine.embed(["warm up"])
     activity.touch()
     if activity.idle_exit_s > 0:
         watch_idle(srv, activity)
     print(json.dumps({"ready": True, "port": a.port, "load_s": round(time.monotonic() - t0, 2), "version": VERSION,
-                      "pid": os.getpid(), "idle_exit_s": activity.idle_exit_s}), flush=True)
+                      "pid": os.getpid(), "idle_exit_s": activity.idle_exit_s, "threads": threads,
+                      "priority": prio.mode}), flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

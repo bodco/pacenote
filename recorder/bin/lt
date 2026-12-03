@@ -1012,9 +1012,14 @@ def cmd_index(args):
     stop = threading.Event()
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: stop.set())
+    # PB-166 (owner, 02.12): background priority, small batches with a pause, a wait while the Mac is under load
+    g = S.gentle_settings(tool_cfg())
+    S.lower_priority(g)
     try:
-        res = idx.update(rebuild=rebuild, batch=16, progress=progress, lock_wait=120, timeout=120,
-                         stop=stop, checkpoint_s=300)
+        res = idx.update(rebuild=rebuild, batch=int(g["batch"]), progress=progress, lock_wait=120, timeout=120,
+                         stop=stop, checkpoint_s=300, pause_s=float(g["pause_s"]),
+                         should_yield=S.load_yield(g, on_wait=S.keepalive(client.url)),
+                         yield_sleep=float(g["check_s"]))
     except S.IndexBusy:
         raise LtError("the index is being updated by the recorder right now; try again in a minute")
     except S.SemanticError as e:

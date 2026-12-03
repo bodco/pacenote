@@ -20,3 +20,41 @@ call_artefacts: only transcripts (<stem>.md); never tips, state, timing, prep, n
 during_call: incremental, changed files only, small batches, only while the ASR queue is empty
 # 0.8.7 (H5, rules/sales.yaml > answer_cards): a document source of its own, same format of the index
 answer_cards: {file: pacenote/answer-cards.md, where: "the project root and each extra folder", always: "indexed even when its folder is excluded; secrets and size rules still apply"}
+# PB-166 (owner, 02.12): project memory runs gently. Slower is fine; the PM must not feel it. One table for the
+# embedding server (spikes/m0/livetips_m0/embed_server.py, gentle.py), every index pass (lt index in
+# recorder/src/semantic.py GENTLE, the evidence pass in livetips_m0/evidence) and the app (LiveTipsCore/IndexGentle.swift).
+# The copies in semantic.py and IndexGentle.swift are pinned to these values by pytest and CoreChecks.
+gentle:
+  embed_server:
+    threads: 2                # ONNX Runtime intra-op threads (defaults key embedThreads > 0 overrides)
+    inter_op_threads: 1
+    spinning: false           # idle ONNX threads sleep instead of spinning on a core
+    tokenizer_threads: 1      # RAYON_NUM_THREADS of the tokenizer
+    background: true          # macOS background band (PRIO_DARWIN_BG: lowest CPU priority, efficiency cores)
+    io_throttle: true         # low-priority disk IO (setiopolicy_np IOPOL_THROTTLE)
+    nice: 0                   # nice cannot be undone without root and the server answers live call lines;
+                              # the background band is the stronger, reversible form
+    interactive_when: [call, preparation, meeting_sheet]   # the band is lifted while one of these needs the server
+  pass:                       # lt index and the evidence pass
+    batch: 8                  # chunks per embedding request (16 before PB-166)
+    pause_s: 1.0              # sleep after every batch
+    nice: 10
+    background: true
+    io_throttle: true
+  yield:                      # Python side: before every batch
+    load_per_core: 0.6        # 1-minute load average / cores above this: lt index waits; the evidence embedder stops
+    resume_load_per_core: 0.4 # lt index waits until it falls under this; the evidence embedder goes on from the next
+                              # source once it is under this
+    check_s: 5
+    max_wait_s: 1800          # longest wait: lt index then sends one batch, the evidence worker its next request
+  hold_when: [call, preparation, meeting_sheet, battery]   # app side: lt index is stopped (SIGSTOP; battery: SIGTERM)
+  # battery in hold_when: the evidence embedder also stops on battery (pmset, checked at most every check_s;
+  # indexOnBattery reaches it as LT_INDEX_ON_BATTERY=1) and embed_missing fills the vectors on power.
+  # The hold file sits next to call-active.json while a call, a preparation or a Meeting Sheet build lasts (rewritten
+  # hourly; battery is not written there): the evidence embedder stops for the current source (the next source of
+  # the same pass goes on once it is gone; embed_missing catches up) and the worker waits before its next AI request
+  hold_file: index-hold.json
+  budget:                     # measured while a pass runs (logs/index.log "gentle:" lines, logs/app.log "stall:" lines)
+    main_thread_stall_ms: 250
+    app_cpu_pct: 15           # the app's own CPU, averaged per minute
+    log_every_s: 60

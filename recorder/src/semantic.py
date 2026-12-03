@@ -58,6 +58,90 @@ NEUTRAL_ANCHORS = [
 # 0.24.1 (F1): Pacenote's own meaning search model (bge-m3) is served on this port by the app (LocalAI.swift builtinPort).
 BUILTIN_PORT = 11435
 
+# PB-166 (owner, 02.12): `lt index` runs gently. A copy of rules/index.yaml > gentle > pass and > yield (this module
+# reads no yaml; spikes/m0/tests/test_gentle_pb166.py pins the copy). Core config.json `index_gentle` overrides a key.
+GENTLE = {"batch": 8, "pause_s": 1.0, "nice": 10, "background": True, "io_throttle": True,
+          "load_per_core": 0.6, "resume_load_per_core": 0.4, "check_s": 5, "max_wait_s": 1800}
+
+
+def gentle_settings(cfg: "dict | None" = None) -> dict:
+    out = dict(GENTLE)
+    over = (cfg or {}).get("index_gentle")
+    if isinstance(over, dict):
+        out.update({k: v for k, v in over.items() if k in GENTLE})
+    return out
+
+
+def lower_priority(g: dict, libc=None) -> dict:
+    """This process: nice up to g["nice"], the macOS background band and low-priority disk IO (PB-166)."""
+    done = {"nice": None, "background": None, "io_throttle": None}
+    try:
+        cur = os.nice(0)
+        done["nice"] = os.nice(int(g["nice"]) - cur) if int(g.get("nice") or 0) > cur else cur
+    except OSError:
+        pass
+    c = libc
+    if c is None and os.uname().sysname == "Darwin":
+        import ctypes
+        import ctypes.util
+        try:
+            c = ctypes.CDLL(ctypes.util.find_library("c") or "libc.dylib", use_errno=True)
+        except OSError:
+            c = None
+    if c is not None:
+        if g.get("background"):
+            done["background"] = c.setpriority(4, 0, 0x1000) == 0          # PRIO_DARWIN_PROCESS, PRIO_DARWIN_BG
+        if g.get("io_throttle"):
+            done["io_throttle"] = c.setiopolicy_np(0, 0, 3) == 0           # IOPOL_TYPE_DISK, SCOPE_PROCESS, THROTTLE
+    return done
+
+
+def load_yield(g: dict, loadavg=None, cores: "int | None" = None, clock=time.monotonic, on_wait=None):
+    """should_yield for ProjectIndex.update: True from load per core above load_per_core until it falls under
+    resume_load_per_core; after max_wait_s of waiting one batch goes anyway (the index lock is not held forever).
+    on_wait() is called on every check while it waits (lt index: a keepalive, so the embedding server does not quit
+    and get woken again by this niced process, which it would inherit)."""
+    la = loadavg or (lambda: os.getloadavg()[0])
+    n = max(1, int(cores or os.cpu_count() or 1))
+    state = {"since": None}
+
+    def should_yield() -> bool:
+        y = _should_yield()
+        if y and on_wait is not None:
+            on_wait()
+        return y
+
+    def _should_yield() -> bool:
+        try:
+            per = la() / n
+        except OSError:
+            return False
+        if state["since"] is None:
+            if per <= float(g["load_per_core"]):
+                return False
+            state["since"] = clock()
+            return True
+        if per <= float(g["resume_load_per_core"]) or clock() - state["since"] >= float(g["max_wait_s"]):
+            state["since"] = None
+            return False
+        return True
+    return should_yield
+
+
+def keepalive(url: str, every_s: float = 60.0, clock=time.monotonic, get=None):
+    """A throttled GET <url>/api/keepalive (the built-in server counts it as use; anything else ignores it)."""
+    last = {"t": -1e18}
+
+    def ping() -> None:
+        if clock() - last["t"] < every_s:
+            return
+        last["t"] = clock()
+        try:
+            (get or (lambda u: urllib.request.urlopen(u, timeout=1.0).read()))(url.rstrip("/") + "/api/keepalive")
+        except Exception:  # noqa: BLE001
+            pass
+    return ping
+
 
 def builtin_reason(root: "str | None" = None) -> str:
     """Why the built-in meaning search model does not answer: not installed, or installed and still starting."""
