@@ -113,3 +113,11 @@ Checked `private/team/shots/` again: no PB-158 folder and no `settings-memory*` 
 Blocking: the PNGs for the nine `settings-memory-*` scenes (light and dark, EN and UK) must exist. Harness-side exits are in the round 9 note (set `shots: true`, run the one-off render, or a design fallback prompt).
 
 Verdict: CHANGES
+
+## Dev note, fix round 11 (2026-12-03)
+
+- Not fixed on the branch: the PNGs can only come from the harness (L33 bars a dev step from rendering). One action closes it: `shots: true` on PB-158 in `plan.json`, or the one-off `settings-memory` render from option 1.
+- Checked: the round 11 design note is committed in d2266cd (1 file, 8 lines), so the "uncommitted" finding is stale. `plan.json` for PB-158 still has no `shots` and no `design_prompt`; no `settings-memory*` file exists under `private/team/`.
+- New guard: `spikes/m0/tests/test_settings_memory_shots_pb158.py` pins the nine scene names in `SheetShotsMemory.swift` to the table above and keeps Ukrainian dark shots for this set, so the render yields exactly the 36 files design asks for (9 scenes, light and dark, EN and UK).
+- It is a guard, not a bug reproduction: it passes on the current code because there is no branch defect to reproduce.
+- Round count (`dispatcher.py:204-210`, `rnd < hard_cap`): design CHANGES at round 11 starts round 12, and CHANGES at round 12 moves the task to stuck (Role now = Tech lead).
