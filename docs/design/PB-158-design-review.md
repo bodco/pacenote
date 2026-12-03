@@ -1,5 +1,7 @@
 # PB-158 design review (after code)
 
+> Re-check after fix round 8: `private/team/shots/` still has no PB-158 folder and no `settings-memory*` PNG. Nothing new to judge visually; code-level owner-rule checks unchanged (square buttons, no NSAlert, no red for actions, US names). The blocker is harness-side (see the dev notes at the end), not a branch defect. It closes when the one-off `settings-memory` render job or the release gate produces the 36 PNGs. Verdict: CHANGES (blocking: no screenshots of Settings > Project memory).
+
 ## Screenshots
 
 Re-checked at HEAD 3af97e9 (2026-12-03): the shots directory contains no PNG at all, so there is still no PB-158 gate output. Blocker 1 stays open; see the fix round 7 dev note below (the gate drops appshots without `shots: true`).
