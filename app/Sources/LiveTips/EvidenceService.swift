@@ -401,7 +401,30 @@ final class EvidenceService: ObservableObject {
     // MARK: plumbing
 
     /// The registry Settings keeps in memory and saves, so a uid minted here is never written over by its older copy.
-    func projects() -> [Project] { SettingsWindow.model.registry.projects.filter { $0.status != "archived" && !$0.root.isEmpty } }
+    func projects() -> [Project] {
+        if let p = shotProjects { return p }               // PB-158: the shot harness's demo projects (SheetShotsMemory.swift)
+        return SettingsWindow.model.registry.projects.filter { $0.status != "archived" && !$0.root.isEmpty }
+    }
+
+    /// PB-158 (design review): the demo projects of the shot harness; nil outside it.
+    private(set) var shotProjects: [Project]?
+
+    /// PB-158 (design review): a fixed state for the offscreen Settings > Project memory pictures. Only while
+    /// `SheetShots.active`: nothing runs, nothing is read or written.
+    func shotState(projects: [Project], status: [String: [String: Any]] = [:], running: Set<String> = [], progress: [String: Double] = [:],
+                   failed: Set<String> = [], engineMissing: String? = nil, largeStores: [String: Int64] = [:]) {
+        guard SheetShots.active else { return }
+        shotProjects = projects
+        self.status = status; self.running = running; self.progress = progress; self.failed = failed
+        self.engineMissing = engineMissing; self.largeStores = largeStores; orphanUIDs = []
+    }
+
+    /// After each shot: the demo state does not leak into the next scene.
+    func shotClear() {
+        guard SheetShots.active, shotProjects != nil else { return }
+        shotProjects = nil
+        status = [:]; running = []; progress = [:]; failed = []; engineMissing = nil; largeStores = [:]
+    }
 
     /// Every project gets its uid once the flag is on (projects.json is not touched while it is off). The Settings
     /// model saves its registry when it changes.

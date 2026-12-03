@@ -27,6 +27,10 @@ Pacenote. Earlier versions are described in the commit messages and in
   kept). The privacy policy and the terms say the same. The read before a preparation does not wait for the pause
   that gentle indexing (PB-166) keeps during that preparation, and on a Mac where Setup has not installed the engine
   yet, Settings shows no "engine program is missing" line.
+- **Update notes show in the update window again (release tooling).** Every appcast since 0.16.0 had an empty description:
+  the pattern for the CHANGELOG header ran across lines, so the section it found was always empty. The header now ends at
+  its own line, `--max-items` sets how many items go in, and `--notes-link none` leaves the GitHub link out so Sparkle shows
+  the notes themselves (used for a white-label line whose notes are not on GitHub). Test: `tools/tests/test_make_appcast.py`.
 
 ## 0.28.2 (2026-12-03)
 

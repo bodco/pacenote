@@ -10,8 +10,14 @@ import SwiftUI
 struct ProjectMemorySection: View {
     @ObservedObject var model: SettingsModel
     @ObservedObject private var service = EvidenceService.shared
-    @State private var deleting: Project?
+    @State private var deleting: Project? = ProjectMemorySection.shotDeleting
     @State private var deletingOrphans = false              // spec section 13.4: orphan stores go only after the PM confirms (inline)
+    @State private var projectsOpen = ProjectMemorySection.shotOpen
+    @State private var advancedOpen = ProjectMemorySection.shotOpen
+
+    /// PB-158 (design review): the shot harness opens both groups and can show the delete question of one project.
+    nonisolated(unsafe) static var shotOpen = false
+    nonisolated(unsafe) static var shotDeleting: Project?
 
     /// 0.28.0 (release): the section and its switch show also with the flag off, so project memory can be turned on
     /// here and back on after it was turned off. PB-158 (owner 01.12): on by default, this switch turns it off.
@@ -67,13 +73,14 @@ struct ProjectMemorySection: View {
                                             "pct": EvidenceText.percent((p.evidenceUid.flatMap { service.progress[$0] } ?? 0) * 100)]))
                         .font(PN.Font.caption).foregroundStyle(PN.C.onMe)
                 }
-                DisclosureGroup(L("mem.projects", ["count": "\(service.projects().count)"])) {
+                DisclosureGroup(L("mem.projects", ["count": "\(service.projects().count)"]), isExpanded: $projectsOpen) {
                     ForEach(service.projects(), id: \.slug) { p in projectRow(p) }
                 }
-                DisclosureGroup(L("mem.advanced")) { advanced }
+                DisclosureGroup(L("mem.advanced"), isExpanded: $advancedOpen) { advanced }
             }
         } header: { Text(L("mem.title")).settingsAnchor("ai.memory") }
         .onAppear {
+            guard !SheetShots.active else { return }        // the shot harness sets the state itself and runs nothing
             service.ensureUIDs()
             service.refreshOrphans()
             for p in service.projects() { service.refreshStatus(p) }
