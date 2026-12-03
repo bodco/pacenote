@@ -2,9 +2,9 @@
 
 ## Screenshots
 
-Not judged. `~/code/Bodco/Pacenote/private/team/shots/` has no PNG I can reach from this session. Glob returns nothing under it, and `Read` on the folder only says it is a directory. I have not seen the gate screenshots or diffs, so every visual state below is unverified.
+Not judged. The only gate folder under `~/code/Bodco/Pacenote/private/team/shots/` is `gate-release-0282-shots/` (a release gate, tips window only: live, ready, empty, compact, speakers). It has no Settings > Project memory screen and no PB-158 gate folder. Those PNGs say nothing about this change, so every visual state of the settings block is unverified.
 
-## Review from the spec and the SwiftUI source (HEAD 9375332)
+## Review from the spec and the SwiftUI source (HEAD 4d3795b, re-checked after fix round 2)
 
 | Owner rule | Result |
 |---|---|
@@ -15,6 +15,8 @@ Not judged. `~/code/Bodco/Pacenote/private/team/shots/` has no PNG I can reach f
 | EN/UK | The spec copy table has both languages. A CoreChecks check bans "index" in `mem.*` strings. |
 
 The previous round's blockers 2 and 3 are closed in code. Blocker 1 (no screenshots) is still open.
+
+Fix round 2 added two caption lines to `EvidenceSettingsView.swift`, both in the existing "needs attention" colour `PN.C.onMe` (not red, no button): `mem.engineMissing` (only while the engine program is missing) and `mem.storeLarge` (a store above the size limit). Both wrap with `fixedSize`. No owner rule is broken. Their long-text and UK wrapping are unchecked.
 
 ## Layout against the mockup
 
@@ -33,4 +35,4 @@ The previous round's blockers 2 and 3 are closed in code. Blocker 1 (no screensh
 Verdict: CHANGES
 
 Blocking:
-1. I could not open the gate screenshots, so the visual states (long text, narrow window, dark mode, empty list, inline confirm row) are unchecked. Re-run this review with the newest gate folder readable. If it shows no problems, the verdict becomes PASS.
+1. The gate has produced no screenshot of Settings > Project memory for PB-158. Add a settings-window shot set to the gate (EN and UK, light and dark, narrow, 0 projects, a long project name, the inline delete confirm, the engine-missing line, the large-store line), then re-run this review. If it shows no problems, the verdict becomes PASS. Code-level checks of the owner rules are clean, so this is the only blocker.
