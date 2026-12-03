@@ -5,6 +5,12 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Start a call from another app with one link (PB-161).** `pacenote://start?project=acme` opens the call form for
+  that project, and `pacenote://start?meeting=<event id or iCalendar UID>` opens Get ready for that meeting from your
+  calendars; an optional `title` names the call (for example `title=Demo%20for%20Mike`). The link never records by
+  itself: Pacenote waits until you are signed in, fills in the call, and recording starts only when you press Start.
+  The link carries no secret; a link with anything else in it, an unknown project or a meeting not in your calendars
+  is refused with a notice on Home. The docs describe the same contract for the Windows client.
 - **Update notes show in the update window again (release tooling).** Every appcast since 0.16.0 had an empty description:
   the pattern for the CHANGELOG header ran across lines, so the section it found was always empty. The header now ends at
   its own line, `--max-items` sets how many items go in, and `--notes-link none` leaves the GitHub link out so Sparkle shows

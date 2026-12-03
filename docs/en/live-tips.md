@@ -2470,6 +2470,28 @@ Mac does not have (removed, or held on another Mac, such as a colleague's call) 
 is not on this Mac"; never a system alert. The call's Notion page gets the same link as the last line of its Pacenote
 section, as text to copy. A web link for people without the app comes later.
 
+**A link that starts a call from another app (PB-161).** A planner, a task or a calendar note can open Pacenote on the
+right call with one link:
+
+- `pacenote://start?project=<project>` opens the call form for that project, by its name as in Settings >
+  Projects or its folder's short name (archived projects are not opened). Example: `pacenote://start?project=acme&title=Demo%20for%20Mike`.
+- `pacenote://start?meeting=<event>` opens Get ready for that meeting from your calendars, by its occurrence id or by
+  its iCalendar UID (the next occurrence that has not ended). Example:
+  `pacenote://start?meeting=040000008200E00074C5B7101A82E008&title=Weekly%20with%20Emily`.
+- `title` is optional and names a project call (a meeting keeps its calendar name). Values are percent-encoded.
+
+The link never records by itself: Pacenote waits for sign-in (as the signed-in person on this Mac), opens the call
+form or the Meeting Sheet with the call filled in, and the recording starts only when you press Start there. During a
+live call it opens the plan form, which switches calls only after its own confirmation. The link carries no secret and
+accepts nothing else: a link with any other part (a token, a key, `record=1`, a path, both project and meeting, a
+repeated or empty value) is refused as a whole with a notice on Home, and so is an unknown project or a meeting that is
+not in your calendars for the next 36 hours. A link not opened within 3 minutes (for example while you sign in) is
+dropped.
+
+The Windows client follows the same contract: it registers the `pacenote` scheme for the signed-in user, accepts only
+`start` with exactly one of `project` or `meeting` and an optional `title`, refuses anything else with a message, and
+asks before recording. Until it ships, a `pacenote://` link does nothing on Windows.
+
 **Tracker, Past calls and Series (0.25).** The Tracker follows its board: Back, the sync line (or "Kept on this Mac"
 with Connect Notion), the title with New task, the Tasks, Decisions and Risks tabs with counts, the filters (workspace,
 project, call, owner, status) and Find, then the groups: Overdue, This week and Later for tasks, open and Closed for

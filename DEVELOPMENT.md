@@ -435,6 +435,22 @@ is the invitation's Accept link; the contract the server email must follow:
 For the language of the emails the app sends `locale` (`en` or `uk`, the app language) only at register and forgot
 password; a later change of the app language does not reach the server. CoreChecks `inviteLinkPB14`.
 
+### Start link (PB-161)
+
+`pacenote://start?project=<slug or name>` or `pacenote://start?meeting=<occurrence id or iCalendar UID>`, optional
+`title`. The scheme is the one `bundle.sh` already registers (`CFBundleURLTypes`, `<bundle id>.call-link`). The
+contract, the same for the future Windows client:
+
+| What | Contract |
+|---|---|
+| Parse | `LiveTipsCore/StartLink.swift`, `StartLink.parse`: host `start`, no path (one `/` allowed), no user, port or fragment; keys only `project`, `meeting`, `title`, each at most once, exactly one of `project` and `meeting`; values trimmed, not empty, no control characters; `project` at most 200 characters and without `/` or `\`, `meeting` at most 512, `title` at most 200. Anything else (a token, a key, `record=1`) refuses the whole link: `StartLink.pick` gives `.malformed`, Home shows `startLink.bad` |
+| Resolve | `StartLink.resolve`: a project by slug, else by name (any case; archived projects are not passed); a meeting by `CalendarService` occurrence id, else by iCalendar UID (the first occurrence that has not ended, else the latest). Not found: `startLink.noProject` or `startLink.noMeeting` on Home |
+| What the app does | `AppDelegate.application(_:open:)` keeps it in `pendingStartLink` (a start link wins over a call link, an invite link wins over both, the newest arrival clears the others) and `takePendingCallLink` waits for Home and `PacenoteServer.gate == .home` (signed in, 2FA setup done, onboarded), 3 minutes at most (`CallLink.stillWanted`). Then it only opens a form: a project goes to `StartCallWindow.startNow` (Quick prep), a meeting to `StartCallWindow.getReady` (its Up next model when there is one), a live call to the plan form (`StartCallWindow.show`, switching asks first). It never calls `launchAsync`: recording starts with the person's Start |
+| Why inside `takePendingCallLink` | the PB-164 call graph guard counts every function of the six surfaces as a root; the start link reaches only sinks the call link already reaches, so it lives in the same entry point instead of adding a root |
+
+CoreChecks `startLinkPB161` (parse, refusals, resolve, built links parse back, the app block never starts a call, i18n en
+and uk).
+
 ## Plans and entitlements (0.19.0, B3; server 0.9.0, D41, D42)
 
 What a plan opens comes from the server signed; the app only shows it. Spec: `research/pacenote-b2-entitlements-spec-2026-11-17.md`
