@@ -24,5 +24,8 @@ NOTHING WAS VISUALLY VERIFIED. This review is code-level only (diff of a21c2fd).
 ## Pre-release check list (appshots or tips-window shots)
 Tips window live, Ready, Ended; widths above 760, 600 and 420 px; light and dark; EN and UK; Transcript closed and open. Compare with `baselines/tips/live-wide`, `live-narrow`, `live-dark`. A diff that moves the button is expected and, if it matches the list above, is an approve-baseline proposal for Bohdan (Questions for client). Any other diff becomes a Bug task.
 
+## Re-check 2026-12-03
+`private/team/shots/` still has no folder or PNG for PB-125 (only other tasks' gates, e.g. gate-PB-158-shots, which predate this change and cannot show it). Findings above unchanged.
+
 ## Verdict
 PASS at code level (approvable for QA and merge). No owner-rule violation found: no new buttons, no red, no NSAlert, no new strings, labels in EN and UK. The visual result is deferred to the pre-release screenshot check list above (L37) and is not verified here.
