@@ -512,7 +512,7 @@ The layout since 1.8.0, top to bottom (hover any control for a hint):
 - **Top bar:** a recording dot, the call title, the timer, your talk share, `⏸` pause,
   `🎙` mic mute and `⚙` (one menu for everything else). A small "Tips paused" pill shows while tips are
   paused.
-- **Transcript and call language (PB-49):** the `💬` Transcript button is always in the strip, left of On me (`⌘⇧T`;
+- **Transcript and call language (PB-49, PB-125):** the `💬` Transcript button is always in the strip, right next to the mic (`⌘⇧T`;
   a second click closes the panel). The language chip next to mic, pause and the bulb (`UK`, `EN`, `UK+EN`) opens a
   menu with one row per language and a mixed row. A pick changes only what is transcribed, from the next phrase and for
   this call only; the call's output language still follows the language mostly spoken. In a mixed call the menu also has

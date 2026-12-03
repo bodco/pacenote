@@ -578,6 +578,28 @@ test('PB-114 Sales: the criteria map shows a chip per criterion (open, partly, c
   assert.ok(/id="critMap"/.test(html), 'the row sits in the window');
 });
 
+test('PB-125: the Transcript button sits right next to the microphone, stays in every call state, and the ⋯ menu keeps Transcript (EN+UK)', () => {
+  const fs = require('fs');
+  const html = fs.readFileSync(path.join(__dirname, '../Resources/tips/index.html'), 'utf8');
+  const src = fs.readFileSync(path.join(__dirname, '../Resources/tips/tips.js'), 'utf8');
+  const css = fs.readFileSync(path.join(__dirname, '../Resources/tips/tips.css'), 'utf8');
+  const bar = html.slice(html.indexOf('<header class="bar">'), html.indexOf('</header>'));
+  const tags = (bar.match(/<(button|span)\b[^>]*>/g) || []).filter((x) => /id="|class="tools"/.test(x));
+  const at = (re) => tags.findIndex((x) => re.test(x));
+  const tr = at(/id="trBtn"/), tools = at(/class="tools"/), mic = at(/id="micBtn"/), onme = at(/id="onmeBtn"/);
+  assert.ok(tr >= 0 && tools === tr + 1 && mic === tools + 1, 'Transcript is the element right before the mic group: ' + tags.join(' '));
+  assert.ok(onme >= 0 && onme < tr, 'On me no longer sits between Transcript and the mic');
+  // before the group opens, so outside it: tips.js hides micBtn.parentElement in Ready and Ended, Transcript must stay
+  assert.ok(/\$\('micBtn'\)\.parentElement\.hidden = isReady \|\| ended/.test(src), 'the mic group hides in Ready and Ended');
+  assert.ok(!/trb\.hidden|\$\('trBtn'\)\.hidden/.test(src), 'nothing hides the Transcript button');
+  // below 760 px the auto margin starts the right cluster at Transcript, so it does not drift away from the mic
+  const narrow = css.slice(css.indexOf('@container app (max-width: 759px)'), css.indexOf('@container app (max-width: 459px)'));
+  assert.ok(/\.bar \.trbtn\{margin-left:auto\}/.test(narrow) && !/\.bar \.tools\{margin-left:auto\}/.test(narrow), 'narrow: no gap between Transcript and the mic');
+  // not only in the ⋯ menu: the menu keeps its Transcript item too
+  assert.ok(/\['transcript', t\.transcript, ''\]/.test(src), 'the ⋯ menu still lists Transcript');
+  for (const s of ["trAria: 'Transcript'", "trShow: 'Show transcript'", "trAria: 'Транскрипт'", "trShow: 'Показати транскрипт'"]) assert.ok(src.includes(s), 'label ' + s);
+});
+
 test('0.8.7 first-call banner: once, not in the demo, remembered through a pref', () => {
   const src = require('fs').readFileSync(path.join(__dirname, '../Resources/tips/tips.js'), 'utf8');
   const fn = src.slice(src.indexOf('function firstCallHint'), src.indexOf('function showToast'));
