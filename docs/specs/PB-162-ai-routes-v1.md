@@ -23,8 +23,12 @@ Sources read in full or in the parts named (main at `03fc8b4`):
   `docs/team/README.md` (the API (version 1) table and the protection list), `DEVELOPMENT.md` (the Pacenote account rows
   and the PacenoteCalls section), `PRIVACY.md` lines 9 to 14 and 22 to 23, the PB-122 spec header
   (`research/pacenote-server-sot-spec-2026-11-25.md`).
-- Only grepped or listed, not read through: `Spending.swift`, `AIUsageCore.swift`, the rest of `routing.py`
-  (`RoutedProvider` after line 700), `TERMS.md` (headings only), `rules/usage.yaml`.
+- Read in review round 1: `routing.py` `spend_ledger` (lines 56 to 74), `RoutedProvider` lines 690 to 875 (`order`,
+  `_try_now`, `_pick_chain`, `_complete_chain`, `pick`, `_ready`, `_recheck`, `probe`, `_run`), `cost.py` `ProviderCaps`
+  (lines 120 to 182), `app/Package.swift` (platform `.macOS(.v14)`). Grepped: the writers of `spend-ledger.jsonl` (the
+  Swift app and several Python modules, not one process).
+- Only grepped or listed, not read through: `Spending.swift`, `AIUsageCore.swift`, `TERMS.md` (headings only),
+  `rules/usage.yaml`.
 - Not available: the server code (not in this repository; every server fact is taken from `docs/team/README.md` and
   `DEVELOPMENT.md` and is marked "per docs"), the current provider terms (section 11), a Windows client design.
 
@@ -35,14 +39,19 @@ Sources read in full or in the parts named (main at `03fc8b4`):
   person's signed-in executor over a connection that executor opened, the executor runs it on its AI routes and the
   answer goes back the same way. Plan accounts are managed by the vendors' command-line tools on that computer, API keys
   sit in its Keychain and the local model is on its disk. Running on the server is rejected (4.2).
+- **The relay cannot read or forge an ask, from phase 1.** The question is sealed to the executor and signed with a client
+  secret the server never receives; the answer is sealed back to the client app (8.3). The server sees only routing
+  metadata and ciphertext.
 - **Same routes, same order, same fallbacks, no silent switch to money.** The ask uses the existing chain rules and out
-  rules. The answer says which route answered and lists every switch (from, to, reason, paid or not). A switch from a plan
-  account to a per-token key is off by default for a /v1 ask (6.3, decision 2).
+  rules. One call gate (6.3) decides every provider call of an ask, rechecks and probes included. The answer lists every
+  attempt (route, reason, paid or not). A switch from a free route to a per-token key is off by default (decision 2).
+- **One spend authority**: the executor that owns the token reserves before every paid call and settles after (6.4); a
+  retry never pays twice (5.6).
 - **Limits and reset as data**: `GET /v1/ai/routes` (state, windows with percent and reset time, cap and spend, `retry_at`),
   and clear problem types for every exhausted state.
 - **Additive only**: new paths under `/v1/ai/` and a new token scope; nothing existing changes (section 7).
-- **Not "no code"**: the engine entry needs a small amount of new code (a job name, a per-request result with the
-  switches), see 5.3. It is not a copy of provider logic.
+- **Not "no code"**: the engine entry needs new code (a job name, a per-request list of attempts, the call gate, the spend
+  book, the ask record, the seal and proof), see 5.3. It is not a copy of provider logic.
 - **Biggest risk**: whether the providers allow another app to use a person's plan account (section 11, decision 1).
 
 ## 1. Problem
@@ -122,22 +131,24 @@ Not goals: new AI providers, new limits or prices, a server that holds the perso
 
 ```
 client app --HTTPS /v1/ai/asks--> Pacenote server <--outbound connection-- executor (the person's Mac or PC)
-                                   (queue, memory only)                      runs the chain on its own routes
-client app <--result (poll)-------- Pacenote server <-------- answer ------- executor
+  (sealed + signed ask)            (queue of ciphertext, memory only)        opens, checks, runs the chain on its routes
+client app <--result (poll)-------- Pacenote server <---- sealed result ---- executor
 ```
 
 - The executor opens one outbound connection to `/v1/ai/executor` while it is signed in, the person has switched "Let apps
   use my AI routes" on, and the computer is awake. No inbound port, no firewall change, no network-reachable local server.
-- A client app calls `POST /v1/ai/asks` with its token. The server checks the token and consent, picks the person's
-  executor (by `executor_id`, or the only one), puts the request in a short-lived in-memory queue and forwards it.
-- The executor runs it through the engine entry of 5.3, enforces the person's limits, caps and consent locally and
-  returns the answer.
-- **What the server holds while relaying**: the question and the answer in server memory only, not in Postgres, object
-  storage, logs or backups. A request not taken in 30 s is dropped, an answer not read in 120 s is dropped (named
-  parameters). Logs hold time, token id, executor id, route used, states, status, byte sizes and duration, never a word of
-  the question or the answer (as "logs without any call content" in `docs/team/README.md`, per docs, not checked against
-  server code). Memory only is a promise of the server's behavior, not a technical guarantee, so decision 4 offers a
-  payload sealed between client app and executor.
+- A client app calls `POST /v1/ai/asks` with its token's server bearer and a sealed, signed body (8.3). The server checks the
+  bearer and consent, takes the executor the token is bound to (a token belongs to the executor that created it, 8.1),
+  puts the ciphertext in a short-lived in-memory queue and forwards it.
+- The executor opens the seal, checks the request proof and the replay record (8.3, 5.6), runs the ask through the engine
+  entry of 5.3 behind the call gate (6.3) and the spend authority (6.4), and returns a sealed result.
+- **What the server holds while relaying**: ciphertext only, in memory, not in Postgres, object storage, logs or backups. A
+  request not taken in 30 s is dropped, a result not read in 120 s is dropped (named parameters). It cannot read the
+  question or the answer, because it never holds a key that opens them (8.3); this holds from phase 1, so it does not rest
+  on a promise of the server's behavior. **Clear to the server** (needed to route, limit and log): token id, executor id,
+  the outer HTTP status, the problem `type` only for the problems listed as clear in 6.2, byte sizes, times and duration. Not clear to the server: the messages,
+  the answer, `client_request_id`, the route used, switches, usage and cost (all inside the seal). Logs hold only the clear
+  fields (as "logs without any call content" in `docs/team/README.md`, per docs, not checked against server code).
 - **What never leaves the person's computer**: API keys, the Claude and ChatGPT sign-in files, Keychain items, transcripts,
   project folders, the evidence store, voice prints, the ledger lines (only the month's sum per provider goes out, as a
   limit figure), and the route state files.
@@ -173,12 +184,22 @@ payloads and states.
 
 ### 5.1 Request
 
-`POST /v1/ai/asks`:
+`POST /v1/ai/asks`, the outer envelope the server sees (header `Authorization: Bearer <server bearer of the token>`):
+
+```json
+{"token_id": "tok_01", "executor_id": "ex_01", "sealed": "<base64 ciphertext, 8.3>", "stream": false}
+```
+
+The server checks that `executor_id` is the token's executor and that `sealed` is within `max_sealed_bytes` (a byte bound
+derived from `max_input_chars`); characters are counted by the executor after opening. The plaintext inside the seal:
 
 ```json
 {
+  "token_id": "tok_01",
+  "executor_id": "ex_01",
   "client_request_id": "b3a0c1d2",
-  "executor_id": null,
+  "issued_at": "2026-12-03T10:15:00Z",
+  "reply_key": "<client app's one-time public key for the sealed result>",
   "job": "ask",
   "messages": [
     {"role": "system", "content": "You answer in one sentence."},
@@ -187,15 +208,14 @@ payloads and states.
   "max_output_tokens": 800,
   "fallback": {"mode": "free_only"},
   "routes": null,
-  "stream": false
+  "proof": "<MAC with the token's request key over all fields above, 8.3>"
 }
 ```
 
-- `client_request_id` makes a retry safe: the same id returns the same result and never asks the model twice.
+- `client_request_id` makes a retry safe; what a retry returns is defined in 5.6 (never a second provider call).
 - `routes` (optional) narrows the person's routes; it never widens them.
-- `fallback.mode` is `chosen_only` (the chosen route, no switch), `free_only` (the chain, but no switch to a per-token route)
-  or `chain` (the whole chain, like the app). The default is `free_only`; see 6.3 for what it means for a person with only
-  a key route.
+- `fallback.mode` is `chosen_only`, `free_only` or `chain`. The default is `free_only`. What each mode allows is defined
+  in one place only, the call gate of 6.3.
 - Text in, text out. No tools, files, images or sessions; the `call_agent` tools are not exposed.
 
 ### 5.2 Job mapping and order
@@ -214,11 +234,18 @@ A client question is neither a live tip nor the preparation. It is a new job nam
 
 The engine has `RoutedProvider(job, preferred, legs, ..., caps, chain)`, `chain_order` and `RouteState`, and each takes a job
 name. Not yet checked: that `chain_order` and `chain_allowed` accept a job outside `JOBS = ("prep","tips","after","evidence")`
-(they must, or `ask` is added there), and `RoutedProvider` only writes switches to `ai-switches.jsonl` and `last_route`, it
-does not return them per request. So the build needs: the job name `ask`, a function that runs one question through
-`RoutedProvider` and returns `{answer, route used, switches[], usage}`, the `fallback.mode` filter, and the server link. No
-new provider, out-rule or limit code. Live tips stay on their own path, unchanged. An ask runs in a separate subprocess
-with concurrency 1 per route and a queue of 5, so a call is never starved (decision 8).
+(they must, or `ask` is added there). Read in round 1: `RoutedProvider` writes switches to `ai-switches.jsonl` only on the
+outage path of `_complete_chain`; `_pick_chain` can start on a later route (only `switched_from` is set, no switch line),
+the `quota_error` pass moves on with no switch line, and `_recheck` and `_probe_async` call `probe()`, which calls
+`leg.complete` directly and writes no ledger row. So the per-request list of attempts cannot be read from `ai-switches.jsonl`.
+
+The build needs: the job name `ask`; a function that runs one question through `RoutedProvider` and returns
+`{answer, route used, attempts[], usage}`, where `attempts[]` is filled by a per-request recorder around every
+`leg.complete` (answer calls, probes and the `quota_error` pass alike); the call gate of 6.3 in front of every
+`leg.complete`; the spend authority of 6.4; the ask record of 5.6; the seal and proof of 8.3; and the server link. No new
+provider, out rule or limit. Live tips stay on their own path, unchanged. An ask runs in a separate subprocess with
+concurrency 1 per route and a queue of 5, so a call is never starved (decision 8). An ask never uses `background=True`, so
+no async probe runs outside the gate.
 
 ### 5.4 Context
 
@@ -229,12 +256,13 @@ The ask carries its own messages only; the executor adds nothing from the person
 
 ```json
 {
-  "request_id": "req_01",
+  "ask_id": "ask_01",
   "status": "answered",
   "answer": {"text": "Ask whether the pilot accounts are open.", "finish": "stop"},
-  "route": {"used": "code", "model": "sonnet", "chosen": "code"},
-  "switches": [
-    {"from": "code", "to": "codex", "reason": "limit", "at": "2026-12-03T10:15:02Z", "paid": false}
+  "route": {"used": "codex", "model": "gpt-5", "chosen": "code"},
+  "attempts": [
+    {"route": "code", "kind": "answer", "result": "out", "reason": "limit", "at": "2026-12-03T10:15:01Z", "paid": false},
+    {"route": "codex", "kind": "answer", "result": "answered", "reason": null, "at": "2026-12-03T10:15:02Z", "paid": false}
   ],
   "usage": {"input_tokens": 41, "output_tokens": 18, "cost_usd": 0.0, "billed": false},
   "limits": {"as_of": "2026-12-03T10:15:03Z", "routes": ["same object as GET /v1/ai/routes"]},
@@ -242,9 +270,50 @@ The ask carries its own messages only; the executor adds nothing from the person
 }
 ```
 
-`route.used` and every `switches[]` entry are data; `paid` is true when `to` is a per-token key route. `usage.billed` is true
-only when a per-token route answered; `cost_usd` is the executor's ledger figure (null when the model has no price,
-`AIUsage.Row.priced`). Streaming (`stream: true`, server-sent events `route`, `delta`, `switch`, `done`) is phase 3.
+The whole result is sealed to the client app's `reply_key` (8.3); the poll answer the server returns is that ciphertext
+plus the clear outer status. Two ids: the server gives each `POST` a `request_id` (the poll handle, new on every POST);
+the executor gives the ask an `ask_id` inside the seal, the same for every retry of one `client_request_id` (5.6).
+`route.used` and every `attempts[]` entry are data: one entry per provider call the ask made or the gate refused, with
+`kind` `answer`, `probe` (a recheck of an out route) or `quota_pass` (the `quota_error` one-request hop), `result`
+`answered`, `out`, `error` or `refused` (the gate said no, no call made), and `paid` true when the route is a per-token key
+route. A switch is any two consecutive entries with different routes; nothing is hidden in a background probe.
+`usage.billed` is true when any paid attempt was made (a paid probe included); `cost_usd` is the sum of this ask's ledger
+rows (null when a model has no price, `AIUsage.Row.priced`). Streaming (`stream: true`, server-sent events `route`,
+`delta`, `attempt`, `done`, each event sealed) is phase 3.
+
+### 5.6 Retries and an unknown outcome
+
+The executor, not the server, is the authority on whether an ask ran, because only it opens `client_request_id`.
+
+- **A retry is a new request for the same ask**: the client app sends the same `client_request_id` and the same ask fields,
+  with a fresh `issued_at`, a fresh `reply_key` and a new `proof`. So a retry is never refused for age, and a relay cannot
+  replay an old copy (8.3).
+- **Order of checks on the executor**: open the seal, check the proof, check `issued_at` against `ask_clock_skew`, then look
+  up the record. Only a request that passes the first three reaches the record or a provider.
+- **Record**: `state/ai-asks.jsonl` (no text) keyed by `(token_id, client_request_id)`, with the `ask_id` and a hash of the
+  ask fields only (`job`, `messages`, `max_output_tokens`, `fallback`, `routes`; not `issued_at`, `reply_key` or `proof`). A
+  `started` line is written and flushed to disk **before** the first provider call; a `finished` line with status, route,
+  attempts, usage and billed after it. Kept for `ask_dedup_window` (proposed 24 h, named parameter) and surviving a
+  restart.
+- **The answer itself** is held only in executor memory (never on disk, AC3) for `ask_result_hold` (proposed 10 min), so it
+  can be sealed again to the `reply_key` of a retry.
+- A retry with the same `(token_id, client_request_id)`:
+
+| What the record says | The retry gets | Provider calls |
+|---|---|---|
+| `started`, still running | 202 with the new POST's `request_id`; it resolves when the running ask finishes, with the same `ask_id` | none new |
+| `finished`, answer still held | the same result, sealed to the retry's `reply_key` | none new |
+| `finished`, answer gone (hold over, or the executor restarted) | 409 `ask_result_gone` with status, route, attempts, usage, `billed` | none |
+| `started` with no `finished` after a restart or a crash | 409 `ask_outcome_unknown` with the route of the last attempt and `billed_possible` | none |
+| same id, different ask fields (hash) | 422 `idempotency_conflict` | none |
+| not in the record | a new ask | as 6.3 allows |
+
+- To ask again after `ask_result_gone` or `ask_outcome_unknown` the client app sends a new `client_request_id`; that is a
+  new, visible ask, never an automatic one.
+- The server cannot read `client_request_id` (it is inside the seal), so it keeps no dedup map: every retry is relayed to
+  the executor, which answers from its record. A server restart therefore changes nothing for a retry.
+- The same record backs the replay check of 8.3: a byte-for-byte copy of a request inside the skew window is a retry of a
+  known id and makes no provider call; outside the window it is `request_expired`.
 
 ## 6. Limits and reset as data (AC2)
 
@@ -264,8 +333,9 @@ only when a per-token route answered; `cost_usd` is the executor's ledger figure
      "cap": null},
     {"route": "api", "kind": "api_key", "connected": true, "usable": true, "state": "alert",
      "reason": null, "retry_at": null, "windows": [],
-     "cap": {"monthly_usd": 50.0, "spent_usd": 41.2, "left_usd": 8.8, "alert_percent": 80,
-             "resets_at": "2026-12-31T22:00:00Z", "ledger_lag_s": 30}},
+     "cap": {"scope": "executor", "monthly_usd": 50.0, "spent_usd": 41.2, "reserved_usd": 0.4, "left_usd": 8.4,
+             "alert_percent": 80, "resets_at": "2026-12-31T22:00:00Z"},
+     "app_ceiling": {"monthly_usd": 10.0, "spent_usd": 2.1, "reserved_usd": 0.0, "left_usd": 7.9}},
     {"route": "local", "kind": "local_model", "connected": true, "usable": true, "state": "ok",
      "model": "gemma4:26b", "windows": [], "cap": null}
   ]
@@ -276,10 +346,15 @@ only when a per-token route answered; `cost_usd` is the executor's ledger figure
 - `reason` reuses the engine's words, no new ones: `auth`, `limit`, `credit`, `quota`, `no_key`, `missing`, and `rejected`
   with 401 or 403 for a key route. One addition for AC4: `unsupported_platform` (section 9).
 - `retry_at` is `RouteState.until` when the error named a reset, else `checked + 900 s` (`AIOut.nextCheck`); null when fine.
-- `cap.resets_at` is the end of the local calendar month in the executor's time zone, written in UTC. `ledger_lag_s`
-  says the figure may be 30 s old and one request can pass the cap by one call.
+- `cap.resets_at` is the end of the local calendar month in the executor's time zone, written in UTC. `cap.scope` is
+  `executor`: the cap counts the spend of this executor's ledger only (as the app does today, 6.4). `left_usd` is the cap
+  minus spent minus reserved; the app's own jobs can still pass it a little (6.4). `app_ceiling` is the token's own monthly
+  ceiling (8.2).
 - Never in this answer: a key, a token, the provider account's email, a ledger line or any text.
-- The server caches it for at most 30 s (`as_of`); with several executors each is listed with its `executor.id`.
+- This answer carries no question text, so it is not sealed; it is signed with the executor's signing key from the token
+  string (8.1) so a client app can tell the server did not change it. Being clear, it lets the server see route states and
+  spend figures (numbers, no text); decision 4 covers this. The server caches it for at most 30 s (`as_of`); `GET /v1/ai/routes` needs the token's
+  server bearer only.
 
 ### 6.2 An ask that does not answer
 
@@ -289,7 +364,13 @@ A problem body like the ones the app already parses (`PacenoteServer`: `type`, `
 |---|---|---|---|
 | `route_exhausted` | 429 | every allowed route is out or capped | `routes`, `retry_at` (the earliest) |
 | `paid_fallback_not_allowed` | 409 | the only route left is per-token and the mode or the person's setting forbids it | `would_use`, `cap`, `retry_at` of the free routes |
-| `monthly_cap_reached` | 429 | the chosen key route is at its cap and nothing else is allowed | `cap` |
+| `monthly_cap_reached` | 429 | the chosen key route is at its cap (spent plus reserved) and nothing else is allowed | `cap` |
+| `app_ceiling_reached` | 429 | the token's monthly ceiling for key routes would be passed | `app_ceiling` |
+| `ask_result_gone` | 409 | 5.6 | status, route, attempts, usage, `billed` |
+| `ask_outcome_unknown` | 409 | 5.6 | last route, `billed_possible` |
+| `idempotency_conflict` | 422 | 5.6 | none |
+| `request_unauthenticated` | 401 | the proof or the seal does not check out, or the token is unknown to the executor (8.3) | none |
+| `request_expired` | 401 | `issued_at` outside `ask_clock_skew` | `executor_time` |
 | `no_route_connected` | 409 | no route is connected | none |
 | `executor_offline` | 503 | 4.4 | `last_seen_at`, `retry_after` |
 | `executor_busy` | 503 | 4.4 | `retry_after` |
@@ -302,20 +383,66 @@ A problem body like the ones the app already parses (`PacenoteServer`: `type`, `
 
 A passing provider error is retried as the app does it; `route_exhausted` is answered only after the chain was tried.
 
-### 6.3 "Same fallbacks" against "never a silent switch to paid credits"
+**Which problems the server sees** (one rule, 4.1 points here):
+
+- **Clear, made by the server**: `executor_offline`, `executor_busy`, `consent_revoked`, `scope_missing`,
+  `two_factor_enrollment_required`, `rate_limited`, and `input_too_large` when the sealed body is over `max_sealed_bytes`.
+- **Clear, made by the executor before it trusts the request**: `request_unauthenticated` and `request_expired`. There is no
+  trusted `reply_key` yet, so they cannot be sealed; they carry no detail beyond the table.
+- **Sealed, made by the executor after seal, proof and skew pass**: every other row, and `input_too_large` by characters.
+  The server sees only the outer HTTP status.
+
+### 6.3 The call gate: "same fallbacks" against "never a silent switch to paid credits"
 
 The app's default chain goes `code, codex, api, ...`: from a plan account to a paid key automatically, because the person
-chose that in Settings and sees every switch. For a /v1 ask a third-party app is asking, so:
+chose that in Settings and sees every switch. For a /v1 ask a third-party app is asking. This section is the **only**
+definition of what an ask may call; 5.1, 8.2 and the tests point here.
 
-- A **per-token route may answer in two ways only**: it is the route chosen for `ask` (the person picked it, so it is not a
-  switch), or the person allowed it for apps (below). A switch from a free route (account or local) to a per-token route needs
-  `fallback.mode: "chain"` in the request and "Apps may use my API keys" on that token (off by default, caps still apply).
-- `free_only` is the default mode: the chain runs in the person's order but never switches from a free route to a per-token
-  route. If the chosen route for `ask` is itself a key route (a person with only an API key), it answers under `free_only`
-  within the cap, as AC1 requires; the token's allowed-routes list (8.2) must then include it, and the token screen says so
-  next to the route. Default allowed routes of a new token: the routes the person has not marked "never for apps"; on first
-  setup, the person picks per token, and a key route is a separate tick.
-- Every switch, free or paid, is in `switches[]`. Recommendation: decision 2.
+**One gate, before every provider call.** `gate(route, kind)` runs in front of every `leg.complete` of an ask, whatever
+the path: the first route `_pick_chain` picks (which may already be a later route), the outage switch of `_complete_chain`,
+the `quota_error` pass, a recheck `probe()` from `_recheck`, and any other call the engine adds later. A call the gate
+refuses is not made; it is an `attempts[]` entry with `result: "refused"` and the route's `RouteState` is not touched (the
+order is filtered, the legs are not removed, so no `no_key` or `missing` mark is written for a refused route).
+
+A route is **paid** when it is `api`, `openai` or `gemini`; **free** when it is `code`, `codex` or `local`. The gate allows
+a call when every line below holds:
+
+| Check | Rule |
+|---|---|
+| Token routes | the route is in the token's allowed routes (8.2) and in `routes` of the request, if given |
+| Mode `chosen_only` | the route is the chosen route for `ask` |
+| Mode `free_only` (default) | the route is free, or it is the chosen route for `ask` (the person picked it, so it is not a switch) |
+| Mode `chain` | as `free_only`, plus a paid route that is not the chosen one only when the token has "Apps may use my API keys" on (off by default) |
+| Kind `probe` on a paid route | allowed only on a route the call itself would be allowed on; a probe is a paid call and is reserved like one |
+| Spend (paid routes) | a reservation under 6.4 succeeds for the provider cap and the token's `app_ceiling` |
+| Economy mode, rejected key, consent | as for any job today |
+
+The same table decides `paid_fallback_not_allowed`: when the order has no allowed route left and the next route the app
+itself would use is a paid route the gate refused, the answer is 409 with that route as `would_use`. A person with only an
+API key chosen for `ask` gets an answer under `free_only` within the cap, as AC1 requires; the token screen shows that the
+chosen key route is in the token's allowed routes. Default allowed routes of a new token: the routes the person has not
+marked "never for apps"; a key route is a separate tick. Recommendation: decision 2.
+
+### 6.4 Spend authority (one executor, one book)
+
+- **Where the remainder is reconciled.** A token belongs to one executor (8.1), and that executor's spend book is the only
+  authority for every paid call of its asks: the provider cap (as today, scope `executor`) and the token's `app_ceiling`.
+  The server holds no spend figure (AC3, and no new limit). A person who uses the same API key on a Mac and on a Windows
+  executor has two caps, one per executor, as two Pacenote installs have today; `cap.scope` says so. Whether a cap should
+  become account-wide is decision 13.
+- **How concurrent asks see each other.** Before a paid call the executor takes a file lock on the spend book, reads the
+  ledger fresh (not the 30 s `ProviderCaps` snapshot, which is also dropped after every ledger write of this process),
+  adds the open reservations, and reserves the call's worst case: the input tokens counted from the messages plus
+  `max_output_tokens`, at the model's price. It refuses when `spent + reserved + worst > cap` (or the ceiling). After the
+  call it writes the ledger row with the real cost and drops the reservation in the same lock. Reservations live in
+  `state/ai-reservations.json` (numbers only) and one left by a crash counts at its worst case until the month ends or the
+  person clears it in Settings > Usage, so a crash never lets spend pass the cap.
+- **What still overshoots.** The app's own paid jobs (preparation, after-call, tips on a key) keep today's behavior: they
+  check the cap against the `ProviderCaps` snapshot, up to 30 s old, and do not see reservations. So the cap can still be
+  passed by the paid calls the app's own jobs make within that 30 s window, as today; asks alone never pass it. Bringing
+  app jobs under the spend book would change today's behavior for every job and is left out of PB-162 (a follow-up if
+  wanted). A probe of an ask on a paid route is reserved and gets a ledger row (today `probe()` writes none).
+- `app_ceiling` of 0 means **no paid use by that app** (unlike a provider cap of 0, which means no limit).
 
 ## 7. API shape (additive /v1, AC5)
 
@@ -325,8 +452,8 @@ New paths only; no existing path, field or status changes:
 |---|---|
 | `GET /v1/ai/routes` | route states, windows, caps, reset times (6.1) |
 | `POST /v1/ai/asks` | ask (5.1, 5.5) |
-| `GET /v1/ai/asks/{request_id}` | the result (poll, memory 120 s) |
-| `DELETE /v1/ai/asks/{request_id}` | cancel |
+| `GET /v1/ai/asks/{request_id}` | the sealed result (poll, memory 120 s) |
+| `DELETE /v1/ai/asks/{request_id}` | cancel; carries a proof over `request_id` and `cancel` that the executor checks (8.3) |
 | `GET /v1/ai/executor` (WebSocket upgrade or long poll) | the executor's connection; Pacenote installs only |
 | `GET`, `POST /v1/ai/tokens`, `DELETE /v1/ai/tokens/{id}` | client app tokens (8.1) |
 | `GET`, `PUT /v1/ai/consent` | the person's switch and settings (8.2) |
@@ -340,7 +467,7 @@ Proposed CHANGELOG entry (Unreleased, written in the build step, not now):
 > **Apps built on Pacenote can use your AI routes through /v1 (PB-162).** New, additive `/v1/ai/...` routes: ask a question
 > through the AI routes of your Pacenote (the model on your computer, your Claude or ChatGPT account, an API key with a
 > monthly limit), read each route's limits and reset times, and manage app tokens. The question runs on your own computer,
-> never on the Pacenote server, which only passes it on in memory. Nothing existing in /v1 changed. Off by default:
+> never on the Pacenote server, which only passes it on encrypted and cannot read it. Nothing existing in /v1 changed. Off by default:
 > Settings > Account > Apps.
 
 ## 8. Tokens, consent, rights (AC3)
@@ -348,31 +475,59 @@ Proposed CHANGELOG entry (Unreleased, written in the build step, not now):
 ### 8.1 Tokens
 
 Today's tokens are bound to a device of the Pacenote app. Proposed (not asserted: decision 7): a separate **app token** the
-person creates in Settings > Account > Apps (name, scopes, expiry), shown once, stored hashed, revocable one by one, with its
-last-used time. Scopes `ai:ask` and `ai:read` only; nothing else in /v1 accepts it. Created and revoked only from a signed-in
-Pacenote install after the person confirms (Touch ID where available, a 2FA code when the account has 2FA). It carries the
-person's id and rights and never exceeds them. The alternative, letting a host app of `PacenoteCalls` use the Pacenote app's
+person creates in Settings > Account > Apps of an executor (name, scopes, expiry), revocable one by one, with its last-used
+time. Scopes `ai:ask` and `ai:read` only; nothing else in /v1 accepts it. Created and revoked only from a signed-in Pacenote
+install after the person confirms (Touch ID where available, a 2FA code when the account has 2FA). It carries the person's
+id and rights and never exceeds them.
+
+**A token belongs to the executor that created it.** The executor makes a random token secret and shows the person, once,
+a token string for the client app (copy or QR, on the screen of that computer, never sent through the server) holding:
+`token_id`, `executor_id`, the token secret, the executor's long-term encryption public key (for the seal) and its
+signing public key (for the routes answer, 6.1). From the secret two keys are derived
+(HKDF with distinct labels): the **server bearer** (the server stores only its hash, registered by the executor over its
+signed-in connection) and the **request key** (never sent to the server; the executor keeps it in the Keychain, the client
+app keeps the secret). A Windows executor makes its own tokens; one token never spans two executors (decision 5). The alternative, letting a host app of `PacenoteCalls` use the Pacenote app's
 own session, is simpler but gives that app every scope of the person's session (calls, delete data); not recommended.
 
 ### 8.2 Consent and per-token settings
 
 - Off by default. "Let apps use my AI routes" in Settings > Account > Apps says what leaves the computer (the question and
-  the answer, through the server, in memory only, then to the provider of the answering route) and that an app can use the
+  the answer, through the server encrypted so it cannot read them, then to the provider of the answering route) and that an app can use the
   person's plan limits or, when allowed, their API money.
 - Per token: allowed routes, whether a per-token route may be a switch target (default off), a daily number of asks, a
-  monthly USD ceiling for key routes the app may spend (default 0 unless the person sets it).
+  monthly USD ceiling for key routes the app may spend (`app_ceiling`; default 0 unless the person sets it, so a key route
+  ticked for a token needs a ceiling too). Kept on the executor and enforced by its spend book (6.4).
 - A list of the last 24 hours in the app (token, time, route, switches, tokens, cost, status, never the text), from
   `state/ai-asks.jsonl` on the executor.
 - Revoking a token or turning the switch off stops the next ask and closes the executor's connection to that token within 5 s.
 
 ### 8.3 Rights and trust
 
-The server derives the person from the token and a request never names another person. An organization's rules (per docs,
-policy and quotas by role) may only narrow the feature (decision 9). A server-signed claim does not protect the person from a
-compromised server, so: the executor keeps the token's verifier (a hash and its scopes and ceilings) from the moment the
-person creates the token in the app, and checks every forwarded ask against it; the server cannot add a token the person
-never made. A compromised server can still read an ask in memory, which is why decision 4 offers sealing. Rate limit per
-token: proposed 30 per minute and 500 per day (decision 8).
+The server derives the person from the token's server bearer and a request never names another person. An organization's
+rules (per docs, policy and quotas by role) may only narrow the feature (decision 9). The threat model includes a relay
+that is compromised or curious, so the executor never trusts the server's word that a request came from a client app:
+
+- **Seal (confidentiality, phase 1).** The plaintext of 5.1 is sealed to the executor's public key from the token string;
+  the result is sealed to the one-time `reply_key` the client app put inside the request. Required properties: public-key
+  authenticated encryption with a fresh ephemeral key per message, the outer `token_id` and `executor_id` bound as
+  associated data, and no key that opens a message ever held by the server. Candidate construction: HPKE (RFC 9180) base
+  mode with X25519, HKDF-SHA256 and ChaCha20-Poly1305 (CryptoKit has HPKE on macOS 14, the app's minimum per
+  `app/Package.swift`). Support on Windows and in client app languages is not checked in this step; it is the first item
+  of the phase 1 spike. The executor's public keys come only from the token string, so a server cannot swap them.
+- **Proof (origin of each request).** Inside the seal, `proof` is an HMAC-SHA256 with the token's request key over
+  `token_id`, `executor_id`, `client_request_id`, `issued_at`, `reply_key` and a hash of the rest of the body. The server
+  never holds the request key, so it cannot make a request, change one, or move one to another token or executor. The
+  executor refuses with `request_unauthenticated` when the token is not one it made, the proof fails or the seal does not
+  open.
+- **Replay.** Checked in the order of 5.6: seal, proof, then `issued_at` within `ask_clock_skew` (5 min) of the executor's
+  clock, then the ask record (24 h, far longer than the skew). A replayed copy is therefore either too old or a retry of a
+  known id, and it never reaches a provider a second time.
+- **Revoke.** Revoking a token deletes its request key on the executor first, so a revoked token is refused even if the
+  server keeps relaying it.
+- `GET /v1/ai/routes` carries no text and needs the server bearer only; the executor signs its body with its signing key
+  (Ed25519 is the candidate), whose public half is in the token string.
+
+Rate limit per token: proposed 30 per minute and 500 per day (decision 8), counted on the server from clear metadata.
 
 ### 8.4 What is stored, and how AC3 is read
 
@@ -382,10 +537,11 @@ owner to confirm this reading).
 
 | Where | What | How long |
 |---|---|---|
-| Server memory | the question and answer in transit | 30 s queued, 120 s unread, then dropped |
-| Server Postgres | token record (hash, name, scopes, created, last used), consent flags, counters per token and day | until revoked or `DELETE /v1/me` |
-| Server logs | time, token id, executor id, route, states, status, sizes, duration | the existing log rule |
-| The executor | `state/ai-asks.jsonl` (no text), `ai-switches.jsonl`, and the same ledger row a billed ask would get today, with `job: "ask"` | as the app keeps its state today |
+| Server memory | the sealed request and the sealed result (ciphertext only) | 30 s queued, 120 s unread, then dropped |
+| Server Postgres | token record (hash of the server bearer, name, scopes, executor id, created, last used), consent flags, counters per token and day | until revoked or `DELETE /v1/me` |
+| Server logs | time, token id, executor id, outer status, sizes, duration | the existing log rule |
+| Executor memory | the sealed result, for a retry (5.6) | `ask_result_hold`, 10 min |
+| The executor, on disk | `state/ai-asks.jsonl` (ids, hash of the ask fields, status, route, attempts, usage; no text) for 24 h, `state/ai-reservations.json` (numbers only), the token's request key in the Keychain, `ai-switches.jsonl`, and the ledger rows a billed ask gets, with `job: "ask"` | as the app keeps its state today; the ask record 24 h |
 | The client app | whatever it does with the answer | outside Pacenote; the Apps screen says so |
 
 ## 9. Windows client (AC4)
@@ -398,7 +554,9 @@ owner to confirm this reading).
   anywhere. A route the platform cannot run is `not_connected` with `reason: "unsupported_platform"`.
 - **Recommendation: the Windows client is its own executor** (own routes and limits, the same Pacenote account), and a
   consumer of the person's Mac only if decision 5 says so. A person signed in to one Claude account on both computers shares
-  one plan limit; each executor reports the windows it saw with its `as_of`.
+  one plan limit; each executor reports the windows it saw with its `as_of`. An API key used on both has one cap per
+  executor (`cap.scope: "executor"`, 6.4); decision 13 asks whether that should change.
+- The seal and the proof (8.3) must be available on Windows before the Windows executor ships (phase 1 spike item).
 - The engine is Python (`livetips_m0`) and Swift today. The entry's JSON of 5.1 and 5.5 is the only interface, so the Rust core
   can replace the entry without a /v1 change (owner decision 30.11).
 
@@ -406,8 +564,12 @@ owner to confirm this reading).
 
 - **A token is stolen**: only `ai:ask` and `ai:read`, per-token ceilings, expiry and a revoke button; the worst case is the
   person's plan limits and, only if allowed, capped API money.
-- **The server reads a question**: possible in memory unless sealed. Mitigation: no storage, no content logging, a canary test,
-  optional sealing (decision 4).
+- **The server reads a question**: not possible, the server holds only ciphertext and no key that opens it (8.3, phase 1).
+  Checked by a recording relay test and a canary test (13).
+- **The server forges, changes or replays an ask**: refused by the executor (proof, `issued_at`, ask record; 8.3, 5.6).
+- **A retry pays twice**: never; the executor's record answers a retry without a provider call (5.6).
+- **Concurrent asks pass a cap**: reserved under one lock per executor (6.4); asks alone never pass it, the app's own jobs
+  can as today (30 s snapshot).
 - **A client app tries to reach files or data**: the ask is text in and text out, no tools, nothing added (5.4).
 - **Prompt injection through the question**: the executor runs it like a typed question with no tools and no files, so there is
   nothing to exfiltrate beyond what the client app sent.
@@ -427,13 +589,14 @@ an edit of both lines:
 
 > **Apps you allow (off by default).** If you turn on Settings > Account > Apps, an app you give a Pacenote app token to can
 > send a question to your Pacenote, which answers it on your own computer with the AI route you set (the model on your
-> computer, your Claude or ChatGPT account, or your API key). The question and the answer pass through the Pacenote server in
-> memory only to reach your computer; they are not stored, not logged and not read by Pacenote staff. The question goes to the
+> computer, your Claude or ChatGPT account, or your API key). The question and the answer pass through the Pacenote server
+> encrypted so that only the app and your computer can read them; the server cannot read them and does not store them. The
+> question goes to the
 > AI provider of the route that answers, under your own account or key. You see every request in Settings > Account > Apps and
 > can turn it off or remove a token at any time.
 
-Line 11 gets "...and, if you turn on Apps, the Pacenote server passes your apps' questions and answers on in memory (see
-below)". Line 23 gets the same words in its list of exceptions.
+Line 11 gets "...and, if you turn on Apps, the Pacenote server passes your apps' encrypted questions and answers on without
+being able to read them (see below)". Line 23 gets the same words in its list of exceptions.
 
 `TERMS.md`, a new short clause:
 
@@ -457,10 +620,10 @@ API keys with caps, and Pacenote's own jobs keep using accounts as today. This i
 
 | Phase | Scope | Gate |
 |---|---|---|
-| 0 | Provider terms read (11); decisions 1 to 10 answered | the owner's OK |
-| 1 | Server: tokens, consent, `GET /v1/ai/routes`, `POST /v1/ai/asks`, the in-memory queue, the executor connection. Mac executor: the engine entry for `ask`, limits as data, the ask log, Settings > Account > Apps, i18n en and uk, docs EN and UK, PRIVACY and TERMS EN and UK, CHANGELOG | tests of section 13 green; server isolation tests |
-| 2 | Sealed payload (if decision 4), rate limits, busy and offline states, token screen polish | security review (claude-security, Snyk per the team rules) |
-| 3 | Streaming; an OpenAPI file for the new paths; a sample client in `Samples/` | a client app end to end on a real account |
+| 0 | Provider terms read (11); decisions 1 to 14 answered | the owner's OK |
+| 1 | Spike first: HPKE and HMAC on macOS 14 and in the reference client, a `RoutedProvider` call recorder. Server: tokens, consent, `GET /v1/ai/routes`, `POST /v1/ai/asks`, the in-memory queue of ciphertext, the executor connection, an OpenAPI file for the new paths. Mac executor: seal and proof (8.3), the engine entry for `ask` with the call gate (6.3), the spend book (6.4), the ask record (5.6), limits as data, Settings > Account > Apps, i18n en and uk, docs EN and UK, PRIVACY and TERMS EN and UK, CHANGELOG | tests of section 13 green; server isolation tests; security review (claude-security, Snyk per the team rules) |
+| 2 | Rate limits, busy and offline states, token screen polish | tests of 13 still green |
+| 3 | Streaming (sealed events); a sample client in `Samples/` | a client app end to end on a real account |
 | 4 | Windows executor; optional local fast path (4.3) | the Windows client's own spike |
 
 ## 13. Test plan per acceptance line (nothing is run in this step)
@@ -470,20 +633,24 @@ No test was added or run for this spec: there is no code. For the build step:
 | Line | Test | Where |
 |---|---|---|
 | AC1 | `AIChain.order` and `chain_order` for job `ask` equal those for `prep` on the same inputs (list, connected set, `local` last, `auto` off gives the chosen route only); both accept the job name `ask` | CoreChecks `aiRoutesPB162`, pytest |
-| AC1 | One ask through `RoutedProvider` with a fake first provider failing with each `OUT_REASONS` phrase goes to the next route and returns `switches` with that reason; a plain timeout and a short 429 do not switch | pytest `spikes/m0/tests/test_ask_route.py` |
+| AC1 | One ask through `RoutedProvider` with a fake first provider failing with each `OUT_REASONS` phrase goes to the next route and returns `attempts` with that reason; a plain timeout and a short 429 do not switch | pytest `spikes/m0/tests/test_ask_route.py` |
 | AC1 | The request and result JSON (5.1, 5.5) round-trips between the Swift and the Python entry from one fixtures file | CoreChecks and pytest |
-| AC1 | A person with only a key route chosen for `ask` gets an answer under `free_only`, within the cap | pytest |
+| AC1 | A person with only a key route chosen for `ask`, ticked for the token with an `app_ceiling` above 0, gets an answer under `free_only` within the cap; with `app_ceiling` 0 the answer is `app_ceiling_reached` and the key leg gets 0 calls | pytest |
 | AC2 | `GET /v1/ai/routes` built from `RouteState`, `ai-accounts.json` and `ProviderCaps` fixtures: windows, `retry_at` equal to `until` or `checked + 900`, `cap.left_usd`, `alert` at the share, `capped` at the cap, `resets_at` at the local month end (a month-end and a time zone fixture) | pytest and CoreChecks |
-| AC2 | First route out and the only other route per-token: `free_only` gives 409 `paid_fallback_not_allowed` and the ledger has no new row | pytest |
+| AC2 | Call gate, counted on the calls themselves (fake legs that count `complete`, not an empty ledger): with `free_only` and `chosen_only`, a non-chosen paid leg gets **0** calls on each path: (a) the chosen route already marked out so `_pick_chain` starts later, (b) an outage switch in `_complete_chain`, (c) a `quota_error` pass, (d) a paid route out with its recheck due, so `_recheck` would `probe()`; the refused route's `RouteState` is unchanged; the answer is 409 `paid_fallback_not_allowed` with `would_use` | pytest `test_ask_gate.py` |
+| AC2 | With mode `chain` and the token setting on, the paid leg gets exactly the calls the app would make, each in `attempts[]` with `paid: true`; with the setting off, 0 calls | pytest |
 | AC2 | All routes out gives 429 `route_exhausted` with each route's state; a capped key route gives `monthly_cap_reached`; a rejected key shows `rejected` 401 | pytest |
-| AC2 | A paid switch appears in `switches[]` with `paid: true` only with mode `chain` and the token setting on | pytest |
+| AC2 | Spend book: two asks at once against a cap with room for one worst case: exactly one paid call, the other `monthly_cap_reached`; the same for `app_ceiling`; a ledger row written by another process is seen by the next reservation (no 30 s stale read); a reservation left by a killed process still counts | pytest `test_ask_spend.py` |
+| AC2 | Retry, each retry a fresh request (new `issued_at`, `reply_key`, proof) with the same `client_request_id` and ask fields: within the hold it gets the same answer sealed to the new `reply_key`; after the hold (11 min, with a fake clock) and separately after an executor restart it gets 409 `ask_result_gone` with `billed`; a crash after `started` gives `ask_outcome_unknown`; in every case the provider call count stays 1 and the ledger has one row; the same id with other ask fields gives 422 | pytest `test_ask_retry.py` |
 | AC3 | Isolation: a token of Mike cannot read or ask on the executor of Emily; an `ai:ask` token gets 403 on `/v1/me`, `/v1/calls`, `DELETE /v1/me` | server tests |
+| AC3 | Relay blindness: an end-to-end test (reference client, a recording relay that keeps every byte both ways, a fixture executor) with a canary string in the question and a canary in the fake answer: neither canary, nor `client_request_id`, nor the route used appears in the recorded bytes, the relay's logs or its memory dump; the relay, given everything it stored plus the server bearer, cannot open the request or the result | pytest (reference client and fixture executor) and server test |
 | AC3 | Canary: after an ask with a canary string, server logs, a Postgres dump and `ai-asks.jsonl` do not contain it | server test and pytest |
 | AC3 | A dropped request (30 s) and an unread answer (120 s) leave the queue at length 0 | server test |
-| AC3 | The executor refuses an ask whose token its verifier does not know (a token the server added) | pytest |
+| AC3 | Request origin, each refused with `request_unauthenticated` and 0 provider calls: a token the executor never made; a request built by the relay with the right server bearer but no request key; a valid request with one byte changed by the relay; a valid request re-addressed to another `token_id` or `executor_id`; an `issued_at` 6 min old gives `request_expired`; a byte-for-byte replay of a valid request is a retry of a known id (5.6), 0 new calls | pytest |
 | AC3 | Revoking a token or switching off refuses the next ask and closes the connection within 5 s | server test and CoreChecks |
 | AC4 | The entry's JSON has no platform field except `executor.platform`; a fixture executor reporting `windows` without `code` shows `unsupported_platform` | CoreChecks and pytest |
-| AC5 | A schema diff of the OpenAPI file: only added paths, no new required field in `/v1/me`; `CHANGELOG.md` Unreleased has the additive entry (grep in `tools/tests`) | pytest |
+| AC5 | A schema diff of the OpenAPI file (written in phase 1) against a snapshot of today's /v1 paths taken from the server at the start of phase 1 (no such file
+was found in this repository): only added paths, no new required field in `/v1/me`; `CHANGELOG.md` Unreleased has the additive entry (grep in `tools/tests`) | pytest |
 | Rules | The existing mechanical lint on added lines (no em dash, American example names, no key values) | existing step |
 
 Manual after a build, by the owner or the harness appshots (never started from the agent sandbox): a real ask on each of the
@@ -496,9 +663,13 @@ six routes; a Claude account at its limit gives `limit` with its real reset time
 | Provider terms forbid third-party use of a plan account | an account may be limited or blocked | section 11 gate; no accounts for client apps by default if unclear; decision 1 |
 | The person's computer is off or asleep | asks fail often | clear states (4.4); decision 5 |
 | A client app drains the plan limit the person needs for calls | the person's own preparation fails | per-token daily number, a visible log, the app's own jobs keep priority (separate queue) |
-| The server sees the question in memory | against the spirit of AC3 | no storage, canary test, sealing (decision 4) |
-| Cap overshoot by one call (30 s ledger lag) | a small overspend | in the data (`ledger_lag_s`); same as today |
+| HPKE or HMAC not available in a client app's language or on Windows | apps cannot ask | phase 1 spike; a reference client; RFC 9180 has several implementations, to be checked |
+| The person loses the token string | the app cannot ask | make a new token; the string is never shown again by design |
+| Executor clock wrong | asks refused as `request_expired` | `executor_time` in the problem; 5 min skew |
+| Cap overshoot by the app's own jobs | a small overspend: their paid calls within the 30 s snapshot | same as today for app jobs; asks reserve and never pass it (6.4); bringing app jobs under the spend book is a follow-up |
+| One API key on two executors has two caps | the person's real spend can reach the sum of both caps | `cap.scope: "executor"` in the data and on the Apps screen; decision 13 |
 | One shared plan limit on two computers shows two figures | confusing numbers | each executor reports its own `as_of` |
+| A retry after a lost answer cannot get the text back | the app must ask again | an explicit `ask_result_gone` with `billed`; never a silent second call |
 | Windows CLIs behave differently | routes missing | per-platform route list; spike before phase 4 |
 | Scope creep to the app's data (transcripts, memory) | privacy | out of scope, separate consent and spec |
 | The `ask` job needs engine changes not yet checked (5.3) | more work than "thin" | phase 1 starts with a spike on `RoutedProvider` |
@@ -515,9 +686,12 @@ six routes; a Claude account at its limit gives `limit` with its real reset time
 3. **Job mapping.** `ask` follows `prep` (chosen route and chain), or follows `after`, or has its own setting. It differs from
    `ask_model`, which keeps typed questions on the tips model for accounts. Recommendation: follows `prep`, no new setting in
    phase 1.
-4. **Server transit privacy.** (a) memory only, no storage, no content logs; (b) (a) plus a payload sealed between client app
-   and executor; (c) a signed claim only. Recommendation: (a) with the canary test in phase 1, (b) in phase 2, and always the
-   executor-held token verifier (8.3).
+4. **Server transit privacy.** (a) memory only, no storage, no content logs, the server can read the ask; (b) (a) plus a
+   payload sealed between client app and executor and a per-request proof with a key the server never holds (8.3).
+   Recommendation: (b) from phase 1, with the relay blindness and request origin tests of 13; (a) alone is not offered,
+   because it rests on the server's behavior only. Open sub-choice: `GET /v1/ai/routes` (numbers only, no text) stays clear
+   and signed, so the server can see route states and spend figures; sealing it too costs the server's 30 s cache.
+   Recommendation: clear and signed.
 5. **Where a Windows client's questions run.** (a) its own routes only; (b) its own plus the person's Mac as a second
    executor; (c) the Mac only. Recommendation: (a) first, (b) later if people ask.
 6. **A same-computer fast path** with no server. Recommendation: yes, in phase 4, same payloads.
@@ -532,5 +706,13 @@ six routes; a Claude account at its limit gives `limit` with its real reset time
 10. **How AC3 is read.** "Nothing stored beyond what the app stores today" means no question or answer text is stored anywhere
     new; token, consent and counter records are allowed. Recommendation: this reading.
 11. **Default on or off.** Recommendation: off, with a one-time explanation when the person opens Settings > Account > Apps.
-12. **Build order.** Phase 1 in two tasks (server first with a fake executor, then the Mac executor), the Windows executor after
-    its own spike, each phase after the owner's OK of this spec and of the provider terms. Recommendation: this order.
+12. **Build order.** Phase 1 in three tasks (the crypto and call-recorder spike, the server with a fake executor, then the Mac
+    executor), the Windows executor after its own spike, each phase after the owner's OK of this spec and of the provider
+    terms. Recommendation: this order.
+13. **Monthly cap across executors.** (a) per executor, as two Pacenote installs work today, shown as `cap.scope:
+    "executor"`; (b) account-wide: the server keeps a month's spend number per person and provider and every executor
+    reserves there before a paid call (a new server record and a new kind of limit, so outside PB-162's scope);
+    (c) one designated paying executor per provider for app asks, the others refuse paid routes for apps.
+    Recommendation: (a) in PB-162, with the scope visible; (b) as its own task if people use one key on two computers.
+14. **Retry window and answer hold.** Ask record kept 24 h, the sealed answer held in executor memory 10 min, clock skew
+    5 min. Recommendation: accept as named parameters in `rules/`.
