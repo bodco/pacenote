@@ -61,3 +61,29 @@ PB-158 is `core: true`, so under L39 this stays a blocker. A design step re-run 
 
 1. Recommended: a one-off harness job that calls `appshots.bundle` and then `appshots.render(exe, '--render-sheet-shots', dir, env_extra={'LT_SHEETSHOTS_ONLY': 'settings-memory'})`. A plain `shots: true` gate cannot be narrowed this way, because `gate.run` passes no `env_extra` and always runs the `--shots` window pass first. L37 limits screenshots to release time because they used to open the app on the owner's screen. `appshots.py` says both modes now draw offscreen into bitmaps, so this needs an explicit exception to L37.
 2. Take the visual check to the release gate (`RELEASE` already includes `appshots`). The design review then stays open until release.
+
+## Dev note, fix round 8 (escalated): handoff to the orchestrator
+
+Root cause unchanged since round 7: the branch has no defect to fix. The only open blocker is that the harness never runs `appshots` for PB-158 (`night.py` lines 245-246, L37). A Dev round cannot change that: the harness is outside the worktree, and L33 forbids starting the app. So there is no "test that fails before the fix" for this blocker. Further Dev or Design rounds on the same commit cannot converge. The task should go to stuck / Blocked, Role now = Tech lead, rather than to another fix round.
+
+Checked in this round: `swift build` is green at 528f80a. `memoryScenes()` is added unconditionally in `scenes()` (`SheetShots.swift:384`). `LT_SHEETSHOTS_ONLY` filters by name prefix (`SheetShots.swift:428-434`). All four passes run for `settings-memory`: EN light, EN dark, UK light, UK dark (`SheetShots.swift:430-437`).
+
+What the one-off job will write, 9 scenes x 4 passes = 36 PNGs, named `<scene>-<light|dark>[-uk].png`:
+
+| State asked for by the review | Scene |
+|---|---|
+| On, 3 projects: up to date, updating with percent, failed in plain words | `settings-memory-on` |
+| Projects collapsed | `settings-memory-collapsed` |
+| Memory off | `settings-memory-off` |
+| 0 projects | `settings-memory-empty` |
+| Long project name (plus large store) | `settings-memory-long-name` |
+| Inline delete confirm | `settings-memory-delete-confirm` |
+| Engine-missing line | `settings-memory-engine-missing` |
+| Large-store line | `settings-memory-large-store` |
+| Narrow pane (700 pt), every long line at once | `settings-memory-narrow` |
+
+Example: `settings-memory-narrow-dark-uk.png`.
+
+Orchestrator options (unchanged, recommendation 1):
+1. One-off job: `appshots.bundle(wt)`, then `appshots.render(exe, '--render-sheet-shots', out_dir, env_extra={'LT_SHEETSHOTS_ONLY': 'settings-memory'})` (signature `render(exe, mode, out_dir, timeout=420, env_extra=None)`). Write into `private/team/shots/PB-158-settings-memory/app-sheet/`, the same layout `gate.py:257` uses, because the design step globs `private/team/shots/`. Then re-run the design step on those PNGs. L37 is an owner rule; the orchestrator decides whether an offscreen render falls under it.
+2. Move the visual check to the release gate (`RELEASE` includes `appshots`). `gate.py:39` marks `appshots` as advisory there, so the design re-check of these PNGs has to be scheduled explicitly; nothing forces it.
