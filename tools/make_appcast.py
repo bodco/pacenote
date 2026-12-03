@@ -24,7 +24,10 @@ def notes_html(changelog: str, version: str, max_items: int = 12) -> str:
     (its first line). 03.12: the header used to match with `.` across lines (re.S), so the section was always empty and
     every appcast since 0.16.0 had an empty description; the header now ends at its own line."""
     text = open(changelog, encoding="utf-8").read()
-    m = re.search(r"^## (?:" + re.escape(version) + r"\b[^\n]*|Unreleased)[ \t]*$(.*?)(?=^## |\Z)", text, re.M | re.S)
+    # the version's own section first; `## Unreleased` only when the version has none yet (a CHANGELOG with both had
+    # the Unreleased items in every appcast)
+    m = (re.search(r"^## " + re.escape(version) + r"\b[^\n]*$(.*?)(?=^## |\Z)", text, re.M | re.S)
+         or re.search(r"^## Unreleased[ \t]*$(.*?)(?=^## |\Z)", text, re.M | re.S))
     if not m:
         return ""
     items = []

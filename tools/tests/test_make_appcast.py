@@ -49,3 +49,10 @@ def test_description_and_link(tmp_path):
 def test_notes_link_none_leaves_the_link_out(tmp_path):
     x = _run(tmp_path, "--notes-link", "none")
     assert "<li>Second.</li>" in x and "releaseNotesLink" not in x
+
+
+def test_the_version_wins_over_unreleased(tmp_path):
+    p = tmp_path / "CHANGELOG.md"
+    p.write_text(LOG.replace("## 0.9.2", "## Unreleased\n\n- **Next.**\n\n## 0.9.2"), encoding="utf-8")
+    assert m.notes_html(str(p), "0.9.2") == "<ul><li>First. More text</li><li>Second.</li></ul>"
+    assert m.notes_html(str(p), "0.9.3") == "<ul><li>Next.</li></ul>"   # not released yet: the Unreleased block
