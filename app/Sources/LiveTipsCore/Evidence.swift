@@ -10,7 +10,18 @@ import Foundation
 public enum EvidenceFlag {
     public static let key = "evidence_store"
 
-    public static func on(_ c: AppConfig) -> Bool { c.features?[key] == true }
+    /// PB-158 (owner 01.12): on by default. Only an explicit `false` (the PM turned it off) is off.
+    public static func on(_ c: AppConfig) -> Bool { c.features?[key] != false }
+
+    /// PB-158: writes the default (`true`) once when the key is missing, so the engine, which reads config.json and
+    /// treats a missing key as off, sees the same state as the app. An explicit `false` is never changed. Returns
+    /// whether the config changed (the caller saves it).
+    @discardableResult
+    public static func applyDefault(_ c: inout AppConfig) -> Bool {
+        guard c.features?[key] == nil else { return false }
+        set(&c, on: true)
+        return true
+    }
 
     /// Turning the flag off writes `false` and keeps any other flag; nothing else in the config changes.
     public static func set(_ c: inout AppConfig, on: Bool) {
@@ -219,9 +230,15 @@ public enum EvidenceCommand {
 
     /// A pass: deterministic ingest now, LLM extraction once S3 lands. The full lists every time.
     public static func pass(_ t: Target, hidden: [String], revoked: [String], webDirs: [String], tracker: String?) -> [String] {
-        var a = base("pass", t) + ["--hidden-calls", json(hidden), "--revoked", json(revoked), "--web-dirs", json(webDirs)]
+        var a = base("pass", t) + ["--hidden-calls", json(hidden), "--revoked", json(revoked), "--web-dirs", json(webDirs),
+                                   "--progress"]           // PB-158: a JSON line per file, the result stays last
         if let tr = tracker, !tr.isEmpty { a += ["--tracker", tr] }
         return a
+    }
+
+    /// PB-158: before a preparation, the AI reads the few documents closest to its meeting, once (cached).
+    public static func meeting(_ t: Target, requestPath: String) -> [String] {
+        base("meeting", t) + ["--request-json", "@" + requestPath]
     }
 
     /// The state-only pass for a hide or unhide (the full current list of hidden calls), at once, also during a call.
@@ -466,7 +483,7 @@ public enum TrackerSnapshot {
 }
 
 /// When a pass may start (spec section 8.5): after a call's notes are written, 10 minutes after the last folder
-/// change, at most once an hour while the Mac is idle and on power, and on "Index now". Never while a call runs.
+/// change, at most once an hour while the Mac is idle and on power, and on "Update now". Never while a call runs.
 public enum EvidenceSchedule {
     public enum Trigger: String { case afterNotes, folderChange, idleHourly, indexNow }
     public static let debounce: TimeInterval = 600
@@ -478,6 +495,13 @@ public enum EvidenceSchedule {
     public static func countsAsPass(_ output: [String: Any]) -> Bool {
         let s = output["status"] as? String
         return s != "busy" && s != EvidenceEngine.missingStatus
+    }
+
+    /// PB-158: whether a project shows "Could not update" after a pass: ok clears it, a failed pass sets it, and a busy
+    /// engine ran nothing, so the earlier state stays.
+    public static func failedAfter(_ output: [String: Any], was: Bool) -> Bool {
+        if (output["ok"] as? Bool) == true { return false }
+        return countsAsPass(output) ? true : was
     }
 
     public static func shouldRun(_ t: Trigger, now: Date, lastPass: Date?, lastChange: Date?, callActive: Bool,
@@ -558,8 +582,10 @@ public struct EvidenceStateQueue: Equatable {
     public mutating func finished(_ uid: String) { running.remove(uid) }
 }
 
-/// The settings of project memory (Settings > AI, only with the flag on): ceilings per pass, per project and day and
-/// for all projects a day, in the unit of the route; topic summaries eager or lazy; AI reading on or off; pause.
+/// The settings of project memory. PB-158 (owner 30.11): no ceilings, units or topic choice for the PM; the app
+/// always runs the engine in mode `on_demand` (the background update sends nothing, a preparation reads its few
+/// documents under the fixed daily allowance in rules/evidence.yaml). Older keys are still read, so a saved config
+/// decodes, but they are no longer sent.
 public struct EvidencePrefs: Codable, Equatable {
     public var passUSD = 1.0, dayUSD = 3.0, allUSD = 3.0
     public var passPct = 10.0, dayPct = 30.0, allPct = 30.0
@@ -581,24 +607,20 @@ public struct EvidencePrefs: Codable, Equatable {
         paused = b(.paused, d.paused); localOverflow = b(.localOverflow, d.localOverflow)
     }
 
-    /// The ceilings in the engine's terms (LT_EVIDENCE_LIMITS), read by the S3 worker.
-    public var limits: [String: Any] {
-        ["pass": ["usd": passUSD, "pct": passPct, "min": passMin], "day": ["usd": dayUSD, "pct": dayPct, "min": dayMin],
-         "all_day": ["usd": allUSD, "pct": allPct, "min": allMin], "topics": topicsEager ? "eager" : "lazy",
-         "extract": useAI, "local_overflow": localOverflow]
-    }
+    /// What the engine gets (LT_EVIDENCE_LIMITS): the mode, whether an AI may read a meeting's documents, and lazy
+    /// topic summaries. No ceiling: the engine uses the fixed daily allowance.
+    public var limits: [String: Any] { ["mode": "on_demand", "extract": useAI, "topics": "lazy"] }
 }
 
-/// The texts of section 10 as i18n keys with values, so the formatter is tested without the catalog. Cost numbers
-/// appear only when the engine reports an estimate calibrated by S3 (spec section 17: S5 shows cost numbers only
-/// after S3's calibration); until then every estimate line says it is not available yet.
+/// PB-158: the words of Settings > AI > Project memory as i18n keys with values, so the formatter is tested without
+/// the catalog. No word "index" anywhere (CoreChecks checks every `mem.*` string).
 public enum EvidenceText {
     public typealias Line = AIStatus.Line
 
-    /// The unit of a route's ceiling and estimate: USD on keys, percent of the 5-hour limit on plans, minutes on this Mac.
+    /// The unit the PM pays an AI in: USD on keys, percent of the plan's limit on plans, minutes on this Mac.
     public enum Unit: String { case usd, pct, min }
 
-    /// The company a route sends text to, for the consent line; "" for the model on this Mac.
+    /// The company a route sends text to; "" for the model on this Mac.
     public static func provider(route: String) -> String {
         switch route {
         case "code", "api": return "Anthropic"
@@ -616,119 +638,97 @@ public enum EvidenceText {
         }
     }
 
-    /// An estimate from the engine: typical to cap, in the route's unit. Only a calibrated one is shown.
-    public struct Estimate: Equatable {
-        public var typical: Double
-        public var cap: Double
-        public var unit: Unit
-        public var parts: Int
-        public init(typical: Double, cap: Double, unit: Unit, parts: Int = 0) {
-            self.typical = typical; self.cap = cap; self.unit = unit; self.parts = parts
-        }
-
-        /// From `evidence status` → `estimate` ({"typical", "cap", "unit", "parts", "calibrated"}); nil when absent or
-        /// not calibrated yet.
-        public static func parse(_ o: Any?) -> Estimate? {
-            guard let d = o as? [String: Any], (d["calibrated"] as? Bool) == true,
-                  let t = (d["typical"] as? NSNumber)?.doubleValue, let c = (d["cap"] as? NSNumber)?.doubleValue,
-                  let u = Unit(rawValue: (d["unit"] as? String) ?? "") else { return nil }
-            return Estimate(typical: min(t, c), cap: max(t, c), unit: u, parts: (d["parts"] as? NSNumber)?.intValue ?? 0)
-        }
-    }
-
-    /// The `run` row of the last pass (spec section 6), from `evidence status` → `last_run`.
-    public struct Run: Equatable {
-        public var status: String
-        public var parts: Int
-        public var tokens: Int
-        public var usd: Double?
-        public var estUSD: Double?
-        public var pctBefore: Double?
-        public var pctAfter: Double?
-        public var seconds: Double?
-        public var ceilingKind: String
-        public var ceilingValue: Double?
-        public var error: String
-        public init(status: String, parts: Int = 0, tokens: Int = 0, usd: Double? = nil, estUSD: Double? = nil, pctBefore: Double? = nil,
-                    pctAfter: Double? = nil, seconds: Double? = nil, ceilingKind: String = "", ceilingValue: Double? = nil, error: String = "") {
-            self.status = status; self.parts = parts; self.tokens = tokens; self.usd = usd; self.estUSD = estUSD
-            self.pctBefore = pctBefore; self.pctAfter = pctAfter; self.seconds = seconds
-            self.ceilingKind = ceilingKind; self.ceilingValue = ceilingValue; self.error = error
-        }
-
-        public static func parse(_ o: Any?) -> Run? {
-            guard let d = o as? [String: Any], let st = d["status"] as? String else { return nil }
-            func n(_ k: String) -> Double? { (d[k] as? NSNumber)?.doubleValue }
-            let tokens = Int((n("in_tokens") ?? 0) + (n("cached_tokens") ?? 0) + (n("out_tokens") ?? 0))
-            return Run(status: st, parts: Int(n("segments_done") ?? 0), tokens: tokens, usd: n("usd"), estUSD: n("est_usd"),
-                       pctBefore: n("pct_before"), pctAfter: n("pct_after"), seconds: n("seconds"),
-                       ceilingKind: (d["ceiling_kind"] as? String) ?? "", ceilingValue: n("ceiling_value"), error: (d["error"] as? String) ?? "")
-        }
-    }
-
     public static func money(_ v: Double) -> String { String(format: "$%.2f", v) }
 
-    public static func tokens(_ n: Int) -> String {
-        n >= 100_000 ? String(format: "%.1fM", Double(n) / 1e6) : n >= 1000 ? String(format: "%.0fK", Double(n) / 1e3) : "\(n)"   // "0.9M", spec 10
+    /// "40%"; under 1, one decimal ("0.4%"), so a small use never reads as 0.
+    public static func percent(_ v: Double) -> String {
+        v > 0 && v < 1 ? String(format: "%.1f%%", v) : String(format: "%.0f%%", v)
     }
 
-    /// "$0.15 to $0.19", "5% to 6%", "30 to 120 minutes"; one number when both ends round the same.
-    public static func range(_ e: Estimate) -> Line {
-        switch e.unit {
-        case .usd:
-            let a = money(e.typical), b = money(e.cap)
-            return a == b ? Line("mem.range.usd.one", ["v": a]) : Line("mem.range.usd", ["from": a, "to": b])
-        case .pct:
-            let a = String(format: "%.0f%%", e.typical), b = String(format: "%.0f%%", e.cap)
-            return a == b ? Line("mem.range.pct.one", ["v": a]) : Line("mem.range.pct", ["from": a, "to": b])
-        case .min:
-            let a = String(format: "%.0f", e.typical), b = String(format: "%.0f", e.cap)
-            return a == b ? Line("mem.range.min.one", ["v": a]) : Line("mem.range.min", ["from": a, "to": b])
+    /// Today's AI use of project memory, every project and AI together (`evidence status` > `today`).
+    public struct Today: Equatable {
+        public var usd: Double
+        public var pct: Double
+        public var minutes: Double
+        public var share: Double
+        public init(usd: Double = 0, pct: Double = 0, minutes: Double = 0, share: Double = 0) {
+            self.usd = usd; self.pct = pct; self.minutes = minutes; self.share = share
+        }
+
+        public static func parse(_ o: Any?) -> Today? {
+            guard let d = o as? [String: Any] else { return nil }
+            func n(_ k: String) -> Double { (d[k] as? NSNumber)?.doubleValue ?? 0 }
+            return Today(usd: n("usd"), pct: n("pct"), minutes: n("minutes"), share: n("share"))
         }
     }
 
-    /// A line with a range inside it: the app renders `range` first and passes it as the variable "range".
-    public struct Ranged: Equatable {
-        public var line: Line
-        public var range: Line?
-        public init(_ line: Line, range: Line? = nil) { self.line = line; self.range = range }
+    /// "today 1% of your limit", "today $0.02", "today only the model on this Mac", "no AI used today", or that the
+    /// allowance is used. `unit` is the unit of the AI that reads documents.
+    public static func today(_ t: Today?, unit: Unit) -> Line {
+        guard let t = t, t.share > 0 || t.usd > 0 || t.pct > 0 || t.minutes > 0 else { return Line("mem.today.none") }
+        if t.share >= 1 { return Line("mem.today.full") }
+        switch unit {
+        case .pct where t.pct > 0: return Line("mem.today.pct", ["v": percent(t.pct)])
+        case .usd where t.usd > 0: return Line("mem.today.usd", ["v": money(t.usd)])
+        case .min where t.minutes > 0: return Line("mem.today.local")
+        default: break
+        }
+        // spent today on another AI than the one chosen now: said in the unit actually spent
+        if t.pct > 0 { return Line("mem.today.pct", ["v": percent(t.pct)]) }
+        if t.usd > 0 { return Line("mem.today.usd", ["v": money(t.usd)]) }
+        return Line("mem.today.local")
     }
 
-    /// The one plain line where the flag is turned on (owner decision 24.11, option b): project text goes to the
-    /// chosen AI provider for indexing, and the estimated first-index cost (or that it is not available yet).
-    public static func consent(provider: String, local: Bool, estimate: Estimate?) -> Ranged {
-        if local { return Ranged(Line("mem.consent.local")) }
-        guard let e = estimate else { return Ranged(Line("mem.consent.noEstimate", ["provider": provider])) }
-        return Ranged(Line("mem.consent", ["provider": provider]), range: range(e))
+    /// The one line under the switch; the app renders `today` and passes it as the variable "today".
+    public static func summary(on: Bool, upToDate: Int, total: Int, today: Line) -> (line: Line, today: Line?) {
+        guard on else { return (Line("mem.line.off"), nil) }
+        return (Line("mem.line.on", ["done": String(upToDate), "total": String(total)]), today)
     }
 
-    /// Before the next pass: "Next pass: about N parts, about $X to $Y." or "Next pass: N parts. The cost estimate is
-    /// not available yet."
-    public static func before(pending: Int, estimate: Estimate?) -> Ranged {
-        guard let e = estimate else { return Ranged(Line("mem.before.noEstimate", ["parts": "\(pending)"])) }
-        return Ranged(Line("mem.before", ["parts": "\(e.parts > 0 ? e.parts : pending)"]), range: range(e))
+    /// Up to date: updated at least once, no update runs, the last one did not fail, and no folder change waits.
+    public static func upToDate(lastPass: Date?, lastChange: Date?, running: Bool, failed: Bool = false) -> Bool {
+        guard let lp = lastPass, !running, !failed else { return false }
+        return lastChange.map { $0 <= lp } ?? true
     }
 
-    /// After a pass, from its `run` row: what it did and cost against the estimate, or why it stopped.
-    public static func after(_ r: Run) -> Line {
-        switch r.status {
-        case "paused_call": return Line("mem.after.pausedCall")
-        case "off": return Line("mem.after.off")
-        case "failed": return Line("mem.after.failed")
+    /// A project's own line: its progress while it updates, else when it was updated or that changes wait.
+    public static func project(running: Bool, progress: Double?, lastPass: String?, waiting: Bool) -> Line {
+        if running { return Line("mem.p.updating", ["pct": percent((progress ?? 0) * 100)]) }
+        guard let when = lastPass else { return Line("mem.p.none") }
+        return waiting ? Line("mem.p.waiting") : Line("mem.p.ready", ["when": when])
+    }
+
+    /// A stop older than this is no longer shown (reads happen only before preparations, so it would stay for days).
+    public static let problemFor: TimeInterval = 24 * 3600
+
+    /// What went wrong, in plain words: the last update did not finish (`updateFailed`), or the last document read
+    /// (`evidence status` > `last_extract`, with `ended_at`) stopped. The engine's own error text is never shown. The
+    /// allowance line only on the day it was used up, the call line only for 2 hours, any other only for a day; a
+    /// read without an end time shows nothing. Nil when all is well.
+    public static func problem(lastExtract: [String: Any]?, updateFailed: Bool, now: Date = Date(),
+                               calendar: Calendar = .current) -> Line? {
+        if updateFailed { return Line("mem.err.update") }
+        guard let r = lastExtract, let st = r["status"] as? String,
+              let ended = (r["ended_at"] as? String).flatMap({ ISO8601DateFormatter().date(from: $0) }),
+              now.timeIntervalSince(ended) < problemFor else { return nil }
+        let err = (r["error"] as? String) ?? ""
+        switch st {
+        case "failed": return Line("mem.err.read")
         case "ceiling":
-            let unit = r.ceilingKind.contains("pct") ? Unit.pct : r.ceilingKind.contains("min") ? Unit.min : Unit.usd
-            let v = r.ceilingValue.map { unit == .usd ? money($0) : unit == .pct ? String(format: "%.0f%%", $0) : String(format: "%.0f", $0) } ?? ""
-            let day = r.ceilingKind.contains("day")
-            return Line(day ? "mem.after.ceilingDay" : "mem.after.ceiling", ["v": v])
-        default:
-            var vars = ["parts": "\(r.parts)", "tokens": tokens(r.tokens)]
-            if let u = r.usd {
-                vars["cost"] = money(u)
-                if let e = r.estUSD { vars["est"] = money(e); return Line("mem.after.doneEst", vars) }
-                return Line("mem.after.doneCost", vars)
-            }
-            if let a = r.pctAfter, let b = r.pctBefore { vars["cost"] = String(format: "%.0f%%", max(0, a - b)); return Line("mem.after.donePct", vars) }
-            return Line("mem.after.done", vars)
+            if err == "daily_allowance" { return calendar.isDate(ended, inSameDayAs: now) ? Line("mem.err.allowance") : nil }
+            return Line("mem.err.limit")        // the plan's own limit nearly used, or a provider's monthly limit
+        case "paused_call": return now.timeIntervalSince(ended) < 2 * 3600 ? Line("mem.err.call") : nil
+        case "off":
+            if err.contains("model on this Mac") { return Line("mem.err.local") }
+            if err.contains("no route") { return Line("mem.err.noAI") }
+            if err.contains("no price") { return Line("mem.err.read") }
+            return nil              // AI reading turned off by the PM: not a problem
+        default: return nil
         }
+    }
+
+    /// Which AI reads a meeting's documents, in plain words (the privacy line).
+    public static func who(route: String) -> Line {
+        route == "local" ? Line("mem.ai.local") : Line("mem.ai.who", ["provider": provider(route: route)])
     }
 }
