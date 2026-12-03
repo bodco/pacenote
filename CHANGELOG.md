@@ -33,6 +33,14 @@ Pacenote. Earlier versions are described in the commit messages and in
   (`logs/app.log` `stall:`, `logs/index.log` `gentle:`). Not measured yet: the owner's Mac numbers (stalls, app CPU,
   the server's CPU during a pass) and a live line's latency in the background band; they are added to this entry after
   a pass runs with this build.
+- **The search index no longer lives in your project folders (PB-168).** The project search index (`lt index`, the
+  background indexing in the app and during calls) used to sit in `<project>/.livetips-index/`, 26 to 51 MB per
+  project, so Google Drive kept uploading files you never made. It now lives in
+  `~/Library/Application Support/LiveTips/index/` (one folder per project, shared by every Pacenote build on this
+  Mac). Nothing to do: until a project is indexed again, Pacenote reads the old `.livetips-index/`, and the first
+  update reuses its vectors, so unchanged files are not embedded again. The old folders are never written or deleted;
+  once your projects show "Updated" in the app you can remove them. Moving a project folder builds its index once more.
+
 - **Live tips: the "moved on" rule now checks meaning, not only words (PB-139).** The rule that hides a late tip
   when the talk has moved to another topic (still off by default, `rules/diet.yaml > moved_on`) used to treat the same
   subject in other words ("Let us talk about money" after a pricing tip) as a new topic. Now, before it hides a tip,

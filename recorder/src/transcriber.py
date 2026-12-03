@@ -143,7 +143,7 @@ DEFAULTS = {
     # 0.9.6 (05.11 internal daily: a Spring line at 0.63, 0.19 over the floor, was dropped because the window was 0.592):
     # one of their lines at fact_min and this far above the noise floor holds the topic at once, like a strong window.
     "semantic_line_strong": 0.18,
-    "index_enabled": True,      # keep <project>/.livetips-index fresh in the background during calls
+    "index_enabled": True,      # keep the project index fresh in the background during calls
     "index_extra": [],          # extra folders to index (e.g. a workspace _notion mirror)
     "index_live_max_chunks": 1500,  # at most this many chunks embedded per call (pre-index with `lt index`)
     "index_batch": 4,           # chunks per embedding request while recording
@@ -6163,7 +6163,7 @@ def main() -> int:
             log(f"sos: {e!r}")
 
     def index_loop() -> None:
-        """Keep <project>/.livetips-index fresh during the call: only new or changed files, newest
+        """Keep the project index (semantic.index_dir) fresh during the call: only new or changed files, newest
         first, small batches, only while the ASR queue is empty, with pauses (Whisper comes first).
         The lock in the index folder keeps it from writing at the same time as `lt index`."""
         client = SEM.client_from_cfg(cfg, timeout=30.0, cache_size=8)

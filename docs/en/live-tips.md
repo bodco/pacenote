@@ -752,13 +752,16 @@ admin history take?" finds the fact "Admin audit logs: 16 h".
 - **The project index.** `lt index "<project folder>"` embeds the project's text files
   (`.md`, `.txt`, `.csv`, small `.json`), including the local Notion mirror (`_notion/`, made by
   [`notion-mirror`](../../notion-mirror/README.md)),
-  into `<project>/.livetips-index/`. It is incremental (only new or changed files; in a changed or
+  into Pacenote's own folder on this Mac (`~/Library/Application Support/LiveTips/index/<folder name>-<code>/`),
+  never into the project folder, so Google Drive or another sync app does not upload it. It is incremental (only new or changed files; in a changed or
   moved file only the chunks whose text changed are embedded again, the rest keep their vectors) and
   during a call the recorder indexes fresh files in the background, only while transcription
   is idle. Skipped: `.git`, `repos/`, archives, binaries, files over 2 MB, call artefacts
   (only transcripts are indexed) and anything that looks like a secret (`secrets` folders,
-  `.env`, names with password, token, credential or API key). Add `.livetips-index/` to
-  `.gitignore`.
+  `.env`, names with password, token, credential or API key). Older versions kept the index in
+  `<project>/.livetips-index/`: Pacenote still reads it until the new index is built (unchanged files are not
+  embedded again), never writes to it and never deletes it. Once the project has been indexed again you can remove
+  `.livetips-index/` from your project folders yourself. Moving a project folder builds its index once more.
 - **Per project, not the whole work folder.** One index per project keeps clients apart (a
   snippet from another client's folder must never surface on a call), stays small enough to
   build in minutes instead of hours, and keeps the hits precise. A shared folder can be added
@@ -1096,9 +1099,9 @@ codes (14.1z10, PB-93). The AI's written reasons always stay on this Mac.
   Tell participants, follow your company's and the client's rules, and do not use the layer
   where you may not. Delete a person from `voices/voices.json` when asked; delete the folder to
   forget everyone. Never put `voices/` in a repository.
-- The semantic index (`.livetips-index/`) and its logs are local files in the project folder;
-  the recorder talks only to Ollama on `127.0.0.1`. Secrets are excluded from the index;
-  keep the index out of git.
+- The semantic index is a local file set in `~/Library/Application Support/LiveTips/index/`, outside the project
+  folder (older versions used `<project>/.livetips-index/`, which you can remove); its log is in the app's `logs/`.
+  The recorder talks only to Ollama on `127.0.0.1`. Secrets are excluded from the index.
 - Tell participants you are keeping a transcript, as with any note taker. Consent rules
   differ by country and by client contract.
 

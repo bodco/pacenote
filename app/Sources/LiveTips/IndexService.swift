@@ -4,13 +4,14 @@ import Foundation
 import IOKit.ps
 import LiveTipsCore
 
-/// Keeps each project's search index (<project>/.livetips-index) fresh (M1 step 6).
+/// Keeps each project's search index fresh (M1 step 6). PB-168: the index lives under Application Support
+/// (IndexLocation.dir, <support>/index/<key>), never in the project folder; an old <project>/.livetips-index is only read.
 /// - FSEvents watch the project folders (and their extra folders); a changed project is reindexed
 ///   after 60 s of quiet with `lt index <root>` (incremental: only new or changed files).
 /// - Never during a call: the indexer is paused (SIGSTOP) while the recorder runs, so Whisper and the
 ///   tips engine keep the CPU, and continues (SIGCONT) after the call.
 /// - One writer at a time per project: `lt index` and the recorder take the flock on
-///   <root>/.livetips-index/lock (semantic.IndexLock), so the app, the recorder and the Cowork skill
+///   <support>/index/<key>/lock (semantic.IndexLock), so the app, the recorder and the Cowork skill
 ///   never write the same index at once (the second one waits up to 2 min, then reports busy).
 /// - 0.9.6: only on mains power. On battery nothing starts, and a running `lt index` gets SIGTERM: it
 ///   commits what it already embedded and the project runs again once the Mac is plugged in
@@ -57,8 +58,7 @@ final class IndexService: @unchecked Sendable {
         var r: [String: [String]] = [:]
         for p in projects where p.index.enabled && !p.root.isEmpty && FileManager.default.fileExists(atPath: p.root) {
             r[p.root] = [p.root] + p.index.extra.filter { FileManager.default.fileExists(atPath: $0) }
-            let idx = (p.root as NSString).appendingPathComponent(".livetips-index")
-            if !FileManager.default.fileExists(atPath: idx) { forced.insert(p.root) }
+            if !IndexLocation.exists(support: IndexLocation.support(buildSupport: AppPaths.support), root: p.root) { forced.insert(p.root) }   // PB-168
         }
         if r != roots {
             roots = r

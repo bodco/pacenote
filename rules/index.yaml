@@ -1,7 +1,10 @@
-# Project index (<project_root>/.livetips-index/), format version 1. One index per project, never
-# one for the whole work folder. Skill (lt index / lt search) and app read and write the same index.
+# Project index, format version 1. One index per project, never one for the whole work folder. Skill
+# (lt index / lt search) and app read and write the same index. PB-168: it lives under Application Support
+# (<support>/index/<folder name>-<12 hex of sha256 of the real path>), never in the project folder; an old
+# <project_root>/.livetips-index/ is only read until the new index exists, never written or deleted.
 schema_version: 1
-dir: .livetips-index
+dir: "<support>/index/<key>"
+legacy_dir: .livetips-index
 format_version: 1
 files: {vectors: "*.npy (float16, L2-normalised)", meta: meta.jsonl, manifest: manifest.json}
 text_ext: [.md, .txt, .csv, .json]

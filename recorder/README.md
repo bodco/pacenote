@@ -138,7 +138,10 @@ What the index holds: `.md`, `.txt`, `.csv` (first 30 rows) and small `.json` fi
 folder, its `_notion/` mirror and `--extra` folders, in chunks of about 1000 characters split at
 headings and paragraphs. Skipped: `.git`, `node_modules`, `repos/`, `_archived/`, call artefacts in
 `live/` (only the transcripts are indexed), `*.timing*`, binaries and files over 2 MB. It lives in
-`<project>/.livetips-index/` (float16 vectors, `meta-*.jsonl`, `manifest.json`); add it to `.gitignore`.
+`~/Library/Application Support/LiveTips/index/<folder name>-<12 hex of the path hash>/` (float16 vectors,
+`meta-*.jsonl`, `manifest.json`; shared by every Pacenote build on this Mac; `$LT_SUPPORT_DIR` replaces the support folder), never in the project
+folder. An old
+`<project>/.livetips-index/` is read until the new index exists, never written or deleted; it can be removed.
 Updates are incremental (mtime + size) and atomic, and a lock keeps the recorder and `lt index` from
 writing at the same time.
 

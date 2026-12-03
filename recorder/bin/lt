@@ -25,7 +25,9 @@ re-enacting a page of prose. Runs inside device_bash (Linux VM) or on the Mac it
   lt speakers <transcript>  JSON: the speaker mapping of a call (S2 -> name or "Speaker 2", seconds,
                             merges, per-line fixes) and lines per speaker
   lt index <project_root> [--extra <dir>]... [--rebuild] [--url <ollama url>]
-                            build or update the semantic project index <project_root>/.livetips-index
+                            build or update the semantic project index (kept under Application
+                            Support/LiveTips/index, never in the project folder; an old
+                            <project_root>/.livetips-index is read until then and can be removed)
                             (local Ollama, bge-m3): .md/.txt/.csv/.json incl. the _notion/ mirror,
                             incremental by mtime + size; run it on the Mac before calls
   lt search "<query>" --root <project_root> [-k 5] [--json] [--url <ollama url>]

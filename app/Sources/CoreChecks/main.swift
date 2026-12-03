@@ -8858,5 +8858,6 @@ func gentleIndexPB166() {
            && y.contains("log_every_s: \(Int(G.logEvery))"), "PB-166: budget as in rules/index.yaml")
 }
 
+indexLocationPB168()
 print("core checks: \(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)
