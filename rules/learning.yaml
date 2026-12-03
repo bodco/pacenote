@@ -12,7 +12,7 @@ logged:
   cards: card and On me corrections in the tips window (kinds as before)
   deal_edit: 0.8.6+ a qualification criterion of the Deal tab or the call page's Sales section changed by the PM (state, text)
   call_page_edit: an item of the call page edited, moved, re-owned, re-dated, deleted or added (rules/commitments.yaml > edit)
-  tip_rating: 0.9.4 a card rated in the tips window (green check used, amber wave partly = fine but off the point, red cross not_useful) with one-click reason chips (PB-124: wrong_fact, late = too late, too_long, off_topic = not relevant, not_for_client; not_now only in older records) and an optional comment
+  tip_rating: 0.9.4 a card rated in the tips window (green check used, amber wave partly = fine but off the point, red cross not_useful) with one-click reason chips (PB-124 codes wrong_fact, late = too late, too_long, off_topic = not relevant, not_for_client; not_now only in older records) and an optional comment
   speakers_merge: 0.9.4 two voice library entries merged, with the name kept
 signals:
   followup_instruction: the instruction text
