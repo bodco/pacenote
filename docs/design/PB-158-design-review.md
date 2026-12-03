@@ -2,7 +2,9 @@
 
 ## Screenshots
 
-Re-checked again at HEAD f360ea5 (2026-12-03): shots directory unchanged, still only `gate-release-0282-shots/`. Earlier check at 5f397ab (fix round 3 added the Settings > Project memory shot set to the gate code). The gate has not yet run it: no PB-158 folder exists in the shots directory, so there is still nothing to judge.
+Re-checked once more at HEAD 6567f41 (2026-12-03): same result, only `gate-release-0282-shots/` (tips window PNGs), no PB-158 folder.
+
+Re-checked at HEAD f360ea5 (2026-12-03): shots directory unchanged, still only `gate-release-0282-shots/`. Earlier check at 5f397ab (fix round 3 added the Settings > Project memory shot set to the gate code). The gate has not yet run it: no PB-158 folder exists in the shots directory, so there is still nothing to judge.
 
 Not judged. The only gate folder under `~/code/Bodco/Pacenote/private/team/shots/` is `gate-release-0282-shots/` (a release gate, tips window only: live, ready, empty, compact, speakers). It has no Settings > Project memory screen and no PB-158 gate folder. Those PNGs say nothing about this change, so every visual state of the settings block is unverified.
 
