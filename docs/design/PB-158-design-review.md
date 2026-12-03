@@ -42,3 +42,20 @@ Verdict: CHANGES
 
 Blocking:
 1. The gate has produced no screenshot of Settings > Project memory for PB-158. The shot set now exists in code (fix round 3); run the gate so it writes the PNGs (EN and UK, light and dark, narrow, 0 projects, a long project name, the inline delete confirm, the engine-missing line, the large-store line), then re-run this review. If it shows no problems, the verdict becomes PASS. Code-level checks of the owner rules are clean, so this is the only blocker.
+
+## Dev note, fix round 7: why the shots never appear
+
+The blocker above cannot be closed from the branch.
+
+- `gate.steps_for_diff` plans `appshots` for this diff, because `EvidenceSettingsView.swift` is a view under `app/Sources/LiveTips/`.
+- `night.py` (lines 245-246) then removes `webshots` and `appshots` unless the task has `shots: true` (L37: screenshot steps only before a release).
+- Nothing in the dispatcher sets `shots` for PB-158, and `plan.json` has no such flag for it.
+- None of the PB-158 gate run files in `private/team/runs/` has an `appshots` step, and `private/team/shots/` has no PB-158 folder.
+- Dev may not bundle or start the app (L33), so the PNGs can only come from the harness.
+
+The shot set has been in code since fix round 3: `SheetShotsMemory.swift`, 9 scenes, prefix `settings-memory`. It has never been rendered.
+
+PB-158 is `core: true`, so under L39 this stays a blocker. A design step re-run on the same commit hits the same wall. The task should be Blocked (harness), Role now = Tech lead. Options for the orchestrator:
+
+1. Recommended: a one-off harness job that calls `appshots.bundle` and then `appshots.render(exe, '--render-sheet-shots', dir, env_extra={'LT_SHEETSHOTS_ONLY': 'settings-memory'})`. A plain `shots: true` gate cannot be narrowed this way, because `gate.run` passes no `env_extra` and always runs the `--shots` window pass first. L37 limits screenshots to release time because they used to open the app on the owner's screen. `appshots.py` says both modes now draw offscreen into bitmaps, so this needs an explicit exception to L37.
+2. Take the visual check to the release gate (`RELEASE` already includes `appshots`). The design review then stays open until release.
