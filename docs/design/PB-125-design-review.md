@@ -27,5 +27,8 @@ Tips window live, Ready, Ended; widths above 760, 600 and 420 px; light and dark
 ## Re-check 2026-12-03
 `private/team/shots/` still has no folder or PNG for PB-125 (only other tasks' gates, e.g. gate-PB-158-shots, which predate this change and cannot show it). Findings above unchanged.
 
+## Re-check (third pass, 2026-12-03)
+Searched `private/team/` for any `*PB-125*` folder or PNG: none. The only gate folder in `shots/` is gate-PB-158-shots, which predates this change and does not show it. Findings unchanged; the visual check stays on the pre-release list.
+
 ## Verdict
 PASS at code level (approvable for QA and merge). No owner-rule violation found: no new buttons, no red, no NSAlert, no new strings, labels in EN and UK. The visual result is deferred to the pre-release screenshot check list above (L37) and is not verified here.
