@@ -3,6 +3,13 @@
 Pacenote. Earlier versions are described in the commit messages and in
 [docs/en/live-tips.md](docs/en/live-tips.md), section 14.
 
+## Unreleased
+
+- **Update notes show in the update window again (release tooling).** Every appcast since 0.16.0 had an empty description:
+  the pattern for the CHANGELOG header ran across lines, so the section it found was always empty. The header now ends at
+  its own line, `--max-items` sets how many items go in, and `--notes-link none` leaves the GitHub link out so Sparkle shows
+  the notes themselves (used for a white-label line whose notes are not on GitHub). Test: `tools/tests/test_make_appcast.py`.
+
 ## 0.28.2 (2026-12-03)
 
 - **Project memory no longer starts a missing engine on every trigger (PB-165).** After the app folder moved (from

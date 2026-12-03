@@ -19,10 +19,12 @@ import sys
 NS = "http://www.andymatuschak.org/xml-namespaces/sparkle"
 
 
-def notes_html(changelog: str, version: str) -> str:
-    """The CHANGELOG section `## <version> (...)` (or `## Unreleased`) as <ul><li>…</li></ul>."""
+def notes_html(changelog: str, version: str, max_items: int = 12) -> str:
+    """The CHANGELOG section `## <version> (...)` (or `## Unreleased`) as <ul><li>…</li></ul>, one item per bullet
+    (its first line). 03.12: the header used to match with `.` across lines (re.S), so the section was always empty and
+    every appcast since 0.16.0 had an empty description; the header now ends at its own line."""
     text = open(changelog, encoding="utf-8").read()
-    m = re.search(r"^## (?:" + re.escape(version) + r"\b.*|Unreleased)\s*$(.*?)(?=^## |\Z)", text, re.M | re.S)
+    m = re.search(r"^## (?:" + re.escape(version) + r"\b[^\n]*|Unreleased)[ \t]*$(.*?)(?=^## |\Z)", text, re.M | re.S)
     if not m:
         return ""
     items = []
@@ -30,13 +32,14 @@ def notes_html(changelog: str, version: str) -> str:
         line = line.strip()
         if line.startswith(("- ", "* ")):
             items.append(html.escape(re.sub(r"\*\*|`", "", line[2:]).strip()))
-    return "<ul>" + "".join(f"<li>{i}</li>" for i in items[:12]) + "</ul>" if items else ""
+    return "<ul>" + "".join(f"<li>{i}</li>" for i in items[:max_items]) + "</ul>" if items else ""
 
 
 def item_xml(a) -> str:
     length = os.path.getsize(a.dmg)
     date = email.utils.formatdate(usegmt=True)
-    desc = notes_html(a.notes, a.version) if a.notes else ""
+    desc = notes_html(a.notes, a.version, a.max_items) if a.notes else ""
+    link = "" if a.notes_link == "none" else (a.notes_link or f"https://github.com/bodco/live-tips/releases/tag/v{a.version}")
     return (
         "    <item>\n"
         f"      <title>Pacenote {html.escape(a.version)}</title>\n"
@@ -44,8 +47,8 @@ def item_xml(a) -> str:
         f"      <sparkle:version>{html.escape(a.build)}</sparkle:version>\n"
         f"      <sparkle:shortVersionString>{html.escape(a.version)}</sparkle:shortVersionString>\n"
         "      <sparkle:minimumSystemVersion>14.4</sparkle:minimumSystemVersion>\n"
-        f"      <sparkle:releaseNotesLink>https://github.com/bodco/live-tips/releases/tag/v{html.escape(a.version)}</sparkle:releaseNotesLink>\n"
-        f"      <description><![CDATA[{desc}]]></description>\n"
+        + (f"      <sparkle:releaseNotesLink>{html.escape(link)}</sparkle:releaseNotesLink>\n" if link else "")
+        +        f"      <description><![CDATA[{desc}]]></description>\n"
         f'      <enclosure url="{html.escape(a.url)}" length="{length}" type="application/octet-stream" '
         f'sparkle:edSignature="{html.escape(a.signature)}"/>\n'
         "    </item>\n"
@@ -58,6 +61,9 @@ def main() -> int:
         p.add_argument("--" + k, required=True)
     p.add_argument("--notes", help="CHANGELOG.md")
     p.add_argument("--keep", help="an existing appcast whose items stay below the new one")
+    p.add_argument("--notes-link", help="release notes page; default the GitHub release; none: no link, so Sparkle shows "
+                   "the description (a line whose notes are not on GitHub, e.g. a white-label build)")
+    p.add_argument("--max-items", type=int, default=12, help="most notes items in the description")
     a = p.parse_args()
     if not re.fullmatch(r"[A-Za-z0-9+/=]{40,}", a.signature):
         print("signature: expected the base64 edSignature from sign_update", file=sys.stderr)
