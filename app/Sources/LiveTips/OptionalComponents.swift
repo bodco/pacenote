@@ -38,8 +38,7 @@ final class OptionalComponents: ObservableObject {
     }
 
     var duringCall: Bool {
-        let st = EngineStatus.load(path: CallEngine.shared.statusPath)
-        return CallEngine.shared.isRunning || ["recording", "standby", "loading_model"].contains(st.state)
+        LiveStatusStore.shared.isLive
     }
 
     func state(_ id: String) -> State {
@@ -51,7 +50,7 @@ final class OptionalComponents: ObservableObject {
             if llm.pulling != nil { return .installing(llm.progress) }
             let model = LocalLLM.model
             if llm.models.contains(model) { return .installed(model) }
-            if LocalLLM.onDisk(model) { return .installed(llm.running ? model : L("comp.startToUse")) }
+            if llm.downloadedModels.contains(model) { return .installed(llm.running ? model : L("comp.startToUse")) }
             return llm.failedPull == model ? .failed(llm.note) : .missing
         default: return states[id] ?? .unknown
         }

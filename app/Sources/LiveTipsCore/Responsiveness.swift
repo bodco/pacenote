@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 // PB-99 (owner 25.11, "a click shows nothing for a moment, so I click again"): the pure parts of the app's
@@ -28,6 +29,32 @@ public enum StallMeter {
 
     /// The app.log line of one stall; `screen` is the last screen shown (never a call title or a name).
     public static func line(ms: Int, screen: String) -> String { "stall: main thread busy \(ms) ms (screen \(screen))" }
+
+    /// Review round 10 (acceptance 6): one line a minute while the watch runs, so a window with no stall line is told
+    /// apart from a window where the app did not run (tools/stall_report.py --rest needs one for every minute).
+    public static let heartbeatEvery: TimeInterval = 60
+    public static func heartbeatLine(longestMs: Int, screen: String) -> String {
+        "watch: alive, longest wait \(longestMs) ms (screen \(screen))"
+    }
+    /// Whether a heartbeat is due at `now` (seconds, monotonic) after the last one at `last`.
+    public static func heartbeatDue(last: TimeInterval, now: TimeInterval) -> Bool { now - last >= heartbeatEvery }
+}
+
+/// PB-164 (fix round 8, acceptance 6): one call page switch, from the click that changed the screen to the moment the
+/// page shows its call's data, as one app.log line ("call page: switch 84 ms"). No title, file or name in it.
+public enum SwitchTiming {
+    /// The switch time in milliseconds. `changed`: when the screen changed; `appeared`: when the page appeared (used
+    /// when the change is older than `window`, e.g. a page reopened by a reload); `shown`: when its data was shown.
+    public static func ms(changed: TimeInterval, appeared: TimeInterval, shown: TimeInterval, window: TimeInterval = 5) -> Int {
+        let start = (appeared - changed) >= 0 && (appeared - changed) <= window ? changed : appeared
+        return max(0, Int(((shown - start) * 1000).rounded()))
+    }
+    public static func line(ms: Int, cached: Bool) -> String { "call page: switch \(ms) ms" + (cached ? " (cached)" : "") }
+    /// The app.log line back to its milliseconds (tools/stall_report.py reads the same shape).
+    public static func parse(_ line: String) -> Int? {
+        guard let r = line.range(of: "call page: switch ") else { return nil }
+        return Int(line[r.upperBound...].prefix { $0.isNumber })
+    }
 }
 
 /// A completion that runs once: the first `fire` calls it, later ones do nothing. Used on one thread (the main thread)
@@ -43,5 +70,208 @@ public final class PrepDoneOnce {
         let a = action
         action = nil
         a?()
+    }
+}
+
+/// PB-164: nanosecond file metadata stamp for cache invalidation (modification time, size, inode).
+public struct FileStamp: Equatable, Sendable {
+    public let mtimeSec: Int
+    public let mtimeNsec: Int
+    public let size: Int64
+    public let inode: UInt64
+
+    public init(mtimeSec: Int, mtimeNsec: Int, size: Int64, inode: UInt64) {
+        self.mtimeSec = mtimeSec
+        self.mtimeNsec = mtimeNsec
+        self.size = size
+        self.inode = inode
+    }
+
+    public static func of(path: String) -> FileStamp? {
+        if case .stamp(let s) = probe(path: path) { return s }
+        return nil
+    }
+
+    /// PB-164 (fix round 4): `missing` only when the file (or its folder) is not there; any other stat error is
+    /// `failed`, so a cache keeps its last good copy instead of taking the defaults.
+    public enum Probe: Equatable { case missing, failed, stamp(FileStamp) }
+
+    public static func probe(path: String) -> Probe {
+        var st = stat()
+        guard stat(path, &st) == 0 else { return errno == ENOENT || errno == ENOTDIR ? .missing : .failed }
+        return .stamp(FileStamp(mtimeSec: st.st_mtimespec.tv_sec, mtimeNsec: st.st_mtimespec.tv_nsec,
+                                size: st.st_size, inode: st.st_ino))
+    }
+}
+
+/// PB-164: whether a call is live is computed once per timer tick and reused across all upcoming meetings.
+public enum CallLiveState {
+    public static let liveStates: Set<String> = ["recording", "standby", "loading_model"]
+
+    public static func isLive(engineRunning: Bool, statusState: String) -> Bool {
+        engineRunning || liveStates.contains(statusState)
+    }
+
+    /// Matches one upcoming call against the live call using only in-memory values (no disk reads).
+    public static func matchesLive(callLive: Bool, engineCallID: UUID?, engineEventID: String?, engineTitleKey: String,
+                                   itemID: UUID, itemEventID: String?, itemTitleKey: String,
+                                   itemDate: Date, now: Date) -> Bool {
+        guard callLive else { return false }
+        if engineCallID == itemID { return true }
+        if let a = itemEventID, let b = engineEventID { return a == b }
+        return !engineTitleKey.isEmpty && engineTitleKey == itemTitleKey && abs(itemDate.timeIntervalSince(now)) < 2 * 3600
+    }
+
+    /// Review round 10, finding 4: a Transcribe run waits while a call runs here. The recorder's own state and a start
+    /// in progress are in memory and count at once (a start's file steps run in the background, so the recorder is not
+    /// running yet while it prepares); the polled status (`polledLive`) adds a recorder this app does not own.
+    public static func blocksTranscribe(engineRunning: Bool, startPending: Bool, polledLive: Bool) -> Bool {
+        engineRunning || startPending || polledLive
+    }
+}
+
+/// Review round 10: keeps the config and project caches current off the main thread, so a main-thread
+/// `AppConfig.load` / `ProjectRegistry.load` is a memory read (`mainServesCache`). Its own serial queue, apart from the
+/// status poll: a slow file there never holds the config back. One refresh at a time; a tick while one runs is skipped.
+public enum ConfigRefresh {
+    private static let queue = DispatchQueue(label: "pacenote.config-refresh", qos: .utility)
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var running = false
+
+    /// Reads both files on the refresh queue (a cache hit when unchanged: one `stat` each). `done` runs on that queue.
+    /// Returns false when a refresh is already running (this one is skipped).
+    @discardableResult
+    public static func refresh(config: URL, projects: URL, done: (@Sendable () -> Void)? = nil) -> Bool {
+        lock.lock()
+        if running { lock.unlock(); return false }
+        running = true
+        lock.unlock()
+        queue.async {
+            _ = AppConfig.load(from: config)
+            _ = ProjectRegistry.load(from: projects)
+            lock.lock(); running = false; lock.unlock()
+            done?()
+        }
+        return true
+    }
+
+    /// The first read at launch, then main-thread loads serve memory from here on.
+    public static func start(config: URL, projects: URL) {
+        _ = AppConfig.load(from: config)
+        _ = ProjectRegistry.load(from: projects)
+        AppConfig.mainServesCache = true
+        ProjectRegistry.mainServesCache = true
+    }
+}
+
+/// The preset Get ready suggests for a call with no remembered setup. PB-164 (fix round 2): `hasEarlierSheet` is
+/// asked only for a sales call and is answered from the preloaded series (read off the main thread).
+public enum SheetPresetRule {
+    public static func suggested(callType: String, title: String, salesActive: Bool,
+                                 hasEarlierSheet: () -> Bool, audience: String) -> String {
+        let t = title.lowercased()
+        if callType == "interview" { return "interview" }
+        if callType == "presentation" { return "internal_presentation" }
+        if t.contains("stand") || t.contains("daily") || t.contains("стендап") { return "standup" }
+        if salesActive { return hasEarlierSheet() ? "repeat_call" : "sales_intro" }
+        if audience == "client" { return "client_sync" }
+        return "blank"
+    }
+}
+
+/// PB-164 (fix round 2): Get ready reads the call's sheet before its window opens; a second plain click on the same
+/// call meanwhile (same model, or the same calendar event as PB-99) is dropped.
+public enum SheetOpening {
+    public static func isPending(id: UUID, event: String?, pending: [UUID: (token: UUID, event: String?)]) -> Bool {
+        if pending[id] != nil { return true }
+        guard let e = event, !e.isEmpty else { return false }
+        return pending.values.contains { $0.event == e }
+    }
+}
+
+/// PB-164 (fix round 2): work that must wait for a first background read (the AI lookups at launch). Callers that
+/// arrive before `open()` are queued and handed back by it; after that `enter` says run now.
+public struct PrimeGate<Waiter> {
+    public private(set) var isOpen = false
+    private var waiters: [Waiter] = []
+    public init() {}
+
+    /// true: open, run it now. false: queued until `open()`.
+    public mutating func enter(_ w: Waiter) -> Bool {
+        if isOpen { return true }
+        waiters.append(w)
+        return false
+    }
+
+    /// Opens the gate and returns the queued waiters in arrival order (once; a second call returns none).
+    public mutating func open() -> [Waiter] {
+        isOpen = true
+        let w = waiters
+        waiters = []
+        return w
+    }
+}
+
+/// PB-164: PrompterController.tick stops doing work when no call is running.
+public enum PrompterTickPolicy {
+    public static func shouldTick(isDemo: Bool, callEnded: Bool, engineRunning: Bool,
+                                  statusState: String?, hasSeenStatus: Bool) -> Bool {
+        if callEnded { return false }
+        if isDemo { return true }
+        if engineRunning { return true }
+        if !hasSeenStatus { return true }
+        return CallLiveState.isLive(engineRunning: false, statusState: statusState ?? "idle")
+    }
+
+    /// PB-164 (fix round 2): after End call a slower timer replaces the live tick while the window stays open.
+    public static let afterCallInterval: TimeInterval = 2
+
+    /// What one after-call tick does: the feeds (last transcript lines, translations, speaker names) every tick;
+    /// the after-call screen every 10 s (5 ticks, the same cadence as before the live tick stopped), only once it is up.
+    /// The after-call timer runs only for a window that is still open (QA: closed windows kept reading files).
+    public static func afterCallRuns(windowClosed: Bool) -> Bool { !windowClosed }
+
+    public static func afterCallStep(tick: Int, afterShown: Bool) -> (drain: Bool, pushAfter: Bool) {
+        (true, afterShown && tick > 0 && tick % 5 == 0)
+    }
+}
+
+/// PB-164 (fix round 7): writes an export (Transcribe > Markdown or Word) whole or not at all; the reason when it
+/// failed, nil when written. Called off the main thread.
+public enum ExportWrite {
+    public static func write(_ data: Data, to url: URL) -> String? {
+        MainThreadIOGuard.check("ExportWrite.write")
+        do { try data.write(to: url, options: .atomic); return nil } catch { return error.localizedDescription }
+    }
+}
+
+/// PB-164: optional main-thread file I/O guard for tests and debug runs (LT_ASSERT_NO_MAIN_IO=1).
+public enum MainThreadIOGuard {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var _enforce = ProcessInfo.processInfo.environment["LT_ASSERT_NO_MAIN_IO"] == "1"
+    nonisolated(unsafe) private static var _onViolation: ((String) -> Void)?
+
+    public static var enforce: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return _enforce }
+        set { lock.lock(); defer { lock.unlock() }; _enforce = newValue }
+    }
+
+    public static var onViolation: ((String) -> Void)? {
+        get { lock.lock(); defer { lock.unlock() }; return _onViolation }
+        set { lock.lock(); defer { lock.unlock() }; _onViolation = newValue }
+    }
+
+    public static func check(_ operation: String) {
+        guard Thread.isMainThread else { return }
+        lock.lock()
+        let active = _enforce
+        let handler = _onViolation
+        lock.unlock()
+        guard active else { return }
+        if let handler {
+            handler(operation)
+        } else {
+            assertionFailure("PB-164 main-thread file I/O: \(operation)")
+        }
     }
 }

@@ -148,20 +148,35 @@ extension EditLog {
 
 /// What the tips window shows right after End call (P7).
 enum AfterCall {
-    @MainActor static func state(file: String) -> [String: Any] {
+    struct DiskData {
+        var outcome: CallOutcome
+        var people: [String]
+        var lessons: Int
+    }
+
+    static func readDisk(file: String) -> DiskData {
+        DiskData(
+            outcome: CallOutcome.read(transcript: file) ?? CallOutcome(),
+            people: peopleOffMain(file),
+            lessons: Learning.standing(EditLog.all(), kinds: ["followup_instruction", "followup_edit"]).count
+        )
+    }
+
+    /// PB-164 (fix round 7): `disk` is always read off the main thread by the caller (no fallback read here).
+    @MainActor static func state(file: String, disk data: DiskData) -> [String: Any] {
         let rec = CallHistory.shared.records.first { $0.file == file }
-        let o = CallOutcome.read(transcript: file) ?? CallOutcome()
+        let o = data.outcome
         let fu = FollowUpModel.of(file)
         let f = CallPageView.fmt("EEEdMMMHHmm")
         var d: [String: Any] = [
             "title": rec?.title ?? CallPageView.title(file),
             "when": rec.map { f.string(from: $0.start) } ?? "",
             "dur": rec?.minutes.map { "\(Int($0.rounded())) " + L("deck.min") } ?? "",
-            "people": people(file).joined(separator: ", "),
+            "people": data.people.joined(separator: ", "),
             "notion": rec?.notionURL ?? "",
             "decisions": o.decisions, "onMe": o.onMe, "open": o.openQuestions,
             "draft": ["subject": fu.subject, "body": fu.body, "busy": fu.busy, "error": fu.error, "instructions": fu.instructions],
-            "lessons": Learning.standing(EditLog.all(), kinds: ["followup_instruction", "followup_edit"]).count
+            "lessons": data.lessons
         ]
         if let r = rec {
             let s = CallPageView.series(of: r)
@@ -178,7 +193,7 @@ enum AfterCall {
     }
 
     /// The other people on the call (the speaker names), for "To ..." and the meta line.
-    @MainActor static func people(_ file: String) -> [String] {
+    static func peopleOffMain(_ file: String) -> [String] {
         let stem = file.hasSuffix(".md") ? String(file.dropLast(3)) : file
         guard let d = FileManager.default.contents(atPath: CallLayout.sidecar(stem, ".speakers.json")),
               let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return [] }
@@ -186,6 +201,7 @@ enum AfterCall {
         for (_, v) in o { if let x = v as? [String: Any], let n = x["name"] as? String, !n.isEmpty, !names.contains(n) { names.append(n) } }
         return names.sorted()
     }
+
 }
 
 extension PrompterController {
@@ -194,9 +210,17 @@ extension PrompterController {
         let file = stem + ".md"
         let fu = FollowUpModel.of(file)
         fu.onChange = { [weak self] in self?.pushAfter() }
-        let st = AfterCall.state(file: file)
-        if let d = try? JSONSerialization.data(withJSONObject: st), let js = String(data: d, encoding: .utf8) {
-            push("window.LiveTips && LiveTips.setAfter(" + js + ")")
+        ioQueue.async { [weak self] in
+            let disk = AfterCall.readDisk(file: file)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    let st = AfterCall.state(file: file, disk: disk)
+                    if let d = try? JSONSerialization.data(withJSONObject: st), let js = String(data: d, encoding: .utf8) {
+                        self.push("window.LiveTips && LiveTips.setAfter(" + js + ")")
+                    }
+                }
+            }
         }
     }
 

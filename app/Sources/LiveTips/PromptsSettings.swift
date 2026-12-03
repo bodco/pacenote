@@ -140,17 +140,26 @@ struct PromptEditor: View {
 /// follow-up of this call, default or the PM's additions of a date (<stem>.prompts.json).
 struct PromptStampLine: View {
     let transcript: String
+    @State private var items: [(id: String, stamp: PromptAdditions.Stamp)] = []
 
     var body: some View {
-        let items = PromptAdditions.stampLine(PromptAdditions.readStamps(transcript: transcript))
-        if !items.isEmpty {
-            Text(L("prompts.stamp.label") + " " + items.map { i in
-                PromptsFile.name(i.id) + ": " + (i.stamp.isDefault ? L("prompts.stamp.default")
-                    : L("prompts.stamp.additions", ["date": PromptsFile.shortDate(i.stamp.date)]))
-            }.joined(separator: " · "))
-            .font(PN.Font.caption).foregroundStyle(PN.C.text3)
-            .textSelection(.enabled)
-            .help(L("prompts.stamp.help"))
+        Group {
+            if !items.isEmpty {
+                Text(L("prompts.stamp.label") + " " + items.map { i in
+                    PromptsFile.name(i.id) + ": " + (i.stamp.isDefault ? L("prompts.stamp.default")
+                        : L("prompts.stamp.additions", ["date": PromptsFile.shortDate(i.stamp.date)]))
+                }.joined(separator: " · "))
+                .font(PN.Font.caption).foregroundStyle(PN.C.text3)
+                .textSelection(.enabled)
+                .help(L("prompts.stamp.help"))
+            }
+        }
+        .task(id: transcript) {
+            let path = transcript
+            let loaded = await Task.detached(priority: .utility) {
+                PromptAdditions.stampLine(PromptAdditions.readStamps(transcript: path))
+            }.value
+            items = loaded
         }
     }
 }

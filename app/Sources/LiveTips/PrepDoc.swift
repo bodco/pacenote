@@ -22,13 +22,31 @@ final class PrepDocWindow {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    /// Cached main-thread-safe brief path lookup (zero FileManager calls).
+    static func cachedPath(for m: StartCallModel) -> String? {
+        if let b = m.prepBase, LiveStatusStore.shared.briefExists[b] == true {
+            return CallLayout.sidecar(b, ".brief.md")
+        }
+        if let p = m.prep, p.matches, let root = m.root {
+            return ((root as NSString).appendingPathComponent("live") as NSString).appendingPathComponent(p.file)
+        }
+        return nil
+    }
+
     /// The brief of a planned or chosen call, if it has been written.
     static func path(for m: StartCallModel) -> String? {
+        briefPath(prepBase: m.prepBase, chosenPath: m.chosenPrepPath, matchedFile: m.prep.flatMap { $0.matches ? $0.file : nil },
+                  root: m.root)
+    }
+
+    /// The same lookup from plain values (review round 10: a call start runs it off the main thread).
+    nonisolated static func briefPath(prepBase: String?, chosenPath: @autoclosure () -> String?, matchedFile: String?,
+                                      root: String?) -> String? {
         let fm = FileManager.default
-        if let b = m.prepBase, fm.fileExists(atPath: CallLayout.sidecar(b, ".brief.md")) { return CallLayout.sidecar(b, ".brief.md") }
-        if let c = m.chosenPrepPath, fm.fileExists(atPath: c) { return c }
-        if let p = m.prep, p.matches, let root = m.root {
-            if let f = CallLayout.prepPath(live: (root as NSString).appendingPathComponent("live"), name: p.file) { return f }
+        if let b = prepBase, fm.fileExists(atPath: CallLayout.sidecar(b, ".brief.md")) { return CallLayout.sidecar(b, ".brief.md") }
+        if let c = chosenPath(), fm.fileExists(atPath: c) { return c }
+        if let f = matchedFile, let root = root {
+            if let p = CallLayout.prepPath(live: (root as NSString).appendingPathComponent("live"), name: f) { return p }
         }
         return nil
     }
@@ -42,6 +60,7 @@ struct PrepDocView: View {
     let title: String
     var background: Color = PN.C.bg       // 0.10.0 (Meeting Sheet, polish): the call page puts it on the white card (PN.C.surface)
     @State private var text = ""
+    @State private var mtime: Date?
     @State private var editingAll = false
     @State private var editLine: Int?
     @State private var lineText = ""
@@ -107,9 +126,8 @@ struct PrepDocView: View {
 
     /// "Prepared 09:40 · for 12:18": the file's time and the call's time from its name (prep-<date>-<HHMM>-...).
     private var times: String {
-        let fm = DateFormatter(); fm.dateFormat = "HH:mm"
         var parts: [String] = []
-        if let m = (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date {
+        if let m = mtime {
             let f = DateFormatter(); f.dateFormat = Calendar.current.isDateInToday(m) ? "HH:mm" : "d MMM HH:mm"
             parts.append(L("prep.prepared", ["at": f.string(from: m)]))
         }
@@ -146,7 +164,19 @@ struct PrepDocView: View {
         editLine = nil
     }
 
-    private func load() { text = (try? String(contentsOfFile: path, encoding: .utf8)) ?? "" }
+    private func load() {
+        let p = path
+        BackgroundIO.workQueue.async {
+            let loadedText = (try? String(contentsOfFile: p, encoding: .utf8)) ?? ""
+            let loadedMtime = (try? FileManager.default.attributesOfItem(atPath: p))?[.modificationDate] as? Date
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    text = loadedText
+                    mtime = loadedMtime
+                }
+            }
+        }
+    }
 
     private func save() { write(log: true) }
 

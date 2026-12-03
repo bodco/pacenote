@@ -41,8 +41,14 @@ final class LocalAIService: @unchecked Sendable {
         writeCoreConfig()
     }
 
-    /// Starts the built-in engine when Local AI uses it (index, prep). No-op otherwise.
+    /// Starts the built-in engine when Local AI uses it (index, prep). No-op otherwise. Waits up to a second for the
+    /// server to answer (`ping`) and checks the model files: never on the main thread (`ensureInBackground`).
     func ensure() { if embedded { start() } }
+
+    /// PB-164 (fix round 11, owner 03.12): the same start from the main thread (the index's tick, a hold that ends).
+    /// One serial queue, so two starts never race over `process`; the main thread does not wait for the answer.
+    static let startQueue = DispatchQueue(label: "pacenote.localai.start", qos: .utility)
+    func ensureInBackground() { Self.startQueue.async { self.ensure() } }
 
     var arguments: [String] {
         // 0.16.2: 2 threads (was 4). PB-166: the server takes its threads, the background band and low-priority IO from
@@ -122,7 +128,7 @@ final class LocalAIService: @unchecked Sendable {
         keepAlive = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             guard let self else { return }
             DispatchQueue.global(qos: .utility).async {
-                if !Self.get(Self.builtinURL + "/api/keepalive") { DispatchQueue.main.async { self.ensure() } }
+                if !Self.get(Self.builtinURL + "/api/keepalive") { self.ensureInBackground() }     // PB-164: started off the main thread, as at a call start
             }
         }
     }

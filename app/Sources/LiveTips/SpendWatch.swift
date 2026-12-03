@@ -12,9 +12,11 @@ enum SpendWatch {
     private static var cache: (at: Date, spend: [String: Double])?
 
     static var stateDir: String { (AIRoute.statePath as NSString).deletingLastPathComponent }
-    static var economyOn: Bool { Economy.isOn(stateDir: stateDir) }
+    static var economyOn: Bool { LiveStatusStore.shared.economyOn || AIRouteCache.shared.isEconomyOn() }
     static func setEconomy(_ on: Bool) {
-        Economy.set(on, stateDir: stateDir)
+        LiveStatusStore.shared.setEconomy(on)
+        let dir = stateDir
+        BackgroundIO.pollQueue.async { Economy.set(on, stateDir: dir) }
         UsageLog.log(on ? "economy_on" : "economy_off")
     }
 
@@ -26,12 +28,31 @@ enum SpendWatch {
         return AIUsage.providers.filter { s.has($0 == "claude" ? .claudeAPIKey : $0 == "openai" ? .openaiAPIKey : .geminiAPIKey) }
     }
 
-    /// This month's API spend per provider, read at most every 30 s.
+    private static var spendLoading = false
+
+    /// This month's API spend per provider, read off the main thread at most every 30 s.
     static func monthSpend(fresh: Bool = false) -> [String: Double] {
-        if !fresh, let c = cache, Date().timeIntervalSince(c.at) < 30 { return c.spend }
-        let s = ProviderLimits.monthSpend(AIUsage.load(path: AIUsageView.ledgerPath), month: ProviderLimits.month())
-        cache = (Date(), s)
-        return s
+        let stale = cache.map { Date().timeIntervalSince($0.at) >= 30 } ?? true
+        if (fresh || stale) && !spendLoading {
+            spendLoading = true
+            let ledgerPath = AIUsageView.ledgerPath
+            let month = ProviderLimits.month()
+            BackgroundIO.pollQueue.async {
+                let s = ProviderLimits.monthSpend(AIUsage.load(path: ledgerPath), month: month)
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        cache = (Date(), s)
+                        spendLoading = false
+                    }
+                }
+            }
+        }
+        return cache?.spend ?? [:]
+    }
+
+    /// Updates the in-memory monthly spend cache from a background reader (such as `AIStatusModel`).
+    static func updateMonthSpend(_ spend: [String: Double]) {
+        cache = (Date(), spend)
     }
 
     static func level(_ p: String, config c: AppConfig) -> ProviderLimits.Level {

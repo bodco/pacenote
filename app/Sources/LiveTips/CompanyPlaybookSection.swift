@@ -53,9 +53,13 @@ final class CompanyPlaybookSync: ObservableObject {
     /// Signed out: no organization's playbook stays on this Mac.
     func signedOut() {
         stop()
-        CompanyPlaybook.prune(support: AppPaths.support.path, keep: [])
         UserDefaults.standard.removeObject(forKey: Self.lastDefaultKey)
-        changed += 1
+        // PB-164 (fix round 7): a sign-out can come from any server call (a timer's); the files go off the main thread
+        let support = AppPaths.support.path
+        BackgroundIO.saveQueue.async {
+            CompanyPlaybook.prune(support: support, keep: [])
+            DispatchQueue.main.async { MainActor.assumeIsolated { CompanyPlaybookSync.shared.changed += 1 } }
+        }
     }
 }
 

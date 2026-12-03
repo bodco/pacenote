@@ -433,7 +433,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
         CalendarService.shared.useDemo(evs)
         planned.calEventID = "e3"
         UpNext.shared.save(planned)
-        CallHistory.shared.scan()
+        CallHistory.shared.scanSync()
         if let r = CallHistory.shared.visible.first { CallHistory.shared.setNotion(file: r.file, url: "https://www.notion.so/demo") }
         HomeNav.shared.path = []      // 0.8.7.1: the pictures of Home showed the series left open by an earlier step
         HomeWindow.show(delegate: AppDelegate())
@@ -943,7 +943,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
         CalendarService.shared.useDemo(evs)
         planned.calEventID = "e3"
         UpNext.shared.save(planned)
-        CallHistory.shared.scan()
+        CallHistory.shared.scanSync()
         HomeNav.shared.path = []
         HomeWindow.window?.close(); HomeWindow.window = nil
         HomeWindow.show(delegate: AppDelegate())

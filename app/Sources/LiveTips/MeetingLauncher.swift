@@ -30,15 +30,24 @@ final class MeetingLauncher {
     // MARK: this Mac
 
     static let chromeApp = "/Applications/Google Chrome.app"
-    private static var chromeSupport: URL {
+    nonisolated private static var chromeSupport: URL {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Google/Chrome")
     }
 
     func environment() -> LaunchEnvironment {
+        let (env, id) = Self.readEnvironment()
+        meetAppID = id
+        return env
+    }
+
+    /// PB-164 (fix round 8): what this Mac offers (Chrome profiles, the Meet app, Teams, Zoom), read from files; safe off
+    /// the main thread. Also the Meet app's id.
+    nonisolated static func readEnvironment() -> (LaunchEnvironment, String?) {
         let fm = FileManager.default
+        var meetAppID: String?
         guard fm.fileExists(atPath: Self.chromeApp),
               let ls = try? Data(contentsOf: Self.chromeSupport.appendingPathComponent("Local State")) else {
-            return LaunchEnvironment(profiles: [], teamsApp: Self.has("com.microsoft.teams2") || Self.has("com.microsoft.teams"), zoomApp: Self.has("us.zoom.xos"))
+            return (LaunchEnvironment(profiles: [], teamsApp: Self.has("com.microsoft.teams2") || Self.has("com.microsoft.teams"), zoomApp: Self.has("us.zoom.xos")), nil)
         }
         var profiles = ChromeProfile.parse(localState: ls)
         for i in profiles.indices {
@@ -60,11 +69,11 @@ final class MeetingLauncher {
         let dirs = meetAppID.map { id in
             profiles.map(\.dir).filter { fm.fileExists(atPath: Self.chromeSupport.appendingPathComponent($0).appendingPathComponent("Web Applications/Manifest Resources/" + id).path) }
         } ?? []
-        return LaunchEnvironment(profiles: profiles, meetAppDirs: dirs,
-                                 teamsApp: Self.has("com.microsoft.teams2") || Self.has("com.microsoft.teams"), zoomApp: Self.has("us.zoom.xos"))
+        return (LaunchEnvironment(profiles: profiles, meetAppDirs: dirs,
+                                  teamsApp: Self.has("com.microsoft.teams2") || Self.has("com.microsoft.teams"), zoomApp: Self.has("us.zoom.xos")), meetAppID)
     }
 
-    private static func has(_ bundle: String) -> Bool { NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) != nil }
+    nonisolated private static func has(_ bundle: String) -> Bool { NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) != nil }
 
     static func label(_ w: LaunchWay) -> String {
         switch w.kind {
@@ -89,8 +98,20 @@ final class MeetingLauncher {
     /// worked, otherwise asks where. Nothing happens without a link or with the setting off.
     func open(_ e: CalendarService.CalEvent) {
         guard enabled, let link = e.link, !link.isEmpty else { return }
+        // PB-164 (fix round 8): this Mac's ways are read off the main thread, then the meeting opens as before
+        BackgroundIO.workQueue.async {
+            let (env, id) = Self.readEnvironment()
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self.meetAppID = id
+                    self.open(e, link: link, env: env)
+                }
+            }
+        }
+    }
+
+    private func open(_ e: CalendarService.CalEvent, link: String, env: LaunchEnvironment) {
         let platform = MeetingPlatform.of(link)
-        let env = environment()
         let r = LaunchRanking.rank(env.ways(for: platform, invited: e.accounts), history: history, platform: platform, series: e.seriesKey,
                                    organizer: Self.organizer(e), invited: e.accounts)
         guard let first = r.ways.first else { return }
@@ -164,7 +185,9 @@ final class MeetingLauncher {
 
     private func save() {
         let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
-        try? enc.encode(Array(history.suffix(400))).write(to: path, options: .atomic)
+        guard let d = try? enc.encode(Array(history.suffix(400))) else { return }
+        let url = path
+        BackgroundIO.saveQueue.async { try? d.write(to: url, options: .atomic) }     // PB-164: in order, off the main thread
     }
 
     // MARK: the panel

@@ -22,16 +22,23 @@ final class CallSeriesStore: ObservableObject {
     }
 
     /// The other people of a call: the names in its speakers.json (roster and clusters), without the PM's own names.
-    static func people(_ file: String, me: Set<String>? = nil) -> [String] {
+    nonisolated static func people(_ file: String, me: Set<String>? = nil) -> [String] {
         let stem = file.hasSuffix(".md") ? String(file.dropLast(3)) : file
         guard let d = FileManager.default.contents(atPath: CallLayout.sidecar(stem, ".speakers.json")),
               let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return [] }
-        let me = me ?? myNames()
-        return CallSpeakers.names(json: o).filter { !me.contains($0.lowercased()) }
+        let aliases: Set<String>
+        if let me {
+            aliases = me
+        } else if Thread.isMainThread {
+            aliases = MainActor.assumeIsolated { myNames() }
+        } else {
+            aliases = Set(AppConfig.load(from: AppPaths.config).nameAliases.map { $0.lowercased() })
+        }
+        return CallSpeakers.names(json: o).filter { !aliases.contains($0.lowercased()) }
     }
 
     /// The PM's own names (Settings), lower case.
-    static func myNames() -> Set<String> { Set(AppConfig.load(from: AppPaths.config).nameAliases.map { $0.lowercased() }) }
+    static func myNames() -> Set<String> { Set(AppConfigStore.shared.config.nameAliases.map { $0.lowercased() }) }
 
     func update(_ change: (inout CallSeriesBook) -> Void) {
         change(&book)
@@ -45,9 +52,9 @@ final class CallSeriesStore: ObservableObject {
         .init(file: r.file, title: r.title, project: r.project, start: r.start, minutes: r.minutes)
     }
 
-    /// Every call the PM can see (not only the 40 newest of Home), for manual series and the picker.
+    /// Every call the PM can see (not only the 40 newest of Home), from cached history with zero main-thread stat.
     var allRecords: [CallHistory.Record] {
-        CallHistory.shared.records.filter { !$0.hidden && FileManager.default.fileExists(atPath: $0.file) }.sorted { $0.start > $1.start }
+        CallHistory.shared.existingRecords
     }
 
     private func records(_ calls: [CallSeriesBook.Call], from list: [CallHistory.Record]) -> [CallHistory.Record] {
@@ -125,14 +132,26 @@ struct SeriesPickerView: View {
         return CallSeriesBook.unique(book.members(title: anchor.title, project: anchor.project, in: all))
     }
 
-    /// Speaker names per call, read once per call while the picker is open (suggestions by people).
+    /// Speaker names per call, loaded off the main thread while the picker is open (suggestions by people).
     @State private var peopleCache: [String: [String]] = [:]
     @State private var myNames = CallSeriesStore.myNames()      // read once per picker
     private func people(_ c: CallSeriesBook.Call) -> [String] {
-        if let p = peopleCache[c.key] { return p }
-        let p = CallSeriesStore.people(c.file, me: myNames)
-        DispatchQueue.main.async { peopleCache[c.key] = p }
-        return p
+        peopleCache[c.key] ?? []
+    }
+
+    private func loadPeopleInBackground(_ calls: [CallSeriesBook.Call]) {
+        let missing = calls.filter { peopleCache[$0.key] == nil }.map { ($0.key, $0.file) }
+        guard !missing.isEmpty else { return }
+        let aliases = myNames
+        BackgroundIO.workQueue.async {
+            var loaded: [String: [String]] = [:]
+            for (k, f) in missing { loaded[k] = CallSeriesStore.people(f, me: aliases) }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    for (k, v) in loaded { peopleCache[k] = v }
+                }
+            }
+        }
     }
 
     /// The manual series to change: the one the anchor is in, or a new one made from the anchor on the first change.
@@ -205,7 +224,7 @@ struct SeriesPickerView: View {
         }
         .padding(12)
         .frame(width: 440, height: 520)
-        .onAppear { name = manual?.name ?? anchor.title }
+        .onAppear { name = manual?.name ?? anchor.title; loadPeopleInBackground(calls) }
     }
 
     private func add(_ c: CallSeriesBook.Call) {

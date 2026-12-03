@@ -15,10 +15,20 @@ extension CallEngine {
         if let s {
             if !s.save(path: resumablePath) { AppLog.app("continue: state not saved call=\(AppLog.stem(s.file))") }
         } else { try? FileManager.default.removeItem(atPath: resumablePath) }
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { LiveStatusStore.shared.setResumable(s, fileExists: s != nil) }
+        } else {
+            DispatchQueue.main.async { MainActor.assumeIsolated { LiveStatusStore.shared.setResumable(s, fileExists: s != nil) } }
+        }
     }
     func loadRebuilds() -> [String: ResumedRebuild] { ResumedRebuild.load(path: rebuildsPath) }
     func saveRebuilds(_ e: [String: ResumedRebuild]) {
         if !ResumedRebuild.save(e, path: rebuildsPath) { AppLog.app("continue: rebuild entries not saved (\(e.count))") }
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { LiveStatusStore.shared.setRebuilds(e) }
+        } else {
+            DispatchQueue.main.async { MainActor.assumeIsolated { LiveStatusStore.shared.setRebuilds(e) } }
+        }
     }
 
     /// The offer ends (another start, the window passed, the launch cleanup, the call hidden or deleted). A part 1 add
@@ -39,39 +49,72 @@ extension CallEngine {
         if run, let f = file { NotionAutoAdd.afterCall(file: f) }
     }
 
+    /// PB-164 (fix round 8): `offerEnds` with its file steps off the main thread (a call start, the menu bar's and the
+    /// call page's cleanup). What it decides from the main thread (the status, the part being continued) is taken here;
+    /// the state files are read and changed on the save queue, in order with the other state saves. A part 1 add still
+    /// held runs once, back on the main thread.
+    @MainActor func offerEndsOffMain(_ why: AutoAddRelease.RemoveReason) {
+        guard offerEnding.insert("\(why)").inserted else { return }     // the 1 s menu bar refresh asks again meanwhile
+        let st = LiveStatusStore.shared.status, cont = continuing?.file
+        let path = resumablePath
+        BackgroundIO.saveQueue.async { [self] in
+            var run = false, file: String?
+            if FileManager.default.fileExists(atPath: path) {
+                var state = loadResumable()
+                let open = ResumableCall.partOpen(state: state, statusFile: st.file, statusResumedN: st.resumedN, continuingFile: cont)
+                if !ResumableCall.mayRemove(why, partOpen: open) {
+                    AppLog.app("continue: offer kept (\(why)), a continued part has not ended" + (state.map { " call=\(AppLog.stem($0.file))" } ?? ""))
+                } else {
+                    var entries = loadRebuilds()
+                    file = state?.file
+                    run = AutoAddRelease.onRemove(reason: why, entries: &entries, state: &state)
+                    saveResumable(nil)
+                    AppLog.app("continue: offer ended (\(why))" + (file.map { " call=\(AppLog.stem($0))" } ?? ""))
+                }
+            }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self.offerEnding.remove("\(why)")
+                    if run, let f = file { NotionAutoAdd.afterCall(file: f) }
+                }
+            }
+        }
+    }
+
     /// A continued part of the saved call has started and its end is not in the state yet (ResumableCall.partOpen).
-    @MainActor func continuedPartOpen(_ s: ResumableCall?) -> Bool {
-        let st = EngineStatus.load(path: statusPath)
+    @MainActor func continuedPartOpen(_ s: ResumableCall?, status: EngineStatus? = nil) -> Bool {
+        let st = status ?? LiveStatusStore.shared.status
         return ResumableCall.partOpen(state: s, statusFile: st.file, statusResumedN: st.resumedN, continuingFile: continuing?.file)
     }
 
     /// What the menu bar panel and the call page show (nil: no button, no text). `page`: the call page's transcript.
-    /// `cleanup` false (the call page's view body): only reads, never removes the state or runs the held add.
-    @MainActor func continueOffer(page: String? = nil, cleanup: Bool = true) -> ResumableCall.Offer? {
-        guard let s = loadResumable() else { return nil }
+    /// `cleanup` false (the call page's view body): only reads cached state, never touches the file system on the main thread.
+    @MainActor func continueOffer(page: String? = nil, cleanup: Bool = true, isLive liveOverride: Bool? = nil) -> ResumableCall.Offer? {
+        let store = LiveStatusStore.shared
+        guard let s = store.resumable else { return nil }
         let now = Date()
         switch ResumableCall.offerPage(page: page, file: s.file, startingFile: continueStarting) {
         case .hide: return nil
         case .starting: return .starting
         case .goOn: break
         }
-        let live = isRunning || ["recording", "standby", "loading_model"].contains(EngineStatus.load(path: statusPath).state)
+        let live = liveOverride ?? CallLiveState.isLive(engineRunning: isRunning, statusState: store.status.state)
         if live { return nil }          // during a continued part the state holds its add: never removed from here
-        if continuedPartOpen(s) { return nil }      // the recorder stopped, the part's end is not written yet (review r8)
-        if s.expired(now: now) { if cleanup { offerEnds(.expired) }; return nil }
+        if continuedPartOpen(s, status: store.status) { return nil }      // the recorder stopped, the part's end is not written yet (review r8)
+        if s.expired(now: now) { if cleanup { offerEndsOffMain(.expired) }; return nil }     // PB-164: the files off main
         let rec = CallHistory.shared.records.first { $0.file == s.file }
-        if !FileManager.default.fileExists(atPath: s.file) || rec?.hidden == true {
-            if cleanup { offerEnds(.hiddenOrDeleted) }
+        if !store.resumableFileExists || rec?.hidden == true {
+            if cleanup { offerEndsOffMain(.hiddenOrDeleted) }
             return nil
         }
         return s.offer(now: now, isLive: false, switching: UpNext.shared.switchingTo != nil, transcriptExists: true,
-                       enginePending: sidecar?.isRunning == true, rebuildPending: loadRebuilds()[s.file] != nil,
+                       enginePending: sidecar?.isRunning == true, rebuildPending: store.rebuilds[s.file] != nil,
                        starting: continueStarting == s.file)
     }
 
     /// "Continue "{title}" with live tips. Available until {time}."
     @MainActor func continueTooltip() -> String {
-        guard let s = loadResumable() else { return "" }
+        guard let s = LiveStatusStore.shared.resumable else { return "" }
         let f = DateFormatter(); f.dateFormat = "HH:mm"
         return L("continue.tooltip", ["title": s.context.title ?? "", "time": f.string(from: s.until())])
     }

@@ -273,8 +273,9 @@ final class AnalyticsTracker {
     func snapshotIfDue(now: Date = Date(), force: Bool = false) {
         let d = UserDefaults.standard
         guard force || Analytics.snapshotDue(last: d.object(forKey: Self.kSnapshot) as? Date, now: now) else { return }
-        let c = AppConfig.load(from: AppPaths.config)
-        let reg = ProjectRegistry.load(from: AppPaths.projects)
+        // PB-164 (fix round 7): the stores the background polls and every save keep current, no read on main
+        let c = AppConfigStore.shared.config
+        let reg = ProjectRegistryStore.shared.registry
         let secrets = SecretStore(service: Bundle.main.bundleIdentifier ?? "io.github.example.livetips")   // presence only, no Keychain prompt
         let orgs = PacenoteAccount.shared.me?.orgs.count ?? 0
         let p: [String: Any] = [
@@ -318,16 +319,18 @@ final class AnalyticsTracker {
         return o.isEmpty ? nil : o
     }
 
-    func callStarted(request: [String: Any], tipsRoute: String, from: String = "") {
+    /// `sheet`: the Meeting Sheet preset of the call (CallBriefSignal.sheet), read off the main thread by the start.
+    func callStarted(request: [String: Any], tipsRoute: String, from: String = "", sheet: String) {
         let me = PacenoteAccount.shared.me
         let dir = (request["project_dir"] as? String) ?? ""
-        let proj = dir.isEmpty ? nil : ProjectRegistry.load(from: AppPaths.projects).projects.first { $0.root == dir }
+        // PB-164 (fix round 8): the registry and the settings as decoded (no file read on the main thread)
+        let proj = dir.isEmpty ? nil : ProjectRegistryStore.shared.registry.projects.first { $0.root == dir }
         callOrg = Self.orgFor(project: proj)
         callCounts = (0, 0, 0); seenTips = []; callProvider = Analytics.provider(route: tipsRoute)
-        let rec = AppConfig.load(from: AppPaths.config).recording.auto
+        let rec = AppConfigStore.shared.config.recording.auto
         var p: [String: Any] = ["type": Analytics.callType(request["call_type"] as? String),
                                 "sales": ((request["sales"] as? [String: Any])?["enabled"] as? Bool) ?? false,
-                                "has_brief": CallBriefSignal.chosen(request), "sheet": CallBriefSignal.sheet(request),   // PB-89
+                                "has_brief": CallBriefSignal.chosen(request), "sheet": sheet,   // PB-89
                                 "provider": callProvider, "recording": rec, "ready": CallEngine.shared.startReady]
         if !from.isEmpty { p["from"] = from }          // PB-89: a value outside start_from is dropped by clean()
         if let o = callOrg, let org = me?.org(o) { p["org"] = org.isPersonal ? "personal" : "team" }

@@ -35,8 +35,25 @@ enum SheetPrepWindow {
         if mode == .expert { guard ModuleGate.allow("meeting_sheet", "expert") else { return } }
         else { guard ModuleGate.allow("meeting_sheet") else { return } }
         if mode == nil, !EntitlementsStore.shared.rights.can("meeting_sheet", "expert", org: ModuleGate.org) { mode = .quick }
+        // PB-164 (fix round 2): the call's sheet, the series' earlier sheet and its remembered setup are read off the main
+        // thread first, so the wizard starts with them (Verbatim and custom blocks, the repeat-call preset). A second
+        // plain click while that read runs is dropped, as a click on an open window is (PB-99).
+        if mode == nil, step == 1, !live, SheetOpening.isPending(id: m.id, event: m.calEventID, pending: opening) { return }
+        let token = UUID()
+        opening[m.id] = (token, m.calEventID)
+        SheetCache.shared.preload(for: m) { pre in
+            guard opening[m.id]?.token == token else { return }     // closed (or opened anew) while the sheet was read
+            opening[m.id] = nil
+            open(m, mode: mode, step: step, live: live, preload: pre)
+        }
+    }
+
+    /// PB-164: Get ready clicks whose sheet is still being read (the call's model id and its calendar event).
+    static var opening: [UUID: (token: UUID, event: String?)] = [:]
+
+    private static func open(_ m: StartCallModel, mode: SheetMode?, step: Int, live: Bool, preload: SheetCache.Preload) {
         SheetLibrary.shared.reload()
-        let d = SheetDraft(model: m)
+        let d = SheetDraft(model: m, preload: preload)
         d.live = live
         if let mode { d.mode = mode }
         d.step = step
@@ -56,7 +73,10 @@ enum SheetPrepWindow {
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    static func close(_ m: StartCallModel) { windows[m.id]?.close() }
+    static func close(_ m: StartCallModel) {
+        opening[m.id] = nil         // PB-164: a window still being read does not open after the close
+        windows[m.id]?.close()
+    }
 }
 
 struct SheetPrepView: View {
@@ -148,7 +168,7 @@ struct SheetQuickView: View {
     }
 
     private func whenLine(_ f: DateFormatter, _ mins: Int) -> String {
-        if draft.live, let since = EngineStatus.load(path: CallEngine.shared.statusPath).liveSince {     // PB-130: the current part
+        if draft.live, let since = LiveStatusStore.shared.status.liveSince {     // PB-130: the current part
             return f.string(from: m.callDate) + " · " + L("qp.onCallFor", ["n": "\(max(1, Int(-since.timeIntervalSinceNow / 60)))"])
         }
         return f.string(from: m.callDate) + (mins > 0 && mins < 180 ? " · " + L("sheet.ui.inMin", ["n": "\(mins)"]) : "")
@@ -310,13 +330,13 @@ struct SheetQuickView: View {
                 if draft.live {
                     // 0.10.1 (A4): the old one-click run stays, as the second action
                     Button(L("sheet.ui.live.same")) {
-                        if let e = LivePrep.start() { draft.note = e } else { SheetPrepWindow.close(m) }
+                        Task { if let e = await LivePrep.start() { draft.note = e } else { SheetPrepWindow.close(m) } }
                     }.buttonStyle(.pnSecondary).help(L("sheet.ui.live.sameHelp"))
                 } else {
                     Button { startCall() } label: { CallStartLabel(title: L("sheet.ui.startWithout"), busy: callStart.starting != nil) }
                         .buttonStyle(.pnSecondary).disabled(ready.blocked || callStart.starting != nil)
                 }
-                Button(L("sheet.ui.quick.prepareBrief", ["n": "\(draft.estimateSeconds)"])) { if let e = draft.build() { draft.note = e } }
+                Button(L("sheet.ui.quick.prepareBrief", ["n": "\(draft.estimateSeconds)"])) { Task { if let e = await draft.build() { draft.note = e } } }
                     .buttonStyle(.pnPrimary).keyboardShortcut(.defaultAction).disabled(routeProblem != nil || draft.checking)
             }
         }
@@ -710,7 +730,7 @@ struct SheetExpertView: View {
         case 3: Button(nextLabel("sheet.ui.next.size")) { draft.step = 4; draft.checkSize() }.buttonStyle(.pnPrimary).keyboardShortcut(.defaultAction)
         default:
             Button(nextLabel("sheet.ui.build")) {
-                if let e = draft.build() { draft.note = e } else { draft.step = 5 }
+                Task { if let e = await draft.build() { draft.note = e } else { draft.step = 5 } }
             }
             .buttonStyle(.pnPrimary).keyboardShortcut(.defaultAction)
             .disabled(draft.size?.state == .tooMuch && draft.plan.isEmpty || SheetRoutes.problem(draft.route) != nil)

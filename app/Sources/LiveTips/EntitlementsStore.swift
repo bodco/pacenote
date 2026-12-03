@@ -18,14 +18,24 @@ final class EntitlementsStore: ObservableObject {
     private var lastPlanAnswer = Date.distantPast
 
     static var path: String {
-        let c = AppConfig.load(from: AppPaths.config)
+        let c = AppConfigStore.shared.config       // PB-164 (fix round 7): no config read on the main thread
         return ((c.effectiveAppRoot(appSupport: AppPaths.support.path) as NSString).appendingPathComponent("state") as NSString)
             .appendingPathComponent("entitlements.json")
     }
-    private func loadCache() -> Entitlements.Cache? { Entitlements.Cache.decode(FileManager.default.contents(atPath: Self.path)) }
+    /// PB-164 (fix round 7): the cache file is read once at launch off the main thread (`start`) and kept here; every
+    /// save and sign-out keeps it current and writes the file on the save queue. Before that first read it is empty,
+    /// which is what the rights start from anyway.
+    private var memCache: Entitlements.Cache?
+    private var cacheTouched = false
+    private func loadCache() -> Entitlements.Cache? { memCache }
     private func save(_ c: Entitlements.Cache) {
-        try? FileManager.default.createDirectory(atPath: (Self.path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-        if let d = c.encoded() { try? d.write(to: URL(fileURLWithPath: Self.path), options: .atomic) }
+        memCache = c; cacheTouched = true
+        let path = Self.path
+        guard let d = c.encoded() else { return }
+        BackgroundIO.saveQueue.async {
+            try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+            try? d.write(to: URL(fileURLWithPath: path), options: .atomic)
+        }
     }
 
     private init() {}
@@ -33,8 +43,13 @@ final class EntitlementsStore: ObservableObject {
     /// At launch: what the cache says now, then a fetch when due; every 6 hours after that.
     func start() {
         if SheetShots.active { return }
-        reload()
-        Task { await refresh() }
+        let path = Self.path
+        Task {
+            let c = await Task.detached(priority: .userInitiated) { Entitlements.Cache.decode(FileManager.default.contents(atPath: path)) }.value
+            if !cacheTouched { memCache = c }        // a save or a sign-out that came first is newer
+            reload()
+            await refresh()
+        }
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: Entitlements.refreshEvery, repeats: true) { _ in
             Task { @MainActor in await EntitlementsStore.shared.refresh(force: true) }
@@ -66,7 +81,9 @@ final class EntitlementsStore: ObservableObject {
     }
 
     func signedOut() {
-        try? FileManager.default.removeItem(atPath: Self.path)
+        memCache = nil; cacheTouched = true
+        let path = Self.path
+        BackgroundIO.saveQueue.async { try? FileManager.default.removeItem(atPath: path) }
         rights = Entitlements.resolve(nil, userID: nil, deviceID: nil)
     }
 

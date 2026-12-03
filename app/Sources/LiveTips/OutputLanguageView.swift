@@ -25,12 +25,28 @@ final class OutputLanguageModel: ObservableObject {
     @Published private(set) var failed: String? = nil
     init(file: String) { self.file = file; refresh() }
 
-    /// Read the sidecar and the transcript again (cheap: counting tags and one small file).
+    private var refreshInFlight = false
+
+    /// Read the sidecar and the transcript off the main thread and publish the result.
     func refresh() {
-        let text = (try? String(contentsOfFile: file, encoding: .utf8)) ?? ""
-        languages = CallLanguage.toggleLanguages(CallLanguage.spoken(forCall: file, text: text))     // the same metadata as the default below
-        sidecar = CallLanguage.readSidecar(transcript: file)
-        current = CallLanguage.outputLanguage(transcript: file, text: text)
+        guard !refreshInFlight else { return }
+        refreshInFlight = true
+        let path = file
+        BackgroundIO.workQueue.async { [weak self] in
+            let text = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
+            let langs = CallLanguage.toggleLanguages(CallLanguage.spoken(forCall: path, text: text))
+            let sc = CallLanguage.readSidecar(transcript: path)
+            let cur = CallLanguage.outputLanguage(transcript: path, text: text)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.refreshInFlight = false
+                    self.languages = langs
+                    self.sidecar = sc
+                    self.current = cur
+                }
+            }
+        }
     }
 
     var isMulti: Bool { CallLanguage.isMulti(languages) }
@@ -86,9 +102,9 @@ final class OutputLanguageModel: ObservableObject {
     /// True when the next step must not start: a call started (or is recording) since this Regenerate began.
     private var stopped: Bool { !Self.gate.mayContinue(file, recording: Self.recordingLive) }
 
-    /// Any call recording or starting, this one or another (the same test as AutoStart and the home window).
+    /// Any call recording or starting, this one or another (cached live state, no main-thread status read).
     private static var recordingLive: Bool {
-        CallEngine.shared.isRunning || ["recording", "standby", "loading_model"].contains(EngineStatus.load(path: CallEngine.shared.statusPath).state)
+        LiveStatusStore.shared.isLive
     }
 
     /// The call is long enough to ask first.

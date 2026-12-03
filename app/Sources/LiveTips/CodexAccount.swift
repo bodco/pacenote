@@ -8,17 +8,24 @@ final class CodexAccount: ObservableObject {
     @Published var signedIn: Bool?
     @Published var checking = false
 
-    nonisolated static var cliPath: String? {
+    nonisolated static func findCLIPath() -> String? {
         CodexCLI.candidates(home: NSHomeDirectory(), path: ProcessInfo.processInfo.environment["PATH"] ?? "")
             .first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
+    nonisolated static var cliPath: String? {
+        AIRouteCache.shared.codexPath()
+    }
+
     func refresh() {
         guard !checking else { return }
-        guard let cli = Self.cliPath else { signedIn = false; return }
         checking = true
         Task {
-            let ok = await Task.detached(priority: .utility) {
+            let (cli, ok) = await Task.detached(priority: .utility) { () -> (String?, Bool) in
+                let cli = Self.findCLIPath()
+                let claude = PrepRunner.findClaudePath()
+                AIRouteCache.shared.updateCLI(claude: claude, codex: cli)
+                guard let cli else { return (nil, false) }
                 let process = Process(), out = Pipe()
                 process.executableURL = URL(fileURLWithPath: cli)
                 process.arguments = ["-c", "forced_login_method=\"chatgpt\"", "login", "status"]
@@ -32,9 +39,13 @@ final class CodexAccount: ObservableObject {
                     let data = out.fileHandleForReading.readDataToEndOfFile()
                     process.waitUntilExit()
                     timer.cancel()
-                    return CodexCLI.isChatGPT(status: process.terminationStatus, output: String(data: data, encoding: .utf8) ?? "")
-                } catch { timer.cancel(); return false }
+                    return (cli, CodexCLI.isChatGPT(status: process.terminationStatus, output: String(data: data, encoding: .utf8) ?? ""))
+                } catch {
+                    timer.cancel()
+                    return (cli, false)
+                }
             }.value
+            _ = cli
             signedIn = ok
             checking = false
         }

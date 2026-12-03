@@ -4102,6 +4102,65 @@ click until the call has started or said why it cannot; the checks before a call
 freeze the window. A second click on Get ready brings the window that is already open to the front, with what was typed
 in it, instead of opening another one.
 
+**No file reads on the main thread (PB-164).** The app no longer freezes when switching screens or preparing a meeting,
+even when your project folders sit in Google Drive or another cloud-synced folder. Home, the menu bar panel, call pages,
+the Meeting Sheet, the tips window, and the Transcribe window read files on background queues and publish ready data to
+the UI. `config.json` and the project registry stay cached in memory and are re-read only when their file metadata
+changes or Settings saves them. Whether a call is live is computed once per timer tick instead of per upcoming meeting,
+and the tips window polling timer stops when no call is running. After End call a slower refresh keeps the
+after-call screen (decisions, On me, the Notion link), the last transcript lines and the speaker names coming until the
+window is closed. Get ready reads the call's sheet, the series' earlier sheet and the remembered setup in the
+background before its window opens, so it opens a moment after the click and preparing again keeps the Verbatim and
+custom blocks. Sending a call to the Pacenote server checks Private and Don't sync again before every request, also right
+before a request is repeated after the app renewed its server sign-in: when one of them changed while the call was being sent, the sending stops and the call goes again with the new choice (or not
+at all with Don't sync on). If the call's sync file is
+there but cannot be read (a cloud folder still syncing it), the call is not sent and the file is not changed; it goes
+the next time it can be read. **Delete from server…** on such a call shows an error instead of quietly doing
+nothing, and receiving colleagues' changes waits until every call's sync file can be read again. A Transcribe result
+opens once its transcript and speakers are read, so its exports never start from an empty page. A call moved to
+another project during the call is moved in the background once it ends, and Refresh in the Meeting Sheet reads the
+sheet's saved request in the background too. Opening a call page updates its Google Drive transcript copy and sends it
+to the Pacenote server with every file read in the background; the page's Drive transcript link appears once its state
+is read. **Show tips** uses the status the menu bar already has (it reads it in the background only right after
+launch, and the window opens when that read is done). In the Transcribe window, **Save as Markdown** and **Save as
+Word** write the file in the background, and a file that cannot be saved shows the reason under the buttons (Markdown
+failed silently before). The call history, the Up next list and an AI switch made for you are written in the
+background; quitting the app waits for these writes. A source check in CoreChecks follows every helper call from the
+main-thread code of these windows to any file access, fails when one of the reads listed here comes back, and lists
+what is still read or written on the main thread after a click (saving, editing a list, ending a call) so that list
+only shrinks. Starting a call goes one way from every place (Home, a call page, Get ready, Up next, the menu bar, the
+tips window, the switch to the next call): the gates that need no file answer at once, then the base set check, the
+preparation on disk and the people of earlier calls are read in the background, then the request is made, then the
+audio helper, Local AI, the meeting lock, `control/start.json`, the translate command and the recorder's log are done
+in the background, and only the recorder's run and the windows happen on the main thread. During the call the status
+file is read in the background once a second. The source check holds every step of the start to no file access on
+the main thread. A rename of a call and its Google Drive upload change the recording's state file one at a time
+under one lock, so neither loses the other's change, and a missing or unreadable state file is never replaced.
+To measure the result, the app writes one line per call page switch to `logs/app.log`
+(`call page: switch 84 ms`, from the click to the page showing that call's data, no title or name), and
+`python3 tools/stall_report.py <app.log> --rest --screen home --since ... --until ...` (no stall of 250 ms or longer in
+the window) and `--switches` (at least 20 switches, each under 200 ms) print PASS or FAIL for a measured window. The
+stall watch also writes a heartbeat once a minute (`watch: alive, longest wait 31 ms (screen home)`); `--rest` needs a
+window of at least 10 minutes that the heartbeats on that screen cover with no gap over 2 minutes, and says NO DATA
+otherwise (an empty log, the app not running, a build without the heartbeat), never PASS. The Transcribe window
+reports its own screen, `transcribe_window`, so it is measured with `--screen transcribe_window`. The app's settings and
+project list are kept in memory: the main thread reads that copy, and a background refresh every 2 seconds (and every
+save from Settings) keeps it current, so even checking whether `config.json` changed never waits on a cloud folder.
+Writing a line to `logs/app.log` finds the log folder in the background too. A `projects.json` that cannot be read for
+a moment (a cloud folder still syncing it) keeps the last projects shown and is read again on the next refresh, instead
+of hiding every project until the file changes. Transcribe waits for a call from the moment it starts, also while the
+start still prepares in the background.
+End call writes the stop signal and checks for the transcript in the background. Prepare again reads the current
+transcript path and agenda in the background, as do call-page agenda saves and opening the Transcribe log.
+A Meeting Sheet refresh keeps newer edits visible while they are being saved.
+If the project registry is temporarily unreadable or missing, Pacenote keeps the last good copy and retries.
+Nothing the app does on its own on the main thread (the menu bar refresh every 2 seconds, the call's status poll, the
+index's 15 second check, Home's and the tips window's ticks) reads a file or waits for other work: the index checks for
+`lt`, starts the local AI engine (a start waits up to a second for the engine's answer) and opens its log in the
+background, and a paused index continues only after that start. CoreChecks follows these timers through every helper and fails on any file access or wait (a
+semaphore, `queue.sync`, a process run, `Thread.sleep`); `swift run CoreChecks --pb164-waits` lists every
+main-thread function of the windows that still waits for other work after a click.
+
 **A participant's voice is named right away.** When a voice matches a person in the voice library closely (cosine
 0.72 or more, clearly ahead of the next person) and that person is a participant of this call (Start call or the
 calendar event; a calendar spelling with the same first letter and surname initial counts when only one participant

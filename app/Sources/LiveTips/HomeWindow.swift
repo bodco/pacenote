@@ -129,8 +129,13 @@ struct HomeView: View {
     @ObservedObject var ntasks = NotionTasks.shared
     @ObservedObject var auto = AutoStart.shared            // Pacenote 0.8: "Start tips for ...?" when a call begins
     @ObservedObject var callStart = CallStartState.shared     // PB-99: Starting... on the Start button at once
+    @ObservedObject var liveStore = LiveStatusStore.shared
+    @ObservedObject var cfgStore = AppConfigStore.shared
+    @ObservedObject var regStore = ProjectRegistryStore.shared
+    @ObservedObject var outcomes = OutcomeCache.shared
+    @ObservedObject var freshness = FreshnessStore.shared
+    @ObservedObject var sheetCache = SheetCache.shared
     @State var now = Date()
-    @State var status = EngineStatus()
     @State var note = ""
     @State var pickCalendars = false
     @State var showAllCalls = false
@@ -147,7 +152,8 @@ struct HomeView: View {
     @AppStorage(TeamCalendar.noticeKey) var teamCalNoticeSeenBy = ""     // the Home line goes once this account saw it
     var callFilter: TeamCalendar.Filter { TeamCalendar.filter(callFilterRaw, lead: TeamStore.visible) }
 
-    var live: Bool { CallEngine.shared.isRunning || ["recording", "standby", "loading_model"].contains(status.state) }
+    var status: EngineStatus { liveStore.status }
+    var live: Bool { liveStore.isLive }
     var demo: Bool { ProcessInfo.processInfo.environment["LT_SUPPORT_DIR"] != nil }
     /// Shot mode (p090): "", "nocal", "noai" or "first", to picture the integration states on demo data.
     nonisolated(unsafe) static var shotState = ""
@@ -173,11 +179,11 @@ struct HomeView: View {
         let demo = ProcessInfo.processInfo.environment["LT_SUPPORT_DIR"] != nil
         let runner = PrepRunner.shared
         if demo { return !["noai", "first"].contains(Self.shotState) }
-        let s = SettingsWindow.model
-        if [s.config.ai.prep, s.config.ai.tips, s.config.ai.after].contains(AIRoute.codex) && CodexAccount.cliPath != nil { return true }
+        let cfg = SettingsModel.live?.config ?? AppConfigStore.shared.config
+        if [cfg.ai.prep, cfg.ai.tips, cfg.ai.after].contains(AIRoute.codex) && CodexAccount.cliPath != nil { return true }
         if runner.hasAPIKey { return true }
-        if [s.config.ai.prep, s.config.ai.tips, s.config.ai.after].contains(AIRoute.openai) && runner.hasOpenAIKey { return true }
-        if [s.config.ai.prep, s.config.ai.tips, s.config.ai.after].contains(AIRoute.gemini) && runner.hasGeminiKey { return true }
+        if [cfg.ai.prep, cfg.ai.tips, cfg.ai.after].contains(AIRoute.openai) && runner.hasOpenAIKey { return true }
+        if [cfg.ai.prep, cfg.ai.tips, cfg.ai.after].contains(AIRoute.gemini) && runner.hasGeminiKey { return true }
         return runner.loggedIn == true || (runner.loggedIn == nil && PrepRunner.claudePath != nil)
     }
     var calendarOn: Bool { demo ? !["nocal", "first"].contains(Self.shotState) : cal.hasSource }
@@ -242,7 +248,6 @@ struct HomeView: View {
 
     func tick() {
         now = Date()
-        status = EngineStatus.load(path: CallEngine.shared.statusPath)
         if callFilter.showsTeam { homeTeam.refreshIfDue(now) }       // PB-115 r7: every 5 minutes, at once after a clear
     }
 
@@ -358,21 +363,21 @@ struct HomeView: View {
             return (aiReady ? [] : [Problem(id: "ai", text: L("home.pill.claude"), run: {})]) + (calendarOn ? [] : [Problem(id: "cal", text: L("home.status.noCalendars"), run: {})])
         }
         guard !demo, !firstLaunch else { return [] }
-        let cfg = AppConfig.load(from: AppPaths.config)
+        let cfg = cfgStore.config
         var out: [Problem] = []
         // 0.24.1 (F6): the same readiness answer as every start button
-        if !CallEngine.shared.problems().isEmpty || CallReadyState.shared.blocked { out.append(Problem(id: "install", text: L("home.finish.install"), run: { SetupWindow.show() })) }
+        if !liveStore.engineProblems.isEmpty || CallReadyState.shared.blocked { out.append(Problem(id: "install", text: L("home.finish.install"), run: { SetupWindow.show() })) }
         if !aiReady { out.append(Problem(id: "ai", text: L("home.pill.claude"), run: { SettingsWindow.show(tab: "ai") })) }
         if !calendarOn { out.append(Problem(id: "cal", text: L("home.status.noCalendars"), run: { SettingsWindow.show(tab: "calendars") })) }
         // INT5: the local copy is optional; only a copy that was turned on and is stale or failing is a problem
-        if !cfg.workRoot.isEmpty, SettingsWindow.model.notionConnected, NotionMirrorService.mode(workRoot: cfg.workRoot) != "none",
-           MirrorStatus.load(workRoot: cfg.workRoot).health() != "ok" {
+        if !cfg.workRoot.isEmpty, SettingsWindow.model.notionConnected, liveStore.mirrorMode != "none",
+           liveStore.mirrorStatus.health() != "ok" {
             out.append(Problem(id: "notion", text: L("home.status.notionStale"), run: { SettingsWindow.show(tab: "notion") }))
         }
-        if SpendLedger.monthSpent() >= cfg.budget.monthlyHardUSD * 0.9 {
+        if liveStore.monthSpent >= cfg.budget.monthlyHardUSD * 0.9 {
             out.append(Problem(id: "limit", text: L("home.status.limit"), run: { SettingsWindow.show(tab: "ai") }))
         }
-        if SettingsWindow.model.config.nameAliases.isEmpty {
+        if cfg.nameAliases.isEmpty {
             out.append(Problem(id: "name", text: L("home.finish.name"), run: { SettingsWindow.show(tab: "general") }))
         }
         return out
@@ -439,14 +444,15 @@ struct HomeView: View {
         var used = Set<ObjectIdentifier>()
         let ce = CallEngine.shared
         let liveKey = ce.isRunning ? EditLog.seriesKey(ce.renamed ?? (ce.callRequest["title"] as? String) ?? "") : ""
+        let visibleItems = upnext.visible(callLive: live)
         for e in (calendarOn ? cal.upcoming(now) : []) {
             // 2026-10-28 (owner): the call being recorded is shown once, as live, not again as ahead.
             if ce.isRunning, e.has(ce.liveEventID) || (!liveKey.isEmpty && EditLog.seriesKey(e.title) == liveKey && e.start <= now.addingTimeInterval(15 * 60)) { continue }
-            let m = upnext.visible.first { e.has($0.calEventID) }
+            let m = visibleItems.first { e.has($0.calEventID) }
             if let m = m { used.insert(ObjectIdentifier(m)) }
             rows.append(Ahead(id: e.id, event: e, model: m, start: e.start))
         }
-        for m in upnext.visible where !used.contains(ObjectIdentifier(m)) {
+        for m in visibleItems where !used.contains(ObjectIdentifier(m)) {
             rows.append(Ahead(id: m.id.uuidString, event: nil, model: m, start: m.callDate))
         }
         return rows.sorted { $0.start < $1.start }
@@ -835,12 +841,11 @@ struct HomeView: View {
         let req = ce.callRequest
         let title = ce.renamed ?? (req["title"] as? String) ?? status.project ?? L("app.name")
         let since = status.liveSince          // PB-130: a continued call counts from its current part
-        let reg = ProjectRegistry.load(from: AppPaths.projects)
+        let reg = regStore.registry
         let slug = (req["slug"] as? String) ?? status.slug ?? ""
         let project = reg.projects.first { $0.slug == slug }?.name ?? reg.workspaces.first { $0.name.lowercased() == slug.lowercased() }?.name ?? status.project ?? ""
         let people = Self.peopleLine(((req["participants"] as? [String]) ?? []).filter { !$0.isEmpty })
-        let stem = (status.file ?? "").hasSuffix(".md") ? String((status.file ?? "").dropLast(3)) : (status.file ?? "")
-        let hasBrief = !stem.isEmpty && FileManager.default.fileExists(atPath: CallLayout.sidecar(stem, ".brief.md"))
+        let hasBrief = liveStore.liveHasBrief
         let preparing = runner.running && runner.joinsCurrentCall
         let failed = !preparing && !hasBrief && runner.joinsCurrentCall ? runner.failure : nil      // 2026-11-17 (owner)
         let briefText = preparing ? L("home.live.briefPreparing") : hasBrief ? L("home.brief.ready")
@@ -1322,8 +1327,8 @@ struct HomeView: View {
         let recs = CallStats.calls(from: CallStats.weekStart(now), to: now.addingTimeInterval(1))
         let tot = CallStats.totals(recs)
         let mins = Int(tot.minutes.rounded())
-        let cfg = AppConfig.load(from: AppPaths.config)
-        let spent = SpendLedger.monthSpent()
+        let cfg = cfgStore.config
+        let spent = liveStore.monthSpent
         let limits = AIStatusModel.shared.rows.filter { $0.usage.contains("%") && $0.usage.count <= 24 }.map { $0.name + " " + $0.usage }.joined(separator: " · ")
         return WeekData(calls: tot.calls, hoursText: String(format: "%d:%02d", mins / 60, mins % 60), prepared: tot.prepared,
                         spendLine: L("home.week.preparedOf", ["x": String(format: "$%.2f", spent), "y": String(format: "$%.0f", cfg.budget.monthlyHardUSD)]),
@@ -1452,6 +1457,7 @@ struct RecentCard: View {
     let r: CallHistory.Record
     let aiReady: Bool
     var onHide: () -> Void
+    @ObservedObject private var outcomes = OutcomeCache.shared
     @State private var hover = false
 
     var body: some View {
@@ -1527,11 +1533,9 @@ struct RecentCard: View {
         return [day, tf.string(from: r.start), mins].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
-    /// One sentence from the call notes (<stem>.notes.md, rules/notes.yaml): the first line of the Summary section.
-    static func summary(_ file: String) -> String? {
-        let notes = CallLayout.sidecar((file.hasSuffix(".md") ? String(file.dropLast(3)) : file), ".notes.md")
-        guard let text = try? String(contentsOfFile: notes, encoding: .utf8) else { return nil }
-        return MeetingNotes.homeLine(text)          // 0.17.0: also the TL;DR of the app's own notes
+    /// One sentence from the call notes (<stem>.notes.md, rules/notes.yaml): read off the main thread via OutcomeCache.
+    @MainActor static func summary(_ file: String) -> String? {
+        OutcomeCache.shared.summary(file)
     }
 }
 
@@ -1629,6 +1633,7 @@ struct PastCallsView: View {
 struct PastCallRow: View {
     let r: CallHistory.Record
     var onHide: () -> Void
+    @ObservedObject private var outcomes = OutcomeCache.shared
     @State private var hover = false
     @Environment(\.pnTheme) private var t
 

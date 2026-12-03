@@ -49,16 +49,134 @@ public enum CallSync {
             items = (try? c.decodeIfPresent([String: [String: ItemRef]].self, forKey: .items)) ?? nil ?? [:]
         }
 
+        /// nil when there is no state yet, and also when it could not be read (see `read` for the difference).
         public static func load(_ path: String) -> State? {
-            guard let d = FileManager.default.contents(atPath: path) else { return nil }
-            let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
-            return try? dec.decode(State.self, from: d)
+            if case .state(let s) = read(path) { return s }
+            return nil
         }
 
-        public func save(_ path: String) {
-            let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys]; enc.dateEncodingStrategy = .iso8601
-            if let d = try? enc.encode(self) { try? d.write(to: URL(fileURLWithPath: path), options: .atomic) }
+        /// PB-164 (fix round 4): what is on disk. `missing` only when the file is not there; a file that is there but
+        /// cannot be read now (Drive or iCloud syncing it, no permission) or does not decode is `failed`, and then
+        /// nothing writes over it and nothing is sent.
+        public enum ReadResult { case missing, state(State), failed }
+
+        public static func read(_ path: String) -> ReadResult { readTelling(path).result }
+
+        /// PB-164 (fix round 6): one read that also tells a damaged file (read, but never decodes) from one not
+        /// readable now (a cloud folder syncing it); both are `.failed`. The pull holds its cursors only for the second.
+        public static func readTelling(_ path: String) -> (result: ReadResult, damaged: Bool) {
+            do {
+                let d = try Data(contentsOf: URL(fileURLWithPath: path))
+                let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
+                guard let s = try? dec.decode(State.self, from: d) else { return (.failed, true) }
+                return (.state(s), false)
+            } catch let e as NSError where e.domain == NSCocoaErrorDomain && e.code == NSFileReadNoSuchFileError {
+                return (.missing, false)
+            } catch let e as NSError where e.domain == NSPOSIXErrorDomain && e.code == Int(ENOENT) {
+                return (.missing, false)
+            } catch {
+                return (.failed, false)
+            }
         }
+
+        /// PB-164 (fix round 3): false when the file could not be written (the caller shows it instead of a saved state).
+        @discardableResult
+        public func save(_ path: String) -> Bool {
+            let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys]; enc.dateEncodingStrategy = .iso8601
+            guard let d = try? enc.encode(self) else { return false }
+            do { try d.write(to: URL(fileURLWithPath: path), options: .atomic); return true } catch { return false }
+        }
+
+        /// PB-164 (fix round 3): a sync (or a pull, or a delete) holds its copy of the state across network waits. The
+        /// PM's own choices made meanwhile (Private, Don't sync) and the call's details written at its end are taken
+        /// from the file as it is now; everything else is what the sync learned.
+        public func keepingUserChoices(from latest: State?) -> State {
+            guard let latest else { return self }
+            var o = self
+            if o.isPrivate != latest.isPrivate {
+                o.isPrivate = latest.isPrivate
+                if !latest.isPrivate, o.error.lowercased().contains("private") { o.error = "" }
+            }
+            o.skip = latest.skip
+            o.meta = latest.meta.merging(o.meta) { disk, _ in disk }
+            return o
+        }
+    }
+
+    /// PB-164 (fix round 3): every read-change-write of a call's sync state runs on this one serial queue, so a
+    /// toggle and the end of a sync never overwrite each other.
+    public static let stateQueue = DispatchQueue(label: "pacenote.callsync.state", qos: .userInitiated)
+
+    /// Reads the state now on disk, applies `change`, writes it. Returns the saved state, or nil (with the state as it
+    /// stays on disk) when the write failed. PB-164 (fix round 4): a state that is there but cannot be read is never
+    /// replaced by a blank one: nothing is written and saved and onDisk are both nil. Call on `stateQueue`.
+    public static func update(_ path: String, _ change: (inout State) -> Void) -> (saved: State?, onDisk: State?) {
+        let disk: State?
+        switch State.read(path) {
+        case .failed: return (nil, nil)
+        case .missing: disk = nil
+        case .state(let s): disk = s
+        }
+        var st = disk ?? State()
+        change(&st)
+        return st.save(path) ? (st, st) : (nil, disk)
+    }
+
+    /// The end of a sync: its state with the PM's latest choices from disk (keepingUserChoices), written. Returns the
+    /// saved state and whether the PM's choices changed while the sync ran (then it runs again); saved is nil when the
+    /// write failed. PB-164 (fix round 4): when the file on disk cannot be read the PM's choices are unknown, so the
+    /// file is kept as it is (saved nil, nothing sent again). Call on `stateQueue`.
+    public static func commit(_ st: State, path: String, started: State) -> (saved: State?, choicesChanged: Bool) {
+        let latest: State?
+        switch State.read(path) {
+        case .failed: return (nil, false)
+        case .missing: latest = nil
+        case .state(let s): latest = s
+        }
+        let merged = st.keepingUserChoices(from: latest)
+        let changed = merged.isPrivate != started.isPrivate || merged.skip != started.skip
+        return (merged.save(path) ? merged : nil, changed)
+    }
+
+    /// PB-164 (fix round 4): asked before every request of a sync. The request goes only when the state on disk is
+    /// readable and the PM's choices are still the ones the sync builds its bodies with: Don't sync off, the same
+    /// Private, not deleted from the server. Otherwise the sync stops; CallSync.commit then keeps the new choice and
+    /// the call is sent again with it (or not at all with Don't sync on). Call on `stateQueue`.
+    public static func mayKeepSending(_ path: String, isPrivate: Bool) -> Bool {
+        switch State.read(path) {
+        case .failed: return false
+        case .missing: return true
+        case .state(let s): return !s.skip && !s.removed && !s.deletedElsewhere && s.isPrivate == isPrivate
+        }
+    }
+
+    /// PB-164 (fix round 4): one sync's part requests in order, each sent only while `allowed` says the PM's choices
+    /// still hold. `send` returns false to stop (a server error). Returns the names sent. The sync service sends the
+    /// changed parts through it; its call row goes before them behind the same `allowed` check.
+    public static func sendInOrder(_ names: [String], allowed: () async -> Bool,
+                                   send: (String) async throws -> Bool) async rethrows -> [String] {
+        var sent: [String] = []
+        for n in names {
+            guard await allowed() else { break }
+            sent.append(n)
+            guard try await send(n) else { break }
+        }
+        return sent
+    }
+
+    /// PB-164 (fix round 6): one authorized request with one token refresh and one retry on 401. `allowed` is asked
+    /// after every token (a refresh can wait on the network) and right before each send, so a Private or Don't sync
+    /// change made meanwhile stops also the retry. Returns nil when `allowed` said no (nothing more was sent).
+    public static func authorizedSend<R>(token: () async throws -> String, dropToken: () -> Void, allowed: () async -> Bool,
+                                         send: (String) async throws -> (R, Int)) async throws -> (R, Int)? {
+        let tok = try await token()
+        guard await allowed() else { return nil }
+        let r = try await send(tok)
+        guard r.1 == 401 else { return r }
+        dropToken()
+        let again = try await token()
+        guard await allowed() else { return nil }
+        return try await send(again)
     }
 
     /// 0.17.0 (server 0.7.0, D40): an item's id on the server (a UUID made on this Mac) and the last rev it answered.

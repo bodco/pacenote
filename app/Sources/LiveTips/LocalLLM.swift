@@ -17,6 +17,7 @@ final class LocalLLM: ObservableObject {
     @Published private(set) var running = false
     @Published private(set) var models: [String] = []         // models that write text (the job lists)
     @Published private(set) var searchModels: [String] = []   // embedding models (bge-m3 ...): Local AI search only
+    @Published private(set) var downloadedModels: [String] = []
     @Published private(set) var pulling: String? = nil
     @Published private(set) var progress: Double = 0    // 0...1 while pulling
     @Published private(set) var note = ""
@@ -38,22 +39,32 @@ final class LocalLLM: ObservableObject {
 
     private init() { refresh() }
 
-    static var appPath: String? {
+    nonisolated static var appPath: String? {
         ["/Applications/Ollama.app", NSHomeDirectory() + "/Applications/Ollama.app"].first { FileManager.default.fileExists(atPath: $0) }
     }
 
     func refresh() {
-        installed = Self.appPath != nil || FileManager.default.fileExists(atPath: "/usr/local/bin/ollama")
-            || FileManager.default.fileExists(atPath: "/opt/homebrew/bin/ollama")
+        BackgroundIO.pollQueue.async {
+            let fm = FileManager.default
+            let isInstalled = Self.appPath != nil || fm.fileExists(atPath: "/usr/local/bin/ollama")
+                || fm.fileExists(atPath: "/opt/homebrew/bin/ollama")
+            let diskModels = Self.downloaded()
+            AIRouteCache.shared.updateLocalModels(diskModels)
+            DispatchQueue.main.async { MainActor.assumeIsolated {
+                self.installed = isInstalled
+                self.downloadedModels = diskModels
+            } }
+        }
         var req = URLRequest(url: URL(string: Self.url + "/api/tags")!); req.timeoutInterval = 3
         URLSession.shared.dataTask(with: req) { d, _, e in
             let names = (d.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["models"] as? [[String: Any]])?
                 .compactMap { $0["name"] as? String }.map { $0.hasSuffix(":latest") ? String($0.dropLast(7)) : $0 }
+            let all = names ?? LocalLLM.downloaded()
+            AIRouteCache.shared.updateLocalModels(all)
             DispatchQueue.main.async { MainActor.assumeIsolated {
                 self.running = e == nil
-                // 0.8.6: while Ollama is stopped, the models already downloaded still count (it starts on demand)
-                let all = names ?? LocalLLM.downloaded()
                 let isSearch = { (n: String) in n.contains("embed") || n.hasPrefix("bge") }
+                self.downloadedModels = all
                 self.models = all.filter { !isSearch($0) }.sorted()
                 self.searchModels = all.filter(isSearch).sorted()
             } }

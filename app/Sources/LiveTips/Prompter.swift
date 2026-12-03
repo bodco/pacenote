@@ -71,11 +71,25 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
     var transcriptPath = ""
     var speakersMtime: Date?
     var briefMtime: Date?
+    /// PB-164 (fix round 3): preparation edits being written on ioQueue; the tick does not push the file back meanwhile.
+    var briefWrites = 0
     /// <transcript stem> (without .md): the call's files share it.
     var stem: String { transcriptPath.hasSuffix(".md") ? String(transcriptPath.dropLast(3)) : transcriptPath }
     var lastPrep = ""
     var lastAI = ""          // 0.10.0 (AI chain): the tips window's AI status, pushed on change
-    var ticker: Timer?               // stopped when the window closes (QA: closed windows kept reading files)
+    var ticker: Timer?               // stopped when the window closes or when no call runs
+    let ioQueue = DispatchQueue(label: "pacenote.prompter.io", qos: .userInitiated)
+    private var tickInFlight = false
+    private var hasSeenStatus = false
+    private var lastStatusState: String?
+    private var speakerPromptPushed = false
+    /// PB-164 (fix round 2): after End call the live tick stops; this slower timer keeps the after-call screen,
+    /// the last transcript lines and the speaker names coming (all file reads on ioQueue).
+    var afterTicker: Timer?
+    private var afterTicks = 0
+    private var afterDrainInFlight = false
+    /// The tips window was closed: a call ending later must not start the after-call timer for it.
+    private var windowClosed = false
     // 0.8.5 (P5): presentation mode, sync A and the slide thumbnails
     var presentingNow = false
     var slideSync = SlideSync()
@@ -96,7 +110,8 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
         // The remembered window settings, before the page's own script runs.
         var prefs = UserDefaults.standard.dictionary(forKey: "prompterPrefs") ?? [:]
         // 2026-10-27 (owner): one interface language for the whole app: the window follows Settings > General.
-        prefs["ui_lang"] = MainActor.assumeIsolated { AppConfig.load(from: AppPaths.config).uiLanguage == "uk" ? "uk" : "en" }
+        let appCfg = MainActor.assumeIsolated { AppConfigStore.shared.config }
+        prefs["ui_lang"] = appCfg.uiLanguage == "uk" ? "uk" : "en"
         prefs["ui_style"] = PNThemeModel.shared.style.rawValue     // redesign block 1: the window starts in the app's style
         prefs["keys"] = ["help": HotKeys.shared.combo(.help).display, "pause": HotKeys.shared.combo(.pause).display,
                          "mute": HotKeys.shared.combo(.mute).display,
@@ -104,7 +119,7 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
                          "prev": HotKeys.shared.combo(.prevSlide).display, "next": HotKeys.shared.combo(.nextSlide).display,
                          "add30": HotKeys.shared.combo(.add30).display]
         if args.demo { prefs["demo"] = "1" }      // 0.8.7 (L3): the first-call banner waits for a real call
-        cardMode = !args.demo && AppConfig.load(from: AppPaths.config).tipsWindowMode == "card"
+        cardMode = !args.demo && appCfg.tipsWindowMode == "card"
         if cardMode { prefs["view"] = "card" }   // the page starts as the card (tips.js: body.card)
         if let d = try? JSONSerialization.data(withJSONObject: prefs), let js = String(data: d, encoding: .utf8) {
             uc.addUserScript(WKUserScript(source: "window.LT_PREFS = " + js + ";", injectionTime: .atDocumentStart, forMainFrameOnly: true))
@@ -120,6 +135,12 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
         observeAppearance()
         NotificationCenter.default.addObserver(forName: CallEngine.callEnded, object: nil, queue: .main) { [weak self] n in
             MainActor.assumeIsolated { self?.showCallEnded(n.userInfo ?? [:]) }
+        }
+        NotificationCenter.default.addObserver(forName: NotesRewrite.finished, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.afterShown else { return }
+                self.pushAfter()
+            }
         }
         // 0.9.5: the call recording's state in the top bar (record, pause, stop)
         NotificationCenter.default.addObserver(forName: CallRecorder.changed, object: nil, queue: .main) { [weak self] _ in
@@ -157,112 +178,272 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
     }
 
     @objc func tick() {
-        if let t = tips {
-            let lines = t.newLines().filter(isJSONObject)
-            if !lines.isEmpty { push("window.addItems([" + lines.joined(separator: ",") + "])") }
-            if !args.demo {      // 0.19.0 (S4): tip_shown and first_tip in v2 (the engine logs tip_shown locally)
-                for l in lines { if let d = (try? JSONSerialization.jsonObject(with: Data(l.utf8))) as? [String: Any] { AnalyticsTracker.shared.tipLine(d) } }
-            }
+        let engineRunning = CallEngine.shared.isRunning
+        guard PrompterTickPolicy.shouldTick(isDemo: args.demo, callEnded: callEnded, engineRunning: engineRunning,
+                                            statusState: lastStatusState, hasSeenStatus: hasSeenStatus) else {
+            ticker?.invalidate()
+            ticker = nil
+            return
         }
+        guard !tickInFlight else { return }
+        tickInFlight = true
+
         ticks += 1
-        if presentingNow && ticks % 4 == 0 { pollSlides() }
-        if afterShown && ticks % 20 == 0 { pushAfter() }
-        if ticks % 20 == 2 { pushOnYou() }
-        // 2026-10-27 (owner): the status every 0.5 s (was 2 s), so the dot turns red as soon as the recording runs.
-        // Pacenote 0.8: the minutes left (the calendar event's end) ride along for the "N min left" card.
-        if !args.status.isEmpty,
-           let raw = try? String(contentsOfFile: args.status, encoding: .utf8), isJSONObject(raw),
-           var d = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any] {
-            if let left = Self.minutesLeft() { d["minutes_left"] = left }
-            let s = (try? JSONSerialization.data(withJSONObject: d, options: [.sortedKeys])).flatMap { String(data: $0, encoding: .utf8) } ?? raw
-            if s != lastStatus {
-                lastStatus = s
-                push("window.setStatus(" + s + ")")
-                if let f = d["file"] as? String, !f.isEmpty, f != transcriptPath {
-                    // PB-32 S5 (rules/meeting.yaml > tips_language): the window learns the meeting's language and, for a mixed call, the languages to switch between.
-                    let meeting: String = MainActor.assumeIsolated { CallEngine.tipsLang(CallEngine.shared.callRequest, ui: AppConfig.load(from: AppPaths.config).uiLanguage) }
+        let tickNum = ticks
+        if presentingNow && tickNum % 4 == 0 { pollSlides() }
+        if tickNum % 20 == 2 { pushOnYou() }
+
+        let statusFile = args.status
+        let isDemo = args.demo
+        let currentTranscript = transcriptPath
+        let prevBriefMtime = briefMtime
+        let prevSpeakersMtime = speakersMtime
+        let minutesLeft = Self.minutesLeft()
+
+        ioQueue.async { [weak self] in
+            guard let self else { return }
+
+            var newTipLines: [String] = []
+            if let t = self.tips {
+                newTipLines = t.newLines().filter(isJSONObject)
+            }
+
+            var statusRawJSON: String?
+            var statusDict: [String: Any]?
+            var statusState: String?
+            var statusFileFromDisk: String?
+            var statusStartedAt: String?
+
+            if !statusFile.isEmpty,
+               let raw = try? String(contentsOfFile: statusFile, encoding: .utf8), isJSONObject(raw),
+               var d = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any] {
+                statusState = d["state"] as? String
+                statusFileFromDisk = d["file"] as? String
+                statusStartedAt = d["started_at"] as? String
+                if let left = minutesLeft { d["minutes_left"] = left }
+                statusDict = d
+                statusRawJSON = (try? JSONSerialization.data(withJSONObject: d, options: [.sortedKeys]))
+                    .flatMap { String(data: $0, encoding: .utf8) } ?? raw
+            }
+
+            let activeTranscript: String
+            var switchedTranscript = false
+            if let f = statusFileFromDisk, !f.isEmpty, f != currentTranscript {
+                activeTranscript = f
+                switchedTranscript = true
+                self.transcript = TailReader(path: f)
+                self.translations = TailReader(path: CallLayout.sidecar(of: f, ".timing.jsonl"))
+            } else {
+                activeTranscript = currentTranscript
+            }
+
+            var transcriptLines: [String] = []
+            var transcriptReplaced = false
+            var translationEvents: [String] = []
+            if let tr = self.transcript {
+                transcriptLines = tr.newLines()
+                transcriptReplaced = tr.replaced
+                translationEvents = (self.translations?.newLines() ?? []).filter { isJSONObject($0) }
+            }
+
+            var briefExists = false
+            var briefMadeDate: Date?
+            if tickNum % 4 == 2, !activeTranscript.isEmpty {
+                let bp = CallLayout.sidecar(of: activeTranscript, ".brief.md")
+                briefExists = FileManager.default.fileExists(atPath: bp)
+                if briefExists {
+                    briefMadeDate = (try? FileManager.default.attributesOfItem(atPath: bp))?[.modificationDate] as? Date
+                }
+            }
+
+            var newBriefPayload: (mtime: Date, text: String)?
+            if tickNum % 4 == 1, !activeTranscript.isEmpty {
+                let st = activeTranscript.hasSuffix(".md") ? String(activeTranscript.dropLast(3)) : activeTranscript
+                let bp = CallLayout.sidecar(st, ".brief.md")
+                if let m = (try? FileManager.default.attributesOfItem(atPath: bp))?[.modificationDate] as? Date,
+                   m != prevBriefMtime,
+                   let text = try? String(contentsOfFile: bp, encoding: .utf8) {
+                    newBriefPayload = (m, text)
+                }
+            }
+
+            var newSpeakersPayload: (mtime: Date, json: String)?
+            if tickNum % 4 == 2, !activeTranscript.isEmpty {
+                let sp = CallLayout.sidecar(of: activeTranscript, ".speakers.json")
+                let compareMtime = switchedTranscript ? nil : prevSpeakersMtime
+                if let m = (try? FileManager.default.attributesOfItem(atPath: sp))?[.modificationDate] as? Date,
+                   m != compareMtime,
+                   let s = try? String(contentsOfFile: sp, encoding: .utf8), isJSONObject(s) {
+                    newSpeakersPayload = (m, s)
+                }
+            }
+
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.tickInFlight = false
+
+                self.pushTipLines(newTipLines, isDemo: isDemo)
+
+                if let st = statusState {
+                    self.hasSeenStatus = true
+                    self.lastStatusState = st
+                }
+
+                if let s = statusRawJSON, s != self.lastStatus {
+                    self.lastStatus = s
+                    self.push("window.setStatus(" + s + ")")
+                }
+
+                if switchedTranscript {
+                    let f = activeTranscript
+                    let appCfg = MainActor.assumeIsolated { AppConfigStore.shared.config }
+                    let meeting: String = MainActor.assumeIsolated { CallEngine.tipsLang(CallEngine.shared.callRequest, ui: appCfg.uiLanguage) }
                     let langs: [String] = MainActor.assumeIsolated { CallEngine.tipsLangs(CallEngine.shared.callRequest) }
                     let langsJS = "[" + langs.map { "'\($0)'" }.joined(separator: ",") + "]"
-                    // PB-49: the languages the call listens for (first = main) and the menu's candidates (Settings > Transcription); the recorder's status echo takes over after a switch
                     let isCode: (String) -> Bool = { $0.count >= 2 && $0.count <= 3 && $0.allSatisfy { $0.isLowercase && $0.isASCII } }
                     let callLangs: [String] = MainActor.assumeIsolated { ((CallEngine.shared.callRequest["langs"] as? [String]) ?? []).filter(isCode) }
-                    let cands: [String] = MainActor.assumeIsolated { AppConfig.load(from: AppPaths.config).callLanguage.split(separator: "+").map(String.init).filter(isCode) }
+                    let cands: [String] = appCfg.callLanguage.split(separator: "+").map(String.init).filter(isCode)
                     let jsList: ([String]) -> String = { "[" + $0.map { "'\($0)'" }.joined(separator: ",") + "]" }
-                    push("window.LiveTips && LiveTips.setTipsLang({meeting: '\(meeting)', langs: \(langsJS), call: \(jsList(callLangs)), cands: \(jsList(cands))})")
-                    transcriptPath = f
-                    transcript = TailReader(path: f)
-                    translations = TailReader(path: CallLayout.sidecar(of: f, ".timing.jsonl"))
-                    speakersMtime = nil
+                    self.push("window.LiveTips && LiveTips.setTipsLang({meeting: '\(meeting)', langs: \(langsJS), call: \(jsList(callLangs)), cands: \(jsList(cands))})")
+                    self.transcriptPath = f
+                    self.speakersMtime = nil
+                }
+
+                if tickNum % 4 == 2 {
+                    let js: String = MainActor.assumeIsolated {
+                        let r = PrepRunner.shared
+                        var d: [String: Any] = ["state": "none"]
+                        let mine = r.joinsCurrentCall
+                        if r.running && mine {
+                            d = ["state": "running", "stage": r.stage, "detail": r.detail, "progress": r.progress]
+                        } else if mine, let lf = r.liveFailure {
+                            d = ["state": "failed", "stage": lf, "note": lf, "kept": true]
+                        } else if briefExists {
+                            let started = (statusStartedAt ?? LiveStatusStore.shared.status.startedAt).flatMap { ISO8601DateFormatter().date(from: $0) }
+                            let hf = DateFormatter(); hf.dateFormat = "HH:mm"
+                            d = ["state": "ready", "made": briefMadeDate.map { hf.string(from: $0) } ?? "",
+                                 "before": (briefMadeDate != nil && started != nil && briefMadeDate! < started!)]
+                        } else if mine, let f = r.failure {
+                            d = ["state": "failed", "stage": f, "note": f]
+                        }
+                        let data = (try? JSONSerialization.data(withJSONObject: d)) ?? Data("{}".utf8)
+                        return String(data: data, encoding: .utf8) ?? "{}"
+                    }
+                    if js != self.lastPrep { self.lastPrep = js; self.push("window.setPrep && window.setPrep(" + js + ")") }
+                    let un: String = MainActor.assumeIsolated { UpNext.shared.json() }
+                    if un != self.lastUpNext { self.lastUpNext = un; self.push("window.setUpNext && window.setUpNext(" + un + ")") }
+                    let ai: String = MainActor.assumeIsolated {
+                        let d = (try? JSONSerialization.data(withJSONObject: AIStatusModel.shared.windowState())) ?? Data("{}".utf8)
+                        return String(data: d, encoding: .utf8) ?? "{}"
+                    }
+                    if ai != self.lastAI { self.lastAI = ai; self.push("window.LiveTips && LiveTips.setState({ai: " + ai + "})") }
+                }
+
+                self.pushTranscript(transcriptLines, replaced: transcriptReplaced, translations: translationEvents)
+
+                // PB-164 (fix round 3): the PM's own edit (still being written, or already known) is not pushed back
+                if let b = newBriefPayload, self.briefWrites == 0, b.mtime != self.briefMtime {
+                    self.briefMtime = b.mtime
+                    let f = DateFormatter(); f.dateFormat = "HH:mm"
+                    if let d = try? JSONSerialization.data(withJSONObject: ["text": b.text, "at": f.string(from: b.mtime)]),
+                       let js = String(data: d, encoding: .utf8) {
+                        self.push("window.setPrepDoc && window.setPrepDoc(" + js + ")")
+                    }
+                }
+                if let sp = newSpeakersPayload {
+                    self.speakersMtime = sp.mtime
+                    self.push("window.setSpeakers && window.setSpeakers(" + sp.json + ")")
+                }
+                _ = statusDict
+            }
+        }
+    }
+
+    // MARK: PB-164 (fix round 2): shared pushes and the after-call refresh
+
+    func pushTipLines(_ lines: [String], isDemo: Bool) {
+        guard !lines.isEmpty else { return }
+        push("window.addItems([" + lines.joined(separator: ",") + "])")
+        guard !isDemo else { return }      // 0.19.0 (S4): tip_shown and first_tip in v2
+        for l in lines {
+            if let d = (try? JSONSerialization.jsonObject(with: Data(l.utf8))) as? [String: Any] { AnalyticsTracker.shared.tipLine(d) }
+        }
+    }
+
+    /// PB-30: a replaced file (the end-of-call rewrite with the translations) is shown anew, never appended; the
+    /// translation events after the rows, so each finds its row by seq.
+    func pushTranscript(_ lines: [String], replaced: Bool, translations: [String]) {
+        if !lines.isEmpty || replaced, let d = try? JSONSerialization.data(withJSONObject: lines), let js = String(data: d, encoding: .utf8) {
+            push(replaced ? "window.setTranscript && window.setTranscript(" + js + ")"
+                          : "window.addTranscript && window.addTranscript(" + js + ")")
+        }
+        if !translations.isEmpty { push("window.updateTranscript && window.updateTranscript([" + translations.joined(separator: ",") + "])") }
+    }
+
+    /// Called once the recorder stopped: one drain at once, then every 2 s while the window is open. The wrap-up
+    /// (decisions, On me, the Notion link) refreshes every 10 s as before End call stopped the live tick.
+    func startAfterCallRefresh() {
+        afterTicker?.invalidate(); afterTicker = nil
+        guard PrompterTickPolicy.afterCallRuns(windowClosed: windowClosed) else { return }
+        afterTicks = 0
+        afterTick()
+        let t = Timer(timeInterval: PrompterTickPolicy.afterCallInterval, target: self, selector: #selector(afterTick), userInfo: nil, repeats: true)
+        RunLoop.main.add(t, forMode: .common)
+        afterTicker = t
+    }
+
+    @objc func afterTick() {
+        guard PrompterTickPolicy.afterCallRuns(windowClosed: windowClosed) else { afterTicker?.invalidate(); afterTicker = nil; return }
+        let step = PrompterTickPolicy.afterCallStep(tick: afterTicks, afterShown: afterShown)
+        afterTicks += 1
+        if step.pushAfter { pushAfter() }
+        if step.drain { drainAfterCall() }
+    }
+
+    /// The feeds that still move after the call: the last tips and transcript lines, the PB-30 rewrite with the
+    /// translations, and speakers.json (MeetAfterCall names the speakers a few minutes later). Read on ioQueue.
+    func drainAfterCall() {
+        guard !afterDrainInFlight else { return }
+        afterDrainInFlight = true
+        let isDemo = args.demo
+        let path = transcriptPath
+        let prevSpeakers = speakersMtime
+        let statusFile = args.status
+        let minutesLeft = Self.minutesLeft()
+        ioQueue.async { [weak self] in
+            guard let self else { return }
+            // the recorder's last status (stopped) when End call came before the live tick read it
+            var status: String?
+            if !statusFile.isEmpty, let raw = try? String(contentsOfFile: statusFile, encoding: .utf8), isJSONObject(raw),
+               var d = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any] {
+                if let left = minutesLeft { d["minutes_left"] = left }
+                status = (try? JSONSerialization.data(withJSONObject: d, options: [.sortedKeys])).flatMap { String(data: $0, encoding: .utf8) } ?? raw
+            }
+            let tipLines = self.tips?.newLines().filter(isJSONObject) ?? []
+            var lines: [String] = [], replaced = false, events: [String] = []
+            if let tr = self.transcript {
+                lines = tr.newLines()
+                replaced = tr.replaced
+                events = (self.translations?.newLines() ?? []).filter { isJSONObject($0) }
+            }
+            var speakers: (mtime: Date, json: String)?
+            if !path.isEmpty {
+                let sp = CallLayout.sidecar(of: path, ".speakers.json")
+                if let m = (try? FileManager.default.attributesOfItem(atPath: sp))?[.modificationDate] as? Date, m != prevSpeakers,
+                   let s = try? String(contentsOfFile: sp, encoding: .utf8), isJSONObject(s) {
+                    speakers = (m, s)
                 }
             }
-        }
-        // 2026-10-27 (owner): the preparation's progress in the ⚙ panel's Context block.
-        if ticks % 4 == 2 {
-            let js: String = MainActor.assumeIsolated {
-                let r = PrepRunner.shared
-                var d: [String: Any] = ["state": "none"]
-                // Up next (2026-10-27): only the preparation of this call; an upcoming call's shows in Up next.
-                let mine = r.joinsCurrentCall
-                if r.running && mine {
-                    d = ["state": "running", "stage": r.stage, "detail": r.detail, "progress": r.progress]
-                } else if mine, let lf = r.liveFailure {
-                    d = ["state": "failed", "stage": lf, "note": lf, "kept": true]   // 0.10.0 (round 2): the previous sheet stays, say why
-                } else if !transcriptPath.isEmpty, FileManager.default.fileExists(atPath: CallLayout.sidecar(of: transcriptPath, ".brief.md")) {
-                    // 0.9.0: when the brief was made, and whether before the call (the brief strip)
-                    let bp = CallLayout.sidecar(of: transcriptPath, ".brief.md")
-                    let made = (try? FileManager.default.attributesOfItem(atPath: bp))?[.modificationDate] as? Date
-                    let started = EngineStatus.load(path: CallEngine.shared.statusPath).startedAt.flatMap { ISO8601DateFormatter().date(from: $0) }
-                    let hf = DateFormatter(); hf.dateFormat = "HH:mm"
-                    d = ["state": "ready", "made": made.map { hf.string(from: $0) } ?? "",
-                         "before": (made != nil && started != nil && made! < started!)]
-                } else if mine, let f = r.failure {
-                    // 2026-11-17 (owner): the preparation for this call failed: say so and why, with Try again, instead of
-                    // "No brief, Prepare now" (it used to look for "fail" in the text, which a localized error never has)
-                    d = ["state": "failed", "stage": f, "note": f]
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.afterDrainInFlight = false
+                if let s = status, s != self.lastStatus { self.lastStatus = s; self.push("window.setStatus(" + s + ")") }
+                self.pushTipLines(tipLines, isDemo: isDemo)
+                self.pushTranscript(lines, replaced: replaced, translations: events)
+                if let sp = speakers {
+                    self.speakersMtime = sp.mtime
+                    self.push("window.setSpeakers && window.setSpeakers(" + sp.json + ")")
                 }
-                let data = (try? JSONSerialization.data(withJSONObject: d)) ?? Data("{}".utf8)
-                return String(data: data, encoding: .utf8) ?? "{}"
-            }
-            if js != lastPrep { lastPrep = js; push("window.setPrep && window.setPrep(" + js + ")") }
-            let un: String = MainActor.assumeIsolated { UpNext.shared.json() }
-            if un != lastUpNext { lastUpNext = un; push("window.setUpNext && window.setUpNext(" + un + ")") }
-            // 0.10.0 (AI chain): the limit status icon of the header and its list
-            let ai: String = MainActor.assumeIsolated {
-                let d = (try? JSONSerialization.data(withJSONObject: AIStatusModel.shared.windowState())) ?? Data("{}".utf8)
-                return String(data: d, encoding: .utf8) ?? "{}"
-            }
-            if ai != lastAI { lastAI = ai; push("window.LiveTips && LiveTips.setState({ai: " + ai + "})") }
-        }
-        // The live transcript and the speaker names (speakers.json) for the transcript pane.
-        if let tr = transcript {
-            let lines = tr.newLines()
-            // PB-30: a replaced file (the end-of-call rewrite with the translations) is shown anew, never appended
-            if !lines.isEmpty || tr.replaced, let d = try? JSONSerialization.data(withJSONObject: lines), let js = String(data: d, encoding: .utf8) {
-                push(tr.replaced ? "window.setTranscript && window.setTranscript(" + js + ")"
-                                 : "window.addTranscript && window.addTranscript(" + js + ")")
-            }
-            // after the rows above: a translation finds its row in the pane, by the line's seq
-            let ev = (translations?.newLines() ?? []).filter { isJSONObject($0) }      // timing rows give the rows their seq
-            if !ev.isEmpty { push("window.updateTranscript && window.updateTranscript([" + ev.joined(separator: ",") + "])") }
-        }
-        // 2026-10-28 (owner): the full preparation for the Preparation pane, again when it changes.
-        if ticks % 4 == 1, !transcriptPath.isEmpty {
-            let bp = CallLayout.sidecar(stem, ".brief.md")
-            if let m = (try? FileManager.default.attributesOfItem(atPath: bp))?[.modificationDate] as? Date, m != briefMtime,
-               let text = try? String(contentsOfFile: bp, encoding: .utf8) {
-                briefMtime = m
-                let f = DateFormatter(); f.dateFormat = "HH:mm"
-                if let d = try? JSONSerialization.data(withJSONObject: ["text": text, "at": f.string(from: m)]), let js = String(data: d, encoding: .utf8) {
-                    push("window.setPrepDoc && window.setPrepDoc(" + js + ")")
-                }
-            }
-        }
-        if ticks % 4 == 2, !transcriptPath.isEmpty {
-            let sp = CallLayout.sidecar(of: transcriptPath, ".speakers.json")
-            if let m = (try? FileManager.default.attributesOfItem(atPath: sp))?[.modificationDate] as? Date, m != speakersMtime,
-               let s = try? String(contentsOfFile: sp, encoding: .utf8), isJSONObject(s) {
-                speakersMtime = m
-                push("window.setSpeakers && window.setSpeakers(" + s + ")")
             }
         }
     }
@@ -353,12 +534,12 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
             guard let text = message.body as? String,
                   !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   !args.inbox.isEmpty else { return }
-            appendLine(jsonLine(["t": nowHMS(), "text": text]), to: args.inbox)
-            if args.demo, !args.tips.isEmpty {
-                appendLine(jsonLine(["t": nowHMS(), "kind": "answer", "level": "info", "q": text,
-                                     "gist": L("tw.demoQ"),
-                                     "phrase": L("tw.demoA")]),
-                           to: args.tips)
+            // PB-164 (fix round 3): every inbox line of the window goes through ioQueue, so they stay in order
+            let inbox = args.inbox, tipsFile = args.demo ? args.tips : ""
+            let demo = jsonLine(["t": nowHMS(), "kind": "answer", "level": "info", "q": text, "gist": L("tw.demoQ"), "phrase": L("tw.demoA")])
+            ioQueue.async {
+                appendLine(jsonLine(["t": nowHMS(), "text": text]), to: inbox)
+                if !tipsFile.isEmpty { appendLine(demo, to: tipsFile) }
             }
         case "usage":       // 0.8.7 (M): checked against rules/usage.yaml; anything else is dropped
             if let d = message.body as? [String: Any], let e = d["e"] as? String { UsageLog.log(e, (d["p"] as? [String: Any]) ?? [:]) }
@@ -423,36 +604,62 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
             // 2026-10-28 (owner): a card or an On me line corrected in the window. Kept next to the transcript
             // (<stem>.edits.jsonl, read by the Notion wrap-up as true), a prepared card is changed in <stem>.cards.json,
             // and the tips engine and the skill see it in the inbox.
+            // PB-164 (fix round 3): written on ioQueue, in order with the preparation edits
             guard let d = message.body as? [String: Any], !transcriptPath.isEmpty else { return }
             var rec = d; rec["at"] = nowHMS()
-            appendLine(jsonLine(rec), to: CallLayout.sidecar(stem, ".edits.jsonl"))
+            let st = stem, inbox = args.inbox
             let (ct, cp) = Self.callNames()
-            EditLog.add(kind: "card_" + ((d["action"] as? String) ?? "edit"), title: ct, project: cp, file: stem, fields: d)
-            if let card = d["card"] as? String, !card.isEmpty { updatePreparedCard(card, d) }
-            if !args.inbox.isEmpty {
-                let after = (d["after"] as? [String: Any]).flatMap { try? JSONSerialization.data(withJSONObject: $0) }.flatMap { String(data: $0, encoding: .utf8) } ?? ""
-                appendLine(jsonLine(["t": nowHMS(), "kind": "setting", "key": "card_edit",
-                                     "value": "\(d["action"] ?? "edit") \(d["kind"] ?? "") \(after)"]), to: args.inbox)
+            ioQueue.async {
+                appendLine(jsonLine(rec), to: CallLayout.sidecar(st, ".edits.jsonl"))
+                EditLog.add(kind: "card_" + ((d["action"] as? String) ?? "edit"), title: ct, project: cp, file: st, fields: d)
+                if let card = d["card"] as? String, !card.isEmpty { Self.updatePreparedCard(card, d, stem: st) }
+                if !inbox.isEmpty {
+                    let after = (d["after"] as? [String: Any]).flatMap { try? JSONSerialization.data(withJSONObject: $0) }.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+                    appendLine(jsonLine(["t": nowHMS(), "kind": "setting", "key": "card_edit",
+                                         "value": "\(d["action"] ?? "edit") \(d["kind"] ?? "") \(after)"]), to: inbox)
+                }
             }
         case "prepdoc":
             // The PM corrected the preparation in the Preparation pane: saved over <stem>.brief.md (the first version is kept).
+            // PB-164 (fix round 3): the copy, the read, the write and the logs run on ioQueue (a project on Drive can
+            // make each of them wait); the window learns the new mtime only after the write succeeded.
             guard let text = message.body as? String, !transcriptPath.isEmpty else { return }
-            let bp = CallLayout.sidecar(stem, ".brief.md"), orig = CallLayout.sidecar(stem, ".brief.orig.md")
-            if FileManager.default.fileExists(atPath: bp), !FileManager.default.fileExists(atPath: orig) { try? FileManager.default.copyItem(atPath: bp, toPath: orig) }
-            let old = (try? String(contentsOfFile: bp, encoding: .utf8)) ?? ""
-            try? text.write(toFile: bp, atomically: true, encoding: .utf8)
+            let st = stem, inbox = args.inbox
+            let bp = CallLayout.sidecar(st, ".brief.md"), orig = CallLayout.sidecar(st, ".brief.orig.md")
             let (ct, cp) = Self.callNames()
-            EditLog.addBriefEdit(title: ct, project: cp, file: stem, before: old, after: text, when: "during the call")
-            briefMtime = (try? FileManager.default.attributesOfItem(atPath: bp))?[.modificationDate] as? Date
-            if !args.inbox.isEmpty {
-                appendLine(jsonLine(["t": nowHMS(), "kind": "setting", "key": "brief_edited", "value": "on"]), to: args.inbox)
-                appendLine(jsonLine(["t": nowHMS(), "text": "refresh context"]), to: args.inbox)   // the tips engine reloads it now
+            briefWrites += 1
+            ioQueue.async { [weak self] in
+                let fm = FileManager.default
+                if fm.fileExists(atPath: bp), !fm.fileExists(atPath: orig) { try? fm.copyItem(atPath: bp, toPath: orig) }
+                let old = (try? String(contentsOfFile: bp, encoding: .utf8)) ?? ""
+                var mtime: Date?
+                do {
+                    try text.write(toFile: bp, atomically: true, encoding: .utf8)
+                    mtime = (try? fm.attributesOfItem(atPath: bp))?[.modificationDate] as? Date
+                    EditLog.addBriefEdit(title: ct, project: cp, file: st, before: old, after: text, when: "during the call")
+                    if !inbox.isEmpty {
+                        appendLine(jsonLine(["t": nowHMS(), "kind": "setting", "key": "brief_edited", "value": "on"]), to: inbox)
+                        appendLine(jsonLine(["t": nowHMS(), "text": "refresh context"]), to: inbox)   // the tips engine reloads it now
+                    }
+                } catch {
+                    AppLog.app("tips window: preparation edit not saved")
+                }
+                let saved = mtime
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.briefWrites -= 1
+                    if let m = saved, self.stem == st { self.briefMtime = m }
+                }
             }
         case "rename":
             // 2026-10-27 (owner): rename the call while it runs (a title typed in a hurry).
             guard let v = (message.body as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !v.isEmpty else { return }
             let (oldTitle, cp) = Self.callNames()
-            if oldTitle != v { EditLog.add(kind: "rename", title: v, project: cp, file: stem, fields: ["before": oldTitle, "after": v]) }
+            let st = stem, inbox = args.inbox
+            ioQueue.async {      // PB-164 (fix round 3): the logs are written off the main thread, in order
+                if oldTitle != v { EditLog.add(kind: "rename", title: v, project: cp, file: st, fields: ["before": oldTitle, "after": v]) }
+                if !inbox.isEmpty { appendLine(jsonLine(["t": nowHMS(), "kind": "setting", "key": "title", "value": v]), to: inbox) }
+            }
             let tp = transcriptPath
             MainActor.assumeIsolated {
                 CallEngine.shared.callRequest["title"] = v; CallEngine.shared.renamed = v
@@ -460,7 +667,6 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
             }
             window.title = v                 // Pacenote 0.8: the call's name, no product prefix
             push("window.LiveTips && LiveTips.rename(" + jsString(v) + ")")
-            if !args.inbox.isEmpty { appendLine(jsonLine(["t": nowHMS(), "kind": "setting", "key": "title", "value": v]), to: args.inbox) }
         case "pref":
             // Window settings remembered across calls (opacity, text size, proactive, language...).
             guard let d = message.body as? [String: Any], let k = d["k"] as? String else { return }
@@ -483,11 +689,12 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
                 UserDefaults.standard.set(prefs, forKey: "prompterPrefs")
             }
             guard !args.inbox.isEmpty else { return }
-            appendLine(jsonLine(["t": nowHMS(), "kind": "setting", "key": key, "value": d["value"] ?? NSNull()]),
-                       to: args.inbox)
-            if key.hasPrefix("speaker_"), let v = d["value"] as? String {   // who is who: corrections too (EditLog)
-                let (ct, cp) = Self.callNames()
-                EditLog.add(kind: key, title: ct, project: cp, file: stem, fields: ["value": v])
+            let inbox = args.inbox, st = stem, (ct, cp) = Self.callNames()
+            ioQueue.async {      // PB-164 (fix round 3): written off the main thread, in order with the other edits
+                appendLine(jsonLine(["t": nowHMS(), "kind": "setting", "key": key, "value": d["value"] ?? NSNull()]), to: inbox)
+                if key.hasPrefix("speaker_"), let v = d["value"] as? String {   // who is who: corrections too (EditLog)
+                    EditLog.add(kind: key, title: ct, project: cp, file: st, fields: ["value": v])
+                }
             }
         default:
             break
@@ -496,7 +703,7 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
 
     /// A prepared card corrected or removed in the window: the same change in <stem>.cards.json, so it fires corrected
     /// (or not at all) for the rest of the call.
-    func updatePreparedCard(_ id: String, _ d: [String: Any]) {
+    static func updatePreparedCard(_ id: String, _ d: [String: Any], stem: String) {
         let path = CallLayout.sidecar(stem, ".cards.json")
         guard let data = FileManager.default.contents(atPath: path),
               var cards = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]],
@@ -540,6 +747,8 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
         guard (notification.object as? NSWindow) === window else { return }
         deckWide = false; trWide = false; setSplit(false, animate: false)
         ticker?.invalidate(); ticker = nil
+        windowClosed = true
+        afterTicker?.invalidate(); afterTicker = nil
         MainActor.assumeIsolated { AskCenter.shared.cancel(origin: .tips) }    // 0.26.0: a question asked here goes with it
     }
 
@@ -705,7 +914,7 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
         MainActor.assumeIsolated {
             let r = CallEngine.shared.callRequest
             let slug = (r["slug"] as? String) ?? "", ws = (r["workspace"] as? String) ?? ""
-            let reg = ProjectRegistry.load(from: AppPaths.projects)
+            let reg = ProjectRegistryStore.shared.registry
             if reg.projects.contains(where: { $0.slug == slug }) { return slug }
             if !ws.isEmpty && slug == ws.lowercased() { return "workspace:" + ws }
             return nil
@@ -736,19 +945,36 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
         pushProject()
         let folder = CallLayout.liveFolder(of: transcriptPath), file = transcriptPath
         let target = Self.callTarget()
+        // PB-164 (fix round 3): the call's CRM link (<stem>.crm.json) is read on ioQueue, not on the timer's main thread
+        let crmPath = CallLayout.sidecar(stem, ".crm.json")
+        ioQueue.async { [weak self] in
+            let crm = FileManager.default.contents(atPath: crmPath)
+            DispatchQueue.main.async { self?.pushOnYou(folder: folder, file: file, target: target, crm: crm) }
+        }
+    }
+
+    private func pushOnYou(folder: String, file: String, target: String?, crm: Data?) {
+        guard file == transcriptPath else { return }       // the window moved on to another call meanwhile
         let payload: [String: Any] = MainActor.assumeIsolated {
             NotionTasks.shared.keepFresh()
             var p = NotionTasks.shared.callPayload(folder: folder, target: target, callFile: file)
-            HubSpotTasks.shared.merge(into: &p, callFile: file)       // PB-17: the HubSpot group
+            HubSpotTasks.shared.merge(into: &p, callFile: file, crm: crm)       // PB-17: the HubSpot group
             return p
         }
         guard let d = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]), let js = String(data: d, encoding: .utf8),
               js != onYouSent else { return }
         onYouSent = js
         push("window.LiveTips && LiveTips.setOnYou(" + js + ")")
-        let root: String = MainActor.assumeIsolated { CallEngine.shared.appRoot }
-        let cfg = (try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: (root as NSString).appendingPathComponent("config.json"))))) as? [String: Any]
-        if let sec = cfg?["speaker_prompt_s"] as? Double { push("window.LiveTips && LiveTips.setSpeakerPrompt(\(sec))") }
+        if !speakerPromptPushed {
+            speakerPromptPushed = true
+            let root: String = MainActor.assumeIsolated { CallEngine.shared.appRoot }
+            ioQueue.async { [weak self] in
+                let cfg = (try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: (root as NSString).appendingPathComponent("config.json"))))) as? [String: Any]
+                if let sec = cfg?["speaker_prompt_s"] as? Double {
+                    DispatchQueue.main.async { self?.push("window.LiveTips && LiveTips.setSpeakerPrompt(\(sec))") }
+                }
+            }
+        }
     }
 
     static let pacenoteBlue = NSColor(srgbRed: 0x0A / 255, green: 0x6C / 255, blue: 0xFF / 255, alpha: 1)
@@ -820,7 +1046,7 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
             if CallEngine.shared.isRunning { window.close(); return }    // the next call is already starting (Up next switch)
             if let n = UpNext.shared.first {
                 n.startFrom = ""            // PB-89: the tips window has no start_from value
-                if let e = app.launch(n) { app.notifySwitchFailed(e, n) }
+                app.launchAsync(n, busyAnswer: true) { e in if let e { app.notifySwitchFailed(e, n) } }   // PB-164
             } else {
                 window.close()
                 app.startCall()
@@ -850,12 +1076,15 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
     /// The recorder has stopped: the button says so and the window gets a closing card with the file
     /// (2026-10-23: "I was afraid to close the app before it finished the call").
     func showCallEnded(_ info: [AnyHashable: Any]) {
+        callEnded = true
+        ticker?.invalidate(); ticker = nil
         // theme pass stage 4: the after-call screen needs the full window; 0.25 (review): without taking the focus
         if cardMode { expandCard(activate: false) }
         MainActor.assumeIsolated { AskCenter.shared.cancel(kinds: AskRules.callKinds) }   // 0.26.0: End the call? is moot now
         let saved = info["saved"] as? Bool ?? false
         afterShown = saved
         if saved { pushAfter() }
+        startAfterCallRefresh()
         if saved, !transcriptPath.isEmpty {     // 0.9.4: the Meet record names the speakers a few minutes after the call
             let st = stem
             MainActor.assumeIsolated {
@@ -916,12 +1145,16 @@ extension PrompterController {
             guard let text = d["text"] as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
             MainActor.assumeIsolated {
                 // the correction always reaches the engine at once; the new prep is a second step that may not start
-                appendLine(jsonLine(["kind": "context_correction", "text": text, "t": nowHMS()]), to: args.inbox)
-                if let error = LivePrep.start(correction: text) {
-                    appendLine(jsonLine(["kind": "context_restore_agenda", "t": nowHMS()]), to: args.inbox)
-                    push("window.toastMsg && window.toastMsg(" + jsString(L("liveprep.correctedNoPrep", ["error": error])) + ")")
-                } else {
-                    push("window.setPrep && window.setPrep({state:'running',progress:0})")
+                // PB-164 (fix round 3): on ioQueue, in order with the window's other inbox lines
+                let inbox = args.inbox
+                ioQueue.async { appendLine(jsonLine(["kind": "context_correction", "text": text, "t": nowHMS()]), to: inbox) }
+                Task { @MainActor in
+                    if let error = await LivePrep.start(correction: text) {
+                        ioQueue.async { appendLine(jsonLine(["kind": "context_restore_agenda", "t": nowHMS()]), to: inbox) }
+                        push("window.toastMsg && window.toastMsg(" + jsString(L("liveprep.correctedNoPrep", ["error": error])) + ")")
+                    } else {
+                        push("window.setPrep && window.setPrep({state:'running',progress:0})")
+                    }
                 }
             }
         case "liveprep":
@@ -934,7 +1167,11 @@ extension PrompterController {
                 else if (d["a"] as? String) == "open" {      // 0.10.1 (A4): the Meeting Sheet in live mode, no modal
                     if let e = LivePrep.openSheet() { push("window.toastMsg && window.toastMsg(" + jsString(e) + ")") }
                 }
-                else if let e = LivePrep.start() { push("window.toastMsg && window.toastMsg(" + jsString(e) + ")") }
+                else {
+                    Task { @MainActor in
+                        if let e = await LivePrep.start() { push("window.toastMsg && window.toastMsg(" + jsString(e) + ")") }
+                    }
+                }
             }
         case "shorter":
             // No engine change: a typed ask the tips engine answers as usual (the card says "Shorter").
@@ -1222,7 +1459,7 @@ extension PrompterController {
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         // 0.8 (owner): Settings > General > "Hide the tips window from screen sharing" decides for a new call; the
         // window's Call settings change it for this call only. Off = the window can be shared and screenshotted.
-        window.sharingType = AppConfig.load(from: AppPaths.config).stealthDefault ? .none : .readOnly
+        window.sharingType = MainActor.assumeIsolated { AppConfigStore.shared.config.stealthDefault } ? .none : .readOnly
         window.isMovableByWindowBackground = true
         window.alphaValue = 1.0                 // opacity fades the page backgrounds only (text stays readable)
         window.isOpaque = false
@@ -1274,7 +1511,7 @@ extension PrompterController {
         p.hidesOnDeactivate = false             // a panel hides when the app is not active by default; the card stays
         p.becomesKeyOnlyIfNeeded = true
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        p.sharingType = AppConfig.load(from: AppPaths.config).stealthDefault ? .none : .readOnly
+        p.sharingType = MainActor.assumeIsolated { AppConfigStore.shared.config.stealthDefault } ? .none : .readOnly
         p.isOpaque = false
         p.backgroundColor = .clear
         p.hasShadow = true

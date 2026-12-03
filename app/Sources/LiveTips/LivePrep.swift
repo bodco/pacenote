@@ -16,7 +16,7 @@ enum LivePrep {
             if let m = UpNext.shared.items.first(where: { $0.id == id }) { return m }
             if let m = StartCallWindow.model, m.id == id { return m }
         }
-        let st = EngineStatus.load(path: ce.statusPath)
+        let st = LiveStatusStore.shared.status
         let m = StartCallModel()
         m.title = ce.renamed ?? (ce.callRequest["title"] as? String) ?? ""
         if let slug = st.slug, m.registry.projects.contains(where: { $0.slug == slug }) { m.target = "project:" + slug }
@@ -45,19 +45,58 @@ enum LivePrep {
     }
 
     /// Starts the preparation; nil or the reason it cannot start.
-    static func start(correction: String = "") -> String? {
-        guard let m = liveModel(), var r = m.prepRequest() else { return L("call.chooseProjectFirst") }
-        let st = EngineStatus.load(path: CallEngine.shared.statusPath)
+    static func start(correction: String = "") async -> String? {
+        guard !preparing, !PrepRunner.shared.running else { return L("liveprep.busy") }
+        guard let m = liveModel(), let request = m.prepRequest(context: m.context) else { return L("call.chooseProjectFirst") }
+        preparing = true
+        defer { preparing = false }
+        let ce = CallEngine.shared
+        let statusPath = ce.statusPath
+        let correction = correction.trimmingCharacters(in: .whitespacesAndNewlines)
+        let generation = prepGeneration
+        let transcriptContext = L("liveprep.context")
+        let uiLanguage = StartCallModel.uiLang
+        var r = await Task.detached(priority: .userInitiated) {
+            prepareRequest(request, statusPath: statusPath, correction: correction, transcriptContext: transcriptContext,
+                           uiLanguage: uiLanguage)
+        }.value
+        guard generation == prepGeneration, !Task.isCancelled, ce.isRunning, ce.currentCallID == m.id else {
+            return L("call.chooseProjectFirst")
+        }
+        guard !PrepRunner.shared.running else { return L("liveprep.busy") }
+        r.callID = m.id
+        if !correction.isEmpty {
+            // the newest correction replaces an older one in the call context (no pile of contradicting lines)
+            let marker = "Latest correction for this call: "
+            let rest = m.context.split(separator: "\n", omittingEmptySubsequences: false).filter { !$0.hasPrefix(marker) }.joined(separator: "\n")
+            m.context = marker + correction + (rest.isEmpty ? "" : "\n" + rest)
+            CallEngine.shared.callContext = m.context
+            CallEngine.shared.callRequest["context"] = m.context
+        }
+        if PrepRunner.shared.running { return L("liveprep.busy") }
+        let error = PrepRunner.shared.start(r)
+        pendingCorrection = error == nil && !correction.isEmpty ? m.id : nil
+        return error
+    }
+
+    private static var preparing = false
+    private static var prepGeneration = 0
+
+    private nonisolated static func prepareRequest(_ request: PrepRunner.Request, statusPath: String,
+                                                   correction: String, transcriptContext: String, uiLanguage: String) -> PrepRunner.Request {
+        var r = request
+        let dirs = Set(r.folders.filter { StartCallModel.isDir($0) })
+        r.context = StartCallModel.cleanContext(r.context, folders: r.folders, dirs: dirs, uiLanguage: uiLanguage)
+        let st = EngineStatus.load(path: statusPath)
         if let f = st.file, FileManager.default.fileExists(atPath: f) {
             r.folders.append(f)
-            r.context += (r.context.isEmpty ? "" : "\n\n") + L("liveprep.context", ["file": (f as NSString).lastPathComponent])
+            r.context += (r.context.isEmpty ? "" : "\n\n") + transcriptContext.replacingOccurrences(of: "{file}", with: (f as NSString).lastPathComponent)
         }
-        let correction = correction.trimmingCharacters(in: .whitespacesAndNewlines)
         if !correction.isEmpty {
             r.context = "Latest explicit correction from the PM for THIS call (overrides conflicting earlier prep):\n" + correction + "\n\nEarlier context:\n" + r.context
         }
         // 0.10.0 (round 2): a sheet refresh keeps agenda ids by the sheet's own labels; the old brief needed them here
-        if correction.isEmpty, !SheetRunner.handles(r), let path = st.tipsFile,
+        if correction.isEmpty, !SheetRunner.handles(callType: r.callType), let path = st.tipsFile,
            let data = try? String(contentsOfFile: path, encoding: .utf8) {
             let agendas = data.split(separator: "\n").compactMap { line -> [[String: Any]]? in
                 guard let d = line.data(using: .utf8),
@@ -74,19 +113,7 @@ enum LivePrep {
                 r.context += "\nRetain each agenda ID only for the same question, subject, owner and time scope, even when reworded or reordered. Put its <!-- agenda:ID --> marker at the end of the checklist line. New, split, merged or substantively changed questions get no old ID. Do not copy completion states from earlier calls."
             }
         }
-        r.callID = m.id
-        if !correction.isEmpty {
-            // the newest correction replaces an older one in the call context (no pile of contradicting lines)
-            let marker = "Latest correction for this call: "
-            let rest = m.context.split(separator: "\n", omittingEmptySubsequences: false).filter { !$0.hasPrefix(marker) }.joined(separator: "\n")
-            m.context = marker + correction + (rest.isEmpty ? "" : "\n" + rest)
-            CallEngine.shared.callContext = m.context
-            CallEngine.shared.callRequest["context"] = m.context
-        }
-        if PrepRunner.shared.running { return L("liveprep.busy") }
-        let error = PrepRunner.shared.start(r)
-        pendingCorrection = error == nil && !correction.isEmpty ? m.id : nil
-        return error
+        return r
     }
 
     /// The call whose correction is waiting for its new prep (restore the agenda if that prep does not land).
@@ -102,5 +129,8 @@ enum LivePrep {
         }
     }
 
-    static func cancel() { if PrepRunner.shared.running && PrepRunner.shared.joinsCurrentCall { PrepRunner.shared.cancel() } }
+    static func cancel() {
+        prepGeneration += 1
+        if PrepRunner.shared.running && PrepRunner.shared.joinsCurrentCall { PrepRunner.shared.cancel() }
+    }
 }

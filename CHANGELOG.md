@@ -66,6 +66,42 @@ Pacenote. Earlier versions are described in the commit messages and in
   are; the docs say how to switch the job off. A copy an older version made in `<work>/Tools/notion-mirror` moves in
   by itself.
 
+- **The app no longer freezes when switching screens or preparing a meeting (PB-164).** With project folders on
+  Google Drive, iCloud or Dropbox, Home, the menu bar, call pages, Get ready, the tips window and the Transcribe window
+  could stop responding for seconds while the cloud folder synced. They now read their files in the background and
+  show the result when it is ready, so clicks and scrolling stay smooth. Your settings are read once and again only
+  when they change, and the tips window stops its live updates when no call is running. Turning Private or Don't
+  sync on or off while the call is being sent to the Pacenote server is no longer undone when the sending ends: the
+  call goes again with your choice, and nothing more is sent with the old one, also when the app has to renew its
+  server sign-in in the middle. Moving a call to another project during the call and Refresh in the Meeting Sheet
+  no longer read files while you wait. If the change cannot be saved on the
+  Mac, the switch goes back to its saved position. A call whose sync file a cloud folder is still syncing waits and
+  is sent once the file can be read, instead of starting over as a new call. Delete from server on such a call now
+  says it could not read the call instead of quietly doing nothing, and a Transcribe result opens only once the
+  transcript is read, so saving or exporting it right away never gives an empty file. Opening a call page no longer
+  waits for its Google Drive transcript copy or its server sync to read files, Show tips no longer reads the call's
+  status while you wait, and Save as Markdown or Word in the Transcribe window saves in the background and tells you
+  when the file could not be saved (Markdown failed silently before). Starting a call (from Home, a call page, Get
+  ready, Up next, the menu bar, the switch to the next call) shows Starting at once and does every file step of the
+  start in the background: finding the preparation, the people of earlier calls, the recorder's files and log, the
+  meeting lock and the Notion decisions refresh; the call's status is read in the background every second during the
+  call. Renaming a call while its recording uploads to Google Drive no longer loses the upload's Drive link (the next
+  upload could send the same recording again), and the upload reads the recording in the background. The app now
+  writes one line per call page switch to `logs/app.log` ("call page: switch 84 ms"), and
+  `tools/stall_report.py --rest` and `--switches` check a measured window against the limits (no stall of 250 ms or
+  longer at rest, 20 switches each under 200 ms). The app now also writes a heartbeat once a minute while it watches for
+  stalls, and `--rest --screen home` (or `transcribe_window`, which the Transcribe window now reports as its screen)
+  needs a 10 minute window that the heartbeats cover: an empty log or a short window says NO DATA instead of PASS. The settings and the project list are read from memory on the main
+  thread (a background refresh every 2 seconds keeps them current), so the app no longer even checks `config.json` on
+  a cloud folder while you wait, and writing to its own log no longer does either. A project list that a cloud folder
+  is still syncing no longer hides all your projects until the file changes. Transcribe waits for a call from the
+  moment the call starts, not one status poll later. The stop signal and transcript existence check at call end,
+  the transcript and agenda lookups for Prepare again, agenda saves from the call page, and opening the Transcribe
+  log now run in the background. A Meeting Sheet refresh keeps newer edits visible while they are being saved.
+  While project memory indexes in the background, the index's 15 second check, the start of the local AI engine
+  (it waited up to a second for an answer) and the index's log no longer run on the main thread, and a paused index
+  continues only after that start. Whether this ends the repeated stalls seen while indexing is measured after merge.
+  Before and after stall measurements follow after merge on the owner's Mac.
 - **Live tips: the "moved on" rule now checks meaning, not only words (PB-139).** The rule that hides a late tip
   when the talk has moved to another topic (still off by default, `rules/diet.yaml > moved_on`) used to treat the same
   subject in other words ("Let us talk about money" after a pricing tip) as a new topic. Now, before it hides a tip,

@@ -174,8 +174,12 @@ public enum CRMTasks {
     /// a mixed call's other companies (H3), contacts: the same refs the Call engagement gets (CRMCallLogger.refs). H4's
     /// callDealId (the deal Pacenote put on the Call) is not read: tasks go on the link's deal.
     public static func callLink(base: String, fm: FileManager = .default) -> (refs: [CRMRef], portal: String) {
-        guard let d = fm.contents(atPath: CallLayout.sidecar(base, ".crm.json")),
-              let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return ([], "") }
+        callLink(data: fm.contents(atPath: CallLayout.sidecar(base, ".crm.json")))
+    }
+
+    /// PB-164 (fix round 3): the same from the file's contents already read (off the main thread).
+    public static func callLink(data: Data?) -> (refs: [CRMRef], portal: String) {
+        guard let d = data, let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return ([], "") }
         var r: [CRMRef] = []
         if let deal = o["dealId"] as? String, !deal.isEmpty, deal != "none" { r.append(CRMRef("deals", deal)) }
         if let co = o["companyId"] as? String, !co.isEmpty { r.append(CRMRef("companies", co)) }

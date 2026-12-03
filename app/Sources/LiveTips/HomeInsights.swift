@@ -80,22 +80,80 @@ struct CallOutcome: Equatable {
     }
 }
 
-/// Outcomes read once per file version (Home redraws every 2 s).
+/// Outcomes and notes summaries loaded off the main thread and published to Home and call rows.
 @MainActor
-final class OutcomeCache {
+final class OutcomeCache: ObservableObject {
     static let shared = OutcomeCache()
-    private var cache: [String: (Date, CallOutcome?)] = [:]
+    @Published private(set) var version = 0
+
+    private struct Entry {
+        var mtime: Date
+        var outcome: CallOutcome?
+        var summary: String?
+        var checkedAt: Date
+    }
+
+    private var cache: [String: Entry] = [:]
+    private var inFlight = Set<String>()
 
     func outcome(_ file: String) -> CallOutcome? {
-        let stem = file.hasSuffix(".md") ? String(file.dropLast(3)) : file
-        let fm = FileManager.default
-        let m = [CallLayout.sidecar(file, ".tips.jsonl"), CallLayout.sidecar(stem, ".tips.jsonl"), CallLists.notesPath(transcript: file),   // 0.12.2: notes bring decisions
-                 CommitmentRegister.path(folder: CallLayout.liveFolder(of: file))]           // and the register tasks
-            .compactMap { (try? fm.attributesOfItem(atPath: $0))?[.modificationDate] as? Date }.max() ?? .distantPast
-        if let c = cache[file], c.0 == m { return c.1 }
-        let o = CallOutcome.read(transcript: file)
-        cache[file] = (m, o)
-        return o
+        ensureLoaded(file)
+        return cache[file]?.outcome
+    }
+
+    func summary(_ file: String) -> String? {
+        ensureLoaded(file)
+        return cache[file]?.summary
+    }
+
+    func invalidate(_ file: String) {
+        if var e = cache[file] {
+            e.checkedAt = .distantPast
+            cache[file] = e
+        }
+        ensureLoaded(file)
+    }
+
+    private func ensureLoaded(_ file: String) {
+        guard !file.isEmpty else { return }
+        if let e = cache[file], Date().timeIntervalSince(e.checkedAt) < 10 { return }
+        guard !inFlight.contains(file) else { return }
+        inFlight.insert(file)
+        let prevMtime = cache[file]?.mtime
+        let prevOutcome = cache[file]?.outcome
+        let prevSummary = cache[file]?.summary
+
+        BackgroundIO.workQueue.async {
+            let stem = file.hasSuffix(".md") ? String(file.dropLast(3)) : file
+            let fm = FileManager.default
+            let notesPath = CallLayout.sidecar(stem, ".notes.md")
+            let m = [CallLayout.sidecar(file, ".tips.jsonl"), CallLayout.sidecar(stem, ".tips.jsonl"),
+                     CallLists.notesPath(transcript: file), notesPath,
+                     CommitmentRegister.path(folder: CallLayout.liveFolder(of: file))]
+                .compactMap { (try? fm.attributesOfItem(atPath: $0))?[.modificationDate] as? Date }.max() ?? .distantPast
+            if let pm = prevMtime, pm == m {
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        self.inFlight.remove(file)
+                        if var e = self.cache[file] {
+                            e.checkedAt = Date()
+                            self.cache[file] = e
+                        }
+                    }
+                }
+                return
+            }
+            let o = CallOutcome.read(transcript: file)
+            let s: String? = (try? String(contentsOfFile: notesPath, encoding: .utf8)).flatMap { MeetingNotes.homeLine($0) }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self.inFlight.remove(file)
+                    let changed = prevMtime == nil || prevOutcome != o || prevSummary != s
+                    self.cache[file] = Entry(mtime: m, outcome: o, summary: s, checkedAt: Date())
+                    if changed { self.version += 1 }
+                }
+            }
+        }
     }
 }
 

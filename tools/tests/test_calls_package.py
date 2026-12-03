@@ -42,11 +42,20 @@ def test_app_uses_the_package_for_the_lock_and_the_start_plan():
     # the core (stage 2: AIRouteAdapter), the app and CoreChecks
     assert manifest.count('.product(name: "PacenoteCallsCore", package: "PacenoteCalls")') == 3
     menu = (APP_SRC / "MenuBar.swift").read_text()
-    launch = menu[menu.index("private func launchChecked"):menu.index("func confirmSwitch")]
+    # PB-164 fix round 8: the start is launchAsync (lock and files off the main thread) and launchCommit (main thread)
+    assert menu.count("func launchAsync(") == 1 and menu.count("private func launchCommit(") == 1
+    launch = menu[menu.index("func launchAsync("):menu.index("func confirmSwitch")]
     assert "MeetingCallLock.acquire(" in launch and "CallStartPlan.plan(for: .pacenote(" in launch
-    # the lock is taken before the engine starts, freed when the start fails, kept by the engine for the call
-    assert launch.index("MeetingCallLock.acquire(") < launch.index("CallEngine.shared.start(")
-    assert "lock?.release()" in launch and "CallEngine.shared.meetingLock = lock" in launch
+    # the lock is taken before the engine writes the start's files and before it starts the recorder
+    assert (launch.index("MeetingCallLock.acquire(") < launch.index("engine.prepareStart(")
+            < launch.index("CallEngine.shared.beginCommit("))
+    # freed when the start fails: every refusal of launchCommit lets the lock go, the engine keeps it for the call
+    commit = launch[launch.index("private func launchCommit("):]
+    assert "lock.release()" in commit
+    for refusal in ("if let early { free(); return early }", "resume: nil) { free(); return e }",
+                    "case .refused(let e)?: free(); return e", "case nil: free(); return", "if err != nil { free();"):
+        assert refusal in commit, refusal
+    assert "CallEngine.shared.meetingLock = lock" in commit
     engine = (APP_SRC / "CallEngine.swift").read_text()
     assert "self.meetingLock?.release(); self.meetingLock = nil" in engine
     assert "MeetingCallLock.calendarEventID(" in (APP_SRC / "CalendarService.swift").read_text()

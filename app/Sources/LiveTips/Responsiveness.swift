@@ -50,6 +50,8 @@ enum MainThreadWatch {
     private static let queue = DispatchQueue(label: "pacenote.mainwatch", qos: .utility)
     nonisolated(unsafe) private static var timer: DispatchSourceTimer?
     nonisolated(unsafe) private static var inFlight = false      // read and written on `queue` only
+    nonisolated(unsafe) private static var lastBeat: TimeInterval = 0   // main thread only
+    nonisolated(unsafe) private static var longest = 0                  // main thread only
 
     static func start() {
         guard timer == nil, !SheetShots.active else { return }
@@ -64,6 +66,14 @@ enum MainThreadWatch {
                 if let ms = StallMeter.stall(posted: posted, ran: ran) {
                     let screen = MainActor.assumeIsolated { AnalyticsTracker.shared.lastScreen }
                     AppLog.app(StallMeter.line(ms: ms, screen: screen))
+                }
+                // review round 10 (acceptance 6): one heartbeat a minute with the longest wait since the last one
+                longest = max(longest, Int(((ran - posted) * 1000).rounded()))
+                if lastBeat == 0 { lastBeat = ran }
+                if StallMeter.heartbeatDue(last: lastBeat, now: ran) {
+                    let screen = MainActor.assumeIsolated { AnalyticsTracker.shared.lastScreen }
+                    AppLog.app(StallMeter.heartbeatLine(longestMs: longest, screen: screen))
+                    lastBeat = ran; longest = 0
                 }
                 queue.async { inFlight = false }
             }

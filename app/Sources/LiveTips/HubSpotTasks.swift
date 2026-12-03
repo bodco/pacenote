@@ -181,11 +181,12 @@ final class HubSpotTasks: ObservableObject {
     /// The On me tab's HubSpot group: the open tasks on the call's deal, company or contacts. Register items linked to
     /// a shown task leave the "Open before the call" group (shown once, as the HubSpot task). Built every few seconds,
     /// so it syncs only when the last sync is older than 5 minutes.
-    func merge(into payload: inout [String: Any], callFile: String) {
+    /// PB-164 (fix round 3): `crm` is the call's <stem>.crm.json, read by the caller off the main thread.
+    func merge(into payload: inout [String: Any], callFile: String, crm: Data?) {
         guard ready else { return }
         startTimer()
         if flow.stale() && !flow.busy { refresh() }
-        let link = Self.refs(callFile: callFile)
+        let link = CRMTasks.callLink(data: crm)
         let mine = !link.portal.isEmpty && link.portal == flow.portal        // ids of this portal only
         let ts = CRMTasks.forCall(shown, refs: mine ? link.refs : []).prefix(30)
         let ids = Set(ts.map(\.id))
@@ -198,7 +199,7 @@ final class HubSpotTasks: ObservableObject {
             ["id": "hs-" + t.id, "text": t.title, "due": t.due.isEmpty ? "" : Register.dueText(t.due), "done": false, "mine": true,
              "badge": "HS", "status": L("htask.st." + t.status), "fromCall": linkedCommitment(t) != nil]
         }
-        let named = mine ? CRMLink.load(base: callFile.hasSuffix(".md") ? String(callFile.dropLast(3)) : callFile) : nil
+        let named = mine ? crm.flatMap { try? JSONDecoder().decode(CRMLink.self, from: $0) } : nil
         payload["hubspotProject"] = named.map { $0.dealName.isEmpty ?$0.companyName : $0.dealName } ?? ""
     }
 
