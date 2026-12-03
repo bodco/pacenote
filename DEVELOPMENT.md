@@ -468,6 +468,26 @@ presentation mode, and saves each as `<name>-dark.png` and `<name>-light.png` at
 WebP and put them in the website's `public/live-tips/shots/`. Run it again after every visible change
 in the app, so the site always shows the current windows.
 
+Both shot modes (`--shots` and `--render-sheet-shots`) use a fixed demo state (PB-2), so that two runs of the same build
+give the same pictures and a screenshot compare before a release shows only real UI changes. `main.swift` turns on
+`ShotDemo` (`LiveTipsCore/ShotDemo.swift`) in these two branches only:
+
+- a frozen clock, Wednesday 18 Nov 2026 10:25 local time (`ShotDemo.now`, used by the demo data, Home, Up next, the menu
+  bar and the calendar; the tips page gets the same instant through a document-start script);
+- live timers drawn as fixed text and the brand animations (route mark, listening ring, level bars) as a still frame;
+- fixed component and permission state (`LiveTips/ShotDemoState.swift`): every required part installed, the call agent
+  installed, the link downloader and the local model not installed, the app notarized, microphone, system audio and screen
+  recording granted, a fixed free disk space; the live checks (`setup.sh check`, Ollama, `spctl`, disk sizes) do not run;
+- the demo folders are removed and written again at the start of every run;
+- before each picture the run waits for the background loads (`ShotDemoState.settle`) and, for the tips window, for the
+  page and its fonts (`ShotDemoState.webReady`).
+
+A new real-clock read on a shot screen fails `tools/tests/test_shot_demo_pb2.py` until it uses `ShotDemo.now` (or
+`ShotDemo.isToday` and friends) or is listed there with the reason it never reaches a picture.
+
+Outside the shot modes `ShotDemo.now` is `Date()` and nothing changes. Tests: CoreChecks `shotDemoPB2`,
+`tools/tests/test_shot_demo_pb2.py`.
+
 ## Learning from corrections (0.9.3, 0.9.4)
 
 The app and the skill learn from what you change and from how you rate tips. The rules are in `rules/learning.yaml`; they

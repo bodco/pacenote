@@ -355,7 +355,7 @@ final class SettingsModel: ObservableObject {
     /// PB-167: "updated 10 minutes ago, 4472 pages", localized.
     static func updatedText(_ t: Date?, pages: Int?) -> String {
         guard let t else { return "" }
-        let rel = RelativeDateTimeFormatter().localizedString(for: t, relativeTo: Date())
+        let rel = RelativeDateTimeFormatter().localizedString(for: t, relativeTo: ShotDemo.now)
         return pages.map { L("nmb.updatedPages", ["when": rel, "n": "\($0)"]) } ?? L("nmb.updated", ["when": rel])
     }
 

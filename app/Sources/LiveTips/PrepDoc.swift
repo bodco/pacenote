@@ -128,7 +128,7 @@ struct PrepDocView: View {
     private var times: String {
         var parts: [String] = []
         if let m = mtime {
-            let f = DateFormatter(); f.dateFormat = Calendar.current.isDateInToday(m) ? "HH:mm" : "d MMM HH:mm"
+            let f = DateFormatter(); f.dateFormat = ShotDemo.isToday(m) ? "HH:mm" : "d MMM HH:mm"
             parts.append(L("prep.prepared", ["at": f.string(from: m)]))
         }
         let n = (path as NSString).lastPathComponent

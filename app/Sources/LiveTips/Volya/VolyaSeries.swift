@@ -68,7 +68,7 @@ extension SeriesView {
 
     /// Who and what, how long it is open (needs you after more than one call), the call where it was promised.
     private func volyaCommitRow(_ c: Commitment, _ d: SeriesData) -> some View {
-        let made = c.createdDate ?? Date()
+        let made = c.createdDate ?? ShotDemo.now
         let n = d.calls.filter { $0.start >= made.addingTimeInterval(-3600) }.count
         let fresh = CommitmentRegister.callKey(c.call) == d.newKey
         let callRec = d.calls.first { CommitmentRegister.callKey($0.file) == CommitmentRegister.callKey(c.call) }

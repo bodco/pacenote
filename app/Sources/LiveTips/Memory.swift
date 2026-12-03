@@ -194,7 +194,7 @@ struct SeriesView: View {
         }()
         let lingering = SeriesWindow.lingering(calls)
         let reg = NotionAutoAdd.active(PyTool.project(of: record.file).project)
-        let next = CalendarService.shared.events.first { $0.start > Date() && titleKeys.contains(EditLog.seriesKey($0.title)) }
+        let next = CalendarService.shared.events.first { $0.start > ShotDemo.now && titleKeys.contains(EditLog.seriesKey($0.title)) }
         return SeriesData(calls: calls, df: df, manualName: manualName, latest: latest, prev: prev, newKey: newKey, open: open,
                           since: since, lingering: lingering, reg: reg, next: next)
     }
@@ -306,7 +306,7 @@ struct SeriesView: View {
 
     /// Who, what with how long it is open, and the date of the call where it was promised (a link to it).
     private func commitRow(_ c: Commitment, calls: [CallHistory.Record], newKey: String, df: DateFormatter) -> some View {
-        let made = c.createdDate ?? Date()
+        let made = c.createdDate ?? ShotDemo.now
         let n = calls.filter { $0.start >= made.addingTimeInterval(-3600) }.count
         let fresh = CommitmentRegister.callKey(c.call) == newKey
         let callRec = calls.first { CommitmentRegister.callKey($0.file) == CommitmentRegister.callKey(c.call) }

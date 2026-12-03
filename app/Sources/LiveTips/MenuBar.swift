@@ -844,7 +844,7 @@ final class StartCallModel: ObservableObject {
     /// When the call is: today, the next full hour (17:00). Goes into the Cowork request and the call request.
     @Published var callDate = StartCallModel.nextFullHour()
 
-    static func nextFullHour(from now: Date = Date()) -> Date {
+    static func nextFullHour(from now: Date = ShotDemo.now) -> Date {
         let cal = Calendar.current
         let start = cal.dateInterval(of: .hour, for: now)?.start ?? now
         return cal.date(byAdding: .hour, value: 1, to: start) ?? now
@@ -993,12 +993,12 @@ final class StartCallModel: ObservableObject {
             for path in CallLayout.prepFiles(live: live, suffix: ".brief.md") {
                 let n = (path as NSString).lastPathComponent
                 guard let m0 = (try? fm.attributesOfItem(atPath: path))?[.modificationDate] as? Date,
-                      Date().timeIntervalSince(m0) < 14 * 86400 else { continue }
+                      ShotDemo.now.timeIntervalSince(m0) < 14 * 86400 else { continue }
                 var m = m0
                 if let r = n.range(of: "^prep-\\d{4}-\\d\\d-\\d\\d-\\d{4}", options: .regularExpression) {
                     let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd-HHmm"
                     if let when = f.date(from: String(n[r].dropFirst(5))), when > m0, when.timeIntervalSinceNow < 12 * 3600 {
-                        m = min(Date(), max(m0, when.addingTimeInterval(-2 * 3600)))
+                        m = min(ShotDemo.now, max(m0, when.addingTimeInterval(-2 * 3600)))
                     }
                 }
                 let core = String(n.dropFirst("prep-".count).dropLast(".brief.md".count))
@@ -1009,7 +1009,7 @@ final class StartCallModel: ObservableObject {
                 let headTitle = heading.replacingOccurrences(of: "\\s*\\((prep|[^)]*\\d{4}-\\d\\d-\\d\\d)[^)]*\\)\\s*$", with: "", options: .regularExpression)
                 let matches = Self.titleMatch(core, callTitle) || (!headTitle.isEmpty && Self.titleMatch(headTitle, callTitle))
                 all.append(PrepInfo(heading: heading.isEmpty ? n : heading, made: m, file: n, matches: matches))
-                if Date().timeIntervalSince(m) >= 3 * 3600 { continue }
+                if ShotDemo.now.timeIntervalSince(m) >= 3 * 3600 { continue }
                 if let b = best, b.matches && !matches || (b.matches == matches && b.made > m) { continue }
                 best = PrepInfo(heading: heading.isEmpty ? n : heading, made: m, file: n, matches: matches)
             }
@@ -1089,7 +1089,7 @@ final class StartCallModel: ObservableObject {
         } else { return "" }
         let rel = RelativeDateTimeFormatter()
         if let s = registry.lastUsedAt[target], let d = ISO8601DateFormatter().date(from: s) {
-            parts.append(L("call.det.lastCall") + rel.localizedString(for: d, relativeTo: Date()))
+            parts.append(L("call.det.lastCall") + rel.localizedString(for: d, relativeTo: ShotDemo.now))
         } else {
             parts.append(L("call.det.first"))
         }
@@ -1097,7 +1097,7 @@ final class StartCallModel: ObservableObject {
         if !cfg.workRoot.isEmpty {
             let st = LiveStatusStore.shared.mirrorStatus
             switch st.health() {
-            case "ok", "stale": parts.append(L("call.det.mirror") + rel.localizedString(for: st.lastRunUTC ?? Date(), relativeTo: Date()) + (st.health() == "stale" ? L("call.det.stale") : ""))
+            case "ok", "stale": parts.append(L("call.det.mirror") + rel.localizedString(for: st.lastRunUTC ?? ShotDemo.now, relativeTo: ShotDemo.now) + (st.health() == "stale" ? L("call.det.stale") : ""))
             case "failed": parts.append(L("call.det.mirrorFailed"))
             default: parts.append(L("call.det.noMirror"))
             }
@@ -1437,7 +1437,7 @@ extension AppDelegate {
     /// Time since the recording started, "32:14" or "1:02:05".
     static func elapsed(_ st: EngineStatus) -> String {
         guard let d = st.liveSince else { return "00:00" }     // PB-130: a continued call counts from its current part
-        let t = max(0, Int(Date().timeIntervalSince(d)))
+        let t = max(0, Int(ShotDemo.now.timeIntervalSince(d)))
         return t >= 3600 ? String(format: "%d:%02d:%02d", t / 3600, t % 3600 / 60, t % 60)
                          : String(format: "%02d:%02d", t / 60, t % 60)
     }

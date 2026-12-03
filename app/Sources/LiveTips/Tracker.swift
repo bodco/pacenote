@@ -36,7 +36,7 @@ struct TrackerItem: Identifiable, Hashable {
         let s = status.lowercased()
         return ["done", "closed", "resolved", "superseded", "cancelled", "canceled", "mitigated", "dropped", "reverted", "готово", "закрито"].contains(s)
     }
-    var dueDate: Date? { CommitmentRegister.dueDate(due, from: Date()) }
+    var dueDate: Date? { CommitmentRegister.dueDate(due, from: ShotDemo.now) }
 }
 
 @MainActor
@@ -270,7 +270,7 @@ struct TrackerScreen: View {
         guard notionOn else { return L("tracker.kept") }
         guard let d = model.mirrorAt else { return L("tracker.synced", ["ago": "-"]) }
         let f = RelativeDateTimeFormatter(); f.locale = Locale(identifier: L10n.lang == "uk" ? "uk_UA" : "en_US"); f.unitsStyle = .short
-        return L("tracker.synced", ["ago": f.localizedString(for: d, relativeTo: Date())])
+        return L("tracker.synced", ["ago": f.localizedString(for: d, relativeTo: ShotDemo.now)])
     }
 
     /// A filter as the boards' field: the name in grey, the value, ▾; set (not "All") on the highlight fill.
@@ -365,7 +365,7 @@ struct TrackerScreen: View {
             return [(L("tracker.g.open"), all.filter { !$0.done }, .plain), (L("tracker.g.closed"), all.filter { $0.done }, .quiet)]
         default:
             let all = list(.task)
-            let today = Calendar.current.startOfDay(for: Date())
+            let today = Calendar.current.startOfDay(for: ShotDemo.now)
             let week = Calendar.current.date(byAdding: .day, value: 7, to: today) ?? today
             let overdue = all.filter { ($0.dueDate.map { $0 < today } ?? false) && !$0.done }
             let thisWeek = all.filter { d in !overdue.contains(d) && (d.dueDate.map { $0 < week } ?? false) }

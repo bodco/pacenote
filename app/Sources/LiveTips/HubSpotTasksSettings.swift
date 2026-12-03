@@ -73,7 +73,7 @@ struct HubSpotTasksSection: View {
 
     private func ago(_ d: Date) -> String {
         let f = RelativeDateTimeFormatter(); f.locale = Locale(identifier: L10n.lang == "uk" ? "uk_UA" : "en_US"); f.unitsStyle = .short
-        return f.localizedString(for: d, relativeTo: Date())
+        return f.localizedString(for: d, relativeTo: ShotDemo.now)
     }
 
     /// Owners, queues, and the portal's own task types and priorities (HubSpot's defaults when a list cannot be read).

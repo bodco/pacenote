@@ -1106,7 +1106,7 @@ struct CallPageView: View {
     private var nextCallLabel: String {
         let key = EditLog.seriesKey(Self.title(file))
         let base = L("page.sum.next")
-        guard let e = CalendarService.shared.events.first(where: { $0.start > Date() && EditLog.seriesKey($0.title) == key }) else { return base }
+        guard let e = CalendarService.shared.events.first(where: { $0.start > ShotDemo.now && EditLog.seriesKey($0.title) == key }) else { return base }
         let f = DateFormatter(); f.locale = Locale(identifier: L10n.lang == "uk" ? "uk_UA" : "en_US"); f.setLocalizedDateFormatFromTemplate("EEEHHmm")
         return base + " · " + f.string(from: e.start)
     }

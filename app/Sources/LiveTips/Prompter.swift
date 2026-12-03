@@ -30,7 +30,7 @@ func isJSONObject(_ s: String) -> Bool {
 func nowHMS() -> String {
     let f = DateFormatter()
     f.dateFormat = "HH:mm:ss"
-    return f.string(from: Date())
+    return f.string(from: ShotDemo.now)
 }
 
 func appendLine(_ line: String, to path: String) {
@@ -123,6 +123,10 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
         if cardMode { prefs["view"] = "card" }   // the page starts as the card (tips.js: body.card)
         if let d = try? JSONSerialization.data(withJSONObject: prefs), let js = String(data: d, encoding: .utf8) {
             uc.addUserScript(WKUserScript(source: "window.LT_PREFS = " + js + ";", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
+        // PB-2: in the shot modes the page's clock is the app's frozen clock (the header time and the timers draw the same every run).
+        if let t = ShotDemo.frozen {
+            uc.addUserScript(WKUserScript(source: ShotDemo.frozenDateJS(t), injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
         let cfg = WKWebViewConfiguration()
         cfg.userContentController = uc
@@ -483,7 +487,7 @@ final class PrompterController: NSObject, NSWindowDelegate, WKScriptMessageHandl
         }
         if args.demo {   // the demo window: a call in progress (or a presentation) without a recorder
             let f = ISO8601DateFormatter()
-            let st: [String: Any] = ["state": "recording", "title": args.title, "started_at": f.string(from: Date().addingTimeInterval(-32 * 60 - 14)),
+            let st: [String: Any] = ["state": "recording", "title": args.title, "started_at": f.string(from: ShotDemo.now.addingTimeInterval(-32 * 60 - 14)),
                                      "call_type": args.demoPresentation ? "presentation" : "auto", "system_audio": "ok", "mic": "on", "minutes_left": 13]
             web.evaluateJavaScript("window.setStatus && window.setStatus(" + jsonLine(st) + ")", completionHandler: nil)
             // 0.8.7.1: the demo shows the Speakers block and a transcript as a call does (the pane was empty)

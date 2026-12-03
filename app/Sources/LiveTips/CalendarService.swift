@@ -49,7 +49,7 @@ final class CalendarService: ObservableObject {
         }
         func overlaps(_ o: CalEvent) -> Bool { start < o.end && o.start < end && id != o.id }
         /// "in progress", "in 12 min", "ended 5 min ago" or "" (later).
-        func relative(_ now: Date = Date()) -> String {
+        func relative(_ now: Date = ShotDemo.now) -> String {
             if start <= now && end > now { return "in progress" }
             let m = Int((start.timeIntervalSince(now) / 60).rounded())
             if m > 0 && m <= 90 { return "in \(m) min" }
@@ -257,11 +257,11 @@ final class CalendarService: ObservableObject {
 
     /// The calls to choose from now: in progress, just ended (15 min) or starting in the next 3 h.
     /// Several at the same time are normal (owner): the PM picks the one he is actually going to.
-    func aroundNow(_ now: Date = Date()) -> [CalEvent] {
+    func aroundNow(_ now: Date = ShotDemo.now) -> [CalEvent] {
         events.filter { !isHidden($0) && $0.end > now.addingTimeInterval(-15 * 60) && $0.start < now.addingTimeInterval(3 * 3600) }
     }
 
-    func upcoming(_ now: Date = Date()) -> [CalEvent] {
+    func upcoming(_ now: Date = ShotDemo.now) -> [CalEvent] {
         events.filter { !isHidden($0) && $0.end > now }
     }
 
