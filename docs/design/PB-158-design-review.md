@@ -101,3 +101,7 @@ New facts only; the shot set and the options above are unchanged.
 - Checked this round: the round 8 dev gate file has 0 `appshots` entries. The round 8 review planned `swift, core, pytest` with roles `copy, design`, and the code review verdict was PASS. There is no `settings-memory*` file under `private/team/shots/`. `swift build` is green at 1c12df7.
 - Orchestrator exits (any one closes the loop): set `shots: true` on PB-158 or run the one-off `settings-memory` render (option 1 above). Or give `DESIGN_TAIL` a no-screenshots fallback, or PB-158 a `design_prompt` (`dispatcher.py:233`) that judges code and the shot scene list and defers the PNG check to the release gate. Meanwhile set `paused: true` in `plan.json` so rounds 10 to 12 are not spent.
 - Proposed harness test, not written here because it lives in `private/team/tests`: a task with `design: true` whose diff plans `appshots` either keeps that step in the night plan or gets the design fallback prompt. It fails on today's `night.py` plus `DESIGN_TAIL`.
+
+## Dev note, fix round 10 (2026-12-03)
+
+Checked this round: the PB-158 entry in `plan.json` has no `shots` and no `design_prompt`, and it has `paused: false`, `core: true`, `max_rounds` 3 and `hard_cap` 12. No `settings-memory*.png` exists under `private/team/shots/`. `swift build` is green at 5ed60b9. The round 10 design finding says an edit is uncommitted, but that is stale: the worktree was clean and 5ed60b9 holds it. Nothing changed, so the blocker is still harness-side.
