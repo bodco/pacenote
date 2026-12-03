@@ -7,7 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).absolute().parents[2]
 SRC = ROOT / "app" / "Sources" / "LiveTips"
 CORE = ROOT / "app" / "Sources" / "LiveTipsCore"
-SHOT_FILES = ["ShotMode.swift", "SheetShots.swift", "SheetShotsR3.swift"]
+SHOT_FILES = ["ShotMode.swift", "SheetShots.swift", "SheetShotsR3.swift", "SheetShotsMemory.swift"]
 
 
 def read(name):
@@ -49,7 +49,7 @@ REAL_CLOCK_ALLOWED = {
     "AccountSettingsPane.swift": (1, "export file name in a save panel"),
     "Deck.swift": (2, "a deck read and a file name, user actions"),
     "CalendarService.swift": (4, "EventKit fetch windows, lastSync, reminders; the shots use useDemo"),
-    "UpNext.swift": (1, "background adoption of prepared events"),
+    "Freshness.swift": (3, "freshness cache ages and the prepared_at stamp of a user refresh"),
     "Prompter.swift": (2, "the wrap-up line of a real call end"),
     "TeamTab.swift": (4, "request durations for analytics"),
     "CallPageEdit.swift": (5, "edit stamps and the date picker of a user edit"),
@@ -66,7 +66,7 @@ SHOT_SCREENS = ["HomeWindow", "HomeLayout", "HomeInsights", "HomeData", "HomeSta
                 "Deck", "Tracker", "CalendarService", "UpNext", "WeekSummary", "Onboarding", "SettingsComponents", "Prompter",
                 "StatsScreen", "TeamTab", "CallStats", "CallPageEdit", "NotionTasksSettings", "HubSpotTasksSettings",
                 "ConsoleTab", "MeetingSheetExport", "MeetingSheetPrep", "MeetingSheetSettings", "RecordingRow",
-                "RecordingSettingsPane", "WhatsNewWindow", "AutoStart", "PrepDoc", "Talk"]
+                "RecordingSettingsPane", "WhatsNewWindow", "AutoStart", "PrepDoc", "Talk", "Freshness", "EvidenceSettingsView"]
 
 
 def test_shot_screens_read_the_frozen_clock():
@@ -75,6 +75,40 @@ def test_shot_screens_read_the_frozen_clock():
         n = sum(l.count("Date()") for l in f.read_text().splitlines())
         allowed = REAL_CLOCK_ALLOWED.get(f.name, (0, ""))[0]
         assert n == allowed, f"{f.name}: {n} real-clock reads, {allowed} allowed (use ShotDemo.now or list it with a reason)"
+
+
+# `x.timeIntervalSinceNow` reads the real clock too ("in 37 min", starts_in_min, minutes left, the reminder window).
+# Only a dispatch delay is left, it never reaches a picture.
+SINCE_NOW_ALLOWED = {"EvidenceService.swift": (1, "the delay of the next evidence pass, not drawn")}
+
+
+def test_no_real_clock_offsets_in_the_app():
+    for p in SRC.rglob("*.swift"):
+        n = p.read_text().count("timeIntervalSinceNow")
+        allowed = SINCE_NOW_ALLOWED.get(p.name, (0, ""))[0]
+        assert n == allowed, f"{p.name}: {n} timeIntervalSinceNow, {allowed} allowed (use x.timeIntervalSince(ShotDemo.now))"
+
+
+def test_freshness_and_reminder_on_the_frozen_clock():
+    """The brief age and stale rule use the frozen clock; the sheet reminder sends no notification in a shot mode."""
+    f = read("Freshness.swift")
+    assert "ShotDemo.now.timeIntervalSince(preparedAt)" in f
+    assert "callDate: callDate, rules: rules, now: ShotDemo.now)" in f
+    tick = read("MeetingSheetService.swift").split("func tick() {", 1)[1]
+    assert tick.lstrip().startswith("guard !ShotDemo.active else { return }")
+    assert "updateFailed: service.failed.contains(uid), now: ShotDemo.now)" in read("EvidenceSettingsView.swift")
+
+
+def test_shot_run_guards():
+    """A capture after the wait limit leaves a log line; the prep document in out is stamped; only a folder a shot run
+    wrote is deleted before a sheet-shots run."""
+    st = read("ShotDemoState.swift")
+    assert st.count('NSLog("PB-2 shot demo:') == 2
+    assert "ShotDemoState.stamp(path)" in read("ShotMode.swift")
+    sh = read("SheetShots.swift")
+    assert "if ShotDemoState.isShotWorkFolder(work) { try? fm.removeItem(atPath: work) }" in sh
+    assert "try? fm.removeItem(atPath: work)       //" not in sh
+    assert "ShotDemoState.workMarker" in sh
 
 
 def test_day_checks_use_the_frozen_clock():

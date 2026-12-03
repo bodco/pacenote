@@ -30,6 +30,22 @@ enum ShotDemoState {
         }
     }
 
+    /// One file on the frozen clock, for demo files written outside `root` (the preparation document in `out`).
+    nonisolated static func stamp(_ path: String) {
+        guard let base = ShotDemo.frozen else { return }
+        let t = base.addingTimeInterval(-600)
+        try? FileManager.default.setAttributes([.modificationDate: t, .creationDate: t], ofItemAtPath: path)
+    }
+
+    /// A folder the shot mode may delete before a run: absent, or holding what an earlier shot run wrote (its marker or
+    /// its support config). Any other folder at `<out>/work` is left alone.
+    nonisolated static func isShotWorkFolder(_ path: String) -> Bool {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: path) else { return true }
+        return fm.fileExists(atPath: path + "/" + workMarker) || fm.fileExists(atPath: path + "/support/config.json")
+    }
+    nonisolated static let workMarker = ".pacenote-sheet-shots"
+
     static func apply() {
         guard ShotDemo.active else { return }
         let s = SetupWindow.model
@@ -57,7 +73,13 @@ enum ShotDemoState {
                 stampFiles()
                 DispatchQueue.main.async { MainActor.assumeIsolated { fire() } }
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + limit) { MainActor.assumeIsolated { fire() } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + limit) {
+                MainActor.assumeIsolated {
+                    // a picture taken before the loads finished explains a flaky shot
+                    if !fired { NSLog("PB-2 shot demo: background loads still running after %.1f s, capturing anyway", limit) }
+                    fire()
+                }
+            }
         }
     }
 
@@ -67,7 +89,11 @@ enum ShotDemoState {
         func poll() {
             web.evaluateJavaScript("document.readyState === 'complete' && (!document.fonts || document.fonts.status === 'loaded')") { r, _ in
                 MainActor.assumeIsolated {
-                    if (r as? Bool) == true || Date().timeIntervalSince(start) > limit { then(); return }
+                    if (r as? Bool) == true { then(); return }
+                    if Date().timeIntervalSince(start) > limit {
+                        NSLog("PB-2 shot demo: page or fonts not ready after %.1f s, capturing anyway", limit)
+                        then(); return
+                    }
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { MainActor.assumeIsolated { poll() } }
                 }
             }

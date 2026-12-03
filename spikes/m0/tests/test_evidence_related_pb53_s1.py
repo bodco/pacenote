@@ -196,7 +196,7 @@ def test_unavailable_or_empty_store_equals_golden_and_says_why(env, route, case)
     assert cap["prompt"] == (G.GOLD / G.name_of(route, False)).read_text(encoding="utf-8")
     parent = next(s for s in sheet["sources"] if s["id"] == "s-evidence")
     assert parent["used"] == "not_used"
-    want = "not indexed yet" if case == "empty" else "was not used"
+    want = "not ready yet" if case == "empty" else "was not used"     # PB-158: no "index" in the PM's words
     assert want in parent["reason"]
 
 

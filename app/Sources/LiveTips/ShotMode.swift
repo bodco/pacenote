@@ -1068,6 +1068,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
     func prepDoc(_ theme: String) {
         let path = out.appendingPathComponent("demo-prep.brief.md").path
         try? Self.demoBrief.write(toFile: path, atomically: true, encoding: .utf8)
+        ShotDemoState.stamp(path)      // PB-2: written in out, outside the stamped demo folder
         PrepDocWindow.show(path: path, title: "Orbit weekly with the client")
         ShotDemoState.settle(after: 1.6) { [self] in
             if let w = PrepDocWindow.windows[path] { capture(w, "prep-doc-\(theme)"); w.close(); PrepDocWindow.windows[path] = nil }

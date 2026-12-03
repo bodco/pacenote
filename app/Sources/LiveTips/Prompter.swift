@@ -1390,7 +1390,7 @@ extension PrompterController {
     static func minutesLeft() -> Int? {
         MainActor.assumeIsolated {
             guard let id = CallEngine.shared.liveEventID, let e = CalendarService.shared.event(id) else { return nil }
-            return Int((e.end.timeIntervalSinceNow / 60).rounded(.up))
+            return Int((e.end.timeIntervalSince(ShotDemo.now) / 60).rounded(.up))
         }
     }
 

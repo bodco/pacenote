@@ -12,7 +12,7 @@ struct BriefFreshness: Equatable {
 
     /// "2 days" / "5 h" / "40 min".
     var age: String {
-        let s = Date().timeIntervalSince(preparedAt)
+        let s = ShotDemo.now.timeIntervalSince(preparedAt)
         if s >= 2 * 86400 { return L("fresh.days", ["n": "\(Int(s / 86400))"]) }
         if s >= 3600 { return L("fresh.hours", ["n": "\(Int(s / 3600))"]) }
         return L("fresh.minutes", ["n": "\(max(1, Int(s / 60)))"])
@@ -98,7 +98,7 @@ enum Freshness {
         guard let at = preparedAt(brief: brief) else { return nil }
         let changes = CallBriefFreshness.changes(since: at, roots: roots, rules: rules)
         return BriefFreshness(preparedAt: at, changes: changes,
-                              stale: CallBriefFreshness.isStale(preparedAt: at, changes: changes, callDate: callDate, rules: rules))
+                              stale: CallBriefFreshness.isStale(preparedAt: at, changes: changes, callDate: callDate, rules: rules, now: ShotDemo.now))
     }
 
     static func compute(brief: String, roots: [String], callDate: Date) -> BriefFreshness? {

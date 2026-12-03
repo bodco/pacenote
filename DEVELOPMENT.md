@@ -350,7 +350,7 @@ stay for a downgrade); a saved id is used while Drive gives it (`DriveFolderStat
 Drive request has `supportsAllDrives=true`, searches also `includeItemsFromAllDrives` and `corpora=allDrives`. The
 transcript in Drive (`DriveTranscript`, `<stem>.drive.json` next to the transcript) is rendered from `<stem>.named.md`
 or `<stem>.md`, sent as `text/markdown` in one multipart request and updated with `PATCH` on the same id when its hash
-changes. CoreChecks: `pacenoteDriveB7b`. `--rec-drive-test <file> [out.json]` uploads into the saved folder > Test. `--drive-b7b-test <file> <out.json>` runs the B7b paths against the live Drive in the same Test folder (video upload and rename, transcript made and updated in place, an unknown saved folder stops with Folder not available); the output has no tokens or emails. `--drive-b7b-cleanup <out.json> <id...>` moves such test files to the Drive trash. `--render-sheet-shots` also draws Settings > Call recording (six Drive states), the call page's recording line (three) and Settings > Account (signed out, signed in) from demo data (`LT_SHEETSHOTS_ONLY=settings-recording,row-recording,settings-account`); in that mode PacenoteAccount and DriveRecordings make no network calls and read no Keychain. The recorder (`recorder/`) is not involved: the transcript works as before.
+changes. CoreChecks: `pacenoteDriveB7b`. `--rec-drive-test <file> [out.json]` uploads into the saved folder > Test. `--drive-b7b-test <file> <out.json>` runs the B7b paths against the live Drive in the same Test folder (video upload and rename, transcript made and updated in place, an unknown saved folder stops with Folder not available); the output has no tokens or emails. `--drive-b7b-cleanup <out.json> <id...>` moves such test files to the Drive trash. `--render-sheet-shots` also draws Settings > Call recording (six Drive states), the call page's recording line (three) and Settings > Account (signed out, signed in) from demo data (`LT_SHEETSHOTS_ONLY=settings-recording,row-recording,settings-account`); in that mode PacenoteAccount and DriveRecordings make no network calls and read no Keychain. PB-158: it also draws Settings > AI > Project memory (`LT_SHEETSHOTS_ONLY=settings-memory`: on with an update in progress and a failed project, collapsed, off, no projects, a long project name, the inline delete question, the engine-missing line, the large-store line and the narrowest pane at 700 pt) in English and Ukrainian, light and dark, from a fixed EvidenceService state (`SheetShotsMemory.swift`); no engine runs and no store is read. The recorder (`recorder/`) is not involved: the transcript works as before.
 
 Sizes on this Mac: `"/Applications/Pacenote.app/Contents/MacOS/LiveTips" --rec-bench /tmp/rb 15` (better through
 `open -n Pacenote.app --args --rec-bench /tmp/rb 15`, so the app's Screen Recording permission applies) records the main
@@ -478,12 +478,15 @@ give the same pictures and a screenshot compare before a release shows only real
 - fixed component and permission state (`LiveTips/ShotDemoState.swift`): every required part installed, the call agent
   installed, the link downloader and the local model not installed, the app notarized, microphone, system audio and screen
   recording granted, a fixed free disk space; the live checks (`setup.sh check`, Ollama, `spctl`, disk sizes) do not run;
-- the demo folders are removed and written again at the start of every run;
+- the demo folders are removed and written again at the start of every run (`<out>/work` only when an earlier shot run
+  wrote it), and files written outside them get the frozen date too; the Meeting Sheet reminder sends nothing;
 - before each picture the run waits for the background loads (`ShotDemoState.settle`) and, for the tips window, for the
-  page and its fonts (`ShotDemoState.webReady`).
+  page and its fonts (`ShotDemoState.webReady`); a picture taken at the wait limit leaves a `PB-2 shot demo` line in the
+  system log.
 
-A new real-clock read on a shot screen fails `tools/tests/test_shot_demo_pb2.py` until it uses `ShotDemo.now` (or
-`ShotDemo.isToday` and friends) or is listed there with the reason it never reaches a picture.
+`tools/tests/test_shot_demo_pb2.py` fails on a new `Date()` in a shot screen (including `let now = Date()` passed on) and
+on any `timeIntervalSinceNow` in the app target, until it uses `ShotDemo.now` (or `ShotDemo.isToday` and friends) or is
+listed there with the reason it never reaches a picture. Other spellings of the real clock are not checked.
 
 Outside the shot modes `ShotDemo.now` is `Date()` and nothing changes. Tests: CoreChecks `shotDemoPB2`,
 `tools/tests/test_shot_demo_pb2.py`.

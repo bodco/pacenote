@@ -1037,6 +1037,7 @@ final class SheetReminder {
     }
 
     func tick() {
+        guard !ShotDemo.active else { return }      // PB-2: no reminder notifications from the shot demo
         let minutes = SheetPrefs.shared.remindMinutes
         guard minutes > 0 else { return }
         struct Candidate {
@@ -1050,7 +1051,7 @@ final class SheetReminder {
         }
         var cands: [Candidate] = []
         for m in UpNext.shared.visible {
-            let left = m.callDate.timeIntervalSinceNow / 60
+            let left = m.callDate.timeIntervalSince(ShotDemo.now) / 60
             let key = m.id.uuidString + "@" + SheetFiles.baseFormat.string(from: m.callDate)
             guard left > 0, left <= Double(minutes), !sent.contains(key) else { continue }
             cands.append(Candidate(id: m.id, key: key, left: left, title: m.effectiveTitle,

@@ -997,7 +997,7 @@ final class StartCallModel: ObservableObject {
                 var m = m0
                 if let r = n.range(of: "^prep-\\d{4}-\\d\\d-\\d\\d-\\d{4}", options: .regularExpression) {
                     let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd-HHmm"
-                    if let when = f.date(from: String(n[r].dropFirst(5))), when > m0, when.timeIntervalSinceNow < 12 * 3600 {
+                    if let when = f.date(from: String(n[r].dropFirst(5))), when > m0, when.timeIntervalSince(ShotDemo.now) < 12 * 3600 {
                         m = min(ShotDemo.now, max(m0, when.addingTimeInterval(-2 * 3600)))
                     }
                 }

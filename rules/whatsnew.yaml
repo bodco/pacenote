@@ -307,8 +307,8 @@ items:
     version: 0.28.0
     title_en: "Project memory"
     title_uk: "Пам'ять проєкту"
-    body_en: "Turn it on in Settings > AI > Project memory: Pacenote keeps a map of who promised what, what was decided and what changed, finds related facts even without shared words, and answers from it during the call."
-    body_uk: "Увімкніть у Налаштування > AI > Пам'ять проєкту: Pacenote тримає карту того, хто що обіцяв, що вирішили і що змінилося, знаходить пов'язані факти навіть без спільних слів і відповідає з цієї карти під час дзвінка."
+    body_en: "On by default (you can turn it off in Settings > AI > Project memory): Pacenote keeps a map of who promised what, what was decided and what changed, finds related facts even without shared words, and answers from it during the call."
+    body_uk: "Увімкнена за замовчуванням (вимкнути можна в Налаштування > AI > Пам'ять проєкту): Pacenote тримає карту того, хто що обіцяв, що вирішили і що змінилося, знаходить пов'язані факти навіть без спільних слів і відповідає з цієї карти під час дзвінка."
   - id: agreement_check
     version: 0.28.0
     title_en: "A quiet card when an agreement was different"

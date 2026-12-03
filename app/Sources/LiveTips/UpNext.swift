@@ -125,7 +125,7 @@ final class UpNext: ObservableObject {
         let candidateSpecs = candidateModels.map { (id: $0.model.id, root: $0.root, title: $0.model.effectiveTitle, date: $0.model.callDate, calEventID: $0.model.calEventID, seriesKey: $0.model.seriesKey) }
 
         BackgroundIO.workQueue.async {
-            let now = Date()
+            let now = ShotDemo.now      // PB-2: the frozen clock in a shot mode (prep freshness), the real one otherwise
             var wrongIDs = Set<UUID>()
             var adoptedExisting: [UUID: String] = [:]
             var briefMap: [String: Bool] = [:]
@@ -311,7 +311,7 @@ final class UpNext: ObservableObject {
             return ["id": m.id.uuidString, "title": m.effectiveTitle, "project": m.targetName, "when": when,
                     "prep": st.rawValue, "progress": st == .running ? runner.progress : 0,
                     "stage": st == .running ? runner.stage : "",
-                    "starts_in_min": m.callDate.timeIntervalSinceNow / 60]      // Pacenote 0.8: "Team retro in 8 min" 
+                    "starts_in_min": m.callDate.timeIntervalSince(ShotDemo.now) / 60]      // Pacenote 0.8: "Team retro in 8 min" 
         }
         let data = (try? JSONSerialization.data(withJSONObject: list)) ?? Data("[]".utf8)
         return String(data: data, encoding: .utf8) ?? "[]"
