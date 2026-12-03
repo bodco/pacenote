@@ -153,6 +153,8 @@ final class SettingsModel: ObservableObject {
     @Published var highlight: String? = nil
     @Published var aliasesText = ""
     @Published var mirrorNote = ""
+    @Published var mirrorRun: NotionMirrorBuiltin.LastRun?        // PB-167: the built-in run's own result
+    @Published var mirrorActivity = ""                            // PB-167: "running", "paused", "waiting" or ""
 
     // Voice library (<app folder>/voices/voices.json): team voices for every project, clients per project (D3).
     /// 2026-10-27 (owner): side (our team or the client's) and where (all projects, workspaces, projects) are separate.
@@ -348,12 +350,36 @@ final class SettingsModel: ObservableObject {
 
     var mirrorHealth: String { mirror.health() }
 
-    var mirrorLastRunText: String {
-        guard let t = mirror.lastRunUTC else { return "" }
+    var mirrorLastRunText: String { Self.updatedText(mirror.lastRunUTC, pages: mirror.pages) }
+
+    /// PB-167: "updated 10 minutes ago, 4472 pages", localized.
+    static func updatedText(_ t: Date?, pages: Int?) -> String {
+        guard let t else { return "" }
         let rel = RelativeDateTimeFormatter().localizedString(for: t, relativeTo: Date())
-        var pagesText = ""
-        if let n = mirror.pages { pagesText = ", \(n) pages" }
-        return "updated " + rel + pagesText
+        return pages.map { L("nmb.updatedPages", ["when": rel, "n": "\($0)"]) } ?? L("nmb.updated", ["when": rel])
+    }
+
+    /// PB-167: Check reads every database of the mirror with the app's Notion connection.
+    func checkMirror() {
+        refreshMirror()
+        mirrorNote = L("nmb.checking")
+        NotionMirrorService.shared.check { [weak self] v, n in
+            DispatchQueue.main.async {
+                self?.mirrorNote = NotionMirrorService.checkText(v, count: n)
+                self?.refreshMirror()
+            }
+        }
+    }
+
+    /// PB-167: the person's own mirror becomes the built-in one (nil: the one in <work>/Tools/notion-mirror).
+    func moveMirrorIn(picked: String?) {
+        mirrorNote = L("nmb.checking")
+        NotionMirrorService.shared.moveIn(configPath: NotionMirrorService.ownConfig(workRoot: config.workRoot, picked: picked)) { _, msg in
+            DispatchQueue.main.async { [weak self] in
+                self?.mirrorNote = msg
+                self?.refreshMirror()
+            }
+        }
     }
 
     func refreshMasks() { for k in SecretStore.Key.allCases { masks[k] = maskedSecret(store.get(k)) } }
@@ -364,6 +390,10 @@ final class SettingsModel: ObservableObject {
 
     func refreshMirror() {
         mirror = config.workRoot.isEmpty ? MirrorStatus(result: "", lastRunUTC: nil, pages: nil, mode: "") : MirrorStatus.load(workRoot: config.workRoot)
+        // PB-167: the built-in mirror shows its own last run and what it does now
+        mirrorRun = NotionMirrorService.hasBuiltin ? NotionMirrorService.lastRun() : nil
+        let s = NotionMirrorService.shared
+        mirrorActivity = s.isRunning ? (s.paused ? "paused" : "running") : (s.isWaiting ? "waiting" : "")
     }
 
     func save(_ key: SecretStore.Key, _ value: String) {
@@ -1447,29 +1477,7 @@ struct SettingsView: View {
             NotionTasksSection(model: model)
             Section {
                 LabeledContent {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            mirrorLine
-                            Spacer()
-                            switch NotionMirrorService.mode(workRoot: model.config.workRoot) {
-                            case "managed": Button(L("set.syncNow")) { NotionMirrorService.shared.syncNow(); model.mirrorNote = "Syncing in the background…" }
-                            case "none": Button(L("set.setUpSync")) { model.setUpMirror() }.disabled(model.config.workRoot.isEmpty)
-                            default: EmptyView()
-                            }
-                            Button(L("set.check")) { model.refreshMirror() }
-                        }
-                        if !model.mirrorNote.isEmpty {
-                            Text(model.mirrorNote).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
-                        } else if NotionMirrorService.mode(workRoot: model.config.workRoot) == "external" {
-                            Text(L("set.runByYourOwn")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
-                        } else if NotionMirrorService.mode(workRoot: model.config.workRoot) == "managed" {
-                            Text(L("set.pacenoteRunsItEvery")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
-                        }
-                        // INT5: without Control Tower the copy holds Pacenote's databases and the shared pages
-                        if NotionMirrorService.layout(workRoot: model.config.workRoot) == "pacenote" {
-                            Text(L("nlc.mode.pacenote")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
+                    NotionMirrorRow(model: model)       // PB-167: the built-in mirror
                 } label: {
                     Text(L("set.notionMirror")).help(L("set.aReadOnlyCopy"))
                 }
@@ -1701,14 +1709,6 @@ struct SettingsView: View {
         .formStyle(.grouped).toggleStyle(.pnSwitch)
     }
 
-    @ViewBuilder var mirrorLine: some View {
-        switch model.mirrorHealth {
-        case "ok": Label(model.mirrorLastRunText, systemImage: "checkmark.circle.fill").foregroundStyle(PN.C.turn)
-        case "stale": Label(L("set.stale") + model.mirrorLastRunText, systemImage: "exclamationmark.triangle.fill").foregroundStyle(PN.C.onMe)
-        case "failed": Label(L("set.lastRunFailed"), systemImage: "xmark.octagon.fill").foregroundStyle(PN.C.danger)
-        default: Label(model.config.workRoot.isEmpty ? L("set.workFirst") : L("set.noMirror"), systemImage: "circle.dashed").foregroundStyle(PN.C.text3)
-        }
-    }
 }
 
 /// 2026-10-26 (owner): what runs on the Mac, what goes to Claude and when, and what to expect.

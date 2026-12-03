@@ -8860,5 +8860,6 @@ func gentleIndexPB166() {
 
 indexLocationPB168()
 upNextWindowPB163()
+notionMirrorBuiltinPB167()
 print("core checks: \(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

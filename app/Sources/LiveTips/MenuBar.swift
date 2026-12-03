@@ -644,6 +644,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         EvidenceService.callEnded()                    // PB-52 S5: no call-active.json outlives the app
         MainActor.assumeIsolated { AnalyticsTracker.shared.quit() }   // 0.19.0: app_quit, the queue sealed for next launch
         MainActor.assumeIsolated { LocalAIService.shared.stop() }
+        NotionMirrorService.shared.stopForQuit()       // PB-167: a paused mirror never outlives the app holding its lock
         MainActor.assumeIsolated { GoogleService.sweepDownloads() }  // PB-116: a download cut by the quit is deleted
         tips?.setSplit(false, animate: false)          // keep the saved tips window at its normal width
     }

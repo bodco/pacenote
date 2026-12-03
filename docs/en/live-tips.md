@@ -1781,6 +1781,19 @@ Link.
 local copy of Notion are on one page. Since 0.8.7 it is **Settings > Integrations > Notion** (next to Calendars and
 HubSpot), with one Meetings database for all projects: the project is a property of each page.
 
+**C2. The Notion mirror is built in (PB-167).** The local copy of Notion runs inside Pacenote: the app runs the
+mirror from its own bundle, keeps its settings, state and log in its own folder (Application Support) and uses the
+Notion connection it already has. No launchd job and no tools folder, so moving folders or machines does not stop
+it. It runs every 2 hours from 7:00 to 22:00 at background priority; a call, a preparation or a Meeting Sheet build
+pauses it. Settings > Integrations > Notion > Local copy of Notion shows the last run (when and how many pages), what
+went wrong in plain words (for example a database not shared with Pacenote, no internet, or a run that did not start
+because Notion is not connected or the Python Pacenote uses was not found; it tries again 2 hours later), and **Run now** and
+**Check** (reads every database of the copy once with Pacenote's connection). A mirror you ran with your own
+launchd job moves in with **Move into Pacenote** or **Move my mirror in…**: the same databases and folders, only
+when Pacenote's connection sees all of them and the work folder is the same. Your old folder and its job are left
+as they are; once the row shows a good run, switch the job off with
+`launchctl bootout gui/$(id -u)/<your job label>` (details in [`notion-mirror`](../../notion-mirror/README.md)).
+
 **D. Your Notion tasks in On you** (rules/notion-tasks.yaml, off by default). Choose the tasks database, optionally who "me" is
 (a person property and a person; leave Anyone when you keep the database alone and every task is shown), Show only when (one or more conditions), what a tick sets, the due date property
 and the project property, with a separate "Projects in Notion" table (matched by name, the rest by hand, several

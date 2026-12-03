@@ -53,6 +53,19 @@ Pacenote. Earlier versions are described in the commit messages and in
   as "Missed, not recorded, no notes"; open it or delete it there. When a preparation failed, the card on Home and
   in the menu bar names the reason (up to two lines, the full text on hover) and Prepare brief tries again.
 
+- **Notion: the local copy of Notion is built into Pacenote (PB-167).** Pacenote now runs the Notion mirror itself,
+  from inside the app, with its settings, state and log in the app's own folder and the Notion connection it already
+  has. There is no separate launchd job or tools folder any more, so moving folders or changing machines no longer
+  stops it. It runs every 2 hours from 7:00 to 22:00 at background priority and pauses during calls, preparations
+  and Meeting Sheet builds. Settings > Integrations > Notion > Local copy of Notion shows the last run, the number of
+  pages and what went wrong in plain words, including a run that did not start (Notion not connected, or the
+  Python Pacenote uses was not found after a folder move; the next try is 2 hours later), with **Run now** and
+  **Check** (Check confirms that Pacenote's connection sees every database of the copy and names the ones it does
+  not). If you ran the mirror with your own job, **Move into Pacenote** (or **Move my mirror in…** for a mirror kept
+  anywhere, also offered when an older copy sits in `<work>/Tools`) keeps the same databases and folders. It moves nothing unless Pacenote's connection sees all of them. Your old folder and job are left as they
+  are; the docs say how to switch the job off. A copy an older version made in `<work>/Tools/notion-mirror` moves in
+  by itself.
+
 - **Live tips: the "moved on" rule now checks meaning, not only words (PB-139).** The rule that hides a late tip
   when the talk has moved to another topic (still off by default, `rules/diet.yaml > moved_on`) used to treat the same
   subject in other words ("Let us talk about money" after a pricing tip) as a new topic. Now, before it hides a tip,
