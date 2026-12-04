@@ -1265,6 +1265,8 @@ class Engine:
         for k in ("detail", "why", "note"):
             if isinstance(obj.get(k), str) and say_lang.off_line(obj[k], tips):
                 obj.pop(k)
+        if isinstance(obj.get("items"), list):     # PB-169: a bullet wholly in the other language goes (the card stays)
+            obj["items"] = [i for i in obj["items"] if not say_lang.off_line(point_text(i), tips)]
         gist = str(obj.get("gist") or "")
         off = say_lang.off_line(gist, tips)
         if off and keep:
@@ -1273,6 +1275,29 @@ class Engine:
                 phrase_ok = bool(ph) and self._say_ok(ph, line or self._last_theirs())
             obj["gist"] = self._own_gist(gist, line, q, phrase_ok, bool(obj.get("items") or tip_detail(obj)))
         return off
+
+    @staticmethod
+    def _as_said(q: str, line: Optional[Line]) -> str:
+        """PB-169: a question quoted on a card is what was said: when the model translated it (the line is in another
+        script than the quote), the line's own words are quoted instead."""
+        if line is None or not (line.text or "").strip() or not call_language.normalize(line.lang):
+            return q
+        return line.text.strip()[:100] if say_lang.wrong_language(q, line.lang) else q
+
+    _ASKS_QUOTE = re.compile(r"\b(asks|is asking|питає|запитує)(\s*[:,]?\s*)([«“\"])(.+?)([»”\"])", re.I)
+
+    def _requote(self, obj: dict, line: Optional[Line]) -> None:
+        """PB-169: the question after "asks" in a gist ("🟠 Mike asks: «...»") is quoted as it was said, and the word
+        "asks" is in the tips language. Only that quote: a quoted source title or term stays as the model wrote it."""
+        gist = obj.get("gist")
+        if not isinstance(gist, str):
+            return
+        word = {"uk": "питає", "en": "asks"}.get(self._helper_tips() or "")
+
+        def fix(m):
+            q = self._as_said(m.group(4), line) if line is not None else m.group(4)
+            return (word or m.group(1)) + m.group(2) + m.group(3) + q + m.group(5)
+        obj["gist"] = self._ASKS_QUOTE.sub(fix, gist, count=1)
 
     def _own_gist(self, gist: str, line: Optional[Line], q: str, phrase: bool, facts: bool) -> str:
         """The engine's gist in the tips language for a card whose gist failed the language check: the model's
@@ -1317,6 +1342,8 @@ class Engine:
                     obj.pop("phrase", None)
                     run.span["phrase_lang"] = {"dropped": True, "want": want}
         question = run.trigger == "direct_question"
+        if run.trigger == "question_any" or obj.get("trigger") == "question_any":
+            self._requote(obj, run.line)
         keep = obj.get("level") == "red" or question
         off = self._helper_lang(obj, keep, run.line if question else None,
                                 phrase_ok=bool(str(obj.get("phrase") or "").strip()), strip=False)
@@ -3353,6 +3380,8 @@ class Engine:
         if not codriver.looks_like_question(q):       # Z3 (2026-11-14): never a heard card for a statement
             span["heard"] = "not_question"
             return
+        q = self._as_said(q, line)                    # PB-169: the question as it was said, not a translation of it
+        obj = dict(obj, heard=q)
         asked = line.text if line is not None else q
         uid = "h{}-{}".format(span.get("line_id", 0), int(now * 1000) % 1000000)
         ours = line is not None and self.speakers.side(line) == "team"
