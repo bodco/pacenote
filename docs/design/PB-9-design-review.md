@@ -38,6 +38,14 @@ Re-checked 2026-12-04 after fix round 3 (dcac3bd): a glob of `~/code/Bodco/Pacen
 
 Re-checked 2026-12-04 after fix round 4 (d92327d): Glob of `~/code/Bodco/Pacenote/private/team/shots/**/*.png` still returns no files. The pb9 set has not been rendered, so there are no pixels to judge. The orchestrator render recipe above is still the only way to unblock; verdict stays CHANGES.
 
+Dev note, fix round 5 (2026-12-04, root cause; replaces the "folder to check" line of the round 4 note):
+- Root cause, from the run records: none of the ten dispatcher gates of PB-9 today (`runs/gate-dispatch-2026-12-04-PB-9-r0..r4-{dev,design}-*.json`) ran `appshots`. The r4 dev and r4 design runs list only denylist, swift, core, pytest and tools, with `visual_review: false`. On top of that, the pb9 set was drawn only with `LT_SHEETSHOTS_ONLY=pb9`. So no pixels could appear, whatever the branch did.
+- Changed in the branch: a plain `--render-sheet-shots` run now draws each of the 20 pb9 scenes once, first in the queue, rotated so every style x Light/Dark x EN/UK combination appears at least once (`pb9GateQueue`, `ShotRotation.cover`, CoreChecks `shotRotationPB9`). The failed scenes now set their failure themselves, so they are right in any order. Any `appshots` run (for example `gate.run(job, wt, steps=['appshots'])`, as `gate-PB-158-shots.py` did) is now enough, with no environment variable and no special timeout.
+- Still needed from the orchestrator (Dev cannot render, L33): one `appshots` run on this branch. The pictures land in `private/team/shots/<gate job>/app-sheet/pb9-*.png`, with no baseline, so `visual.compare` lists them as `new`. Design: Glob `private/team/shots/**/pb9-*.png` within 4 h, before `cleanup.py` removes them (`SHOTS_H = 4`).
+- Risk for the Tech lead: the last `appshots`-only run (`runs/gate-PB-158-shots.json`, 2026-12-03) ended with `--render-sheet-shots RC 124 timeout` (770 s step). The pb9 shots come first, so they are written before such a stop, but the default 420 s limit in `private/team/appshots.py` looks too short for the whole sheet set.
+- The full 320 set (recipe above) stays for the screenshot QA before the release (L37).
+- US names: `test_no_long_dash_and_american_names` checks that every email in the pb9 fixtures is `emily` or `mike` at example.com, and it passes.
+
 ## Owner UI rules, checked on the diff
 
 | Rule | Result |
@@ -56,6 +64,6 @@ Re-checked 2026-12-04 after fix round 4 (d92327d): Glob of `~/code/Bodco/Pacenot
 
 ## Blocking
 
-1. The pb9 sheet-shot set (all styles, modes and languages) is missing from the last gate output, so there is nothing to approve. Re-run the gate so it writes `shots/PB-9/**`, then repeat this review. Baseline approval stays a decision for Bohdan.
+1. The pb9 sheet-shot set (all styles, modes and languages) is missing from the last gate output, so there is nothing to approve. Run the gate step `appshots` once on this branch (the dispatcher gate does not run it), so it writes `shots/<gate job>/app-sheet/pb9-*.png` (fix round 5 puts them in the plain run), then repeat this review. Baseline approval stays a decision for Bohdan.
 
 Verdict: CHANGES

@@ -2006,7 +2006,8 @@ a Volya title and the state of each part in What to install as a chip with its w
 window sizes are the same as before (the onboarding and What's new 760 x 680 pt, Components 640 x 640 pt, sign-in
 420 pt wide); a long text wraps or scrolls. The confirmation dialogs drawn by macOS are unchanged, and Settings >
 Components and Settings > Help > What's new keep the layout of Settings. For developers: `LT_SHEETSHOTS_ONLY=pb9 LiveTips --render-sheet-shots <out>` draws these windows in every style, Light
-and Dark, English and Ukrainian.
+and Dark, English and Ukrainian. A plain `--render-sheet-shots` run (the gate) draws each of these 20 screens once,
+rotated over the four styles, Light and Dark, English and Ukrainian.
 
 **The default style depends on the build (0.28.0, PB-152).** The standard Pacenote build opens in Broadsheet; another
 build may pick its own default style (Roadbook, Broadsheet or Volya). A fresh install and a config without a style start

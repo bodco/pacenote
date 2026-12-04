@@ -294,6 +294,29 @@ def test_the_pb9_shot_set():
     assert "Self.r3 || Self.pb9 ? []" in read("SheetShots.swift")
 
 
+def test_the_gate_run_pictures_each_pb9_scene():
+    # fix round 5 (design blocker, rounds 1-5): the gate runs plain --render-sheet-shots, so the pb9 set must be in that
+    # run, once per scene and rotated over styles, appearances and languages; the full 320 stay behind pb9 (L37)
+    sheet = code("SheetShots.swift")
+    assert "if !Self.r3 && !Self.pb9 && only.isEmpty { pb9GateQueue() }" in sheet
+    # first in the queue: the last appshots-only run stopped at its time limit (RC 124), drawn PNGs stay on disk
+    assert sheet.index("pb9GateQueue()") < sheet.index("for (lang, themes) in")
+    shots = read("SheetShotsPB9.swift")
+    # the gate run applies the demo state (all parts ok) before every scene, so each failed scene sets its own failure
+    for name in ("pb9-components-failed", "pb9-onb-install-failed", "pb9-onb-failed"):
+        body = shots[shots.index('"%s\\(sx)"' % name):]
+        body = body[:body.index("}))")]
+        assert "Self.pb9FailOnePart()" in body, name
+    assert "func pb9GateQueue()" in shots
+    for piece in ("ShotRotation.cover(scenes: pb9Scenes(styles[0]).count, styles: styles.count)",
+                  ".prefix(ShotRotation.gateCap)", "L10n.set(lang)", "PNThemeModel.shared.style = style",
+                  "pb9Scenes(style)[p.scene]", 'shoot(sc, suffix: "-" + t + (p.uk ? "-uk" : ""))'):
+        assert piece in shots, piece
+    core = (APP / "Sources" / "LiveTipsCore" / "ShotRotation.swift").read_text()
+    assert "public static let gateCap = 24" in core
+    assert "shotRotationPB9()" in (APP / "Sources" / "CoreChecks" / "main.swift").read_text()
+
+
 # --- repo rules ---
 
 def test_no_long_dash_and_american_names():

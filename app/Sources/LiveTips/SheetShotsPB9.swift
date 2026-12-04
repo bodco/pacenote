@@ -21,6 +21,12 @@ extension SheetShots {
         ("two-factor", .twoFactor, false, nil, nil),
     ]
 
+    /// The demo failure of the failed scenes: one part (Whisper) stopped downloading.
+    static func pb9FailOnePart() {
+        let m = SetupWindow.model
+        m.steps = m.steps.map { var x = $0; if x.id == "whisper" { x.state = .failed; x.detail = "download stopped (network)" }; return x }
+    }
+
     func pb9Scenes(_ style: PNStyle) -> [Scene] {
         let sx = "-" + style.rawValue
         var s: [Scene] = []
@@ -55,17 +61,19 @@ extension SheetShots {
         }))
         // the error of the Components window and the onboarding footer: one part failed (demo reason)
         s.append(Scene(name: "pb9-components-failed\(sx)", size: NSSize(width: 640, height: 640), make: {
-            let m = SetupWindow.model
-            m.steps = m.steps.map { var x = $0; if x.id == "whisper" { x.state = .failed; x.detail = "download stopped (network)" }; return x }
-            return AnyView(SetupView(model: m))
+            Self.pb9FailOnePart()
+            return AnyView(SetupView(model: SetupWindow.model))
         }))
         // fix round 1: the install step's own error block (ComponentsChecklist > SetupLoader), same failed part
+        // fix round 5: each failed scene sets the failure itself (the gate run applies the demo state before every scene)
         s.append(Scene(name: "pb9-onb-install-failed\(sx)", size: window, make: {
+            Self.pb9FailOnePart()
             let m = OnboardingModel()
             m.step = .install
             return AnyView(OnboardingView(m: m, close: {}))
         }))
         s.append(Scene(name: "pb9-onb-failed\(sx)", size: window, make: {
+            Self.pb9FailOnePart()
             let m = OnboardingModel()
             m.step = .folder
             return AnyView(OnboardingView(m: m, close: {}))
@@ -89,6 +97,23 @@ extension SheetShots {
                     }
                 }
             }
+        }
+        queue.append { [unowned self] in PNThemeModel.shared.style = PNStyle.buildDefault; ShotDemoState.apply(); next(0.1) }
+    }
+
+    /// Fix round 5: the gate's plain run (no `LT_SHEETSHOTS_ONLY`) draws every pb9 scene once, rotated over the four
+    /// styles, Light and Dark, English and Ukrainian (ShotRotation), so the design pass gets pictures from every gate.
+    func pb9GateQueue() {
+        _ = PNFonts.once
+        let styles = PNStyle.allCases
+        for p in ShotRotation.cover(scenes: pb9Scenes(styles[0]).count, styles: styles.count).prefix(ShotRotation.gateCap) {
+            let style = styles[p.style], t = p.dark ? "dark" : "light", lang = p.uk ? "uk" : "en"
+            let sc = pb9Scenes(style)[p.scene]
+            queue.append { [unowned self] in
+                L10n.set(lang); theme = t; PNThemeModel.shared.style = style; ShotDemoState.apply()
+                NSApp.appearance = NSAppearance(named: p.dark ? .darkAqua : .aqua); next(0.5)
+            }
+            queue.append { [unowned self] in shoot(sc, suffix: "-" + t + (p.uk ? "-uk" : "")) }
         }
         queue.append { [unowned self] in PNThemeModel.shared.style = PNStyle.buildDefault; ShotDemoState.apply(); next(0.1) }
     }

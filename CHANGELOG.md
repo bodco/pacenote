@@ -17,7 +17,10 @@ Pacenote. Earlier versions are described in the commit messages and in
   keep the Settings layout. The `d3-onb-*` and `d3-whatsnew` sheet pictures and the onboarding pictures of the app gate
   change once. For the design pass and the screenshot QA before the release,
   `LT_SHEETSHOTS_ONLY=pb9 LiveTips --render-sheet-shots <out>` draws these windows in all four styles, Light and Dark,
-  English and Ukrainian. Test: `tools/tests/test_service_layouts_pb9.py`.
+  English and Ukrainian. A plain `--render-sheet-shots` run (the gate) also draws each of these 20 screens once,
+  rotated over the four styles, Light and Dark, English and Ukrainian, so the design pass has pictures after every
+  gate (new `pb9-*` shots, no baselines yet). Tests: `tools/tests/test_service_layouts_pb9.py`, CoreChecks
+  `shotRotationPB9`.
 - **A fixed demo state for the native screenshots (PB-2, release tooling).** `--shots` and `--render-sheet-shots` now
   use a frozen clock (Wednesday 18 Nov 2026 10:25 local time, also inside the tips page), draw live timers and brand
   animations as a still frame, show a fixed component and permission state instead of probing this Mac, start from
