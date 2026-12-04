@@ -49,6 +49,22 @@ Read: onboarding steps 0 to 7 across Classic, Roadbook, Broadsheet and Volya (li
 
 The screenshot folder `private/team/shots/gate-PB-9-shots/` is not readable from this sandbox (the path does not exist for the design step), so no PNG could be opened in this pass. Fix round 7 changes code for blockers 1 and 2 (install step in the shared footer slot, error banner above the footer, state-aware heading) and blocker 3 (sign-in footer row wraps), but all PNGs were rendered at be43921, before those fixes. None of the three blockers can be confirmed closed from pixels, and the pixels that were judged still show them. Required: one re-render of `pb9-onb-4-install-*`, `pb9-onb-install-failed-*`, `pb9-onb-failed-volya-light` and `pb9-signin-choose-classic-light-uk` at the current HEAD, then a re-check of footer slot position, Continue position and UK footer links.
 
+## Round 8 (2026-12-04, dev, code evidence only)
+
+Pixels not verified: no render exists at HEAD. This round has no new code: each blocker below already has a code change (round 7, 10e6828) and a test that fails on the pre-round-7 views and passes now. A gap in that code would have been fixed here; none was found.
+
+| Blocker | Code at HEAD | Test (tools/tests/test_service_layouts_pb9.py) |
+|---|---|---|
+| 1. Install step outside the shared footer | `Onboarding.swift:155-158`: on the install step the action row (`ComponentsChecklistAction`) is the content of the same `ServiceFooter` as Continue; the list is in the shared `ScrollView` (`:147`) on the one 14 pt grid (`:129`). The status line (`installFooter`, `:168`) is under the row on every step. Heading: `ServiceLayoutRules.requiredHeadKey` | `test_install_step_uses_the_shared_footer_slot`, `test_required_heading_follows_the_state` |
+| 2. Volya failed state lifts Continue | `Onboarding.swift:152`: the error or loader (`footerBanner`) is drawn above `ServiceFooter`, outside it, for every step and style; the Volya footer (`VolyaService.swift:49`) holds only the button row and the status line | `test_onboarding_error_is_a_banner_above_the_footer` |
+| 3. Classic UK sign-in links clip | `SignInWindow.swift:279`: `ViewThatFits` falls back from one row to links above Quit, then one row each; every link and Quit is `fixedSize`, so none is cut or wrapped inside a column | `test_sign_in_footer_row_fits_in_every_language` |
+
+Also read at HEAD: the install action row (`ComponentsChecklist.swift:273-281`) always draws its primary button with the same minimum width as Continue (200), only disabled while an install runs, so the failed scene has the button in the slot; every branch of the footer status line (`Onboarding.swift:229-243`) draws exactly one caption line, so the footer keeps one height between steps; the keys it uses (`onb.changeLater`, `onboarding.changeLater`) exist in both en.json and uk.json, no new text.
+
+How the tests were proven: the current test file was run against a scratch copy of the sources with the three view files taken from 0d449661 (before round 7): 9 failed, 13 passed, the four tests above among the failures. At HEAD: 22 passed. Mac build and CoreChecks at HEAD: RC 0.
+
+Why the design step still sees no pixels (harness, not code): screenshots are rendered only by the Mac gate step `appshots` (the PB-9 one-off is `private/team/gate-PB-9-shots.py`); on Windows that step returns RC 9, the Mac build tool used by dev steps has no shots step, and no `pb9-*.png` exists in `private/` on the Windows machine. The orchestrator has to run the PB-9 shots gate on the Mac at the current HEAD and place `pb9-onb-4-install-*`, `pb9-onb-install-failed-*`, `pb9-onb-failed-volya-light` and `pb9-signin-choose-classic-light-uk` where the design step can read them. Until then the task stays on this one external blocker (access), not on code.
+
 ## Baselines
 
 All 20 `pb9-*` pictures and the install and Components d3 pictures are new (no baseline). No approve proposal until the blocking list is fixed and the same scenes are re-rendered. Baseline approval stays a decision for Bohdan.
