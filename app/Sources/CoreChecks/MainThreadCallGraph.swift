@@ -51,6 +51,7 @@ enum MainThreadCallGraph {
         "FileManager.default.", "contentsOf:", "contentsOfFile:", "contentsOfDirectory", "contents(atPath",
         ".write(to:", "write(toFile:", "FileHandle(", "createFile(atPath", "attributesOfItem", "fopen(",
         " stat(path", // review round 10: FileStamp.probe, the stamp every cached load takes first
+        "trashItem(", // PB-6 T5: moving a call's files to the Trash waits on the disk like a write
     ]
     /// Round 11 (owner 03.12, "3.3-3.8 s every few seconds while the index ran"): calls that make the calling thread wait
     /// for other work (another queue, a process, a lock held elsewhere, a local server). On the main thread each one is a
