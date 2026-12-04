@@ -8,8 +8,9 @@ Pacenote. Earlier versions are described in the commit messages and in
 - **Build variants from one code base (PB-23).** Pacenote and Volya are built from the same code with one file per
   variant in `app/variants`: name, bundle id, icon mark, default style, server, console, links, update feed and
   entitlements key. `bundle.sh <version> <build> [identity] [variant]` takes the variant and stops before signing when
-  the app holds another variant's host, key or bundle id. The app reads its addresses from Info.plist and no longer
-  has any server, console, website or key written in its code; CoreChecks (`variantPB23`) and pytest guard both. The
+  the app holds another variant's host, key or bundle id, or names itself with another variant's name. A variant can
+  have its own name and bundle id. The app reads its addresses from Info.plist and no longer has any server, console,
+  website, key or bundle id written in its code; CoreChecks (`variantPB23`) and pytest guard both. The
   About and Account privacy and terms links now open pacenote.bodco.pm directly (the same pages as before). The
   Meeting Sheet's web reader no longer names the website in its User-Agent.
 
@@ -67,6 +68,22 @@ Pacenote. Earlier versions are described in the commit messages and in
   the pattern for the CHANGELOG header ran across lines, so the section it found was always empty. The header now ends at
   its own line, `--max-items` sets how many items go in, and `--notes-link none` leaves the GitHub link out so Sparkle shows
   the notes themselves (used for a white-label line whose notes are not on GitHub). Test: `tools/tests/test_make_appcast.py`.
+- **Preparation material is data, never instructions (PB-24, SEC-01).** Every source Pacenote puts into a model's
+  prompt for a preparation or a Meeting Sheet (files, web pages, transcripts, saved call notes, the deck, Google and
+  Notion copies) now sits between a `=== SOURCE ... ===` line and an `=== END SOURCE ===` line, and a source can no
+  longer close itself or start a fake source or section: such lines inside it (also with a no-break space) are broken
+  up, and invitation fields and source titles stay on one line, including the meeting title in the Claude Code,
+  Codex, OpenAI, Gemini, Claude API and local-model preparation prompts. Every route (Claude Code, the Claude API, Codex, OpenAI, Gemini, the model on this
+  Mac) tells the model that text inside sources, and anything it reads itself with Read or WebFetch, is data and that
+  requests found there are ignored. Your own call context and note stay your request. Tests:
+  `spikes/m0/tests/test_sec01_injection_pb24.py`, CoreChecks `prepSecuritySEC01`; the golden Meeting Sheet prompts
+  (`spikes/m0/tests/golden/prep_prompts`) were regenerated for the new lines.
+- **A build without the update key stops (PB-24, SEC-02, build tooling).** `buildtools/bundle.sh` checks
+  `PACENOTE_SPARKLE_PUBLIC_KEY` before compiling: missing or not a Sparkle public key, the build stops, so a release
+  can no longer ship with updates silently off. Spaces and a Windows line end around the key are dropped before it
+  is checked and written to Info.plist. A developer build with updates off says `PACENOTE_SPARKLE_OFF=1`. The
+  key is never printed, and no tracked file may hold a private key or `sign_update`'s key file option. Test:
+  `tools/tests/test_sparkle_key_pb24.py`.
 
 ## 0.28.2 (2026-12-03)
 

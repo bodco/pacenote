@@ -560,17 +560,30 @@ version `0.9.4-test`) is still there; delete it only with the owner's agreement.
   (LiveTipsCore) reads it. A bundle without it has no addresses; an unbundled run (`swift run`, CoreChecks) reads
   `app/variants/pacenote.json` from the source tree (`PN_VARIANT=volya` picks another file).
 - Before signing, `variant.py check` scans Info.plist, the binary and the bundled text files; another variant's host,
-  key id, key or bundle id stops the build. CoreChecks `variantPB23` checks the configs, the resolver and that no
-  variant's value is hard-coded in `Sources/LiveTips`, `Sources/LiveTipsCore` or the trees bundle.sh copies into the app
-  (`--pb23-rev <rev>` scans the sources of an older commit, `PB23_LIST=1` lists the hits). pytest:
-  `tools/tests/test_variant_build.py`.
+  key id, key or bundle id stops the build. The name is checked only where it names the app: `CFBundleName` and
+  `CFBundleDisplayName` in Info.plist and `InfoPlist.strings` (a permission text or a comment saying Pacenote is not an
+  identity). CoreChecks `variantPB23` checks the configs, the resolver and that no variant's host, key or bundle id is
+  hard-coded in `Sources/LiveTips`, `Sources/LiveTipsCore` or the trees bundle.sh copies into the app, with a test
+  Volya that has its own name and bundle id (`--pb23-rev <rev>` scans the sources of an older commit, `PB23_LIST=1`
+  lists the hits). When a `LiveTips` binary newer than the sources sits next to CoreChecks (`swift build`), it is
+  scanned too. pytest: `tools/tests/test_variant_build.py`.
+- The app gets its bundle id (the Keychain service of its secrets) from `BuildVariant.appBundleID`: `Bundle.main`'s,
+  or the source tree variant's `bundleID` in an unbundled run. The Application Support folder goes by the id's shape
+  (`SupportFolder`): `LiveTips` for an id ending in `.livetips` (Pacenote's existing folder), `LiveTips-<last part>` for
+  any other. `variant.py validate` stops when two variants with different ids would share a folder.
 
 ## Updates (0.16.0, Sparkle 2)
 
 - Sparkle comes from SwiftPM (`app/Package.swift`, pinned in `Package.resolved`); `buildtools/bundle.sh` copies
   `Sparkle.framework` into `Contents/Frameworks`, signs its helpers and the framework, and writes `SUFeedURL`
-  (the variant's `urls.appcast`, `https://pacenote.bodco.pm/appcast.xml` for Pacenote) and `SUPublicEDKey` into Info.plist only when the build machine has
-  `PACENOTE_SPARKLE_PUBLIC_KEY` in its environment. Without it the build has updates off (developer builds).
+  (the variant's `urls.appcast`, `https://pacenote.bodco.pm/appcast.xml` for Pacenote; a variant without an appcast
+  builds with updates off) and `SUPublicEDKey` into Info.plist from `PACENOTE_SPARKLE_PUBLIC_KEY` in
+  the build machine's environment. PB-24 (SEC-02): `buildtools/sparkle_keys.sh` checks it before `swift build`;
+  missing or not a Sparkle EdDSA public key (base64 of 32 bytes), the build stops. A developer build with updates off
+  sets `PACENOTE_SPARKLE_OFF=1` (the log then says "sparkle: no PACENOTE_SPARKLE_PUBLIC_KEY in the environment,
+  updates are off in this build"). With `SUPublicEDKey` Sparkle installs only updates whose EdDSA signature matches;
+  without it `UpdateService` keeps updates off. `tools/tests/test_sparkle_key_pb24.py` also checks that no tracked
+  file holds a private key or `sign_update`'s key file option.
 - The private EdDSA key never enters this repository: it lives in the maintainer's login Keychain with an offline copy
   outside the repo. Sign a release DMG with Sparkle's `sign_update` (in the SwiftPM artifacts of the build folder) and
   write the feed with `tools/make_appcast.py`; the feed's source is `public/pacenote/appcast.xml` of the website

@@ -29,6 +29,7 @@ import subprocess
 import sys
 from pathlib import Path
 from . import call_layout
+from . import untrusted as UT
 from typing import Dict, List, Optional, Tuple
 
 # Characters, not bytes: Cyrillic is two bytes a letter but about the same tokens per character as Latin.
@@ -224,6 +225,7 @@ def build(r: dict, previous: Optional[List[Tuple[str, str]]] = None, route: str 
     today = _dt.date.fromisoformat(r["today"]) if r.get("today") else _dt.date.today()
     keys = call_keys(r)
     blocks, used, manifest = [], [], []
+    deck_info = {"text": ""}
     left = budget
 
     def put(item: Item, text: str, limit: int) -> None:
@@ -237,7 +239,13 @@ def build(r: dict, previous: Optional[List[Tuple[str, str]]] = None, route: str 
             manifest.append(item)
             return
         body, squeezed = compress(text, room, item.get("path", ""))
-        blocks.append(f"### {item['label']}\n{body}")
+        # PB-24 (SEC-01): the PM's own call context is the request; every other source is data inside a fence
+        if item.get("kind") == "context":
+            blocks.append(f"### {item['label']}\n{body}")
+        elif item.get("kind") == "deck" and deck_info["text"]:
+            blocks.append(f"### {item['label']}\n{deck_info['text']}\n\n" + UT.fence(item["label"], body))
+        else:
+            blocks.append(UT.fence(item["label"], body))
         used.append(item["label"])
         left -= len(body)
         item.update(status="compressed" if squeezed else "full", taken=len(body))
@@ -251,8 +259,10 @@ def build(r: dict, previous: Optional[List[Tuple[str, str]]] = None, route: str 
         dt = deck_text(r["deck"])
         info = (r.get("deck_lines") or "").strip()
         if dt:
+            # PB-24 (SEC-01): the deck lines (who presents, timing) are Pacenote's and stay outside the deck's fence
+            deck_info["text"] = info
             pinned.append((Item(path=r["deck"], label="The deck attached to the call (slide texts)", kind="deck",
-                                tier=0, reason="pinned"), (info + "\n\n" if info else "") + dt))
+                                tier=0, reason="pinned"), dt))
     files = [f for f in (r.get("files") or [])]
     for f in files:
         pinned.append((Item(path=f, label="File the PM added: " + f, kind="file", tier=0, reason="pinned"), read_text(f)))
@@ -312,7 +322,10 @@ def build(r: dict, previous: Optional[List[Tuple[str, str]]] = None, route: str 
         put(c, text, FOLDER_FILE_CAP)
     for why, paths in sorted(excluded.items()):
         manifest.append(Item(kind="excluded", status="excluded", reason=why, count=len(paths), examples=paths[:8]))
-    return "\n\n".join(blocks), used, manifest, summarize(manifest, budget, r)
+    pack = "\n\n".join(blocks)
+    if any(UT.OPEN in b for b in blocks):      # PB-24 (SEC-01): the data rule travels with the material
+        pack = UT.RULE + "\n\n" + pack
+    return pack, used, manifest, summarize(manifest, budget, r)
 
 
 def current_state(notion_dirs: List[str]) -> List[str]:

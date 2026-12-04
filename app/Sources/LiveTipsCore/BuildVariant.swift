@@ -15,11 +15,12 @@ public struct BuildVariant: Equatable {
     public var telemetry: String    // the usage fallback endpoint when the server is down
     public var source: String       // the public source repository (About: GitHub, License, the manual update check)
     public var entitlementKeys: [String: String]   // kid -> public Ed25519 key (base64url) the entitlements are checked with
+    public var bundleID: String = ""  // the source tree file's bundle id (unbundled runs); a bundle has Bundle.main's
 
     public static let infoKey = "PNVariant"
     public static let urlFields = ["api", "console", "site", "website", "privacy", "terms", "telemetry", "source"]
     public static let empty = BuildVariant(id: "", api: "", console: "", site: "", website: "", privacy: "", terms: "",
-                                           telemetry: "", source: "", entitlementKeys: [:])
+                                           telemetry: "", source: "", entitlementKeys: [:], bundleID: "")
 
     /// The Info.plist dictionary (flat: id, the URL fields, entitlementKeys). Nil without an id.
     public static func from(plist: Any?) -> BuildVariant? {
@@ -27,14 +28,14 @@ public struct BuildVariant: Equatable {
         func s(_ k: String) -> String { ((d[k] as? String) ?? "").trimmingCharacters(in: .whitespaces) }
         return BuildVariant(id: id, api: s("api"), console: s("console"), site: s("site"), website: s("website"),
                             privacy: s("privacy"), terms: s("terms"), telemetry: s("telemetry"), source: s("source"),
-                            entitlementKeys: (d["entitlementKeys"] as? [String: String]) ?? [:])
+                            entitlementKeys: (d["entitlementKeys"] as? [String: String]) ?? [:], bundleID: s("bundleID"))
     }
 
     /// An app/variants/<id>.json file (the URL fields sit under "urls").
     public static func from(json: Data) -> BuildVariant? {
         guard let o = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] else { return nil }
         var flat: [String: Any] = (o["urls"] as? [String: Any]) ?? [:]
-        flat["id"] = o["id"]; flat["entitlementKeys"] = o["entitlementKeys"]
+        flat["id"] = o["id"]; flat["entitlementKeys"] = o["entitlementKeys"]; flat["bundleID"] = o["bundleID"]
         return from(plist: flat)
     }
 
@@ -58,6 +59,10 @@ public struct BuildVariant: Equatable {
         plist: Bundle.main.object(forInfoDictionaryKey: infoKey),
         isAppBundle: Bundle.main.bundleURL.pathExtension == "app",
         devFile: { try? Data(contentsOf: sourceTreeFile(id: ProcessInfo.processInfo.environment["PN_VARIANT"])) })
+
+    /// PB-23: the app's bundle id, the Keychain service of its secrets: the bundle's own, or the source tree variant's
+    /// in an unbundled run. The one place the app gets it; no bundle id is written in the sources.
+    public static var appBundleID: String { Bundle.main.bundleIdentifier ?? current.bundleID }
 
     /// The console's host, lowercased ("" when there is no console).
     public var consoleHost: String { URL(string: console)?.host?.lowercased() ?? "" }

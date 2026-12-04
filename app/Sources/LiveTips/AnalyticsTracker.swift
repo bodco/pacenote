@@ -276,7 +276,7 @@ final class AnalyticsTracker {
         // PB-164 (fix round 7): the stores the background polls and every save keep current, no read on main
         let c = AppConfigStore.shared.config
         let reg = ProjectRegistryStore.shared.registry
-        let secrets = SecretStore(service: Bundle.main.bundleIdentifier ?? "io.github.example.livetips")   // presence only, no Keychain prompt
+        let secrets = SecretStore(service: BuildVariant.appBundleID)   // presence only, no Keychain prompt
         let orgs = PacenoteAccount.shared.me?.orgs.count ?? 0
         let p: [String: Any] = [
             "route_prep": Analytics.provider(route: c.ai.prep), "route_live": Analytics.provider(route: c.ai.tips),

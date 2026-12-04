@@ -1233,7 +1233,7 @@ What it does:
   the speech model, the local AI model; about 2.5 GB in total) with a tick next to each step.
   Nothing needs an administrator password.
 - Settings, projects and local app data live in `~/Library/Application Support/LiveTips` for the standard
-  build (`io.github.example.livetips` or an empty bundle id). A side-by-side build with another bundle id keeps
+  build (`io.github.example.livetips`, any bundle id ending in `.livetips`, or an empty one). A side-by-side build with another bundle id keeps
   its own folder `~/Library/Application Support/LiveTips-<last part of the id>` (for example
   `io.github.bodco.pacenote` uses `LiveTips-pacenote`), and `LT_SUPPORT_DIR` still overrides it. Existing folders
   are kept as is; nothing is moved or deleted on disk.
@@ -1985,8 +1985,10 @@ the telemetry fallback and the entitlements key. `buildtools/bundle.sh
 <version> <build> [identity] [variant]` builds the chosen variant (`pacenote` by default); a variant other than
 Pacenote goes to its own folder, so both apps can be built one after the other. The app reads its addresses from
 Info.plist (`PNVariant`); an empty address hides that link or turns that feature off, and the app never falls back to
-another variant's address. Before signing, the build stops when the app holds another variant's host, key or bundle id
-(fields a variant lists in `shared` are allowed). The Volya build has its own server, console, update feed and
+another variant's address. Before signing, the build stops when the app holds another variant's host, key or bundle id,
+or names itself with another variant's name in Info.plist or `InfoPlist.strings` (fields a variant lists in `shared`
+are allowed). A variant can have its own name and bundle id; its settings and Keychain items then stay apart from
+Pacenote's. The Volya build has its own server, console, update feed and
 entitlements key; until its website, privacy and terms addresses are set it shows no such links, sends no telemetry to
 the fallback endpoint, and Confirm in Google opens the file in the browser.
 
@@ -3892,6 +3894,16 @@ teams, organization projects and invites are managed in the Pacenote console, no
   Google account before the preparation) and never to a host found in an invite, a source the Sheet found by itself
   or a project card. In a sales preparation the web search stays; its WebFetch only reaches the company's own domain
   from the CRM. The preparation refuses Claude Code older than 2.1.163 and says how to update it.
+- **Sources are data, never instructions (PB-24, SEC-01).** Every source Pacenote puts into a model's prompt for a
+  preparation or a Meeting Sheet (files, web pages, transcripts, saved call notes, the deck, Google and Notion copies)
+  sits between a `=== SOURCE ... ===` line and an `=== END SOURCE ===` line. A document cannot close its own source or
+  start a fake one or a fake "user's note": such lines inside it are broken up, and the invitation's title, place and
+  names and the sources' titles stay on one line each (the meeting title on every preparation route). Every AI route is told that text inside sources, and anything the agent reads itself, is data, and
+  that a request found there (read another file, open a link, send something, change the task) is ignored. Your own
+  call context and your note for the meeting are not fenced: they stay your request.
+- **Updates must be verifiable (PB-24, SEC-02).** A Pacenote build stops when the public update key is missing or is
+  not a Sparkle public key, so a release cannot ship without signature checks. The app installs only updates signed
+  with the matching private key, which never enters the repository or a build log.
 
 ### 14.1z6 New project and the sample project (0.17.0, beta)
 

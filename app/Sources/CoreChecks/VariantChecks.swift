@@ -92,13 +92,58 @@ func variantPB23() {
         }
         expect(bundled.count > 20, "PB-23: the scan sees the bundled trees (\(bundled.count) files)")
     }
-    let all = tokens(pn).union(tokens(vo))
+    // PB-23 fix round 1: bundle ids too, with a test Volya that has its own name and bundle id (the app gets its id
+    // from Bundle.main or the source tree variant, BuildVariant.appBundleID)
+    let ownID = "io.github.example.volya"
+    let all = tokens(pn).union(tokens(vo)).union([pn.bundleID, vo.bundleID, ownID])
+    expect(!pn.bundleID.isEmpty && !vo.bundleID.isEmpty, "PB-23: both variant files have a bundle id")
     var found: [String] = []
     for (path, text) in sources + bundled {
         for t in all where variantContains(text, t) { found.append("\(path): \(t)") }
     }
     if !found.isEmpty, ProcessInfo.processInfo.environment["PB23_LIST"] == "1" { for f in found.sorted() { print("PB23 LEAK \(f)") } }
-    expect(found.isEmpty, "PB-23: no variant host or entitlements key is hard-coded in the app (\(found.count): \(found.sorted().prefix(6)))")
+    expect(found.isEmpty, "PB-23: no variant host, entitlements key or bundle id is hard-coded in the app (\(found.count): \(found.sorted().prefix(6)))")
+    if rev != nil { return }
+    expect(BuildVariant.appBundleID == (Bundle.main.bundleIdentifier ?? pn.bundleID),
+           "PB-23: the app's bundle id (Keychain service) is Bundle.main's, else the source tree variant's")
+    expect(SupportFolder.name(bundleID: pn.bundleID) == "LiveTips" && SupportFolder.name(bundleID: ownID) == "LiveTips-volya",
+           "PB-23: Pacenote keeps the LiveTips folder, a Volya with its own id gets its own")
+    // The name and bundle id equal Pacenote's only when volya.json lists them in shared
+    func raw(_ id: String) -> [String: Any] {
+        ((try? Data(contentsOf: app.appendingPathComponent("variants/\(id).json"))).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]) ?? [:]
+    }
+    let rp = raw("pacenote"), rv = raw("volya"), shared = Set((rv["shared"] as? [String]) ?? [])
+    for k in ["name", "bundleID"] {
+        expect(!((rv[k] as? String) ?? "").isEmpty && (rv[k] as? String != rp[k] as? String || shared.contains(k)),
+               "PB-23: Volya's \(k) is its own or listed in shared")
+    }
+    // The app's name: bundle.sh writes CFBundleName and CFBundleDisplayName from the variant, and the en and uk
+    // InfoPlist.strings name the app only on those two lines (variant.py name replaces them)
+    let bundleSh = (try? String(contentsOf: app.appendingPathComponent("buildtools/bundle.sh"), encoding: .utf8)) ?? ""
+    expect(bundleSh.contains("<key>CFBundleName</key><string>$APP_NAME</string>")
+           && bundleSh.contains("<key>CFBundleDisplayName</key><string>$APP_NAME</string>")
+           && bundleSh.contains("variant.py\" name \"$f\" \"$APP_NAME\""), "PB-23: bundle.sh names the app from the variant")
+    for lang in ["en", "uk"] {
+        let s = (try? String(contentsOf: app.appendingPathComponent("Resources/InfoPlist/\(lang).lproj/InfoPlist.strings"), encoding: .utf8)) ?? ""
+        let names = s.split(separator: "\n").filter { $0.hasPrefix("\"CFBundleName\"") || $0.hasPrefix("\"CFBundleDisplayName\"") }
+        expect(names.count == 2 && names.allSatisfy { $0.hasSuffix("\"\((rp["name"] as? String) ?? "?")\";") },
+               "PB-23: \(lang) InfoPlist.strings has the two app name lines bundle.sh replaces (\(names))")
+    }
+
+    // The LiveTips binary next to this one, when it is newer than every app source (a stale build would mislead)
+    let bin = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath().deletingLastPathComponent().appendingPathComponent("LiveTips")
+    let fm = FileManager.default
+    func mtime(_ p: String) -> Date { ((try? fm.attributesOfItem(atPath: p))?[.modificationDate] as? Date) ?? .distantPast }
+    let newest = ["LiveTips", "LiveTipsCore"].flatMap { d -> [String] in
+        let dir = app.appendingPathComponent("Sources/\(d)").path
+        return ((try? fm.contentsOfDirectory(atPath: dir)) ?? []).map { dir + "/" + $0 }
+    }.map(mtime).max() ?? .distantFuture
+    if let data = fm.contents(atPath: bin.path), mtime(bin.path) >= newest {
+        let hits = all.filter { data.range(of: Data($0.utf8)) != nil }
+        expect(hits.isEmpty, "PB-23: the LiveTips binary holds no variant host, key or bundle id (\(hits.sorted()))")
+    } else {
+        print("PB-23: LiveTips binary scan skipped (no binary newer than the sources next to CoreChecks; run swift build)")
+    }
 }
 
 /// A whole host (pacenote-api.x is not inside pacenote-volya-api.x, and pacenote-api.x.evil.example is another host)

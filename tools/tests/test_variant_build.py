@@ -63,6 +63,7 @@ def test_shared_fields_are_allowed_and_nothing_else(tmp_path):
     cfg["shared"] = ["name"]
     (tmp_path / "volya.json").write_text(json.dumps(cfg))
     assert v.leaks("volya", "io.github.example.livetips", tmp_path) == []   # its own value too
+    assert v.leaks("volya", '"CFBundleName" = "Pacenote";', tmp_path, path="InfoPlist.strings") == []   # shared name
     cfg["bundleID"] = "io.github.example.volya"
     (tmp_path / "volya.json").write_text(json.dumps(cfg))
     assert v.leaks("volya", "io.github.example.livetips", tmp_path) == ["bundleID io.github.example.livetips"]
@@ -70,6 +71,85 @@ def test_shared_fields_are_allowed_and_nothing_else(tmp_path):
     (tmp_path / "volya.json").write_text(json.dumps(cfg))
     with pytest.raises(v.VariantError, match="shared"):
         v.load("volya", tmp_path)
+
+
+# PB-23 fix round 1: a Volya with its own name and bundle id (the reviewer's probe)
+BUNDLED = ["rules", "spikes/m0/livetips_m0", "recorder/src", "recorder/bin", "recorder/config.json", "skill",
+           "notion-mirror", "app/Resources", "app/Helpers"]
+EXTS = {".py", ".yaml", ".yml", ".json", ".md", ".js", ".html", ".css", ".sh", ".strings", ".txt", ".swift", ".plist"}
+
+
+def own_identity(tmp_path):
+    for vid in ("pacenote", "volya"):
+        (tmp_path / f"{vid}.json").write_text((ROOT / f"app/variants/{vid}.json").read_text())
+    cfg = json.loads((tmp_path / "volya.json").read_text())
+    cfg.update(name="Volya", bundleID="io.github.example.volya", shared=[])
+    (tmp_path / "volya.json").write_text(json.dumps(cfg))
+    return tmp_path
+
+
+def bundled_files():
+    for d in BUNDLED:
+        base = ROOT / d
+        for f in ([base] if base.is_file() else base.rglob("*")):
+            if f.is_file() and (f.suffix in EXTS or f.name == "lt") and "__pycache__" not in f.parts and "generated" not in f.parts:
+                yield f
+
+
+def info_plist(vid, base):
+    cfg = v.load(vid, base)
+    return ('<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>'
+            f"<key>CFBundleIdentifier</key><string>{cfg['bundleID']}</string>"
+            f"<key>CFBundleName</key><string>{cfg['name']}</string>"
+            f"<key>CFBundleDisplayName</key><string>{cfg['name']}</string>"
+            + v.plist(vid, base) + "</dict></plist>")
+
+
+def test_own_name_and_bundle_id_build_clean_over_the_bundled_trees(tmp_path):
+    base = own_identity(tmp_path)
+    files = list(bundled_files())
+    assert len(files) > 20
+    for vid in ("pacenote", "volya"):
+        def as_bundled(f):   # bundle.sh renames the app in InfoPlist.strings before the check
+            t = f.read_text(encoding="utf-8", errors="replace")
+            return v.rename(t, v.load(vid, base)["name"]) if f.name == "InfoPlist.strings" else t
+        hits = [f"{f.relative_to(ROOT)}: {h}" for f in files for h in v.leaks(vid, as_bundled(f), base, path=str(f))]
+        assert hits == [], (vid, hits[:6])
+        assert v.leaks(vid, info_plist(vid, base), base, path="Info.plist") == []
+    # each variant's Info.plist in the other build is caught, by bundle id and by name
+    assert "bundleID io.github.example.livetips" in v.leaks("volya", info_plist("pacenote", base), base, path="Info.plist")
+    assert "name Pacenote" in v.leaks("volya", info_plist("pacenote", base), base, path="Info.plist")
+    assert "name Volya" in v.leaks("pacenote", info_plist("volya", base), base, path="Info.plist")
+    # the name stops a build only where it names the app: CFBundleName / CFBundleDisplayName
+    strings = '"CFBundleName" = "Pacenote";\n"NSMicrophoneUsageDescription" = "Pacenote transcribes your voice";\n'
+    assert v.leaks("volya", strings, base, path="x/InfoPlist.strings") == ["name Pacenote"]
+    assert v.leaks("volya", strings, base, path="x/notes.md") == []
+    assert v.leaks("volya", v.rename(strings, "Volya"), base, path="x/InfoPlist.strings") == []
+    assert v.leaks("pacenote", '"CFBundleDisplayName" = "Volya";', base, path="InfoPlist.strings") == ["name Volya"]
+
+
+def test_own_name_and_bundle_id_build_clean_over_the_binary(tmp_path):
+    """The SwiftPM binary bundle.sh copies into the app (a `swift build` of this tree; skipped when there is none)."""
+    newest = max(f.stat().st_mtime for d in ("LiveTips", "LiveTipsCore") for f in (ROOT / "app/Sources" / d).glob("*.swift"))
+    bins = sorted((p for p in (ROOT / "app/.build/release/LiveTips", ROOT / "app/.build/debug/LiveTips")
+                   if p.is_file() and p.stat().st_mtime >= newest), key=lambda p: p.stat().st_mtime)
+    if not bins:
+        pytest.skip("no LiveTips binary newer than the sources in app/.build (run swift build in app/)")
+    base = own_identity(tmp_path)
+    text = bins[-1].read_bytes().decode("latin-1")
+    assert "io.github.example.livetips" not in text
+    assert v.leaks("volya", text, base, path="LiveTips") == []
+    assert v.leaks("pacenote", text, base, path="LiveTips") == []
+
+
+def test_variants_never_share_a_support_folder(tmp_path):
+    assert v.folder("io.github.example.livetips") == "LiveTips" and v.folder("io.github.example.volya") == "LiveTips-volya"
+    v.validate_all(own_identity(tmp_path))
+    cfg = json.loads((tmp_path / "volya.json").read_text())
+    cfg["bundleID"] = "com.example.livetips"
+    (tmp_path / "volya.json").write_text(json.dumps(cfg))
+    with pytest.raises(v.VariantError, match="folder LiveTips"):
+        v.validate_all(tmp_path)
 
 
 @pytest.mark.parametrize("change,msg", [

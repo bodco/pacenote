@@ -307,7 +307,7 @@ final class SettingsModel: ObservableObject {
             }
         }
     }
-    let store = SecretStore(service: Bundle.main.bundleIdentifier ?? "io.github.example.livetips")
+    let store = SecretStore(service: BuildVariant.appBundleID)
 
     init() {
         // 0.8.7.1: presence only at start; the masks are read when a key row is shown (KeyRow.onAppear). Reading every

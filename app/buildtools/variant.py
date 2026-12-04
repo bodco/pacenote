@@ -3,12 +3,14 @@
 
   variant.py env <id>             shell assignments for bundle.sh (name, bundle id, default style, appcast, mark)
   variant.py plist <id>           the Info.plist PNVariant entry (the app reads it, BuildVariant.swift)
-  variant.py check <id> <file>... exit 1 when a file holds another variant's host, key id, key or bundle id
+  variant.py check <id> <file>... exit 1 when a file holds another variant's host, key id, key or bundle id, or an
+                                  Info.plist or InfoPlist.strings names the app with another variant's name
                                   (fields the variant lists in "shared" are allowed)
   variant.py validate             every variant file is complete and well formed
   variant.py name <strings> <name> set CFBundleName and CFBundleDisplayName in an InfoPlist.strings file
 """
 import json
+import plistlib
 import pathlib
 import re
 import shlex
@@ -73,7 +75,9 @@ def validate(v, vid):
 
 
 def tokens(v, skip=()):
-    """What identifies a variant: its hosts, entitlement key ids and keys, and (unless skipped) bundle id and name."""
+    """What identifies a variant anywhere in the app: its hosts, entitlement key ids and keys, and (unless skipped) its
+    bundle id. The name is checked only where it names the app (identity_names): "Pacenote" in a permission text or
+    a comment is not an identity."""
     out = set()
     for k, u in v["urls"].items():
         if u and k not in NOT_TOKENS:
@@ -82,8 +86,6 @@ def tokens(v, skip=()):
         out.add(("kid", kid)); out.add(("key", key))
     if "bundleID" not in skip:
         out.add(("bundleID", v["bundleID"]))
-    if "name" not in skip:
-        out.add(("name", v["name"]))
     return out
 
 
@@ -104,8 +106,53 @@ def foreign(vid, base=DIR):
     return out - mine
 
 
-def leaks(vid, text, base=DIR):
-    return sorted(f"{k} {val}" for k, val in foreign(vid, base) if _pattern(k, val).search(text))
+def foreign_names(vid, base=DIR):
+    """Other variants' names this one must not carry in CFBundleName or CFBundleDisplayName."""
+    v = load(vid, base)
+    if "name" in v["shared"]:
+        return set()
+    return {load(o, base)["name"] for o in ids(base) if o != vid} - {v["name"]}
+
+
+IDENTITY_KEYS = ("CFBundleName", "CFBundleDisplayName")
+
+
+def identity_names(path, text):
+    """The app names an Info.plist or InfoPlist.strings file sets (empty for any other file)."""
+    name = pathlib.Path(path).name
+    if name == "Info.plist":
+        try:
+            d = plistlib.loads(text.encode("utf-8"))
+        except Exception:
+            return [m.group(1) for k in IDENTITY_KEYS
+                    for m in re.finditer(r"<key>" + k + r"</key>\s*<string>([^<]*)</string>", text)]
+        return [d[k] for k in IDENTITY_KEYS if isinstance(d.get(k), str)]
+    if name == "InfoPlist.strings":
+        return re.findall(r'^"CFBundle(?:Display)?Name"\s*=\s*"([^"\n]*)";', text, flags=re.M)
+    return []
+
+
+def leaks(vid, text, base=DIR, path=""):
+    out = sorted(f"{k} {val}" for k, val in foreign(vid, base) if _pattern(k, val).search(text))
+    bad = foreign_names(vid, base)
+    return out + sorted(f"name {n}" for n in identity_names(path, text) if n.strip() in bad)
+
+
+def folder(bundle_id):
+    """The Application Support folder of a bundle id (SupportFolder.name in LiveTipsCore)."""
+    last = bundle_id.split(".")[-1]
+    return "LiveTips" if last == "livetips" else "LiveTips-" + last
+
+
+def validate_all(base=DIR):
+    """Every file loads; variants with their own bundle id never share an Application Support folder."""
+    seen = {}
+    for vid in ids(base):
+        v = load(vid, base)
+        f = folder(v["bundleID"])
+        if f in seen and load(seen[f], base)["bundleID"] != v["bundleID"]:
+            raise VariantError(f"{vid}: bundle id {v['bundleID']} lands in {seen[f]}'s folder {f}")
+        seen.setdefault(f, vid)
 
 
 def env(vid, base=DIR):
@@ -145,12 +192,12 @@ def main(argv):
     elif len(argv) >= 3 and argv[0] == "check":
         bad = 0
         for f in argv[2:]:
-            for hit in leaks(argv[1], pathlib.Path(f).read_text(encoding="utf-8", errors="replace")):
+            for hit in leaks(argv[1], pathlib.Path(f).read_text(encoding="utf-8", errors="replace"), path=f):
                 print(f"variant {argv[1]}: {f} holds {hit}", file=sys.stderr); bad += 1
         return 1 if bad else 0
     elif argv[:1] == ["validate"]:
+        validate_all()
         for vid in ids():
-            load(vid)
             print(f"{vid}: ok")
     else:
         print(__doc__, file=sys.stderr)

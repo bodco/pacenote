@@ -182,7 +182,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         else if !callIsLive {
             // 0.8.7.1: Home opens once the saved keys are read off the main thread (an "allow access" prompt after an
             // update froze the whole app while Home read them); the menu bar item works meanwhile.
-            SecretStore.warm(service: Bundle.main.bundleIdentifier ?? "io.github.example.livetips") { [weak self] in
+            SecretStore.warm(service: BuildVariant.appBundleID) { [weak self] in
                 self?.openHome()
                 self?.homeReady = true
                 MainActor.assumeIsolated { self?.takePendingCallLink() }      // PB-117: a link that started the app
