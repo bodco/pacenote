@@ -30,7 +30,7 @@ public enum CallQualityEvents {
     /// (spec 8.3), so these go when the personal switch is turned off, even for an organization that keeps analytics on.
     public static func needsPersonal(_ ev: [String: Any]) -> Bool {
         switch ev["e"] as? String {
-        case "tip_scored": return true
+        case "tip_scored", "call_usage": return true      // PB-170: the per-role token numbers need the personal switch too
         case "call_quality": return bool((ev["p"] as? [String: Any])?["judged"]) == true
         default: return false
         }
@@ -190,7 +190,9 @@ public enum CallQualityEvents {
     /// The file with `sent` filled in (the other sections as they were).
     public static func markSent(_ q: [String: Any], tipScored: Int, now: Date) -> [String: Any] {
         var out = q
-        out["sent"] = ["call_quality": ISO8601DateFormatter().string(from: now), "tip_scored": tipScored]
+        var sent = q["sent"] as? [String: Any] ?? [:]          // PB-170: keeps sent.call_usage when it was written first
+        sent["call_quality"] = ISO8601DateFormatter().string(from: now); sent["tip_scored"] = tipScored
+        out["sent"] = sent
         return out
     }
 

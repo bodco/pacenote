@@ -376,12 +376,26 @@ final class AnalyticsTracker {
         }
     }
 
+    /// PB-170: the spend ledger, read once per sweep (kept a minute) however many calls are due, and only when one is.
+    private var ledgerCache: (at: Date, rows: [[String: Any]])?
+    private func usageLedger() -> [[String: Any]] {
+        if let c = ledgerCache, Date().timeIntervalSince(c.at) < 60 { return c.rows }
+        let path = ((AIRoute.statePath as NSString).deletingLastPathComponent as NSString).appendingPathComponent("spend-ledger.jsonl")
+        let rows = CallUsageEvents.rows(path)
+        ledgerCache = (Date(), rows)
+        return rows
+    }
+
     private func sendQuality(path: String, project: Project?, qualityOn: Bool) {
         let o = Self.orgFor(project: project)
         let me = PacenoteAccount.shared.me
         let may = Analytics.mayGo(o: o, defaultOrg: me?.defaultOrg?.isPersonal == false ? me?.defaultOrg?.id : nil,
                                   personalOn: personalOn, orgPolicy: policy)
         CallQualityEvents.sendOnce(path: path, personalOn: personalOn, qualityOn: qualityOn, mayGo: may, now: Date()) { e, p in
+            track(e, p, o: o)
+        }
+        // PB-170: the per-role token numbers once the same file is final (it is read again: sent.call_quality is in it)
+        CallUsageEvents.sendOnce(path: path, ledger: { usageLedger() }, personalOn: personalOn, mayGo: may, now: Date()) { e, p in
             track(e, p, o: o)
         }
     }

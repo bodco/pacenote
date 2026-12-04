@@ -16,6 +16,7 @@ schema_version: 2
 types:
   bool: {kind: bool}
   count: {kind: int, min: 0, max: 100000}
+  tokens: {kind: int, min: 0, max: 2000000000}                    # PB-170: a token total of one role in one call
   small: {kind: int, min: 0, max: 100}
   code: {kind: code, re: '^[a-z0-9_]{1,40}$'}                     # a short fixed value from the code; closed in `values` by S4
   minutes: {kind: int, min: 0, max: 1440}
@@ -182,6 +183,17 @@ events:
                lines: count, stop_ms: ms,           # 0.24.1 (F7): lines 0 = nothing was recorded; End call to the end
                brief: brief_kind,                   # PB-89: from the call's sidecar files at its end
                resumed: small}                      # PB-130: parts 2 and later of a continued call (minutes of that part)
+  # PB-170 (owner 04.12, PB-126 decision 6): per role token numbers of one call, for the cost per call hour. Sent once the
+  # call's quality file is final (the after-call jobs are over), by the same sweep as call_quality. Numbers and one model id
+  # per role, never a prompt, an answer or a transcript. Only Help improve Pacenote allows it (as tip_scored).
+  # roles: classify (live classify), tips (live tips), picture (the call picture), hedge (the losing request of a hedged
+  # pair), wrapup (the after-call jobs). req requests, in input, out output, cr cache read, cw cache write tokens.
+  # The preparation is not here: its spend rows carry no call tag (open, see CHANGELOG).
+  call_usage: {minutes: minutes, classify_req: count, classify_in: tokens, classify_out: tokens, classify_cr: tokens, classify_cw: tokens, classify_model: model,
+               tips_req: count, tips_in: tokens, tips_out: tokens, tips_cr: tokens, tips_cw: tokens, tips_model: model,
+               picture_req: count, picture_in: tokens, picture_out: tokens, picture_cr: tokens, picture_cw: tokens, picture_model: model,
+               hedge_req: count, hedge_in: tokens, hedge_out: tokens, hedge_cr: tokens, hedge_cw: tokens, hedge_model: model,
+               wrapup_req: count, wrapup_in: tokens, wrapup_out: tokens, wrapup_cr: tokens, wrapup_cw: tokens, wrapup_model: model}
   # PB-130 (Continue call): one per continue of an ended call (no second call_started); n = the continue count
   call_resumed: {n: small, gap_min: minutes, end_reason: code}
   # 0.24.1 (F6, F7): a start refused by the readiness check, and the recorder's model load at the start of a call

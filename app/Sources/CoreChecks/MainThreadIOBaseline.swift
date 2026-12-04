@@ -84,7 +84,7 @@ enum MainThreadIOBaseline {
         "CallLanguage.writeSidecar", "CallLayout.files", "CallLists.read", "CallLists.situations",
         "CallMigration.liveFolders", "CallNotes.meeting", "CallOutcome.readSituation", "CallPageEdit.appendLine",
         "CallPageEdit.lastSituation", "CallPageEdit.tipsFile", "CallQualityEvents.recentFiles",
-        "CallQualityEvents.sendOnce", "CallRecorder.open", "CallRecorder.record", "CommitmentRegister.append",
+        "CallQualityEvents.sendOnce", "CallUsageEvents.rows", "CallUsageEvents.sendOnce", "CallRecorder.open", "CallRecorder.record", "CommitmentRegister.append",
         "CommitmentRegister.readEvents", "CompanyPlaybook.manifest", "CompanyPlaybook.prune", "CompanyPlaybook.save",
         "CompanyPlaybook.sync", "CustomBlockLibrary.load", "CustomBlockLibrary.save", "DeckReader.exportWithKeynote",
         "DeckReader.read", "DeckReader.readPDF", "DiskSpace.free", "Economy.isOn", "EditLog.add", "EditLog.all",

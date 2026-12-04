@@ -5,6 +5,19 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Token numbers per role for every call (PB-170, telemetry).** To measure the cost of a call hour before any price
+  is public (PB-126 decision 6), Pacenote now sends one `call_usage` event per call: its length and, for each role
+  (live classify, live tips, the call picture, the repeated request of a slow answer, the after-call jobs), the number
+  of requests, input, output, cache read and cache write tokens and the model id. Never a prompt, an answer, a
+  transcript or a name (a list of numeric fields only). It goes with the call's quality file once that is final,
+  because the after-call jobs run after `call_ended` (it waits 30 minutes after the call's end so the notes jobs are
+  counted); `call_ended` itself is unchanged. Not counted: a typed question's request, deep lookups, the call agent
+  and the quality judge. Only Help improve Pacenote
+  allows it: with it off nothing is sent, an organization's analytics setting does not turn it on, and the call is not
+  sent later when the switch comes back. Not included yet: the preparation (its spend rows carry no call tag, so a
+  later task has to link them). The server's copy of `analytics_events.yaml` must get `call_usage` and the `tokens`
+  type before it accepts the event. PRIVACY and docs EN and UK updated. Tests: CoreChecks `callUsagePB170`,
+  `spikes/m0/tests/test_call_usage_pb170.py`.
 - **A fixed demo state for the native screenshots (PB-2, release tooling).** `--shots` and `--render-sheet-shots` now
   use a frozen clock (Wednesday 18 Nov 2026 10:25 local time, also inside the tips page), draw live timers and brand
   animations as a still frame, show a fixed component and permission state instead of probing this Mac, start from
