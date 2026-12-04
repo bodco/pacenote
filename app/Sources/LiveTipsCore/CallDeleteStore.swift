@@ -9,7 +9,7 @@ import Foundation
 //   that stop re-creation (T4a, T4b) read it. Only an explicit PM action lifts a place from it. The record place
 //   says whether it was a hide (`pacenote` alone, reversible) or part of a full delete (`full`, with `local`).
 // The real steps (Notion, HubSpot, server, local files, the record) come in T5 to T7c; here they are a protocol.
-// The extras of D2 (their ids in the journal, their ledger marks) come in T8 and T9.
+// The extras of D2: their ids are in the journal (`DeleteIDs.extras`, T8); their run and ledger marks come in T9.
 
 /// How one step ended (4.3 step 4). Written as `{"status": ..., "reason": ...}` so later tasks can add fields.
 public enum DeleteStepResult: Equatable, Sendable, Codable {
@@ -68,6 +68,9 @@ public struct DeleteIDs: Codable, Equatable, Sendable {
     public var serverStatePath = ""
     /// The call's files to move to the Trash (selected by key in T5).
     public var files: [String] = []
+    /// T8: the extras of the ticked systems (`CallDelete.journalExtras`): type, id, name, url, portal and revision of
+    /// each, copied from `.notion.json` and `.crm-log.json` when the PM confirmed. Never part of `remote(_:)`.
+    public var extras: [DeleteExtra] = []
 
     public init() {}
 
@@ -84,6 +87,7 @@ public struct DeleteIDs: Codable, Equatable, Sendable {
         serverUserID = c.lenient(.serverUserID, "")
         serverStatePath = c.lenient(.serverStatePath, "")
         files = c.lenient(.files, [])
+        extras = c.lenient(.extras, [])
     }
 
     /// The remote ids of one place, as the ledger keeps them (no local paths, no file list). Empty values are left out.

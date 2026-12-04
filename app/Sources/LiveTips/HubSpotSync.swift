@@ -12,10 +12,10 @@ enum CRMSyncRecorder {
 
     @discardableResult
     static func applied(plan: CRMUpdatePlan, portal: String, done: [CRMUndoItem], error: String?, failed: String?, stem: String, source: String,
-                        revisions: [String: String]) -> Bool {
+                        revisions: [String: String], labels: [String: String] = [:]) -> Bool {
         defer { CRMSyncLogStore.shared.version += 1 }
         return CRMSyncLog.append(CRMSyncLog.applyEntries(plan: plan, done: done, error: error, failed: failed, portal: portal, source: source,
-                                                         sync: sync, revisions: revisions), stem: stem)
+                                                         sync: sync, revisions: revisions, labels: labels), stem: stem)
     }
 
     /// An Auto or Retry Call write; H4: its deal move (`deal`, the "callDeal" Undo row) gets a line of its own.
@@ -30,11 +30,14 @@ enum CRMSyncRecorder {
     /// H3 Auto: one line per contact, company or Lead created, with HubSpot's revision so the log can undo it, and a
     /// failed line when HubSpot refused a create (its Retry reopens Update HubSpot, where the PM ticks the people).
     @discardableResult
-    static func people(_ made: [CRMUndoItem], failed: String?, stem: String, source: String, portal: String, connector c: CRMConnector) -> Bool {
+    /// PB-6 T8: `labels` are the created contacts' names, keyed "type/id".
+    static func people(_ made: [CRMUndoItem], labels: [String: String] = [:], failed: String?, stem: String, source: String, portal: String,
+                       connector c: CRMConnector) -> Bool {
         guard !made.isEmpty || failed != nil else { return true }
         defer { CRMSyncLogStore.shared.version += 1 }
         var lines = made.map { CRMSyncEntry(object: $0.type, action: "create", source: source, hubspotId: $0.id,
-                                            revision: (c as? HubSpotConnector)?.revision(type: $0.type, id: $0.id) ?? "", portal: portal) }
+                                            revision: (c as? HubSpotConnector)?.revision(type: $0.type, id: $0.id) ?? "", portal: portal,
+                                            label: labels[$0.type + "/" + $0.id] ?? "") }
         if let e = failed { lines.append(CRMSyncEntry(object: "contacts", action: "create", source: source, ok: false, error: e, portal: portal)) }
         return CRMSyncLog.append(lines, stem: stem)
     }

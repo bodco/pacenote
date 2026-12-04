@@ -210,7 +210,7 @@ enum CRMCallLogger {
                     l = a.link
                     // one line per person made; a create HubSpot refused gets a failed line (a relink meanwhile: Relink, no line)
                     let refused = a.failure.flatMap { $0.scope == "portal" ? nil : $0.message }
-                    saved = CRMSyncRecorder.people(a.made, failed: refused, stem: base, source: source, portal: l.portalId, connector: c)
+                    saved = CRMSyncRecorder.people(a.made, labels: a.labels, failed: refused, stem: base, source: source, portal: l.portalId, connector: c)
                     if let e = a.failure ?? a.problem { report(e) }     // the Call below is still logged with what was made
                 } catch { report(error) }
             }
@@ -546,6 +546,7 @@ struct CRMUpdateView: View {
         busy = true; status = L("crm.writing")
         Task {
             var done: [CRMUndoItem] = []
+            var peopleLabels: [String: String] = [:]       // PB-6 T8: the created contacts' names for their sync log lines
             var fields = 0
             var extra = ""
             var sending = ""       // H6: the object whose request is out, so a failed sync line names it and no other
@@ -560,8 +561,9 @@ struct CRMUpdateView: View {
                 // H3: the ticked people first, so the Call (and the note and task) are associated with them
                 let callWritten = p.rows.first(where: { $0.id == "call" })?.on == true && p.callLog != nil
                 sending = "contacts"
-                let (nl, made, problem) = await people.apply(link: l, connector: c, base: base, callWritten: callWritten)
+                let (nl, made, names, problem) = await people.apply(link: l, connector: c, base: base, callWritten: callWritten)
                 done += made
+                peopleLabels.merge(names) { _, b in b }
                 sending = ""
                 if nl != l {
                     l = nl; link = nl
@@ -618,7 +620,8 @@ struct CRMUpdateView: View {
                 }
                 UsageLog.log("update_crm", ["fields": fields])
                 let revs = revisions()
-                let saved = CRMSyncRecorder.applied(plan: p, portal: l.portalId, done: done, error: nil, failed: nil, stem: base, source: source, revisions: revs)
+                let saved = CRMSyncRecorder.applied(plan: p, portal: l.portalId, done: done, error: nil, failed: nil, stem: base, source: source, revisions: revs,
+                                                    labels: peopleLabels)
                 undo = done; undoPortal = l.portalId; undoRevisions = revs
                 undoUntil = Date().addingTimeInterval(CRMSyncLog.applyUndoSeconds); applied = true
                 status = CRMSyncRecorder.status(L("crm.updated", ["crm": c.providerName]) + extra, saved: saved)
@@ -638,7 +641,7 @@ struct CRMUpdateView: View {
                 // rows written before it (a note before a Call relinked meanwhile) still get their lines (fix round 9)
                 if !mismatch || !done.isEmpty {
                     let saved = CRMSyncRecorder.applied(plan: p, portal: l.portalId, done: done, error: mismatch ? nil : status, failed: mismatch ? nil : sending,
-                                                        stem: base, source: source, revisions: revs)
+                                                        stem: base, source: source, revisions: revs, labels: peopleLabels)
                     status = CRMSyncRecorder.status(status, saved: saved)
                 }
                 AnalyticsTracker.shared.error("crm", Analytics.errorCode(message: status), provider: "hubspot")   // S5: code only

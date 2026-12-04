@@ -585,11 +585,11 @@ public final class CRMTaskFlow {
         let key = CommitmentRegister.callKey(file)
         let list = CommitmentRegister.load(folder: folder).filter {
             $0.mine && $0.status == "open" && $0.notionPage.isEmpty && $0.crmTask.isEmpty && CommitmentRegister.callKey($0.call) == key }
-        var made: [String] = []
+        var made: [(id: String, label: String)] = []        // PB-6 T8: the subject names the task in the sync log
         relinkNeeded = false
         for c in list {
             let d = draft(c)
-            if let r = await add(c, properties: d.properties, refs: d.refs, linkPortal: d.portal, silent: true), r.created { made.append(r.id) }   // linked twins are not undone
+            if let r = await add(c, properties: d.properties, refs: d.refs, linkPortal: d.portal, silent: true), r.created { made.append((r.id, c.text)) }   // linked twins are not undone
         }
         if relinkNeeded { relinkNeeded = false; notify(.relinkCall) }            // once for the call
         guard !made.isEmpty else { return }
@@ -597,10 +597,11 @@ public final class CRMTaskFlow {
         // H6 (PB-62): one line per new task in the call's sync log. No revision, so the log offers no Undo for it: the
         // toast's Undo below is the one that also unlinks the Tracker item. A log that cannot be saved is said.
         let stem = file.hasSuffix(".md") ? String(file.dropLast(3)) : file
-        if !CRMSyncLog.append(made.map { CRMSyncEntry(object: "tasks", action: "create", source: "auto", hubspotId: $0, fields: ["hs_task_subject"], portal: at) }, stem: stem) {
+        if !CRMSyncLog.append(made.map { CRMSyncEntry(object: "tasks", action: "create", source: "auto", hubspotId: $0.id, fields: ["hs_task_subject"], portal: at, label: $0.label) }, stem: stem) {
             error = "HubSpot: the call's sync log could not be saved; the tasks were made."
         }
-        notify(.added(made.count, undo: { [weak self] in Task { await self?.undoAdds(made, folder: folder, at: at) } }))
+        let ids = made.map(\.id)
+        notify(.added(made.count, undo: { [weak self] in Task { await self?.undoAdds(ids, folder: folder, at: at) } }))
     }
 
     /// Undo of the after-call add: each new task is deleted, and its item unlinked only once HubSpot deleted it. A

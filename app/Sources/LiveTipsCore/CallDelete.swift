@@ -3,7 +3,7 @@ import Foundation
 // PB-6 "Delete a call everywhere", T1: the selection model (spec docs/specs/PB-6-delete-call-everywhere.md, 4.1).
 // Pure logic: the sheet reads facts about the call, lists the places, keeps the PM's ticks valid and builds the plan.
 // Nothing here writes, deletes or calls the network; the executor, the journal and the ledger come in T2.
-// The extras of D2 (pages and activities made from the call) come in T8.
+// The extras of D2 (pages and activities made from the call) are listed in CallDeleteExtras.swift (T8); T9 runs them.
 
 /// A place where a call can have a copy. The raw values are written into the retry journal and the ledger (T2).
 /// Google Drive is not a place in this version (owner decision D3, a follow-up).
@@ -25,6 +25,10 @@ public enum DeleteWhy: String, Codable, Sendable {
     case hubspotPortal          // CRMPortal.verify failed: another portal, or the check could not run
     case serverSignIn           // call.delete.serverSignIn: signed out, or `me` cannot be read
     case serverOtherAccount     // call.delete.serverOtherAccount: the call's organization is not one of `me`'s
+    // T8, the extras of D2 (pages and activities made from the call)
+    case extrasLogUnreadable    // call.delete.extras.logUnreadable: the call's .crm-log.json cannot be read
+    case extraNoID              // an entry with no id: listed, never executed
+    case extraOtherPortal       // written to another HubSpot portal than the connected one (or the portal is unknown)
 }
 
 /// One row of the sheet. A place is listed when it `exists`; it can be ticked only when it is also `reachable`.
@@ -64,20 +68,37 @@ public struct DeleteFacts: Equatable {
     public var serverState: CallSync.State?
     /// The signed-in account, nil when signed out or when `me` cannot be read.
     public var me: PacenoteServer.Me?
+    // T8, the extras of D2, read off the main thread from the sidecars (`CallDelete.notionExtras` of `.notion.json`,
+    // `CRMSyncLog.read` of `.crm-log.json`):
+    /// The decision and risk pages of `.notion.json`.
+    public var notionExtras: [DeleteExtra] = []
+    /// The call's sync log; nil when the file is there but cannot be read (never treated as empty).
+    public var hubspotLog: [CRMSyncEntry]? = []
+    /// The portal of the connected HubSpot key (`CRMPortal`), "" when not connected or not known.
+    public var hubspotPortal = ""
     public init() {}
 }
 
-/// The PM's ticks. Build it with `CallDelete.defaults` and change it with `CallDelete.toggle`, which keep it valid.
+/// The PM's ticks. Build it with `CallDelete.defaults` and change it with `CallDelete.toggle` and
+/// `CallDelete.toggleExtras`, which keep it valid. `extras`: the systems whose "Also delete what this call made" box is on.
 public struct DeleteSelection: Equatable, Sendable {
     public var chosen: Set<DeletePlace>
-    public init(chosen: Set<DeletePlace> = []) { self.chosen = chosen }
+    public var extras: Set<ExtraSystem>
+    public init(chosen: Set<DeletePlace> = [], extras: Set<ExtraSystem> = []) { self.chosen = chosen; self.extras = extras }
 }
 
 /// What will run after the confirm button, in execution order. A plan is data: building it performs nothing.
+/// `extras`: the systems whose extras go, in `CallDelete.extrasOrder` (each before its parent place, T9 runs them).
 public struct DeletePlan: Codable, Equatable, Sendable {
     public var steps: [DeletePlace]
-    public init(steps: [DeletePlace]) { self.steps = steps }
-    public var isEmpty: Bool { steps.isEmpty }
+    public var extras: [ExtraSystem]
+    public init(steps: [DeletePlace], extras: [ExtraSystem] = []) { self.steps = steps; self.extras = extras }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        steps = c.places(.steps)
+        extras = c.lenient(.extras, [String]()).compactMap(ExtraSystem.init(rawValue:))
+    }
+    public var isEmpty: Bool { steps.isEmpty && extras.isEmpty }
 }
 
 public enum CallDelete {
@@ -147,21 +168,23 @@ public enum CallDelete {
             c.remove(p)
             if p == .pacenote { c.remove(.local) }
         }
-        return DeleteSelection(chosen: c)
+        return DeleteSelection(chosen: c, extras: s.extras)     // the extras boxes are independent of the places (T8)
     }
 
     /// The steps to run after the confirm button: the ticked places that exist and are reachable, `pacenote` added
     /// when `local` is there, in `order`. An unreachable or missing place is never planned, whatever `chosen` says.
-    public static func plan(_ s: DeleteSelection, options: [DeleteOption]) -> DeletePlan {
+    /// T8: with `extras`, the ticked extras systems whose group can be ticked are planned too; an unreachable one never.
+    public static func plan(_ s: DeleteSelection, options: [DeleteOption], extras: [DeleteExtrasGroup] = []) -> DeletePlan {
         let enabled = enabledPlaces(options)
         var c = s.chosen.intersection(enabled)
         if c.contains(.local), enabled.contains(.pacenote) { c.insert(.pacenote) }
-        return DeletePlan(steps: order.filter { c.contains($0) })
+        let x = s.extras.intersection(enabledExtras(extras))
+        return DeletePlan(steps: order.filter { c.contains($0) }, extras: extrasOrder.filter { x.contains($0) })
     }
 
-    /// The red Delete button is enabled only when the plan has something to run.
-    public static func canConfirm(_ s: DeleteSelection, options: [DeleteOption]) -> Bool {
-        !plan(s, options: options).isEmpty
+    /// The red Delete button is enabled only when the plan has something to run (a place or an extras box counts).
+    public static func canConfirm(_ s: DeleteSelection, options: [DeleteOption], extras: [DeleteExtrasGroup] = []) -> Bool {
+        !plan(s, options: options, extras: extras).isEmpty
     }
 
     static func enabledPlaces(_ options: [DeleteOption]) -> Set<DeletePlace> {
