@@ -59,7 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 20) { MainActor.assumeIsolated { DriveRecordings.shared.resumeQueue(); CallSyncService.shared.start(); CRMCallLogger.start() } }
         // PB-127 (review 3): Notion pages left at "The meeting notes are being written" get their notes (or the failed line)
         DispatchQueue.main.asyncAfter(deadline: .now() + 25) { MainActor.assumeIsolated { CallEngine.shared.retryNotionFills() } }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { MainActor.assumeIsolated { CallEngine.shared.continueAtLaunch() } }     // PB-130
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { CallEngine.shared.closeDeadCallAtLaunch { CallEngine.shared.continueAtLaunch() } }     // PB-130; PB-172: a dead call's status first
         // 0.26.2 (call folders, B6): flat calls move into their call folders, a few seconds after launch (move only)
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { CallMigration.runAtLaunch() }
         // PB-92: calls a quit app left waiting for the judge go back to its queue (after the call folders moved)
