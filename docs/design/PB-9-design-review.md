@@ -45,6 +45,10 @@ Read: onboarding steps 0 to 7 across Classic, Roadbook, Broadsheet and Volya (li
 - Sign-in email step shows both the Sign in / Create tabs and "Назад до входу".
 - Install step: dimmed optional list in the failed scene has no explanation; "Call agent" is a ticked, dimmed row under "Nothing ticked by default".
 
+## Round 7 check (2026-12-04, HEAD 10e6828)
+
+The screenshot folder `private/team/shots/gate-PB-9-shots/` is not readable from this sandbox (the path does not exist for the design step), so no PNG could be opened in this pass. Fix round 7 changes code for blockers 1 and 2 (install step in the shared footer slot, error banner above the footer, state-aware heading) and blocker 3 (sign-in footer row wraps), but all PNGs were rendered at be43921, before those fixes. None of the three blockers can be confirmed closed from pixels, and the pixels that were judged still show them. Required: one re-render of `pb9-onb-4-install-*`, `pb9-onb-install-failed-*`, `pb9-onb-failed-volya-light` and `pb9-signin-choose-classic-light-uk` at the current HEAD, then a re-check of footer slot position, Continue position and UK footer links.
+
 ## Baselines
 
 All 20 `pb9-*` pictures and the install and Components d3 pictures are new (no baseline). No approve proposal until the blocking list is fixed and the same scenes are re-rendered. Baseline approval stays a decision for Bohdan.
