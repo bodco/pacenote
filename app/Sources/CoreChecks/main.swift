@@ -9228,8 +9228,98 @@ func callAnalysisRoutePB15() {
            "PB-15 A6: the automatic run and a re-analysis share the route rules")
 }
 
+/// PB-15 A3 (spec 5.1 step 5, 4.3, 9): the evidence validator on a fixture transcript and canned model answers, the
+/// same table as pytest test_call_analysis_evidence_pb15 (Fixtures/call_analysis_evidence_cases.json): a quote found
+/// with other case, spacing and punctuation anchors to its line's time; an invented quote is dropped; 1 or 2 without a
+/// found quote becomes `not_observed` / `no_evidence`; level 0 stands; `na` without `na_allowed` becomes
+/// `not_observed` / `na_not_allowed`; explanation cut to 3 sentences and 400 characters; better cut to 25 words and
+/// empty at 2 and `na`; unknown keys and extra fields dropped; missing criteria `not_observed`.
+func callAnalysisEvidenceTable() -> [String: Any]? {
+    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().appendingPathComponent("Fixtures/call_analysis_evidence_cases.json")
+    guard let data = try? Data(contentsOf: url) else { return nil }
+    return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+}
+
+func callAnalysisEvidenceInputs(_ t: [String: Any]) -> (specs: [CallAnalysis.Spec], lines: [CallAnalysis.Line], roles: [String: String]) {
+    let specs = ((t["criteria"] as? [[String: Any]]) ?? []).map {
+        CallAnalysis.Spec(key: ($0["key"] as? String) ?? "", weight: ($0["weight"] as? Int) ?? 0, naAllowed: ($0["na_allowed"] as? Bool) ?? false)
+    }
+    let lines = ((t["transcript"] as? [[String: Any]]) ?? []).map { CallAnalysis.Line(t: ($0["t"] as? String) ?? "", text: ($0["text"] as? String) ?? "") }
+    return (specs, lines, (t["roles"] as? [String: String]) ?? [:])
+}
+
+func callAnalysisEvidencePB15() {
+    typealias C = CallAnalysis
+    guard let t = callAnalysisEvidenceTable(), let cases = t["cases"] as? [[String: Any]] else {
+        expect(false, "PB-15 A3: evidence fixture not found"); return
+    }
+    let (specs, lines, roles) = callAnalysisEvidenceInputs(t)
+    let dur = (t["duration_s"] as? Double) ?? 0, own = (t["own_lines"] as? Int) ?? 0
+    expect(cases.count >= 3 && specs.count == 8 && lines.count == 8, "PB-15 A3: the table is read")
+    for c in cases {
+        let n = (c["name"] as? String) ?? ""
+        guard let answer = C.parseAnswer((c["answer"] as? String) ?? ""),
+              let run = C.validate(answer, criteria: specs, lines: lines, roles: roles, durationS: dur, ownLines: own) else {
+            expect(false, "PB-15 A3: \(n) did not validate"); continue
+        }
+        let got = run.json as NSDictionary, want = ((c["expect"] as? [String: Any]) ?? [:]) as NSDictionary
+        expect(got.isEqual(to: want as! [AnyHashable: Any]), "PB-15 A3: \(n)\n got \(got)\n want \(want)")
+        for r in run.criteria {
+            expect(r.explanation.unicodeScalars.count <= C.explanationMaxChars && r.better.split(whereSeparator: \.isWhitespace).count <= C.betterMaxWords
+                   && r.evidence.count <= C.maxEvidence && r.evidence.allSatisfy { $0.quote.split(whereSeparator: \.isWhitespace).count <= C.quoteMaxWords },
+                   "PB-15 A3: \(n) \(r.key) within the caps")
+        }
+    }
+    expect(C.explanationMaxChars == 400 && C.explanationMaxSentences == 3 && C.betterMaxWords == 25 && C.quoteMaxWords == 20 && C.maxEvidence == 2,
+           "PB-15 A3: the caps of 4.3 and 5.1")
+    // the time always comes from the transcript line, never from the model
+    if let a = C.parseAnswer((cases.first?["answer"] as? String) ?? ""),
+       let run = C.validate(a, criteria: specs, lines: lines, roles: roles, durationS: dur, ownLines: own) {
+        expect(run.criteria.first?.evidence.first?.t == "00:00:05", "PB-15 A3: the quote's time is its line's")
+        expect(run.score.state == .scored && run.score.score == 35, "PB-15 A3: the state and score are the app's, not the model's 99")
+    }
+    // the normalizer: case, spaces, punctuation, NFKC, a curly apostrophe
+    expect(C.normalized("  Budget\u{00a0}is UP 15%!  ") == "budget is up 15" && C.normalized("п\u{2019}ятниці") == C.normalized("п'ятниці")
+           && C.normalized("?!") == "", "PB-15 A3: normalizer")
+    // no known criterion: nil (malformed), never an empty run
+    expect(C.validate(["criteria": []], criteria: specs, lines: lines, roles: roles, durationS: dur, ownLines: own) == nil,
+           "PB-15 A3: an answer with no known criterion is not a run")
+}
+
+/// PB-15 A3 (spec 5.1 step 4, 9): a malformed answer is asked again once, then the run is `failed` with a code and no
+/// run (so nothing partial can be shown or written); the second answer replaces the first, never merged.
+func callAnalysisMalformedPB15() {
+    typealias C = CallAnalysis
+    guard let t = callAnalysisEvidenceTable(), let cases = t["malformed"] as? [[String: Any]] else {
+        expect(false, "PB-15 A3: malformed table not found"); return
+    }
+    let (specs, lines, roles) = callAnalysisEvidenceInputs(t)
+    expect(cases.count >= 8, "PB-15 A3: the malformed table is read")
+    for c in cases {
+        let n = (c["name"] as? String) ?? "", answers = (c["answers"] as? [String]) ?? [], e = (c["expect"] as? [String: Any]) ?? [:]
+        var asked = 0
+        let out = C.askValidated(criteria: specs, lines: lines, roles: roles, durationS: 1800, ownLines: 40) {
+            asked += 1; return answers[asked - 1]
+        }
+        expect(asked == (e["attempts"] as? Int), "PB-15 A3: \(n) asked \(asked) times")
+        switch out {
+        case .run(let run, let attempts):
+            let goal = run.criteria.first { $0.key == "goal" }
+            expect(e["ok"] as? Bool == true && attempts == asked && (goal?.level.json as? NSObject)?.isEqual(e["goal"]) == true,
+                   "PB-15 A3: \(n) gives a run \(String(describing: goal))")
+        case .failed(let code, let attempts):
+            expect(e["ok"] as? Bool == false && code == (e["code"] as? String) && attempts == asked, "PB-15 A3: \(n) fails with \(code)")
+        }
+    }
+    expect(C.parseAnswer("{\"criteria\": [{\"criterion\": \"goal\", \"level\": Infinity}]}") == nil && C.parseAnswer("not json") == nil
+           && C.parseAnswer("{\"criteria\": []}") != nil, "PB-15 A3: parse refuses what is not the schema")
+}
+
 callAnalysisPresetsPB15()
 callAnalysisScorePB15()
+callAnalysisEvidencePB15()
+callAnalysisMalformedPB15()
 callAnalysisRoutePB15()
 indexLocationPB168()
 upNextWindowPB163()

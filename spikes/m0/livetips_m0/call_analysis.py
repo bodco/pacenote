@@ -2,7 +2,11 @@
 per-criterion levels and the preset's weights, never read from the model. The same rule as
 app/Sources/LiveTipsCore/CallAnalysis.swift (CallAnalysis.runScore); both run the table
 Fixtures/call_analysis_score_cases.json (pytest test_call_analysis_pb15, CoreChecks callAnalysisScorePB15).
-Change the rule, both and the table together."""
+Change the rule, both and the table together.
+PB-15 A3 adds the answer schema, the evidence validator and the retry-once rule (validate, ask_validated) below."""
+import json
+import re
+import unicodedata
 
 # too_short: under 3 minutes, or under 10 lines of the person's own speech
 MIN_DURATION_S = 180
@@ -47,3 +51,181 @@ def run_score(criteria, duration_s, own_lines):
     # round(100 x P / (2 x A)) half up, in whole numbers so Python and Swift agree on .5
     score = (100 * p + a) // (2 * a) if state == "scored" else None
     return {"state": state, "score": score, "applicable": a, "observed": o, "points": p}
+
+
+# PB-15 A3 (spec 5.1 steps 4 and 5, 4.3): the answer schema, the evidence validator and the retry-once rule. The same
+# rules as app/Sources/LiveTipsCore/CallAnalysisValidate.swift; both run Fixtures/call_analysis_evidence_cases.json
+# (pytest test_call_analysis_evidence_pb15, CoreChecks callAnalysisEvidencePB15 / callAnalysisMalformedPB15).
+# Answer schema (JSON object): criteria: [{criterion, level, explanation, evidence: [{quote, t}], better}], summary: one
+# line, went_well and next_time: up to 2 criterion keys each. Anything else is dropped; nothing of the model's object
+# is copied as is.
+
+EXPLANATION_MAX_SENTENCES = 3
+EXPLANATION_MAX_CHARS = 400  # code points, as the server counts its caps
+SUMMARY_MAX_CHARS = 200
+BETTER_MAX_WORDS = 25
+QUOTE_MAX_WORDS = 20
+MAX_EVIDENCE = 2
+MAX_HIGHLIGHTS = 2
+INVALID_ANSWER = "invalid_answer"
+
+_KEEP_CATEGORIES = {"Lu", "Ll", "Lt", "Lm", "Lo", "Nd", "Nl", "No"}
+
+
+def level_of(v):
+    """The level of 4.3 from a JSON value: 0, 1, 2, "na" or "not_observed" (anything else)."""
+    if isinstance(v, str):
+        return "na" if v == "na" else "not_observed"
+    p = level_points(v)
+    return "not_observed" if p is None else p
+
+
+def normalized(s):
+    """For matching only: NFKC, lower case, every character that is not a letter or a number becomes a space,
+    spaces collapsed."""
+    s = unicodedata.normalize("NFKC", s).lower()
+    return " ".join("".join(c if unicodedata.category(c) in _KEEP_CATEGORIES else " " for c in s).split())
+
+
+def _words(s, n):
+    return " ".join(s.split()[:n])
+
+
+def _cap(s, n):
+    """At most n code points, cut at the last space before the cap when the cap falls inside a word."""
+    if len(s) <= n:
+        return s
+    end = n
+    if not s[n].isspace():
+        sp = max((i for i in range(n) if s[i].isspace()), default=-1)
+        if sp > 0:
+            end = sp
+    return s[:end].strip()
+
+
+def _explanation(s):
+    """The first 3 sentences (the sentence rule of CallAnalysisPresets.longestSentence), then the 400 cap."""
+    ends, cut = 0, len(s)
+    for i, ch in enumerate(s):
+        if ch in ".!?" and (i + 1 == len(s) or s[i + 1].isspace()):
+            ends += 1
+            if ends == EXPLANATION_MAX_SENTENCES:
+                cut = i + 1
+                break
+    return _cap(s[:cut].strip(), EXPLANATION_MAX_CHARS)
+
+
+def _replace_names(s, roles, keep):
+    for name in sorted(roles, key=lambda n: (len(n), n), reverse=True):
+        if not name or keep(name):
+            continue
+        role = roles[name] or ""
+        s = re.sub(r"(?<!\w)" + re.escape(name) + r"(?!\w)", lambda _m: role, s, flags=re.IGNORECASE)
+    return s
+
+
+def _no_constant(_c):
+    raise ValueError("NaN and Infinity are not JSON")
+
+
+def parse_answer(text):
+    """The answer as a JSON object with a criteria list, or None. One surrounding code fence is accepted; text around
+    the JSON is not (no extraction from the first brace, which could take a partial answer)."""
+    s = (text or "").strip()
+    if s.startswith("```"):
+        nl = s.find("\n")
+        if nl < 0:
+            return None
+        s = s[nl + 1:]
+        if s.endswith("```"):
+            s = s[:-3]
+        s = s.strip()
+    try:
+        o = json.loads(s, parse_constant=_no_constant)
+    except ValueError:
+        return None
+    if not isinstance(o, dict) or not isinstance(o.get("criteria"), list):
+        return None
+    return o
+
+
+def validate(answer, criteria, lines, roles, duration_s, own_lines):
+    """criteria: [{key, weight, na_allowed}] of the preset (weights come only from here); lines: [{t, text}];
+    roles: {name: role in the call's language}, a name in `better` the transcript does not contain is replaced by its
+    role. Returns the validated run, or None when the answer names no criterion of the preset (malformed)."""
+    known = {c["key"] for c in criteria}
+    given = {}
+    for o in answer.get("criteria") or []:
+        if isinstance(o, dict) and isinstance(o.get("criterion"), str) and o["criterion"] in known and o["criterion"] not in given:
+            given[o["criterion"]] = o
+    if not given:
+        return None
+    norm_lines = [(ln["t"], " " + normalized(ln["text"]) + " ") for ln in lines]
+
+    def transcript_has(s):
+        q = normalized(s)
+        return bool(q) and any(" " + q + " " in p for _t, p in norm_lines)
+
+    out = []
+    for spec in criteria:
+        o = given.get(spec["key"])
+        if o is None:
+            out.append({"criterion": spec["key"], "level": "not_observed", "code": "", "explanation": "", "evidence": [], "better": ""})
+            continue
+        evidence, seen = [], set()
+        ev = o.get("evidence")
+        for e in ev if isinstance(ev, list) else []:
+            if len(evidence) >= MAX_EVIDENCE or not isinstance(e, dict) or not isinstance(e.get("quote"), str):
+                continue
+            quote = _words(e["quote"], QUOTE_MAX_WORDS)
+            n = normalized(quote)
+            if not n or n in seen:
+                continue
+            t = next((t for t, p in norm_lines if " " + n + " " in p), None)
+            if t is None:
+                continue
+            seen.add(n)
+            evidence.append({"quote": quote, "t": t})
+        level, code = level_of(o.get("level")), ""
+        if level == "na" and not spec.get("na_allowed"):
+            level, code = "not_observed", "na_not_allowed"
+        if level in (1, 2) and not evidence:
+            level, code = "not_observed", "no_evidence"
+        better = ""
+        if level not in (2, "na") and isinstance(o.get("better"), str):
+            better = _words(_replace_names(o["better"], roles, transcript_has), BETTER_MAX_WORDS)
+        expl = o.get("explanation")
+        out.append({"criterion": spec["key"], "level": level, "code": code,
+                    "explanation": _explanation(expl) if isinstance(expl, str) else "", "evidence": evidence, "better": better})
+
+    by_key = {r["criterion"]: r for r in out}
+    weight = {c["key"]: c["weight"] for c in criteria}
+
+    def pick(field, ok):
+        r = []
+        v = answer.get(field)
+        for k in v if isinstance(v, list) else []:
+            if len(r) >= MAX_HIGHLIGHTS:
+                break
+            if isinstance(k, str) and k not in r and k in by_key and type(weight[k]) is int and weight[k] > 0 and ok(by_key[k]["level"]):
+                r.append(k)
+        return r
+
+    went_well = pick("went_well", lambda lv: lv in (1, 2))
+    next_time = pick("next_time", lambda lv: lv in (0, 1, "not_observed"))
+    summary = answer.get("summary")
+    summary = _cap(" ".join(summary.split()), SUMMARY_MAX_CHARS) if isinstance(summary, str) else ""
+    score = run_score([{"weight": c["weight"], "level": r["level"]} for c, r in zip(criteria, out)], duration_s, own_lines)
+    return {"criteria": out, "summary": summary, "went_well": went_well, "next_time": next_time,
+            "state": score["state"], "score": score["score"]}
+
+
+def ask_validated(ask, criteria, lines, roles, duration_s, own_lines):
+    """Asks the model at most twice: a malformed answer (not the schema, or no known criterion) is asked again once and
+    the second answer replaces the first; still malformed gives failed with invalid_answer and no run."""
+    for attempt in (1, 2):
+        a = parse_answer(ask())
+        run = validate(a, criteria, lines, roles, duration_s, own_lines) if a is not None else None
+        if run is not None:
+            return {"ok": True, "run": run, "attempts": attempt}
+    return {"ok": False, "code": INVALID_ANSWER, "attempts": 2}
