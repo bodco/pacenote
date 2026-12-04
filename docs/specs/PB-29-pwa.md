@@ -11,7 +11,9 @@ lines 975 to 1030, grep hits elsewhere; its section 12 and the rest of the decis
 and `TeamCalendarSync.swift` (header and field lists); `CallSyncService.swift` (`start`, `sweep`, `pull`, `sync`, `run`,
 `push` as far as the sheet part, and every caller of `sync(`); `PacenoteServer.swift` (the endpoint paths and the console
 handoff names only); `PrepRunner.swift` (`start`, its first 50 lines, and the function list); `AutoStart.swift` (a grep for
-notifications only); `CHANGELOG.md` (console entries by grep). The CoreChecks tests were not read, so no statement below
+notifications only); `CHANGELOG.md` (console entries by grep). Fix round 1 also read `docs/en/live-tips.md` lines
+2945 to 2955 (Verbatim), 3097 to 3101 (researched pages) and the Don't sync hits (2466, 3741, 4156), `PRIVACY.uk.md:24`,
+and PB-122 lines 690 to 715, its decision 19 (near line 1025) and its ADR 13 grep hits (43, 420, 514, 518). The CoreChecks tests were not read, so no statement below
 says what an existing test covers.
 
 ## 0. Not verified in this step
@@ -24,7 +26,10 @@ says what an existing test covers.
   pattern for new tables.
 - **The private roadmap (B11, D22) is not in this repository.** The task text quotes it: preparation stays on the Mac by
   default, the server prepares only when the Mac is unreachable or the request comes from the phone, a Haiku-class model
-  by default and Sonnet for important calls. This spec follows that text and does not know more than it says.
+  by default and Sonnet for important calls. This spec follows that text and does not know more than it says, with one
+  deliberate narrowing: "otherwise on the server" is met through a confirm tap on the phone ("Prepare on the server"),
+  never by the server starting on its own (section 4.4, decision 4). A fully automatic server run is decision 4(c), a
+  separate mode behind a flag that is off by default.
 - **Platform rules are not verified** (no web access in this step): iOS web push only for a PWA added to the Home Screen
   and from which iOS version, whether iOS lets a PWA ask for notification permission only after a tap, Android install
   prompts, push services' payload size and encryption limits, and what Apple and Google see of a push (metadata). Every
@@ -45,15 +50,17 @@ says what an existing test covers.
   organization). A call row, with its sheet, exists only after the Mac synced a recorded call. So for a PM "on the road"
   the phone would show nothing about tomorrow's call. The Mac has to upload two new things: the person's own upcoming
   events (owner only) and the prepared sheet for an upcoming event (decisions 2 and 3).
-- **Preparation routing.** The phone asks the server; the server offers the request to the person's Mac; if no Mac claims
-  it within a short time, the server prepares it itself and the phone says which one did. The server's preparation is
+- **Preparation routing.** The phone asks the server; the server offers the request to the person's Mac; if no Mac is
+  online or none claims it within a short time, the phone asks the person "Prepare on the Pacenote server?", and the
+  server prepares only after that tap. The result always says which one did. The server never starts a preparation on
+  its own. The server's preparation is
   weaker (it sees only what was synced, never transcripts, folder files or the project memory) and it is the first place
   Pacenote's own AI account would be used (decision 4), so PRIVACY changes before it ships.
 - **Privacy rule.** The phone shows only what the person already synced to the server. A private call, a call of a
   project with Sync off and anything marked "Don't sync" is not there, and the app says so in plain words instead of an
   empty page.
 - **Phases.** P0 server groundwork and the decisions; P1 read-only (own data); P2 push; P3 "Prepare my call" on the Mac
-  path; P4 the server fallback; P5 first write actions (tick a task), only if wanted. Section 8.
+  path; P4 the server path on the person's tap; P5 first write actions (tick a task), only if wanted. Section 8.
 
 ## 2. Current state in the code
 
@@ -64,7 +71,7 @@ says what an existing test covers.
 | Account, orgs, devices | `PacenoteServer.swift`: `/v1/me`, `/v1/devices`, `/v1/auth/*` | at sign-in | yes: same login |
 | Call row: title, start, duration, type, audience, language, project, consent record, numbers | `CallSync.callBody`, `PUT /v1/calls/<clientCallID>` | `CallSyncService.sync`: 120 s after a call ends, at launch (`sweep`: calls of the last 30 days that are not hidden), when notes or the sheet change | yes, after the call only |
 | Summary (the call notes), decisions, tasks, risks | `push`: parts `summary`, `decisions`, `tasks`, `risks` | with the call row; tasks carry stable ids (D40) | yes |
-| Meeting Sheet | `push`: part `sheet` (`CallSync.sheetBody`); Verbatim blocks and researched pages left out (`docs/en/live-tips.md:3099`, PB-102) | with the call row | yes, without those parts |
+| Meeting Sheet | `push`: part `sheet` (`CallSync.sheetBody`); Verbatim blocks and researched pages left out (Verbatim: `docs/en/live-tips.md:2950`; researched pages: `:3099`, PB-102) | with the call row | yes, without those parts |
 | Brief (`.brief.md`) | not sent today; PB-122 would upload it as a file, not decided | never | no |
 | Transcript, recording | Drive links only (`assets`) | | no |
 | Sales score | part `sales` (PB-113) | for a non-private sales call | owner only |
@@ -93,7 +100,7 @@ and Don't sync. The phone inherits all of that: an unsynced project is invisible
 `PrepRunner` runs on the Mac with the person's chosen AI route (Claude, ChatGPT, Gemini, local model) and reads the
 project folder, earlier calls, the Tracker, the HubSpot snapshot and the project memory (PB-52 and PB-53, evidence store
 that never leaves the Mac). The server has none of these inputs except the synced rows of section 2.1. PRIVACY promises
-that text leaves the Mac only for AI services "you set up with your own keys or accounts", and the server ADR (section 13, as quoted in PB-122) says "nothing in AI on the server". Server-side preparation breaks both and needs a new owner decision.
+that text leaves the Mac only for AI services "you set up with your own keys or accounts", and the server ADR 13 (as quoted in PB-122) says "nothing in AI on the server". Server-side preparation breaks both and needs a new owner decision.
 
 ### 2.4 The web precedent
 
@@ -167,14 +174,22 @@ Own data only in all phases of this spec. A team lead's view of the team (calls,
 
 ### 4.4 Preparation routing: Mac first, server second
 
-The rule of the task: the Mac prepares when it is online, otherwise the server does, and the phone says which.
+The rule of the task: the Mac prepares when it is online, otherwise the server does (after the person confirms on the
+phone), and the phone says which. One rule
+governs the server side: **the server prepares only for a request that carries the person's explicit choice
+(`run_on_server`)**. A missing Mac, a passed claim deadline or a Mac failure never starts a server run; each only puts the
+question on the phone. The automatic variant is decision 4(c), a separate mode behind the flag
+`PN_PWA_SERVER_PREP_AUTO` (off by default, not built in P4).
 
 1. **Request.** The phone sends `POST /v1/m/prep-requests` with the event id (or call id), the kind (Meeting Sheet and
    brief) and a client request id (idempotent). The server stores it as `pending` with a `claim_deadline` of now plus the
-   parameter `PN_PWA_CLAIM_WAIT_S`.
+   parameter `PN_PWA_CLAIM_WAIT_S`. The request has `run_on_server = false` and no choice timestamp. Only the person's tap
+   on "Prepare on the server" sets it (`POST .../choose-server`, which records `run_on_server = true` and `chosen_at`); it
+   is per request, never a default, never remembered for the next request.
 2. **Is a Mac online.** "Online" means a device of kind `mac` with activity newer than `PN_PWA_MAC_ALIVE_S` (the app already
    reports last activity to `/v1/devices`; a heartbeat while the app runs is added if today's activity is too coarse, to
-   verify). If no Mac is alive the request goes straight to the server path (step 6) with the reason `mac_offline`.
+   verify). If no Mac is alive the request moves to `awaiting_choice` with the reason `mac_offline`, and the phone shows
+   the question (step 7). The server does not prepare.
 3. **How the Mac hears.** The app polls `GET /v1/m/prep-requests?pending` every `PN_PWA_MAC_POLL_S` while it is running and
    signed in, and also when it wakes. No inbound connection to the Mac; no change to the live path (a poll is a small
    request outside any call). Polling stops during a live call and resumes after, so the live call is untouched. A better
@@ -187,22 +202,35 @@ The rule of the task: the Mac prepares when it is online, otherwise the server d
    prepare unattended it sends `failed` with a fixed reason code (no text): `needs_setup` (the preparation asks a choice
    only the person can make; `SheetRunner.start` is interactive unless queued, and `PrepRunner.start` can stop on a missing
    Claude Code or route), `no_credit` (`AIRoute.checkCredit`), `busy` (a preparation or a live call is running),
-   `not_signed_in`, `error`. The phone shows a matching line (section 6). The server continues with its own path only if
-   the person chose "also try on the server" (decision 4); `needs_setup` is never retried by the server on its own.
+   `not_signed_in`, `error`. The phone shows a matching line (section 6). After `busy`, `no_credit`, `not_signed_in` or
+   `error` the request moves to `awaiting_choice` and the phone offers the same "Prepare on the server" button as in step
+   7; nothing runs on the server until it is tapped. `needs_setup` offers no server button (the person has to open the
+   Mac). For an event with no project or a project with Sync off, the Mac still claims and prepares, uploads nothing, and
+   completes with `ran_on = mac` and `local_only = true`; the phone shows `pwa.prep.onMacLocalOnly` (section 6).
+   When no server button can be offered (`needs_setup`, P3 before the server path exists, the kill switch off, or
+   decision 4(a)), the phone shows `pwa.prep.macNoServer` instead of the question.
    The Mac must be awake with the app running: a closed lid is "offline" (step 2).
-6. **Server fallback.** If `claim_deadline` passes with no claim, or no Mac is alive, or the request says "run on the
-   server", the server prepares from its own data (4.5) and completes with `ran_on = server`.
+6. **Server path.** The server prepares from its own data (4.5) and completes with `ran_on = server` only when the request
+   has `run_on_server = true` (the tap of step 1), `PN_PWA_SERVER_PREP_ENABLED` is true, the daily cap is not reached and the event has a
+   project that syncs. If `claim_deadline` passes with no claim, the request moves to `awaiting_choice` with the reason
+   `mac_silent`; nothing runs. While it waits for the choice, a late Mac claim is still accepted and wins (the question on
+   the phone is replaced by "Asking your Mac..."); once the person has chosen the server, Mac claims are refused for that
+   request. `choose-server` is accepted only in `awaiting_choice`; during `pending` (before the deadline) or after a Mac
+   claim it is refused, so one request never runs on both. For an event without a project or with Sync off, the phone never
+   offers the server button; it shows the
+   refusal line instead (section 6).
 7. **The phone says which.** Always a line on the result: "Prepared on your Mac" or "Prepared on the Pacenote server, from
    what you synced (no transcripts or folder files)". While waiting: "Asking your Mac..." then, after the wait,
-   "Your Mac did not answer. Prepare on the server?" (decision 4 recommends asking, not switching silently, for the first
-   release). Push tells the phone when it is ready (section 4.7); without push the phone polls the request.
+   "Your Mac did not answer. Prepare on the server?" with two buttons, "Prepare on the server" and "Not now" ("Not now"
+   leaves the request to expire; the Mac may still claim it). Push tells the phone when it is ready (section 4.7); without push the phone polls the request.
 8. **Result round trip.** A Mac result is an `event_prep` revision with `ran_on = mac` and appears on every device; once the call is held and
    synced, the call's own `sheet` part takes over (4.9). A server result is stored as
    a separate `server_prep` revision attached to the event or call, labeled as such. When the Mac later prepares the same
    call, the Mac result wins and the server revision stays in history for 30 days, never overwrites a Mac revision, and the
    Mac never imports a server revision as its own sheet (it shows "A preparation from the phone exists" with an Open
    button; the person decides). A project with Sync off has no server inputs, so a server preparation is refused for it with
-   a clear line (section 6), and a Mac preparation for it is never uploaded.
+   a clear line (section 6), and a Mac preparation for it is never uploaded (the phone shows `pwa.prep.onMacLocalOnly`,
+   step 5).
 9. **Limits.** Per user `PN_PWA_PREP_DAILY_CAP` server preparations a day (abuse and cost), one request per event at a time,
    `PN_PWA_PREP_TIMEOUT_S` for the server run, and a request older than a day is expired.
 
@@ -222,7 +250,9 @@ Per server preparation: input tokens (the synced rows of the last `PN_PWA_PREP_S
 `PN_PWA_PREP_INPUT_CAP_TOKENS`) times the model's input price, plus the output cap times its output price. The monthly bound is
 users times `PN_PWA_PREP_DAILY_CAP` times days times that per-run bound. Prices are looked up at build time and kept in one
 config, not in this spec. Every server run writes an `ai_usage` row (user, model parameter name, tokens, reason) so the
-cost is visible, and a server-wide kill switch `PN_PWA_SERVER_PREP_ENABLED` turns the fallback off at once.
+cost is visible, and a server-wide kill switch `PN_PWA_SERVER_PREP_ENABLED` turns server preparation off at once (the
+phone then offers no server button). Server runs happen only after the person's tap (4.4), so cost grows with taps, not
+with offline Macs.
 
 ### 4.7 Push notifications
 
@@ -238,8 +268,8 @@ cost is visible, and a server-wide kill switch `PN_PWA_SERVER_PREP_ENABLED` turn
 - **Reminders are server-scheduled** from the uploaded events (decision 2), so they depend on the calendar upload being
   recent. If the last upload is older than `PN_PWA_CAL_STALE_MIN`, the app says so and the reminder says "Calendar may be
   out of date" (a stale calendar must not look like a free day).
-- **No double buzz**: if the Mac's own local reminder is on, the phone reminder is still sent (the person may be away from
-  the Mac); a switch per kind in Account.
+- **Mac and phone reminders both fire**: if the Mac's own local reminder is on, the phone reminder is still sent (the
+  person may be away from the Mac); a switch per kind in Account turns the phone one off.
 - **Failure.** A push that the push service rejects as gone (the subscription is dead) deletes that subscription; nothing is
   retried forever; the phone shows the result on the next open anyway.
 
@@ -273,7 +303,8 @@ call ends (`CallEngine`, `CallEngineContinue`), from the call page after a notes
   nothing about the event. Recurring events get one key per occurrence. The phone and every prep request use only this key.
 - **`project_id`.** The server id of the event's project, sent only when the Mac knows the project and it syncs (the same
   lookup `CallSyncService.projectID` does for a call). With no project, the event is shown, but the server preparation is
-  refused (no inputs, section 4.5) and the Mac preparation is never uploaded.
+  refused (no inputs, section 4.5; the phone offers no server button) and the Mac preparation is never uploaded (the
+  phone shows `pwa.prep.onMacLocalOnly`).
 - **Attaching to the call.** When the call is held and synced, the Mac sends the call row with the same `event_key` in its
   body (a new optional field, server change). The server links the call to the event: the Next screen then shows the call, and
   the `event_prep` revisions become the call's "preparation history" (the Mac sheet is replaced by the call's `sheet` part;
@@ -293,7 +324,7 @@ the person's content key where the field is content ([enc]).
 |---|---|---|
 | `my_events` | owner_id, `event_key` (opaque, 4.9), `project_id` (optional, only for a project that syncs), title [enc], start, end, attendees (count), link (https, no query, Meet/Zoom/Teams only), updated_at | replace-the-whole-set like the team calendar; deleted when unticked, on sign-out on that Mac (best effort) and on account deletion |
 | `event_prep` | event key or call id, kind, `ran_on` (`mac` or `server`), sheet JSON [enc] (no Verbatim, no researched pages), brief [enc] only if decision 3(b), revision, created_at | the Mac sheet follows today's sheet rules; a server revision is separate (4.4 step 8) |
-| `prep_requests` | id, owner_id, event key, kind, status, claim_deadline, claimed_by, ran_on, reason code, created_at | no text; reason codes are a fixed list |
+| `prep_requests` | id, owner_id, event key, kind, status (`pending`, `claimed`, `awaiting_choice`, `running_server`, `done`, `failed`, `expired`), claim_deadline, claimed_by, `run_on_server` (default false), `chosen_at`, ran_on, `local_only`, reason code, created_at | no text; reason codes are a fixed list; `run_on_server` is set only by the person's tap (4.4 step 1) |
 | `push_subscriptions` | device_id, endpoint [enc], keys [enc], kinds, reminder_min | removed with the device |
 | `ai_usage` | user_id, route (`pwa_server`), model parameter name, tokens, reason | for cost and the daily cap; no content |
 
@@ -319,7 +350,7 @@ phone, as in the app's own Home).
 
 1. Own calendar events to the server (decision 2, opt-in per calendar).
 2. A prepared sheet (and maybe brief) for an event that has no call yet (decision 3).
-3. In the server fallback only (the server decrypts the person's content with their content key for that one run): the synced text of earlier calls goes from the Pacenote server to an AI provider under
+3. In the server path only, and only after the person tapped "Prepare on the server" for that request (the server decrypts the person's content with their content key for that one run): the synced text of earlier calls goes from the Pacenote server to an AI provider under
    **Pacenote's own account key**, which is not "your own key or account" (decision 4). This is the one change that makes a
    current PRIVACY sentence false rather than merely incomplete.
 4. A push subscription (a browser endpoint) and push messages through Apple's or Google's push service (kind and opaque id
@@ -332,12 +363,13 @@ Nothing is edited now. When the owner approves, these change together with the r
 
 1. **"Text leaves the Mac only to services you set up with your own keys or accounts"** (the "Text leaves the Mac only"
    bullet). False once the server prepares. Add at its end:
-   - EN: "The one exception is preparation on the Pacenote server, only when you ask for it from the phone web app (or your Mac
-     did not answer and you chose the server): the server sends the call notes, decisions, tasks and Meeting Sheets you
+   - EN: "The one exception is preparation on the Pacenote server, only when you choose Prepare on the server in the phone web
+     app for that call (it never starts on its own, also not when your Mac is off): the server sends the call
+     notes, decisions, tasks and Meeting Sheets you
      already synced, with the event's title and time, to an AI provider under Pacenote's own account, never your files, your
      transcripts or your keys, and the provider does not keep or train on it (to verify with the provider's terms)."
-   - UK: "Єдиний виняток: підготовка на сервері Pacenote, лише коли ви самі просите її з веб-застосунку на телефоні (або ваш
-     Mac не відповів і ви вибрали сервер): сервер надсилає AI-провайдеру під обліковим записом Pacenote нотатки дзвінків,
+   - UK: "Єдиний виняток: підготовка на сервері Pacenote, лише коли ви самі вибираєте Підготувати на сервері у вебзастосунку
+     на телефоні для цього дзвінка (вона ніколи не запускається сама, навіть коли ваш Mac вимкнений): сервер надсилає AI-провайдеру під обліковим записом Pacenote нотатки дзвінків,
      рішення, задачі та Meeting Sheet, які ви вже синхронізували, разом із назвою й часом події, але ніколи ваші файли,
      транскрипти чи ключі; провайдер не зберігає їх і не навчається на них (перевірити за умовами провайдера)."
 2. **"Audio, video, transcripts, voice prints and the text of live tips never go to the Pacenote server"** stays true. Add the
@@ -345,6 +377,8 @@ Nothing is edited now. When the owner approves, these change together with the r
    calendars you tick under Show on my phone."
    - UK: "Ваші майбутні події (лише назва, час, кількість інших людей, посилання на дзвінок і проєкт) потрапляють на сервер лише
      для календарів, які ви позначили в Показувати на телефоні."
+   - Cross-check with PB-122 (the server source-of-truth spec): its PRIVACY list (research lines 711 to 712) proposes
+     removing this sentence. Whichever lands first, the calendar line above is added to the text current then.
 3. **"The server finishes the Notion connection... Pacenote reads and writes Notion only from this Mac"** and the Google
    bullet stay true as long as decision 2 is A; under B they would change (the server would hold a calendar token).
 4. **"Pacenote account and server"** (the long bullet): add the phone web app. EN: "The phone web app (installable, signed in
@@ -359,12 +393,14 @@ Nothing is edited now. When the owner approves, these change together with the r
    сповіщення (необов'язково, вимкнені, доки ви не ввімкнете їх у застосунку на телефоні): сервер зберігає push-адресу вашого
    телефона й надсилає через push-сервіс Apple або Google лише вид повідомлення та службовий ідентифікатор, ніколи назву чи
    текст дзвінка. Вимкніть їх у застосунку або видаліть телефон, щоб стерти адресу."
-6. **"Otherwise nothing is sent to the author (apart from ...)"**: extend the parenthesis with "the phone web app's requests and
-   the server preparation you ask for".
+6. **"Otherwise nothing is sent to the author (apart from ...)"**: extend the parenthesis. EN: add "the phone web app's
+   requests and the server preparation you choose". UK (`PRIVACY.uk.md:24`, "Інакше автору нічого не надсилається (крім
+   ...)"): add "запитів вебзастосунку на телефоні й підготовки на сервері, яку ви вибрали".
 7. **Sub-processors**: the AI provider for server preparation (named in PRIVACY when chosen) and the push services (Apple and
    Google). The website sub-processor list changes the same day.
 8. **Server ADR line "nothing in AI on the server" and `docs/team/README.md` open question**: marked superseded by this spec
-   if decision 4 is approved.
+   if decision 4 is approved. This is an ADR 13 change, the same one PB-122 ties to its decision 19 (options b and c); the
+   two are decided together so ADR 13 changes once, with one consent text.
 9. Consent responsibility sentence ("send to the server only what you and your organization may store there") is unchanged
    and is repeated on the Show on my phone box.
 
@@ -398,9 +434,13 @@ Style: short, no long dashes, example names American (Mike, Emily).
 | `pwa.prep.askingMac` | Asking your Mac... | Питаю ваш Mac... |
 | `pwa.prep.macSilent` | Your Mac did not answer. Prepare on the Pacenote server instead? It uses only what you synced: no transcripts or folder files. | Ваш Mac не відповів. Підготувати на сервері Pacenote? Він бере лише синхронізоване: без транскриптів і файлів із папки. |
 | `pwa.prep.macOffline` | Your Mac is offline. Prepare on the Pacenote server? It uses only what you synced: no transcripts or folder files. | Ваш Mac офлайн. Підготувати на сервері Pacenote? Він бере лише синхронізоване: без транскриптів і файлів із папки. |
+| `pwa.prep.serverButton` | Prepare on the server | Підготувати на сервері |
+| `pwa.prep.notNow` | Not now | Не зараз |
+| `pwa.prep.onMacLocalOnly` | Prepared on your Mac. This call is not synced to the server, so open it on your Mac. | Підготовлено на вашому Mac. Цей дзвінок не синхронізується із сервером, тож відкрийте підготовку на Mac. |
+| `pwa.prep.macNoServer` | Your Mac did not answer. Open Pacenote on your Mac and try again. | Ваш Mac не відповів. Відкрийте Pacenote на Mac і спробуйте ще раз. |
 | `pwa.prep.onMac` | Prepared on your Mac | Підготовлено на вашому Mac |
 | `pwa.prep.onServer` | Prepared on the Pacenote server, from what you synced | Підготовлено на сервері Pacenote з того, що ви синхронізували |
-| `pwa.prep.refusedUnsynced` | The server cannot prepare this call: its project does not sync. | Сервер не може підготувати цей дзвінок: його проєкт не синхронізується. |
+| `pwa.prep.refusedUnsynced` | The server cannot prepare this call: it has no project that syncs to the server. | Сервер не може підготувати цей дзвінок: у нього немає проєкту, що синхронізується із сервером. |
 | `pwa.prep.needsSetup` | Your Mac needs a choice to prepare this call. Open Pacenote on your Mac. | Вашому Mac потрібен вибір, щоб підготувати цей дзвінок. Відкрийте Pacenote на Mac. |
 | `pwa.prep.noCredit` | Your Mac's AI has no credit left. Check Settings > AI on your Mac. | У AI на вашому Mac немає кредиту. Перевірте Налаштування > AI на Mac. |
 | `pwa.prep.limit` | You reached today's limit of server preparations. Your Mac can still prepare. | Ви досягли денного ліміту підготовок на сервері. Ваш Mac усе ще може готувати. |
@@ -435,10 +475,17 @@ Server (in the server repo; named here so the contract is fixed):
   blocks and researched pages never appear in a sheet response.
 - Headers: `Cache-Control: no-store` on every `/v1/m/*` response, the CSP, cookie flags, CSRF refusal on a write without the
   header.
-- Prep routing as a pure function `route(requestAge, macAliveAt, claimedBy, now, options)` with a table of cases: Mac alive
-  and claims in time (ran_on mac); Mac alive, no claim (asks, then server only if the person agreed); Mac offline (server
-  path); two devices claim at once (one winner); another user's device claims (refused); request expired; daily cap
-  reached; project with Sync off (refused); kill switch off (refused, Mac only).
+- Prep routing as a pure function `route(requestAge, macAliveAt, claimedBy, runOnServer, now, options)` with a table of
+  cases: Mac alive and claims in time (ran_on mac); Mac alive, no claim by the deadline (`awaiting_choice`, no server
+  run); Mac offline without a choice (`awaiting_choice`, no server run); Mac offline with `run_on_server` set (server
+  path); Mac failure `busy` (`awaiting_choice`) and `needs_setup` (failed, no server button); a late Mac claim while
+  awaiting the choice (Mac wins); a Mac claim after the server was chosen (refused); `choose-server` after a late Mac
+  claim or during `pending` (refused); `PN_PWA_SERVER_PREP_ENABLED` false (no server button, `macNoServer`); two devices claim at once (one
+  winner); another user's device claims (refused); request expired; daily cap reached; project with Sync off (server
+  refused, Mac result `local_only`).
+- Invariant: no AI provider call and no `ai_usage` row exists for a request without `run_on_server = true` and a
+  `chosen_at` timestamp (a test runs every routing case and checks the provider stub was never called without them). With
+  `PN_PWA_SERVER_PREP_AUTO` off (the default), no code path sets `run_on_server` except `choose-server`.
 - Reminders: scheduled from a fixture of events; stale calendar produces the "may be out of date" kind; a deleted device
   stops its pushes; a dead subscription is removed.
 - Push payload lint: the payload for both kinds contains only `kind` and `id` and a generic title key; a test fails if any
@@ -450,8 +497,10 @@ App (CoreChecks, pure logic in `LiveTipsCore`, no UI launch):
 - The calendar upload plan mirrors `TeamCalendar.plan`: nothing ticked sends no request at all; the payload has exactly the
   five team fields plus `event_key` and `project_id` (the latter only for a project that syncs); a link without a Meet, Zoom or Teams https host is dropped, and its query part is stripped; unticking or
   sign-out sends an empty set once.
-- Claim logic: the poller claims only the signed-in account's requests, never during a live call, and never when the call is
-  for a project the person marked Don't sync.
+- Claim logic: the poller claims only the signed-in account's requests and never during a live call. (Don't sync is a
+  per-call switch on a call page, `docs/en/live-tips.md:2466`, so an upcoming event cannot carry it.) For an event with no
+  project or a project with Sync off, the Mac claims and prepares, but the result upload sends nothing and the completion
+  carries `local_only = true`.
 - Result upload: a Mac result follows the existing sheet rules (Verbatim removed, the researched pages left out), already
   covered by `CallSync.sheetBody` tests; a new test asserts the same function is used for an upcoming event.
 - i18n: the new `mac.settings.*` keys exist in en and uk.
@@ -481,13 +530,15 @@ Each phase ships behind a flag, with rollback by switching it off; none of them 
 - **P2. Push.** Subscriptions, `prep_ready` (used from P3) and `call_reminder`, the generic payload, per-kind switches.
 - **P3. Prepare on the Mac from the phone.** `prep_requests`, poll, claim, complete, the result line "Prepared on your Mac",
   failure and expiry; the server does not prepare yet (the phone says "Your Mac did not answer" and offers Try again).
-- **P4. Server fallback.** The server path (4.5), the model parameters, the cap, `ai_usage`, the kill switch, the PRIVACY and
-  sub-processor changes released together.
+- **P4. Server path on the person's tap.** The "Prepare on the server" button, `choose-server`, the server path (4.5), the
+  model parameters, the cap, `ai_usage`, the kill switch, the PRIVACY and sub-processor changes released together. The
+  automatic mode (decision 4(c), `PN_PWA_SERVER_PREP_AUTO`) is not built in P4.
 - **P5. Optional writes.** Tick a task done from the phone, with the same stable ids and last-write rules as `pull`. Only if
   the owner asks; not part of this spec's acceptance.
 
 Acceptance mapping: PWA served and installable with the same account (P1); calendar, sheet, notes, tasks read-only (P1);
-Prepare runs on the Mac when online, otherwise the server, and says which (P3, P4); push for prep ready and reminders (P2,
+Prepare runs on the Mac when online, otherwise on the server after the person confirms with one tap, and says which (P3,
+P4; under decision 4(a) the "otherwise on the server" part is not met); push for prep ready and reminders (P2,
 P3); PRIVACY updated and only synced data shown (P1 to P4, section 5).
 
 ## 9. Risks
@@ -530,9 +581,12 @@ Each has options and a recommendation. Nothing in the spec is built until these 
    add a brief upload, section 2.1 there); (c) fails the user story.
 4. **Preparation on the Pacenote server (breaks "own keys only" and "no AI on the server").** Options: (a) no server
    preparation: the phone only asks the Mac and says "Mac offline"; (b) server fallback, but only after the person taps
-   "Prepare on the server" in the phone prompt; (c) server fallback automatically after `PN_PWA_CLAIM_WAIT_S`.
-   Recommendation: (b) for the first release (explicit, labeled, capped), and a later switch to (c) only after the PRIVACY
-   change has been live for a while. This is the largest privacy decision in the spec.
+   "Prepare on the server" in the phone prompt; (c) server fallback automatically after `PN_PWA_CLAIM_WAIT_S`, a separate
+   mode behind `PN_PWA_SERVER_PREP_AUTO`. Note: (a) does not meet acceptance criterion 3 ("otherwise on the server"), so
+   the criterion would have to change. Sections 4.4, 5 and 7 are written for (b). Recommendation: (b) for the first release
+   (explicit, labeled, capped), and a later switch to (c) only after the PRIVACY change has been live for a while. This is
+   the largest privacy decision in the spec. Any server AI is an ADR 13 change, so decide it together with PB-122 decision
+   19 (where the evidence graph is built; its options b and c also change ADR 13).
 5. **Push content.** Options: (a) generic text only, the app fetches the title after opening; (b) the call's title in the
    push. Recommendation: (a): the push service sees the payload, and the title is client data; accept that the lock screen
    says only "A call starts in 10 minutes".
