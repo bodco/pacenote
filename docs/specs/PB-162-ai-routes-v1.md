@@ -644,6 +644,30 @@ flag `apps_plan_accounts` (6.3). Only "allowed" for a provider turns its plan ro
 (`code`, `codex`), so one provider can be on and the other off. The build does not wait for a "yes": phase 1 is built and
 tested with the flag off and on.
 
+### 11.1 Result of task T0 (04.12.2026)
+
+The agent that did T0 had no web access in its session (search and download were both refused), so **no current provider text
+was read and nothing is quoted**. A quote written from memory would be a made-up source, so the clause column says so. Under
+decision 1 "unclear" has the same effect as "not allowed": the plan routes stay off for apps. The documents to read are named
+so the owner or a reviewer can close each row; the table is then updated with the date, the clause and the verdict.
+
+| Provider | Document to read (URL, not fetched in this step) | Date read | Clause | Verdict | `apps_plan_accounts` |
+|---|---|---|---|---|---|
+| Anthropic | Consumer Terms of Service, Usage Policy and the Claude Code legal and compliance page: https://www.anthropic.com/legal/consumer-terms and https://code.claude.com/docs/en/legal-and-compliance | not read (T0 ran 2026-12-04) | none quoted; only evidence in this repo: `rules/ai.yaml` `call_agent` already keeps the Claude account out of the Agent SDK session "Anthropic's terms for products built on the SDK" | unclear | `code`: off |
+| OpenAI | Terms of Use and the Codex "sign in with ChatGPT" authentication page: https://openai.com/policies/terms-of-use/ and https://developers.openai.com/codex/auth | not read (T0 ran 2026-12-04) | none quoted | unclear | `codex`: off |
+| Google | Gemini CLI terms and privacy page and the Google Terms of Service: https://github.com/google-gemini/gemini-cli/blob/main/docs/tos-privacy.md and https://policies.google.com/terms | not read (T0 ran 2026-12-04) | none quoted; Pacenote has no Google plan route for apps in this spec, so no flag is needed unless one is added | unclear | no route for apps (off) |
+
+Effect while the verdicts stay "unclear": `apps_plan_accounts` is off for `code` and `codex`; `GET /v1/ai/routes` shows them as
+`not_offered` with reason `provider_terms` (6.1); a `free_only` ask can use only `local` and the chosen key route (6.3).
+Pacenote's own jobs keep using the accounts as today. Phase 1 can be built and tested with the flag off (and on, per section 11
+above); T8 takes the per-route values from this table.
+
+OWNER DECISION: confirm the verdicts of 11.1 (all "unclear", `apps_plan_accounts` off for `code` and `codex`, because the
+terms were not read in T0). Options: (a) accept as is and start phase 1 with the flags off (recommended: nothing is lost, the
+flag can be turned on later per route; the reading stays open as a follow-up and accepting does not close the decision 1 gate
+unread); (b) you or a named reviewer read the three documents and replace the rows with a date,
+a quote and a verdict before phase 1 starts. Phase 1 depends on this answer.
+
 ## 12. Phases
 
 | Phase | Scope | Gate |
