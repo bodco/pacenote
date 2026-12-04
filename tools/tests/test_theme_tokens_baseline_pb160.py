@@ -13,9 +13,9 @@ BEGIN = "/* BEGIN GENERATED THEMES"
 WHOLE_FILES = {
     "PNTheme+Tokens.swift.txt": PKG / "Sources" / "PacenoteDesign" / "PNTheme+Tokens.swift",
     "tips-tokens.css.txt": ROOT / "app" / "Resources" / "tips" / "tokens.css",
-    "web-theme.css.txt": ROOT / "design" / "themes" / "web" / "theme.css",
-    "web-webtheme_tokens.py.txt": ROOT / "design" / "themes" / "web" / "webtheme_tokens.py",
 }
+# the web outputs (theme.css, webtheme_tokens.py) moved in task 4 (web Classic from _classic.js);
+# test_theme_web_classic_pb160.py compares them with web-theme.css.txt and web-webtheme_tokens.py.txt.
 
 
 def read(p):
@@ -53,7 +53,7 @@ def without_generated_space(name, text):
 
 
 def test_generated_outputs_equal_the_frozen_fixtures():
-    # task 2 moves only the spacing: the web outputs stay byte for byte, the app outputs differ by the spacing lines
+    # task 2 moves only the spacing: the app outputs differ by the spacing lines
     for name, src in WHOLE_FILES.items():
         assert (FIX / name).exists(), name
         got, want = read(src), read(FIX / name)

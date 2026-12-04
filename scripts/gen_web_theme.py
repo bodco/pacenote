@@ -1,8 +1,9 @@
 """Pacenote web theme (PB-144): the web console theme built from design/themes, called by scripts/gen-theme.py.
 
 Ported from the server's scripts/gen-web-theme.py (redesign 0.23.0, block 8) so the app repo is the one generator. It
-reads `_themes.js` (Roadbook and Broadsheet) and `_web.js` (Classic on the web and the web-only tokens: radii, borders)
-and the font stacks of `_shared.js`, and returns the two files the server serves:
+reads `_themes.js` (Roadbook and Broadsheet), `_classic.js` (Classic, the one definition shared with the app: the
+published colours, fonts, `caps` and radii, PB-160), `_web.js` (the web-only tokens: borders, hero type, the web-only Classic
+values) and the font stacks of `_shared.js`, and returns the two files the server serves:
 
   design/themes/web/theme.css            CSS custom properties per [data-style] x [data-theme] (light, dark, auto = the
                                          visitor's system), the motion keyframes, @font-face
@@ -71,11 +72,25 @@ def parse_wx(src: str) -> dict:
     return out
 
 
+# the Classic keys that come from _classic.js (PB-160, spec 3.4): the published colours, fonts and caps. p1..p3 and the rest
+# of the web Classic stay in _web.js.
+CLASSIC_KEYS = tuple(k for k in COLORS if k not in ("p1", "p2", "p3")) + ("fD", "fT", "fM", "caps", "focus", "actEdge",
+                                                                          "rButton", "rCard", "rChip", "rField")
+
+
+def merge_classic(c: dict, classic: dict) -> None:
+    """clL and clD: the web-only values of _web.js under the published values of _classic.js."""
+    for key, src in (("clL", "CLASSIC_L"), ("clD", "CLASSIC_D")):
+        c[key] = dict(c[key], **{k: classic[src][k] for k in CLASSIC_KEYS})
+
+
 def tokens(style: str, mode: str, c: dict, wx: dict, stacks: dict) -> dict:
     """Everything a page or an email needs for one style and mode; the derived values follow WC-WebConsole r16."""
     sid = STYLES[style]
     t = dict(c[PALETTES[(style, mode)]])
-    x = wx[sid]
+    x = dict(wx[sid])
+    if sid == "cl":        # the radii of the one Classic: card, button, field
+        x.update(r=f"{t['rCard']}px", rb=f"{t['rButton']}px", rf=f"{t['rField']}px")
 
     def fam(k: str) -> str:
         return stacks[str(t[k]).split(",")[0].strip()]
@@ -111,6 +126,8 @@ def tokens(style: str, mode: str, c: dict, wx: dict, stacks: dict) -> dict:
         "ring": "steps(4, end)" if sid == "rb" else "cubic-bezier(.3,0,.2,1)",
         "draw": "steps(6, end)" if sid == "rb" else "cubic-bezier(.45,0,.2,1)",
     })
+    if sid == "cl":        # Classic only (Roadbook and Broadsheet do not define them): the console does not use them yet
+        v.update({"focus": t["focus"], "accentEdge": t["actEdge"], "rChip": f"{t['rChip']}px"})
     for k in ("markBg", "hlBg", "nrBg"):
         if not v.get(k):
             v[k] = "transparent"
@@ -184,11 +201,12 @@ def build(c: dict, wx: dict, stacks: dict, font_base: str = "/static/fonts/") ->
     return "\n".join(css) + "\n", "\n".join(py)
 
 
-def outputs(themes_js: str, web_js: str, shared_js: str) -> dict:
+def outputs(themes_js: str, web_js: str, shared_js: str, classic_js: str) -> dict:
     """{path: text} of the two web files for the given sources."""
     c = parse_js(themes_js)
     c.update(parse_js(web_js))
     for k in PALETTES.values():
         assert k in c, f"{k} not found in design/themes"
+    merge_classic(c, parse_js(classic_js))
     css, py = build(c, parse_wx(web_js), parse_shared(shared_js)["FONT_STACK"])
     return {CSS_OUT: css, PY_OUT: py}

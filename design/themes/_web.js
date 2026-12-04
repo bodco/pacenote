@@ -1,11 +1,11 @@
   // Web themes (the website and the web console): Classic, Roadbook, Broadsheet. Include after _themes.js.
   const SYS = '-apple-system, system-ui, Helvetica Neue, Arial, sans-serif';
-  const CLB = { fD: 'system-ui', fT: 'system-ui', fM: 'ui-monospace', caps: 'none', tW: 700, dLS: '-0.01em', iLS: '-0.01em', bLS: '0', bSize: 14, bigBtn: 16, tabSize: 15, secSize: 13, secLS: '0', lblCase: 'none', lblLS: '0', lblW: 500, stR: '50%', markSize: 19, markW: 800, markDot: '', heroW: 700, numSize: 88, numLS: '0', bigNum: 72, hlPad: 0, titleSize: 32, nrBg: 'transparent', nrPad: '0' };
-  const clL = Object.assign({}, CLB, { bg: '#FFFFFF', surface: '#FFFFFF', surface2: '#F5F5F7', frame: '#C7C7CC', ink: '#1D1D1F', ink2: '#48484A', ink3: '#6E6E73', rule: '#E5E5EA', ruleStrong: '#C7C7CC', field: '#86868B', accent: '#0A6CFF', onAccent: '#FFFFFF', link: '#0A6CFF', markBg: 'transparent', markFg: '#1D1D1F', markDot: '#0A6CFF', hlBg: 'transparent', hlFg: '#1D1D1F', ready: '#15803D', readyText: '#15803D', notready: '#E8590C', notreadyText: '#1D1D1F', nrBg: '#E8590C', nrPad: '0 4px', rec: '#D70015', recText: '#D70015', answer: '#0A6CFF', docs: '#6B3FD1', edge: '#FFFFFF', p1: '#0A6CFF', p2: '#1D1D1F', p3: '#C7C7CC' });
-  const clD = Object.assign({}, clL, { bg: '#1E1E20', surface: '#1E1E20', surface2: '#2C2C2E', frame: '#48484A', ink: '#F5F5F7', ink2: '#C7C7CC', ink3: '#98989D', rule: '#3A3A3C', ruleStrong: '#636366', field: '#636366', hlFg: '#F5F5F7', markFg: '#F5F5F7', markDot: '#4D9DFF', link: '#4D9DFF', answer: '#4D9DFF', readyText: '#4CD964', notready: '#FFB340', notreadyText: '#FFB340', nrBg: 'transparent', nrPad: '0', rec: '#FF453A', recText: '#FF6961', edge: '#1E1E20' });
+  const CLB = { tW: 700, dLS: '-0.01em', iLS: '-0.01em', bLS: '0', bSize: 14, bigBtn: 16, tabSize: 15, secSize: 13, secLS: '0', lblCase: 'none', lblLS: '0', lblW: 500, stR: '50%', markSize: 19, markW: 800, heroW: 700, numSize: 88, numLS: '0', bigNum: 72, hlPad: 0, titleSize: 32, nrPad: '0' };
+  const clL = Object.assign({}, CLB, { nrPad: '0 4px', p1: '#0A6CFF', p2: '#1D1D1F', p3: '#C7C7CC' });
+  const clD = Object.assign({}, clL, { nrPad: '0' });
   // web-only tokens: corner radius (r card, rb button, rf field), hero type, the highlighted words, the answer card, the motion curves
   const WX = {
-    cl: { id: 'cl', r: '12px', rb: '8px', rf: '6px', bw: '1px', heroSize: 64, heroLS: '-0.025em', heroCase: 'none', heroLH: '1.04', h2Size: 40, h2LS: '-0.02em',
+    cl: { id: 'cl', bw: '1px', heroSize: 64, heroLS: '-0.025em', heroCase: 'none', heroLH: '1.04', h2Size: 40, h2LS: '-0.02em',
       hiBg: 'transparent', hiPad: '0', cardBg: 'surface2', cardBd: 'transparent', cardTop: '0', cardBar: '0', phBg: 'transparent', phPad: '0', nameSize: 20, nameW: 650, nameLS: '-0.01em', nameCase: 'none',
       mo: { ring: 'cubic-bezier(.3,0,.2,1)', draw: 'cubic-bezier(.45,0,.2,1)', bar: 'ease-in-out', br: '99px' } },
     rb: { id: 'rb', r: '0', rb: '0', rf: '0', bw: '1.5px', heroSize: 116, heroLS: '0', heroCase: 'uppercase', heroLH: '0.92', h2Size: 56, h2LS: '0',

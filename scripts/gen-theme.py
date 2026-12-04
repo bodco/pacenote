@@ -4,7 +4,7 @@
 Source (in git, the only copy): design/themes/
   _themes.js        Roadbook and Broadsheet palettes and style parameters (the canvas boards embed this file)
   themes.volya.js   Volya Light and Dark (PB-74, from the Volya handoff spec)
-  _web.js           Classic on the web and the web-only tokens (radii, borders, hero type)
+  _web.js           the web-only tokens (borders, hero type, the web-only Classic values); Classic's published values come from _classic.js
   _shared.js        the spacing scale (SPACE) and the CSS stack of each font family (FONT_STACK), same for every style
   _classic.js       Classic, the one definition (PB-160): the app's values (CLASSIC_L, CLASSIC_D)
 
@@ -29,8 +29,8 @@ Broadsheet take the defaults of tok() below, which keep them as they were (squar
 
 Classic is generated from _classic.js, which holds the values of the look the app had (the old hand-written
 PNTheme.classic and the shared roles of the :root block of tokens.css), so "Classic without regressions" is a test:
-tools/tests/test_theme_classic_pb160.py compares the output with the frozen fixtures. The web Classic still comes from
-_web.js (it moves in a later task of PB-160).
+tools/tests/test_theme_classic_pb160.py compares the output with the frozen fixtures. The web Classic takes its published
+values from _classic.js too (PB-160 task 4); _web.js keeps the web-only ones.
 
 Usage:  python3 scripts/gen-theme.py [--check]
   --check  exit 1 when a generated file differs from what is on disk (CI, the ship checklist, tools/tests)
@@ -409,7 +409,8 @@ def main():
     else:
         css_new = css_new.replace(BEGIN, css_cl + "\n" + BEGIN, 1)
 
-    web = gen_web_theme.outputs(THEMES_SRC.read_text(), WEB_SRC.read_text(), SHARED_SRC.read_text())
+    web = gen_web_theme.outputs(THEMES_SRC.read_text(), WEB_SRC.read_text(), SHARED_SRC.read_text(),
+                                  CLASSIC_SRC.read_text())
     version = (PACKAGE / "VERSION").read_text().strip()
     sha = source_hash([THEMES_SRC, VOLYA_SRC, WEB_SRC, SHARED_SRC, CLASSIC_SRC])
     lock_cur = LOCK.read_text() if LOCK.exists() else ""
