@@ -481,7 +481,7 @@
  "set.tip": "Підказка",
  "set.writesTheTipYou": "Пише підказку, яку ви бачите. Рекомендовано: Haiku, швидка і дешева. Sonnet, якщо підказки запізнюються; Opus надто повільний для живих підказок.",
  "set.afterTheCall": "Після дзвінка",
- "set.summaryAndAnalysisNot": "Підсумок і аналіз. Час не критичний. Рекомендовано: Sonnet (типово); Opus трохи кращий на складному дзвінку, але дорожчий.",
+ "set.summaryAndAnalysisNot": "Підсумок і аналіз після дзвінка пише Sonnet.",
  "set.tipFrequency": "Частота підказок",
  "set.tipFrequency.fewer": "Рідше",
  "set.tipFrequency.normal": "Звичайно",

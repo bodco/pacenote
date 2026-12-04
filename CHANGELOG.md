@@ -5,10 +5,10 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
-- **Sonnet is the default model for the after-call notes (PB-126).** A new install writes the summary and analysis with
-  Sonnet instead of Opus (in the owner's spend ledger a notes run costs about $0.19 on Sonnet and about $0.50 on
-  Opus). Opus stays a choice in Settings > After the call > Model. The config saves the whole model list, so an
-  install that already has a config keeps the model it has (Opus included) until it is changed there.
+- **The unused after-call Claude model picker is gone (PB-126).** On Claude (the account or the API key) the
+  after-call notes (summary and analysis) have run on Sonnet since PB-127, whatever Settings > AI > After the call >
+  Model showed, so that picker changed nothing. It is removed; the section now says the notes are written with
+  Sonnet. The OpenAI and Gemini model choices for this job stay. Saved configs still load as before.
 - **A fixed demo state for the native screenshots (PB-2, release tooling).** `--shots` and `--render-sheet-shots` now
   use a frozen clock (Wednesday 18 Nov 2026 10:25 local time, also inside the tips page), draw live timers and brand
   animations as a still frame, show a fixed component and permission state instead of probing this Mac, start from

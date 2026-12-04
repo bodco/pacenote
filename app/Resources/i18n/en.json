@@ -481,7 +481,7 @@
  "set.tip": "Tip",
  "set.writesTheTipYou": "Writes the tip you see. Recommended: Haiku, fast and cheap. Sonnet when tips come late; Opus is too slow for live tips.",
  "set.afterTheCall": "After the call",
- "set.summaryAndAnalysisNot": "Summary and analysis. Not time-critical. Recommended: Sonnet (the default); Opus is a little better on a hard call but costs more.",
+ "set.summaryAndAnalysisNot": "The summary and analysis after the call are written with Sonnet.",
  "set.tipFrequency": "Tip frequency",
  "set.tipFrequency.fewer": "Fewer",
  "set.tipFrequency.normal": "Normal",

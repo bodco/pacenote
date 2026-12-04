@@ -1,28 +1,30 @@
-"""PB-126-A: a fresh install writes the after-call notes with Sonnet; Opus stays a choice in Settings.
+"""PB-126 (owner, 04.12, option c): the after-call notes run on Sonnet and Settings shows no after-call model picker.
 
-Reads the default straight from Settings.swift (no Swift needed), so it runs on any computer.
+Since PB-127 the stored `models.analysis` feeds no model request (wrapup_notion ignores --model), so a picker bound
+to it would promise a choice that does nothing. Reads the Swift sources directly (no Swift needed).
 """
 import re
 from pathlib import Path
 
-SETTINGS = Path(__file__).resolve().parents[2] / "app" / "Sources" / "LiveTipsCore" / "Settings.swift"
+SOURCES = Path(__file__).resolve().parents[2] / "app" / "Sources"
 
 
-def _swift():
-    return SETTINGS.read_text(encoding="utf-8")
+def _swift_files():
+    return sorted(SOURCES.rglob("*.swift"))
 
 
-def test_fresh_install_after_call_model_is_sonnet_from_the_known_list():
-    src = _swift()
-    m = re.search(r'public var analysis = "([^"]+)"', src)
-    assert m, "models.analysis default not found"
-    default = m.group(1)
-    known = re.search(r"fallbackModels = \[([^\]]*)\]", src).group(1)
-    assert f'"{default}"' in known, "the default must be a model of the existing list"
-    assert "sonnet" in default, f"after-call default is {default}"
+def test_no_settings_view_shows_the_after_call_model_picker():
+    bound = re.compile(r"\$[\w.]*models\.analysis")      # any SwiftUI binding to the stored after-call model
+    hits = [f"{p.relative_to(SOURCES)}:{n}" for p in _swift_files()
+            for n, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1) if bound.search(line)]
+    assert not hits, f"a view still offers the after-call model picker: {hits}"
 
 
-def test_opus_is_still_a_choice():
-    src = _swift()
-    known = re.search(r"fallbackModels = \[([^\]]*)\]", src).group(1)
-    assert "opus" in known
+def test_callnotes_is_not_wired_to_the_stored_after_call_model():
+    # Wiring models.analysis into callnotes would move old installs (stored claude-opus-5-5) to Opus.
+    engine = (SOURCES / "LiveTips" / "CallEngine.swift").read_text(encoding="utf-8")
+    calls = [line for line in engine.splitlines() if "livetips_m0.callnotes" in line or "CallSpeakers.rewriteArgs(" in line]
+    assert len(calls) >= 3, f"expected the two callnotes runs and the speaker rewrite, found {calls}"
+    for line in calls:
+        assert "models.analysis" not in line, line
+        assert "sonnet" in line, line
