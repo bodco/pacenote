@@ -6,7 +6,7 @@ import LiveTipsCore
 func callDeleteNotionKindPB6() {
     let hex = "0123456789abcdef0123456789abcdef"
     let dashed = "01234567-89AB-CDEF-0123-456789ABCDEF"
-    let other = "fedcba9876543210fedcba9876543210"
+    let other = "11111111111111111111111111111111"
     let url = "https://www.notion.so/Weekly-sync-with-Mike-" + hex
 
     // ids: the 32 hex of a url or an id, dashes allowed, any case; the last one wins (as wrapup_notion.page_id_of)

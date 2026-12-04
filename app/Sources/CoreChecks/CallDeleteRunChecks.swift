@@ -47,8 +47,8 @@ func callDeleteRunPB6() {
     ids.notionPageID = "0123456789abcdef0123456789abcdef"; ids.notionKind = .ownPage
     ids.hubspotCallID = "901"; ids.hubspotPortalID = "4455"
     ids.serverCallID = "c-1"; ids.serverOrgID = "org-team"; ids.serverUserID = "u-mike"
-    ids.serverStatePath = "/Users/mike/Calls/acme/live/2026-12-04-weekly-sync/.work/2026-12-04-1000-weekly-sync.sync.json"
-    ids.files = ["/Users/mike/Calls/acme/live/2026-12-04-weekly-sync/2026-12-04-1000-weekly-sync.md"]
+    ids.serverStatePath = "/Users/example/Calls/acme/live/2026-12-04-weekly-sync/.work/2026-12-04-1000-weekly-sync.sync.json"
+    ids.files = ["/Users/example/Calls/acme/live/2026-12-04-weekly-sync/2026-12-04-1000-weekly-sync.md"]
     let key = "2026-12-04-1000-weekly-sync"
     let all: [DeletePlace] = [.pacenote, .local, .notion, .hubspot, .server]
     let first = DeleteJournalEntry(callKey: key, project: "acme", title: "Weekly sync with Emily", plan: all, ids: ids)
@@ -361,7 +361,7 @@ func callDeleteRunPB6() {
 
     // privacy: the journal holds ids and the title, never transcript text; the ledger holds no title
     let ledgerText = (try? String(contentsOf: dir.appendingPathComponent(DeleteStore.ledgerName), encoding: .utf8)) ?? ""
-    expect(!ledgerText.isEmpty && !ledgerText.contains("Weekly sync with Emily") && !ledgerText.contains("/Users/mike"),
+    expect(!ledgerText.isEmpty && !ledgerText.contains("Weekly sync with Emily") && !ledgerText.contains("/Users/example"),
            "PB-6 T2: the ledger has no title and no local path")
 
     callDeleteMainThreadPB6()
