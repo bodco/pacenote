@@ -684,6 +684,14 @@ func usage087() {
     expect(UsageLog.line("tip_shown", ["kind": "risk"]) != nil, "a known event")
     expect(UsageLog.line("tip_shown", ["kind": String(repeating: "x", count: 81)]) == nil, "no text over 80 characters")
     expect(UsageLog.line("tip_shown", ["text": "Emily said"]) == nil, "no parameter outside the list")
+    // PB-124 (SX14): the five reason chips reach telemetry as codes; a comment never does
+    for r in ["wrong_fact", "late", "too_long", "off_topic", "not_for_client"] {
+        expect(UsageLog.line("tip_rated", ["kind": "tip", "verdict": "not_useful", "reason": r]) != nil
+               && Analytics.valid("tip_rated", "reason", "code", r, scr: nil), "PB-124: tip_rated reason \(r) is logged and accepted")
+    }
+    expect(!Analytics.valid("tip_rated", "reason", "code", "not_relevant_at_all", scr: nil)
+           && !Analytics.valid("tip_rated", "reason", "code", "Mike asked about pricing", scr: nil), "PB-124: a reason outside the chips or free text is refused")
+    expect(UsageLog.line("tip_rated", ["kind": "tip", "verdict": "partly", "comment": "Emily liked part A"]) == nil, "PB-124: no comment in tip_rated")
     // PB-119 review r8: a HELP NOW card and its update (uid "sos...") are no tip_shown, as on main (no uid there)
     expect(Analytics.shownTipUid(["kind": "tip", "uid": "h12-345"]) == "h12-345", "pb119 r8: a line tip counts")
     expect(Analytics.shownTipUid(["kind": "tip", "uid": "sos12-345"]) == nil
@@ -5547,6 +5555,97 @@ func selfServe0190() {
     }
 }
 
+/// PB-154: Platform > Apps (and every Platform page) from the Console tab. The web nav's Platform link, a Platform page
+/// asked for by path, and the Google button all go to the app's Platform handoff; the tab's own cancel of that /login
+/// is not a failure; Reload keeps Platform.
+func consolePlatformApps154() {
+    let host = "https://pacenote-admin.bodco.pm"
+    let nav = { (s: String) in PacenoteServer.consoleNavigation(URL(string: s), mainFrame: true) }
+    expect(nav(host + "/login?next=%2Fplatform%2Fapps") == .platform(next: "/platform/apps")
+           && nav(host + "/login?next=/platform/apps") == .platform(next: "/platform/apps")
+           && nav(host + "/login?next=%2Fplatform") == .platform(next: "/platform"), "PB-154: Platform > Apps goes to the Platform handoff")
+    let body = (try? JSONSerialization.jsonObject(with: PacenoteServer.consoleHandoffBody(next: "/platform/apps", platform: true))) as? [String: Any]
+    expect(body?["next"] as? String == "/platform/apps" && body?["platform"] as? Bool == true, "PB-154: the handoff asks for Apps itself")
+    expect(nav(host + "/platform/apps") == .allow && nav(host + "/me/apps") == .allow && nav("about:blank") == .allow,
+           "PB-154: console pages load in the tab")
+    expect(nav(host + "/login") == .reopen && nav(host + "/login?next=%2Forg%2Fx") == .reopen, "PB-154: an ended session reopens")
+    expect(PacenoteServer.consoleNavigation(URL(string: host + "/login?next=%2Fplatform%2Fapps"), mainFrame: false) == .allow,
+           "PB-154: a subframe /login is left alone")
+    expect(nav("https://accounts.google.com/o/oauth2/v2/auth?x=1") == .google, "PB-154: Google in the tab is its own case (staff: Platform)")
+    expect(nav("https://evil.example/login?next=%2Fplatform%2Fapps") == .browser && nav("mailto:mike@example.com") == .browser
+           && nav("file:///etc/passwd") == .ignore && PacenoteServer.consoleNavigation(nil, mainFrame: true) == .ignore,
+           "PB-154: other links leave the tab")
+    expect(PacenoteServer.consoleLoadOwnCancel(domain: "WebKitErrorDomain", code: 102)
+           && PacenoteServer.consoleLoadOwnCancel(domain: "NSURLErrorDomain", code: -999)
+           && !PacenoteServer.consoleLoadOwnCancel(domain: "NSURLErrorDomain", code: -1009)
+           && !PacenoteServer.consoleLoadOwnCancel(domain: "WebKitErrorDomain", code: 101), "PB-154: own cancel is not a failure")
+    // the tab's source: no cached-staff gate on Platform, the own cancel is used, Reload keeps the zone
+    let src = (try? String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("LiveTips/ConsoleTab.swift"), encoding: .utf8)) ?? ""
+    expect(!src.isEmpty && !src.contains("guard PacenoteAccount.shared.me?.staff == true") && !src.contains("staff == true { Task { await self.openPlatform(next: next)")
+           && src.contains("consoleLoadOwnCancel(") && src.contains("consoleNavigation(") && src.contains("session.reload()"),
+           "PB-154: Console tab wiring")
+    // round 2: the tab hands the page from the redirect, and the retry page, to the flow
+    expect(src.contains("case .platform(let next):") && src.contains("Task { await self.openPlatform(next: next) }")
+           && src.contains("await session.openPlatform(next: session.platformRetry)")
+           && src.contains("PacenoteServer.openPlatformHandoff(next: next,") && src.contains("consolePlatformReloadPath(web.url)")
+           && src.contains("Task { await openPlatform(next: p) }")
+           && src.components(separatedBy: "platformRetry = retry").count - 1 == 3,
+           "PB-154: the tab passes the Platform page through (redirect, retry, Reload)")
+}
+
+/// PB-154 round 2: the in-app console from /login?next=/platform/apps to the Apps page: the redirect asks Platform for
+/// Apps, Google is confirmed once in the app, the handoff opens Apps (the fake server answers as main.py console_handoff
+/// does, from the body's own `next`). A cancelled Google keeps Apps for Open Platform.
+final class FakePlatformServer: @unchecked Sendable {
+    var bodies: [[String: Any]] = []
+    var fresh: Bool
+    init(fresh: Bool) { self.fresh = fresh }
+    func post(_ b: Data) -> (Data, Int) {
+        let o = (try? JSONSerialization.jsonObject(with: b)) as? [String: Any] ?? [:]
+        bodies.append(o)
+        if !fresh { return (CallSync.json(["type": "google_reauth", "status": 409]), 409) }
+        var c = URLComponents(string: "https://pacenote-admin.bodco.pm/auth/app")!
+        c.queryItems = [URLQueryItem(name: "code", value: "pnh_x"), URLQueryItem(name: "next", value: o["next"] as? String ?? "/")]
+        return (CallSync.json(["url": c.url!.absoluteString]), 200)
+    }
+}
+
+func consolePlatformAppsFlow154() async {
+    let host = "https://pacenote-admin.bodco.pm"
+    guard case .platform(let next) = PacenoteServer.consoleNavigation(URL(string: host + "/login?next=%2Fplatform%2Fapps"), mainFrame: true)
+    else { expect(false, "PB-154 flow: the redirect is a Platform handoff"); return }
+    let s = FakePlatformServer(fresh: false)
+    var asked = 0
+    let r = await PacenoteServer.openPlatformHandoff(next: next, post: { s.post($0) },
+                                                     confirmGoogle: { asked += 1; s.fresh = true; return nil })
+    guard case .opened(let url, let googleAgain) = r else { expect(false, "PB-154 flow: Apps opens after Google"); return }
+    let opened = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "next" }?.value
+    expect(googleAgain && asked == 1 && opened == "/platform/apps", "PB-154 flow: /login?next=/platform/apps opens /platform/apps after Google")
+    expect(s.bodies.count == 2 && s.bodies.allSatisfy { $0["next"] as? String == "/platform/apps" && $0["platform"] as? Bool == true },
+           "PB-154 flow: both handoffs ask for Apps")
+    let c = FakePlatformServer(fresh: false)
+    let r2 = await PacenoteServer.openPlatformHandoff(next: next, post: { c.post($0) }, confirmGoogle: { "cancelled" })
+    expect(r2 == .googleNotConfirmed(why: "cancelled", retry: "/platform/apps") && c.bodies.count == 1,
+           "PB-154 flow: Google cancelled keeps Apps for Open Platform")
+    let r3 = await PacenoteServer.openPlatformHandoff(next: "/platform/apps", post: { _ in (Data(), 503) }, confirmGoogle: { nil })
+    expect(r3 == .refused(status: 503, retry: "/platform/apps"), "PB-154 flow: a server error keeps Apps")
+    struct Down: Error {}
+    let r4 = await PacenoteServer.openPlatformHandoff(next: "/platform/apps", post: { _ in throw Down() }, confirmGoogle: { nil })
+    if case .failed(_, let retry) = r4 { expect(retry == "/platform/apps", "PB-154 flow: no network keeps Apps") } else { expect(false, "PB-154 flow: no network") }
+    let o = FakePlatformServer(fresh: true)
+    _ = await PacenoteServer.openPlatformHandoff(next: "/org/x", post: { o.post($0) }, confirmGoogle: { nil })
+    expect(o.bodies.first?["next"] as? String == "/platform", "PB-154 flow: a non-Platform page asks for the Platform start")
+    // Reload keeps the page and its query
+    expect(PacenoteServer.consolePlatformReloadPath(URL(string: host + "/platform/people?q=a%20b#x")) == "/platform/people?q=a%20b"
+           && PacenoteServer.consolePlatformReloadPath(URL(string: host + "/platform?x=1")) == "/platform?x=1"
+           && PacenoteServer.consolePlatformReloadPath(URL(string: host + "/platform/apps")) == "/platform/apps"
+           && PacenoteServer.consolePlatformReloadPath(URL(string: host + "/org/x?q=1")) == nil
+           && PacenoteServer.consolePlatformReloadPath(URL(string: "https://evil.example/platform")) == nil, "PB-154: Reload keeps the Platform page and query")
+    expect(PacenoteServer.platformHandoffPath("/platform?x=1") == "/platform?x=1" && PacenoteServer.platformHandoffPath("/platformx") == "/platform",
+           "PB-154: a Platform page with a query is asked for as is")
+}
+
 /// 0.19.0 (server 0.11.0, Bohdan 17.11): staff open Platform in the Console tab; Google again in the app after 12 hours.
 func consolePlatform0190() {
     let pb = (try? JSONSerialization.jsonObject(with: PacenoteServer.consoleHandoffBody(next: "/platform", platform: true))) as? [String: Any]
@@ -6424,6 +6523,8 @@ callTagPB127()
 notionPageRunPB127()
 selfServe0190()
 consolePlatform0190()
+consolePlatformApps154()
+await consolePlatformAppsFlow154()
 componentsD3()
 whatsNewD3()
 updatesD3()
@@ -8868,5 +8969,6 @@ func gentleIndexPB166() {
 indexLocationPB168()
 upNextWindowPB163()
 notionMirrorBuiltinPB167()
+startLinkPB161()
 print("core checks: \(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

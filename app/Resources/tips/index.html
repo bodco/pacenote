@@ -22,9 +22,9 @@
     <!-- PB-49: below 760 px the header is two rows: status and exit, then views and call controls (this empty box ends row 1) -->
     <span class="brk" aria-hidden="true"></span>
     <button class="onme deal" id="dealBtn" type="button" hidden></button>
-    <!-- PB-49: the transcript, always there; left of On me -->
-    <button class="icon-btn tool trbtn" id="trBtn" type="button" aria-controls="pane" aria-expanded="false"></button>
     <button class="onme" id="onmeBtn" type="button"><span id="onmeLbl"></span><span class="n" id="onmeN">0</span></button>
+    <!-- PB-49: the transcript, always there. PB-125: right next to the microphone, outside the mic group (that group hides in Ready and Ended) -->
+    <button class="icon-btn tool trbtn" id="trBtn" type="button" aria-controls="pane" aria-expanded="false"></button>
     <span class="tools" role="group">
       <button class="icon-btn tool mic" id="micBtn" type="button" aria-pressed="false"></button>
       <button class="icon-btn tool pause" id="pauseBtn" type="button" aria-pressed="false"></button>

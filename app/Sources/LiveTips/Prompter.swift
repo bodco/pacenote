@@ -1189,7 +1189,7 @@ extension PrompterController {
             let v = d["verdict"] as? String ?? ""
             guard ["used", "partly", "not_useful"].contains(v), let key = d["key"] as? String, !key.isEmpty else { return }
             if !args.demo { AnalyticsTracker.shared.tipsWindow("rated") }
-            let reasons = (d["reasons"] as? [String] ?? []).filter { ["off_topic", "late", "wrong_fact", "too_long", "not_now"].contains($0) }
+            let reasons = (d["reasons"] as? [String] ?? []).filter { ["wrong_fact", "late", "too_long", "off_topic", "not_for_client"].contains($0) }
             let comment = (d["comment"] as? String ?? "").replacingOccurrences(of: "|", with: "/").trimmingCharacters(in: .whitespacesAndNewlines)
             var val = v + "|" + key
             if !reasons.isEmpty { val += "|r=" + reasons.joined(separator: ",") }

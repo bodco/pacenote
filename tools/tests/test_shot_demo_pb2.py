@@ -42,7 +42,9 @@ REAL_CLOCK_ALLOWED = {
     "HomeInsights.swift": (3, "cache ages (checkedAt), not drawn"),
     "HomeData.swift": (5, "Up next savedAt, recordEnd of a real call, SpendDays.add of a real cost"),
     "HomeStats.swift": (3, "cache ages (checkedAt), not drawn"),
-    "MenuBar.swift": (8, "call links, the no-audio warning, a call start stamp: live calls only"),
+    "MenuBar.swift": (11, "call, invite and start links (PB-161: arrival stamp, still-wanted check, meeting match;"
+                          " set only when a URL opens the app, never in a shot run), the no-audio warning,"
+                          " a call start stamp: live calls only"),
     "MenuBarPanel.swift": (2, "the click that closed the panel (0.25 s)"),
     "Memory.swift": (2, "search duration for analytics"),
     "Rehearsal.swift": (6,"a rehearsal the user starts and saves; the shot shows the first step"),

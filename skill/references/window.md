@@ -42,18 +42,20 @@ Read once early in the call (in a quiet poll after the speech), and again when a
   `@@SET tip_feedback=<verdict>|<card id>|<t>|<gist>[|r=<reasons>|c=<comment>]`, verdict
   `used` | `partly` | `not_useful`. After ~ or ✕ the window offers reason chips and a short
   comment, so the same tip may arrive several times: the LAST line for the same
-  `<card id>|<t>|<gist>` wins. Reasons (comma separated, may be empty): `late`, `off_topic`,
-  `wrong_fact`, `too_long`, `not_now`. `read_delta` also logs every rating to
+  `<card id>|<t>|<gist>` wins. Reasons (comma separated, may be empty): `wrong_fact`, `late`,
+  `too_long`, `off_topic` (not relevant), `not_for_client`; older windows may send `not_now`. `read_delta` also logs every rating to
   `<transcript name>.feedback.jsonl`, so nothing is lost if state is trimmed. Log it in state
   (`feedback`) and act by the reason, not by the verdict alone:
   - `late`: no change to the topic; the tip joins the late analysis (Step 6);
   - `too_long`: shorter tips of that kind for the rest of the call, same topics;
-  - `not_now`: nothing changes;
+  - `not_for_client`: the card or fact belongs to another client or project: that card off for the rest of
+    the call at once and the source noted for Step 6; it never mutes a kind of tip;
+  - `not_now` (older windows): nothing changes;
   - `wrong_fact`: check the fact at once (narrow lookup), fix it in `facts.json`, the cards
     and the brief; if the fact was right, keep it and note the doubt for Step 6;
   - `off_topic`: two on the same card or the same kind of tip -> that card off / that kind
     less often for the rest of the call;
-  - no reason: treated as `not_now` for a ✕ or `partly`; it never mutes anything.
+  - no reason: nothing changes for a ✕ or `partly`; it never mutes anything.
   - **The comment wins over the chips.** Read it as the PM's words ("part A useful, part B
     off"): keep what it says was useful, drop or fix only the part it names, and log it in
     `pm_notes` for Step 6. Never mute a topic because of a comment that praises part of it.
