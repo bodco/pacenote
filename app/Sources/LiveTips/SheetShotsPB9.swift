@@ -59,6 +59,12 @@ extension SheetShots {
             m.steps = m.steps.map { var x = $0; if x.id == "whisper" { x.state = .failed; x.detail = "download stopped (network)" }; return x }
             return AnyView(SetupView(model: m))
         }))
+        // fix round 1: the install step's own error block (ComponentsChecklist > SetupLoader), same failed part
+        s.append(Scene(name: "pb9-onb-install-failed\(sx)", size: window, make: {
+            let m = OnboardingModel()
+            m.step = .install
+            return AnyView(OnboardingView(m: m, close: {}))
+        }))
         s.append(Scene(name: "pb9-onb-failed\(sx)", size: window, make: {
             let m = OnboardingModel()
             m.step = .folder

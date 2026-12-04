@@ -283,7 +283,7 @@ def test_the_pb9_shot_set():
     for piece in ('LT_SHEETSHOTS_ONLY"] == "pb9"', "for lang in [\"en\", \"uk\"]", "for style in PNStyle.allCases",
                   "for t in [\"light\", \"dark\"]", "OnboardingModel.Step.allCases", "OnboardingView(m: m, close: {})",
                   "SignInView(m: m, quit: {})", "WhatsNewView(items: all", "SetupView(model: SetupWindow.model)",
-                  "pb9-components-failed", "pb9-onb-failed", "x.state = .failed", "NSSize(width: 760, height: 680)",
+                  "pb9-components-failed", "pb9-onb-install-failed", "pb9-onb-failed","x.state = .failed", "NSSize(width: 760, height: 680)",
                   "NSSize(width: 640, height: 640)", "NSSize(width: 420,"):
         assert piece in shots, piece
     for step in ("choose", "email", "create", "password-error", "form-error", "code", "two-factor"):
@@ -299,4 +299,11 @@ def test_the_pb9_shot_set():
 def test_no_long_dash_and_american_names():
     for p in [SRC / "ServiceLayout.swift", VOLYA / "VolyaService.swift", SRC / "SheetShotsPB9.swift", Path(__file__)] + [SRC / f for f in SCREENS]:
         assert chr(0x2014) not in p.read_text(), p
-    assert "emily@example.com" in read("SheetShotsPB9.swift")
+    shots = read("SheetShotsPB9.swift")
+    assert "emily@example.com" in shots
+    # every person in the pictured fixtures is an American example name on example.com (owner rule)
+    emails = re.findall(r'"([^"\s]+@[^"\s]+)"', shots)
+    assert emails
+    for e in emails:
+        local, domain = e.split("@")
+        assert domain == "example.com" and local in ("emily", "mike"), e
