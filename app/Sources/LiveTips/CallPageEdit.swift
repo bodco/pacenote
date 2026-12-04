@@ -162,11 +162,26 @@ final class CallPageSync: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: w)
     }
 
-    func run() {
+    /// PB-6 T4a: a gate check of this page is out (one at a time; a run asked meanwhile is covered by it).
+    private var gating = false
+
+    /// PB-6 T4a: `pass` comes only from NotionWriteGate; without it the sync asks the gate first and runs again with it.
+    func run(pass: NotionGatePass? = nil) {
         work?.cancel(); work = nil
         guard let url = notionURL else { state = .idle; return }
         guard !dirty.isEmpty else { return }
         if inFlight { state = .pending; return }      // 0.8.7.1: the running sync starts the next one when it ends
+        guard let pass, pass.covers(file) else {
+            if gating { return }
+            gating = true
+            NotionWriteGate.auto(file: file, what: "page edit sync") { [weak self] p, _ in
+                guard let self else { return }
+                self.gating = false
+                // a call deleted from Notion gets no edits; they stay here and the line shows nothing
+                if let p { self.run(pass: p) } else { self.state = .idle }
+            }
+            return
+        }
         let ids = dirty
         dirty = []
         inFlight = true

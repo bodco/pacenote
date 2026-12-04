@@ -586,7 +586,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     @objc func sendToNotion() {
         guard !CallEngine.shared.isRunning, CallEngine.shared.restoreLastCall(), let f = CallEngine.shared.lastFile else { return }
-        CallEngine.shared.writeToNotion(file: f)
+        // PB-6 T4a: the PM's own Send to Notion: a page deleted from Notion asks "Send it again?" first
+        MainActor.assumeIsolated { NotionWriteGate.manual(file: f, origin: .panel) { CallEngine.shared.writeToNotion(file: f) } }
     }
     @objc func openSetup() { MainActor.assumeIsolated { SetupWindow.show() } }
     @objc func exportDiagnostics() { MainActor.assumeIsolated { Diagnostics.export() } }

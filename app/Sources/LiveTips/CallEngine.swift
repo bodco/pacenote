@@ -919,10 +919,24 @@ final class CallEngine {
     /// --fill). Nothing when the call has no page yet: the page write itself then fills in what is there.
     /// PB-130: `page` (the recorded page id when CallHistory has no URL), `resumed` (a continued call: the transcript
     /// sub-page is replaced too; a gone page answers page_gone) and `done` (the second end's next step) are its additions.
-    @MainActor func fillNotionNotes(file: String, page: String? = nil, resumed: Bool? = nil, done: (@MainActor ([String: Any]) -> Void)? = nil) {
+    /// PB-6 T4a: `pass` comes only from NotionWriteGate; without it the fill asks the gate first and runs again with it.
+    @MainActor func fillNotionNotes(file: String, page: String? = nil, resumed: Bool? = nil, pass: NotionGatePass? = nil,
+                                    done: (@MainActor ([String: Any]) -> Void)? = nil) {
         let c = config
         guard let url = page ?? CallHistory.shared.records.first(where: { $0.file == file })?.notionURL, !url.isEmpty,
               !c.engine.python.isEmpty else { done?([:]); return }
+        guard let pass, pass.covers(file) else {
+            NotionWriteGate.auto(file: file, what: "notes fill") { [weak self] p, d in
+                guard let self else { done?([:]); return }
+                if let p { self.fillNotionNotes(file: file, page: page, resumed: resumed, pass: p, done: done); return }
+                // a page deleted for good, or a deleted call, is never filled: it leaves the launch queue (a pending or
+                // unreadable answer keeps it, so a cancelled deletion still gets its notes)
+                if d == .callDeleted { self.notionFillQueue.remove(file) }
+                if case .deleted = d { self.notionFillQueue.remove(file) }
+                done?(["ok": false, "code": "deleted"])
+            }
+            return
+        }
         if Self.notionFills.contains(file) {
             if let done {       // PB-130: the second end waits for the running fill, then runs its own
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
@@ -1160,87 +1174,92 @@ final class CallEngine {
             notionResult = L("notion.err.noDatabase"); notify(notionResult, level: .error, settingsTab: "notion"); skip(); return
         }
         guard !c.engine.sidecarPython.isEmpty, !c.engine.sidecarDir.isEmpty else { skip(); return }
-        rememberLastCall(file: file, ctx: ctx)
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: c.engine.sidecarPython)
-        let projectName = ((callRequest["project_dir"] as? String).map { ($0 as NSString).lastPathComponent }) ?? ""
-        var args: [String] = ["-m", "livetips_m0.wrapup_notion", "--md", file,
-                              "--lt", c.engine.python, (appRoot as NSString).appendingPathComponent("bin/lt"),
-                              "--model", c.models.analysis]   // 0.8.2: the "After the call" model
-        if proj != nil {
-            args += NotionTargets.projectArgs(c, proj)
-        } else {
-            args += ["--project-name", projectName]
-            if hasConfig { args += ["--project-config", projectConfig] }
-            // 0.8.8: a workspace call: its Workspace value (the workspace whose call folder holds the transcript)
-            let wsDir = (CallLayout.liveFolder(of: file) as NSString).deletingLastPathComponent
-            args += NotionTargets.workspaceArgs(c, ProjectRegistry.load(from: AppPaths.projects).workspaces.first { $0.root == wsDir }, kind: "meetings")
-        }
-        if !meetingsDB.isEmpty { args += ["--meetings-db", meetingsDB] }
-        if let r = renamed { args += ["--title", r] }
-        if let w = callRequest["scheduled_at"] as? String { args += ["--when", w] }   // the date and time set in Start call
-        // PB-127: the page is written at once, with no model request; notes still being written show a line that the
-        // notes fill in when they are ready (fillNotionNotes)
-        if notesComing { args += ["--notes", "pending"] }
-        if Thread.isMainThread { args += MainActor.assumeIsolated { Self.actionsArg(file) } }   // the call page's own task lines
-        p.arguments = args
-        p.currentDirectoryURL = URL(fileURLWithPath: c.engine.sidecarDir)
-        // PB-127 (review): no model request in this child, so it gets no AI keys, only the Notion token
-        var env = ProcessInfo.processInfo.environment
-        for k in ["CLAUDE_API", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "CLAUDE_WORKSPACE"] { env.removeValue(forKey: k) }
-        env["LT_AI_STAGE"] = "after_notion"
-        env["LT_CALL"] = CallTag.of(file)        // PB-127: the page reports the call's after-call model requests (ai_calls)
-        env["LT_AI_STATE"] = AIRoute.statePath   // the ledger it reads sits next to this file
-        env["NOTION_TOKEN"] = notionToken          // passed to the child only, never written or logged
-        env["PYTHONDONTWRITEBYTECODE"] = "1"
-        p.environment = env
-        let out = Pipe()
-        p.standardOutput = out
-        let log = FileHandle.forAppending(path: (appRoot as NSString).appendingPathComponent("logs/notion.log"))
-        p.standardError = log
-        notionResult = L("notion.writing")
-        p.terminationHandler = { [weak self] proc in
-            Self.notionWrites.remove(file)
-            let data = out.fileHandleForReading.readDataToEndOfFile()
-            log?.write(data)
-            let line = String(data: data, encoding: .utf8)?.split(separator: "\n").last.map(String.init) ?? ""
-            let d = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] ?? [:]
-            DispatchQueue.main.async {
-                guard let self = self else { done?(); return }
-                if let c = d["cost_usd"] as? Double, c > 0 {
-                    var lc = self.lastCall; lc["notes_usd"] = c; self.lastCall = lc
-                    SpendDays.add(c)
-                    MainActor.assumeIsolated { CallHistory.shared.addCost(file: file, c) }
-                }
-                if let page = CallDelete.notionCapture(d) {     // PB-6 T3: url, page id and created
-                    let url = page.url
-                    self.notionResult = url; UsageLog.log("notion_page_written")
-                    IntegrationIssues.shared.clear(.notion)      // PB-13: a written page is a good answer
-                    let ai = Self.aiCallsNote(d)
-                    if !ai.isEmpty { AppLog.app("notion: page written call=\(AppLog.stem(file))" + ai) }
-                    MainActor.assumeIsolated {
-                        CallHistory.shared.setNotion(file: file, capture: page)
-                        if (d["notes"] as? String) == "pending" {
-                            self.notionFillQueue.add(file)      // PB-127 (review 3): kept until a fill lands, across a relaunch
-                            // PB-127: the notes ended while the page was being written: fill them in now
-                            if !Self.notesInWork.contains(CallNotes.path(file)) { self.fillNotionNotes(file: file) }
-                        }
-                    }
-                    // 2026-11-10 (owner): no modal on success; it stole focus after every call. The link is on the call page.
-                } else {
-                    self.notionFailed((d["error"] as? String) ?? "", file: file)
-                    let code = Analytics.errorCode(message: (d["error"] as? String) ?? "")      // S5: the code, never the text
-                    AnalyticsTracker.onMain { AnalyticsTracker.shared.error("notion", code, provider: "notion") }
-                }
-                done?()
+        // PB-6 T4a: a call deleted from Notion (or whose deletion runs or failed, or whose files were deleted) gets no
+        // page; the notes above are local and still written
+        NotionWriteGate.auto(file: file, what: "page write") { [weak self] pass, _ in
+            guard let self, pass != nil else { skip(); return }
+            rememberLastCall(file: file, ctx: ctx)
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: c.engine.sidecarPython)
+            let projectName = ((callRequest["project_dir"] as? String).map { ($0 as NSString).lastPathComponent }) ?? ""
+            var args: [String] = ["-m", "livetips_m0.wrapup_notion", "--md", file,
+                                  "--lt", c.engine.python, (appRoot as NSString).appendingPathComponent("bin/lt"),
+                                  "--model", c.models.analysis]   // 0.8.2: the "After the call" model
+            if proj != nil {
+                args += NotionTargets.projectArgs(c, proj)
+            } else {
+                args += ["--project-name", projectName]
+                if hasConfig { args += ["--project-config", projectConfig] }
+                // 0.8.8: a workspace call: its Workspace value (the workspace whose call folder holds the transcript)
+                let wsDir = (CallLayout.liveFolder(of: file) as NSString).deletingLastPathComponent
+                args += NotionTargets.workspaceArgs(c, ProjectRegistry.load(from: AppPaths.projects).workspaces.first { $0.root == wsDir }, kind: "meetings")
             }
-        }
-        Self.notionWrites.insert(file)
-        do { try p.run() } catch {
-            Self.notionWrites.remove(file)
-            notionResult = L("notion.err.start", ["why": error.localizedDescription])
-            notify(notionResult, level: .error, retry: { [weak self] in self?.writeToNotion(file: file) })
-            skip()
+            if !meetingsDB.isEmpty { args += ["--meetings-db", meetingsDB] }
+            if let r = renamed { args += ["--title", r] }
+            if let w = callRequest["scheduled_at"] as? String { args += ["--when", w] }   // the date and time set in Start call
+            // PB-127: the page is written at once, with no model request; notes still being written show a line that the
+            // notes fill in when they are ready (fillNotionNotes)
+            if notesComing { args += ["--notes", "pending"] }
+            if Thread.isMainThread { args += MainActor.assumeIsolated { Self.actionsArg(file) } }   // the call page's own task lines
+            p.arguments = args
+            p.currentDirectoryURL = URL(fileURLWithPath: c.engine.sidecarDir)
+            // PB-127 (review): no model request in this child, so it gets no AI keys, only the Notion token
+            var env = ProcessInfo.processInfo.environment
+            for k in ["CLAUDE_API", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "CLAUDE_WORKSPACE"] { env.removeValue(forKey: k) }
+            env["LT_AI_STAGE"] = "after_notion"
+            env["LT_CALL"] = CallTag.of(file)        // PB-127: the page reports the call's after-call model requests (ai_calls)
+            env["LT_AI_STATE"] = AIRoute.statePath   // the ledger it reads sits next to this file
+            env["NOTION_TOKEN"] = notionToken          // passed to the child only, never written or logged
+            env["PYTHONDONTWRITEBYTECODE"] = "1"
+            p.environment = env
+            let out = Pipe()
+            p.standardOutput = out
+            let log = FileHandle.forAppending(path: (appRoot as NSString).appendingPathComponent("logs/notion.log"))
+            p.standardError = log
+            notionResult = L("notion.writing")
+            p.terminationHandler = { [weak self] proc in
+                Self.notionWrites.remove(file)
+                let data = out.fileHandleForReading.readDataToEndOfFile()
+                log?.write(data)
+                let line = String(data: data, encoding: .utf8)?.split(separator: "\n").last.map(String.init) ?? ""
+                let d = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] ?? [:]
+                DispatchQueue.main.async {
+                    guard let self = self else { done?(); return }
+                    if let c = d["cost_usd"] as? Double, c > 0 {
+                        var lc = self.lastCall; lc["notes_usd"] = c; self.lastCall = lc
+                        SpendDays.add(c)
+                        MainActor.assumeIsolated { CallHistory.shared.addCost(file: file, c) }
+                    }
+                    if let page = CallDelete.notionCapture(d) {     // PB-6 T3: url, page id and created
+                        let url = page.url
+                        self.notionResult = url; UsageLog.log("notion_page_written")
+                        IntegrationIssues.shared.clear(.notion)      // PB-13: a written page is a good answer
+                        let ai = Self.aiCallsNote(d)
+                        if !ai.isEmpty { AppLog.app("notion: page written call=\(AppLog.stem(file))" + ai) }
+                        MainActor.assumeIsolated {
+                            CallHistory.shared.setNotion(file: file, capture: page)
+                            if (d["notes"] as? String) == "pending" {
+                                self.notionFillQueue.add(file)      // PB-127 (review 3): kept until a fill lands, across a relaunch
+                                // PB-127: the notes ended while the page was being written: fill them in now
+                                if !Self.notesInWork.contains(CallNotes.path(file)) { self.fillNotionNotes(file: file) }
+                            }
+                        }
+                        // 2026-11-10 (owner): no modal on success; it stole focus after every call. The link is on the call page.
+                    } else {
+                        self.notionFailed((d["error"] as? String) ?? "", file: file)
+                        let code = Analytics.errorCode(message: (d["error"] as? String) ?? "")      // S5: the code, never the text
+                        AnalyticsTracker.onMain { AnalyticsTracker.shared.error("notion", code, provider: "notion") }
+                    }
+                    done?()
+                }
+            }
+            Self.notionWrites.insert(file)
+            do { try p.run() } catch {
+                Self.notionWrites.remove(file)
+                notionResult = L("notion.err.start", ["why": error.localizedDescription])
+                notify(notionResult, level: .error, retry: { [weak self] in self?.retryNotionPage(file: file) })
+                skip()
+            }
         }
     }
 
@@ -1253,8 +1272,17 @@ final class CallEngine {
         notionResult = L(k == .tooShort ? "notion.tooShort" : "notion.err." + k.rawValue)
         switch k.fix {
         case .settings: notify(notionResult, level: k.level, settingsTab: "notion")
-        case .retry: notify(notionResult, level: k.level, retry: { [weak self] in self?.writeToNotion(file: file) })
+        case .retry: notify(notionResult, level: k.level, retry: { [weak self] in self?.retryNotionPage(file: file) })
         case .none: notify(notionResult, level: k.level)
+        }
+    }
+
+    /// PB-6 T4a: Retry on a failed page write is the PM's click: a page deleted from Notion since asks "Send it again?".
+    func retryNotionPage(file: String) {
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                NotionWriteGate.manual(file: file, origin: .window) { [weak self] in self?.writeToNotion(file: file) }
+            }
         }
     }
 

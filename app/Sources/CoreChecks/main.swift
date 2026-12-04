@@ -7929,7 +7929,7 @@ func regenerateLaunchPB64() async {
     let resolved = py.range(of: "let launcher = RegenerateLaunch.resolve(launcher)"), token = py.range(of: "NotionAuth.ensureFresh")
     expect(resolved != nil && token != nil && resolved!.lowerBound < token!.lowerBound,
            "outlang launch: PyTool.run takes the task's launcher before the Notion token check")
-    expect(ol.contains("RegenerateLaunch.$scoped.withValue(self.launcher, operation: { await self.rewriteNotionPage(page: page) })"),
+    expect(ol.contains("RegenerateLaunch.$scoped.withValue(self.launcher, operation: { await self.rewriteNotionPage(page: page, pass: pass) })"),
            "outlang launch: Regenerate's Notion page write runs with its launcher")
 }
 await regenerateLaunchPB64()
@@ -8989,5 +8989,6 @@ variantPB23()
 callDeleteSelectionPB6()
 callDeleteRunPB6()
 callDeleteNotionKindPB6()
+callDeleteGatePB6()
 print("core checks: \(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)
