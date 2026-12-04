@@ -166,3 +166,58 @@ extension PN {
         public static let x6: CGFloat = 24
     }
 }
+
+// Classic from design/themes/_classic.js (PB-160).
+extension PNTheme {
+    public static let classicLight = PNTheme(
+        style: .classic, dark: false,
+        bg: 0xF5F5F7, surface: 0xFFFFFF, surface2: 0xEEEEF1, frame: 0xC7C7CC,
+        ink: 0x1D1D1F, ink2: 0x3A3A3C, ink3: 0x6E6E73,
+        rule: 0xE5E5EA, ruleStrong: 0xC7C7CC, field: 0x86868B, focus: 0xFFFFFF,
+        accent: 0x0A6CFF, onAccent: 0xFFFFFF, actEdge: 0x0A6CFF, link: 0x0A6CFF,
+        hlBg: nil, hlFg: 0x1D1D1F,
+        markBg: nil, markFg: 0x1D1D1F, markDot: 0x0A6CFF, spDot: 0x0A6CFF,
+        ready: 0x15803D, readyText: 0x15803D,
+        // "not ready": light = text in ink on an orange plate, dark = orange text without a plate (Tokens r3, notready-plate)
+        notready: 0xE8590C, notreadyText: 0x1D1D1F, nrBg: 0xE8590C,
+        rec: 0xFF3B30, recText: 0xD70015,
+        answer: 0x0058B0, docs: 0x7D3C9E, edge: 0xFFFFFF,
+        turn: 0x1A7431, onMe: 0x9A4600, danger: 0xC4000F, pending: 0xE8590C, pendingFill: 0xFF8A00,
+        caps: false, radiusButton: 7, radiusCard: 14, ruleHeavy: 1, statusSquare: false,
+        display: .system, text: .system, mono: .system,
+        bSize: 14, bigBtn: 16, tabSize: 15, secSize: 13, titleSize: 26, bigNum: 72,
+        bTrack: 0, secTrack: 0, lblTrack: 0, dTrack: 0,
+        ringSteps: nil, drawSteps: nil, barSteps: nil, barRound: true,
+        panelBg: 0xEEEEF1, panelInk: 0x1D1D1F, panelInk2: 0x3A3A3C, panelRule: PNRGBA(0xE5E5EA, 1), panelDecor: 0xE5E5EA,
+        glassBorder: PNRGBA(0xC7C7CC, 1), glassTop: PNRGBA(0xFFFFFF, 1), glassBottom: PNRGBA(0xFFFFFF, 1),
+        tileBg: PNRGBA(0xEEEEF1, 1), tileInk: 0x0A6CFF, darkFieldBg: 0xEEEEF1, placeholder: 0x6E6E73,
+        chipShadow: nil, popShadow: nil,
+        radiusGlass: 14, radiusChip: 10, radiusSegment: 6, radiusField: 6, radiusTile: 6, radiusCheckbox: 4, radiusWindow: 10,
+        border: 1, hairline: 1)
+
+    public static let classicDark = PNTheme(
+        style: .classic, dark: true,
+        bg: 0x1E1E20, surface: 0x2C2C2E, surface2: 0x3A3A3C, frame: 0x48484A,
+        ink: 0xF5F5F7, ink2: 0xC7C7CC, ink3: 0x98989D,
+        rule: 0x3A3A3C, ruleStrong: 0x636366, field: 0x636366, focus: 0x2C2C2E,
+        accent: 0x0A6CFF, onAccent: 0xFFFFFF, actEdge: 0x0A6CFF, link: 0x4D9DFF,
+        hlBg: nil, hlFg: 0xF5F5F7,
+        markBg: nil, markFg: 0xF5F5F7, markDot: 0x4D9DFF, spDot: 0x4D9DFF,
+        ready: 0x4CD964, readyText: 0x4CD964,
+        // "not ready": light = text in ink on an orange plate, dark = orange text without a plate (Tokens r3, notready-plate)
+        notready: 0xFFB340, notreadyText: 0xFFB340, nrBg: nil,
+        rec: 0xFF453A, recText: 0xFF6961,
+        answer: 0x64B5FF, docs: 0xD29BF5, edge: 0x1E1E20,
+        turn: 0x4CD964, onMe: 0xFFB340, danger: 0xFF6961, pending: 0xFFA940, pendingFill: 0xFFA826,
+        caps: false, radiusButton: 7, radiusCard: 14, ruleHeavy: 1, statusSquare: false,
+        display: .system, text: .system, mono: .system,
+        bSize: 14, bigBtn: 16, tabSize: 15, secSize: 13, titleSize: 26, bigNum: 72,
+        bTrack: 0, secTrack: 0, lblTrack: 0, dTrack: 0,
+        ringSteps: nil, drawSteps: nil, barSteps: nil, barRound: true,
+        panelBg: 0x3A3A3C, panelInk: 0xF5F5F7, panelInk2: 0xC7C7CC, panelRule: PNRGBA(0x3A3A3C, 1), panelDecor: 0x3A3A3C,
+        glassBorder: PNRGBA(0x48484A, 1), glassTop: PNRGBA(0x2C2C2E, 1), glassBottom: PNRGBA(0x2C2C2E, 1),
+        tileBg: PNRGBA(0x3A3A3C, 1), tileInk: 0x4D9DFF, darkFieldBg: 0x3A3A3C, placeholder: 0x98989D,
+        chipShadow: nil, popShadow: nil,
+        radiusGlass: 14, radiusChip: 10, radiusSegment: 6, radiusField: 6, radiusTile: 6, radiusCheckbox: 4, radiusWindow: 10,
+        border: 1, hairline: 1)
+}

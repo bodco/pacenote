@@ -429,7 +429,7 @@ def main():
         sys.exit(2)
     for p, new in files:
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(new)
+        p.write_bytes(new.encode())  # LF on every platform (write_text gives CRLF on Windows)
     print("wrote " + ", ".join(str(p.relative_to(REPO)) for p, _ in files) + f" from {THEMES_DIR.relative_to(REPO)}")
 
 
