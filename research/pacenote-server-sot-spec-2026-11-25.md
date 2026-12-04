@@ -27,11 +27,13 @@ owner decisions and the addendum were applied to the text of the first version.
 re-verified** on 04.12 (main has moved to `c31c8b6`; the citations that were re-read on `c31c8b6` are marked "(04.12)").
 The build task re-runs the greps of 2.4 and of the section 10 acceptance step on its own base before it edits anything.
 
-Not verified: current Hetzner Object Storage and Cloud prices (every price below is an unverified example and a named
-parameter; the source to read is the Hetzner Object Storage price page, `https://www.hetzner.com/storage/object-storage/`,
-which **could not be read in this step: no web access**; section 9 shows the traffic between locations in both cases),
-whether Hetzner offers all three locations, object lock and versioning in the owner's project today,
-whether the base price is charged once or per bucket, whether Hetzner returns or checks a content checksum on upload
+Not verified: current Hetzner Object Storage and Cloud prices. **The spec gives no money figures**: every price is a
+named parameter (`P_base`, `T_inc`, `P_tb`, `E_inc`, `P_egress`, `P_cx23`, `P_8gb`, `P_ipv4`, section 9.1) and every cost is a
+formula over the volumes in GB and TB, which come from code-pinned recording sizes. The source to read is the Hetzner
+Object Storage price page, `https://www.hetzner.com/storage/object-storage/`, which **could not be read in this step
+(no web access)**; the build task fills the parameters with the date it read them. Section 9 shows the traffic between
+locations in both cases. Also not verified: whether Hetzner offers all three locations, object lock and versioning in
+the owner's project today, whether the base price is charged once or per bucket (9.1 gives both cases), whether Hetzner returns or checks a content checksum on upload
 (S3 `x-amz-checksum-*`) and how presigned multipart upload behaves for multi-GB recordings, the real call hours of a
 sales rep (the only grounded number is about 95 calls a month for one heavy user, ADR section 15), the size of the
 project folders of real users (placeholder `F`, section 9), the size and query speed of a project's evidence graph in
@@ -88,7 +90,8 @@ Postgres (not measured), and PB-29 (PWA) scope (postponed, see 1).
   team (decision 13).
 - **Cost.** Text is tiny (about 50 MB per heavy user per month). Recordings dominate (about 0.57 GB per hour of
   standard video) and are kept 90 days by default (decision 11): for 50 users who record every call about 3.4 TB at
-  steady state, an example EUR 34 a month of storage with the backup copy (section 9, unverified prices).
+  steady state, about 7.1 TB stored with text and the backup copy. Section 9 gives the cost as formulas over named price parameters
+  (prices not verified, no money figures in this spec).
 
 ## 1. Problem and goals
 
@@ -392,7 +395,7 @@ New Postgres table `objects` (RLS like `calls`, ADR 7.3):
 | wrapped_key, key_version | the object's data key, wrapped (section 3) |
 | bucket, created_at, deleted_at, expires_at | `expires_at` is set for recordings by the retention rule (9.4) |
 | visibility_class | `owner_only`, `call` (follows the call: lead policy, 3.2), `project_member` (3.2) |
-| origin | `pacenote` (a file Pacenote created: call files, register, graph file) or `own` (the person's own folder file). Only `pacenote` objects may ever be removed from the Mac (M2, 4.6) or overwritten in the M3 copy (1A.4); `own` files never are. **How an existing file gets its origin** (an M1 folder has no record of who wrote what): `pacenote` only when its path and suffix are in the known call layout (`VISIBLE_CALL`, `VISIBLE_PREP` and the sidecar suffixes of `recorder/src/call_layout.py`, the same list the suffix test of 2.4 keeps complete, plus `video/` recordings with a `.recording.json`, `live/commitments.jsonl`, `live/lessons.md`, `live/sources/`, `live/google/`, `.work/`); **anything unknown is `own`**. A file written later by Pacenote is `pacenote` by construction |
+| origin | `pacenote` (a file Pacenote created: call files, register, graph file) or `own` (the person's own folder file). Only `pacenote` objects may ever be removed from the Mac (M2, 4.6) or overwritten in the M3 copy (1A.4); `own` files never are. **How an existing file gets its origin** (an M1 folder has no record of who wrote what): `pacenote` only when its path and suffix are in the known call layout (`VISIBLE_CALL`, `VISIBLE_PREP` and the sidecar suffixes of `recorder/src/call_layout.py`, the same list the suffix test of 2.4 keeps complete, plus `video/` recordings with a `.recording.json`, `live/commitments.jsonl`, `live/lessons.md`, and inside `live/sources/`, `live/google/` and `.work/` **only the file names Pacenote's code writes there**: in `live/sources/` the browser capture pairs `<slug>-<YYYYMMDD>-<HHMMSS>.html` and `.txt` (`CaptureFiles.base` and `CaptureFiles.folder`, `app/Sources/LiveTipsCore/BrowserCapture.swift:244` and `:228`, pinned by `app/Sources/CoreChecks/main.swift:3090` and `:3103`, read on `4f63e6c`), in `live/google/` and `.work/` the names of their writers, which the build task greps and pins in the classifier test before it edits anything); **anything unknown is `own`, including a file the person put into one of those Pacenote folders**. A file written later by Pacenote is `pacenote` by construction. `origin` governs only removal and overwrite on the Mac; `visibility_class` follows the path (2.1, 3.2), so every file under `live/sources/`, `live/google/` and `.work/` stays `owner_only` whatever its origin |
 
 `call_assets` (ADR 6.2) keeps its Drive links for history; a new `kind = server_object` row points to `objects`.
 
@@ -930,9 +933,10 @@ of the new app only for projects that are already in M2 or M3 (8.2); projects in
 
 All of it before the release, on staging buckets and synthetic data (no real calls): the archive and suffix tests (2.4); a
 kill of the app at every step of the upload and resume; an injected checksum mismatch; a test that the wipe never touches a
-`pending` file; a migrated recording older than the retention; a cloud-synced folder that must not be deleted from; a
-the origin classifier on a fixture folder (known call-layout files are `pacenote`, a document named like a call file
-but outside the layout and every unknown file are `own`); a folder with the person's own files that must be
+`pending` file; a migrated recording older than the retention; a cloud-synced folder that must not be deleted from; the
+origin classifier on a fixture folder (known call-layout files are `pacenote`, a document named like a call file
+but outside the layout and every unknown file are `own`, and a file of the person's own put into `live/sources/`,
+`live/google/` or `.work/` is `own` and is still on the Mac, byte-identical, after M1 > M2); a folder with the person's own files that must be
 byte-identical after every switch (M1 > M2, M1 > M3, M2 > M3, M3 > M2,
 M2 > M1, M3 > M1); an M3 copy file changed, deleted and renamed by another process; the default and a custom exclusion
 (an excluded file never reaches the bucket, the index or a search); a switch back to M1 killed at every step; the
@@ -953,57 +957,69 @@ owner's OK. Then the owner's own first run is the release.
 | Share of calls recorded with video, `r` | 0, 0.5, 1 | scenario |
 | Recording retention `R` | 90 days (default, decision 11) | decision 11; an organization can raise it |
 | Project folder files per user, `F` | **placeholder 2 GB**, one-time plus growth | **not measured**; the dry run (8.2) reports the owner's real number first |
-| `P_base`: Object Storage base price per month, including 1 TB stored and 1 TB egress | example EUR 4.99 | **unverified**: to be read from `https://www.hetzner.com/storage/object-storage/`; not read in this step (no web access) |
-| `P_tb`: each extra TB stored per month | example EUR 5 | **unverified**, same page |
-| `P_egress`: each extra TB of egress | example EUR 1 | **unverified**, same page |
-| Backup bucket in a second location | a second base price | same unverified prices |
+| `P_base`: Object Storage base price per month | **not set** | **unverified**: to be read from `https://www.hetzner.com/storage/object-storage/`; not read in this step (no web access) |
+| `T_inc`: TB stored included in `P_base` | **not set** | **unverified**, same page |
+| `P_tb`: each extra TB stored per month | **not set** | **unverified**, same page |
+| `E_inc`: TB of egress included per month | **not set** | **unverified**, same page |
+| `P_egress`: each extra TB of egress | **not set** | **unverified**, same page |
+| Whether `P_base` and `T_inc` apply once per account or per bucket | both cases below | **unverified**, same page |
+| `P_cx23`, `P_8gb`, `P_ipv4`: API server today (CX23), the 8 GB step (9.3) and its IPv4, per month | **not set** | **unverified**: Hetzner Cloud price page |
 
 Only projects in M2 and M3 cost storage; a project in M1 costs nothing new. The numbers below assume every project is
-in M2 or M3. The build task reads the price page and the Hetzner rule for traffic between locations, writes the date it
-read them next to each price, and recomputes 9.2 and 9.3. At the example prices storage is the larger part of the total
-only in the 50-user video scenarios (9.3), and even there about EUR 1 per user a month; a price several times higher
-would change the totals but not the design. Both traffic cases are computed below.
+in M2 or M3. **No money figure is given in this spec**: the volumes come from code (recording sizes) and estimates
+(`H`, `F`), the prices are the parameters above. The build task reads the price pages and the Hetzner rule for traffic
+between locations, writes each value with the date it read it, and evaluates the formulas of 9.2 and 9.3; if the result
+makes storage a large share of the plan price, that is an input to the quota numbers of 9.4, not to the design. Both
+traffic cases are computed below.
 
 Stored: text and project files grow without limit; recordings reach a steady state of about `R/30` months of growth.
-Monthly storage cost: `2 x (P_base + max(0, TB - 1) x P_tb)` (content and media with their backup copy). This assumes the
-base price is charged once per account group of buckets (not verified). Replaced revisions (30 days) are text only and
+Monthly storage cost, with the three production buckets of 2.2: `pn-prod-content` holds `TB_c` (text and files),
+`pn-prod-media` holds `TB_m` (recordings), `pn-prod-backup` holds a copy of both, so the total stored is
+`2 x (TB_c + TB_m)`:
+
+- **Base price once per account** (included volume pooled): `P_base + max(0, 2 x (TB_c + TB_m) - T_inc) x P_tb`.
+- **Base price per bucket** (included volume per bucket):
+  `3 x P_base + (max(0, TB_c - T_inc) + max(0, TB_m - T_inc) + max(0, TB_c + TB_m - T_inc)) x P_tb`. Replaced revisions (30 days) are text only and
 negligible. The graph and the index live in Postgres (disk, not Object Storage); their size is **not measured** (the
 estimate comes from the build task's staging data, S3).
 
-### 9.2 Results (H = 40, standard H.264, unverified example prices, recordings kept 90 days)
+### 9.2 Results (H = 40, standard H.264, recordings kept 90 days, prices as parameters)
 
-| Scenario | Growth per month | Recordings at steady state | Storage cost per month (with backup copy) |
+| Scenario | Growth per month | Recordings at steady state (`TB_m`) | Stored in total with the backup copy |
 |---|---|---|---|
-| 5 users, sound only for every call | about 6 GB | about 18 GB | about EUR 10 (two base prices) |
-| 5 users, video for every call | about 114 GB | about 340 GB | about EUR 10 |
-| 50 users, text only (12 months: about 29 GB, plus `F`: about 100 GB) | about 2.4 GB | none | about EUR 10 |
-| 50 users, video for half the calls | about 570 GB | about 1.7 TB | about EUR 17 |
-| 50 users, video for every call | about 1.1 TB | about 3.4 TB | about EUR 34 |
-| 50 users, video for every call, organization raised retention to 365 days (sensitivity) | about 1.1 TB | about 13.7 TB | about EUR 137 |
+| 5 users, sound only for every call | about 6 GB | about 18 GB | about 0.06 TB |
+| 5 users, video for every call | about 114 GB | about 340 GB | about 0.7 TB |
+| 50 users, text only (12 months: about 29 GB, plus `F`: about 100 GB) | about 2.4 GB | none | about 0.26 TB |
+| 50 users, video for half the calls | about 570 GB | about 1.7 TB | about 3.7 TB |
+| 50 users, video for every call | about 1.1 TB | about 3.4 TB | about 7.1 TB |
+| 50 users, video for every call, organization raised retention to 365 days (sensitivity) | about 1.1 TB | about 13.7 TB | about 27.7 TB |
 
-With H = 20 every number halves. Text and project files add about 30 GB a year for 50 users plus `F`, far below the
-included 1 TB.
+`TB_c` (text and files) is about 0.13 TB for 50 users after 12 months (29 GB plus the `F` placeholder) and about
+0.01 TB for 5 users; the totals above are `2 x (TB_c + TB_m)`, rounded. The cost of each row is the formula above with
+these volumes. The volumes are what the design is checked against: they grow linearly with users, `H`, `r` and `R`,
+and recordings dominate.
 
-Egress and transfer:
+With H = 20 every number halves. Text and project files add about 30 GB a year for 50 users plus `F`, small
+next to recordings.
+
+Egress and transfer. Monthly egress cost: `max(0, E - E_inc) x P_egress`, where `E` is the egress volume in TB.
 
 - The nightly copy to `pn-prod-backup` is incremental: about one month's growth a month, about 1.1 TB at 50 users with
   video for every call. Whether traffic between two Hetzner locations counts as egress is not verified, so both cases:
-  - **It does not count**: egress is only downloads (below), far under the included 1 TB; extra cost EUR 0.
-  - **It counts**: about 1.1 TB of copy plus about 0.1 TB of downloads is about 1.2 TB a month; with the included 1 TB
-    about 0.2 TB extra, about EUR 0.2 a month; even with no included egress at all, about EUR 1.2 a month at `P_egress`.
-    5 users with video: about 0.11 TB, inside the included 1 TB.
-  Without M3 the traffic is at most about EUR 1 a month at the example prices.
+  - **It does not count**: `E` is only downloads (below), about 0.1 TB a month at 50 users with video.
+  - **It counts**: about 1.1 TB of copy plus about 0.1 TB of downloads, `E` is about 1.2 TB a month.
+    5 users with video: `E` is about 0.11 TB.
 - **M3 and switches add full-copy downloads.** Creating an M3 copy (M2 > M3, a second Mac in M3) or a switch to M1
   downloads the person's whole project once, recordings included: up to about 70 GB for a heavy user with video and the
   90-day rule, about 1 GB without recordings. Afterwards an M3 copy only takes each new or changed object once, which is
   about the user's monthly growth (up to about 23 GB a month for a heavy user with video). Example, 50 users all in M3
   with video for every call: about 1.1 TB a month of copy downloads, the same size as the backup copy; worst case (it
-  and the backup both count, no included egress) about 2.3 TB, about EUR 2.3 a month at `P_egress`; a one-time wave of
-  50 new M3 copies adds about 3.5 TB, about EUR 3.5 once.
+  and the backup both count) `E` is about 2.3 TB a month; a one-time wave of 50 new M3 copies adds about 3.5 TB of
+  egress once.
 - **Preparation and calls download text only** (a selection of tens of MB at most, `prep_max_mb`, and the graph slice),
   so they add little egress. A recording downloads only when a lead or the owner watches it or on Export (a year of video
   for a heavy user is about 270 GB without the 90-day rule; with it at most about 70 GB).
-- The migration uploads (ingress is free) and creates no egress.
+- The migration uploads (ingress; that it is free is not verified, same price page) and creates no egress.
 
 ### 9.3 Compute
 
@@ -1012,8 +1028,11 @@ Egress and transfer:
   is new load. The load is not measured; the build task measures index time per MB and query time on staging.
 - 50 users: plan the 8 GB step when the team plan has more than about 20 active seats, and measure the same things
   before the switch. Server-side embeddings and AI are not planned, so no GPU or large machine is needed.
-- Rough total, 50 users, video for every call, 90-day retention, 8 GB server: about EUR 45 to 60 a month before VAT
-  (unverified; storage about EUR 34 plus the server and IPv4), about EUR 1 per user. For 5 users about EUR 16 to 20.
+- Monthly total before VAT: storage (9.1 formula, 9.2 volumes) plus egress (above) plus the server and its IPv4; per
+  user, divide by the number of users. For 50 users with video for every call and 90-day retention: storage with
+  `TB_c` about 0.13 and `TB_m` about 3.4, plus `max(0, E - E_inc) x P_egress` with `E` between about 0.1 and 2.3 TB
+  (traffic cases above), plus `P_8gb + P_ipv4`. For 5 users: storage with the 5-user volumes plus `P_cx23 + P_ipv4`.
+  The build task evaluates both with the prices it reads.
 
 ### 9.4 Quotas, retention and the staff console (decisions 11 and 16)
 
@@ -1030,8 +1049,8 @@ staff change them in the console without a release:
 
 Reasoning: a typical user records about 20 hours a month, so 90 days is about 60 hours stored, and Solo gets 80 so that
 a typical person who records every call is not blocked by the default; a heavy user records about 40 hours a month (about
-120 hours stored), and Team gets 150. 80 hours of standard H.264 is about 46 GB, a few cents a month at the example
-prices. Text is about 0.6 GB a year plus project files (`F`, after exclusions). Excluded files and M1 projects do not
+120 hours stored), and Team gets 150. 80 hours of standard H.264 is about 46 GB (about 0.05 TB per Solo user, priced at
+`P_tb` per TB once the total passes `T_inc`). Text is about 0.6 GB a year plus project files (`F`, after exclusions). Excluded files and M1 projects do not
 count.
 
 - **What counts.** Text and files: the current revision of every object of kind other than `recording` and
@@ -1105,9 +1124,11 @@ line differs by mode:
   - "Participants' email addresses are never sent." Replace with: "Participants' email addresses are sent only inside
     the call's files, as they are, encrypted, visible to the people who may open those files" (decision 17(a)).
   - "Sync to Pacenote server (Settings > Projects > the project's menu; off by default)" and "Signing in alone sends
-    nothing from your calls: calls go to the server only for projects where you turned Sync on." Replace with: "Your
-    calls and project files go to the Pacenote server; there is no switch to leave a call out. A call marked private is
-    stored but only you can open it." (The sync toggle and `Don't sync this call` are removed from the app, decision 3.)
+    nothing from your calls: calls go to the server only for projects where you turned Sync on." Replace with: "For a
+    project kept on the Pacenote server, its calls and project files go to the server, except the files you exclude;
+    there is no switch to leave a single call out. A project kept on this Mac only sends nothing new. A call marked
+    private is stored but only you can open it." (The sync toggle and `Don't sync this call` are removed for M2 and M3,
+    decision 3; for M1 see the mode list above.)
   - "The server and its backups are in the EU (Hetzner, Finland)": replace with "in the EU (Hetzner, Finland, with backups
     in Germany)" (the backup bucket is in a second location, 2.2).
   - Deletion. Today: "deleting all your data: your content key is destroyed at once and the rest is removed within 30
@@ -1177,28 +1198,30 @@ TERMS.md (`TERMS.md:12`):
   folder layout).
 
 Docs and README lines to update in the same release (EN and UK together; line numbers of 25.11 except where marked 04.12;
-**not re-verified**, the build task re-runs the grep first):
+**not re-verified**, the build task re-runs the grep first). The Change column describes a project kept on the server
+(M2, and M3 plus its read-only copy); for a project in M1 the "Today" text stays true and the new text says so by mode,
+as in the modes paragraph above:
 
 | EN | UK | Today | Change |
 |---|---|---|---|
 | `README.md:7-8` | `README.uk.md:7-8` | "Audio is transcribed on the Mac and never leaves it" | audio is transcribed on the Mac and never sent to an AI; a recording you turn on is kept on the Pacenote server, encrypted |
 | `README.md:44` | `README.uk.md:44` | "saved on your Mac for watching a call again" and "Upload to your own Google Drive by a click or after every call, to share it." | kept with the call on the Pacenote server, encrypted, 90 days by default, and opened from there; Drive stays optional (off by default) for sharing |
 | `README.md:111` | `README.uk.md:112` | "your audio stays on your Mac (a call recording, if you turn it on, too, unless you upload it to your own Google Drive)" | audio is never sent to an AI; a recording goes to the Pacenote server encrypted, and to Drive if you upload it |
-| `docs/en/live-tips.md:2879` | `docs/uk/live-tips.md:2896` | "Audio and transcripts stay on your Mac." | transcripts and recordings go to the Pacenote server encrypted; the Mac keeps nothing permanently; voice prints stay on the Mac |
+| `docs/en/live-tips.md:2879` | `docs/uk/live-tips.md:2896` | "Audio and transcripts stay on your Mac." | for a project kept on the server, transcripts and recordings go to the Pacenote server encrypted; in M2 the Mac keeps nothing permanently, in M3 it keeps a read-only copy, in M1 everything stays on the Mac as today; voice prints stay on the Mac |
 | `docs/en/live-tips.md:2300` | `docs/uk/live-tips.md:2322` | "The recording stays on the Mac" | the recording is on the Mac until the server confirms it, then only on the server |
 | `docs/en/live-tips.md:2612-2613` | `docs/uk/live-tips.md:2631-2632` | see "Researched pages" above | as above (decision 18) |
 | `docs/en/live-tips.md:2990` (04.12) | `docs/uk/live-tips.md` (same section) | "call sync does not send it at all (not its text, pasted text, ..." | the Verbatim block is uploaded with the sheet (decision 15) |
-| `docs/en/live-tips.md:3706` (04.12) | `docs/uk/live-tips.md` (same section) | "With a saved session Pacenote works offline as before; a first launch without a network says so" | offline mode is dropped (decision 7): preparation needs the server; a call still records and the files wait on the Mac |
+| `docs/en/live-tips.md:3706` (04.12) | `docs/uk/live-tips.md` (same section) | "With a saved session Pacenote works offline as before; a first launch without a network says so" | offline mode is dropped for M2 and M3 (decision 7): preparation needs the server; a call still records and the files wait on the Mac; M1 keeps today's offline behavior |
 | `docs/en/live-tips.md:4041` (04.12) | `docs/uk/live-tips.md` (same section) | "Offline nothing is taken away. Without a connection the last plan info stays ..." | re-read by the build task against the new offline behavior (4.3) |
 | `docs/en/live-tips.md:2909` | `docs/uk/live-tips.md:2925` | "Participants' names are not sent yet, their emails never." | as the PRIVACY lines above (decision 17) |
 | `docs/team/README.md:5-7` | `docs/team/README.uk.md:5-7` | "in Stage 1 transcripts stay with the person (on the Mac and, if they choose, in their Google Drive)" | transcripts go to the server, encrypted |
 | `docs/team/README.md:14` | `docs/team/README.uk.md:15` | "Recording, speech recognition, live tips and voice prints stay on each person's Mac." | speech recognition, live tips during the call and voice prints stay on the Mac; recordings and the tips text after the call go to the server, encrypted |
 | `docs/team/README.md:67-68` (04.12) | `docs/team/README.uk.md` (same section) | "Each Mac runs Google Drive for desktop with the team folders available offline" | Drive is no longer the team's store of calls; project files and transcripts are on the server |
 | `docs/team/README.md:77-79` | `docs/team/README.uk.md:79-81` | "Transcripts stay in the project's `live/` folder in Drive" | transcripts are on the Pacenote server; the Drive copy is optional |
-| `docs/team/README.md:130` | `docs/team/README.uk.md:133` | "The Mac stays the source of truth for its own calls; the server holds a copy." | the server is the single source of truth; the Mac holds a temporary workspace (section 12) |
+| `docs/team/README.md:130` | `docs/team/README.uk.md:133` | "The Mac stays the source of truth for its own calls; the server holds a copy." | for a project in M2 or M3 the server is the single source of truth (the Mac holds a temporary workspace, plus the read-only copy in M3); for a project in M1 the Mac stays the source of truth and nothing new goes to the server (section 12) |
 | `docs/team/README.md:17` | `docs/team/README.uk.md:18` | "Audio never leaves the Mac. That is the privacy promise" | audio never goes to an AI; recordings go to the team's server encrypted, by policy (decision 4) |
 | `docs/team/README.md:121-125` | `docs/team/README.uk.md:124-128` | table "What goes to the server, and what never does": audio **never**, video and transcript only the link, live tips never | audio and video: the recording, encrypted; transcript: yes, encrypted; live tips: the text in the owner-only `.work` archive; voice prints: still never |
-| `docs/en/live-tips.md` sync section | `docs/uk/live-tips.md` | the list of what call sync sends, the project Sync toggle, "Don't sync this call" | rewrite for always-on sync (decision 3) and add the files of section 2.1 |
+| `docs/en/live-tips.md` sync section | `docs/uk/live-tips.md` | the list of what call sync sends, the project Sync toggle, "Don't sync this call" | rewrite for the three modes: sync always on in M2 and M3 (decision 3), sync exclusions (1A.5), the files of section 2.1; M1 as the modes paragraph above |
 
 `docs/en/live-tips.md:1165` ("the voice library stays on the Mac") stays true.
 
@@ -1206,11 +1229,12 @@ Docs and README lines to update in the same release (EN and UK together; line nu
 in Settings and on the call page. They all change **in the switch release**, in `app/Resources/i18n/en.json` and
 `uk.json` (same keys), the tips window `app/Resources/tips/tips.js` (EN and UK tables) and the macOS permission text
 `app/Resources/InfoPlist/{en,uk}.lproj/InfoPlist.strings`. Keys and fragments are verbatim as of 25.11 (EN, then UK);
-the new wording follows PRIVACY above and is written EN and UK together.
+the new wording follows PRIVACY above and is written EN and UK together. As in the docs table, the Change column is
+the text for a project kept on the server; where a string can refer to a project in M1, it says so by mode.
 
 | Key | Today (EN / UK fragment) | Change |
 |---|---|---|
-| `gate.intro` (sign-in screen) | "Audio and transcripts stay on this Mac" / "Аудіо й транскрипти лишаються на цьому Маці" | audio is never sent to an AI; transcripts, the call's files, project files and recordings are kept on the server, encrypted; the Mac keeps nothing permanently |
+| `gate.intro` (sign-in screen) | "Audio and transcripts stay on this Mac" / "Аудіо й транскрипти лишаються на цьому Маці" | audio is never sent to an AI; for projects kept on the server, transcripts, the call's files, project files and recordings are kept there, encrypted; you choose per project: on this Mac only (M1, as today), on the server (M2, the Mac keeps nothing of Pacenote's data permanently) or on the server with a read-only copy in the project folder (M3) |
 | `account.what.never` (Settings > Account) | "Never: audio, video, transcripts, voice prints or the text of live tips." / "Ніколи: аудіо, відео, транскрипти, голосові відбитки і тексти живих підказок." | never: voice prints (also inside the speaker list), settings, keys, the local usage log |
 | `account.what.goes` | "links to your recording and transcript in Google Drive" and "Participants' names do not go yet; their email addresses never do." / "Імена учасників поки не надсилаються, їхні адреси не надсилаються ніколи." | add the files of 2.1 (transcript, notes, brief, sheet file, the call's working files with the tips text, the recording), encrypted; names and emails as `PRIVACY.md:14` (decision 17); researched pages (decision 18) and the Verbatim block (decision 15) |
 | `settings.about.dataBody` | "Audio stays on this Mac. Transcripts, voice prints, settings and logs stay in your folders and the Keychain." / "Аудіо лишається на цьому Mac. Транскрипти, голосові відбитки, налаштування і логи лишаються у ваших папках і Keychain." | as `PRIVACY.md:7` and `:9` above |
@@ -1229,8 +1253,8 @@ the new wording follows PRIVACY above and is written EN and UK together.
 | `rec.saved.notify`, `rec.set.folder.sub` | "Upload it to Google Drive from the call page." and "To keep recordings on a shared drive or show them to your lead, move or share this folder in Google Drive." / "Вивантажити в Google Drive можна зі сторінки дзвінка." and "Щоб записи лежали на спільному диску або їх бачив керівник" | Drive is optional and off by default (section 6): the lead sees recordings through the server by policy; the Drive upload stays as an option |
 | `rec.set.where`, `call.record.help`, `su.opt.record.sub`, `tips.js` recording `hint` (EN line 21, UK line 114) | "Saved on this Mac in <project>/video/", "Saved on this Mac in the project's video folder.", "Saved on this Mac.", 'Saved on this Mac in the project' / "Зберігається на цьому Mac у <проєкт>/video/", "Зберігається на цьому Mac у папці video проєкту.", "Зберігається на цьому Маку.", 'Зберігається на цьому Mac у папці video проєкту' | recordings are written in the app's temporary workspace, uploaded and removed from this Mac when the server confirms (4.2); "Never sent to an AI" stays |
 | `account.delete.sub`, `account.delete.m1`, `account.notice.deleted` | "Calls on this Mac and files in your Google Drive stay.", "Calls on this Mac and files in Google Drive are not touched." and "Calls on this Mac and files in Google Drive stay." / "Дзвінки на цьому Маці і файли у вашому Google Drive лишаються.", "Дзвінки на цьому Маці і файли в Google Drive не зачіпаються." and "Дзвінки на цьому Маці і файли в Google Drive лишаються." | the server holds the only copy: show what exists and offer Export first (4.5) |
-| `plans.local`, `proj.remove.keepSub`, `set.removesAProjectOr` | "Everything on your Mac: tips, Meeting Sheet, recording and the rest.", "The folder {path} stays on your Mac with its calls and notes.", "The folders stay on your Mac" / "Усе на вашому Маці: підказки, Meeting Sheet, запис та інше.", "Папка {path} лишається на вашому Маці з дзвінками і нотатками.", "Папки лишаються на Mac" | say that nothing is kept on this Mac permanently: calls, recordings and files live on the server and open from there (4.1); the Mac keeps only the voice store |
-| `account.syncLater` | "Off by default" / "За замовчуванням вимкнено" | **remove**: there is no Sync setting any more (decision 3), and the Settings row goes with it |
+| `plans.local`, `proj.remove.keepSub`, `set.removesAProjectOr` | "Everything on your Mac: tips, Meeting Sheet, recording and the rest.", "The folder {path} stays on your Mac with its calls and notes.", "The folders stay on your Mac" / "Усе на вашому Маці: підказки, Meeting Sheet, запис та інше.", "Папка {path} лишається на вашому Маці з дзвінками і нотатками.", "Папки лишаються на Mac" | by mode: in M2 say that nothing of Pacenote's data is kept on this Mac permanently (calls, recordings and files live on the server and open from there, 4.1; the Mac keeps the voice store); in M3 a read-only copy stays in the project folder; in M1 the text stays as today; the person's own folder files stay in every mode |
+| `account.syncLater` | "Off by default" / "За замовчуванням вимкнено" | as the modes paragraph above: removed for M2 and M3 (no Sync setting, decision 3); kept for M1 only if open question 8 keeps the D30 summary sync, otherwise removed with its Settings row |
 
 **Changed by this revision (were "stay true" on 25.11, now false or to re-read):** `tw.endInfo` ("the transcript and tips
 stay in the project folder": by mode, see the modes paragraph above); `account.optional` ("without signing in nothing is
@@ -1355,7 +1379,7 @@ still works locally (8.2, step 4).
 
 | Risk | Mitigation |
 |---|---|
-| One server and one operator now hold every transcript, recording and project file, with no local copy | the section 8.1 preconditions, restore tests that include objects, alerts (D53), Export |
+| One server and one operator now hold every transcript, recording and project file of an M2 project, with no local copy (M3 keeps a read-only copy, M1 stays on the Mac) | the section 8.1 preconditions, restore tests that include objects, alerts (D53), Export |
 | Master key loss now loses everything | two offline copies and a written procedure before the release (8.1) |
 | A local original is deleted before the server really has it | `verified_at` before any local delete, resumable upload, pending never wiped, injected-mismatch tests (8.3, 8.5) |
 | A lead or a colleague sees more than people expect | org policies (decision 4), never for private calls, a visible "Visible to your team lead" line on the call page, Who viewed my calls with `open` and `prep` (3.2) |
