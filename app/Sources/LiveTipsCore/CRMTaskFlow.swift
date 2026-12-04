@@ -229,7 +229,8 @@ public final class CRMTaskFlow {
         }
     }
 
-    /// A queued write is over: a delete that went through takes the task out (and unlinks an undone add); a refused
+    /// A queued write is over: a delete that went through takes the task out (and unlinks an undone add and marks its
+    /// sync log line undone); a refused
     /// Remove gives the item back, a refused undo leaves the item linked to the task that stayed.
     private func settle(_ e: [String: String], ok: Bool) {
         if e["op"] == "carried" { return }
@@ -241,6 +242,11 @@ public final class CRMTaskFlow {
             tasks.removeAll { $0.id == id }
             if e["kind"] == "undo", !folder.isEmpty {
                 CommitmentRegister.mark(folder: folder, id: item, op: "crm_unlink", source: "undo"); onChange(folder)
+            }
+            // PB-6 T8: the after-call add's line in the call's sync log is marked undone (a write queued before T8
+            // has no stem and is left as it was)
+            if e["kind"] == "undo", let stem = e["stem"], !stem.isEmpty {
+                CRMSyncLog.recordUndo(object: "tasks", hubspotId: id, error: nil, source: "auto", stem: stem)
             }
         } else if e["kind"] == "remove", !folder.isEmpty,
                   CommitmentRegister.load(folder: folder).first(where: { $0.id == item })?.status == "dropped" {
@@ -589,30 +595,35 @@ public final class CRMTaskFlow {
         relinkNeeded = false
         for c in list {
             let d = draft(c)
-            if let r = await add(c, properties: d.properties, refs: d.refs, linkPortal: d.portal, silent: true), r.created { made.append((r.id, c.text)) }   // linked twins are not undone
+            if let r = await add(c, properties: d.properties, refs: d.refs, linkPortal: d.portal, silent: true), r.created {   // linked twins are not undone
+                made.append((r.id, (d.properties["hs_task_subject"] as? String) ?? c.text))     // the subject HubSpot got
+            }
         }
         if relinkNeeded { relinkNeeded = false; notify(.relinkCall) }            // once for the call
         guard !made.isEmpty else { return }
         let at = portal
         // H6 (PB-62): one line per new task in the call's sync log. No revision, so the log offers no Undo for it: the
-        // toast's Undo below is the one that also unlinks the Tracker item. A log that cannot be saved is said.
+        // toast's Undo below is the one that also unlinks the Tracker item, and once HubSpot deleted a task it marks
+        // that task's line undone (PB-6 T8: an undone task is not listed as made by the call). A log that cannot be
+        // saved is said.
         let stem = file.hasSuffix(".md") ? String(file.dropLast(3)) : file
         if !CRMSyncLog.append(made.map { CRMSyncEntry(object: "tasks", action: "create", source: "auto", hubspotId: $0.id, fields: ["hs_task_subject"], portal: at, label: $0.label) }, stem: stem) {
             error = "HubSpot: the call's sync log could not be saved; the tasks were made."
         }
         let ids = made.map(\.id)
-        notify(.added(made.count, undo: { [weak self] in Task { await self?.undoAdds(ids, folder: folder, at: at) } }))
+        notify(.added(made.count, undo: { [weak self] in Task { await self?.undoAdds(ids, folder: folder, at: at, stem: stem) } }))
     }
 
-    /// Undo of the after-call add: each new task is deleted, and its item unlinked only once HubSpot deleted it. A
-    /// refused delete leaves the item linked (and says so); offline the delete waits in the queue.
+    /// Undo of the after-call add: each new task is deleted, and its item unlinked (and its line in the sync log of
+    /// `stem` marked undone) only once HubSpot deleted it. A refused delete leaves the item linked (and says so);
+    /// offline the delete waits in the queue.
     @discardableResult
-    public func undoAdds(_ ids: [String], folder: String, at: String) async -> [String: Outcome] {
+    public func undoAdds(_ ids: [String], folder: String, at: String, stem: String = "") async -> [String: Outcome] {
         guard let hs = connector() else { return [:] }
         var keys: [String: String] = [:]
         for c in CommitmentRegister.load(folder: folder) where ids.contains(c.crmTask) && c.crmPortal == at {
             hidden.insert(c.crmTask)
-            keys[c.crmTask] = enqueue(["op": "delete", "kind": "undo", "task": c.crmTask, "portal": at, "folder": folder, "item": c.id])
+            keys[c.crmTask] = enqueue(["op": "delete", "kind": "undo", "task": c.crmTask, "portal": at, "folder": folder, "item": c.id, "stem": stem])
         }
         onChange(nil)
         let out = await flushPending(hs)

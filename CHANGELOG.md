@@ -5,6 +5,10 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Undo of the tasks added after a call now shows in the call's HubSpot sync log (PB-6).** When the toast's Undo
+  deletes the tasks Pacenote added to HubSpot after a call, their lines in the call's sync log now say undone (also
+  for a delete that waited offline and went through later), and an undo line is added. A task HubSpot refused to
+  delete stays as it was. Test: CoreChecks `hflow`.
 - **A fixed demo state for the native screenshots (PB-2, release tooling).** `--shots` and `--render-sheet-shots` now
   use a frozen clock (Wednesday 18 Nov 2026 10:25 local time, also inside the tips page), draw live timers and brand
   animations as a still frame, show a fixed component and permission state instead of probing this Mac, start from

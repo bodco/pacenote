@@ -196,13 +196,13 @@ func callDeleteExtrasPB6() {
     expect(DeletePlace.allCases.allSatisfy { p in !jids.remote(p).values.contains { $0.contains("Emily Clark") || $0.contains("ship the beta") } },
            "PB-6 T8: names never reach the ledger's ids")
 
-    // MARK: the writers of the label (source): the automatic task add labels its lines with the task subject
-    let core = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("LiveTipsCore")
-    let app = core.deletingLastPathComponent().appendingPathComponent("LiveTips")
+    // one damaged extra in the journal drops only itself, not the whole list
+    let mixed = Data(#"{"extras":[{"system":"fax","type":"tasks","id":"X1"},{"system":"hubspot","type":"tasks","id":"T1","name":"Book the demo"}]}"#.utf8)
+    expect((try? dec.decode(DeleteIDs.self, from: mixed))?.extras.map(\.id) == ["T1"], "PB-6 T8: a damaged extra in the journal is left out alone")
+
+    // MARK: the writers of the label in the app target (source): the automatic task add is run in hflow (CRMTaskFlowChecks)
+    let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("LiveTips")
     func src(_ d: URL, _ n: String) -> String { (try? String(contentsOf: d.appendingPathComponent(n), encoding: .utf8)) ?? "" }
-    let flow = src(core, "CRMTaskFlow.swift")
-    expect(flow.contains(#"CRMSyncEntry(object: "tasks", action: "create", source: "auto", hubspotId: $0.id, fields: ["hs_task_subject"], portal: at, label: $0.label)"#),
-           "PB-6 T8: the automatic HubSpot task add writes a create line labeled with the task subject")
     let rec = src(app, "HubSpotSync.swift")
     expect(rec.contains("label: labels[$0.type + \"/\" + $0.id] ?? \"\""), "PB-6 T8: Auto's people lines carry the contact's name")
     let crmFlow = src(app, "CRMFlow.swift")

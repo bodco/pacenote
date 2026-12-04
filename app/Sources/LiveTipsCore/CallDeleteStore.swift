@@ -87,7 +87,13 @@ public struct DeleteIDs: Codable, Equatable, Sendable {
         serverUserID = c.lenient(.serverUserID, "")
         serverStatePath = c.lenient(.serverStatePath, "")
         files = c.lenient(.files, [])
-        extras = c.lenient(.extras, [])
+        extras = c.lenient(.extras, [Lossy<DeleteExtra>]()).compactMap(\.value)    // a damaged item drops only itself
+    }
+
+    /// One element of a list that never fails the list: an item that does not decode is nil (and the list goes on).
+    private struct Lossy<T: Decodable>: Decodable {
+        let value: T?
+        init(from decoder: Decoder) throws { value = try? T(from: decoder) }
     }
 
     /// The remote ids of one place, as the ledger keeps them (no local paths, no file list). Empty values are left out.

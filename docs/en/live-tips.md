@@ -2345,7 +2345,7 @@ with only that row ticked; people reopen it so you tick them there). Retry write
 failed write was meant for: after you connect another account or Relink the call, it sends nothing and says so. The
 latest write of a record has Undo for 24 hours, unless someone changed it in HubSpot after Pacenote wrote it; a
 Meeting keeps its own check of Pacenote's block. Tasks added after a call keep their Undo in the notice, because it
-also unlinks the Tracker item. Neither Undo (this one or the 8 seconds after Apply) changes anything after its time
+also unlinks the Tracker item; once HubSpot deleted a task, its line in the log says undone. Neither Undo (this one or the 8 seconds after Apply) changes anything after its time
 has passed, after an edit in HubSpot, or when the key now belongs to another HubSpot account. If the log cannot be
 saved, the window says so next to the HubSpot result. If the log file cannot be read, Pacenote keeps it as it is, adds
 no lines to it and says so in the window. The log keeps property names and the old values Undo needs; never
