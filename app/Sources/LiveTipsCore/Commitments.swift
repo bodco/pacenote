@@ -256,7 +256,7 @@ public enum CommitmentRegister {
     }
 
     /// rules/commitments.yaml > order: overdue first, then with a due date (soonest first), then the rest (newest first).
-    public static func sorted(_ items: [Commitment], now: Date = Date()) -> [Commitment] {
+    public static func sorted(_ items: [Commitment], now: Date = ShotDemo.now) -> [Commitment] {
         let today = Calendar.current.startOfDay(for: now)
         func key(_ c: Commitment) -> (Int, Double) {
             let base = c.createdDate ?? now
@@ -266,7 +266,7 @@ public enum CommitmentRegister {
         return items.sorted { let a = key($0), b = key($1); return a.0 != b.0 ? a.0 < b.0 : a.1 < b.1 }
     }
 
-    public static func isOverdue(_ c: Commitment, now: Date = Date()) -> Bool {
+    public static func isOverdue(_ c: Commitment, now: Date = ShotDemo.now) -> Bool {
         guard let d = dueDate(c.due, from: c.createdDate ?? now) else { return false }
         return d < Calendar.current.startOfDay(for: now)
     }

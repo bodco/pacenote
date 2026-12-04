@@ -78,10 +78,10 @@ struct RehearsalView: View {
     @State private var phase: Phase = .intro
     @State private var steps: [RehearsalWindow.Step] = []
     @State private var index = 0
-    @State private var stepStart = Date()
-    @State private var started = Date()
+    @State private var stepStart = ShotDemo.now
+    @State private var started = ShotDemo.now
     @State private var actual: [Int: Int] = [:]
-    @State private var now = Date()
+    @State private var now = ShotDemo.now
     @State private var items: [[String: Any]] = []         // {q, why, slide}
     @State private var answers: [String] = []
     @State private var qi = 0
@@ -116,7 +116,7 @@ struct RehearsalView: View {
         .padding(24)
         .background(PN.C.bg)
         .onAppear { steps = RehearsalWindow.steps(base: base) }
-        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { now = $0 }
+        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { now = ShotDemo.active ? ShotDemo.now : $0 }
     }
         .trackScreen("rehearsal")
     }

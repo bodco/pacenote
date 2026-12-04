@@ -49,7 +49,7 @@ struct OnYouView: View {
             return target == nil || c.map(inScope) == true ? .crm(t, c) : nil
         }
         rows = rows.filter { !hidden.contains($0.id) }
-        let now = Date()
+        let now = ShotDemo.now
         func due(_ r: OnYouRow) -> Date? { CommitmentRegister.dueDate(r.due, from: r.created ?? now) }
         return rows.sorted { a, b in
             let da = due(a), db = due(b)
@@ -171,8 +171,8 @@ struct OnYouView: View {
                 Button(L("ntask.remove")) { if !htasks.mark(c, "drop") { register.mark(c, "drop") } }
             }
         case .task(let t, let c):
-            let dueD = CommitmentRegister.dueDate(t.due, from: Date())
-            let overdue = dueD.map { $0 < Calendar.current.startOfDay(for: Date()) } ?? false
+            let dueD = CommitmentRegister.dueDate(t.due, from: ShotDemo.now)
+            let overdue = dueD.map { $0 < Calendar.current.startOfDay(for: ShotDemo.now) } ?? false
             let tpn = ntasks.projectName(t)
             let sub = [t.title.lowercased().contains(tpn.lowercased()) ? "" : tpn, t.status,
                        c != nil ? L("ntask.fromACall") : ""].filter { !$0.isEmpty }.joined(separator: " · ")

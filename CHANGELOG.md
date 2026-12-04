@@ -5,6 +5,17 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **A fixed demo state for the native screenshots (PB-2, release tooling).** `--shots` and `--render-sheet-shots` now
+  use a frozen clock (Wednesday 18 Nov 2026 10:25 local time, also inside the tips page), draw live timers and brand
+  animations as a still frame, show a fixed component and permission state instead of probing this Mac, start from
+  freshly written demo folders and, before each picture, wait for the background loads and for the tips page and its
+  fonts. Times counted from now ("in 37 min", minutes left, a brief's age, which preparation is still current) use the
+  frozen clock as well, and the Meeting Sheet reminder stays quiet in the shot modes. The aim is that two runs of the same build give the same pictures; two appshots gate runs on one commit are to
+  confirm it. `--render-sheet-shots <out>` deletes `<out>/work` only when a shot run wrote it; any other folder there
+  stops the run with an error and nothing is written into it. The pictures
+  change once (the frozen date and the fixed state), so the `app-win` and `app-sheet` baselines are made again. Outside
+  the two shot modes the clock is the real one and nothing changes. Tests: CoreChecks `shotDemoPB2`,
+  `tools/tests/test_shot_demo_pb2.py`.
 - **Tip rating reasons in one click (PB-124).** After the wave or the cross on a tip, the reason chips are now Wrong
   fact, Too late, Too long, Not relevant and Not for this client, in the app's tips window and in the skill's window.
   One click on a chip records the rating, no Save needed; the comment stays optional. Usage analytics (`tip_rated`)

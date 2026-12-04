@@ -162,7 +162,7 @@ struct AccountSettingsPane: View {
         guard let seen = d.lastSeen else { return v }
         let f = RelativeDateTimeFormatter(); f.unitsStyle = .full
         f.locale = Locale(identifier: L10n.lang)
-        let now = Date()
+        let now = ShotDemo.now
         // "in 0 seconds" for this Mac (seen just now, or a server clock a little ahead): say "active now" instead
         let when = now.timeIntervalSince(seen) < 60 ? L("account.devices.now")
             : L("account.devices.seen", ["when": f.localizedString(for: min(seen, now), relativeTo: now)])
@@ -254,7 +254,7 @@ struct AccountPlanSection: View {
     }
 
     private func trialLine(_ t: Entitlements.Trial, free: Bool) -> String {
-        if !t.ended && t.endsAt > Date() { return L("plan.trial.left", ["n": "\(t.daysLeft(now: Date()))"]) }
+        if !t.ended && t.endsAt > ShotDemo.now { return L("plan.trial.left", ["n": "\(t.daysLeft(now: ShotDemo.now))"]) }
         return L(free ? "plan.trial.endedBeta" : "plan.trial.ended")
     }
 }

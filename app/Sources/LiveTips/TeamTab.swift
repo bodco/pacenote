@@ -15,8 +15,8 @@ final class TeamStore: ObservableObject {
     @Published var orgID = ""
     @Published var mode: Mode = .calls
     @Published var period: TeamCalls.Period = .days30
-    @Published var customFrom = Date().addingTimeInterval(-30 * 86400)
-    @Published var customTo = Date()
+    @Published var customFrom = ShotDemo.now.addingTimeInterval(-30 * 86400)
+    @Published var customTo = ShotDemo.now
     @Published var person = ""
     @Published var team = ""
     @Published var project = ""
@@ -51,7 +51,7 @@ final class TeamStore: ObservableObject {
     static var visible: Bool { !orgs.isEmpty }
 
     var filter: TeamCalls.Filter {
-        let (f, t) = TeamCalls.range(period, now: Date(), custom: (customFrom, customTo))
+        let (f, t) = TeamCalls.range(period, now: ShotDemo.now, custom: (customFrom, customTo))
         var x = TeamCalls.Filter(from: f, to: t)
         x.person = person; x.team = team; x.project = project; x.type = type; x.recordedOnly = recordedOnly; x.series = series
         return x

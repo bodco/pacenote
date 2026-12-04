@@ -294,7 +294,7 @@ struct HomeTeamCalendar: View {
 
     private func row(_ r: TeamCalendar.Shared) -> some View {
         let f = DateFormatter(); f.locale = Locale(identifier: L10n.lang == "uk" ? "uk_UA" : "en_US")
-        f.dateFormat = Calendar.current.isDateInToday(r.start) ? "HH:mm" : "EEE HH:mm"
+        f.dateFormat = ShotDemo.isToday(r.start) ? "HH:mm" : "EEE HH:mm"
         let who = r.ownerName.isEmpty ? L("team.someone") : r.ownerName
         let people = r.attendees > 0 ? L(TeamCalendar.peopleKey(r.attendees), ["n": "\(r.attendees)"]) : ""
         return HStack(alignment: .firstTextBaseline, spacing: 10) {

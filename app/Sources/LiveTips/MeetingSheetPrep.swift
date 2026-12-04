@@ -147,7 +147,7 @@ struct SheetQuickView: View {
 
     private var head: some View {
         let t = DateFormatter(); t.locale = Locale(identifier: L10n.lang == "uk" ? "uk_UA" : "en_US"); t.setLocalizedDateFormatFromTemplate("EEEMMMdHHmm")
-        let mins = Int(m.callDate.timeIntervalSinceNow / 60)
+        let mins = Int(m.callDate.timeIntervalSince(ShotDemo.now) / 60)
         return VStack(alignment: .leading, spacing: 6) {
             // 0.25 (R3b, board QP): the date in mono capitals; during the call, how long it has run
             Text(th.style == .classic ? whenLine(t, mins) : whenLine(t, mins).uppercased())
@@ -169,7 +169,7 @@ struct SheetQuickView: View {
 
     private func whenLine(_ f: DateFormatter, _ mins: Int) -> String {
         if draft.live, let since = LiveStatusStore.shared.status.liveSince {     // PB-130: the current part
-            return f.string(from: m.callDate) + " · " + L("qp.onCallFor", ["n": "\(max(1, Int(-since.timeIntervalSinceNow / 60)))"])
+            return f.string(from: m.callDate) + " · " + L("qp.onCallFor", ["n": "\(max(1, Int(-since.timeIntervalSince(ShotDemo.now) / 60)))"])
         }
         return f.string(from: m.callDate) + (mins > 0 && mins < 180 ? " · " + L("sheet.ui.inMin", ["n": "\(mins)"]) : "")
     }
@@ -536,7 +536,7 @@ struct SheetQuickDone: View {
 
     /// "built in 38 s · 6 sources read"
     private func builtLine(_ s: MeetingSheet) -> String {
-        let secs = max(1, Int((job.finishedAt ?? Date()).timeIntervalSince(job.started)))
+        let secs = max(1, Int((job.finishedAt ?? ShotDemo.now).timeIntervalSince(job.started)))
         let took = secs < 90 ? L("qp.took.s", ["n": "\(secs)"]) : L("qp.took.m", ["m": "\(secs / 60)", "s": "\(secs % 60)"])
         let read = s.sources.filter { $0.access == .ok }.count
         return th.style == .classic ? L("qp.built", ["took": took, "n": "\(read)"]) : L("qp.built", ["took": took, "n": "\(read)"]).uppercased()
@@ -2221,7 +2221,7 @@ struct SheetBuildProgress: View {
 
     /// "Built in 1 min 52 s on Claude account · 2 passes · 6 read, 1 skipped"
     private var builtLine: String {
-        let secs = max(1, Int((job.finishedAt ?? Date()).timeIntervalSince(job.started)))
+        let secs = max(1, Int((job.finishedAt ?? ShotDemo.now).timeIntervalSince(job.started)))
         let took = secs < 90 ? L("qp.took.s", ["n": "\(secs)"]) : L("qp.took.m", ["m": "\(secs / 60)", "s": "\(secs % 60)"])
         var parts = [L("eb.s5.built", ["took": took, "route": AIRoute.name(draft.route)])]
         if let p = job.passes, p > 1 { parts.append(L("eb.s5.passes", ["n": "\(p)"])) }

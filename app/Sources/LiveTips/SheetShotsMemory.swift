@@ -20,7 +20,7 @@ extension SheetShots {
         let sales = memProject("Northwind Sales", "northwind-sales"), orbit = memProject("Orbit SaaS Launch", "orbit-saas-launch")
         let lumen = memProject("Lumenfield Discovery", "lumenfield-discovery"), long = memProject(memLongName, "long-name")
         let iso = ISO8601DateFormatter()
-        let yesterday = iso.string(from: Date().addingTimeInterval(-20 * 3600))
+        let yesterday = iso.string(from: ShotDemo.now.addingTimeInterval(-20 * 3600))      // PB-2: drawn as a date
         let today: [String: Any] = ["pct": 1.0, "share": 0.4]
         func ready(_ p: Project) -> (String, [String: Any]) { ("shot-" + p.slug, ["last_pass": yesterday, "today": today]) }
         let engine = NSHomeDirectory() + "/code/Tools/Pacenote/engine/venv/bin/python3"
