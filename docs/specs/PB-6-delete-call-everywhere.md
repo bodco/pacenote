@@ -1,9 +1,13 @@
 # PB-6: Delete a call everywhere (Pacenote, Notion, local files, HubSpot)
 
-Status: design note only. No product code until Bohdan's OK on this note (section 11). The open questions in 11.2
-carry a recommendation each; the recommendation is the plan unless Bohdan objects, so the code step does not wait for
-every answer. CHANGELOG and the UK docs are deferred to the code step (they describe a shipped change; nothing ships
-here).
+Status: **approved** (owner decisions of 04.12, section 11.2). The code step follows this note and the implementation
+tasks in section 12. CHANGELOG and the UK docs are deferred to the code step (they describe a shipped change; nothing
+ships here).
+
+Owner decisions 04.12 in short: D1 Put Back does not bring a deleted call back (a Deleted calls list is a follow-up);
+D2 the sheet offers to delete the pages and activities made from the call too, default keep, each listed; D3 Google
+Drive is a follow-up row, off by default; D4 old Notion calls get Open in Notion only. The working decisions in 11.1
+are accepted.
 
 Fix round 1 (review): the server step no longer depends on the call's state file (4.4 Server); the Notion row needs a
 confirmed page of this call and a 404 is never "already gone" (4.4 Notion); a durable ledger, separate from the retry
@@ -21,7 +25,9 @@ want, therefore lives on in four or five places and the PM has to clean each by 
 
 Goal: one action, one sheet, the PM ticks the places, one result with Retry for what failed.
 
-Out of scope (task text): bulk deletion of many calls.
+Out of scope (task text): bulk deletion of many calls. Out of scope by the owner decisions of 04.12: a Deleted calls
+list that restores a call (D1, follow-up), the Google Drive row (D3, follow-up), a full Notion delete for calls
+written before this change (D4).
 
 ## 2. Acceptance lines (from the task, restated)
 
@@ -33,6 +39,9 @@ Out of scope (task text): bulk deletion of many calls.
 5. The result shows what was deleted and what failed, with Retry for failures. Nothing is deleted before the
    confirmation.
 6. EN and UK strings, docs, CoreChecks for the selection logic.
+7. (D2, owner 04.12) The sheet lists the pages and activities made from the call (Notion decision and risk pages;
+   HubSpot tasks, notes, the Meeting and contacts Pacenote created) and offers to delete them together with the call.
+   Default: keep. Each item is listed by name (by type and date for entries written before the code step).
 
 ## 3. Current state in the code (what exists, read for this note)
 
@@ -60,11 +69,11 @@ Out of scope (task text): bulk deletion of many calls.
 | Place | What holds it | Delete route today |
 |---|---|---|
 | Notion call page | `Record.notionURL`, set from the `url` that `wrapup_notion` prints (`CallEngine.swift:1221`, also `CallReassignUI.swift:183`). The script either **creates** a page in the Meetings DB or **appends a "Pacenote" section to an existing page** of that meeting (for example the Notion AI page the calendar made). Its JSON line has `url` and `page_id` on both paths and `created` (true on the create path, line 1167; set to false on the append path, line 1263); the app keeps only the url today. On an appended page the blocks Pacenote wrote and its transcript sub-pages are recorded in `<stem>.notion-blocks.json` (`page_id`, `ids`, `transcript_pages`, footer; `wrapup_notion.set_owned`) | None for the call page. `NotionTasks.swift:219` does `PATCH /pages/{id}` with `{"in_trash": true}`; `wrapup_notion` already archives its own transcript sub-pages and deletes its own blocks by recorded id when it regenerates |
-| Notion pages for decisions and risks | `<stem>.notion.json` (`NotionCallLinks`, `NotionDecisions.swift:5`): pages that `decision_notion` and `risk_notion` made, one per item. **Not the call page** | Not part of the task text, see decision D2 |
+| Notion pages for decisions and risks | `<stem>.notion.json` (`NotionCallLinks`, `NotionDecisions.swift:5`): pages that `decision_notion` and `risk_notion` made, one per item (`{kind: {norm(text): {id, url}}}`, kinds `decisions` and `risks`). **Not the call page**. `notion_links.put` runs only after a page was created (`decision_notion.py:270`, `risk_notion.py:56`); a match to an item already in the file returns `existing` and writes nothing new | None today. Optional extra rows in the sheet (D2, 4.4 Extras) |
 | HubSpot Call | `<stem>.crm.json`: `callId`, `portalId`, `callKey`, associations (`CRMCallTarget`, `CRM.swift:147`) | The connector has `delete(type:id:)` (`CRM.swift:510`, `DELETE /crm/v3/objects/{type}/{id}`), used by Undo for a Call Pacenote created (`CRMFlow.swift:572`). `CRMPortal.verify` is required before a write |
 | Pacenote server | `CallSync.State` (`callID`, `orgID`, `skip`, `removed`, `deletedElsewhere`) in the call's state file (`CallSync.statePath(transcript:)`, a file beside the call) | `CallSyncService.deleteFromServer` (`DELETE /v1/calls/{id}`): it reads the state file and returns `sync.readFailed` when the file is missing, returns `nil` (looks like success) when a sync of the call is running, and is offered only when `canDelete` (signed in **and** `CallSync.canDelete(state)`) |
-| Google Drive | `<stem>.drive.json`, `DriveRecordings` uploads the recording (and optionally the transcript) to the PM's own Drive folder; `GoogleCore.deleteURL(id:)` exists | Not part of the task text. See decision D3 |
-| HubSpot tasks, notes, Meeting, contacts | `CRMFlow` Undo list (~line 698: notes, tasks, the new Call, contacts, companies, leads) | Not part of the task text, see decision D2 |
+| Google Drive | `<stem>.drive.json`, `DriveRecordings` uploads the recording (and optionally the transcript) to the PM's own Drive folder; `GoogleCore.deleteURL(id:)` exists | Follow-up, off by default (D3). No Drive row in this version; the ledger still blocks a new upload (4.3) |
+| HubSpot tasks, notes, Meeting, contacts | The call's sync log `<stem>.crm-log.json` (`CRMSyncEntry`, `CRMSync.swift:169`): `object`, `action` (`create` or `update`), `hubspotId`, `ok`, `undone`, `revision`, `portal`, capped at 200 entries (`CRMSyncLog.maxEntries`). `applyEntries` (`CRMSync.swift:355`) marks a Meeting Pacenote created (`CRMTimeline.createdKey`) as `create` and a Meeting the PM picked and Pacenote only wrote notes to as `update`. The Undo path (`CRMUndo.run`, `CRMSyncLog.undoCheck`, `CRMSync.swift:342`) already deletes a created object only while HubSpot still has the revision Pacenote wrote | None outside Undo (8 s after Apply, 24 h from the log). Optional extra rows in the sheet (D2, 4.4 Extras) |
 
 ### 3.3 Everything else that reads a call (the "lists and search" of acceptance line 2)
 
@@ -96,10 +105,13 @@ upload to Drive. Deleting under any of these is a race.
 ### 4.1 Places and the selection model (pure logic, in LiveTipsCore, CoreChecks-tested)
 
 ```
-enum DeletePlace { pacenote, local, notion, hubspot, server, (drive) }
+enum DeletePlace { pacenote, local, notion, hubspot, server }      // drive: follow-up (D3)
 struct DeleteOption { place, exists: Bool, reachable: Bool, why: String?, defaultOn: Bool, kind: NotionKind? }
 enum NotionKind { ownPage, sectionOnPMPage, unconfirmed }
-struct DeleteSelection { chosen: Set<DeletePlace> }   // validated: see rules
+enum ExtraSystem { notion, hubspot }                                // D2
+struct DeleteExtra { system: ExtraSystem, type: String, id: String, name: String, url: String?,
+                     reachable: Bool, why: String? }                // type: decisions, risks, tasks, notes, meetings, contacts
+struct DeleteSelection { chosen: Set<DeletePlace>, extras: Set<ExtraSystem> }   // validated: see rules
 ```
 
 `exists` (the call has a copy there) and `reachable` (Pacenote can delete it now) are separate. A place is listed when
@@ -111,8 +123,8 @@ it exists; it is enabled only when it is also reachable. Rules (the part the Cor
   - notion: `Record.notionURL` is set (never from `.notion.json`, which holds decision and risk pages, not the call page);
   - hubspot: `.crm.json` has a `callId`, or the call was logged (the search by `hs_call_external_id` in 4.4);
   - server: the pure `CallSync.canDelete(state)` (a `callID`, not `removed`, not `deletedElsewhere`), **without** the
-    sign-in condition;
-  - drive: `.drive.json`.
+    sign-in condition.
+  (Drive is not a place in this version, D3.)
 - **Reachable**:
   - notion: Notion connected and the page confirmed as this call's (`NotionKind` is not `unconfirmed`, 4.4 Notion);
   - hubspot: HubSpot connected and `CRMPortal.verify` passes;
@@ -122,7 +134,33 @@ it exists; it is enabled only when it is also reachable. Rules (the part the Cor
   Notion), so the PM sees that a copy remains. It is never hidden and never executed.
 - Each place is independent: the PM may tick only Notion, or only HubSpot, and the call stays in Pacenote. Only `local`
   and `pacenote` are linked (next rule).
-- Defaults: `pacenote`, `local`, `server` on (own data); `notion`, `hubspot` (and Drive) off, explicit tick only.
+- Defaults: `pacenote`, `local`, `server` on (own data); `notion`, `hubspot` off, explicit tick only.
+- **Extras (D2, owner 04.12)**: the pages and activities made from the call, read without network from the sidecars
+  at sheet time:
+  - Notion: every entry of `.notion.json` (`decisions`, `risks`), name = the item text as the file keys it, plus the
+    url. An entry with an empty `id` (`notion_links.put` can write one) is listed disabled and never executed.
+    Notion **tasks** made from the call's commitments are not extras in this version: the register's `notionPage`
+    is set by the same `link` op for a page Pacenote created and for an existing task it matched
+    (`NotionTasks.swift:276` and `:292`), so Pacenote cannot prove it made the page. They stay; follow-up F4 records a
+    `created` flag first.
+  - HubSpot: every `.crm-log.json` entry with `action == "create"`, `ok`, not `undone`, `object` in `tasks`, `notes`,
+    `meetings`, `contacts`, the latest entry per `object/hubspotId`. The Call itself is never an extra (it is the
+    `hubspot` place). Updates (a deal, a contact's fields, a Meeting the PM picked) are never extras: Pacenote did
+    not make that object. Companies, leads and the logged Email are not in the owner's list and stay (follow-up F4
+    may add companies and leads). Tasks the automatic HubSpot task add creates (`HubSpotTasks.afterCall`) are listed
+    only if that path writes a `create` line to `.crm-log.json`; the code step reads it and, if it does not, T8 adds
+    that line, so automatic and Apply tasks are listed the same way.
+  - Names: the sheet reads without network. The code step adds a `label` field to new log entries (task subject,
+    contact name; for a note only the type and date, never its text, as the log's "never transcript text" rule
+    says). An entry with no label (written before the code step) is shown by its type and date with an Open link.
+  - Exists: at least one item for that system. Reachable: the system connected (and for HubSpot, `CRMPortal.verify`
+    against the entry's `portal`). An item whose `portal` differs from the connected portal is listed disabled. An
+    unreadable `.crm-log.json` (`CRMSyncLog.unreadable`) shows a disabled HubSpot extras row "the sync log cannot be
+    read", never an empty list.
+  - Default: **keep** (off). One choice per system ("Also delete what this call made in Notion" / "in HubSpot"), with
+    the items listed under it by name. A per-item tick is not in this version.
+  - Independent of the parent place: the extras of a system can be deleted while the call page or Call activity is
+    kept, and the other way round. An extras choice whose system is not reachable cannot be ticked.
 - Dependencies: ticking `local` forces `pacenote` (files gone, a record pointing at nothing would be broken).
   `pacenote` without `local` means "remove from the app, keep the files": today's hide (the record stays in
   `history.json` as `hidden = true`, because it is also the ignore list for `scanDisk`, and `EvidenceLists.hiddenCalls`
@@ -141,7 +179,17 @@ item beside the existing "Hide here"). Rows: one per place, a checkbox, a one-li
 - HubSpot: "Call activity with the notes and the participants' names";
 - local: the count and size of files and "moved to the Trash".
 
-A red Delete button with the call title, disabled while nothing is ticked. Cancel is the default.
+Below the places, a "Made from this call" group (D2), one block per system that has extras:
+
+- a checkbox "Also delete what this call made in Notion" (or "in HubSpot"), off by default;
+- the items listed under it by name, with their type (Decision, Risk, Task, Note, Meeting, Contact) and a link to open
+  each one; long lists show the first 10 and "and {n} more" that expands;
+- a line under the HubSpot block: "Contacts may be linked to other calls and deals. Delete them only if they were made
+  by mistake.";
+- when the box is off, a line "These stay in {system}." so the PM knows they are kept.
+
+A red Delete button with the call title, disabled while nothing is ticked (a place or an extras box counts). Cancel is
+the default.
 
 ### 4.3 Execution order, the retry journal and the deleted-call ledger
 
@@ -152,7 +200,10 @@ Two stores with different lives, both in `~/Library/Application Support/...`, wr
   - Notion: page id and kind; for a section, the block ids and transcript sub-page ids copied from
     `.notion-blocks.json`;
   - HubSpot: `callId` and `portalId`;
-  - server: `callID` and `orgID`, plus the state file path.
+  - server: `callID` and `orgID`, plus the state file path;
+  - extras (D2): for each ticked system, every listed item's type, id, name and (HubSpot) portal and logged
+    `revision`, copied from `.notion.json` and `.crm-log.json` at confirm time. Local may trash those sidecars in the
+    same run, so Retry reads only the journal.
   It is written before anything is deleted, so Retry and a crash recovery never read sidecars that may be in the Trash
   already. An entry is removed when nothing is left to retry or the PM cancels the retry.
 - **Deleted-call ledger** `deleted-calls.json`: one row per call key with each place that was deleted (or found
@@ -167,6 +218,11 @@ Two stores with different lives, both in `~/Library/Application Support/...`, wr
   - Server: `CallSyncService.sync` refuses for a key with `server` (the state file may be in the Trash and never got
     `removed`, so after a Put Back the call would be sent again).
   - Project memory: every key with `local` is in the purge list (4.4 Pacenote).
+  - Extras (D2): a row with `notionExtras` stops the automatic decision and risk add for that key
+    (`NotionAutoAdd.afterCall`, `NotionDecisions.swift:45`, and the manual "Add to register" on the call page ask
+    "Send it again?" first); a row with `hubspotExtras` stops `HubSpotTasks.afterCall` and the CRM update from
+    creating tasks, notes, a Meeting or contacts for the key without the same question. Without this, the next run
+    would find no link and create the deleted pages and activities again.
   - **A row with `local` blocks every automatic outbound writer for that key** (HubSpot, Notion, server sync, Drive
     upload), also for places the PM did not tick. A call whose files went to the Trash is never sent anywhere again by
     itself, even after a Put Back or a cancelled Retry. (The bulk sync already skips hidden records,
@@ -187,8 +243,9 @@ Steps:
    notes are in work, a Notion write, sync or CRM write of this call is running; offer "try again".
 2. **Journal entry** written (above), and a ledger row with the chosen places marked `pending` (the block for
    re-creation starts before the first network call).
-3. **Remote first, local last.** Order: HubSpot, Notion, server, then local files, then the record and the other
-   indexes. A failed remote step keeps its ids in the journal; the local files are the only copy a PM cannot get back
+3. **Remote first, local last.** Order: HubSpot extras, HubSpot Call, Notion extras, Notion call page, server, then
+   local files, then the record and the other indexes. Extras go before their parent so a failure leaves the call
+   (and its link to them) in place for Retry. A failed remote step keeps its ids in the journal; the local files are the only copy a PM cannot get back
    from a remote system.
 4. **Each step is independent**: one failure does not stop the others. Each ends `deleted`, `already gone`,
    `failed(reason)` or `skipped`. The journal and the ledger row are updated after each step; `deleted` and
@@ -206,7 +263,8 @@ Steps:
   in the app yet), and the folder stays. A volume without a Trash (some cloud or external disks) makes `trashItem`
   fail: that is reported as `failed("cannot move to the Trash")`; there is **no fallback to `removeItem`**. After a
   Put Back from Finder, the hidden record and the ledger keep the call out of the lists, search, sync and both
-  integrations (decision D1).
+  integrations (owner decision D1, 04.12: Put Back does not bring the call back; restoring is a follow-up Deleted
+  calls list).
 - **Pacenote**: set `hidden = true` on the record (`CallHistory.hide` already calls `EvidenceService.hiddenChanged`,
   the state-only exclusion pass), remove the call's items from the register, and end Up next and continue offers
   (`CallEngineContinue` already ends an offer for a hidden or deleted call). Project memory:
@@ -221,7 +279,7 @@ Steps:
        left with no evidence, topic sentences that cite them; the topics go `stale`). The app runs this purge right
        after the forget, not only at the monthly vacuum.
     The sheet row for Pacenote then says "removed from lists, search and project memory". An unhide of such a call is
-    not offered in this version (decision D1). Lifting it later means removing the key from the ledger, after which
+    not offered in this version (owner decision D1). Lifting it later means removing the key from the ledger, after which
     the next pass ingests the files again as new.
 - **Notion**: the page id and whether Pacenote created the page come from the write itself. The code step stores
   `page_id` and `created` from the `wrapup_notion` output on the record (today only `url` is kept; both callers above
@@ -234,7 +292,8 @@ Steps:
     archived, the same ids `wrapup_notion` already removes when it regenerates; the ids are copied into the journal.
   - `unconfirmed` (a call written before the code step, so `created` and `page_id` are unknown, or the ids do not
     match): the row is shown disabled with "Pacenote cannot confirm this is the call's own page" and Open in Notion
-    (decision D4).
+    (owner decision D4, 04.12: Open in Notion only; neither the `created_by` check nor the section-only delete from
+    the earlier alternatives is taken for old calls).
   A 404 or `object_not_found` is **never** `already gone`: the app already reads it as "no access"
   (`CallPageSync.reason`, `CallPageEdit.swift:203`), and an integration that lost access to the page also gets 404.
   It is `failed` with the existing `callEdit.err.noAccess` text and Retry. `already gone` only comes from a Notion
@@ -249,6 +308,27 @@ Steps:
   retention is to be verified at the code step. `HubSpotConnector.scopes` (`CRM.swift:299`) names no scope for calls,
   yet the app already writes Calls with that key; that the same key may DELETE is to be confirmed against a test
   portal at the code step (a 403 is shown as a failed row with HubSpot's text).
+- **Extras (D2)**, only when the PM ticked the system's box; ids from the journal:
+  - Notion decision and risk pages: the same rules as `ownPage` (Pacenote created every page in `.notion.json`, 3.2):
+    GET first, in trash or archived is `already gone`, a live page is archived with `{"in_trash": true}`; a 404 is
+    `failed` with the no-access text, never `already gone`. After each page is archived (or found gone) its entry is
+    removed from `.notion.json` when the file still exists, so `notion_links.get_similar` never hands a later run a
+    dead "existing" page, and the call page's "In register" marks go. The local snapshot of active decisions is
+    refreshed after the step. A page may already be cited by another call or edited by the PM; the sheet's default
+    keep and the item list are the protection, not a check.
+  - HubSpot tasks, notes, Meeting, contacts: `CRMPortal.verify` against the entry's `portal` first (a mismatch is
+    `failed`, no DELETE). Then the revision rule of Undo (`CRMSyncLog.guardUndo`, `CRMSync.swift:322`), without its
+    time window: tasks, notes and contacts must still carry the logged `revision`; an object changed in HubSpot since
+    Pacenote wrote it, or an entry with no logged `revision` (nothing to compare, as Undo refuses it), is
+    `failed("changed in HubSpot since Pacenote wrote it")` with Open in HubSpot, never deleted. A Meeting Pacenote
+    created is `revisionFree` in Undo (HubSpot rewrites its notes) and is deleted on the portal check alone; the sheet
+    lists it by name, so the PM decides. To verify on a test portal at the code step: whether logging the Call or a
+    note against a contact moves the contact's `updatedAt`. If it does, every contact would read as changed; the
+    fallback is to list contacts disabled with Open in HubSpot (delete by hand) and say so in the sheet, rather than
+    drop the revision check. `delete(type:id:)` per item; a 404 after the portal check is `already gone`. Each deleted item is marked `undone`
+    in `.crm-log.json` when the file still exists. A contact is deleted only when ticked like the rest, never
+    merged or archived otherwise.
+  - Each item is its own result line under the system's row; Retry runs only the failed items.
 - **Server**: one server operation for both entry points. `CallSyncService.deleteServerCopy(callID:orgID:statePath:)`
   returns an explicit result:
 
@@ -290,8 +370,9 @@ the PB-164 main-thread guard (`MainThreadFileIOChecks`, `MainThreadCallGraph`) w
 ## 5. Data and privacy
 
 - A deletion sends nothing new to a third party: Notion and HubSpot get an id, the server gets its existing call id.
-  Nothing from the transcript is sent.
-- The retry journal holds ids and the call title only, never transcript text, and its entry is removed when nothing is
+  Nothing from the transcript is sent. The extras (D2) are the same: ids only.
+- The retry journal holds ids, the call title and the extras' names (a decision text, a task subject, a contact's
+  name) only, never transcript text, and its entry is removed when nothing is
   left to retry. The ledger holds call keys, place names, dates and the remote ids, and stays, because it is what
   keeps a deleted call from being sent again. A call key carries the call's date and its title slug, so the ledger
   does reveal the title in short form; it stays on this Mac, is never sent and never logged. Logs name the call by `AppLog.stem`, never by title or participants.
@@ -332,6 +413,20 @@ No long dashes in either language. New keys in `Resources/i18n/en.json` and `uk.
 | `call.delete.trashNote` | The files stay in the Trash until you empty it. | Файли лишаються в Кошику, доки ви його не очистите. |
 | `call.delete.noTrash` | This disk has no Trash. Nothing was deleted from it. | На цьому диску немає Кошика. З нього нічого не видалено. |
 | `call.delete.sendAgain` | This call was deleted from {place} on {date}. Send it again? | Цей дзвінок видалено з {place} {date}. Надіслати його знову? |
+| `call.delete.extras.title` | Made from this call | Створено з цього дзвінка |
+| `call.delete.extras.notion` | Also delete what this call made in Notion | Також видалити те, що цей дзвінок створив у Notion |
+| `call.delete.extras.hubspot` | Also delete what this call made in HubSpot | Також видалити те, що цей дзвінок створив у HubSpot |
+| `call.delete.extras.kept` | These stay in {system}. | Вони лишаються в {system}. |
+| `call.delete.extras.more` | and {n} more | і ще {n} |
+| `call.delete.extras.contacts` | Contacts may be linked to other calls and deals. Delete them only if they were made by mistake. | Контакти можуть бути пов'язані з іншими дзвінками та угодами. Видаляйте їх, лише якщо їх створено помилково. |
+| `call.delete.extras.logUnreadable` | The HubSpot sync log of this call cannot be read | Журнал синхронізації HubSpot цього дзвінка не читається |
+| `call.delete.extras.changed` | Changed in HubSpot since Pacenote wrote it | Змінено в HubSpot після запису Pacenote |
+| `call.delete.type.decision` | Decision | Рішення |
+| `call.delete.type.risk` | Risk | Ризик |
+| `call.delete.type.task` | Task | Задача |
+| `call.delete.type.note` | Note | Нотатка |
+| `call.delete.type.meeting` | Meeting | Зустріч |
+| `call.delete.type.contact` | Contact | Контакт |
 
 A Notion 404 reuses the existing `callEdit.err.noAccess` text.
 
@@ -380,19 +475,32 @@ Python tests for the project memory (`spikes/m0/tests/test_evidence_forget_pb6.p
     files come back (Put Back) and `ingest` runs: the sources are born `forgotten` and search still returns nothing.
     Then `rebuild`: still nothing. Then `apply_state` with an empty hidden list: the call stays `forgotten`.
 
+CoreChecks for the pages and activities made from the call (D2, owner 04.12):
+
+15. Extras selection: from fixture sidecars, `.notion.json` decisions and risks are listed with their names and an
+    entry with an empty `id` is disabled; from `.crm-log.json` only `create`, `ok`, not `undone` entries of tasks,
+    notes, meetings and contacts are listed; a Call entry, a deal update, a picked Meeting (`update`), a company, a
+    lead and an Email are not; an entry with no `label` is shown by type and date; a note's label never holds its
+    text; an unreadable log gives a disabled row, not an empty list; both systems' boxes are off by default; the
+    extras can be ticked with the parent place off and the other way round; an extras box alone enables Delete.
+16. Extras execution (fake connectors): with the box off, no request touches an extra; with it on, every Notion extra
+    gets GET then PATCH `in_trash`, a 404 is failed; its `.notion.json` entry is removed after success. HubSpot: a
+    portal mismatch sends no DELETE; a task, note or contact whose revision differs from the log, or that has no
+    logged revision, is failed and not deleted; a created Meeting is deleted on the portal check; a 404 after the
+    portal check is already gone; a deleted item is marked `undone`. Retry with the sidecars in the fake Trash uses
+    the journal's ids only.
+17. Extras re-creation: after the extras of a key are deleted and the ledger reloaded, `NotionAutoAdd.afterCall` and
+    `HubSpotTasks.afterCall` for that key write nothing; "Send it again?" Yes lifts only that system's extras.
+
 Proof by hand (QA, no app launch from the agent): the gate's appshots for the sheet and the result states.
 
 ## 8. Phases
 
-1. **Selection, journal and ledger** (LiveTipsCore, CoreChecks 1, 4, 8, 10): places, exists and reachable, defaults,
-   file selection by key, journal, ledger and its checks in CRM, Notion write and sync.
-2. **Local and Pacenote deletion** (Trash, record, register, Up next, evidence `forget` and purge), tests 2, 3, 11, 12,
-   14.
-3. **Remote deletions** (Notion with the stored `page_id` and `created`, HubSpot, the server operation), tests 5, 6, 7,
-   9.
-4. **Sheet, result view, menus, strings, docs EN/UK, CHANGELOG**, test 13.
-
-Phases 1 to 3 can be one branch; each phase is gated before the next.
+The phases are now the implementation tasks of section 12 (smaller steps, each about a day, tests first). In short:
+selection, journal and ledger first; then the Notion `page_id` and `created` capture (so new calls get the full
+delete as early as possible); then local and Pacenote deletion with the project memory purge; then the remote places;
+then the extras (D2); then the sheet, menus, strings and docs last. All tasks go to one integration branch; each is
+gated before the next.
 
 ## 9. Risks
 
@@ -413,17 +521,25 @@ Phases 1 to 3 can be one branch; each phase is gated before the next.
 - **Put Back**: the files return but the call stays out of lists, search, sync and integrations (ledger); documented.
 - **Notion page not shared with the integration** or the PM edited it by hand: the PM's own edits on a page Pacenote
   created are lost to Notion's trash; the sheet says the page, not just the content, is archived.
-- **Scope creep**: decisions, risks and tasks created from the call live on in Notion and HubSpot unless decision D2 is
-  taken.
+- **Deleting something still in use (D2)**: a decision page cited by a later call, a task someone works on, a contact
+  linked to other deals. Mitigation: default keep, every item listed by name, the contacts warning, a HubSpot object
+  changed since Pacenote wrote it is never deleted, Notion pages go to Notion's trash (recoverable there); tests 15
+  and 16.
+- **Re-creation of extras**: the next automatic add finds no link and creates the pages and tasks again. Mitigation:
+  `.notion.json` entries removed, the ledger's extras marks; test 17.
+- **Extras the log does not know**: objects written before `.crm-log.json` existed, or pushed out by its 200-entry cap,
+  are not listed and stay. The sheet lists only what it can prove Pacenote made.
 
 ## 10. What this does not change
 
-Server data deletion (B7a) and its account-level delete; the PM's own Google Drive copies (unless decision D3); bulk
-deletion; the HubSpot and Notion integrations' connection settings.
+Server data deletion (B7a) and its account-level delete; the PM's own Google Drive copies (D3: a follow-up row, off
+by default); bulk deletion; the HubSpot and Notion integrations' connection settings; HubSpot companies, leads and
+deal changes made from the call (kept, 4.1 Extras); the server repo (the existing `DELETE /v1/calls/{id}` is used
+as is).
 
 ## 11. Decisions
 
-### 11.1 Working decisions (settled by the acceptance criteria; the team follows them, Bohdan may override)
+### 11.1 Working decisions (accepted by Bohdan on 04.12)
 
 1. **The server copy is its own row**, on by default when the call is on the server, because it is Pacenote's own data
    ("Server copy (if any)" in the task).
@@ -437,28 +553,85 @@ deletion; the HubSpot and Notion integrations' connection settings.
    With local files it is the full delete with the purge from project memory (acceptance line 2: "leaves all lists
    and search").
 6. Further defaults: a failed journal entry is kept until Retry or Cancel and a finished one is removed at once (the
-   ledger row stays); a Notion 404 is failed with Retry; a HubSpot 404 in the verified portal with no Call found by external id, and a server 404 or 410
-   for the verified account are "Already gone"; phases 1 to 3 go in one branch and the sheet is last; "Hide here"
-   stays as the quick action; `PRIVACY.md` and `PRIVACY.uk.md` get one line at the code step (Pacenote can delete a
-   call's copies in Notion and HubSpot on request, through the same connections).
+   ledger row stays); a Notion 404 is failed with Retry; a HubSpot 404 in the verified portal with no Call found by
+   external id, and a server 404 or 410 for the verified account are "Already gone"; all tasks of section 12 go in
+   one integration branch and the sheet is last; "Hide here" stays as the quick action; `PRIVACY.md` and
+   `PRIVACY.uk.md` get one line at the code step (Pacenote can delete a call's copies in Notion and HubSpot, and on
+   request the pages and activities made from it, through the same connections).
 
-### 11.2 Questions for Bohdan (each with a recommendation; the recommendation stands unless you object)
+### 11.2 Owner decisions 04.12
 
-- **D1. Local files and Trash Put Back.** Recommendation: accept that Put Back brings the files back while the call
-  stays out of lists, search, sync and integrations (hidden record and ledger). No unhide for a deleted call in this
-  version; a small "Deleted calls" list in Settings that can restore one is a follow-up.
-- **D2. Pages and activities made from the call** (Notion decision and risk pages in `.notion.json`; HubSpot tasks,
-  notes, Meeting, contacts from the CRM update). The task names only the call page and the Call activity.
-  Recommendation: leave them, say so in the sheet ("Tasks and decisions made from this call stay"), and take a
-  follow-up task that lists them in the sheet as an optional extra tick, since they may now be used elsewhere.
-- **D3. Google Drive copy** of the recording and transcript (`.drive.json`). Recommendation: a sixth row, off by
-  default like the other external systems, in a follow-up (it needs the Drive file ids, and the `drive.file` scope can
-  delete only what Pacenote made, which is exactly this).
-- **D4. Notion pages of calls written before this change** (url only, so Pacenote cannot tell its own page from the
-  PM's meeting page it appended to). Recommendation: the row is disabled with Open in Notion for those calls; new
-  calls store `page_id` and `created` and get the full Notion delete. Alternatives for old calls: (a) treat the page
-  as Pacenote's own when the page's `created_by` is the integration's bot user (to verify at the code step that the
-  API returns it for these pages); (b) when `.notion-blocks.json` has the same `page_id`, delete only Pacenote's
-  section, never the page.
+- **D1 (a). Put Back does not bring a deleted call back.** After a delete with Local, a Put Back from the Trash
+  returns the files but the call stays out of lists, search, project memory, sync and both integrations (hidden
+  record with the `deleted` marker, ledger, `forgotten` state). No unhide in this version. A "Deleted calls" list that
+  can restore a call is a follow-up task.
+  What it changes: 4.4 Local and Pacenote (no unhide; a ledger place is lifted only by "Send it again?"), the Put
+  Back risk in section 9, follow-up F1 in section 12.
+- **D2 (changed by Bohdan). Pages and activities made from the call are offered for deletion too.** The sheet lists
+  them (Notion decision and risk pages; HubSpot tasks, notes, the Meeting and contacts Pacenote created) and offers to
+  delete them together with the call. Default: keep. This replaces the earlier recommendation (leave them, say so,
+  list them in a follow-up).
+  Working decisions the team took to settle D2 (Bohdan may override):
+  1. One choice per system ("Also delete what this call made in Notion" / "in HubSpot"), with the items listed by
+     name under it; no per-item tick in this version. Per system fits reachability, the portal check and Retry.
+  2. Only objects Pacenote **created** are listed (`.notion.json` entries; `.crm-log.json` `create` entries that are
+     `ok` and not `undone`). Objects it only updated (a deal, a contact's fields, a Meeting the PM picked) are never
+     deleted.
+  3. Companies, leads and the logged Email are not in the owner's list and stay; follow-up F4 may add companies and
+     leads. Notion tasks made from the call's commitments stay too, because the register cannot tell a page Pacenote
+     created from an existing task it linked (4.1 Extras); F4 records that first.
+  4. A HubSpot task, note or contact changed since Pacenote wrote it (or with no logged revision) is not deleted; its
+     line fails with Open in HubSpot. A created Meeting follows Undo's rule (no revision check). Whether contacts
+     always read as changed is verified on a test portal; if so, contacts are listed disabled with Open in HubSpot.
+  5. The extras choice is independent of the parent place (the call page or the Call activity).
+  What it changes: acceptance line 7 (section 2), 3.2 (sources), 4.1 (Extras model), 4.2 (the "Made from this call"
+  group), 4.3 (journal ids, order, ledger marks), 4.4 Extras, section 5, the section 6 strings, tests 15 to 17, the
+  section 9 risks (the old "Scope creep" risk is replaced), section 10, 11.1 item 6 (the PRIVACY line), tasks T8 and
+  T9.
+- **D3 (a). Google Drive copy as a sixth place, in a follow-up, off by default.** Not in this version: no Drive row
+  and no `drive` in `DeletePlace`. The ledger already blocks a new Drive upload for a deleted call (4.3), so the
+  follow-up only adds the row and the delete (the `drive.file` scope can delete what Pacenote uploaded).
+  What it changes: 3.2, 4.1 (enum, exists rule, defaults), section 10, follow-up F2.
+- **D4 (a). Old Notion calls: Open in Notion only.** A call written before the code step has only `notionURL`, so its
+  Notion row is `unconfirmed`: disabled, with Open in Notion. Neither the `created_by` check nor the section-only
+  delete (the alternatives in the earlier draft) is taken. New calls store `page_id` and `created` from the
+  `wrapup_notion` output and get the full Notion delete.
+  What it changes: 4.4 Notion, test 6, task T3 (the capture goes early so more calls get the full delete).
 
-Product code starts after Bohdan's OK on this note.
+## 12. Implementation tasks
+
+All tasks are in the **app** repo (`app/` Swift sources, `spikes/m0/` Python, `Resources/i18n/`, docs). The **server**
+repo needs no change: the existing `DELETE /v1/calls/{id}` is used as is (4.4 Server). Each task is about one day or
+less, writes its failing tests first (CoreChecks or pytest, numbered as in section 7), then the code, and is gated
+(`gate.steps_for_diff`) before the next one starts. Every task lands on one integration branch for PB-6; nothing
+reaches the PM until T10b.
+
+| # | Task | Tests first | Depends on | Repo |
+|---|---|---|---|---|
+| T1 | **Selection model** in LiveTipsCore: `DeletePlace`, `DeleteOption`, `NotionKind`, exists and reachable rules, defaults, the `local` forces `pacenote` rule, a plan builder that performs no write. | CoreChecks 1, 10 | none | app |
+| T2 | **Journal and ledger**: `delete-journal.json` and `deleted-calls.json` (atomic, off the main thread), `pending` marks, the step result enum, the fake executor and the order runner (remote first, local last, steps independent, Retry runs only failed steps from journal ids). | CoreChecks 4, 9, 12 (journal and ledger I/O in the main-thread check) | T1 | app |
+| T3 | **Notion page capture**: store `page_id` and `created` from `wrapup_notion` on the record at both callers (`CallEngine`, `CallReassignUI`); `NotionKind` from them and `.notion-blocks.json`. Old records stay `unconfirmed` (D4). | CoreChecks 6, kind part (own, section, unconfirmed; a `.notion.json` id does not make the row) | T1 | app |
+| T4a | **Notion write gate**: one gate function for every Notion write by `notionURL` (page write, fill and the `notionFillQueue` drain, Regenerate, `CallPageSync`, the output-language rewrite); the CoreCheck that lists the callers of `NotionAPI.call` and `PyTool.run` with `notion: true`; "Send it again?" lifts the Notion place. | CoreChecks 8, Notion part | T2 | app |
+| T4b | **CRM, sync and Drive gates**: the ledger check in `CRMCallQueue` before `upsertCall`, in `CallSyncService.sync` and `run`, and before the Drive upload; a `local` row blocks every automatic writer; "Send it again?" for HubSpot and server. | CoreChecks 8, HubSpot, server and default-delete part | T2 | app |
+| T5 | **Local files by key**: file selection with `CallReassign.belongs`, `.work/`, the flat layout, `video/`, `.judge/`; folder or per-file trash; `trashItem` only, never `removeItem`; the sidecar list pinned against the `CallLayout.sidecar` callers. | CoreChecks 2, 3, 11 | T2 | app |
+| T6 | **Pacenote record and project memory purge**: hidden record with the `deleted` marker, register cleanup, Up next; `evidence forget --calls`, the `forgotten` state in `born_state` and `apply_state`, the `vacuum` purge; the app runs it after the forget. | pytest 14 (`spikes/m0/tests/test_evidence_forget_pb6.py`) | T2, T5 | app (`spikes/m0` Python and Swift) |
+| T7a | **Notion place**: own page (GET, then PATCH `in_trash`) and section delete (Pacenote's blocks and transcript sub-pages, never the page); 404 is failed; `notionURL` cleared after. | CoreChecks 6, execution part | T2, T3, T4a | app |
+| T7b | **HubSpot place**: Call delete with `CRMPortal.verify`, the per-call `CRMCallQueue` turn, the external-id search on 404; `callId` cleared after. | CoreChecks 7 | T2, T4b | app |
+| T7c | **Server place**: `CallSyncService.deleteServerCopy(callID:orgID:statePath:)` with the account and org check, `ServerDeleteResult`, "Delete from server…" as a thin wrapper. | CoreChecks 5 | T2, T4b | app |
+| T8 | **Extras model and listing (D2)**: `DeleteExtra`, reading `.notion.json` and `.crm-log.json` (created only; no Call, deals, companies, leads or Email; empty ids disabled; the unreadable log row), default keep, the journal copy of the ids; a `label` field on new `CRMSyncEntry` lines (never a note's text); a `create` log line from the automatic HubSpot task add if it has none. | CoreChecks 15 | T1, T2 | app |
+| T9 | **Extras execution and their re-creation block (D2)**: Notion pages archived and their `.notion.json` entries removed, the decision snapshot refreshed; HubSpot items with the portal and revision check, marked `undone`; ledger `notionExtras` and `hubspotExtras` checked in `NotionAutoAdd.afterCall`, `HubSpotTasks.afterCall` and the CRM update. The contacts `updatedAt` check on a test portal is done here. | CoreChecks 16, 17 | T4a, T4b, T7a, T7b, T8 | app |
+| T10a | **Sheet and result view**: the sheet with the places and the "Made from this call" group, the result sheet with Retry per row and per item, `Delete call…` on the call page and in the Home, Past calls and Volya lists. Visual check by the gate's appshots and Design. | Appshots of the sheet (defaults, unreachable rows, extras listed, a result with a failed row) | T5, T6, T7a, T7b, T7c, T9 | app |
+| T10b | **Strings and docs**: en and uk keys together, the `PRIVACY.md` and `PRIVACY.uk.md` line, user docs EN/UK, CHANGELOG (Unreleased). | CoreChecks 13 | T10a | app |
+
+Order: T1; then T2 and T3 (in parallel); then T4a, T4b, T5 and T8 (in parallel); then T6, T7a, T7b and T7c; then
+T9; then T10a and T10b. T3 goes early so calls recorded while the rest is built already store `page_id` and `created`; it can be
+merged on its own if the owner wants that before T10b.
+
+Follow-ups (separate tasks, not part of PB-6):
+
+- **F1 (D1)**: a Deleted calls list in Settings that can restore a call (lift the ledger, undo the forget, show the
+  files in the Trash or say they are gone).
+- **F2 (D3)**: Google Drive as a sixth place, off by default, deleting the files `.drive.json` names.
+- **F3**: a per-kind split inside Local (keep the notes, delete the audio), from working decision 2.
+- **F4 (D2)**: per-item ticks for the extras; HubSpot companies and leads Pacenote created; Notion tasks made from the
+  call, after the register records whether Pacenote created the page or linked an existing task.
