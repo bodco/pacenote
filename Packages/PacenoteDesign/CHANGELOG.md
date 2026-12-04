@@ -4,6 +4,10 @@ The version is in `VERSION` (semantic versioning). A change of the theme source 
 with a new version here: `scripts/gen-theme.py` refuses to write a changed source under the old version
 (`themes.lock` records the version and the hash of the source it was built from).
 
+## 1.1.0
+
+- Opened for PB-160 (theme tokens as versioned data for client apps); the entries are added as its tasks land.
+
 ## 1.0.0
 
 - First version (PB-144): the themes Classic, Roadbook, Broadsheet and Volya, each Light and Dark (`PNTheme`,
