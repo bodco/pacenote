@@ -76,6 +76,13 @@ Tips language: {tips_lang}. Answer language (phrase and items): the language the
 Return JSON only, gist first."""
 
 
+# PB-106 (run of 24.11): on an English call with Ukrainian tips the phrase came in Ukrainian. The engine names the
+# phrase language of the moment (the call's output language) on every tip request.
+PHRASE_LANG = ("\nPhrase language: {say}. The phrase is said aloud to the other side: write it in {say} only, whatever "
+               "the tips language; names, numbers and product terms stay as they are. Only a phrase the PM says to a "
+               "teammate of our side who spoke the tips language may be in the tips language. gist, detail and note "
+               "stay in the tips language; never two languages in one line.")
+
 HELP_NOW_MARK = "HELP NOW pressed:"     # engine.SOS_EVENT starts with it (PB-8: Help now's additions)
 
 
@@ -232,6 +239,7 @@ class PromptBuilder:
         self.fmt = {"tips_lang": call_meta.get("tips_lang", "uk"), "gist_words": lim["gist_words_max"],
                     "phrase_words": lim["phrase_words_max_en"], "detail_words": lim.get("detail_words_max", lim.get("why_words_max", 35)), "langs": "+".join(call_meta.get("langs", [])) or "uk"}
         self.meta = dict(call_meta)
+        self.say_lang = ""             # PB-106: the phrase language name the engine sets on every line ("English")
         self._brief = _read(brief_path, 40000) or "(no brief)"
         self._brief_path = brief_path
         self._brief_key = (brief_path.stat().st_mtime if brief_path and Path(brief_path).exists() else None)
@@ -345,6 +353,8 @@ class PromptBuilder:
             task += ("\nSTATE.pm_ratings are the PM's ratings of earlier tips in this call (partly = fine but off the point, "
                      "not_useful = no). Act by the reason: off_topic = fewer tips of that kind, too_long = shorter, "
                      "wrong_fact = do not repeat that fact, late or not_now = no change. His comment wins over the reasons.")
+        if role != "classify" and self.say_lang:
+            task += PHRASE_LANG.format(say=self.say_lang)
         if role != "classify":     # PB-8: the PM's additions last, after every rule; Help now's after the tips' ones
             task += PA.block("tips") + (PA.block("help_now") if HELP_NOW_MARK in event else "")
         now = "STATE: {}\n\nLIVE TRANSCRIPT (the last minutes, newest last):\n{}\n\n{}".format(st, "\n".join(tail_lines), task)

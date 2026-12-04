@@ -16,6 +16,23 @@ Pacenote. Earlier versions are described in the commit messages and in
   change once (the frozen date and the fixed state), so the `app-win` and `app-sheet` baselines are made again. Outside
   the two shot modes the clock is the real one and nothing changes. Tests: CoreChecks `shotDemoPB2`,
   `tools/tests/test_shot_demo_pb2.py`.
+- **Ready phrases come in the call's language, not the tips language (PB-106).** On an English call with tips in
+  Ukrainian, phrases for the client came in Ukrainian (the run of 24.11: 7 phrases). The tip prompt never named the
+  phrase language, and the Help now and project search paths asked for the tips language outright. The engine now
+  keeps one phrase language for the moment (the call's Output language choice, else the language the other side just
+  spoke, else the language of most of the last 20 lines) and names it on every tip request, in the topic card and in project search answers. Only that one language is
+  accepted, also right after a switch. Before anything the model wrote shows (tips, topic cards, Help now, typed
+  questions, project search), a phrase in the wrong script is dropped (the card stays), a detail or note in the wrong
+  language is dropped, and a tip whose gist is wholly in the other language or mixes two in one line is not shown
+  (quotes, names, terms and file names do not count); on a red card, a question to the PM and an answer the PM asked
+  for, Pacenote writes the gist itself in the tips language with the question quoted. A phrase to a teammate on our
+  side who spoke the tips language on that line is kept with their name (`→ Emily: ...`, a label only Pacenote adds;
+  a teammate speaking the call's language gets no label), and the "heard a question" card quotes the question. The
+  "no direct answer in the project" card gives its bridge phrase in the call's language, and a dropped phrase is not
+  remembered for later prompts either. A project search that found nothing or failed says so in the tips language
+  (before: on a Ukrainian window the English "Nothing found" line was replaced by a quote of the question), and its
+  sources line is in the tips language too. The check compares Cyrillic and Latin only. Test:
+  `spikes/m0/tests/test_say_lang_pb106.py` (a replay shaped like the 24.11 call and the 19:39:51 English gists).
 - **Tip rating reasons in one click (PB-124).** After the wave or the cross on a tip, the reason chips are now Wrong
   fact, Too late, Too long, Not relevant and Not for this client, in the app's tips window and in the skill's window.
   One click on a chip records the rating, no Save needed; the comment stays optional. Usage analytics (`tip_rated`)

@@ -360,6 +360,31 @@ Ukrainian. Add `ru` to `langs` only if a call really needs it.
 > **🟠 Тепер англійською: статус релізу** (Now in English: release status)
 > "Short update in English. The release is on track for Friday."
 
+**The phrase is always in the call's language (PB-106).** A phrase you say to the other side
+is written in the call's output language: your Output language choice for this call, else
+the language the other side just spoke (the language of the moment), else the language most
+of the last 20 lines were spoken in. Only that one language is accepted, also right after a
+switch. The gist, the detail and the note stay in the tips language: never wholly in the other
+language and never two languages in one line (a quote of what was said, names, product terms
+and file names do not count). Every tip and answer the model writes is checked before it shows,
+on every path (tips, topic cards, Help now, your questions, project search):
+
+- a phrase in the wrong language is dropped, the card stays without it;
+- a detail or note in the wrong language is dropped, the card stays;
+- a tip with a gist in the wrong language is not shown; on a red card, a question to you and an
+  answer you asked for the gist is written by Pacenote instead, in the tips language, with the
+  question quoted as it was said (`Mike питає: «When is the release?»`), or a pointer to what is
+  left on the card; a red tip with nothing left is not shown.
+- a project search that found nothing, or failed, says so in the tips language (`Nothing found
+  in the project folder`, `Нічого не знайдено в папці проєкту`); the file list under the answer
+  is labelled in the tips language too.
+
+A phrase to a teammate on your side who spoke your language stays in it and starts with their
+name: `→ Emily: ...` (only Pacenote adds that label). A teammate who spoke the call's language
+gets no label, the phrase follows the rule above. The card "heard a question, searching"
+quotes the question too, and its "no direct answer" bridge phrase comes in the call's language. The check compares scripts (Cyrillic and Latin), so it cannot tell
+English from Polish.
+
 **The meeting: audience, type, mode.** Since 1.8.0 a call is described by two settings, both
 `auto` by default, so you never have to pick anything to get a useful call. Correct them in
 the window's ⚙ menu (Call) or say them in the request.

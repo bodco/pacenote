@@ -34,7 +34,7 @@ def test_question_of_anyone_without_answer_shows_heard_and_searches(tmp_path):
     tips, timing = _out(tmp_path)
     heard = [t for t in tips if t.get("trigger") == "heard"]
     assert len(heard) == 1 and heard[0]["kind"] == "answer" and heard[0]["pending"] is True
-    assert heard[0]["gist"].startswith("🔎 Mike asks: When does 3DS start?")
+    assert heard[0]["gist"].startswith("🔎 Mike asks: “When does 3DS start?”")
     assert started == [("When does 3DS start? | 3DS start date, Pomelo sandbox", "heard")]
 
 
@@ -69,7 +69,7 @@ def test_answer_from_context_is_an_orange_tip(tmp_path):
 
 def test_cards_and_gates():
     c = codriver.heard_card({"heard": "When?", "who": "Mike"}, "h1", "10:00:00", "10:00:02", uk=True, fast=True)
-    assert c["gist"] == "🔎 Mike питає: When?" and c["uid"] == "h1" and "шукаю" in c["note"]
+    assert c["gist"] == "🔎 Mike питає: «When?»" and c["uid"] == "h1" and "шукаю" in c["note"]
     nf = codriver.not_found_card({"gist": "🔎 3DS waits for the sandbox"}, uk=False)
     assert nf["gist"].startswith("🔎 No direct answer") and "sandbox" in nf["gist"] and nf["phrase"]
     assert codriver.same_question("When does 3DS start?", "when does the 3DS start")
