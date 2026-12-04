@@ -1,6 +1,7 @@
 """PB-15 A3 (spec docs/specs/PB-15-call-analysis-presets.md, 5.1 step 5, 4.3, 9): the evidence validator and the
 retry-once rule. The shared table Fixtures/call_analysis_evidence_cases.json is also run by CoreChecks
-(callAnalysisEvidencePB15, callAnalysisMalformedPB15) on LiveTipsCore/CallAnalysis.swift, so both agree."""
+(callAnalysisEvidencePB15, callAnalysisMalformedPB15) on LiveTipsCore/CallAnalysis.swift, so both agree. A level
+outside the five of 4.3 on a kept criterion makes the whole answer malformed (asked again, 5.1 step 4)."""
 import json
 
 from conftest import FIX

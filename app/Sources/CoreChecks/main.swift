@@ -9288,14 +9288,15 @@ func callAnalysisEvidencePB15() {
 }
 
 /// PB-15 A3 (spec 5.1 step 4, 9): a malformed answer is asked again once, then the run is `failed` with a code and no
-/// run (so nothing partial can be shown or written); the second answer replaces the first, never merged.
+/// run (so nothing partial can be shown or written); the second answer replaces the first, never merged. A level
+/// outside the five of 4.3 ("2", true, 5, null, 1.5, missing) on a kept criterion makes the whole answer malformed.
 func callAnalysisMalformedPB15() {
     typealias C = CallAnalysis
     guard let t = callAnalysisEvidenceTable(), let cases = t["malformed"] as? [[String: Any]] else {
         expect(false, "PB-15 A3: malformed table not found"); return
     }
     let (specs, lines, roles) = callAnalysisEvidenceInputs(t)
-    expect(cases.count >= 8, "PB-15 A3: the malformed table is read")
+    expect(cases.count >= 20, "PB-15 A3: the malformed table is read")
     for c in cases {
         let n = (c["name"] as? String) ?? "", answers = (c["answers"] as? [String]) ?? [], e = (c["expect"] as? [String: Any]) ?? [:]
         var asked = 0

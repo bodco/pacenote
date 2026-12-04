@@ -80,6 +80,14 @@ def level_of(v):
     return "not_observed" if p is None else p
 
 
+def is_schema_level(v):
+    """True for the five levels of 4.3 only: the whole numbers 0, 1, 2 or the strings "na" and "not_observed". A
+    boolean, a decimal, a numeric string, null or a missing level is not the schema (5.1 step 4: asked again)."""
+    if isinstance(v, str):
+        return v in ("na", "not_observed")
+    return type(v) is int and v in (0, 1, 2)
+
+
 def normalized(s):
     """For matching only: NFKC, lower case, every character that is not a letter or a number becomes a space,
     spaces collapsed."""
@@ -152,13 +160,15 @@ def parse_answer(text):
 def validate(answer, criteria, lines, roles, duration_s, own_lines):
     """criteria: [{key, weight, na_allowed}] of the preset (weights come only from here); lines: [{t, text}];
     roles: {name: role in the call's language}, a name in `better` the transcript does not contain is replaced by its
-    role. Returns the validated run, or None when the answer names no criterion of the preset (malformed)."""
+    role. Returns the validated run, or None when the answer is malformed: it names no criterion of the preset, or a
+    kept criterion (the first entry of a known key) has a missing level or one outside the five of 4.3. Unknown keys
+    and ignored duplicates are dropped unchecked."""
     known = {c["key"] for c in criteria}
     given = {}
     for o in answer.get("criteria") or []:
         if isinstance(o, dict) and isinstance(o.get("criterion"), str) and o["criterion"] in known and o["criterion"] not in given:
             given[o["criterion"]] = o
-    if not given:
+    if not given or not all(is_schema_level(o.get("level")) for o in given.values()):
         return None
     norm_lines = [(ln["t"], " " + normalized(ln["text"]) + " ") for ln in lines]
 
@@ -221,7 +231,8 @@ def validate(answer, criteria, lines, roles, duration_s, own_lines):
 
 
 def ask_validated(ask, criteria, lines, roles, duration_s, own_lines):
-    """Asks the model at most twice: a malformed answer (not the schema, or no known criterion) is asked again once and
+    """Asks the model at most twice: a malformed answer (not the schema, no known criterion, or a level outside 4.3) is
+    asked again once and
     the second answer replaces the first; still malformed gives failed with invalid_answer and no run."""
     for attempt in (1, 2):
         a = parse_answer(ask())

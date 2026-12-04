@@ -88,7 +88,8 @@ extension CallAnalysis {
         return o
     }
 
-    /// Asks the model at most twice: a malformed answer (not the schema, or no known criterion) is asked again once,
+    /// Asks the model at most twice: a malformed answer (not the schema, no known criterion, or a level outside 4.3) is
+    /// asked again once,
     /// the second answer replaces the first; still malformed gives `failed` with `invalid_answer`.
     public static func askValidated(criteria: [Spec], lines: [Line], roles: [String: String], durationS: Double, ownLines: Int,
                                     ask: () -> String) -> Outcome {
@@ -103,7 +104,17 @@ extension CallAnalysis {
 
     // MARK: validation
 
-    /// The validated run, or nil when the answer names no criterion of the preset (malformed). `roles`: names of
+    /// True for the five levels of 4.3 only: the whole numbers 0, 1, 2 or the strings "na" and "not_observed". A
+    /// boolean, a decimal, a numeric string, null or a missing level is not the schema (5.1 step 4: asked again).
+    public static func isSchemaLevel(_ v: Any?) -> Bool {
+        if let s = v as? String { return s == "na" || s == "not_observed" }
+        guard let n = wholeNumber(v) else { return false }
+        return (0...2).contains(n)
+    }
+
+    /// The validated run, or nil when the answer is malformed: it names no criterion of the preset, or a kept
+    /// criterion (the first entry of a known key) has a missing level or one outside the five of 4.3. Unknown keys and
+    /// ignored duplicates are dropped unchecked. `roles`: names of
     /// people known to the call mapped to a role in the call's language; a name in `better` that does not occur in
     /// the transcript is replaced by its role.
     public static func validate(_ answer: [String: Any], criteria specs: [Spec], lines: [Line], roles: [String: String],
@@ -114,7 +125,7 @@ extension CallAnalysis {
             guard let o = item as? [String: Any], let k = o["criterion"] as? String, known.contains(k), given[k] == nil else { continue }
             given[k] = o
         }
-        guard !given.isEmpty else { return nil }
+        guard !given.isEmpty, given.values.allSatisfy({ isSchemaLevel($0["level"]) }) else { return nil }
         let normLines = lines.map { (t: $0.t, padded: " " + normalized($0.text) + " ") }
         let transcriptHas = { (s: String) -> Bool in
             let q = normalized(s)

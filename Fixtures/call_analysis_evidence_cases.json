@@ -182,7 +182,7 @@
   },
   {
    "name": "cuts, names, level 0 without a quote, odd values, a hard flag",
-   "answer": "{\"summary\": \"abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc \", \"went_well\": \"goal\", \"criteria\": [{\"criterion\": \"goal\", \"level\": 0, \"explanation\": \"One. Two! Three? Four.\", \"evidence\": [], \"better\": \"Open with the goal, Emily.\"}, {\"criterion\": \"agenda\", \"level\": \"2\", \"explanation\": 5, \"evidence\": \"none\", \"better\": null}, {\"criterion\": \"heard\", \"level\": 1, \"explanation\": \"тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест \", \"evidence\": [{\"quote\": \"budget is up 15 % this quarter\", \"t\": \"00:00:00\"}], \"better\": \"Ask Mike, then ask emily and Emilyanne.\"}, {\"criterion\": \"decisions\", \"level\": 2, \"explanation\": \"Said twice.\", \"evidence\": [{\"quote\": \"decision is we launch on march 3rd\"}, {\"quote\": \"?!\"}, {\"quote\": \"Decision is: we launch on March 3rd\"}, {\"quote\": \"let me recap launch march 3rd\"}, {\"quote\": \"we launch on March 3rd\"}], \"better\": \"Keep it.\"}, {\"criterion\": \"tasks\", \"level\": 1, \"explanation\": \"Partly.\", \"evidence\": [{\"quote\": \"Who owns the release notes\", \"t\": \"x\"}, 7], \"better\": \"w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 w16 w17 w18 w19 w20 w21 w22 w23 w24 w25 w26 w27 w28 w29 w30\"}, {\"criterion\": \"open_questions\", \"level\": 2, \"explanation\": \"Parked.\", \"evidence\": [{\"quote\": \"We will review the open questions next week and I will send the full list to everyone on the team after this call today.\"}], \"better\": \"Fine.\"}, {\"criterion\": \"off_topic\", \"level\": 2, \"explanation\": \"Flag.\", \"evidence\": [{\"quote\": \"what is your age\"}], \"better\": \"Do not ask that.\"}, {\"criterion\": \"recap\", \"level\": true}]}",
+   "answer": "{\"summary\": \"abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc abc \", \"went_well\": \"goal\", \"criteria\": [{\"criterion\": \"goal\", \"level\": 0, \"explanation\": \"One. Two! Three? Four.\", \"evidence\": [], \"better\": \"Open with the goal, Emily.\"}, {\"criterion\": \"agenda\", \"level\": \"not_observed\",\"explanation\": 5, \"evidence\": \"none\", \"better\": null}, {\"criterion\": \"heard\", \"level\": 1, \"explanation\": \"тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест тест \", \"evidence\": [{\"quote\": \"budget is up 15 % this quarter\", \"t\": \"00:00:00\"}], \"better\": \"Ask Mike, then ask emily and Emilyanne.\"}, {\"criterion\": \"decisions\", \"level\": 2, \"explanation\": \"Said twice.\", \"evidence\": [{\"quote\": \"decision is we launch on march 3rd\"}, {\"quote\": \"?!\"}, {\"quote\": \"Decision is: we launch on March 3rd\"}, {\"quote\": \"let me recap launch march 3rd\"}, {\"quote\": \"we launch on March 3rd\"}], \"better\": \"Keep it.\"}, {\"criterion\": \"tasks\", \"level\": 1, \"explanation\": \"Partly.\", \"evidence\": [{\"quote\": \"Who owns the release notes\", \"t\": \"x\"}, 7], \"better\": \"w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 w16 w17 w18 w19 w20 w21 w22 w23 w24 w25 w26 w27 w28 w29 w30\"}, {\"criterion\": \"open_questions\", \"level\": 2, \"explanation\": \"Parked.\", \"evidence\": [{\"quote\": \"We will review the open questions next week and I will send the full list to everyone on the team after this call today.\"}], \"better\": \"Fine.\"}, {\"criterion\": \"off_topic\", \"level\": 2, \"explanation\": \"Flag.\", \"evidence\": [{\"quote\": \"what is your age\"}], \"better\": \"Do not ask that.\"}, {\"criterion\": \"recap\", \"level\": \"not_observed\"}]}",
    "expect": {
     "criteria": [
      {
@@ -469,6 +469,136 @@
    "expect": {
     "ok": true,
     "attempts": 2,
+    "goal": "not_observed"
+   }
+  },
+  {
+   "name": "all levels as strings with found quotes: retried, the second answer only",
+   "answers": [
+    "{\"criteria\": [{\"criterion\": \"goal\", \"level\": \"2\", \"evidence\": [{\"quote\": \"the goal today\"}]}, {\"criterion\": \"agenda\", \"level\": \"2\", \"evidence\": [{\"quote\": \"the goal today\"}]}, {\"criterion\": \"heard\", \"level\": \"2\", \"evidence\": [{\"quote\": \"the goal today\"}]}, {\"criterion\": \"decisions\", \"level\": \"2\", \"evidence\": [{\"quote\": \"the goal today\"}]}, {\"criterion\": \"tasks\", \"level\": \"2\", \"evidence\": [{\"quote\": \"the goal today\"}]}, {\"criterion\": \"open_questions\", \"level\": \"2\", \"evidence\": [{\"quote\": \"the goal today\"}]}, {\"criterion\": \"recap\", \"level\": \"2\", \"evidence\": [{\"quote\": \"the goal today\"}]}, {\"criterion\": \"off_topic\", \"level\": \"2\", \"evidence\": [{\"quote\": \"the goal today\"}]}]}",
+    "{\"criteria\": [{\"criterion\": \"goal\", \"level\": 2, \"evidence\": [{\"quote\": \"the goal today\"}]}]}"
+   ],
+   "expect": {
+    "ok": true,
+    "attempts": 2,
+    "goal": 2
+   }
+  },
+  {
+   "name": "level true: retried",
+   "answers": [
+    "{\"criteria\": [{\"criterion\": \"goal\", \"level\": true}]}",
+    "{\"criteria\": [{\"criterion\": \"goal\", \"level\": 0}]}"
+   ],
+   "expect": {
+    "ok": true,
+    "attempts": 2,
+    "goal": 0
+   }
+  },
+  {
+   "name": "level 5: retried",
+   "answers": [
+    "{\"criteria\": [{\"criterion\": \"goal\", \"level\": 5}]}",
+    "{\"criteria\": [{\"criterion\": \"goal\", \"level\": 0}]}"
+   ],
+   "expect": {
+    "ok": true,
+    "attempts": 2,
+    "goal": 0
+   }
+  },
+  {
+   "name": "level null: retried",
+   "answers": [
+    "{\"criteria\": [{\"criterion\": \"goal\", \"level\": null}]}",
+    "{\"criteria\": [{\"criterion\": \"goal\", \"level\": 0}]}"
+   ],
+   "expect": {
+    "ok": true,
+    "attempts": 2,
+    "goal": 0
+   }
+  },
+  {
+   "name": "level missing: retried",
+   "answers": [
+    "{\"criteria\": [{\"criterion\": \"goal\", \"explanation\": \"No level.\"}]}",
+    "{\"criteria\": [{\"criterion\": \"goal\", \"level\": 0}]}"
+   ],
+   "expect": {
+    "ok": true,
+    "attempts": 2,
+    "goal": 0
+   }
+  },
+  {
+   "name": "level a decimal: retried",
+   "answers": [
+    "{\"criteria\": [{\"criterion\": \"goal\", \"level\": 1.5}]}",
+    "{\"criteria\": [{\"criterion\": \"goal\", \"level\": 0}]}"
+   ],
+   "expect": {
+    "ok": true,
+    "attempts": 2,
+    "goal": 0
+   }
+  },
+  {
+   "name": "level an unknown string: retried",
+   "answers": [
+    "{\"criteria\": [{\"criterion\": \"goal\", \"level\": \"N/A\"}]}",
+    "{\"criteria\": [{\"criterion\": \"goal\", \"level\": 0}]}"
+   ],
+   "expect": {
+    "ok": true,
+    "attempts": 2,
+    "goal": 0
+   }
+  },
+  {
+   "name": "one bad level among valid criteria: the whole answer is retried",
+   "answers": [
+    "{\"criteria\": [{\"criterion\": \"goal\", \"level\": 2, \"evidence\": [{\"quote\": \"the goal today\"}]}, {\"criterion\": \"agenda\", \"level\": \"1\"}]}",
+    "{\"criteria\": [{\"criterion\": \"goal\", \"level\": 0}]}"
+   ],
+   "expect": {
+    "ok": true,
+    "attempts": 2,
+    "goal": 0
+   }
+  },
+  {
+   "name": "a bad level twice: failed",
+   "answers": [
+    "{\"criteria\": [{\"criterion\": \"goal\", \"level\": \"2\", \"evidence\": [{\"quote\": \"the goal today\"}]}]}",
+    "{\"criteria\": [{\"criterion\": \"goal\", \"level\": null}]}"
+   ],
+   "expect": {
+    "ok": false,
+    "attempts": 2,
+    "code": "invalid_answer"
+   }
+  },
+  {
+   "name": "a bad level on an unknown key or an ignored duplicate is dropped with it: one request",
+   "answers": [
+    "{\"criteria\": [{\"criterion\": \"goal\", \"level\": 2, \"evidence\": [{\"quote\": \"the goal today\"}]}, {\"criterion\": \"goal\", \"level\": \"2\"}, {\"criterion\": \"made_up\", \"level\": \"x\"}]}"
+   ],
+   "expect": {
+    "ok": true,
+    "attempts": 1,
+    "goal": 2
+   }
+  },
+  {
+   "name": "explicit not_observed and na are schema levels: one request",
+   "answers": [
+    "{\"criteria\": [{\"criterion\": \"goal\", \"level\": \"not_observed\"}, {\"criterion\": \"agenda\", \"level\": \"na\"}]}"
+   ],
+   "expect": {
+    "ok": true,
+    "attempts": 1,
     "goal": "not_observed"
    }
   }
