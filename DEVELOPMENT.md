@@ -742,7 +742,7 @@ One source, one generator, one package. In Ukrainian: [Packages/PacenoteDesign/R
   `design/themes/web/webtheme_tokens.py`, and `Packages/PacenoteDesign/themes.lock`. `--check` exits 1 when any of
   them is out of date; `tools/tests/test_design_package.py` and `test_theme_volya.py` run it.
 - **Version.** The package version is `Packages/PacenoteDesign/VERSION` with a section per version in its
-  `CHANGELOG.md`. A changed source under an unchanged version stops the generator (exit 2): bump the version, add the
+  `CHANGELOG.md`. A changed source, or a changed generated JSON (a rule of the generator such as `NEW_DEFAULTS`; `themes.lock` records both hashes), under an unchanged version stops the generator (exit 2): bump the version, add the
   section, run it again. A bumped version without its `## VERSION` section in the package `CHANGELOG.md`, or a missing
   or unreadable `themes.lock`, stops it too. So a new theme reaches a client app only with a new version.
 - **Package.** `Packages/PacenoteDesign` has `PNTheme`, `PNStyle`, `PNThemeModel`, `PN` (colours, radii, spacing,

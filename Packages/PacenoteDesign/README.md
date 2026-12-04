@@ -25,7 +25,7 @@ change there, or it takes the two generated files as they are. The canvas board 
 it embeds `design/themes/_themes.js` in every board and reads `_web.js` (any included file that exists in
 `design/themes/`) from the repo too; `_classic.js` comes in right before `_web.js`, which takes the Classic values from it.
 
-A changed source needs a new version: the script stops when the source hash differs from `themes.lock` while
+A changed source or a changed generated JSON needs a new version: the script stops when the source hash or the JSON hash differs from `themes.lock` while
 `VERSION` is unchanged. Bump `VERSION`, add a section to `CHANGELOG.md`, run the script again. It also stops when the
 new `VERSION` has no `## VERSION` section in `CHANGELOG.md`, and when `themes.lock` is missing or unreadable (restore
 it from git).

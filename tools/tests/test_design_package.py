@@ -60,7 +60,7 @@ def test_generated_files_are_up_to_date():
 
 
 def _flip_last_hex_digit(s):
-    """the same text with the last hex digit of the last 64-digit hash changed (the lock's source hash)"""
+    """the same text with the last hex digit of the last 64-digit hash changed (the lock's JSON hash)"""
     m = list(re.finditer(r"[0-9a-f]{64}", s))[-1]
     last = s[m.end() - 1]
     return s[:m.end() - 1] + ("0" if last != "0" else "1") + s[m.end():]

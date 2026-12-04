@@ -2,7 +2,7 @@
 
 The version is in `VERSION` (semantic versioning). A change of the theme source (`design/themes/`) always comes
 with a new version here: `scripts/gen-theme.py` refuses to write a changed source under the old version
-(`themes.lock` records the version and the hash of the source it was built from).
+(`themes.lock` records the version, the hash of the source and the hash of the generated JSON).
 
 ## 1.1.0
 
@@ -25,6 +25,10 @@ with a new version here: `scripts/gen-theme.py` refuses to write a changed sourc
   public names, fonts as `family` and `stack` per role plus `uppercaseLabels`, radii `button`, `card`, `chip`, `field`,
   the spacing scale, and `schema`, `version`, `sourceSha256`. Deterministic bytes. It only ever grows: keys are never
   removed or renamed (the key snapshot `tools/tests/fixtures/theme-tokens-keys-v1.txt` enforces it). No Volya, no weights.
+- `themes.lock` also records the SHA-256 of that JSON (a `json-sha256` line). The generator stops when the JSON changes
+  under an unchanged `VERSION`, so a change of a generator rule (for example a default in `NEW_DEFAULTS`) needs a version
+  bump like a source change, and the version stays an exact name of one JSON. A lock without the line (the form on main
+  before 1.1.0, under an older version) is still read as a base and is rewritten in the new form; an old-form lock under the current version is refused (restore it from git).
 
 ## 1.0.0
 

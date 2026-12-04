@@ -19,10 +19,10 @@ Writes:
   design/themes/web/webtheme_tokens.py        the same palettes as a dict, plus the email skin
   design/themes/web/pacenote-theme-tokens.v1.json   the theme data for client apps that are not Swift (PB-160, schema 1: six
                                               themes, readable key names, fonts, radii, spacing; it only ever grows)
-  Packages/PacenoteDesign/themes.lock         the package version and the hash of the source it was built from
+  Packages/PacenoteDesign/themes.lock         the package version, the hash of the source and the hash of the generated JSON
 
-A changed source needs a new package version: the generator stops when the source hash differs from themes.lock while
-Packages/PacenoteDesign/VERSION is still the version in the lock (bump VERSION and add a CHANGELOG section first). It
+A changed source or a changed generated JSON needs a new package version: the generator stops when the source hash or
+the JSON hash differs from themes.lock while Packages/PacenoteDesign/VERSION is still the version in the lock (bump VERSION and add a CHANGELOG section first). It
 also stops when a bumped VERSION has no "## VERSION" section in Packages/PacenoteDesign/CHANGELOG.md, and when
 themes.lock is missing or unreadable (restore it from git).
 
@@ -398,21 +398,29 @@ def source_hash(paths) -> str:
     return h.hexdigest()
 
 
-def lock_text(version: str, sha: str) -> str:
-    return f"version {version}\nsource-sha256 {sha}\n"
+def lock_text(version: str, sha: str, json_sha: str) -> str:
+    return f"version {version}\nsource-sha256 {sha}\njson-sha256 {json_sha}\n"
 
 
-def lock_problem(version: str, sha: str, lock: str, changelog: str = ""):
-    """None when the lock may be (re)written for this version and source hash, else the reason it may not.
+def lock_problem(version: str, sha: str, lock: str, changelog: str = "", json_sha: str = ""):
+    """None when the lock may be (re)written for this version, source hash and JSON hash, else the reason it may not.
     A missing or unreadable lock (for example with merge conflict markers) stops the generator too: the lock is in
-    git, and writing a new one over it would turn the version guard off."""
-    m = re.fullmatch(r"version (\S+)\nsource-sha256 ([0-9a-f]{64})\n", lock or "")
+    git, and writing a new one over it would turn the version guard off. The old lock form (no json-sha256 line, as on
+    main before 1.1.0) is read as a base only under an older version (the bump of 1.1.0); under the current version it is refused."""
+    m = re.fullmatch(r"version (\S+)\nsource-sha256 ([0-9a-f]{64})\n(?:json-sha256 ([0-9a-f]{64})\n)?", lock or "")
     if not m:
         return ("Packages/PacenoteDesign/themes.lock is missing or unreadable: restore it from git (git checkout -- "
                 "Packages/PacenoteDesign/themes.lock), then run the generator again")
     if m.group(1) == version and m.group(2) != sha:
         return (f"the theme source changed but Packages/PacenoteDesign/VERSION is still {version}: bump it and add a "
                 "CHANGELOG section, then run the generator again")
+    if m.group(1) == version and m.group(3) and json_sha and m.group(3) != json_sha:
+        return (f"the generated theme JSON changed (a generator rule such as NEW_DEFAULTS, or the source) but "
+                f"Packages/PacenoteDesign/VERSION is still {version}: bump it and add a CHANGELOG section, then run "
+                "the generator again")
+    if m.group(1) == version and not m.group(3):
+        return (f"Packages/PacenoteDesign/themes.lock has no json-sha256 line for version {version}, so the JSON guard would be off: "
+                "restore it from git (git checkout -- Packages/PacenoteDesign/themes.lock), then run the generator again")
     if m.group(1) != version and not re.search(r"^## " + re.escape(version) + r"$", changelog, re.M):
         return (f"Packages/PacenoteDesign/VERSION is {version} but Packages/PacenoteDesign/CHANGELOG.md has no "
                 f"'## {version}' section: add it, then run the generator again")
@@ -466,7 +474,8 @@ def main():
     sha = source_hash([THEMES_SRC, VOLYA_SRC, WEB_SRC, SHARED_SRC, CLASSIC_SRC])
     lock_cur = LOCK.read_text() if LOCK.exists() else ""
     json_out = json_text(version, sha, c, classic, shared)
-    files = [(SWIFT_OUT, swift_text), (CSS_OUT, css_new), (LOCK, lock_text(version, sha)), (JSON_OUT, json_out)] + list(web.items())
+    json_sha = hashlib.sha256(json_out.encode()).hexdigest()
+    files = [(SWIFT_OUT, swift_text), (CSS_OUT, css_new), (LOCK, lock_text(version, sha, json_sha)), (JSON_OUT, json_out)] + list(web.items())
 
     if check:
         stale = [str(p.relative_to(REPO)) for p, new in files if not p.exists() or p.read_text() != new]
@@ -476,7 +485,7 @@ def main():
         print("theme files are up to date")
         return
     changelog = (PACKAGE / "CHANGELOG.md").read_text() if (PACKAGE / "CHANGELOG.md").exists() else ""
-    problem = lock_problem(version, sha, lock_cur, changelog)
+    problem = lock_problem(version, sha, lock_cur, changelog, json_sha)
     if problem:
         print(problem)
         sys.exit(2)
