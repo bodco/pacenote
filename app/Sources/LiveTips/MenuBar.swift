@@ -24,6 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var pendingCallLink: String?    // PB-117: a pacenote://call/<id> link waiting for sign-in and Home ("" = not a call link)
     var pendingCallLinkAt = Date.distantPast
     var pendingInviteLink: String?  // PB-14: a pacenote://invite/<id> link (the invitation email) waiting the same way
+    var pendingStartLink: StartLink.Pick?   // PB-161: a pacenote://start?... link waiting the same way (never records by itself)
     var aiRouteWatch: AnyCancellable?     // 0.24.1 (F3): the AI of every job follows the accounts' sign-in
 
     var config: AppConfig {
@@ -251,14 +252,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let invite = InviteLink.pick(urls) {
             pendingInviteLink = invite
             pendingCallLink = nil
+            pendingStartLink = nil
             pendingCallLinkAt = Date()
             AppLog.app("invite link: received\(invite.isEmpty ? " (not an invite id)" : "")")
+            MainActor.assumeIsolated { if !gatedToSignIn() { takePendingCallLink() } }
+            return
+        }
+        // PB-161: pacenote://start?project=<slug> or ?meeting=<event id or UID> opens the call form for it once the app is
+        // in and signed in; the person starts the recording there (a malformed link waits the same way for its notice)
+        if let start = StartLink.pick(urls) {
+            pendingStartLink = start
+            pendingInviteLink = nil
+            pendingCallLink = nil
+            pendingCallLinkAt = Date()
+            AppLog.app("start link: received (\(start == .malformed ? "malformed" : "request"))")
             MainActor.assumeIsolated { if !gatedToSignIn() { takePendingCallLink() } }
             return
         }
         // PB-117: a pacenote://call/<id> link opens that call page (never a recording to transcribe)
         if let link = urls.first(where: { CallLink.isPacenote($0) }) {
             pendingInviteLink = nil
+            pendingStartLink = nil
             pendingCallLink = CallLink.id(of: link) ?? ""
             pendingCallLinkAt = Date()
             AppLog.app("call link: received (\(pendingCallLink?.isEmpty == true ? "not a call link" : "call"))")
@@ -310,6 +324,59 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 case .settings: SettingsWindow.show(tab: "account")
                 }
             }
+            return
+        }
+        if let start = pendingStartLink {
+            guard CallLink.stillWanted(receivedAt: pendingCallLinkAt, now: Date()) else {
+                pendingStartLink = nil; AppLog.app("start link: dropped (waited too long for sign-in or Home)"); return
+            }
+            guard homeReady else { return }
+            let a = PacenoteAccount.shared
+            let onboarded = UserDefaults.standard.bool(forKey: "onboardingDone") || UserDefaults.standard.bool(forKey: "onboarded")
+            guard PacenoteServer.gate(sessionKnown: a.sessionKnown, signedIn: a.signedIn, onboarded: onboarded, callLive: callIsLive,
+                                      twoFactorSetup: a.twoFactorGate) == .home else { return }
+            // PB-161: the call form for the link's project or meeting. It only fills the form: the recording starts
+            // with the person's Start there (Quick prep or the Meeting Sheet; during a live call the plan form, which
+            // switches only after its own confirmation). Unknown projects and meetings, and malformed links, get a
+            // notice on Home. Kept inside this entry point (no new main-thread root for the PB-164 call graph guard).
+            guard case .request(let r) = start else {
+                pendingStartLink = nil
+                AppLog.app("start link: refused (malformed)")
+                openHome()
+                NoticeCenter.shared.post(L("startLink.bad"), level: .warning)
+                return
+            }
+            let cal = CalendarService.shared
+            let found = StartLink.resolve(r, projects: ProjectRegistryStore.shared.registry.projects.filter { $0.status != "archived" }.map { ($0.slug, $0.name) },
+                                            events: cal.events.map { ($0.id, $0.uid, $0.start, $0.end) }, now: Date())
+            // round 1: a meeting not found yet while the Google calendars are on their first load waits for that load
+            // (GoogleService.loaded takes the link again); the 3 minutes still count from the link's arrival
+            guard case .act(let outcome) = StartLink.step(found, calendarsLoading: GoogleService.shared.firstLoadPending) else {
+                AppLog.app("start link: waiting for the calendars to load"); return
+            }
+            pendingStartLink = nil
+            let m: StartCallModel
+            switch outcome {
+            case .notice(let key):
+                AppLog.app("start link: refused (\(key))")
+                openHome()
+                NoticeCenter.shared.post(L(key), level: .warning)
+                return
+            case .project(let slug):
+                m = StartCallModel()
+                m.target = "project:" + slug
+                if let t = r.title { m.title = t }      // before the defaults: Sales follows the series of this title
+                m.applyProjectDefaults()
+            case .meeting(let id):
+                guard let e = cal.events.first(where: { $0.id == id }) else { return }
+                if let saved = UpNext.shared.items.first(where: { $0.calEventID == e.id }) { m = saved } else {
+                    m = StartCallModel()
+                    m.applyEvent(e)
+                }
+            }
+            AppLog.app("start link: opened the call form (\(m.calEventID == nil ? "project" : "meeting"))")
+            if callIsLive { StartCallWindow.show(delegate: self, prepared: m); return }
+            if m.calEventID != nil { StartCallWindow.getReady(m) } else { StartCallWindow.startNow(delegate: self, prepared: m) }
             return
         }
         guard let id = pendingCallLink else { return }

@@ -375,6 +375,9 @@ on every path (tips, topic cards, Help now, your questions, project search):
   answer you asked for the gist is written by Pacenote instead, in the tips language, with the
   question quoted as it was said (`Mike питає: «When is the release?»`), or a pointer to what is
   left on the card; a red tip with nothing left is not shown.
+- a project search that found nothing, or failed, says so in the tips language (`Nothing found
+  in the project folder`, `Нічого не знайдено в папці проєкту`); the file list under the answer
+  is labelled in the tips language too.
 
 A phrase to a teammate on your side who spoke your language stays in it and starts with their
 name: `→ Emily: ...` (only Pacenote adds that label). A teammate who spoke the call's language
@@ -625,9 +628,10 @@ The layout since 1.8.0, top to bottom (hover any control for a hint):
   (by keywords, and by meaning with the semantic layer) and shows a card within 1-2 s,
   before Claude thinks; Claude then only adds what the card could not know.
 - **✓ / ~ / ✕ on every tip.** Used it, partly, or not useful. After ~ or ✕ the window offers
-  reason chips (late, off topic, wrong fact, too long, not now) and a short comment. The skill
-  acts by the reason: a wrong fact is checked and fixed at once, "too long" makes tips of
-  that kind shorter, two "off topic" switch a card off for the rest of the call. 🔴 tips and
+  one-click reason chips (wrong fact, too late, too long, not relevant, not for this client) and an optional
+  short comment. The skill acts by the reason: a wrong fact is checked and fixed at once, "too long" makes tips of
+  that kind shorter, two "not relevant" switch a card off for the rest of the call, "not for this client" switches
+  that card off at once. 🔴 tips and
   📌 facts are never muted. The wrap-up counts all of it.
 - **Delay on view.** Each tip shows how long after the phrase it appeared ("+18s", orange
   over 20 s); Diagnostics shows the median and "transcript N s behind" when speech
@@ -2506,6 +2510,29 @@ Mac does not have (removed, or held on another Mac, such as a colleague's call) 
 is not on this Mac"; never a system alert. The call's Notion page gets the same link as the last line of its Pacenote
 section, as text to copy. A web link for people without the app comes later.
 
+**A link that starts a call from another app (PB-161).** A planner, a task or a calendar note can open Pacenote on the
+right call with one link:
+
+- `pacenote://start?project=<project>` opens the call form for that project, by its name as in Settings >
+  Projects or its folder's short name (archived projects are not opened). Example: `pacenote://start?project=acme&title=Demo%20for%20Mike`.
+- `pacenote://start?meeting=<event>` opens Get ready for that meeting from your calendars, by its occurrence id or by
+  its iCalendar UID (the next occurrence that has not ended). Example:
+  `pacenote://start?meeting=040000008200E00074C5B7101A82E008` (for Weekly with Emily).
+- `title` is optional and names a project call (a meeting keeps its calendar name). Values are percent-encoded.
+
+The link never records by itself: Pacenote waits for sign-in (as the signed-in person on this Mac), opens the call
+form or the Meeting Sheet with the call filled in, and the recording starts only when you press Start there. During a
+live call it opens the plan form, which switches calls only after its own confirmation. The link carries no secret and
+accepts nothing else: a link with any other part (a token, a key, `record=1`, a path, both project and meeting, a
+repeated or empty value) is refused as a whole with a notice on Home, and so is an unknown project or a meeting that is
+not in your calendars for the next 36 hours. When the link starts Pacenote, a meeting link waits until the
+Google calendars connected in Pacenote finish their first load before it says the meeting is not there. A link not opened within 3 minutes (for example while you sign in) is
+dropped.
+
+The Windows client follows the same contract: it registers the `pacenote` scheme for the signed-in user, accepts only
+`start` with exactly one of `project` or `meeting` and an optional `title`, refuses anything else with a message, and
+asks before recording. Until it ships, a `pacenote://` link does nothing on Windows.
+
 **Tracker, Past calls and Series (0.25).** The Tracker follows its board: Back, the sync line (or "Kept on this Mac"
 with Connect Notion), the title with New task, the Tasks, Decisions and Risks tabs with counts, the filters (workspace,
 project, call, owner, status) and Find, then the groups: Overdue, This week and Later for tasks, open and Closed for
@@ -2654,9 +2681,10 @@ Gemini variants and writes one table (cost, latency, tips, errors) and the tips 
 ### 14.1q Rate tips, one person with many names, Meet names the voices, Help improve Pacenote (0.9.4, beta)
 
 - **Rate a tip.** The card has three marks at the end of its actions: a green check (useful), an amber wave (fine,
-  but off the point) and a red cross (not useful). After the wave or the cross, pick what was off (Off topic, Late,
-  Wrong fact, Too long, Not now) and add a comment if you like, then Save or Skip. Said it counts as useful. During
-  the call the tips engine reads your ratings: fewer tips of a kind you marked off topic, shorter ones after too
+  but off the point) and a red cross (not useful). After the wave or the cross, click what was off (Wrong fact, Too late,
+  Too long, Not relevant, Not for this client): one click counts, no Save needed. A comment stays optional (Save
+  sends it, Skip closes the box); usage analytics gets the reason code only, never the comment. Said it counts as useful. During
+  the call the tips engine reads your ratings: fewer tips of a kind you marked not relevant, shorter ones after too
   long, never the same wrong fact again, and your comment wins over the chips. A red tip or a fact is never muted.
 - **Learning from ratings.** Every rating joins the corrections log (edits.jsonl). A tip rated down on two or more
   different calls is a standing lesson: every next call's tips and every preparation avoid it; a rating on one call

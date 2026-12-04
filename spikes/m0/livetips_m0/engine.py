@@ -731,10 +731,10 @@ def find_event(text: str, snips: List[dict]) -> str:
             "otherwise gist = 'Nothing found in the project folder'.")
 
 
-def find_item(obj: dict, srcs: List[str], text: str, src: str, done: float) -> dict:
+def find_item(obj: dict, srcs: List[str], text: str, src: str, done: float, uk: bool = False) -> dict:
     note = obj.get("note") or ""
     if srcs and not note:
-        note = "Sources: " + ", ".join(srcs[:4])
+        note = ("Джерела: " if uk else "Sources: ") + ", ".join(srcs[:4])     # PB-106 r3: in the tips language
     item = {"schema_version": 1, "engine": "app", "t": s_to_hms(done), "src": src, "kind": "answer",
             "level": obj.get("level", "info"), "gist": "🔎 " + str(obj.get("gist", "")).lstrip("🔎 "),
             "phrase": obj.get("phrase", ""), "items": obj.get("items", []), "note": note, "at": s_to_hms(done),
@@ -3031,11 +3031,19 @@ class Engine:
         done = self.clock()
         obj = first_json(c.text) if not c.error else None
         if not obj or obj.get("skip"):
-            obj = {"gist": "Nothing found in the project folder" if not c.error else "Search failed: " + c.error[:80]}
-        if not snips or "Nothing found" in str(obj.get("gist", "")):
+            obj = {"gist": "Search failed: " + c.error[:80]} if c.error else {}
+        # PB-106 r3: "nothing found" is decided here, and the engine's own gist is in the tips language (before: the
+        # English line on a Ukrainian window was rewritten into a quote of the question, the PM never saw "nothing found")
+        none = not c.error and (not obj or "Nothing found" in str(obj.get("gist", "")))
+        uk = self._ui_uk()
+        if none and (uk or not obj.get("gist")):     # an English window keeps the model's own words
+            obj["gist"] = "Нічого не знайдено в папці проєкту" if uk else "Nothing found in the project folder"
+        elif c.error and uk:
+            obj["gist"] = "Пошук не вдався, спробуй ще раз"       # the error itself stays in the timing row
+        if not snips or none:
             self._start_deep(text, "ask")
         self._helper_lang(obj, True, q=text)                            # PB-106: the PM's own search
-        item = find_item(obj, unique_sources(snips), text, span["src"], done)
+        item = find_item(obj, unique_sources(snips), text, span["src"], done, uk=uk)
         self.guard_phrase(item, span)          # PB-107: the PM's own search keeps its card, a breaking sentence goes
         self._phrase_backstop(item)            # PB-106 r2: at the source, before tips, ask log and gate read it
         with self.lock:

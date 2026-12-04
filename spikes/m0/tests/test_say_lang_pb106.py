@@ -396,6 +396,51 @@ def test_dropped_phrase_is_not_kept_in_memory(tmp_path):
     assert "Реліз плануємо" not in (tmp_path / "out" / "call-2411.app.tips.jsonl").read_text(encoding="utf-8")
 
 
+def _search(tmp_path, answer, tips_lang="uk", error=""):
+    """The PM's project search with no passages; the model gives `answer` (or the call fails with `error`)."""
+    from livetips_m0.providers import Completion
+    tmp_path = tmp_path / "run{}".format(len(list(tmp_path.glob("run*"))))
+    tmp_path.mkdir()
+    eng, clock = make(tmp_path, ukrainian_model([]), output_language="en", tips_lang=tips_lang)
+    for n, raw in enumerate(EN_PART, 1):
+        feed(eng, clock, raw, n)
+    deep = []
+    eng._start_deep = lambda text, kind: deep.append(text)
+
+    def call(role, line, event, **kw):
+        c = Completion(model="fake", t_start=time.monotonic())
+        c.text, c.error, c.t_done = ("" if error else answer), error, time.monotonic()
+        return c
+    eng._call = call
+    eng._project_snippets = lambda text, **kw: []
+    eng.on_request("find", "знайди тест-план")
+    eng.drain(5)
+    found = [t for t in rows(tmp_path, "tips") if str(t.get("q", "")).startswith("find:")]
+    assert len(found) == 1
+    return found[0], deep
+
+
+def test_search_with_nothing_found_says_so_in_the_tips_language(tmp_path):
+    """Fix round 3 (blocker 1): the engine's own "nothing found" gist on a Ukrainian window. Before: the English line
+    failed the gist check and was rewritten to a quote of the question, the PM never learned nothing was found."""
+    for answer in ('{"skip": true}', '{"gist": "Nothing found in the project folder"}'):
+        card, deep = _search(tmp_path, answer)
+        assert card["gist"] == "🔎 Нічого не знайдено в папці проєкту" and deep == ["знайди тест-план"]
+    card, deep = _search(tmp_path, "", error="overloaded")
+    assert card["gist"] == "🔎 Пошук не вдався, спробуй ще раз" and "overloaded" not in json.dumps(card)
+    # an English window: the same lines as before the fix
+    card, deep = _search(tmp_path, '{"skip": true}', tips_lang="en")
+    assert card["gist"] == "🔎 Nothing found in the project folder" and deep
+    card, _ = _search(tmp_path, "", tips_lang="en", error="overloaded")
+    assert card["gist"] == "🔎 Search failed: overloaded"
+
+
+def test_search_sources_note_in_the_tips_language():
+    from livetips_m0.engine import find_item
+    assert find_item({"gist": "x"}, ["a.md"], "q", "1", 0.0, uk=True)["note"] == "Джерела: a.md"
+    assert find_item({"gist": "x"}, ["a.md"], "q", "1", 0.0)["note"] == "Sources: a.md"
+
+
 def test_not_found_card_bridge_phrase_is_in_the_call_language():
     """Fix round 2: Ukrainian tips on an English call: the gist stays Ukrainian, the bridge phrase is English (before:
     a Ukrainian bridge that the backstop then dropped, so the PM lost it)."""

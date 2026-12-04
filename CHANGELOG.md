@@ -18,8 +18,21 @@ Pacenote. Earlier versions are described in the commit messages and in
   side who spoke the tips language on that line is kept with their name (`→ Emily: ...`, a label only Pacenote adds;
   a teammate speaking the call's language gets no label), and the "heard a question" card quotes the question. The
   "no direct answer in the project" card gives its bridge phrase in the call's language, and a dropped phrase is not
-  remembered for later prompts either. The check compares Cyrillic and Latin only. Test:
+  remembered for later prompts either. A project search that found nothing or failed says so in the tips language
+  (before: on a Ukrainian window the English "Nothing found" line was replaced by a quote of the question), and its
+  sources line is in the tips language too. The check compares Cyrillic and Latin only. Test:
   `spikes/m0/tests/test_say_lang_pb106.py` (a replay shaped like the 24.11 call and the 19:39:51 English gists).
+- **Tip rating reasons in one click (PB-124).** After the wave or the cross on a tip, the reason chips are now Wrong
+  fact, Too late, Too long, Not relevant and Not for this client, in the app's tips window and in the skill's window.
+  One click on a chip records the rating, no Save needed; the comment stays optional. Usage analytics (`tip_rated`)
+  gets the reason code only (`not_for_client` is new, `not_now` is no longer offered), never the comment.
+- **Start a call from another app with one link (PB-161).** `pacenote://start?project=acme` opens the call form for
+  that project, and `pacenote://start?meeting=<event id or iCalendar UID>` opens Get ready for that meeting from your
+  calendars; an optional `title` names a project call (for example `title=Demo%20for%20Mike`). A meeting link that starts the app
+  waits for the first load of the Google calendars connected in Pacenote before it is refused. The link never records by
+  itself: Pacenote waits until you are signed in, fills in the call, and recording starts only when you press Start.
+  The link carries no secret; a link with anything else in it, an unknown project or a meeting not in your calendars
+  is refused with a notice on Home. The docs describe the same contract for the Windows client.
 - **Project memory: free by default, AI only when needed, one simple line in Settings (PB-158).** The background
   update of project memory no longer asks an AI: it keeps the vectors (bge-m3 on this Mac) and the links Pacenote
   finds itself (calls, tasks, the Tracker, people, dates), at no cost. Facts from calls come from the after-call notes
