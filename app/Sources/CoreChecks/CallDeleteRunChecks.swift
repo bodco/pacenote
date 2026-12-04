@@ -125,6 +125,87 @@ func callDeleteRunPB6() {
     _ = wait { CallDeleteRunner.start(DeleteJournalEntry(callKey: key5, project: "acme", title: "Intro", plan: [.local, .pacenote], ids: ids),
                                       dir: dir, executor: third5, done: $0) }
     expect(third5.calls.isEmpty, "PB-6 T2: once local is deleted the record step is final too")
+    let hideAfter = FakeDeleteExecutor(dir: dir)
+    let ha = entry(wait { CallDeleteRunner.start(DeleteJournalEntry(callKey: key5, project: "acme", title: "Intro", plan: [.pacenote], ids: ids),
+                                                 dir: dir, executor: hideAfter, done: $0) })
+    expect(hideAfter.calls.isEmpty && ha?.result(.pacenote) == .alreadyGone && DeleteStore.readLedger(dir: dir)?.isFinal(key5, .pacenote) == true,
+           "PB-6 T2: a hide after a full delete runs nothing and keeps the record step final")
+
+    // the ledger tells a hide from a full delete of the record: a failed, unrun or cancelled record step of a full
+    // delete runs again even when an earlier hide set the record mark
+    func hideFirst(_ k: String) {
+        _ = wait { CallDeleteRunner.start(DeleteJournalEntry(callKey: k, project: "acme", title: "Hide", plan: [.pacenote], ids: ids),
+                                          dir: dir, executor: FakeDeleteExecutor(dir: dir), done: $0) }
+    }
+    // Retry after a failed record step
+    let key6 = "2026-12-04-1300-retro"
+    hideFirst(key6)
+    let full6 = DeleteJournalEntry(callKey: key6, project: "acme", title: "Retro", plan: [.local, .pacenote], ids: ids)
+    let f6 = FakeDeleteExecutor(dir: dir, answers: [.pacenote: .failed("history could not be saved")])
+    let r6 = entry(wait { CallDeleteRunner.start(full6, dir: dir, executor: f6, done: $0) })
+    expect(f6.calls.map(\.place) == [.local, .pacenote] && r6?.toRun == [.pacenote],
+           "PB-6 T2: after a hide, a full delete with a failed record step leaves the record step to retry")
+    let rf6 = FakeDeleteExecutor(dir: dir)
+    let rr6 = entry(wait { CallDeleteRunner.retry(entryID: full6.id, dir: dir, executor: rf6, done: $0) })
+    expect(rf6.calls.map(\.place) == [.pacenote] && rr6?.result(.pacenote) == .deleted,
+           "PB-6 T2: Retry runs the failed record step of a full delete after a hide: \(rf6.calls.map(\.place)) \(String(describing: rr6?.result(.pacenote)))")
+    expect(DeleteStore.readJournal(dir: dir)?.entries.contains { $0.id == full6.id } == false, "PB-6 T2: the retried full delete leaves the journal")
+    let again6 = FakeDeleteExecutor(dir: dir)
+    _ = wait { CallDeleteRunner.start(DeleteJournalEntry(callKey: key6, project: "acme", title: "Retro", plan: [.local, .pacenote], ids: ids),
+                                      dir: dir, executor: again6, done: $0) }
+    expect(again6.calls.isEmpty, "PB-6 T2: after the retried full delete nothing runs again")
+
+    // a crash after the files went and before the record step: Retry runs the record step
+    let key7 = "2026-12-04-1500-kickoff"
+    hideFirst(key7)
+    _ = wait { CallDeleteRunner.start(DeleteJournalEntry(callKey: key7, project: "acme", title: "Kickoff", plan: [.local], ids: ids),
+                                      dir: dir, executor: FakeDeleteExecutor(dir: dir), done: $0) }
+    var crashed7 = DeleteJournalEntry(callKey: key7, project: "acme", title: "Kickoff", plan: [.local, .pacenote], ids: ids)
+    crashed7.results = ["local": .deleted]
+    var j7 = DeleteStore.readJournal(dir: dir) ?? DeleteJournal()
+    j7.entries.append(crashed7)
+    expect(DeleteStore.writeJournal(j7, dir: dir), "PB-6 T2: the record crash fixture is written")
+    let f7 = FakeDeleteExecutor(dir: dir)
+    let r7 = entry(wait { CallDeleteRunner.retry(entryID: crashed7.id, dir: dir, executor: f7, done: $0) })
+    expect(f7.calls.map(\.place) == [.pacenote] && r7?.result(.pacenote) == .deleted,
+           "PB-6 T2: Retry after a crash runs the record step of a full delete after a hide: \(f7.calls.map(\.place))")
+
+    // Cancel, then a new full delete: the files are already gone, the record step runs
+    let key8 = "2026-12-04-1530-planning"
+    hideFirst(key8)
+    let full8 = DeleteJournalEntry(callKey: key8, project: "acme", title: "Planning", plan: [.local, .pacenote], ids: ids)
+    _ = wait { CallDeleteRunner.start(full8, dir: dir, executor: FakeDeleteExecutor(dir: dir, answers: [.pacenote: .failed("x")]), done: $0) }
+    _ = wait { done in CallDeleteRunner.cancel(entryID: full8.id, dir: dir) { done($0 ? .ran(full8) : .refused(.writeFailed)) } }
+    expect(DeleteStore.readLedger(dir: dir)?.isDeleted(key8, .pacenote) == true,
+           "PB-6 T2: Cancel keeps the earlier hide in the ledger (the record is still hidden)")
+    let f8 = FakeDeleteExecutor(dir: dir)
+    let r8 = entry(wait { CallDeleteRunner.start(DeleteJournalEntry(callKey: key8, project: "acme", title: "Planning", plan: [.local, .pacenote], ids: ids),
+                                                 dir: dir, executor: f8, done: $0) })
+    expect(f8.calls.map(\.place) == [.pacenote] && r8?.result(.local) == .alreadyGone && r8?.result(.pacenote) == .deleted,
+           "PB-6 T2: after Cancel a new full delete runs the record step: \(f8.calls.map(\.place))")
+
+    // local fails, the record step succeeds: Retry runs local only, and then nothing is left
+    let key9 = "2026-12-04-1545-onboarding"
+    let full9 = DeleteJournalEntry(callKey: key9, project: "acme", title: "Onboarding", plan: [.local, .pacenote], ids: ids)
+    _ = wait { CallDeleteRunner.start(full9, dir: dir, executor: FakeDeleteExecutor(dir: dir, answers: [.local: .failed("cannot move to the Trash")]), done: $0) }
+    let f9 = FakeDeleteExecutor(dir: dir)
+    _ = wait { CallDeleteRunner.retry(entryID: full9.id, dir: dir, executor: f9, done: $0) }
+    expect(f9.calls.map(\.place) == [.local], "PB-6 T2: after a failed local step Retry runs local only: \(f9.calls.map(\.place))")
+    let again9 = FakeDeleteExecutor(dir: dir)
+    _ = wait { CallDeleteRunner.start(DeleteJournalEntry(callKey: key9, project: "acme", title: "Onboarding", plan: [.local, .pacenote], ids: ids),
+                                      dir: dir, executor: again9, done: $0) }
+    expect(again9.calls.isEmpty, "PB-6 T2: after that Retry a full delete runs nothing")
+
+    // the files are already deleted and the sheet offers the record alone: that record step is a full delete too
+    let key10 = "2026-12-04-1550-handoff"
+    hideFirst(key10)
+    _ = wait { CallDeleteRunner.start(DeleteJournalEntry(callKey: key10, project: "acme", title: "Handoff", plan: [.local], ids: ids),
+                                      dir: dir, executor: FakeDeleteExecutor(dir: dir), done: $0) }
+    let f10 = FakeDeleteExecutor(dir: dir)
+    _ = wait { CallDeleteRunner.start(DeleteJournalEntry(callKey: key10, project: "acme", title: "Handoff", plan: [.pacenote], ids: ids),
+                                      dir: dir, executor: f10, done: $0) }
+    expect(f10.calls.map(\.place) == [.pacenote] && DeleteStore.readLedger(dir: dir)?.isFinal(key10, .pacenote) == true,
+           "PB-6 T2: the record step after the files are deleted is final: \(f10.calls.map(\.place))")
 
     // Cancel the retry: the journal entry goes; deleted places stay, pending marks of the rest are dropped
     let key2 = "2026-12-04-1400-pipeline-review"

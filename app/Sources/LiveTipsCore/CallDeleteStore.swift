@@ -6,7 +6,8 @@ import Foundation
 // - `delete-journal.json`: one entry per running or failed deletion, with every id each step needs, written before the
 //   first step runs. Retry reads only this, never the sidecars (Local may have trashed them).
 // - `deleted-calls.json`: one row per call key with each place that is deleted (or pending), kept for good. The gates
-//   that stop re-creation (T4a, T4b) read it. Only an explicit PM action lifts a place from it.
+//   that stop re-creation (T4a, T4b) read it. Only an explicit PM action lifts a place from it. The record place
+//   says whether it was a hide (`pacenote` alone, reversible) or part of a full delete (`full`, with `local`).
 // The real steps (Notion, HubSpot, server, local files, the record) come in T5 to T7c; here they are a protocol.
 // The extras of D2 (their ids in the journal, their ledger marks) come in T8 and T9.
 
@@ -157,13 +158,20 @@ public struct DeleteLedgerMark: Codable, Equatable, Sendable {
     public var state: State
     public var at: Date
     public var ids: [String: String]
+    /// The record place only: true when the record step ran as part of a full delete (`local` in the plan or already
+    /// deleted), false for a hide (`pacenote` alone), which the PM can undo. A missing value reads as a hide, so the
+    /// step runs again.
+    public var full: Bool
 
-    public init(state: State, at: Date, ids: [String: String] = [:]) { self.state = state; self.at = at; self.ids = ids }
+    public init(state: State, at: Date, ids: [String: String] = [:], full: Bool = false) {
+        self.state = state; self.at = at; self.ids = ids; self.full = full
+    }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         state = c.lenient(.state, State.pending)    // unknown state: keep blocking
         at = c.lenient(.at, Date.distantPast)
         ids = c.lenient(.ids, [:])
+        full = c.lenient(.full, false)
     }
 }
 
@@ -192,10 +200,11 @@ public struct DeletedCallLedger: Codable, Equatable, Sendable {
     /// The place is chosen for deletion of this call, pending or deleted (what the gates of T4 check).
     public func isMarked(_ key: String, _ p: DeletePlace) -> Bool { row(key)?.mark(p) != nil }
     public func isDeleted(_ key: String, _ p: DeletePlace) -> Bool { row(key)?.mark(p)?.state == .deleted }
-    /// A place a new run does not repeat. `pacenote` alone is today's hide and the PM can unhide it, so the record
-    /// step is repeated unless `local` is deleted too (then the record is hidden with the `deleted` marker for good).
+    /// A place a new run (or a Retry) does not repeat. A record mark set by a hide (`pacenote` alone) can be undone
+    /// by an unhide, so the record step runs again until it has run as part of a full delete (its mark is `full`).
     public func isFinal(_ key: String, _ p: DeletePlace) -> Bool {
-        isDeleted(key, p) && (p != .pacenote || isDeleted(key, .local))
+        guard let m = row(key)?.mark(p), m.state == .deleted else { return false }
+        return p != .pacenote || m.full
     }
 
     mutating func change(_ key: String, _ f: (inout DeletedCallRow) -> Void) {
@@ -209,15 +218,17 @@ public struct DeletedCallLedger: Codable, Equatable, Sendable {
         }
     }
 
-    /// Marks the places pending; a place already deleted stays deleted.
+    /// Marks the places pending; a place already deleted stays deleted (an earlier hide stays a hide until the record
+    /// step of the full delete succeeds, so a Cancel keeps it).
     mutating func markPending(_ key: String, _ places: [DeletePlace], at: Date) {
         change(key) { r in for p in places where r.places[p.rawValue] == nil { r.places[p.rawValue] = DeleteLedgerMark(state: .pending, at: at) } }
     }
-    /// Sets the place deleted for good; the first deletion date stays.
-    mutating func setDeleted(_ key: String, _ p: DeletePlace, ids: [String: String], at: Date) {
+    /// Sets the place deleted for good; the first deletion date stays. The one change of a deleted mark: a hide of the
+    /// record becomes a full delete (never the other way).
+    mutating func setDeleted(_ key: String, _ p: DeletePlace, ids: [String: String], at: Date, full: Bool = false) {
         change(key) { r in
-            if r.places[p.rawValue]?.state == .deleted { return }
-            r.places[p.rawValue] = DeleteLedgerMark(state: .deleted, at: at, ids: ids)
+            if let old = r.places[p.rawValue], old.state == .deleted, old.full || !full { return }
+            r.places[p.rawValue] = DeleteLedgerMark(state: .deleted, at: at, ids: ids, full: full)
         }
     }
     /// Drops a pending mark; a deleted place is never dropped here.
@@ -360,7 +371,10 @@ public enum CallDeleteRunner {
             let r = executor.run(p, ids: e.ids, callKey: e.callKey)
             e.results[p.rawValue] = r
             if var l = DeleteStore.readLedger(dir: dir) {
-                if r.isDone { l.setDeleted(e.callKey, p, ids: e.ids.remote(p), at: Date()) }
+                // the record step is a full delete when local is in the plan or its files are already deleted
+                // (then the sheet has no local row and the plan is `pacenote` alone, but no unhide is left, D1)
+                let full = p == .pacenote && (e.plan.contains(.local) || l.isDeleted(e.callKey, .local))
+                if r.isDone { l.setDeleted(e.callKey, p, ids: e.ids.remote(p), at: Date(), full: full) }
                 else if r == .skipped { l.dropPending(e.callKey, p) }   // nothing deleted and nothing to retry
                 _ = DeleteStore.writeLedger(l, dir: dir)
             }
