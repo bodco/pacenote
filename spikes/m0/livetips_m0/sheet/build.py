@@ -798,7 +798,7 @@ def run_claude(req: dict, prompt: str, files: Dict[str, str], hosts: List[str], 
                 try:
                     import signal
                     os.killpg(p.pid, signal.SIGKILL)
-                except OSError:
+                except (OSError, AttributeError):          # AttributeError: no killpg on Windows
                     try:
                         p.kill()
                     except OSError:
