@@ -20,6 +20,12 @@ Pacenote. Earlier versions are described in the commit messages and in
   `call_usage` (with the `prep_*` fields) and the `tokens` type before it accepts the event. PRIVACY and docs EN and UK
   updated. Tests: CoreChecks `callUsagePB170`,
   `spikes/m0/tests/test_call_usage_pb170.py`.
+- **Transcribe a recording no longer forces the interface language (PB-173).** With the interface in English, a
+  Ukrainian recording came out as an English transcript, because the Language chips defaulted to the interface language
+  and Whisper was told to use only that. The chips now start with your call languages from Settings (several mean
+  auto-detect among them; Ukrainian and English together while Settings has none), are shown before Start and are
+  remembered per project or workspace once you change them.
+
 - **A fixed demo state for the native screenshots (PB-2, release tooling).** `--shots` and `--render-sheet-shots` now
   use a frozen clock (Wednesday 18 Nov 2026 10:25 local time, also inside the tips page), draw live timers and brand
   animations as a still frame, show a fixed component and permission state instead of probing this Mac, start from
