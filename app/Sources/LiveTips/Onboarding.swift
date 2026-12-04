@@ -205,7 +205,7 @@ struct OnboardingView: View {
         } else if failed || setup.busy {
             // 0.24.1 (F1): the one loader (part, MB, percent, time left; what failed with Retry)
             HStack(alignment: .top, spacing: 8) {
-                SetupLoader(model: setup, showButton: false, compact: true).frame(maxWidth: 460)
+                SetupLoader(model: setup, showButton: false, compact: true, problemBlock: true).frame(maxWidth: 460)
                 if failed && !setup.busy { Button(L("onboarding.install.details")) { SetupWindow.show() }.buttonStyle(.pnTertiary) }
             }
         } else if done < total && done > 0 {

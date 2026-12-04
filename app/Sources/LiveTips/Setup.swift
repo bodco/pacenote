@@ -462,7 +462,7 @@ struct SetupView: View {
                     .padding(.vertical, 6)
                 }
             }
-            SetupLoader(model: model, showButton: false)
+            SetupLoader(model: model, showButton: false, problemBlock: true)
             DisclosureGroup(L("home.week.details"), isExpanded: $showLog) {
                 ScrollViewReader { proxy in
                     ScrollView {
@@ -524,6 +524,7 @@ struct SetupLoader: View {
     @ObservedObject var model: SetupModel
     var showButton = true
     var compact = false
+    var problemBlock = false
 
     var failed: [SetupModel.Step] { model.steps.filter { $0.state == .failed } }
 
@@ -543,23 +544,26 @@ struct SetupLoader: View {
                 Text(L("download.cancelled")).font(PN.Font.caption).foregroundStyle(PN.C.text2)
                 Button(L("setup.retry")) { Task { await model.installMissing() } }.buttonStyle(.pnSecondary)
             } else if !model.busy && !failed.isEmpty {
-                // PB-9 (R6): what failed sits on the error block of the service windows, Retry with it
-                ServiceProblem {
-                    ForEach(failed) { s in
-                        HStack(alignment: .top, spacing: 6) {
-                            Image(systemName: "xmark.circle.fill").foregroundStyle(PN.C.danger).accessibilityHidden(true)
-                            Text(s.title + (s.detail.isEmpty ? "" : ": " + s.detail)).font(PN.Font.caption).foregroundStyle(PN.C.text2)
-                                .lineLimit(compact ? 1 : 3).fixedSize(horizontal: false, vertical: !compact)
-                        }
-                    }
-                    Button(L("setup.retry")) { Task { await model.installMissing() } }.buttonStyle(.pnSecondary)
-                }
+                // PB-9 (R6): in the service windows what failed sits on their error block, Retry with it;
+                // Settings, the call banner and the AI account connection keep the plain rows until their own step
+                if problemBlock { ServiceProblem { failedRows } } else { failedRows }
             } else if showButton && !model.busy && model.checked && !model.allRequiredOK {
                 Button(L("setup.installAll")) { Task { await model.installMissing() } }.buttonStyle(.pnPrimary)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in if model.busy { model.objectWillChange.send() } }
+    }
+
+    @ViewBuilder var failedRows: some View {
+        ForEach(failed) { s in
+            HStack(alignment: .top, spacing: 6) {
+                Image(systemName: "xmark.circle.fill").foregroundStyle(PN.C.danger).accessibilityHidden(true)
+                Text(s.title + (s.detail.isEmpty ? "" : ": " + s.detail)).font(PN.Font.caption).foregroundStyle(PN.C.text2)
+                    .lineLimit(compact ? 1 : 3).fixedSize(horizontal: false, vertical: !compact)
+            }
+        }
+        Button(L("setup.retry")) { Task { await model.installMissing() } }.buttonStyle(.pnSecondary)
     }
 
     var nowLine: String {

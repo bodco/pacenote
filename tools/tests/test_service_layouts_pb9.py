@@ -187,6 +187,21 @@ def test_settings_keeps_its_own_layout_until_its_step():
     assert "Service" not in hist and ".background(PN.C.surface, in: RoundedRectangle(cornerRadius: PN.Radius.m))" in hist
 
 
+def test_the_failed_parts_block_only_in_the_service_windows():
+    """The shared SetupLoader draws the service error block only when asked (Components window, onboarding install step,
+    the What to install list); Settings > Components, the call banner and the Claude or ChatGPT account connection
+    (AccountLogin) keep the plain rows and Retry."""
+    setup = code("Setup.swift")
+    assert "var problemBlock = false" in setup
+    assert "if problemBlock { ServiceProblem { failedRows } } else { failedRows }" in setup
+    assert "SetupLoader(model: model, showButton: false, problemBlock: true)" in setup
+    assert "SetupLoader(model: setup, problemBlock: true)" in code("ComponentsChecklist.swift")
+    assert "SetupLoader(model: setup, showButton: false, compact: true, problemBlock: true)" in code("Onboarding.swift")
+    for f in ("SettingsComponents.swift", "CallReadyBanner.swift", "AccountLogin.swift"):
+        src = code(f)
+        assert "SetupLoader(" in src and "problemBlock" not in src, f
+
+
 # --- acceptance 2: no behaviour change (the same steps, texts and checks) ---
 
 def test_the_same_texts():

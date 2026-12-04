@@ -113,7 +113,7 @@ struct ComponentsChecklist: View {
         VStack(alignment: .leading, spacing: 10) {
             if !compact {
                 requiredCard
-                SetupLoader(model: setup)
+                SetupLoader(model: setup, problemBlock: true)
             }
             optionalCard
             HStack(spacing: 12) {
