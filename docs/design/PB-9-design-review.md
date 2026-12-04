@@ -48,6 +48,14 @@ Dev note, fix round 5 (2026-12-04, root cause; replaces the "folder to check" li
 
 Re-checked 2026-12-04 after fix round 5 (0c006c8): Glob of `~/code/Bodco/Pacenote/private/team/shots/**/*.png` and `**/pb9-*.png` returns no files. No gate run with `appshots` exists yet, so there are no pixels to judge. Blocking item 1 stands.
 
+Dev note, fix round 6 (2026-12-04, escalation; the root cause is in the harness, not in this branch):
+- Mechanism: the dev step's gate plans `appshots` for this diff (`gate.plan_steps` adds it for a design role plus `app/Sources/LiveTips/` files), then `night.py:250-251` removes it because the task json has no `shots: true` (L37 guard). `dispatcher.make_task` (`dispatcher.py:95-120`) never sets `shots`, even for tasks with `design: true` in `plan.json`. So every dispatcher round of a design task runs a gate without screenshots, and the design pass (`DESIGN_TAIL`, "judge the screenshots of the last gate") can never see pixels. Rounds 1 to 5 could not change that from the branch.
+- The owner-approved one-off render exists and was never run: `private/team/gate-PB-9-shots.py` (owner 03.12 option 1, `steps=['appshots']`) has no `runs/gate-PB-9-shots.json`. Its worktree path `~/code/Bodco/Pacenote/private/wt/PB-9-onboarding-service-layouts` is this same worktree (same gitdir).
+- Single unblocking action (orchestrator, outside an agent sandbox, L33): run `gate-PB-9-shots.py` once, then start the design pass within 4 h (`cleanup.py` `SHOTS_H = 4`). `gate.run` names the job after the script, so the result is `runs/gate-PB-9-shots.json` and the shots land in `private/team/shots/gate-PB-9-shots/app-sheet/pb9-*.png`. A failed `--shots` render does not skip `--render-sheet-shots` (`gate.py:256-260`).
+- Fallback: the plain-run pb9 queue from round 5 has never been drawn. If that run gives no `pb9-*.png`, use the `LT_SHEETSHOTS_ONLY=pb9` recipe above (timeout 3600 s).
+- Harness fix proposed to the Tech lead (not applied by Dev): `make_task` copies a one-shot `shots` flag from the `plan.json` entry into the dev task and the dispatcher clears it after that launch, so only one round renders and L37 still holds. Test next to `tests/test_plan_steps.py`, red today: a plan entry with `shots: true` gives a dev task json with `shots: true`, and the next round's task has none.
+- Dispatcher fact (`dispatcher.py:206-213`): PB-9 has `hard_cap: 8`, so CHANGES in rounds 6 and 7 start Dev rounds 7 and 8 automatically before `stuck`. Those Dev rounds cannot close this blocker; only the render above can.
+
 ## Owner UI rules, checked on the diff
 
 | Rule | Result |
