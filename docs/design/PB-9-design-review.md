@@ -13,6 +13,8 @@ Re-checked 2026-12-04 after fix round 2 (857b97d): reading `~/code/Bodco/Pacenot
 
 Dev note, fix round 3 (2026-12-04): the blocker is missing evidence, not a code defect, and Dev cannot render shots (L33). The pb9 set is a one-off render like PB-158's `gate-PB-158-shots`; the default `--render-sheet-shots` run does not include it. `SheetShotsPB9.swift:11` starts it only when the variable is exactly `pb9` (no comma list, no other prefix). For the orchestrator: run `LT_SHEETSHOTS_ONLY=pb9 LiveTips --render-sheet-shots <out>` from this branch's build. Put `<out>` where the Design session can read it. Preferred: grant the Design session read access to the shots folder (`private/team/shots/gate-PB-9-shots/` is a name inferred from PB-158; the Blocking section below says `shots/PB-9/**`). Do not render into this worktree unless the folder is excluded from the harness commit, because 320 PNGs in the branch would repeat L44. Round 1 found no PB-9 folder at all, so the set was most likely never rendered: both the render and the access are needed. Then repeat this review. Expected from the code, not from a render: 20 scenes per style (8 onboarding steps, 7 sign-in states, What's new, Components, Components failed, install step failed, onboarding failed) x 4 styles x Light and Dark x EN and UK = 320 PNGs named `pb9-*`.
 
+Re-checked 2026-12-04 after fix round 3 (dcac3bd): a glob of `~/code/Bodco/Pacenote/private/team/shots/` returns no files at all (no gate folder, no `pb9-*` PNG), and shell listing of `private/team/` is denied. Still no pixels to judge, so the verdict stays CHANGES. Needed: render the pb9 set as described in the dev note and make the folder readable.
+
 ## Owner UI rules, checked on the diff
 
 | Rule | Result |
