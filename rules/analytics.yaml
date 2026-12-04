@@ -186,10 +186,12 @@ events:
   # PB-170 (owner 04.12, PB-126 decision 6): per role token numbers of one call, for the cost per call hour. Sent once the
   # call's quality file is final (the after-call jobs are over), by the same sweep as call_quality. Numbers and one model id
   # per role, never a prompt, an answer or a transcript. Only Help improve Pacenote allows it (as tip_scored).
-  # roles: classify (live classify), tips (live tips), picture (the call picture), hedge (the losing request of a hedged
-  # pair), wrapup (the after-call jobs). req requests, in input, out output, cr cache read, cw cache write tokens.
-  # The preparation is not here: its spend rows carry no call tag (open, see CHANGELOG).
-  call_usage: {minutes: minutes, classify_req: count, classify_in: tokens, classify_out: tokens, classify_cr: tokens, classify_cw: tokens, classify_model: model,
+  # roles: prep (the preparation the call used: its last successful run plus refreshes, from <stem>.prep-usage.json; req =
+  # runs), classify (live classify), tips (live tips), picture (the call picture), hedge (the losing request of a hedged
+  # pair), wrapup (every after_* job tagged with the call). req requests, in input, out output, cr cache read, cw cache
+  # write tokens.
+  call_usage: {minutes: minutes, prep_req: count, prep_in: tokens, prep_out: tokens, prep_cr: tokens, prep_cw: tokens, prep_model: model,
+               classify_req: count, classify_in: tokens, classify_out: tokens, classify_cr: tokens, classify_cw: tokens, classify_model: model,
                tips_req: count, tips_in: tokens, tips_out: tokens, tips_cr: tokens, tips_cw: tokens, tips_model: model,
                picture_req: count, picture_in: tokens, picture_out: tokens, picture_cr: tokens, picture_cw: tokens, picture_model: model,
                hedge_req: count, hedge_in: tokens, hedge_out: tokens, hedge_cr: tokens, hedge_cw: tokens, hedge_model: model,

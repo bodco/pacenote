@@ -23,8 +23,34 @@ func callUsagePB170() {
         ["job": "judge", "call": tag, "model": "claude-sonnet-5-5", "input": 15800, "output": 2100],  // the judge is call_quality's
         ["job": "after_notes", "call": "ffffffffffff", "model": "claude-sonnet-5-5", "input": 5, "output": 5],  // another call
     ]
-    let p = U.params(llm: llm, ledger: ledger, tag: tag, minutes: 60)
-    expect(p["minutes"] as? Int == 60, "pb170: minutes")
+    // fix round 1 (B1): the preparation, from the numbers-only sidecar a successful run writes and a refresh adds to
+    let prepMeta: [String: Any] = ["tokens": ["input": 40000, "output": 29800, "cache_read": 1_890_000, "cache_write": 190_000],
+                                   "model": "Claude-Sonnet-5-5", "turns": 31, "title": "Renewal with Mike", "read": ["contract.pdf"],
+                                   "context": ["files": 3], "route": "plan"]
+    let run1 = U.prepUsage(meta: prepMeta, keepModel: true, previous: nil)
+    expect(run1["runs"] as? Int == 1 && run1["input"] as? Int == 40000 && run1["cache_read"] as? Int == 1_890_000
+           && run1["cache_write"] as? Int == 190_000 && run1["model"] as? String == "claude-sonnet-5-5",
+           "pb170: a preparation run's sidecar holds its tokens and the lowercased model")
+    expect(Set(run1.keys) == ["runs", "input", "output", "cache_read", "cache_write", "model"],
+           "pb170: the prep sidecar keeps numbers and the model only (no title, no file names)")
+    let refreshed = U.prepUsage(meta: ["tokens": ["input": 1000, "output": 200], "model": "claude-haiku-5-5"], keepModel: true, previous: run1)
+    expect(refreshed["runs"] as? Int == 2 && refreshed["input"] as? Int == 41000 && refreshed["output"] as? Int == 30000
+           && refreshed["cache_read"] as? Int == 1_890_000 && refreshed["model"] as? String == "claude-haiku-5-5",
+           "pb170: a refresh adds its numbers and a run to the preparation it refreshed")
+    let local = U.prepUsage(meta: ["tokens": ["input": 5, "output": 6], "model": "my-own-llama:8b"], keepModel: false, previous: nil)
+    expect(local["model"] == nil && local["input"] as? Int == 5, "pb170: a local model's name is never kept")
+    let withPrep = U.params(prep: refreshed, llm: [], ledger: [], tag: tag, minutes: 30)
+    expect(withPrep["prep_req"] as? Int == 2 && withPrep["prep_in"] as? Int == 41000 && withPrep["prep_out"] as? Int == 30000
+           && withPrep["prep_cr"] as? Int == 1_890_000 && withPrep["prep_cw"] as? Int == 190_000 && withPrep["prep_model"] as? String == "claude-haiku-5-5"
+           && U.hasRoles(withPrep), "pb170: prep fields (req = preparation runs)")
+    expect(U.params(prep: ["runs": 0, "input": 9], llm: [], ledger: [], tag: tag, minutes: 1)["prep_req"] == nil, "pb170: no run, no prep role")
+    let fromText = U.params(prep: prepMeta.merging(["runs": 1]) { a, _ in a }, llm: [], ledger: [], tag: tag, minutes: 1)
+    expect(!String(describing: fromText).contains("Mike") && !String(describing: fromText).contains("contract"),
+           "pb170: a prep file with text in it still gives numbers only")
+    expect(U.roles.first == "prep", "pb170: prep is a role")
+
+    let p = U.params(prep: run1, llm: llm, ledger: ledger, tag: tag, minutes: 60)
+    expect(p["minutes"] as? Int == 60 && p["prep_req"] as? Int == 1, "pb170: minutes and prep")
     expect(p["classify_req"] as? Int == 2 && p["classify_in"] as? Int == 3500 && p["classify_out"] as? Int == 75
            && p["classify_cr"] as? Int == 18000 && p["classify_cw"] as? Int == 600 && p["classify_model"] as? String == "claude-haiku-5-5",
            "pb170: classify sums")
@@ -70,6 +96,8 @@ func callUsagePB170() {
             .write(toFile: U.llmPath(quality: q), atomically: true, encoding: .utf8)
         let row = #"{"job":"after_notes","call":"\#(t)","model":"claude-sonnet-5-5","input":10,"output":20,"cache_read":0,"cache_write":0}"#
         try? row.write(toFile: l, atomically: true, encoding: .utf8)
+        try? #"{"runs":1,"input":300,"output":40,"cache_read":9000,"cache_write":700,"model":"claude-sonnet-5-5"}"#
+            .write(toFile: U.prepPath(quality: q), atomically: true, encoding: .utf8)
         return (q, l)
     }
     func led(_ path: String) -> () -> [[String: Any]] { { U.rows(path) } }
@@ -86,7 +114,9 @@ func callUsagePB170() {
     expect(U.sendOnce(path: b.q, ledger: led(b.ledger), personalOn: true, mayGo: true, now: Date()) { sentEvents.append(($0, $1)) },
            "pb170: switch on, a final file goes")
     expect(sentEvents.count == 1 && sentEvents[0].0 == "call_usage" && sentEvents[0].1["wrapup_req"] as? Int == 1
-           && sentEvents[0].1["tips_req"] as? Int == 1 && sentEvents[0].1["minutes"] as? Int == 60, "pb170: the event carries the call's roles and minutes")
+           && sentEvents[0].1["tips_req"] as? Int == 1 && sentEvents[0].1["minutes"] as? Int == 60
+           && sentEvents[0].1["prep_req"] as? Int == 1 && sentEvents[0].1["prep_cr"] as? Int == 9000,
+           "pb170: the event carries the call's roles (the prep from its sidecar) and minutes")
     expect(!U.sendOnce(path: b.q, ledger: led(b.ledger), personalOn: true, mayGo: true, now: Date()) { sentEvents.append(($0, $1)) } && sentEvents.count == 1,
            "pb170: once only")
     // not final (the judge still running): wait
@@ -109,10 +139,13 @@ func callUsagePB170() {
            && !U.alreadySent((try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: young)))) as? [String: Any] ?? [:]),
            "pb170: a call that ended 2 minutes ago waits (its notes are still being written) and is not marked")
     let old = fresh("2026-12-04-1000-o.app", endedAgo: U.settleSeconds + 60)
+    try? #"{"role":"tip","model":"claude-haiku-5-5","input":5,"output":1}"#.write(toFile: U.llmPath(quality: old), atomically: true, encoding: .utf8)
     let before = sentEvents.count
-    _ = U.sendOnce(path: old, ledger: led(b.ledger), personalOn: true, mayGo: true, now: now) { sentEvents.append(($0, $1)) }
-    expect(U.alreadySent((try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: old)))) as? [String: Any] ?? [:]) && sentEvents.count >= before,
-           "pb170: once settled the file is closed")
+    expect(U.sendOnce(path: old, ledger: led(b.ledger), personalOn: true, mayGo: true, now: now) { sentEvents.append(($0, $1)) },
+           "pb170: once settled the file goes")
+    expect(U.alreadySent((try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: old)))) as? [String: Any] ?? [:])
+           && sentEvents.count == before + 1 && sentEvents.last?.1["tips_req"] as? Int == 1,
+           "pb170: once settled the file is closed and sent exactly once")
     // the real names: from a transcript path through the app's own sidecar rules, to the engine's llm file and the call tag
     for t in ["/live/2026-12-04-weekly/2026-12-04-1000-weekly.app.md", "/live/2026-12-04-1000-weekly.app.md"] {
         let qp = CallQualityEvents.path(transcript: t)

@@ -1,6 +1,8 @@
 """PB-170: call_usage in the analytics catalog (rules/analytics.yaml): per-role token numbers of a call, numbers and a
 model id only, behind Help improve Pacenote, named in PRIVACY (EN and UK)."""
 import hashlib
+import os
+import time
 from pathlib import Path
 
 import yaml
@@ -8,10 +10,11 @@ import yaml
 ROOT = Path(__file__).resolve().parents[3]
 CAT_FILE = ROOT / "rules" / "analytics.yaml"
 CAT = yaml.safe_load(CAT_FILE.read_text(encoding="utf-8"))
-ROLES = ["classify", "tips", "picture", "hedge", "wrapup"]
+ROLES = ["prep", "classify", "tips", "picture", "hedge", "wrapup"]
+REC = ROOT / "recorder"
 
 
-def test_payload_shape_is_minutes_plus_five_roles_of_numbers_and_a_model():
+def test_payload_shape_is_minutes_plus_six_roles_of_numbers_and_a_model():
     ev = CAT["events"]["call_usage"]
     want = {"minutes": "minutes"}
     for r in ROLES:
@@ -50,7 +53,63 @@ def test_the_app_gates_it_on_the_personal_switch_and_reads_numeric_fields_only()
     q = (ROOT / "app" / "Sources" / "LiveTipsCore" / "CallQualityEvents.swift").read_text(encoding="utf-8")
     assert '"tip_scored", "call_usage"' in q
     tr = (ROOT / "app" / "Sources" / "LiveTips" / "AnalyticsTracker.swift").read_text(encoding="utf-8")
-    assert "CallUsageEvents.sendOnce" in tr
+    send_usage = tr.split("private func sendUsage")[1].split("private func sendQuality")[0]
+    assert "usageQueue.async" in send_usage and "CallUsageEvents.sendOnce" in send_usage   # fix round 1 (B2): off the main thread
+    base = (ROOT / "app" / "Sources" / "CoreChecks" / "MainThreadIOBaseline.swift").read_text(encoding="utf-8")
+    assert "CallUsageEvents." not in base
+
+
+def _load_lt():
+    import importlib.machinery
+    import importlib.util
+    import sys
+    loader = importlib.machinery.SourceFileLoader("lt_cli_pb170", str(REC / "bin" / "lt"))
+    spec = importlib.util.spec_from_loader("lt_cli_pb170", loader)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["lt_cli_pb170"] = mod
+    loader.exec_module(mod)
+    return mod
+
+
+def test_automatic_pick_carries_the_numbers_of_the_same_preparation(tmp_path):
+    """Fix round 1 (B1): lt prep-check --adopt-prep copies <prep>.prep-usage.json of the prep whose brief it adopted,
+    never the numbers of another prep."""
+    import json
+    lt = _load_lt()
+    folder = tmp_path / "proj" / "live" / "2026-12-04-renewal"
+    (folder / ".work").mkdir(parents=True)
+    old = folder / "prep-2026-12-04-0900-renewal"
+    new = folder / "prep-2026-12-04-0950-renewal"
+    Path(str(old) + ".brief.md").write_text("# Live Brief: Renewal\n", encoding="utf-8")
+    (folder / ".work" / (old.name + ".prep-usage.json")).write_text(json.dumps({"runs": 1, "input": 1}), encoding="utf-8")
+    Path(str(new) + ".brief.md").write_text("# Live Brief: Renewal\n", encoding="utf-8")
+    own = {"runs": 1, "input": 40000, "output": 29800, "cache_read": 1890000, "cache_write": 190000, "model": "claude-sonnet-5-5"}
+    (folder / ".work" / (new.name + ".prep-usage.json")).write_text(json.dumps(own), encoding="utf-8")
+    os.utime(str(old) + ".brief.md", (1, time.time() - 600))
+    os.utime(folder / ".work" / (old.name + ".prep-usage.json"), (1, time.time()))     # newer numbers of the older prep
+    call = folder / "2026-12-04-1000-renewal.app"
+    got = lt.adopt_prep(str(call))
+    assert got[".brief.md"] == new.name + ".brief.md"
+    assert got[".prep-usage.json"] == new.name + ".prep-usage.json"
+    assert json.loads((folder / ".work" / "2026-12-04-1000-renewal.app.prep-usage.json").read_text(encoding="utf-8")) == own
+
+
+def test_automatic_pick_without_numbers_adopts_none(tmp_path):
+    lt = _load_lt()
+    folder = tmp_path / "proj" / "live" / "2026-12-04-renewal"
+    (folder / ".work").mkdir(parents=True)
+    Path(str(folder / "prep-2026-12-04-0950-renewal") + ".brief.md").write_text("# Live Brief: Renewal\n", encoding="utf-8")
+    got = lt.adopt_prep(str(folder / "2026-12-04-1000-renewal.app"))
+    assert ".brief.md" in got and ".prep-usage.json" not in got
+
+
+def test_the_app_copies_the_numbers_with_the_chosen_and_the_late_preparation():
+    eng = (ROOT / "app" / "Sources" / "LiveTips" / "CallEngine.swift").read_text(encoding="utf-8")
+    late = eng.split("func adoptLatePrep")[1].split("func adoptPrep")[0]
+    chosen = eng.split("func adoptPrep")[1].split("sheetPreset")[0]
+    assert "CallUsageEvents.prepSuffix" in late and "CallUsageEvents.prepSuffix" in chosen
+    fresh = (ROOT / "app" / "Sources" / "LiveTips" / "Freshness.swift").read_text(encoding="utf-8")
+    assert "CallUsageEvents.prepUsage" in fresh
 
 
 def test_privacy_names_the_token_numbers_en_and_uk_without_em_dash():

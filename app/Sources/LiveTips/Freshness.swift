@@ -120,12 +120,24 @@ enum Freshness {
     }
 
     /// <base>.prep.json after a preparation or a refresh (rules/freshness.json > snapshot).
-    nonisolated static func writeSnapshot(base: String, refreshOf: Date?, extra: [String: Any] = [:]) {
+    /// PB-170 (fix round 1): `usage` is the run's meta (tokens, model); when given, the numbers-only
+    /// `<base>.prep-usage.json` (CallUsageEvents.prepUsage) is written too, a refresh adding to the run it refreshed.
+    nonisolated static func writeSnapshot(base: String, refreshOf: Date?, extra: [String: Any] = [:], usage: [String: Any]? = nil,
+                                          keepModel: Bool = true) {
         let f = ISO8601DateFormatter(); f.timeZone = .current
         var o: [String: Any] = ["prepared_at": f.string(from: Date()), "by": "app", "refresh_of": refreshOf.map { f.string(from: $0) } ?? ""]
         for (k, v) in extra { o[k] = v }      // 0.8.5: route, cost_usd, duration_s, turns, tokens (added keys only)
         if let d = try? JSONSerialization.data(withJSONObject: o, options: [.prettyPrinted, .sortedKeys]) {
             try? d.write(to: URL(fileURLWithPath: CallLayout.sidecar(base, ".prep.json")), options: .atomic)
+        }
+        if let meta = usage {
+            let path = CallLayout.sidecar(base, CallUsageEvents.prepSuffix)
+            let before = refreshOf == nil ? nil : FileManager.default.contents(atPath: path)
+            let u = CallUsageEvents.prepUsage(meta: meta, keepModel: keepModel,
+                                              previous: before.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] })
+            if let d = try? JSONSerialization.data(withJSONObject: u, options: [.sortedKeys]) {
+                try? d.write(to: URL(fileURLWithPath: path), options: .atomic)
+            }
         }
     }
 }

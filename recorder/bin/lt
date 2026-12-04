@@ -520,6 +520,9 @@ def fix_dead_triggers(cards):
     return n
 
 
+PREP_USAGE = ".prep-usage.json"     # PB-170: a preparation's token numbers (CallUsageEvents.prepSuffix)
+
+
 def adopt_prep(s):
     """Copy each missing prep file from a prep-* file younger than 3 h whose title matches the
     call title (slugified). A prep of another call is never adopted: its brief and facts belong
@@ -561,6 +564,14 @@ def adopt_prep(s):
         src = max(cands, key=lambda p: p.stat().st_mtime)
         shutil.copy(src, sc(s, ext))
         adopted[ext] = src.name
+        # PB-170: the numbers of the same preparation as the brief or sheet (never another prep's), for call_usage
+        usage = PREP_USAGE
+        if ext in (".brief.md", ".sheet.json") and usage not in adopted and not os.path.exists(sc(s, usage)):
+            base = str(src)[: -len(ext)]
+            u = call_layout.sidecar(Path(base), usage)
+            if u.exists():
+                shutil.copy(u, sc(s, usage))
+                adopted[usage] = u.name
     # H2 (PB-58, fix round 5): the HubSpot link (<prep>.crm.json) is never adopted here. A title is not the call's
     # identity (two "Renewal" calls of different customers), and a link sends the call's Summary to those HubSpot
     # records. The app carries it only from the preparation Start call used (CRMLinkCarry); otherwise the call stays unlinked.

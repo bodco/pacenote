@@ -7,16 +7,18 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 - **Token numbers per role for every call (PB-170, telemetry).** To measure the cost of a call hour before any price
   is public (PB-126 decision 6), Pacenote now sends one `call_usage` event per call: its length and, for each role
-  (live classify, live tips, the call picture, the repeated request of a slow answer, the after-call jobs), the number
-  of requests, input, output, cache read and cache write tokens and the model id. Never a prompt, an answer, a
-  transcript or a name (a list of numeric fields only). It goes with the call's quality file once that is final,
-  because the after-call jobs run after `call_ended` (it waits 30 minutes after the call's end so the notes jobs are
-  counted); `call_ended` itself is unchanged. Not counted: a typed question's request, deep lookups, the call agent
-  and the quality judge. Only Help improve Pacenote
-  allows it: with it off nothing is sent, an organization's analytics setting does not turn it on, and the call is not
-  sent later when the switch comes back. Not included yet: the preparation (its spend rows carry no call tag, so a
-  later task has to link them). The server's copy of `analytics_events.yaml` must get `call_usage` and the `tokens`
-  type before it accepts the event. PRIVACY and docs EN and UK updated. Tests: CoreChecks `callUsagePB170`,
+  (the preparation the call used, live classify, live tips, the call picture, the repeated request of a slow answer,
+  the after-call jobs), the number of requests, input, output, cache read and cache write tokens and the model id. A
+  successful preparation keeps its numbers in a small `<base>.prep-usage.json` that the call takes with the brief
+  (chosen, picked up by title or finished late); for it the number of requests is the number of runs, a refresh adds
+  one. Never a prompt, an answer, a transcript or a name (a list of numeric fields only). It goes with the call's
+  quality file once that is final, because the after-call jobs run after `call_ended` (it waits 30 minutes after the
+  call's end so the notes jobs are counted); `call_ended` itself is unchanged. Not counted: a typed question's
+  request, deep lookups, the call agent and the quality judge. Only Help improve Pacenote allows it: with it off
+  nothing is sent, an organization's analytics setting does not turn it on, and the call is not sent later when the
+  switch comes back. It is read away from the app's main thread. The server's copy of `analytics_events.yaml` must get
+  `call_usage` (with the `prep_*` fields) and the `tokens` type before it accepts the event. PRIVACY and docs EN and UK
+  updated. Tests: CoreChecks `callUsagePB170`,
   `spikes/m0/tests/test_call_usage_pb170.py`.
 - **A fixed demo state for the native screenshots (PB-2, release tooling).** `--shots` and `--render-sheet-shots` now
   use a frozen clock (Wednesday 18 Nov 2026 10:25 local time, also inside the tips page), draw live timers and brand

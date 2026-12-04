@@ -5,10 +5,33 @@ import Foundation
 /// call's quality file is final (the after-call jobs are over), because the wrap-up requests do not exist yet when
 /// `call_ended` goes. Only numbers and one model id per role leave the Mac: the rows are read through a whitelist of
 /// numeric keys and the model, so the text fields of the engine's log (text_head, tail, text, q) can never be copied.
-/// Sources: the engine's `<stem>.llm.jsonl` (live roles) and the local spend ledger rows tagged with the call (wrap-up).
+/// Sources: the call's `<stem>.prep-usage.json` (the preparation it used), the engine's `<stem>.llm.jsonl` (live roles)
+/// and the local spend ledger rows tagged with the call (wrap-up).
 public enum CallUsageEvents {
     /// The event's role prefixes, in the catalog's order.
-    public static let roles = ["classify", "tips", "picture", "hedge", "wrapup"]
+    public static let roles = ["prep", "classify", "tips", "picture", "hedge", "wrapup"]
+
+    // MARK: the preparation (fix round 1, B1)
+
+    /// The numbers of the preparation a call used: written next to the brief or sheet when a preparation succeeds
+    /// (Freshness.writeSnapshot), copied to the call's name with the brief when the call adopts it (the chosen, the late
+    /// and the automatic pick). Numbers and a model id only, so a copy never carries a title or a file name.
+    public static let prepSuffix = ".prep-usage.json"
+
+    /// The sidecar of one successful preparation run: `runs` 1, its tokens (`meta["tokens"]`: input, output, cache_read,
+    /// cache_write; a key a route does not report counts 0) and the model, lowercased as prepare_run sends it. A local
+    /// model's name is the PM's own and is never kept (`keepModel` false). A refresh (`previous` = the base's sidecar)
+    /// adds its numbers and one run to the preparation it refreshed; the model becomes the refresh's.
+    public static func prepUsage(meta: [String: Any], keepModel: Bool, previous: [String: Any]?) -> [String: Any] {
+        let t = meta["tokens"] as? [String: Any] ?? [:]
+        let p = previous ?? [:]
+        var o: [String: Any] = ["runs": min(nat(p["runs"]) + 1, 100_000)]
+        for k in ["input", "output", "cache_read", "cache_write"] { o[k] = nat(p[k]) + nat(t[k]) }
+        let model = keepModel ? (meta["model"] as? String)?.lowercased() : nil
+        if let m = model, Analytics.valid("call_usage", "prep_model", "model", m, scr: nil) { o["model"] = m }
+        else if keepModel, let m = p["model"] as? String { o["model"] = m }
+        return o
+    }
 
     struct Sum { var req = 0, input = 0, output = 0, cacheRead = 0, cacheWrite = 0; var models: [String: Int] = [:] }
 
@@ -41,11 +64,19 @@ public enum CallUsageEvents {
         if let m = model as? String, Analytics.valid("call_usage", "classify_model", "model", m, scr: nil) { s.models[m, default: 0] += 1 }
     }
 
-    /// The `call_usage` parameters from the engine's log rows and the ledger rows (any other row is ignored). A role with
-    /// no request is left out; a model is the one the role used most (ties: the first by name). Nothing but integers
-    /// and model ids is ever put in.
-    public static func params(llm: [[String: Any]], ledger: [[String: Any]], tag: String, minutes: Int?) -> [String: Any] {
+    /// The `call_usage` parameters from the preparation's sidecar, the engine's log rows and the ledger rows (any other
+    /// row or key is ignored). A role with no request is left out; a model is the one the role used most (ties: the
+    /// first by name). Nothing but integers and model ids is ever put in. For `prep`, `req` is the number of preparation
+    /// runs (a refresh adds one), not of model requests: not every route reports those.
+    public static func params(prep: [String: Any]? = nil, llm: [[String: Any]], ledger: [[String: Any]], tag: String,
+                              minutes: Int?) -> [String: Any] {
         var sums: [String: Sum] = [:]
+        if let r = prep, nat(r["runs"]) > 0 {
+            var s = Sum()
+            add(&s, input: nat(r["input"]), output: nat(r["output"]), cr: nat(r["cache_read"]), cw: nat(r["cache_write"]), model: r["model"])
+            s.req = nat(r["runs"])
+            sums["prep"] = s
+        }
         for r in llm {
             guard let role = liveRole(r["role"] as? String) else { continue }
             add(&sums[role, default: Sum()], input: nat(r["input"]), output: nat(r["output"]), cr: nat(r["cache_read"]),
@@ -78,6 +109,18 @@ public enum CallUsageEvents {
     public static func llmPath(quality: String) -> String {
         let dir = (quality as NSString).deletingLastPathComponent
         return (dir as NSString).appendingPathComponent(stem(quality: quality) + ".llm.jsonl")
+    }
+
+    /// The call's copy of the preparation numbers (`prepSuffix`), next to its quality file (both are service files).
+    public static func prepPath(quality: String) -> String {
+        let dir = (quality as NSString).deletingLastPathComponent
+        return (dir as NSString).appendingPathComponent(stem(quality: quality) + prepSuffix)
+    }
+
+    /// One JSON object file, or nil.
+    public static func object(_ path: String, fm: FileManager = .default) -> [String: Any]? {
+        guard let d = fm.contents(atPath: path) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
     }
 
     public static func rows(_ path: String, fm: FileManager = .default) -> [[String: Any]] {
@@ -119,7 +162,8 @@ public enum CallUsageEvents {
         var p: [String: Any] = [:]
         if go {
             let minutes = CallQualityEvents.int((q["call"] as? [String: Any])?["minutes"])
-            p = params(llm: rows(llmPath(quality: path), fm: fm), ledger: ledger(), tag: CallTag.of(stem: stem(quality: path)), minutes: minutes)
+            p = params(prep: object(prepPath(quality: path), fm: fm), llm: rows(llmPath(quality: path), fm: fm), ledger: ledger(),
+                       tag: CallTag.of(stem: stem(quality: path)), minutes: minutes)
         }
         var out = q
         var sent = q["sent"] as? [String: Any] ?? [:]
