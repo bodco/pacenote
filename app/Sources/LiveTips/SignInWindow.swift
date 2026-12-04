@@ -274,14 +274,24 @@ struct SignInView: View {
             }
         }
         if let n = acct.notice { Text(n).font(PN.Font.caption).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true) }
-        HStack {
-            // PB-23: the links of this build variant, hidden when it has none
-            if let u = BuildVariant.link(BuildVariant.current.privacy) { Link(L("account.privacy"), destination: u) }
-            if let u = BuildVariant.link(BuildVariant.current.terms) { Link(L("account.terms"), destination: u) }
-            Spacer()
-            Button(L("gate.quit"), action: quit).buttonStyle(.pnTertiary)
+        // PB-9 fix round 7 (owner 04.12): no link or button is clipped or squeezed into two lines; when the row does not
+        // fit (Classic, Ukrainian) the links take their own row above "Quit Pacenote", then one row each.
+        ViewThatFits(in: .horizontal) {
+            HStack { legalLinks; Spacer(minLength: 12); quitButton }
+            VStack(alignment: .leading, spacing: PN.Space.x2) { HStack(spacing: 16) { legalLinks }; quitButton }
+            VStack(alignment: .leading, spacing: PN.Space.x2) { legalLinks; quitButton }
         }
         .font(PN.Font.caption)
+    }
+
+    /// PB-23: the links of this build variant, hidden when it has none; each on one line.
+    @ViewBuilder private var legalLinks: some View {
+        if let u = BuildVariant.link(BuildVariant.current.privacy) { Link(L("account.privacy"), destination: u).fixedSize() }
+        if let u = BuildVariant.link(BuildVariant.current.terms) { Link(L("account.terms"), destination: u).fixedSize() }
+    }
+
+    private var quitButton: some View {
+        Button(L("gate.quit"), action: quit).buttonStyle(.pnTertiary).fixedSize()
     }
 
     @ViewBuilder private var emailForm: some View {

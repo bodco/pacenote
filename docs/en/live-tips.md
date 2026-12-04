@@ -2007,7 +2007,11 @@ window sizes are the same as before (the onboarding and What's new 760 x 680 pt,
 420 pt wide); a long text wraps or scrolls. The confirmation dialogs drawn by macOS are unchanged, and Settings >
 Components and Settings > Help > What's new keep the layout of Settings. For developers: `LT_SHEETSHOTS_ONLY=pb9 LiveTips --render-sheet-shots <out>` draws these windows in every style, Light
 and Dark, English and Ukrainian. A plain `--render-sheet-shots` run (the gate) draws each of these 20 screens once,
-rotated over the four styles, Light and Dark, English and Ukrainian.
+rotated over the four styles, Light and Dark, English and Ukrainian. On every onboarding step the main button is in
+the same place at the bottom right, with a status line under it; on What to install that is "Install selected" or "Continue without extras".
+When an install fails, Python is missing or parts are downloading, the message is a block just above the bottom rule,
+so the button does not move. The heading of the required parts says "already installing" only while a part is on its
+way. In the sign-in window "Quit Pacenote" and the policy links take their own rows when they do not fit on one.
 
 **The default style depends on the build (0.28.0, PB-152).** The standard Pacenote build opens in Broadsheet; another
 build may pick its own default style (Roadbook, Broadsheet or Volya). A fresh install and a config without a style start

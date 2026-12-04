@@ -38,7 +38,7 @@ Read: onboarding steps 0 to 7 across Classic, Roadbook, Broadsheet and Volya (li
 
 - Disabled "Everything is installed" button (Components, Classic light) is white on pale blue, under 2:1 contrast. Use a secondary style or a status line with a check mark.
 - Components failed (Roadbook): the failure is shown twice (on the row and in the banner), and the footer buttons touch the bottom edge of the frame (this may be the shot crop; check in the app).
-- The folder step fixture shows the real shot-folder path `/Users/knubisoft/...` in all styles. Use a neutral fixture path (`/Users/mike/Documents/Projects`) so reference images stay clean.
+- The folder step fixture shows the real shot-folder path of the rendering Mac (its home folder) in all styles. Use a neutral fixture path so reference images stay clean. Fixed in round 7: shots show `/Users/example/Documents/Projects`.
 - Component descriptions are cut with an ellipsis ("about 25…", "Exact versions, c…") where a second line would fit.
 - What's new fixture reads "0.0" and "updated from 0.14.0" next to 0.16 items; use a coherent fixture (0.15 to 0.16).
 - Sign-in code step (Roadbook UK): links stack in two rows, about 12 px off the field edge; Resend and Other email could share one row.

@@ -93,35 +93,62 @@ struct ComponentStatePill: View {
     }
 }
 
-/// Onboarding step 5 and the compact add-ons card in What's New.
+/// PB-9 fix round 7: what is ticked and whether it was sent, shared by the list and its action row, so the onboarding
+/// can draw the action ("Install N and continue") in its common footer slot while the list scrolls above it.
+@MainActor
+final class ChecklistChoice: ObservableObject {
+    @Published var picked: Set<String> = []
+    @Published var submitted = false
+    @Published var installingSelection = false
+
+    /// Back on the step: a fresh choice, as when the list owned it (its @State was dropped when the step was left).
+    func reset() { picked = []; submitted = false; installingSelection = false }
+}
+
+/// The compact add-ons card in What's New (and the full list with its own action row): owns its choice.
 struct ComponentsChecklist: View {
+    var provider: String
+    var compact: Bool
+    var done: () -> Void
+    @StateObject private var choice = ChecklistChoice()
+
+    static let chosenKey = "addonsChosen"
+
+    init(provider: String = "claude", compact: Bool = false, done: @escaping () -> Void) {
+        self.provider = provider; self.compact = compact; self.done = done
+    }
+
+    var body: some View {
+        ComponentsChecklistList(provider: provider, compact: compact, choice: choice, done: done)
+    }
+}
+
+/// Onboarding step 5 (with `footerAction`: the action row and the install loader are drawn by the onboarding, in its
+/// footer and in the banner above it) and the compact add-ons card in What's New.
+struct ComponentsChecklistList: View {
     var provider: String = "claude"
     var compact = false
+    @ObservedObject var choice: ChecklistChoice
+    /// PB-9 fix round 7: true on the onboarding's install step; the list draws neither its action row nor the loader.
+    var footerAction = false
     var done: () -> Void
     @ObservedObject var oc = OptionalComponents.shared
     @ObservedObject var llm = LocalLLM.shared
     @ObservedObject var setup = SetupWindow.model
-    @State private var picked: Set<String> = []
-    @State private var submitted = false
-    @State private var installingSelection = false
-
-    static let chosenKey = "addonsChosen"
 
     var offered: [OptionalComponents.Comp] { oc.all }
+    var picked: Set<String> { choice.picked }
+    var submitted: Bool { choice.submitted }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if !compact {
                 requiredCard
-                SetupLoader(model: setup, problemBlock: true)
+                if !footerAction { SetupLoader(model: setup, problemBlock: true) }
             }
             optionalCard
-            HStack(spacing: 12) {
-                Text(summaryLine).font(PN.Font.caption).foregroundStyle(PN.C.text2)
-                Spacer()
-                Button { install() } label: { Text(cta).frame(minWidth: 160) }
-                    .buttonStyle(.pnPrimary).keyboardShortcut(compact ? nil : .defaultAction)
-                    .disabled(installingSelection || hasDownloads || (oc.duringCall && !chosen.isEmpty) || (!compact && setup.busy))
+            if !footerAction {
+                ComponentsChecklistAction(provider: provider, compact: compact, choice: choice, done: done)
             }
             if !compact {
                 Text(L("cl.later")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
@@ -130,10 +157,20 @@ struct ComponentsChecklist: View {
         .onAppear { oc.refresh(); Task { await oc.measureAll() } }
     }
 
+    /// PB-9 fix round 7 (owner 04.12): "already installing" only while a required part is still on its way.
+    var requiredHead: String {
+        let states = RequiredGroup.all.map { $0.status(setup) }
+        switch ServiceLayoutRules.requiredHeadKey(busy: setup.busy, anyFailed: states.contains(.failed),
+                                                  anyPending: states.contains { [.installing, .waiting, .checking].contains($0) }) {
+        case "cl.req.head": return L("cl.req.head")
+        default: return L("cmp.required").uppercased()      // the label case of cl.req.head and cl.opt.head
+        }
+    }
+
     // PB-9 (R6): the two lists are flat blocks (a white card in Volya), not rounded surface cards
     var requiredCard: some View {
         ServiceCard(padding: 0) {
-            Text(L("cl.req.head")).pnLabel().foregroundStyle(PN.C.text3).frame(minHeight: 30)
+            Text(requiredHead).pnLabel().foregroundStyle(PN.C.text3).frame(minHeight: 30)
             ForEach(RequiredGroup.all) { g in
                 Divider()
                 HStack(spacing: 12) {
@@ -181,7 +218,7 @@ struct ComponentsChecklist: View {
                 let allowed = ComponentCatalog.offered(c.id, provider: provider)
                 HStack(alignment: .center, spacing: 12) {
                     Toggle(isOn: Binding(get: { installed || picked.contains(c.id) },
-                                         set: { if $0 { picked.insert(c.id) } else { picked.remove(c.id) } })) {
+                                         set: { if $0 { choice.picked.insert(c.id) } else { choice.picked.remove(c.id) } })) {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(c.title)
                             if !compact {
@@ -217,6 +254,31 @@ struct ComponentsChecklist: View {
         default: return "yt-dlp"
         }
     }
+}
+
+/// The action row of the list: what is selected and the button ("Install N and continue", "Continue without
+/// extras"). Under the list in What's New; in the onboarding's footer slot on the install step (PB-9 fix round 7).
+struct ComponentsChecklistAction: View {
+    var provider: String = "claude"
+    var compact = false
+    @ObservedObject var choice: ChecklistChoice
+    var done: () -> Void
+    @ObservedObject var oc = OptionalComponents.shared
+    @ObservedObject var setup = SetupWindow.model
+
+    var offered: [OptionalComponents.Comp] { oc.all }
+    var picked: Set<String> { choice.picked }
+    var submitted: Bool { choice.submitted }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(summaryLine).font(PN.Font.caption).foregroundStyle(PN.C.text2).lineLimit(1)      // one row: the button never moves
+            Spacer()
+            Button { install() } label: { Text(cta).frame(minWidth: compact ? 160 : 200) }
+                .buttonStyle(.pnPrimary).keyboardShortcut(compact ? nil : .defaultAction)
+                .disabled(choice.installingSelection || hasDownloads || (oc.duringCall && !chosen.isEmpty) || (!compact && setup.busy))
+        }
+    }
 
     var chosen: [String] { offered.map(\.id).filter { picked.contains($0) && !oc.isInstalled($0) } }
 
@@ -239,18 +301,19 @@ struct ComponentsChecklist: View {
     func install() {
         if !submitted && !chosen.isEmpty {
             let ids = chosen
-            submitted = true
-            UserDefaults.standard.set(true, forKey: Self.chosenKey)
+            choice.submitted = true
+            UserDefaults.standard.set(true, forKey: ComponentsChecklist.chosenKey)
             UsageLog.log("addons_chosen", ["n": ids.count, "where": compact ? "whatsnew" : "onboarding"])
-            installingSelection = true
+            choice.installingSelection = true
+            let oc = oc, choice = choice
             Task {
                 for id in ids { await oc.installAndWait(id) }
-                installingSelection = false
+                choice.installingSelection = false
             }
             return
         }
         if !submitted {
-            UserDefaults.standard.set(true, forKey: Self.chosenKey)
+            UserDefaults.standard.set(true, forKey: ComponentsChecklist.chosenKey)
             UsageLog.log("addons_chosen", ["n": 0, "where": compact ? "whatsnew" : "onboarding"])
         }
         done()

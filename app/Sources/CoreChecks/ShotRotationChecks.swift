@@ -14,3 +14,19 @@ func shotRotationPB9() {
     for s in 0..<styles { expect(plan.filter { $0.style == s }.count >= 4, "PB-9: style \(s) pictured at least 4 times") }
     expect(ShotRotation.cover(scenes: 0, styles: 4).isEmpty && ShotRotation.cover(scenes: 5, styles: 0).isEmpty, "PB-9: empty input, no shots")
 }
+
+/// PB-9 fix round 7 (owner 04.12): the required heading says "already installing" only while a part is in progress,
+/// and the shot modes show a neutral folder, never the rendering Mac's own.
+func serviceLayoutRulesPB9() {
+    let head = ServiceLayoutRules.requiredHeadKey
+    expect(head(true, false, true) == "cl.req.head", "PB-9: installing, the heading says already installing")
+    expect(head(false, false, true) == "cl.req.head", "PB-9: parts waiting, nothing failed, already installing")
+    expect(head(false, false, false) == "cmp.required", "PB-9: all installed, the plain Required heading")
+    expect(head(false, true, false) == "cmp.required", "PB-9: a part failed, the plain Required heading")
+    expect(head(false, true, true) == "cmp.required", "PB-9: one failed, later ones waiting, nothing running: not installing")
+    expect(head(true, true, true) == "cl.req.head", "PB-9: Retry running after a failure: installing again")
+    let real = NSHomeDirectory() + "/shots/work"
+    expect(ServiceLayoutRules.shownFolder(real, shot: true) == "/Users/example/Documents/Projects", "PB-9: shots show the neutral folder")
+    expect(ServiceLayoutRules.shownFolder(real, shot: false) == real, "PB-9: the app shows the real folder")
+    expect(ServiceLayoutRules.shownFolder("", shot: true) == "", "PB-9: no folder chosen stays empty in shots")
+}

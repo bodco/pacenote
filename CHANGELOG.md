@@ -19,8 +19,13 @@ Pacenote. Earlier versions are described in the commit messages and in
   `LT_SHEETSHOTS_ONLY=pb9 LiveTips --render-sheet-shots <out>` draws these windows in all four styles, Light and Dark,
   English and Ukrainian. A plain `--render-sheet-shots` run (the gate) also draws each of these 20 screens once,
   rotated over the four styles, Light and Dark, English and Ukrainian, so the design pass has pictures after every
-  gate (new `pb9-*` shots, no baselines yet). Tests: `tools/tests/test_service_layouts_pb9.py`, CoreChecks
-  `shotRotationPB9`.
+  gate (new `pb9-*` shots, no baselines yet). On every onboarding step the primary button sits in the same footer
+  slot with the status line under it: on What to install, "Install selected" or "Continue without extras" moved there from the list, and an
+  install error, the loader or the missing-Python hint is a banner above the footer, so the button never moves. The
+  required parts heading says "already installing" only while a part is on its way, otherwise "Required · can't be
+  removed". In the sign-in window "Quit Pacenote" and the policy links move to their own rows when one row does not
+  fit (Ukrainian), instead of clipping. The shot pictures show a neutral example folder on the folder step. Tests:
+  `tools/tests/test_service_layouts_pb9.py`, CoreChecks `shotRotationPB9` and `serviceLayoutRulesPB9`.
 - **A fixed demo state for the native screenshots (PB-2, release tooling).** `--shots` and `--render-sheet-shots` now
   use a frozen clock (Wednesday 18 Nov 2026 10:25 local time, also inside the tips page), draw live timers and brand
   animations as a still frame, show a fixed component and permission state instead of probing this Mac, start from

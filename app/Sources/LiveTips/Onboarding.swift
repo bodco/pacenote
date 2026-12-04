@@ -106,6 +106,7 @@ struct OnboardingView: View {
     @State private var tree: [String] = []      // 0.8.7 (L3): the tree made by "Create the structure for me"
     @State private var keyOpen = false
     @State private var provider = "claude"       // 0.9.0 (owner): Claude or ChatGPT, as in Settings > AI
+    @StateObject private var installChoice = ChecklistChoice()      // PB-9 fix round 7: the list and its footer action
     @ObservedObject var settings: SettingsModel
     @ObservedObject var setup: SetupModel
     @ObservedObject var cal = CalendarService.shared
@@ -125,7 +126,7 @@ struct OnboardingView: View {
             // in the style's display face with the step as its meta line, flat blocks, the buttons on a footer rule.
             ServiceProgress(value: m.progress)
                 .animation(.easeInOut(duration: 0.25), value: m.step)
-            VStack(alignment: .leading, spacing: m.step == .install ? 8 : 14) {      // What to install: tighter, so it fits 680
+            VStack(alignment: .leading, spacing: 14) {      // PB-9 fix round 7: one grid; What to install scrolls above the footer
                 HStack {
                     if ![.welcome, .permissions, .done].contains(m.step) {
                         Button { m.back() } label: { Image(systemName: "arrow.left") }.buttonStyle(.borderless).accessibilityLabel(L("onboarding.back"))
@@ -146,13 +147,20 @@ struct OnboardingView: View {
                     ScrollView { content.frame(maxWidth: .infinity, alignment: .leading) }.scrollBounceBehavior(.basedOnSize)
                 }
                 Spacer(minLength: 0)
+                // PB-9 fix round 7 (owner 04.12): an install error or the loader is a banner above the footer, so the
+                // primary button keeps its slot on every step, in every style.
+                footerBanner
                 ServiceFooter {
                     HStack(spacing: 10) {
-                        Spacer()
-                        if m.step == .done {
-                            Button(L("onb.done.home")) { finish(); (NSApp.delegate as? AppDelegate)?.openHome() }.buttonStyle(.pnSecondary)
-                        }
-                        if m.step != .install {          // What to install has its own "Install N and continue"
+                        if m.step == .install {
+                            // What to install: its summary and button fill the row (its own Spacer), the button in the
+                            // same footer slot as Continue
+                            ComponentsChecklistAction(provider: provider, choice: installChoice) { m.next() }
+                        } else {
+                            Spacer()
+                            if m.step == .done {
+                                Button(L("onb.done.home")) { finish(); (NSApp.delegate as? AppDelegate)?.openHome() }.buttonStyle(.pnSecondary)
+                            }
                             Button { primary() } label: { Text(primaryLabel).frame(minWidth: 200) }
                                 .buttonStyle(.pnPrimary).keyboardShortcut(.defaultAction)
                         }
@@ -171,6 +179,7 @@ struct OnboardingView: View {
         .onChange(of: m.step) {
             if m.step == .permissions { m.refreshPermissions(); checkComponents() }
             if m.step == .folder { m.defaultWorkFolder() }
+            if m.step == .install { installChoice.reset() }      // PB-9 fix round 7: a fresh choice, as before
         }
     }
         .trackScreen("onboarding", sub: "\(m.step)")
@@ -181,15 +190,15 @@ struct OnboardingView: View {
         Task { await setup.checkAll() }
     }
 
-    /// One line of progress at the bottom; the parts themselves are on step 5 and in Settings > Components.
-    @ViewBuilder var installFooter: some View {
-        let total = setup.steps.filter { !$0.optional }.count
-        let done = setup.steps.filter { !$0.optional && $0.state == .ok }.count
+    /// PB-9 fix round 7: the install error (no Python, a part failed) or the loader, as a banner over the footer rule.
+    /// Not on the welcome step (nothing is checked there yet), as before.
+    @ViewBuilder var footerBanner: some View {
         let failed = setup.steps.contains { $0.state == .failed }
-        if m.step == .install {
+        if m.step == .welcome {
             EmptyView()
-        } else if m.step == .welcome {
-            Text(L("onb.changeLater")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
+        } else if m.step == .install {
+            // the loader the list had (Install all, Retry, cancelled), moved out of the list to the same banner place
+            SetupLoader(model: setup, problemBlock: true)
         } else if setup.pythonMissing && !setup.busy {
             // 0.8.7 (L3.5): without Python nothing else installs; say how to get it. PB-9: on the error block.
             ServiceProblem {
@@ -205,9 +214,23 @@ struct OnboardingView: View {
         } else if failed || setup.busy {
             // 0.24.1 (F1): the one loader (part, MB, percent, time left; what failed with Retry)
             HStack(alignment: .top, spacing: 8) {
-                SetupLoader(model: setup, showButton: false, compact: true, problemBlock: true).frame(maxWidth: 460)
+                SetupLoader(model: setup, showButton: false, compact: true, problemBlock: true).frame(maxWidth: .infinity)
                 if failed && !setup.busy { Button(L("onboarding.install.details")) { SetupWindow.show() }.buttonStyle(.pnTertiary) }
             }
+        }
+    }
+
+    /// One line of progress at the bottom, on every step and in every style; the parts themselves are on step 5 and in
+    /// Settings > Components. An error is the banner above (footerBanner), so the footer keeps its height.
+    @ViewBuilder var installFooter: some View {
+        let total = setup.steps.filter { !$0.optional }.count
+        let done = setup.steps.filter { !$0.optional && $0.state == .ok }.count
+        let banner = setup.busy || setup.pythonMissing || setup.steps.contains { $0.state == .failed }
+        if m.step == .welcome {
+            Text(L("onb.changeLater")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
+        } else if banner {
+            // the banner above says what is wrong or running; no second progress line under it
+            Text(L("onboarding.changeLater")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
         } else if done < total && done > 0 {
             HStack(spacing: 8) {
                 ProgressView(value: Double(done), total: Double(max(total, 1))).frame(width: 160).tint(PN.C.brand)
@@ -317,7 +340,9 @@ struct OnboardingView: View {
                 ServiceCard(section: false) {
                     HStack {
                         Image(systemName: "folder").foregroundStyle(PN.C.text3)
-                        Text(settings.config.workRoot.isEmpty ? L("onboarding.folder.none") : settings.config.workRoot).lineLimit(1).truncationMode(.middle)
+                        // PB-9 fix round 7: the shot modes show a neutral example folder, never the rendering Mac's own
+                        Text(settings.config.workRoot.isEmpty ? L("onboarding.folder.none")
+                             : ServiceLayoutRules.shownFolder(settings.config.workRoot, shot: ShotDemo.active)).lineLimit(1).truncationMode(.middle)
                         Spacer()
                         Button(settings.config.workRoot.isEmpty ? L("onboarding.folder.choose") : L("onboarding.folder.change")) { m.chooseWorkFolder() }
                             .buttonStyle(.pnSecondary)
@@ -365,7 +390,8 @@ struct OnboardingView: View {
                 OnboardingAIChain(provider: provider)
             }
         case .install:
-            ComponentsChecklist(provider: provider) { m.next() }
+            // PB-9 fix round 7: the action row is in the footer slot and the loader in the banner above it
+            ComponentsChecklistList(provider: provider, choice: installChoice, footerAction: true) { m.next() }
         case .calls:
             OnboardingCallsStep(settings: settings)
         case .tools:

@@ -204,10 +204,16 @@ def test_the_failed_parts_block_only_in_the_service_windows():
 
 # --- acceptance 2: no behaviour change (the same steps, texts and checks) ---
 
+# Fix round 7 (owner 04.12): the required heading takes the existing Settings > Components heading once nothing is
+# installing; no new text, an existing key reused.
+REUSED = {"ComponentsChecklist.swift": {"cmp.required"}}
+
+
 def test_the_same_texts():
     for f, before in BEFORE.items():
         now = keys(code(f)) | keys(read(f))
-        assert now == set(before), (f, sorted(now - set(before)), sorted(set(before) - now))
+        want = set(before) | REUSED.get(f, set())
+        assert now == want, (f, sorted(now - want), sorted(want - now))
 
 
 def test_the_same_steps():
@@ -226,8 +232,9 @@ def test_the_same_actions_and_checks():
                              "finish(); (NSApp.delegate as? AppDelegate)?.openHome()", "m.askMic()", "m.askSystemAudio()",
                              "cal.connect()", "m.chooseWorkFolder()", "checkComponents()", ".keyboardShortcut(.defaultAction)",
                              "if m.step == .permissions { m.refreshPermissions() }", ".trackScreen(\"onboarding\", sub: \"\\(m.step)\")",
-                             "if ![.welcome, .permissions, .done].contains(m.step)", "if m.step != .install {",
-                             "ComponentsChecklist(provider: provider) { m.next() }"],
+                             "if ![.welcome, .permissions, .done].contains(m.step)", "if m.step == .install {",
+                             "ComponentsChecklistList(provider: provider, choice: installChoice, footerAction: true) { m.next() }",
+                             "ComponentsChecklistAction(provider: provider, choice: installChoice) { m.next() }"],
         "OnboardingTools.swift": ["g.addAccount()", "auth.connect()", "SignInWindow.show()", "hubspotOpen.toggle()"],
         "SignInWindow.swift": ["Button(action: m.google)", "Button(action: m.chooseEmail)", "action: m.submitEmail",
                                "action: m.forgot", "m.restart()", "m.verify()", "action: m.resend", "action: m.sendReset",
@@ -242,7 +249,9 @@ def test_the_same_actions_and_checks():
         "Setup.swift": ["Task { await model.installMissing() }", "Task { await model.checkAll() }",
                         ".disabled(model.busy || model.allRequiredOK)", ".keyboardShortcut(.defaultAction)",
                         "Button(L(\"setup.retry\")) { Task { await model.installMissing() } }"],
-        "ComponentsChecklist.swift": ["Button { install() }", ".disabled(installed || !allowed || submitted || (!compact && !setup.allRequiredOK))"],
+        "ComponentsChecklist.swift": ["Button { install() }", "done()", ".disabled(choice.installingSelection || hasDownloads",
+                                      "ComponentsChecklistAction(provider: provider, compact: compact, choice: choice, done: done)",
+                                      ".disabled(installed || !allowed || submitted || (!compact && !setup.allRequiredOK))"],
     }
     for f, items in want.items():
         src = read(f)
@@ -315,6 +324,115 @@ def test_the_gate_run_pictures_each_pb9_scene():
     core = (APP / "Sources" / "LiveTipsCore" / "ShotRotation.swift").read_text()
     assert "public static let gateCap = 24" in core
     assert "shotRotationPB9()" in (APP / "Sources" / "CoreChecks" / "main.swift").read_text()
+
+
+# --- fix round 7 (owner session 04.12) ---
+
+def _body(src, start, end):
+    i = src.index(start)
+    return src[i:src.index(end, i)]
+
+
+def test_install_step_uses_the_shared_footer_slot():
+    """Item 2: the install step's primary button ("Install N and continue", "Continue without extras") is in the same
+    footer slot as Continue on the other steps, and the footer line is drawn on every step, in every style."""
+    onb = code("Onboarding.swift")
+    footer = _body(onb, "ServiceFooter {", "installFooter\n")
+    assert "if m.step == .install {" in footer
+    assert "ComponentsChecklistAction(provider: provider, choice: installChoice) { m.next() }" in footer
+    assert "Button { primary() }" in footer
+    # the list on the install step draws neither its own action row nor the loader
+    assert "ComponentsChecklistList(provider: provider, choice: installChoice, footerAction: true)" in onb
+    cl = code("ComponentsChecklist.swift")
+    lst = _body(cl, "struct ComponentsChecklistList", "var requiredHead")
+    assert "if !footerAction { SetupLoader(model: setup, problemBlock: true) }" in lst
+    assert "if !footerAction {\n                ComponentsChecklistAction(" in lst
+    # What's new keeps the list with its own action row and its own choice
+    assert "@StateObject private var choice = ChecklistChoice()" in cl
+    assert "ComponentsChecklist(provider: WhatsNewStore.facts.contains" in read("WhatsNewWindow.swift")
+    # the footer line: no step returns an empty footer any more (the install step had EmptyView)
+    line = _body(onb, "@ViewBuilder var installFooter", "var logo:")
+    assert "EmptyView()" not in line and "m.step == .install" not in line
+    assert 'L("onboarding.install.ready")' in line and 'L("onboarding.changeLater")' in line
+    # one Spacer in the row: the action's own (the outer one only for the other steps), one summary line
+    install_branch = _body(footer, "if m.step == .install {", "} else {")
+    assert "Spacer()" not in install_branch
+    action = _body(cl, "struct ComponentsChecklistAction", "var chosen:")
+    assert action.count("Spacer()") == 1 and ".lineLimit(1)" in action
+    # back on the step the choice is fresh, as when the list owned its @State
+    assert "if m.step == .install { installChoice.reset() }" in onb
+    assert "func reset() { picked = []; submitted = false; installingSelection = false }" in cl
+    # one grid: no tighter spacing for the install step
+    assert "spacing: m.step == .install ? 8 : 14" not in onb
+
+
+def test_required_heading_follows_the_state():
+    """Item 2: "Required · already installing" only while a part is installing, waiting or checking."""
+    cl = code("ComponentsChecklist.swift")
+    head = _body(cl, "var requiredHead", "var requiredCard")
+    assert "anyPending: states.contains { [.installing, .waiting, .checking].contains($0) }" in head
+    assert "ServiceLayoutRules.requiredHeadKey(busy: setup.busy, anyFailed: states.contains(.failed)," in head
+    assert "Text(requiredHead).pnLabel()" in cl and 'Text(L("cl.req.head")).pnLabel()' not in cl
+    core = (APP / "Sources" / "LiveTipsCore" / "ServiceLayoutRules.swift").read_text()
+    # one part failed and the later ones wait with nothing running: not "already installing" (CoreChecks cases)
+    assert 'busy || (!anyFailed && anyPending) ? "cl.req.head" : "cmp.required"' in core
+    for k in ("cl.req.head", "cmp.required"):
+        assert k in EN and k in UK, k
+    assert "install" not in EN["cmp.required"].lower() and "встановлю" not in UK["cmp.required"].lower()
+    assert "serviceLayoutRulesPB9()" in (APP / "Sources" / "CoreChecks" / "main.swift").read_text()
+
+
+def test_onboarding_error_is_a_banner_above_the_footer():
+    """Item 3: an install error (or the loader) is a banner above the footer rule in every style, so Continue keeps its
+    place; nothing of it is inside the footer."""
+    onb = code("Onboarding.swift")
+    stack = _body(onb, "Spacer(minLength: 0)", "installFooter\n")
+    assert stack.index("footerBanner") < stack.index("ServiceFooter {")
+    banner = _body(onb, "@ViewBuilder var footerBanner", "@ViewBuilder var installFooter")
+    for piece in ("ServiceProblem {", "SetupLoader(model: setup, showButton: false, compact: true, problemBlock: true)",
+                  "SetupLoader(model: setup, problemBlock: true)", 'L("onboarding.install.details")', "PythonInstallHint()"):
+        assert piece in banner, piece
+    line = _body(onb, "@ViewBuilder var installFooter", "var logo:")
+    for piece in ("SetupLoader(", "ServiceProblem", "PythonInstallHint", "ProgressView"):
+        assert piece not in line.split("} else if done < total")[0], piece
+    # under the banner the line is the neutral one, never a second progress line
+    assert "let banner = setup.busy || setup.pythonMissing || setup.steps.contains { $0.state == .failed }" in line
+    assert '} else if banner {\n            \n            Text(L("onboarding.changeLater"))' in line
+    # the footer itself is the same piece in every style (ServiceLayout.swift branches to Volya at the leaf)
+    footer = _body(code("ServiceLayout.swift"), "struct ServiceFooter", "private var standardBody")
+    assert "if t.style == .volya { volyaBody } else { standardBody }" in footer
+
+
+def test_sign_in_footer_row_fits_in_every_language():
+    """Item 4: "Quit Pacenote" and the two policy links never clip or squeeze into two lines (Classic, Ukrainian):
+    the row falls back to the links on their own row, then one row each."""
+    si = code("SignInWindow.swift")
+    row = _body(si, "ViewThatFits(in: .horizontal) {", ".font(PN.Font.caption)")
+    assert "HStack { legalLinks; Spacer(minLength: 12); quitButton }" in row
+    assert "VStack(alignment: .leading, spacing: PN.Space.x2) { HStack(spacing: 16) { legalLinks }; quitButton }" in row
+    assert "VStack(alignment: .leading, spacing: PN.Space.x2) { legalLinks; quitButton }" in row
+    links = _body(si, "private var legalLinks", "private var quitButton")
+    assert links.count(".fixedSize()") == 2
+    assert 'Button(L("gate.quit"), action: quit).buttonStyle(.pnTertiary).fixedSize()' in si
+
+
+def test_folder_step_fixture_is_neutral():
+    """Item 5: the shot modes show a neutral example folder on the folder step, never the rendering Mac's path."""
+    core = (APP / "Sources" / "LiveTipsCore" / "ServiceLayoutRules.swift").read_text()
+    # /Users/example: the neutral home the anonymization lint allows (tools/check_anonymized.py)
+    assert 'public static let shotFolder = "/Users/example/Documents/Projects"' in core
+    assert "ServiceLayoutRules.shownFolder(settings.config.workRoot, shot: ShotDemo.active)" in code("Onboarding.swift")
+
+
+def test_no_user_paths_in_pb9_files():
+    """Items 1 and 5: no absolute user path except the neutral example in the PB-9 sources, tests and design review."""
+    files = [SRC / f for f in SCREENS] + [SRC / "SheetShotsPB9.swift", SRC / "ServiceLayout.swift",
+                                          VOLYA / "VolyaService.swift",
+                                          APP / "Sources" / "LiveTipsCore" / "ServiceLayoutRules.swift",
+                                          ROOT / "docs" / "design" / "PB-9-design-review.md"]
+    for p in files:
+        for m in re.findall(r"/Users/([A-Za-z0-9._-]+)", p.read_text()):
+            assert m in ("example", "Shared"), (p.name, m)
 
 
 # --- repo rules ---
