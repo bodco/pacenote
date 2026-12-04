@@ -9126,8 +9126,111 @@ func callAnalysisScorePB15() {
     expect(typed.state == .scored && typed.score == 50, "PB-15 A2: typed entry, example 1")
 }
 
+/// PB-15 A6 (spec 5.4, 9, Decision 7 (b)): the route of the `call_analysis` job. A stub route records every request:
+/// the job uses only the After the call AI and the user's switching order; no AI connected gives the "Connect an AI"
+/// state and no request; with `apiAllowed = false` no cloud request for the automatic run and for a re-analysis, also
+/// when switching would fall to a cloud AI; an allowed local route is used; none allowed gives the "keeps call text on
+/// this Mac" state and zero requests.
+func callAnalysisRoutePB15() {
+    typealias R = CallAnalysisRoute
+    let chain = AIChain.defaults()
+    var routes = AppConfig.AIRoutes()
+    routes.after = "api"
+    expect(R.job == "call_analysis" && AIRouteAdapter.job(R.job).name == "call_analysis", "PB-15 A6: the job is call_analysis")
+    expect(AIRouteAdapter.job(R.job).runsLocally == false && !AIChain.allowed("local", job: R.job),
+           "PB-15 A6: the model on this Mac is refused for call_analysis (Decision 7 (b))")
+    expect(routes.route(R.job) == "api", "PB-15 A6: the job follows the After the call AI")
+    // other jobs keep their local rule
+    expect(AIChain.allowed("local", job: "after") && AIChain.allowed("local", job: "prep") && !AIChain.allowed("local", job: "tips"),
+           "PB-15 A6: the local rule of the other jobs is unchanged")
+
+    final class Stub { var asked: [String] = []; var answer: Set<String> = [] }
+    func run(_ p: R.Plan, _ s: Stub) -> CallAIRouteReport {
+        R.run(p) { r in s.asked.append(r); return s.answer.contains(r) ? .answered : .failed("error") }
+    }
+    for trigger in [R.Trigger.auto, .rerun] {
+        let t = "\(trigger)"
+        // the After the call AI first, then the user's switching order; local never (refused)
+        let all: Set<String> = Set(AIChain.defaultOrder)
+        let p1 = R.plan(trigger: trigger, after: "api", chain: chain, connected: all, auto: true, apiAllowed: true)
+        expect(p1 == .routes(["api", "code", "codex", "openai", "gemini"]), "PB-15 A6 \(t): After the call AI, then the switching order: \(p1)")
+        let s1 = Stub(); s1.answer = ["code"]
+        let r1 = run(p1, s1)
+        expect(s1.asked == ["api", "code"] && r1.answeredBy?.id == "code" && r1.job == "call_analysis", "PB-15 A6 \(t): stops at the first answer \(s1.asked)")
+        // the user's own order is followed
+        let mine = [AIChain.Entry("gemini"), AIChain.Entry("code", on: false), AIChain.Entry("openai")] + AIChain.defaults()
+        expect(R.plan(trigger: trigger, after: "codex", chain: mine, connected: all, auto: true, apiAllowed: true)
+               == .routes(["codex", "gemini", "openai", "api"]), "PB-15 A6 \(t): the user's switching order, off entries skipped")
+        // automatic switching off: the After the call AI only
+        expect(R.plan(trigger: trigger, after: "api", chain: chain, connected: all, auto: false, apiAllowed: true) == .routes(["api"]),
+               "PB-15 A6 \(t): switching off, the chosen AI only")
+        // no AI connected: Connect an AI, no request
+        for after in ["api", "local", ""] {
+            let p = R.plan(trigger: trigger, after: after, chain: chain, connected: [], auto: true, apiAllowed: true)
+            let s = Stub()
+            let r = run(p, s)
+            expect(p == .noAI && p.stateKey == "analysis.no_ai" && s.asked.isEmpty && r.attempts.isEmpty,
+                   "PB-15 A6 \(t): nothing connected (\(after)) gives no_ai and no request")
+        }
+        // a call without a project (nil) follows the live-tips default: allowed
+        expect(R.plan(trigger: trigger, after: "api", chain: chain, connected: ["api"], auto: true, apiAllowed: nil) == .routes(["api"]),
+               "PB-15 A6 \(t): a call without a project is allowed")
+        // the After the call AI is not connected: switching goes on, or nothing with switching off
+        expect(R.plan(trigger: trigger, after: "api", chain: chain, connected: ["openai"], auto: true, apiAllowed: true) == .routes(["openai"]),
+               "PB-15 A6 \(t): the chosen AI not connected, the next one")
+        expect(R.plan(trigger: trigger, after: "api", chain: chain, connected: ["openai"], auto: false, apiAllowed: true) == .noAI,
+               "PB-15 A6 \(t): the chosen AI not connected and switching off, no_ai")
+        // only the model on this Mac connected, the project allows the API: refused, so no AI to use
+        expect(R.plan(trigger: trigger, after: "local", chain: chain, connected: ["local"], auto: true, apiAllowed: true) == .noAI,
+               "PB-15 A6 \(t): only the refused local route, no_ai")
+        // After the call = local with clouds connected: local skipped, the switching order goes on
+        expect(R.plan(trigger: trigger, after: "local", chain: chain, connected: ["local", "api", "code"], auto: true, apiAllowed: true)
+               == .routes(["code", "api"]), "PB-15 A6 \(t): local chosen and refused, the clouds in order")
+
+        // apiAllowed = false with a cloud AI connected: no cloud request, also when switching would fall to one
+        for after in ["api", "code", "local"] {
+            for auto in [true, false] {
+                let p = R.plan(trigger: trigger, after: after, chain: chain, connected: all, auto: auto, apiAllowed: false)
+                let s = Stub(); s.answer = all
+                let r = run(p, s)
+                expect(p == .localOnly && p.stateKey == "analysis.local_only" && s.asked.isEmpty && r.attempts.isEmpty && r.answeredBy == nil,
+                       "PB-15 A6 \(t): apiAllowed false (\(after), auto \(auto)), no cloud request, local_only, zero requests")
+            }
+        }
+        // apiAllowed = false and nothing connected: the project's state, not "Connect an AI"
+        expect(R.plan(trigger: trigger, after: "api", chain: chain, connected: [], auto: true, apiAllowed: false) == .localOnly,
+               "PB-15 A6 \(t): apiAllowed false and nothing connected, local_only")
+        // with a local route allowed (after the quality replay passes) it is used, never a cloud
+        let pl = R.plan(trigger: trigger, after: "api", chain: chain, connected: all, auto: true, apiAllowed: false, localAllowed: true)
+        let sl = Stub(); sl.answer = all
+        let rl = run(pl, sl)
+        expect(pl == .routes(["local"]) && sl.asked == ["local"] && rl.answeredBy?.kind == .localModel,
+               "PB-15 A6 \(t): an allowed local route is used for a local-only project: \(pl)")
+        // a failing local route never falls to a cloud AI
+        let sf = Stub()
+        let rf = run(pl, sf)
+        expect(sf.asked == ["local"] && rf.answeredBy == nil, "PB-15 A6 \(t): a failing local route does not fall to a cloud AI")
+        // local allowed but switching off and a cloud AI chosen: the switch the user turned off is not made
+        expect(R.plan(trigger: trigger, after: "api", chain: chain, connected: all, auto: false, apiAllowed: false, localAllowed: true) == .localOnly,
+               "PB-15 A6 \(t): switching off, a cloud AI chosen, local_only")
+        expect(R.plan(trigger: trigger, after: "local", chain: chain, connected: all, auto: false, apiAllowed: false, localAllowed: true)
+               == .routes(["local"]), "PB-15 A6 \(t): switching off, local chosen and allowed, local")
+        // local allowed and the project allows the API: local last, as in the chain
+        expect(R.plan(trigger: trigger, after: "api", chain: chain, connected: ["api", "local"], auto: true, apiAllowed: true, localAllowed: true)
+               == .routes(["api", "local"]), "PB-15 A6 \(t): local allowed, last")
+        // a local route allowed but the chain has it off: not a candidate
+        expect(R.plan(trigger: trigger, after: "api", chain: AIChain.defaults(localOn: false), connected: all, auto: true, apiAllowed: false,
+                      localAllowed: true) == .localOnly, "PB-15 A6 \(t): local off in the chain, local_only")
+    }
+    // the trigger never changes the plan
+    expect(R.plan(trigger: .auto, after: "code", chain: chain, connected: ["code", "api"], auto: true, apiAllowed: false)
+           == R.plan(trigger: .rerun, after: "code", chain: chain, connected: ["code", "api"], auto: true, apiAllowed: false),
+           "PB-15 A6: the automatic run and a re-analysis share the route rules")
+}
+
 callAnalysisPresetsPB15()
 callAnalysisScorePB15()
+callAnalysisRoutePB15()
 indexLocationPB168()
 upNextWindowPB163()
 notionMirrorBuiltinPB167()
