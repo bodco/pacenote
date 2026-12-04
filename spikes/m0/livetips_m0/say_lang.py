@@ -88,6 +88,20 @@ def other_line(text: str, want) -> bool:
     return own == 0 and other >= 2
 
 
+def other_bullet(text: str, want) -> bool:
+    """PB-169 r1: a bullet of an answer card wholly in the other language: not one letter of the tips language's
+    script (quotes and file names aside) and 2+ lower-case words of the other one. A bullet that mixes in terms
+    ("Ліміт rate limit 500 req/min", "перенести rollout на staging") is not this, it stays."""
+    s = script_of(want)
+    if not s:
+        return False
+    cyr, lat = _scripts(_FILEISH.sub(" ", _QUOTED.sub(" ", text or "")))
+    if (lat if s == "latin" else cyr):
+        return False
+    w_cyr, w_lat = _word_counts(text)
+    return (w_cyr if s == "latin" else w_lat) >= 2
+
+
 def off_line(text: str, want) -> Optional[str]:
     """The helper text check (gist, detail, note): "mixed", "other" (wholly the other language) or None."""
     return "mixed" if mixed_line(text, want) else "other" if other_line(text, want) else None

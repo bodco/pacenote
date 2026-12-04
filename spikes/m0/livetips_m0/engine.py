@@ -621,6 +621,22 @@ def is_backchannel(text: str) -> bool:
     return len(words) <= 1 or (len(words) <= 4 and all(w in BACKCHANNEL for w in words))
 
 
+def question_said(text: str, limit: int = 100) -> str:
+    """PB-169 r1: the question in a line as it was said, for a quote on a card: from the first sentence with "?" to
+    the last one ("... реліз експорту? Так?" keeps the question, not only the tag), the whole line when none has one.
+    Over `limit` the end is kept from a word boundary with a leading "…", so the "?" is never cut off (a long
+    preamble goes instead)."""
+    t = re.sub(r"\s+", " ", text or "").strip()
+    parts = re.split(r"(?<=[.!?…])\s+", t)
+    asked = [n for n, s in enumerate(parts) if "?" in s]
+    s = " ".join(parts[asked[0]:asked[-1] + 1]) if asked else t
+    if len(s) <= limit:
+        return s
+    tail = s[-(limit - 1):]
+    cut = tail.find(" ")
+    return "…" + (tail[cut + 1:] if 0 <= cut < len(tail) - 1 else tail)
+
+
 def last_question_and_answer(hist: List[Line]):
     """The PM's last real line (acknowledgements skipped) and the other side's lines after it (newest first)."""
     answer = []
@@ -1250,7 +1266,7 @@ class Engine:
             obj["phrase"] = re.sub(r"^→\s*(?:[^:\n]{1,40}:\s*)?", "", ph)
 
     def _helper_lang(self, obj: dict, keep: bool, line: Optional[Line] = None, q: str = "",
-                     phrase_ok: Optional[bool] = None, strip: bool = True) -> Optional[str]:
+                     phrase_ok: Optional[bool] = None, strip: bool = True, items: bool = False) -> Optional[str]:
         """The model's helper text before it is shown (PB-106 acceptance 2): gist, detail and note in the tips
         language, never wholly in the other one, never two in one line. A detail or note that fails goes (the card
         stays). A gist that fails: `keep` False, the caller drops the card; `keep` True (a red card, a question to
@@ -1265,8 +1281,10 @@ class Engine:
         for k in ("detail", "why", "note"):
             if isinstance(obj.get(k), str) and say_lang.off_line(obj[k], tips):
                 obj.pop(k)
-        if isinstance(obj.get("items"), list):     # PB-169: a bullet wholly in the other language goes (the card stays)
-            obj["items"] = [i for i in obj["items"] if not say_lang.off_line(point_text(i), tips)]
+        if items and isinstance(obj.get("items"), list):
+            # PB-169: on an answer card a bullet wholly in the other language goes (the card stays); a bullet with
+            # English terms stays, and other card kinds keep their bullets as before (r1)
+            obj["items"] = [i for i in obj["items"] if not say_lang.other_bullet(point_text(i), tips)]
         gist = str(obj.get("gist") or "")
         off = say_lang.off_line(gist, tips)
         if off and keep:
@@ -1282,7 +1300,7 @@ class Engine:
         script than the quote), the line's own words are quoted instead."""
         if line is None or not (line.text or "").strip() or not call_language.normalize(line.lang):
             return q
-        return line.text.strip()[:100] if say_lang.wrong_language(q, line.lang) else q
+        return question_said(line.text) if say_lang.wrong_language(q, line.lang) else q
 
     _ASKS_QUOTE = re.compile(r"\b(asks|is asking|питає|запитує)(\s*[:,]?\s*)([«“\"])(.+?)([»”\"])", re.I)
 
@@ -1342,11 +1360,13 @@ class Engine:
                     obj.pop("phrase", None)
                     run.span["phrase_lang"] = {"dropped": True, "want": want}
         question = run.trigger == "direct_question"
-        if run.trigger == "question_any" or obj.get("trigger") == "question_any":
+        answer = run.trigger == "question_any" or obj.get("trigger") == "question_any"
+        if answer:
             self._requote(obj, run.line)
         keep = obj.get("level") == "red" or question
         off = self._helper_lang(obj, keep, run.line if question else None,
-                                phrase_ok=bool(str(obj.get("phrase") or "").strip()), strip=False)
+                                phrase_ok=bool(str(obj.get("phrase") or "").strip()), strip=False,
+                                items=answer or question)
         if off:
             run.span["gist_lang"] = off + ("_rewritten" if keep else "")
             if keep and not question and not (obj.get("phrase") or obj.get("items") or tip_detail(obj)):
@@ -3173,7 +3193,7 @@ class Engine:
                 self.out_timing.write(span)
                 return
         obj = self._request_answer(c, kind, text, line)
-        self._helper_lang(obj, True, q=text if kind == "ask" else "")     # PB-106: the PM asked, never dropped
+        self._helper_lang(obj, True, q=text if kind == "ask" else "", items=True)     # PB-106: the PM asked, never dropped
         item = request_item(obj, kind, text, span["src"], done, sources=getattr(self.prompt, "fact_sources", None))
         if card_uid:                 # PB-119 r6: the answer takes the card's place in the window, marked "updated"
             item.update({"uid": card_uid, "updated": True})
@@ -3522,7 +3542,7 @@ class Engine:
         if kind == "quiet" and (res.get("error") or res.get("skipped") or res.get("answered") is not True):
             return                            # a search the model asked for on its own: "not found" stays silent
         if not res.get("error"):
-            self._helper_lang(res, True, q=question.split(" | ")[0])    # PB-106: the model's text, not the engine's
+            self._helper_lang(res, True, q=question.split(" | ")[0], items=True)    # PB-106: the model's text, not the engine's
         body = deep_item(res, uk)
         if kind == "heard":                   # 0.10.0 co-driver: the heard card gets its answer, found or not
             if res.get("error") or res.get("answered") is not True:
@@ -3670,7 +3690,7 @@ class Engine:
         # Quiet: a card only when the sources hold the answer (no "not found" noise during the call).
         if res.get("error") or res.get("skipped") or res.get("answered") is not True:
             return
-        off = self._helper_lang(res, False)     # PB-106: a card nobody asked for, in the wrong language: not shown
+        off = self._helper_lang(res, False, items=True)     # PB-106: a card nobody asked for, in the wrong language: not shown
         if off:
             self.out_timing.write({"outcome": "gist_language", "kind": "answer", "gist_lang": off, "q": question[:200],
                                    "emit_at": done})

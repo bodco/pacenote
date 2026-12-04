@@ -9,8 +9,9 @@ Pacenote. Earlier versions are described in the commit messages and in
   question on a call held in Ukrainian with tips in Ukrainian could come back as an English card: the question line,
   the headline, the explanation and the bullets. The requests for answers (the tip, the project search, the call
   agent) now name the tips language for every field and say that a source in another language does not change it
-  (source titles stay as they are); the bullets get the same language check as the headline; and the question on the
-  card is quoted as it was said, not as the model translated it. Tips in English stay English.
+  (source titles stay as they are); on an answer card a bullet wholly in the other language is not shown (a bullet
+  with English terms stays, other cards keep their bullets); and the question on the card is quoted as it was said,
+  not as the model translated it, the question itself when the line is long. Tips in English stay English.
 
 - **A fixed demo state for the native screenshots (PB-2, release tooling).** `--shots` and `--render-sheet-shots` now
   use a frozen clock (Wednesday 18 Nov 2026 10:25 local time, also inside the tips page), draw live timers and brand
