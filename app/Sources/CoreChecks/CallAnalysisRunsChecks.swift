@@ -2,7 +2,8 @@ import Foundation
 import LiveTipsCore
 
 /// PB-15 A4 (spec docs/specs/PB-15-call-analysis-presets.md, 3 item 4, 5.2, 6.2, 7.3, 7.4, 9): the runs file
-/// <stem>.analysis.json and the re-analysis rules. A rerun adds a run (never overwrites), keeps up to 5 latest first,
+/// <stem>.analysis.json and the re-analysis rules. A rerun adds a run (never overwrites), keeps up to 5 latest first
+/// (the latest shareable run is never the one dropped),
 /// records `preset_source`; the shareable run is the latest team-preset run; a run with a preset that is not a team
 /// preset of the call is "For me only" and never shareable; a team-preset run cannot be made "For me only".
 func callAnalysisRerunPB15() {
@@ -72,7 +73,10 @@ func callAnalysisRerunPB15() {
     expect(readBack?[1].shareable == false && readBack?[1].forMeOnly == false && readBack?[1].source == nil, "PB-15 A4: an unknown source fails closed")
 
     let now = R.Stored(preset: "regular", resolved: R.Resolved(preset: "regular", source: .team), teamPresets: [], route: "openai", model: "gpt", result: run)
-    expect(R.decode(R.encode([now])) == [now] && !now.id.isEmpty, "PB-15 A4: a run made now reads back equal (time in whole seconds)")
+    expect(R.decode((try? R.encode([now])) ?? Data()) == [now] && !now.id.isEmpty, "PB-15 A4: a run made now reads back equal (time in whole seconds)")
+    // encode throws rather than writing an empty file; its guard rejects a non-finite number before the encoder sees it
+    expect(!JSONSerialization.isValidJSONObject(["x": Double.nan]) && !JSONSerialization.isValidJSONObject(["x": Double.infinity]),
+           "PB-15 A4: a non-finite number is caught by the validity check, not encoded")
     // the constructor sets the source by rule: the caller cannot store a team preset as For me only, nor share another
     let teamRun = R.Stored(preset: "support", resolved: team, teamPresets: ["support"], route: "a", model: "m", result: run)
     let otherRun = R.Stored(preset: "sales", resolved: team, teamPresets: ["support"], route: "a", model: "m", result: run)
@@ -106,11 +110,33 @@ func callAnalysisRerunPB15() {
     } else { expect(false, "PB-15 A4: the file reads back") }
     for (i, id) in ["r4", "r5", "r6", "r7"].enumerated() { _ = add(id, "recruiting", Double(3 + i)) }
     if case .runs(let rs) = R.load(path: path) {
-        expect(rs.map(\.id) == ["r7", "r6", "r5", "r4", "r3"], "PB-15 A4: up to 5 kept, the oldest dropped (\(rs.map(\.id)))")
-        // pinned: five For me only reruns push the team-preset run out, so nothing is shareable (A14 then sends "none")
-        expect(R.shareable(rs) == nil, "PB-15 A4: no team-preset run left, nothing shareable")
+        // r1 goes at r6 and r3 at r7; r2, the latest team-preset run, is never dropped by For me only reruns (7.3,
+        // Decision 2 (b): the lead's copy goes only when the call turns private or the analysis is deleted)
+        expect(rs.map(\.id) == ["r7", "r6", "r5", "r4", "r2"], "PB-15 A4: up to 5 kept, the oldest other than the shareable run dropped (\(rs.map(\.id)))")
+        expect(R.shareable(rs)?.id == "r2", "PB-15 A4: For me only reruns do not push the shareable run out")
     } else { expect(false, "PB-15 A4: the file reads back after the cap") }
     expect(R.shareable([]) == nil, "PB-15 A4: no run, nothing shareable")
+
+    // the cap without a disk: the latest shareable run is kept, every other run drops oldest first
+    func mk(_ id: String, _ preset: String) -> R.Stored {
+        R.Stored(preset: preset, resolved: team, teamPresets: ["support"], route: "a", model: "m", result: run, id: id, at: t0)
+    }
+    func fold(_ list: [R.Stored]) -> [R.Stored] { list.reduce([]) { R.adding($1, to: $0) } }
+    let oneTeamFiveOther = fold([mk("t", "support")] + (1...5).map { mk("o\($0)", "sales") })
+    expect(oneTeamFiveOther.map(\.id) == ["o5", "o4", "o3", "o2", "t"] && R.shareable(oneTeamFiveOther)?.id == "t",
+           "PB-15 A4: one team run and five For me only reruns keep the team run (\(oneTeamFiveOther.map(\.id)))")
+    let sixTeam = fold((1...6).map { mk("t\($0)", "support") })
+    expect(sixTeam.map(\.id) == ["t6", "t5", "t4", "t3", "t2"] && R.shareable(sixTeam)?.id == "t6", "PB-15 A4: six team runs, a plain cap")
+    let newTeam = fold([mk("t1", "support")] + (1...5).map { mk("o\($0)", "sales") } + [mk("t2", "support")])
+    expect(newTeam.map(\.id) == ["t2", "o5", "o4", "o3", "o2"] && R.shareable(newTeam)?.id == "t2",
+           "PB-15 A4: a newer team run frees the older one to drop (\(newTeam.map(\.id)))")
+    // a file that already holds more than 5 runs (hand edited): several drop at once and the shareable run still stays
+    let long = (1...6).reversed().map { mk("o\($0)", "sales") } + [mk("t", "support")]
+    let trimmed = R.adding(mk("n", "sales"), to: long)
+    expect(trimmed.map(\.id) == ["n", "o6", "o5", "o4", "t"] && R.shareable(trimmed)?.id == "t",
+           "PB-15 A4: dropping several runs at once keeps the shareable run (\(trimmed.map(\.id)))")
+    let noTeam = fold((1...6).map { mk("o\($0)", "sales") })
+    expect(noTeam.map(\.id) == ["o6", "o5", "o4", "o3", "o2"] && R.shareable(noTeam) == nil, "PB-15 A4: no shareable run, the oldest drops")
     // readable by the person only (6.2)
     let perms = (try? fm.attributesOfItem(atPath: path))?[.posixPermissions] as? Int
     expect(perms == 0o600, "PB-15 A4: the runs file is 0600 (\(String(describing: perms)))")

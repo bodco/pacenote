@@ -2,7 +2,8 @@ import Foundation
 
 /// PB-15 A4 (spec docs/specs/PB-15-call-analysis-presets.md, 3 item 4, 5.2, 6.2, 7.3, 7.4): the runs file
 /// `<stem>.analysis.json` next to the call (in its .work/), up to 5 runs, latest first. A run (automatic or a
-/// re-analysis) is always added in front, never written over an older one; past the cap the oldest is dropped.
+/// re-analysis) is always added in front, never written over an older one; past the cap the oldest is dropped, except
+/// the latest shareable run, which only a newer shareable run can replace.
 /// Checked by CoreChecks callAnalysisRerunPB15.
 ///
 /// "For me only" and "shareable" are not stored: both follow from `preset_source` alone (Decision 2 (b)). A run with a
@@ -105,8 +106,15 @@ public enum CallAnalysisRuns {
     /// The run the lead may get: the latest team-preset run, else nil.
     public static func shareable(_ runs: [Stored]) -> Stored? { runs.first { $0.shareable } }
 
-    /// `run` in front, the oldest past the cap dropped.
-    public static func adding(_ run: Stored, to runs: [Stored]) -> [Stored] { Array(([run] + runs).prefix(maxRuns)) }
+    /// `run` in front; past the cap the oldest run other than the latest shareable one is dropped. The lead's copy goes
+    /// only when the call turns private or the analysis is deleted (7.3, Decision 2 (b)), so "For me only" reruns never
+    /// push the shareable run out. A newer shareable run frees the older one to drop as usual.
+    public static func adding(_ run: Stored, to runs: [Stored]) -> [Stored] {
+        let all = [run] + runs
+        // the latest shareable run, when it would fall past the cap, takes the last place instead of the run before it
+        guard all.count > maxRuns, let p = all.firstIndex(where: { $0.shareable }), p >= maxRuns else { return Array(all.prefix(maxRuns)) }
+        return Array(all.prefix(maxRuns - 1)) + [all[p]]
+    }
 
     // MARK: file
 
@@ -132,9 +140,13 @@ public enum CallAnalysisRuns {
         return runs
     }
 
-    public static func encode(_ runs: [Stored]) -> Data {
-        (try? JSONSerialization.data(withJSONObject: ["version": version, "runs": runs.map(\.json)] as [String: Any],
-                                     options: [.prettyPrinted, .sortedKeys])) ?? Data()
+    /// The file's content. Throws instead of returning empty data, so `add` never replaces a good file with nothing
+    /// (a non-finite number in a result is not valid JSON; checked first because the encoder raises on it).
+    public static func encode(_ runs: [Stored]) throws -> Data {
+        let o: [String: Any] = ["version": version, "runs": runs.map(\.json)]
+        guard JSONSerialization.isValidJSONObject(o) else { throw WriteError.writeFailed("runs are not valid JSON") }
+        do { return try JSONSerialization.data(withJSONObject: o, options: [.prettyPrinted, .sortedKeys]) }
+        catch { throw WriteError.writeFailed(error.localizedDescription) }
     }
 
     public static func load(path: String, fm: FileManager = .default) -> Load {
@@ -143,7 +155,7 @@ public enum CallAnalysisRuns {
         return .runs(runs)
     }
 
-    /// Adds `run` to the call's file (created with its .work/ when missing), latest first, at most 5, written atomically
+    /// Adds `run` to the call's file (created with its .work/ when missing), latest first, at most 5 (`adding`), written atomically
     /// and 0600. A file that does not read is left untouched and the run is not written (`unreadable`). Returns the runs
     /// as written.
     @discardableResult
@@ -156,12 +168,13 @@ public enum CallAnalysisRuns {
         case .runs(let r): old = r
         }
         let runs = adding(run, to: old)
+        let data = try encode(runs)
         do { try fm.createDirectory(atPath: (p as NSString).deletingLastPathComponent, withIntermediateDirectories: true) }
         catch { throw WriteError.writeFailed(error.localizedDescription) }
         // a temporary file made 0600 from the start, then renamed over the old one: never a moment with the quotes
         // readable by others, never a half-written file
         let tmp = p + ".tmp-" + UUID().uuidString.lowercased()
-        guard fm.createFile(atPath: tmp, contents: encode(runs), attributes: [.posixPermissions: 0o600]) else {
+        guard fm.createFile(atPath: tmp, contents: data, attributes: [.posixPermissions: 0o600]) else {
             throw WriteError.writeFailed("could not write " + (tmp as NSString).lastPathComponent)
         }
         guard rename(tmp, p) == 0 else {
