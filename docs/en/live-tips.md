@@ -1810,7 +1810,9 @@ title shortens first.
 audio or video file on Home or on the Dock icon. A file (mp3, m4a, wav, aac, flac, ogg, mp4, mov, m4v, webm, mkv, up
 to 4 hours) or a link (Google Drive, YouTube, Vimeo, Dropbox, a direct link; links need the optional Link
 downloader). The audio is transcribed on your Mac with the same speech model, Whisper prompt and voices library as a
-call; the voices are told apart after the whole pass. While a call is live it waits for the call to end. The result
+call; the voices are told apart after the whole pass. The Language chips start with your call languages from Settings
+(several mean auto-detect among them), never the interface language, and are remembered per project. While a call is live
+it waits for the call to end. The result
 shows the transcript with a player (click a time to play from there), a Speakers card (rename, Same person as,
 Another speaker on a line, Remember this voice, a 5 s sample) and a Save card: Title, Date and time, Project (the
 transcript joins the project's live/ folder like a call, so the next preparation reads it, and call notes run), Add
