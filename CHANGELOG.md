@@ -10,8 +10,9 @@ Pacenote. Earlier versions are described in the commit messages and in
   End call did nothing in the tips window, the notes after the call ran 19 s on an empty call, and after a force quit and
   a relaunch Home still showed a running call. The cause: a recorder that dies in the load never writes "stopped", so the
   status stayed `loading_model`. Now the app closes that status the moment the recorder is gone, End call closes a call
-  whose recorder is gone at once (and stops an orphan recorder that is still loading), and at launch a status with no
-  recorder behind it (no live pid) is closed, so Home shows no running call. A live recorder of another run is never
+  whose recorder is gone at once (and stops an orphan recorder that is still loading, waiting at most 1.5 s for it to
+  exit, then closes its call on the first press), and right at launch a status with no recorder behind it (no live pid)
+  is closed, so Home shows no running call. A live recorder of another run is never
   closed behind its back. A call with 0 lines gets no notes after the call, no Notion page and no judge; its page shows
   why nothing was recorded. Tests: CoreChecks `deadCallPB172`.
 - **A fixed demo state for the native screenshots (PB-2, release tooling).** `--shots` and `--render-sheet-shots` now

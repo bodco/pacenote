@@ -406,13 +406,21 @@ final class CallEngine {
             Self.statusQueue.async {
                 let ended = !p.isRunning
                 var st = EngineStatus.load(path: path)
-                // PB-172: a recorder that died in the model load left its status live; close it at once
-                if ended, DeadCall.closeIfDead(statusPath: path, engineRunning: false) { st.state = "stopped" }
+                // PB-172: a recorder that died in the model load left its status live; close it at once (the load it
+                // died in still counts for the NothingRecorded reason and rec_model_load ok=false)
+                var diedLoading = false
+                if ended, DeadCall.closeIfDead(statusPath: path, engineRunning: false) {
+                    diedLoading = st.state == "loading_model"; st.state = "stopped"
+                }
                 // A last known file is captured on main before the status read starts.
                 let saved = ended && (st.file ?? lastKnownFile).map { FileManager.default.fileExists(atPath: $0) } == true
                 DispatchQueue.main.async {
                     state.reading = false
                     guard let self, t.isValid, self.poll === t else { return }
+                    if diedLoading {
+                        self.sawLoading = true
+                        if self.loadingSince == nil { self.loadingSince = self.usageStart ?? Date() }
+                    }
                     self.pollTick(t, st, state, ended: ended, saved: saved)
                 }
             }
@@ -1683,9 +1691,10 @@ final class CallEngine {
                 if let process, process.isRunning {
                     AppLog.app("call: stopped during the model load")
                     process.terminate()
-                } else if process == nil, let pid = DeadCall.recorderPid(statusPath: status), DeadCall.pidAlive(pid) {
-                    AppLog.app("call: stopped an orphan recorder during the model load")
-                    kill(pid, SIGTERM)          // an orphan recorder of an earlier app run: it never reads the stop file while loading
+                } else if process == nil {
+                    // an orphan recorder of an earlier app run: no poll watches it, so End call closes its status itself
+                    let closed = DeadCall.stopOrphan(statusPath: status)
+                    AppLog.app("call: stopped an orphan recorder during the model load (status closed: \(closed))")
                 }
             }
         }

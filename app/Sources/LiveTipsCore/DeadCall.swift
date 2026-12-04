@@ -41,7 +41,8 @@ public enum DeadCall {
     /// Rewrites status.json as stopped when it is live and nothing is behind it. Returns true when it did. Safe to call
     /// from any queue (one small file); a status the recorder rewrites meanwhile only loses the race harmlessly.
     @discardableResult
-    public static func closeIfDead(statusPath: String, engineRunning: Bool, now: Date = Date()) -> Bool {
+    public static func closeIfDead(statusPath: String, engineRunning: Bool, now: Date = Date(),
+                                   pidAlive: (Int32) -> Bool = DeadCall.pidAlive) -> Bool {
         guard let d = FileManager.default.contents(atPath: statusPath),
               let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
               let state = o["state"] as? String else { return false }
@@ -54,6 +55,28 @@ public enum DeadCall {
                           })
         guard dead, let out = stoppedStatus(d, at: now) else { return false }
         return (try? out.write(to: URL(fileURLWithPath: statusPath), options: .atomic)) != nil
+    }
+
+    /// End call on an orphan recorder (an earlier app run started it, so no poll of this run watches it): the recorder
+    /// does not read its stop file while the speech model loads and SIGTERM ends it there without a "stopped" status.
+    /// Sends the signal once, waits up to `probes` x `interval` (1.5 s by default) for the pid to die, then closes the
+    /// status. A recorder still alive after the wait has its signal handlers (it is past the load) and writes "stopped"
+    /// itself, so its status is left alone and false comes back. With no live pid the status is closed without a signal.
+    @discardableResult
+    public static func stopOrphan(statusPath: String, probes: Int = 30, interval: TimeInterval = 0.05,
+                                  signal: (Int32) -> Void = { _ = kill($0, SIGTERM) },
+                                  pidAlive alive: (Int32) -> Bool = DeadCall.pidAlive,
+                                  sleep: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }) -> Bool {
+        if let pid = recorderPid(statusPath: statusPath), alive(pid) {
+            signal(pid)
+            var left = probes
+            while alive(pid) {
+                guard left > 0 else { return false }
+                left -= 1
+                sleep(interval)
+            }
+        }
+        return closeIfDead(statusPath: statusPath, engineRunning: false, pidAlive: alive)
     }
 
     /// A call with no transcript line has nothing for the notes after the call, the Notion page, the tasks or the judge.

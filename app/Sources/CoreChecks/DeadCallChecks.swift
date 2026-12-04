@@ -70,6 +70,29 @@ func deadCallPB172() {
     expect(DeadCall.recorderPid(statusPath: status) == sleeper.processIdentifier && DeadCall.pidAlive(sleeper.processIdentifier),
            "PB-172: the recorder's pid is read from state/pid")
 
+    // End call on an orphan recorder that is still loading the model (round 1 review, blocker 1): SIGTERM kills it
+    // without a "stopped" status and no poll watches an orphan, so End call itself must close the status at once
+    func setPid(_ pid: Int32?) {
+        if let pid { try? "\(pid)".write(toFile: pidFile, atomically: true, encoding: .utf8) } else { try? fm.removeItem(atPath: pidFile) }
+    }
+    var signals: [Int32] = [], probes = 0, aliveFor = 3
+    write("loading_model"); setPid(4242)
+    let closed = DeadCall.stopOrphan(statusPath: status, signal: { signals.append($0) },
+                                     pidAlive: { _ in probes += 1; return probes <= aliveFor }, sleep: { _ in })
+    expect(closed && state() == "stopped" && signals == [4242],
+           "PB-172: End call on a loading orphan sends one SIGTERM and closes the call on the first press (\(state()), \(signals))")
+    signals = []; probes = 0; aliveFor = 1000
+    var slept = 0.0
+    write("loading_model"); setPid(4242)
+    expect(!DeadCall.stopOrphan(statusPath: status, signal: { signals.append($0) },
+                                pidAlive: { _ in probes += 1; return probes <= aliveFor }, sleep: { slept += $0 })
+           && state() == "loading_model" && signals == [4242] && slept <= 1.6,
+           "PB-172: a recorder still alive after the bounded wait (1.5 s) writes its own stop; its status is not touched")
+    signals = []
+    write("loading_model"); setPid(nil)
+    expect(DeadCall.stopOrphan(statusPath: status, signal: { signals.append($0) }, sleep: { _ in }) && state() == "stopped" && signals.isEmpty,
+           "PB-172: End call with no recorder pid closes the call without a signal")
+
     // no notes after the call on a call with no lines; a call with lines keeps them
     expect(DeadCall.skipsNotes(lines: 0) && !DeadCall.skipsNotes(lines: 1), "PB-172: no notes-after run on a call with 0 lines")
     expect(NothingRecorded.reason(sawLoading: true, sawRecording: false) == "model_loading",
