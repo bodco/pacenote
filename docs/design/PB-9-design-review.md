@@ -46,6 +46,8 @@ Dev note, fix round 5 (2026-12-04, root cause; replaces the "folder to check" li
 - The full 320 set (recipe above) stays for the screenshot QA before the release (L37).
 - US names: `test_no_long_dash_and_american_names` checks that every email in the pb9 fixtures is `emily` or `mike` at example.com, and it passes.
 
+Re-checked 2026-12-04 after fix round 5 (0c006c8): Glob of `~/code/Bodco/Pacenote/private/team/shots/**/*.png` and `**/pb9-*.png` returns no files. No gate run with `appshots` exists yet, so there are no pixels to judge. Blocking item 1 stands.
+
 ## Owner UI rules, checked on the diff
 
 | Rule | Result |
