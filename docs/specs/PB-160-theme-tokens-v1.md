@@ -1,7 +1,8 @@
 # PB-160: Pacenote theme tokens as versioned data for client apps (API v1), spec
 
-Status: spec for review, round 2. SPEC ONLY: no product code, no generator change, no CHANGELOG entry (code waits for the
-owner's OK on the decisions in section 12). Task PB-160 (Feature "API", priority P2).
+Status: **approved**. The owner's decisions of 04.12 are recorded in section 12 and applied through the whole spec; the
+work is broken into tasks in section 13. SPEC ONLY: no product code, no generator change, no CHANGELOG entry in this
+change. Task PB-160 (Feature "API", priority P2).
 
 Sources read for this spec: `design/themes/` (`_themes.js`, `themes.volya.js`, `_web.js`, `web/theme.css`,
 `web/webtheme_tokens.py`), `scripts/gen-theme.py`, `scripts/gen_web_theme.py`, `Packages/PacenoteDesign/` (`VERSION`,
@@ -82,7 +83,7 @@ Acceptance criteria of the task, with where this spec answers each:
    source (generated into Swift, tips CSS and web CSS), and so is Volya.
 
    Tokens that are not published also differ between the two Classics (for example title size 26 in the app, 32 in
-   `CLB`; display tracking 0 in the app, `-0.01em` on the web). They are outside this task (3.4 D keeps them per surface).
+   `CLB`; display tracking 0 in the app, `-0.01em` on the web). They are outside this task (3.4 keeps them per surface).
 
    The app's Classic has a third hand-written copy: the `:root` block of `tokens.css` (lines 1 to 63), with its own
    older names (`--bg`, `--surface-2`, `--text-2`, `--k-answer`, `--k-docs`, `--rec`, `--border`, `--shadow-card`, ...).
@@ -162,7 +163,7 @@ Classic's `fM` in the source says `ui-monospace`. The console's Classic stacks s
 the monospaced system design, as `PNTheme.font` does today), so the app's Classic fonts do not change. The tips window's
 own stack rule (`css_block`, 2.2 item 3) and the `--font` stack of the tips `:root` block stay as they are: they are not
 published, the tips window ships the bundled faces, and changing their fallbacks is not needed for this task.
-`_shared.js` joins the lock (four files hashed instead of three). The console has no spacing scale
+`_shared.js` joins the lock (with `_classic.js` of 3.4, five files hashed instead of today's three). The console has no spacing scale
 today and gets none in v1; it is not a reader of spacing, so criterion 4 holds for it.
 
 ### 3.3 Document shape (schema 1)
@@ -199,8 +200,8 @@ today and gets none in v1; it is not a reader of spacing, so criterion 4 holds f
 - **Identical key set in all six themes** (a key a theme does not use has its neutral value, never a missing key), so a
   client app never needs a per-theme "if present".
 - **Readable public key names**, not the source's short ones, because additive-only freezes names forever
-  (decision 3). The mapping is fixed in one table in the generator; this is the proposed full list (source key to public
-  key), for the owner to approve:
+  (decision 3). The mapping is fixed in one table in the generator; this is the full list (source key to public key),
+  approved by the owner on 04.12 and not to be changed:
 
   | Source | Public | Source | Public | Source | Public |
   |---|---|---|---|---|---|
@@ -217,7 +218,7 @@ today and gets none in v1; it is not a reader of spacing, so criterion 4 holds f
 
   That is 28 shared colours plus `focus` and `accentEdge` (30). `p1`, `p2`, `p3`, `spDot` and the legacy app roles are not
   published in v1 (web only or derived; they can be added later). For Classic, `focus` and `accentEdge` come from the one
-  Classic of decision 1 (under D with the app's values: `focus` = `surface`, `accentEdge` = `accent`).
+  Classic of decision 1, with the app's values (`focus` = `surface`, `accentEdge` = `accent`).
 - **Colours**: strings `#RRGGBB` or `transparent`. A colour that is "none" in the app (`nil`: `hlBg`, `markBg`, and `nrBg`
   in dark mode) and `'transparent'` on the web is published as `transparent`. A colour with alpha (Volya only) is not in
   v1.
@@ -233,59 +234,75 @@ today and gets none in v1; it is not a reader of spacing, so criterion 4 holds f
   - **No weight in v1.** The source has no weight per role (2.2 item 3); publishing one would invent it and freeze it.
     A weight per element (title, label) can be added later as a new key without breaking anything.
 - **Radii** (per theme): `button`, `card`, `chip`, `field`, numbers in px. Roadbook and Broadsheet: all 0 (`rb` and `bs` in
-  `_web.js`; `NEW_DEFAULTS` rButton, rCard, rChip, rField = 0). Classic: the one Classic of decision 1 (under D with the
-  app's values: 7, 14, 10, 6, from `PNTheme.classic`).
+  `_web.js`; `NEW_DEFAULTS` rButton, rCard, rChip, rField = 0). Classic: the one Classic of decision 1, with the app's
+  values (7, 14, 10, 6, from `PNTheme.classic`).
 - **Spacing** (top level, the same for every theme): `"1"` to `"6"` from `SPACE` in `_shared.js`.
 - Out of v1: motion, hero and name type, font weights, card and highlight decorations, the email skin, shadows. They can
   be added later because the rule is additive-only.
 
-### 3.4 Classic: one definition (the main gap)
+### 3.4 Classic: one definition (the main gap, decided)
 
 Criterion 1 says the JSON comes "from the same source the app and the web console use", and criterion 4 says both keep
-reading that source. For Roadbook and Broadsheet that is already true. For Classic it is not (2.2 item 1). Options
-(decision 1):
+reading that source. For Roadbook and Broadsheet that is already true. For Classic it is not (2.2 item 1).
 
-- **A. Publish the app's Classic; the console keeps its own web Classic.** Move the app's hand-written values into the
-  source (`design/themes/_classic.js`) and generate the Swift `classic(dark:)`, the shared-role variables of the tips
-  `:root` block (see D) and the JSON from it. No look changes anywhere. **This does not close the gap:** the console's Classic (`clL`, `clD`) still
-  differs from the published one, so criteria 1 and 4 hold for Roadbook and Broadsheet only, and Classic is the
-  documented exception.
-- **B. Publish the web Classic only.** No look changes. A client app in Classic would not look like the Pacenote app,
-  and the app's Classic stays hand-written, so criterion 4 is not met for the app.
-- **C. Publish both** as `classic` (app) and `classicWeb` (console). No look changes; both move into the source; two
-  Classic entries to maintain for ever (additive-only), and criterion 4 is met per entry.
-- **D. One Classic value set for app, console and JSON.** The only option that meets criteria 1 and 4 for Classic
-  literally. `_classic.js` holds one Classic for the **published tokens** (the 30 colours, the radii, the fonts and
-  `caps`); the Swift `classic(dark:)`, the console's Classic CSS and the JSON take them from it. Tokens that are not
-  published (title size, tracking, hero type, the web-only `WX.cl` values) stay per surface as today (2.2 item 1). The tips
-  `:root` block keeps its older names, but its shared-role variables (`--bg`, `--surface`, `--surface-2`, `--text`,
-  `--text-2`, `--text-3`, `--accent`, `--rec`, `--k-answer`, `--k-docs`, light and both dark blocks) move into a second
-  GENERATED block written from `_classic.js`, the same way `--space-*` moves (3.2); the rest of `:root` (`--border`,
-  `--separator`, the soft colours, shadows, type sizes) stays hand-written, being unpublished. One side changes visibly, by exactly the rows of the table in 2.2 item 1 and the values derived from them:
-  - **D with the app's values (recommended)**: the console's Classic changes in light `background` (`#FFFFFF` to
-    `#F5F5F7`), `surfaceAlt` (`#F5F5F7` to `#EEEEF1`, and with it the console's card background), `textSecondary`
-    (`#48484A` to `#3A3A3C`), `recording` (`#D70015` to `#FF3B30`), `answer` (`#0A6CFF` to `#0058B0`), `docs` (`#6B3FD1`
-    to `#7D3C9E`); in dark `surface` (`#1E1E20` to `#2C2C2E`), `surfaceAlt` (`#2C2C2E` to `#3A3A3C`, card background too),
-    `success` (`#15803D` to `#4CD964`), `answer` (`#4D9DFF` to `#64B5FF`), `docs` (`#6B3FD1` to `#D29BF5`); button radius
-    8 to 7, card radius 12 to 14. The console's Classic gains `focus`, `accentEdge` and a chip radius (10) it does not use
-    today (no visible change from those). The app and the tips window do not change (the tips `:root` already equals the
-    app's Classic on the shared roles, 2.2 item 1).
-  - **D with the web's values**: the same rows change the other way in the app and in the tips `:root` block, and the
-    app's `focus`, `accentEdge` and chip radius need values chosen by design. The console does not change.
+**Decided (decision 1, 04.12): one Classic for the app, the console and the JSON, and the app's values win.**
+`design/themes/_classic.js` holds one Classic for the **published tokens** (the 30 colours, the radii, the fonts and
+`caps`), with the values of today's `PNTheme.classic`. The Swift `classic(dark:)`, the console's Classic CSS and the JSON
+take them from it. Tokens that are not published (title size, tracking, hero type, the web-only `WX.cl` values) stay per
+surface as today (2.2 item 1). The tips `:root` block keeps its older names, but its shared-role variables (`--bg`,
+`--surface`, `--surface-2`, `--text`, `--text-2`, `--text-3`, `--accent`, `--rec`, `--k-answer`, `--k-docs`, light and
+both dark blocks) move into a second GENERATED block written from `_classic.js`, the same way `--space-*` moves (3.2);
+the rest of `:root` (`--border`, `--separator`, the soft colours, shadows, type sizes) stays hand-written, being
+unpublished. `_classic.js` joins the lock like `_shared.js` (3.2).
 
-  Either way: a before and after of the changed side, a design review and a MINOR bump.
+**What changes visibly: the web Classic (console, website, emails); the app does not change.** The web Classic
+changes by exactly the rows of the table in 2.2 item 1 (11 colours, 2 radii) and the values derived from them:
 
-Recommendation: D with the app's values winning (Classic is "the look the app had"; it has left the Settings picker, so the
-app is the reference and the console is the follower), and C as the fallback if the owner does not want the console to
-change. A and B are not recommended because they leave criteria 1 and 4 unmet for Classic.
+| Mode | Public token (source) | Console today | Console after |
+|---|---|---|---|
+| light | `background` (`bg`) | `#FFFFFF` | `#F5F5F7` |
+| light | `surfaceAlt` (`surface2`), and with it the console's card background (`cardBg`) | `#F5F5F7` | `#EEEEF1` |
+| light | `textSecondary` (`ink2`) | `#48484A` | `#3A3A3C` |
+| light | `recording` (`rec`) | `#D70015` | `#FF3B30` |
+| light | `answer` (`answer`) | `#0A6CFF` | `#0058B0` |
+| light | `docs` (`docs`) | `#6B3FD1` | `#7D3C9E` |
+| dark | `surface` (`surface`) | `#1E1E20` | `#2C2C2E` |
+| dark | `surfaceAlt` (`surface2`), card background too | `#2C2C2E` | `#3A3A3C` |
+| dark | `success` (`ready`) | `#15803D` | `#4CD964` |
+| dark | `answer` (`answer`) | `#4D9DFF` | `#64B5FF` |
+| dark | `docs` (`docs`) | `#6B3FD1` | `#D29BF5` |
+| both | button radius | 8 | 7 |
+| both | card radius | 12 | 14 |
+
+The console's Classic also gains `focus`, `accentEdge` and a chip radius (10) it does not use today (no visible change
+from those). The app and the tips window do not change (the tips `:root` already equals the app's Classic on the shared
+roles, 2.2 item 1). Roadbook, Broadsheet and Volya do not change.
+
+The website reads the same `_web.js` Classic as the console (`_web.js` lines 1 and 25: "the site and the console take the
+style and mode set in the console"), so a site set to Classic changes by the same rows. The email skin (`MAIL` in
+`webtheme_tokens.py`, built by `mail()` in `gen_web_theme.py` from the same Classic palette, read in this step) changes
+in Classic too: light `bg` (`#FFFFFF` to `#F5F5F7`), `ink2` (`#48484A` to `#3A3A3C`), `surface2` and the code box
+background `codeBg` (`#F5F5F7` to `#EEEEF1`); dark `surface2` and `codeBg` (`#2C2C2E` to `#3A3A3C`). Its radii are
+hard-coded in `mail()` (8 and 14) and its page colours are fixed (`#F5F5F7` light, `#000000` dark), so they do not
+change. Note for the design review: in light the email body `bg` then equals the light page colour `#F5F5F7`, so the
+email card loses its contrast with the page; task 4 lists it and the design review decides (keep, or a page colour in
+`mail()` for Classic).
+
+The console only shows the change once the server builds it from this repository's files (3.1, task 9 of section 13).
+That task carries the before and after shots of the console's Classic (made by the harness, not by an agent) and the
+design review; it ships under package 1.1.0 (T5).
+
+Considered and not chosen (04.12): A (publish the app's Classic, console keeps its own), B (publish the web Classic
+only), C (publish both). A and B leave criteria 1 and 4 unmet for Classic; C keeps two Classics for ever.
 
 Classic has left the Settings picker (`PNStyle.pickable` is Roadbook, Broadsheet, Volya), but its code and tokens stay and
 the console still serves it, and the task names it, so it is in.
 
 ### 3.5 Volya
 
-Volya shares the source and the generator but is not in the acceptance criteria. Recommendation: not in v1 (a theme can be
-added later by an additive change and never removed). Decision 2.
+Volya shares the source and the generator but is not in the acceptance criteria. **Decided (decision 2, 04.12): Volya is
+not in v1.** It is not in the JSON, the key mapping or the tests of section 7. A theme can be added later by an additive
+change (and then never removed).
 
 ## 4. API and delivery
 
@@ -311,9 +328,9 @@ The server CHANGELOG 0.17.0 (PB-141) says: `/v1` accepts a client app's access t
 operations of the public contract and only with the `pacenote` scope; every other `/v1` route answers `403` to it, and
 Pacenote's own `pna_` tokens are unchanged. `tests/test_oidc.py` (`test_scopes_limit_what_the_app_gets`) proves the `403`
 without the scope. So the route is added to the public contract and needs the existing `pacenote` scope; no new scope is
-proposed (nothing private in the data). 401 and 403 are the server's existing behavior. Whether public design data should
-need a token at all is decision 4: the task says reachable "with a /v1 token", so the recommendation is token required
-(client identity is then known for usage counts and a later deprecation notice).
+proposed (nothing private in the data). 401 and 403 are the server's existing behavior. **Decided (decision 4, 04.12):
+a token is required**, a client app's `/v1` token with the existing `pacenote` scope. There is no anonymous access, even though the data is public; the client identity is
+then known for usage counts and a later deprecation notice.
 
 ### 4.4 Version and ETag (server conventions, read in this step)
 
@@ -339,7 +356,8 @@ rule in DEVELOPMENT.md as quoted in its CHANGELOG: "`/v1` only grows, a breaking
 
 This is consistent with the package rule (MINOR for a new token or theme, PATCH for a changed value). The package rule
 also lets a MAJOR bump remove or rename a Swift API; the JSON does not follow that: a MAJOR package bump does not remove
-a published JSON key (decision 5 confirms it).
+a published JSON key. **Decided (decision 5, 04.12): this additive-only rule is accepted as written in this
+section.**
 
 ### 4.6 Recording changes
 
@@ -395,16 +413,16 @@ Python (this repository, `tools/tests/test_design_package.py` and a new `tools/t
 3. All six themes (roadbook, broadsheet, classic, each light and dark) are present, and every theme has the same key set
    in each group (`color`, `font`, `radius`).
 4. Value parity: for every colour of Roadbook and Broadsheet the JSON value equals the value generated into
-   `PNTheme+Tokens.swift`, `tokens.css` and `web/theme.css`. For Classic it depends on decision 1: under D, the JSON
-   equals the generated Swift and web CSS for Classic; the old outputs are kept as fixtures and the diff of the changed
-   side to its fixture is exactly the rows of 2.2 item 1 (11 colours, 2 radii, and the added `focus`, `accentEdge`, chip
-   radius) plus the web values derived from them by `wt()` (`cardBg`, which follows `surfaceAlt` in Classic; the other
-   derived values, `btnBg`, `btnFg`, `hiFg`, `footBd`, read `accent`, `onAccent`, `link` and `rule`, which do not change),
-   nothing else, and the other side's output is byte-identical to its fixture. The tips `:root` shared-role variables are
-   generated (`--check` fails on a hand edit) and, under D with the app's values, equal today's hand-written values
-   byte for byte. Under A or C,
-   the `classic` entry equals today's hand-written app values byte for byte and no Classic output changes, and the test
-   states that the web Classic differs (A) or equals `classicWeb` (C).
+   `PNTheme+Tokens.swift`, `tokens.css` and `web/theme.css`. For Classic (decision 1), the JSON equals the generated
+   Swift and web CSS for Classic; the old outputs are kept as fixtures and the diff of the web outputs (`web/theme.css`,
+   `webtheme_tokens.py`) to their fixtures is exactly the rows of 2.2 item 1 (11 colours, 2 radii, and the added `focus`,
+   `accentEdge`, chip radius) plus the web values derived from them by `wt()` (`cardBg`, which follows `surfaceAlt` in
+   Classic; the other derived values, `btnBg`, `btnFg`, `hiFg`, `footBd`, read `accent`, `onAccent`, `link` and `rule`,
+   which do not change) and by `mail()` (the Classic email `bg`, `ink2`, `surface2`, `codeBg` of 3.4), nothing else, and
+   the app outputs (`PNTheme+Tokens.swift`, the tips `tokens.css`) are byte-identical to their fixtures on every
+   published token. The tips `:root` shared-role variables are
+   generated (`--check` fails on a hand edit) and equal today's hand-written values byte for byte; the generated Swift
+   `classic(dark:)` equals today's `PNTheme.classic` on every published token.
 5. **Key-set snapshot that never shrinks**: `tools/tests/fixtures/theme-tokens-keys-v1.txt` lists every published key path;
    the test fails if any line of the snapshot is missing from the JSON, and passes when new paths appear.
 6. Shape and values: colours are `#RRGGBB` or `transparent`; every font role has a non-empty `family` and `stack`, and
@@ -417,7 +435,7 @@ Python (this repository, `tools/tests/test_design_package.py` and a new `tools/t
    markers no longer define them (a grep test); `--check` fails on a hand edit of any of them.
 8. Version rules: a changed JSON under an unchanged `VERSION` stops the generator (the 4.7 lock rule); a bumped
    `VERSION` needs its `## VERSION` section; the JSON `version` equals `VERSION`; `sourceSha256` equals the lock, which
-   now hashes four source files including `_shared.js`.
+   now hashes five source files including `_shared.js` and `_classic.js`.
 9. A changed rule of the generator (for example a default in `NEW_DEFAULTS`) that changes the JSON stops the generator
    under the old version (proves the version hole is closed).
 10. The generator reads only the repo source (the existing `redesign-src` test also covers the new output). No
@@ -430,29 +448,31 @@ app token without that scope (as `test_scopes_limit_what_the_app_gets`); `401` w
 an unknown path under `/v1/design/` returns the standard `404`.
 
 Not testable in this repository: that the live route is reachable by a real client through the OpenID Connect provider.
-The browser and app UI tests are not run for phase 2 (nothing visible changes); under D, phase 1 needs the console's
-before and after shots of Classic (by the harness, not by an agent).
+The browser and app UI tests are not run for the JSON work (nothing visible changes). The console's Classic changes
+(decision 1), so the server task that switches the console to this repository's files needs the console's before and
+after shots of Classic (by the harness, not by an agent; task 9 of section 13).
 
 ## 8. Phases
 
 | Phase | What | Where | Gate |
 |---|---|---|---|
-| 0 | Owner decisions 1 to 5 in section 12 | this spec | the owner's OK |
-| 1 | `_shared.js` (spacing, font stacks) and Classic in one source (per decision 1; D recommended): `_classic.js`, generated Swift `classic(dark:)`, tips `:root` shared-role variables, web CSS; `PN.Space` and `--space-*` generated | this repo | tests 4 and 7; design review of the changed Classic side under D; `--check` |
-| 2 | JSON output, key mapping, lock covers the JSON, version bump 1.1.0, package CHANGELOG | this repo | tests 1 to 10 |
+| 0 | Owner decisions 1 to 5 | this spec | done 04.12 (section 12) |
+| 1 | `_shared.js` (spacing, font stacks) and Classic in one source with the app's values (decision 1): `_classic.js`, generated Swift `classic(dark:)`, tips `:root` shared-role variables, web CSS; `PN.Space` and `--space-*` generated | this repo | tests 4 and 7; `--check` |
+| 2 | JSON output, key mapping, lock covers the JSON, package CHANGELOG (version 1.1.0 is opened before phase 1, task 1 of section 13) | this repo | tests 1 to 10 |
 | 3 | Release file: JSON attached to the `design-v1.1.0` tag and the app release | this repo (ship skill) | release checklist; only with the owner's yes |
-| 4 | `scripts/gen-web-theme.py` takes this repo's generated web files and JSON at a pinned version instead of `research/redesign-src` (3.1); `/v1/design/themes` in `openapi/v1.yaml` and the snapshot, route, ETag, 304, server docs EN/UK, server CHANGELOG `### API` entry | server repository | server tests, its `--check`; **Security review** (new authenticated route in `server/`) |
+| 4 | `scripts/gen-web-theme.py` takes this repo's generated web files and JSON at a pinned version instead of `research/redesign-src` (3.1); `/v1/design/themes` in `openapi/v1.yaml` and the snapshot, route, ETag, 304, server docs EN/UK, server CHANGELOG `### API` entry | server repository | server tests, its `--check`; **Security review** (new authenticated route in `server/`); before and after shots of the console's Classic by the harness and the design review of the 3.4 list |
 | 5 | Docs EN/UK in this repo and the CHANGELOG Unreleased bullet | this repo | docs lint |
 
 Phases 1 and 2 are independent of the server and can ship first; a client can already pin the release file (phase 3).
-Team decision T6 (order): 1, 2, 3, then 4 with Security review, then 5.
+Team decision T6 (order): 1, 2, 3, then 4 with Security review, then 5. The design review of the console's changed
+Classic happens in phase 4, where the console starts to show it. Section 13 breaks the phases into tasks.
 
 ## 9. Risks
 
 | Risk | Why it matters | Mitigation |
 |---|---|---|
-| Classic differs between app and web (2.2) | the main acceptance gap; a client looks different from the app | decision 1, parity test 4 against the full list |
-| Public key names are frozen by additive-only | a bad name stays forever | readable names agreed before code (decision 3), the full table in 3.3, mapping in one place in the generator |
+| Classic differs between app and web (2.2) | the main acceptance gap; a client looks different from the app | decided: one Classic with the app's values (decision 1); parity test 4 against the full list |
+| Public key names are frozen by additive-only | a bad name stays forever | readable names approved 04.12 (decision 3), the full table in 3.3, mapping in one place in the generator |
 | Font shape frozen too early | a weight or family form that is wrong stays forever | only what the source names is published (family, stack, caps); weights are left out of v1 and can be added |
 | Values change under a version | a client app changes colour without a code change | by design (4.5); release file for pinning; the CHANGELOG records value changes as PATCH |
 | Version hole (rules change, lock does not) | the JSON changes under an unchanged version and the ETag lies | the lock records the JSON hash (4.7) |
@@ -460,61 +480,85 @@ Team decision T6 (order): 1, 2, 3, then 4 with Security review, then 5.
 | Server work in another repository | this repo cannot prove the route | phase 4 has its own tests and Security review |
 | The server builds the console from its own copy of the source (2.1) | the console can drift from the app even for Roadbook and Broadsheet | phase 4 makes the server take this repo's generated files at a pinned version; the server's `--check` and a byte comparison with the release file |
 | Fonts not shipped | the client app shows fallback faces | docs say it; stacks have system fallbacks |
-| Moving Classic into the source can change a look | under D one side changes visibly | the full change list in 3.4, fixture diff test, before and after, design review, owner approval |
+| Moving Classic into the source can change a look | the console's, a Classic site's and the Classic emails' look changes visibly; in light the email body loses contrast with the page (3.4) | approved by the owner 04.12 with the full change list in 3.4; fixture diff test (task 4), before and after shots and design review (task 9) |
 | Contrast and accessibility | a client may use a token pair that fails contrast | out of scope for v1; the roles (`text` on `background`) are documented, the app's existing tests stay |
 | The data is wrong for a client that expects semantic roles beyond ours | scope creep to components | out of scope; additive later |
 
 ## 10. Out of scope
 
-Components, layouts, motion, hero and name type, font weights, shadows, the email skin, Volya (unless decision 2 says so),
+Components, layouts, motion, hero and name type, font weights, shadows, publishing the email skin (it follows the one Classic, 3.4), Volya (decision 2),
 font files, a spacing scale for the console, a theme editor, per-org custom themes, a webhook or push when a theme changes
 (clients revalidate with `If-None-Match`).
 
 ## 11. What the owner sees after the work
 
-In every option a client app that signs in with Pacenote can read the six themes with one call, check one version, and
-update by version when a theme changes. What changes for the owner's own screens depends on decision 1:
+A client app that signs in with Pacenote (with a `/v1` token and the `pacenote` scope) reads the three themes, light and
+dark, with one call, checks one version, and updates by version when a theme changes. On the owner's own screens:
 
-- **A (app Classic published, console keeps its own)**: nothing visible changes in the app or the console. The console's
-  Classic still differs from the published Classic.
-- **B (web Classic published)**: nothing visible changes. A client in Classic looks like the console, not like the app.
-- **C (both published)**: nothing visible changes. The data has two Classic entries, `classic` and `classicWeb`.
-- **D with the app's values (recommended)**: the app and the tips window do not change. **The console's Classic changes
-  visibly** (light page background, alternate surface and card background, secondary text, recording red, answer and docs
-  colours; dark surface, alternate surface and card background, success green, answer and docs colours; button radius 8 to
-  7, card radius 12 to 14; full list in 3.4). Classic's title size and tracking stay as they are on each side.
-- **D with the web's values**: the console does not change. **The app's and the tips window's Classic change visibly** by
-  the same list the other way. Classic is no longer offered in Settings, so only someone already on Classic sees it.
+- The app and the tips window do not change.
+- **The console's Classic changes visibly** (light page background, alternate surface and card background, secondary
+  text, recording red, answer and docs colours; dark surface, alternate surface and card background, success green,
+  answer and docs colours; button radius 8 to 7, card radius 12 to 14; full list in 3.4). A website set to Classic changes
+  the same way, and the Classic emails change their body, secondary text and code box colours (3.4). Classic's title
+  size and tracking stay as they are on each side. The console and the emails change when the server task (task 9 of
+  section 13) ships; when the website changes depends on how the site is built, which this spec did not verify.
+- Nothing changes for Roadbook, Broadsheet or Volya, and spacing and fonts look the same everywhere (they move into the
+  source with the same values).
 
-In every option nothing changes for Roadbook, Broadsheet or Volya, and spacing and fonts look the same everywhere (they
-move into the source with the same values). After phase 4 the console is built from this repository's files at a pinned
-version instead of the server's own copy of the source; the spot check in 2.1 found the same values, and the server's
-`--check` in phase 4 shows any remaining difference before it ships.
+After phase 4 the console is built from this repository's files at a pinned version instead of the server's own copy of
+the source; the spot check in 2.1 found the same values, and the server's `--check` in phase 4 shows any remaining
+difference before it ships.
 
-## 12. Decisions
+## 12. Owner decisions 04.12
 
-### 12.1 For Bohdan (each with a recommendation)
+Bohdan decided all five questions on 04.12. Each one is listed below with what it changes in this spec. The numbers stay
+1 to 5, so "decision N" elsewhere in the spec points here.
 
-1. **Which Classic is published?** A: the app's Classic, console keeps its own (leaves Classic as an exception to criteria
-   1 and 4), B: the web Classic only, C: both (`classic` and `classicWeb`, no look changes), D: one Classic for app,
-   console and JSON (one side changes visibly; the full list is in 3.4 and section 11). Recommendation: D with the app's
-   values winning, so criteria 1 and 4 hold for all three themes; C if you do not want the console to change.
-2. **Is Volya in v1?** Recommendation: no. It is not in the task, it adds alpha colours and glass tokens that need a
-   schema decision, and it can be added later without breaking anything; a theme added now can never be removed.
-3. **Public key names and what is published.** Recommendation: readable names with the fixed mapping table of 3.3 instead
-   of the source's short keys, the same key set in all six themes, reviewed once before code because they are frozen.
-   Published in v1: the 30 colours of 3.3; fonts as family and CSS stack per role (display, text, mono) and
-   `uppercaseLabels` (buttons, labels and section heads in capitals; not body text or titles), no weights, since the
-   source has none per role; radii `button`, `card`, `chip`, `field`; the spacing scale. Say if you want the source's names as
-   they are (faster, but `fD`, `bLS`, `stR` become public forever).
-4. **Does the route need a token?** Recommendation: yes, a client app's `/v1` token with the existing `pacenote` scope and
-   no new scope (matches the task wording and the server's rule for client apps, and gives the server the client
-   identity), even though the data is public.
-5. **Additive-only meaning.** Recommendation: keys and themes are never removed or renamed; values may change by version;
-   unknown keys are ignored by clients; a MAJOR package bump never removes a published JSON key; a breaking change
-   means `/v2` and a new `schema`.
+### 12.1 Decisions and what they change
 
-### 12.2 Decided by the team (engineering; listed so the owner can see them, no answer needed)
+1. **One Classic for the app, the console and the JSON; the app's values win** (option D with the app's values).
+   Changes: Classic gets one source, `design/themes/_classic.js`, with today's `PNTheme.classic` values (3.4); the Swift
+   `classic(dark:)`, the tips `:root` shared-role variables, the console's Classic CSS and the JSON are generated from it
+   (3.4, phase 1). Criteria 1 and 4 hold for all three published themes. The JSON's Classic `focus`, `accentEdge` and
+   radii are the app's (3.3). **The console's Classic changes visibly** (and a website set to Classic; the Classic
+   emails change their light `bg`, `ink2`, `surface2` and code box, and their dark `surface2` and code box, as 3.4 lists):
+
+   | Mode | Public token | Console today | Console after |
+   |---|---|---|---|
+   | light | `background` | `#FFFFFF` | `#F5F5F7` |
+   | light | `surfaceAlt` (and the card background) | `#F5F5F7` | `#EEEEF1` |
+   | light | `textSecondary` | `#48484A` | `#3A3A3C` |
+   | light | `recording` | `#D70015` | `#FF3B30` |
+   | light | `answer` | `#0A6CFF` | `#0058B0` |
+   | light | `docs` | `#6B3FD1` | `#7D3C9E` |
+   | dark | `surface` | `#1E1E20` | `#2C2C2E` |
+   | dark | `surfaceAlt` (and the card background) | `#2C2C2E` | `#3A3A3C` |
+   | dark | `success` | `#15803D` | `#4CD964` |
+   | dark | `answer` | `#4D9DFF` | `#64B5FF` |
+   | dark | `docs` | `#6B3FD1` | `#D29BF5` |
+   | both | button radius | 8 | 7 |
+   | both | card radius | 12 | 14 |
+
+   Plus `focus`, `accentEdge` and a chip radius (10) that the console gains but does not use (no visible change). The
+   app and the tips window do not change. Test 4 (section 7) now has one Classic branch; the before and after shots and
+   the design review move to the server task that makes the console show it (task 9 of section 13). Options A, B and C
+   and the second Classic entry of C are dropped.
+2. **Volya is not in v1.** Changes: the JSON has six themes (Roadbook, Broadsheet, Classic, light and dark); no alpha
+   colours or glass tokens in schema 1 (3.3, 3.5); Volya is listed in Out of scope (10). Volya can be added later as an
+   additive change.
+3. **Readable key names with the fixed mapping table.** Changes: the table in 3.3 is approved and frozen; the generator
+   holds it in one place; the source's short keys (`fD`, `bLS`, `stR`, ...) are never public. What is published in v1
+   stays as 3.3 lists it: the 30 colours, fonts as `family` and `stack` per role and `uppercaseLabels`, no weights, radii
+   `button`, `card`, `chip`, `field`, and the spacing scale. Test 5 (the key snapshot) takes the approved names.
+4. **A client app's `/v1` token with the existing `pacenote` scope is required.** Changes: the route has no anonymous
+   access and no new scope (4.3); it is added to the public contract `openapi/v1.yaml` so a client app token is accepted
+   on it; the server tests prove `200` with the scope, `403` without it and `401` with no token (section 7, server).
+5. **The additive-only rule is accepted** as written in 4.5: keys, themes, modes and groups are never removed, renamed
+   or retyped; values may change by version; clients ignore unknown keys; a MAJOR package bump never removes a published
+   JSON key; a breaking change means `/v2` and a new `schema`. Changes: none beyond 4.5; the key snapshot test (test 5)
+   enforces it.
+
+### 12.2 Decided by the team (engineering; they stand as written)
 
 - T1. Delivery: both the route and the release file, from the same bytes (4.2).
 - T2. CHANGELOG: the server `CHANGELOG.md` `### API` section records the route and every schema or version change; this
@@ -525,3 +569,37 @@ version instead of the server's own copy of the source; the spot check in 2.1 fo
   `design-v1.1.0` with the release file, shipped only with the owner's yes.
 - T6. Order of work: phases 1, 2, 3, then the server route with Security review, then docs (8).
 - T7. Spacing and font stacks move into `design/themes/_shared.js` and join the lock (3.2).
+
+## 13. Implementation tasks
+
+Each task takes about one day or less and is written tests first: the listed tests (numbers of section 7) are written
+and fail on the old code before the change (except the baseline of task 1), then the change makes them pass. Every app
+task ends with `python3 scripts/gen-theme.py --check`, `tools/tests/` and the gate of its diff.
+
+**Branch and version.** The theme lock lets the source change only once per package version (2.1: the generator stops
+when the source hash changes while `VERSION` equals the lock's version). So the app tasks 1 to 6 land on one integration
+branch, `team/PB-160-theme-tokens-v1`, not one by one on main, and the subtasks stay QA until it merges ("reaches main
+with PB-160"). Task 1 bumps `VERSION` to `1.1.0` once (T5). A later task that changes the source or the JSON on that
+branch first restores the lock from main (`git checkout main -- Packages/PacenoteDesign/themes.lock`, which says
+`1.0.0`), then runs the generator, which rewrites the lock for `1.1.0` under the existing rule. No hand edit of the lock
+and no change to the lock rule; the reviewer checks that the branch's lock says `1.1.0` and matches the source. Tasks
+that write the lock run one after another, never in parallel. This does not bypass the guard: what reaches main is
+one source change under one bump (1.0.0 to 1.1.0), exactly what the rule asks. Merging the branch into main is the
+owner's word.
+
+| # | Task | Repo | Depends on | Tests first | Done when |
+|---|---|---|---|---|---|
+| 1 | **Open 1.1.0 and freeze today's outputs.** Create the integration branch; `VERSION` 1.1.0 with a `## 1.1.0` section in the package `CHANGELOG.md` (filled as tasks land); save today's generated outputs (`PNTheme+Tokens.swift`, the tips `tokens.css`, `web/theme.css`, `web/webtheme_tokens.py`), today's `PNTheme.classic` values and today's tips `:root` block as fixtures under `tools/tests/fixtures/pb160/`. | app | none | a fixture test comparing the current outputs to the fixtures (green on this task: it is the baseline the later tasks diff against) | lock says 1.1.0 with the unchanged source hash; fixtures committed; `--check` green |
+| 2 | **`_shared.js`: spacing and font stacks in the source** (3.2, T7; if it runs over a day, split into spacing first, then font stacks). `SPACE` and `FONT_STACK`; the generator writes `PN.Space` into `PNTheme+Tokens.swift` and `--space-1..6` into the GENERATED block of `tokens.css`, and takes the web font stacks from `FONT_STACK`; Classic `fD` and `fT` become `system-ui` and `fM` becomes `ui-monospace` in `_web.js` (the strip at `gen_web_theme.py:184` and the mono special case at `:81` go away); `system-ui` and `ui-monospace` map to `PNFace.system`; `_shared.js` joins the lock. | app | 1 | test 7; the stack part of test 6; outputs equal the task 1 fixtures except the moved spacing lines | `web/theme.css` byte-identical to its fixture; `PN.Space` and `--space-*` keep names and values; the hand-written copies are gone (grep test) |
+| 3 | **`_classic.js` feeds the app** (decision 1, 3.4). New source file with the app's Classic values for the published tokens; the generator writes Swift `classic(dark:)` (moved out of the hand-written `PNTheme.swift`) and the tips `:root` shared-role variables as a second GENERATED block. | app | 2 | test 4, app side: the generated Swift Classic and the tips `:root` shared-role variables equal the task 1 fixtures byte for byte on every published token; `--check` fails on a hand edit of the new block | app and tips window unchanged (fixtures); `_classic.js` in the lock |
+| 4 | **Web Classic from `_classic.js`** (decision 1). The published Classic keys leave `clL` and `clD` in `_web.js`; `gen_web_theme.py` takes them from `_classic.js`; web-only Classic tokens stay in `_web.js`. | app | 3 | test 4, web side: the diff of `web/theme.css` and `webtheme_tokens.py` to the task 1 fixtures is exactly the 11 colours and 2 radii of 3.4, the added `focus`, `accentEdge` and chip radius, `cardBg` and the Classic email values of 3.4; nothing else | diff test green; the email contrast note of 3.4 handed to the design review of task 9 |
+| 5 | **The JSON output** (3.3, decisions 2 and 3). `design/themes/web/pacenote-theme-tokens.v1.json` from the same run: six themes, the fixed key mapping table, fonts, radii, spacing, `schema`, `version`, `sourceSha256`; deterministic; covered by `--check`; key snapshot `tools/tests/fixtures/theme-tokens-keys-v1.txt`. | app | 2, 4 | tests 1, 2, 3, 5, 6, test 4 for the JSON, test 10 | JSON generated and checked; no Volya; no `weight` key |
+| 6 | **The lock covers the JSON** (4.7, T3). The lock records the JSON's SHA-256; the generator stops when the JSON changes under an unchanged `VERSION`; the old lock form (without the JSON line, as on main) is still read as a base. | app | 5 | tests 8 and 9 | a changed `NEW_DEFAULTS` value stops the generator under 1.1.0 |
+| 7 | **Release file** (4.2, T1, T5). Merge the integration branch into main, tag `design-v1.1.0`, attach the JSON to the tag and to the app release. | app | 1 to 6 | release checklist: the attached file equals the generated JSON byte for byte | **only with the owner's yes** (pacenote-ship) |
+| 8 | **Server: route `/v1/design/themes`** (4.2 to 4.4, decision 4, T2, T4). Bring the release files of the pinned `1.1.0` into the server repository (a copy of the release files or reading this repository; chosen here with the server tests, task 9 reuses it); add the route to `openapi/v1.yaml` and `openapi/v1.snapshot.yaml`; serve the pinned JSON; `ETag` `"<version>"`, `304` on `If-None-Match`, `no-store` kept; a client app token with the `pacenote` scope; server CHANGELOG `### API` entry; `docs/en/api-v1.md` and `docs/uk/api-v1.md`. | server | 7 | the server tests of section 7 (`200`, `403` without the scope, `401`, `ETag`, `304`, bytes equal the release file, contract and compat tests, `404` under `/v1/design/`) | server tests green; **Security review** (new authenticated route) |
+| 9 | **Server: console built from this repository's files** (3.1, decision 1). `scripts/gen-web-theme.py` stops reading `research/redesign-src` and takes `web/theme.css` and `webtheme_tokens.py` at the pinned `1.1.0`, by the mechanism chosen in task 8. This is where the console's and the emails' Classic change. | server | 7, 8 | the server's `--check`; a byte comparison of the console's `theme.css` with the release file | before and after shots of the console's Classic by the harness; the design review approves the 3.4 list; server tests green |
+| 10 | **Docs and CHANGELOG in this repository** (section 6, T6). `DEVELOPMENT.md` bullet, package `README.md` and `README.uk.md` section, app `CHANGELOG.md` Unreleased bullet, EN and UK in the same change. | app | 8 | docs lint (no long dashes, American example names) | EN and UK in sync |
+
+Order (T6): 1, 2, 3, 4, 5, 6, then 7 (the owner's yes), then 8 and 9 in the server repository (8 with the Security
+review, 9 with the design review), then 10. Tasks 1 to 6 do not depend on the server; after task 7 a client can already
+pin the release file.
