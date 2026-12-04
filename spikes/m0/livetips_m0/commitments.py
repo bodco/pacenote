@@ -753,8 +753,8 @@ def _migration_lock(folder):
     p.parent.mkdir(parents=True, exist_ok=True)
     with open(p.parent / ".commitments.lock", "a") as f:
         try:
-            import fcntl
-            fcntl.flock(f, fcntl.LOCK_EX)
+            from . import filelock
+            filelock.lock(f)
         except (ImportError, OSError) as err:
             print("commitments: migration lock not taken ({}), running unlocked".format(err), file=sys.stderr)
         yield

@@ -5716,7 +5716,8 @@ def main() -> int:
         stop_ev.set()
     signal.signal(signal.SIGINT, on_signal)
     signal.signal(signal.SIGTERM, on_signal)
-    signal.signal(signal.SIGHUP, on_signal)   # Terminal window closed: stop cleanly, keep the transcript
+    hup = getattr(signal, "SIGHUP", None) or getattr(signal, "SIGBREAK", None)   # SIGBREAK: console closed on Windows
+    signal.signal(hup, on_signal)   # Terminal window closed: stop cleanly, keep the transcript
 
     last_lang = {"me": cfg["me_lang"] if cfg["me_lang"] != "auto" else cfg["langs"][0],
                  "them": cfg["langs"][0]}

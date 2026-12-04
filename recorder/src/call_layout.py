@@ -96,18 +96,34 @@ def recording_meta(transcript) -> Path:
     return live_folder(t).parent / "video" / (stem + ".recording.json")
 
 
+def _lock_exclusive(f) -> None:
+    """Blocking exclusive lock on an open lock file, released when it is closed. flock on macOS/Linux; msvcrt on
+    Windows (no fcntl there). Self-contained on purpose: this file is copied into the recorder as is."""
+    try:
+        import fcntl
+    except ImportError:
+        import msvcrt
+        f.seek(0)
+        while True:
+            try:
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                return
+            except OSError:
+                time.sleep(0.02)
+    fcntl.flock(f, fcntl.LOCK_EX)
+
+
 def save_spoken(transcript, secs: dict, dominant=None) -> Path:
     """PB-30/PB-32 (D56): keep what the recorder heard in the call's metadata, where both output-language readers look:
     `languages` = seconds of speech per language of the written lines (LangShare.total), `dominant_language` = the
     language spoken most. The recorder calls it when the recording ends and again after the end-of-call transcript
     correction. Every other field (the app's recording parts) is kept; one flock with the app's RecordingMeta.update;
     atomic; raises OSError."""
-    import fcntl
     import json
     p = recording_meta(transcript)
     p.parent.mkdir(parents=True, exist_ok=True)
     with open(str(p) + ".lock", "a") as lk:
-        fcntl.flock(lk, fcntl.LOCK_EX)
+        _lock_exclusive(lk)
         try:
             d = json.loads(p.read_text("utf-8"))
         except (OSError, ValueError):
