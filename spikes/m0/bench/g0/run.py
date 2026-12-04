@@ -2293,7 +2293,7 @@ def ev_block_texts(prompt: str) -> Dict[str, str]:
         head, _, body = part.partition(" ===\n")
         bits = head.split(" | ")
         if len(bits) > 1 and bits[1] == "evidence_item":
-            out[bits[0]] = body.split("\n=== SOURCE")[0].split("\n#####")[0].split("\n\n## ")[0].split(
+            out[bits[0]] = body.split("\n=== END SOURCE")[0].split("\n=== SOURCE")[0].split("\n#####")[0].split("\n\n## ")[0].split(
                 "\n\nDo not write any file")[0].rstrip("\n")
     return out
 

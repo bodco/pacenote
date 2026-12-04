@@ -11,6 +11,7 @@ from typing import Dict, List, Optional
 
 from .. import call_language as CL
 from .. import prompt_additions as PA
+from .. import untrusted as UT
 from . import standup as SU
 
 LANGS = {"uk": "Ukrainian", "en": "English", "es": "Spanish", "de": "German", "pl": "Polish", "ru": "Russian"}
@@ -86,8 +87,11 @@ def block_lines(blocks: List[dict], lib: dict, criteria: Optional[Dict[str, List
 
 
 def header_text(req: dict) -> str:
-    m = req.get("meeting") or {}
-    p = req.get("participants") or {}
+    # PB-24 (SEC-01): the invitation's fields come from a calendar (anyone can send an invite): each stays on one line
+    # and cannot open a section or a source of its own
+    m = {k: UT.label(v) for k, v in (req.get("meeting") or {}).items()}
+    p = {side: [{k: UT.label(v) for k, v in x.items()} for x in (req.get("participants") or {}).get(side) or [] if isinstance(x, dict)]
+         for side in ("ours", "theirs")}
     ours = ", ".join(x.get("name", "") + (f' ({x["role"]})' if x.get("role") else "") for x in p.get("ours") or [])
     theirs = ", ".join(x.get("name", "") + (f' ({x["role"]}' if x.get("role") else " (") + (f', {x["company"]}' if x.get("company") else "") + ")"
                        for x in p.get("theirs") or []).replace(" ()", "")
@@ -114,6 +118,7 @@ EVIDENCE_SENTENCE = ("Sources of type evidence_item are quotes from the project 
 def contract(lang: str, call_langs: List[str], evidence: bool = False) -> str:
     """evidence (PB-53 G3, spec 6.2): true only when related evidence items are packed on this route."""
     out = CONTRACT.format(LANG=lang_name(lang), CALL_LANGS=", ".join(lang_name(c) for c in call_langs or [lang]))
+    out += "\n\n" + UT.RULE        # PB-24 (SEC-01): every route, packed and Claude (agent_prompt), gets the data rule
     return out + "\n" + EVIDENCE_SENTENCE if evidence else out
 
 
@@ -124,7 +129,9 @@ def system(lang: str, call_langs: List[str], store: Optional[dict] = None, evide
 
 
 def source_block(s: dict, text: str) -> str:
-    head = f"=== SOURCE {s['id']} | {s.get('type')} | {s.get('title', '')}"
+    """PB-24 (SEC-01): the source fenced as data (untrusted.fence): one header line, its text with marker-like lines
+    broken up, and a closing line, so a document cannot end its own source and add instructions after it."""
+    head = f"{s['id']} | {s.get('type')} | {s.get('title', '')}"
     if s.get("modified_at"):
         head += f" | dated {s['modified_at']}"
     if s.get("uri"):
@@ -133,7 +140,7 @@ def source_block(s: dict, text: str) -> str:
         head += " | SUMMARY made by Pacenote of a bigger source"
     if s.get("block"):
         head += " | ONLY for the user's own blocks that list it"     # PB-101: a custom block's own source
-    return head + " ===\n" + text.strip() + "\n"
+    return UT.fence(head, text)
 
 
 def previous_labels(old: Optional[dict]) -> str:
@@ -166,7 +173,8 @@ def user_packed(req: dict, blocks_text: str, sources: List[dict], texts: Dict[st
 
 SUMMARY_SYS = """Summarize this source for a Meeting Sheet so that no checkable fact is lost: keep every number,
 date, name, decision, promise, price, problem and open question, with the [page N] / [slide N] marks they stand
-under. Drop repetition and boilerplate. Write in the source's own language. At most {WORDS} words. Plain text."""
+under. Drop repetition and boilerplate. Write in the source's own language. At most {WORDS} words. Plain text.
+""" + UT.RULE       # PB-24 (SEC-01): the summary pass reads one whole source
 
 
 def agent_prompt(req: dict, blocks_text: str, sources: List[dict], files: Dict[str, str], texts: Dict[str, str],
@@ -174,13 +182,15 @@ def agent_prompt(req: dict, blocks_text: str, sources: List[dict], files: Dict[s
     """The Claude routes: the same contract; Claude opens the files itself. files: id -> path to Read."""
     lines = []
     for s in sources:
+        # PB-24 (SEC-01): a title or link comes from the source (a page, a document): one line, no marker
+        title, uri = UT.label(s.get("title", "")), UT.label(s.get("uri", ""))
         if s["id"] in files:
-            lines.append(f"- {s['id']} ({s.get('type')}, {s.get('title', '')}" + (f", dated {s['modified_at']}" if s.get("modified_at") else "")
-                         + (f", page {s['uri']}" if s.get("type") == "web_page" and s.get("uri") else "")      # PB-37: stored copy, cite this URL
+            lines.append(f"- {s['id']} ({s.get('type')}, {title}" + (f", dated {s['modified_at']}" if s.get("modified_at") else "")
+                         + (f", page {uri}" if s.get("type") == "web_page" and uri else "")      # PB-37: stored copy, cite this URL
                          + (", ONLY for the user's own blocks that list it" if s.get("block") else "")      # PB-101
                          + f"): Read {files[s['id']]}")
-        elif s.get("fetch") and s.get("uri"):
-            lines.append(f"- {s['id']} (web page, {s.get('title', '')}): WebFetch {s['uri']} (this page only)")
+        elif s.get("fetch") and uri:
+            lines.append(f"- {s['id']} (web page, {title}): WebFetch {uri} (this page only)")
     inline = [source_block(s, texts[s["id"]]) for s in sources if s["id"] not in files and texts.get(s["id"])]
     return (contract(lang, call_langs, evidence) + "\n\n## The meeting\n" + header_text(req) + "\n\n## Blocks to fill\n" + blocks_text
             + ("\n\n## The user's note for this meeting\n" + req["instructions"] if req.get("instructions") else "")

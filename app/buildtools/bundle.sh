@@ -10,6 +10,11 @@ SCRATCH="${LIVETIPS_SCRATCH:-$HOME/Library/Caches/livetips-build}"
 # another build sets PACENOTE_DEFAULT_STYLE (roadbook | broadsheet | volya). The app reads PNDefaultStyle.
 DEFAULT_STYLE="${PACENOTE_DEFAULT_STYLE:-broadsheet}"
 case "$DEFAULT_STYLE" in roadbook|broadsheet|volya) ;; *) echo "PACENOTE_DEFAULT_STYLE must be roadbook, broadsheet or volya, not '$DEFAULT_STYLE'"; exit 1;; esac
+# 0.16.0 (D3, updates), PB-24 (SEC-02): the appcast and the public half of the EdDSA key (PACENOTE_SPARKLE_PUBLIC_KEY,
+# a public value) from the build machine's environment, checked before anything is built: without it the build stops
+# (PACENOTE_SPARKLE_OFF=1: a developer build with updates off). The private key never enters the repo, the app or
+# this script.
+SPARKLE_KEYS="$(bash "$HERE/buildtools/sparkle_keys.sh")"
 cd "$HERE" && swift build -c release --scratch-path "$SCRATCH"
 APP="${LIVETIPS_APP_OUT:-$SCRATCH}/LiveTips.app"
 rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
@@ -81,20 +86,6 @@ cp "$HERE/../notion-mirror/"{mirror.py,run.sh,install.sh,README.md,README.uk.md,
 mkdir -p "$APP/Contents/Helpers"
 xcrun swiftc -O -o "$APP/Contents/Helpers/audiocap" "$HERE/Helpers/audiocap.swift"
 codesign --force --sign "$IDENT" --identifier "$BUNDLE_ID.audiocap" "$APP/Contents/Helpers/audiocap"
-# 0.16.0 (D3, updates): the appcast and the public half of the EdDSA key. The key comes from the build machine's
-# environment (PACENOTE_SPARKLE_PUBLIC_KEY, a public value); without it the build has updates off (About keeps the
-# manual check). The private key never enters the repo or the app.
-SPARKLE_KEYS=""
-if [ -n "${PACENOTE_SPARKLE_PUBLIC_KEY:-}" ]; then
-  SPARKLE_KEYS="<key>SUFeedURL</key><string>${PACENOTE_SPARKLE_FEED:-https://pacenote.bodco.pm/appcast.xml}</string>
-<key>SUPublicEDKey</key><string>$PACENOTE_SPARKLE_PUBLIC_KEY</string>
-<key>SUEnableAutomaticChecks</key><true/>
-<key>SUScheduledCheckInterval</key><integer>43200</integer>
-<key>SUAllowsAutomaticUpdates</key><true/>
-<key>SUAutomaticallyUpdate</key><true/>"
-else
-  echo "sparkle: no PACENOTE_SPARKLE_PUBLIC_KEY in the environment, updates are off in this build"
-fi
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
