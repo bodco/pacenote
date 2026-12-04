@@ -8981,6 +8981,119 @@ func gentleIndexPB166() {
            && y.contains("log_every_s: \(Int(G.logEvery))"), "PB-166: budget as in rules/index.yaml")
 }
 
+/// PB-15 A1 (spec 4.2, 9, 10.2): rules/call-analysis.yaml is valid. Six presets in order with the names of 10.2,
+/// the criteria and weights of 4.2 (Regular's weights are the A2 score fixture's), `na_allowed` exactly where 4.2
+/// allows it and with its condition, the Recruiting hard flag never weighted, EN and UK for every text, no long dash,
+/// no sentence over the file's cap, Sales on existing rules/sales.yaml methods with keys of its own. The same table as
+/// pytest test_call_analysis_presets_pb15.
+func callAnalysisPresetsPB15() {
+    typealias P = CallAnalysisPresets
+    // the parser on a small text: quotes, comments, nesting
+    let q = P.parse("""
+    # head
+    schema_version: 1
+    default_preset: regular # c
+    max_sentence_words: 30
+    presets:
+      - key: a
+        name_en: "A: \\"one\\" # not a comment"
+        name_uk: "А"
+        criteria:
+          - key: x
+            weight: 2
+            na_allowed: true
+            na_when_en: "when none"
+          - key: f
+            kind: flag
+      - key: b
+        method_criteria: true
+        method_weight: 3
+    """)
+    expect(q.schemaVersion == 1 && q.defaultPreset == "regular" && q.maxSentenceWords == 30, "PB-15 A1: parse top level")
+    expect(q.presets.map(\.key) == ["a", "b"] && q.presets[0].name.en == "A: \"one\" # not a comment" && q.presets[0].name.uk == "А",
+           "PB-15 A1: parse quotes and comments: \(q.presets.map(\.name))")
+    expect(q.presets[0].criteria.map(\.key) == ["x", "f"] && q.presets[0].criteria[0].weight == 2 && q.presets[0].criteria[0].naAllowed
+           && q.presets[0].criteria[0].naWhen.en == "when none" && q.presets[0].criteria[1].isFlag && q.presets[1].criteria.isEmpty
+           && q.presets[1].methodCriteria && q.presets[1].methodWeight == 3, "PB-15 A1: parse criteria")
+    expect(P.longestSentence("One two. Three four five! Six?") == 3 && P.longestSentence("Version 1.5 is here") == 4, "PB-15 A1: sentence words")
+
+    let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent()
+    guard let text = try? String(contentsOf: repo.appendingPathComponent("rules/call-analysis.yaml"), encoding: .utf8) else {
+        expect(false, "PB-15 A1: rules/call-analysis.yaml not found"); return
+    }
+    let f = P.parse(text)
+    expect(f.schemaVersion == 1 && f.defaultPreset == "regular", "PB-15 A1: schema 1, default preset regular")
+    expect(f.maxSentenceWords > 0 && f.maxSentenceWords <= 30, "PB-15 A1: a sentence cap of at most 30 words: \(f.maxSentenceWords)")
+    // spec 10.2: keys, order and names
+    let names: [(String, String, String)] = [
+        ("regular", "Regular", "Звичайний"), ("sales", "Sales", "Продажі"), ("project", "Project and Product", "Проєкт і продукт"),
+        ("cs", "Customer success / Account management", "Клієнтський успіх / акаунт-менеджмент"),
+        ("recruiting", "Recruiting", "Рекрутинг"), ("support", "Support", "Підтримка")]
+    expect(f.presets.map(\.key) == names.map(\.0), "PB-15 A1: six presets in order: \(f.presets.map(\.key))")
+    for (k, en, uk) in names { expect(f.preset(k)?.name == P.Text(en: en, uk: uk), "PB-15 A1: \(k) name as in 10.2") }
+    // spec 4.2: criteria with weights in order; true = may be N/A
+    let table: [String: [(String, Int, Bool)]] = [
+        "regular": [("goal", 2, false), ("agenda", 1, true), ("everyone_heard", 2, false), ("decisions", 3, false),
+                    ("tasks", 3, false), ("open_questions", 1, true), ("recap", 2, false)],
+        "sales": [("pain_value", 3, false), ("objections_answered", 3, true), ("talk_share", 2, false), ("next_step_dated", 3, false)],
+        "project": [("status", 2, false), ("blockers", 3, true), ("scope_decisions", 3, false), ("risks", 2, false),
+                    ("estimates", 2, true), ("stakeholder_questions", 2, true), ("next_step", 3, false)],
+        "cs": [("goals_restated", 3, false), ("value_shown", 3, false), ("health_signals", 2, false), ("risks_acknowledged", 3, true),
+               ("expansion", 2, true), ("commitments", 3, false), ("next_touchpoint", 2, false)],
+        "recruiting": [("role_explained", 1, false), ("questions_tied", 3, false), ("follow_ups", 3, false), ("candidate_talks", 2, false),
+                       ("evidence_captured", 3, false), ("candidate_questions", 2, true), ("next_step", 2, false)],
+        "support": [("problem_restated", 3, false), ("clarifying_questions", 2, false), ("empathy", 2, false), ("cause_or_workaround", 3, false),
+                    ("confirmed", 3, false), ("expectations", 2, false), ("escalation", 2, true)]]
+    var naCount = 0
+    for p in f.presets {
+        let scored = p.criteria.filter { !$0.isFlag }
+        let want = table[p.key] ?? []
+        expect(scored.map(\.key) == want.map(\.0), "PB-15 A1: \(p.key) criteria as in 4.2: \(scored.map(\.key))")
+        expect(scored.map(\.weight) == want.map(\.1), "PB-15 A1: \(p.key) weights as in 4.2: \(scored.map(\.weight))")
+        expect(scored.map(\.naAllowed) == want.map(\.2), "PB-15 A1: \(p.key) na_allowed as in 4.2")
+        expect(Set(p.criteria.map(\.key)).count == p.criteria.count, "PB-15 A1: \(p.key) criterion keys unique")
+        naCount += scored.filter(\.naAllowed).count
+        var texts: [(String, P.Text)] = [("name", p.name), ("when", p.when)]
+        for c in p.criteria {
+            expect(c.isFlag || (1...3).contains(c.weight), "PB-15 A1: \(p.key).\(c.key) weight 1 to 3")
+            expect(c.kind.isEmpty || c.isFlag, "PB-15 A1: \(p.key).\(c.key) kind is empty or flag")
+            if c.isFlag { expect(c.weight == 0 && !c.naAllowed, "PB-15 A1: \(p.key).\(c.key) a hard flag has no weight and no N/A") }
+            expect(c.naAllowed == !(c.naWhen.en.isEmpty && c.naWhen.uk.isEmpty), "PB-15 A1: \(p.key).\(c.key) na_when only and always with na_allowed")
+            texts += [("\(c.key).name", c.name), ("\(c.key).standard", c.standard), ("\(c.key).test", c.test), ("\(c.key).phrase", c.phrase)]
+            if c.naAllowed { texts.append(("\(c.key).na_when", c.naWhen)) }
+        }
+        for (what, t) in texts {
+            expect(!t.en.isEmpty && !t.uk.isEmpty, "PB-15 A1: \(p.key) \(what) in EN and UK")
+            expect(!(t.en + t.uk).contains("\u{2014}"), "PB-15 A1: \(p.key) \(what) no long dash")
+            expect(max(P.longestSentence(t.en), P.longestSentence(t.uk)) <= f.maxSentenceWords, "PB-15 A1: \(p.key) \(what) sentence cap")
+        }
+    }
+    expect(naCount == 10, "PB-15 A1: ten criteria may be N/A, as 4.2: \(naCount)")
+    expect(!text.contains("\u{2014}"), "PB-15 A1: no long dash in the file")
+    // section 8: the Recruiting hard flag, the only one
+    let flags = f.presets.flatMap { p in p.criteria.filter(\.isFlag).map { p.key + "." + $0.key } }
+    expect(flags == ["recruiting.unlawful_questions"], "PB-15 A1: one hard flag, in Recruiting: \(flags)")
+    // 4.2: the tone criterion checks a behavior
+    expect(f.preset("support")?.criteria.first { $0.key == "empathy" }?.test.en.contains("in their own words before") == true,
+           "PB-15 A1: empathy has the behavior test of 4.2")
+    // Sales: the method criteria from rules/sales.yaml (3 each), its own keys never a method's key
+    let s = f.preset("sales")
+    expect(s?.methodCriteria == true && s?.methodWeight == 3, "PB-15 A1: Sales adds the method criteria with weight 3")
+    expect(f.presets.filter(\.methodCriteria).map(\.key) == ["sales"], "PB-15 A1: only Sales takes method criteria")
+    let sales = (try? String(contentsOf: repo.appendingPathComponent("rules/sales.yaml"), encoding: .utf8)) ?? ""
+    expect(!(s?.methodDefault ?? "").isEmpty && sales.contains("\n  " + (s?.methodDefault ?? "-") + ":\n"),
+           "PB-15 A1: Sales method_default is a method of rules/sales.yaml: \(s?.methodDefault ?? "")")
+    expect(sales.contains("\ndefault_method: " + (s?.methodDefault ?? "-") + "\n"), "PB-15 A1: Sales method_default is sales.yaml's default_method")
+    let methodKeys = Set(sales.components(separatedBy: "\n").compactMap { l -> String? in
+        let t = l.trimmingCharacters(in: .whitespaces)
+        return t.hasPrefix("- key: ") ? String(t.dropFirst(7)).trimmingCharacters(in: .whitespaces) : nil
+    })
+    expect(methodKeys.contains("pain") && methodKeys.contains("next_step"), "PB-15 A1: sales.yaml criterion keys read")
+    expect(Set(s?.criteria.map(\.key) ?? []).isDisjoint(with: methodKeys), "PB-15 A1: Sales keys never a method criterion's key")
+}
+
+callAnalysisPresetsPB15()
 indexLocationPB168()
 upNextWindowPB163()
 notionMirrorBuiltinPB167()
