@@ -15,8 +15,8 @@ Pacenote у кожній темі. [English](README.md).
 ## Звідки значення
 
 Значення токенів генеруються, руками їх не правлять: джерело `design/themes/` у корені цього репозиторію
-(`_themes.js`, `themes.volya.js`, `_web.js`, `_shared.js`), а `python3 scripts/gen-theme.py` пише
-`Sources/PacenoteDesign/PNTheme+Tokens.swift` (теми і `PN.Space`, шкалу відступів з `_shared.js`). Той самий запуск пише CSS вікна підказок застосунку і тему вебконсолі,
+(`_themes.js`, `themes.volya.js`, `_web.js`, `_shared.js`, `_classic.js`), а `python3 scripts/gen-theme.py` пише
+`Sources/PacenoteDesign/PNTheme+Tokens.swift` (теми, Classic з `_classic.js` і `PN.Space`, шкалу відступів з `_shared.js`). Той самий запуск пише CSS вікна підказок застосунку і тему вебконсолі,
 тож усі місця читають одне джерело.
 
 Тема вебконсолі лежить у `design/themes/web/` (`theme.css`, `webtheme_tokens.py`). Сервер будує ті самі два файли з

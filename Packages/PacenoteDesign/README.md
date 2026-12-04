@@ -15,8 +15,8 @@ Screens of the Pacenote app are not here; only the generic pieces are.
 ## Where the values come from
 
 The token values are generated, never edited by hand: the source is `design/themes/` at the root of this repository
-(`_themes.js`, `themes.volya.js`, `_web.js`, `_shared.js`) and `python3 scripts/gen-theme.py` writes
-`Sources/PacenoteDesign/PNTheme+Tokens.swift` (the themes and `PN.Space`, the spacing scale of `_shared.js`). The same run writes the tips window CSS of the app and the web console
+(`_themes.js`, `themes.volya.js`, `_web.js`, `_shared.js`, `_classic.js`) and `python3 scripts/gen-theme.py` writes
+`Sources/PacenoteDesign/PNTheme+Tokens.swift` (the themes, Classic from `_classic.js`, and `PN.Space`, the spacing scale of `_shared.js`). The same run writes the tips window CSS of the app and the web console
 theme, so every place reads one source.
 
 The web console theme is `design/themes/web/` (`theme.css`, `webtheme_tokens.py`). The server builds the same two

@@ -22,18 +22,6 @@ def read(p):
     return p.read_bytes().decode("utf-8")
 
 
-def classic_swift(text):
-    """PNTheme.classic(dark:) in PNTheme.swift, from its MARK comment to just before classicLight"""
-    i = text.index("    // MARK: Classic")
-    j = text.index("    public static let classicLight", i)
-    return text[i:j]
-
-
-def tips_root(text):
-    """the hand-written part of the tips tokens.css: the :root blocks before the GENERATED themes"""
-    return text[:text.index(BEGIN)]
-
-
 def test_package_version_is_1_1_0_and_the_lock_follows_it():
     assert (PKG / "VERSION").read_text().strip() == "1.1.0"
     lock = (PKG / "themes.lock").read_text()
@@ -52,11 +40,14 @@ SPACE_LINE = "  --space-1:4px; --space-2:8px; --space-3:12px; --space-4:16px; --
 
 
 def without_generated_space(name, text):
-    """the generated spacing (task 2) cut out, so the rest can be compared with the task 1 fixture byte for byte"""
+    """the generated spacing (task 2) and Classic (task 3) cut out, so the rest can be compared with the task 1 fixture
+    byte for byte: the Swift file up to the generated PN.Space, the tips file from the GENERATED THEMES block on (its
+    hand-written :root part and the Classic block are compared in test_theme_classic_pb160.py)"""
     if name == "PNTheme+Tokens.swift.txt":
         return text[:text.index("\nextension PN {")]
     if name == "tips-tokens.css.txt":
-        i = text.index(":root{", text.index(BEGIN))
+        text = text[text.index(BEGIN):]
+        i = text.index(":root{")
         return text[:i] + text[text.index("}\n", i) + 2:]
     return text
 
@@ -67,19 +58,12 @@ def test_generated_outputs_equal_the_frozen_fixtures():
         assert (FIX / name).exists(), name
         got, want = read(src), read(FIX / name)
         if name == "tips-tokens.css.txt":
-            want = want.replace(SPACE_LINE, "")
+            want = want[want.index(BEGIN):]
         assert without_generated_space(name, got) == want, f"{src.relative_to(ROOT)} differs from fixtures/pb160/{name}"
 
 
-def test_classic_swift_equals_the_frozen_fixture():
-    swift = read(PKG / "Sources" / "PacenoteDesign" / "PNTheme.swift")
-    assert classic_swift(swift) == read(FIX / "PNTheme.classic.swift.txt")
-
-
-def test_tips_root_block_equals_the_frozen_fixture():
-    want = read(FIX / "tips-root.css.txt")
-    assert SPACE_LINE in want                      # task 1 had the hand-written scale here; task 2 generates it
-    assert tips_root(read(ROOT / "app" / "Resources" / "tips" / "tokens.css")) == want.replace(SPACE_LINE, "")
+# The frozen Classic of PNTheme.swift and the hand-written part of the tips :root moved into generated blocks in task 3;
+# test_theme_classic_pb160.py compares them with PNTheme.classic.swift.txt and tips-root.css.txt.
 
 
 def test_fixtures_hold_no_long_dash():

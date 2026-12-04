@@ -10,6 +10,10 @@ with a new version here: `scripts/gen-theme.py` refuses to write a changed sourc
 - Spacing scale and font stacks moved into the source (`design/themes/_shared.js`, covered by `themes.lock`):
   `PN.Space` is generated into `PNTheme+Tokens.swift`, `--space-1..6` into the generated block of the tips
   `tokens.css`, and the web font stacks come from the same file. Same names and values, no change for a user.
+- Classic has one source for the app (`design/themes/_classic.js`, covered by `themes.lock`): `PNTheme.classicLight` and
+  `classicDark` are generated into `PNTheme+Tokens.swift` (moved out of `PNTheme.swift`), and the shared-role variables of
+  the tips `:root` are a second GENERATED block of `tokens.css`. Same values, no change for a user. The web Classic moves
+  to `_classic.js` in a later task of PB-160.
 
 ## 1.0.0
 

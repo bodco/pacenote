@@ -19,7 +19,8 @@ PUBLIC_HOSTS = {"fonts.googleapis.com", "fonts.gstatic.com", "github.com", "www.
 
 # what the generator reads and writes, relative to the repo (copied into a scratch repo for the drift and bump tests)
 GEN_FILES = ["scripts/gen-theme.py", "scripts/gen_web_theme.py", "design/themes/_themes.js",
-             "design/themes/themes.volya.js", "design/themes/_web.js", "design/themes/_shared.js", "design/themes/web/theme.css",
+             "design/themes/themes.volya.js", "design/themes/_web.js", "design/themes/_shared.js", "design/themes/_classic.js",
+             "design/themes/web/theme.css",
              "design/themes/web/webtheme_tokens.py", "Packages/PacenoteDesign/VERSION",
              "Packages/PacenoteDesign/themes.lock", "Packages/PacenoteDesign/CHANGELOG.md",
              "Packages/PacenoteDesign/Sources/PacenoteDesign/PNTheme+Tokens.swift", "app/Resources/tips/tokens.css"]

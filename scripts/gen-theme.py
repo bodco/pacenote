@@ -6,12 +6,15 @@ Source (in git, the only copy): design/themes/
   themes.volya.js   Volya Light and Dark (PB-74, from the Volya handoff spec)
   _web.js           Classic on the web and the web-only tokens (radii, borders, hero type)
   _shared.js        the spacing scale (SPACE) and the CSS stack of each font family (FONT_STACK), same for every style
+  _classic.js       Classic, the one definition (PB-160): the app's values (CLASSIC_L, CLASSIC_D)
 
 Writes:
   Packages/PacenoteDesign/Sources/PacenoteDesign/PNTheme+Tokens.swift   PNTheme.roadbookDark / roadbookLight /
-                                              broadsheetLight / broadsheetDark / volyaLight / volyaDark, and PN.Space
-  app/Resources/tips/tokens.css               the block between the GENERATED markers (--space-1..6, then data-style x
-                                              data-theme)
+                                              broadsheetLight / broadsheetDark / volyaLight / volyaDark, PN.Space, and
+                                              PNTheme.classicLight / classicDark (from _classic.js)
+  app/Resources/tips/tokens.css               the block between the GENERATED THEMES markers (--space-1..6, then data-style x
+                                              data-theme) and the block between the GENERATED CLASSIC markers (the
+                                              shared-role variables of :root, light and both dark forms, from _classic.js)
   design/themes/web/theme.css                 the web console theme (scripts/gen_web_theme.py)
   design/themes/web/webtheme_tokens.py        the same palettes as a dict, plus the email skin
   Packages/PacenoteDesign/themes.lock         the package version and the hash of the source it was built from
@@ -24,8 +27,10 @@ themes.lock is missing or unreadable (restore it from git).
 The tokens added with Volya (panel, glass, tile, shadows, the radii of spec 3.4) exist for every style; Roadbook and
 Broadsheet take the defaults of tok() below, which keep them as they were (square, no shadow).
 
-Classic is not generated: it is the look the app had (PNTheme.classic in PNTheme.swift and the :root block of
-tokens.css), so "Classic without regressions" stays true by construction.
+Classic is generated from _classic.js, which holds the values of the look the app had (the old hand-written
+PNTheme.classic and the shared roles of the :root block of tokens.css), so "Classic without regressions" is a test:
+tools/tests/test_theme_classic_pb160.py compares the output with the frozen fixtures. The web Classic still comes from
+_web.js (it moves in a later task of PB-160).
 
 Usage:  python3 scripts/gen-theme.py [--check]
   --check  exit 1 when a generated file differs from what is on disk (CI, the ship checklist, tools/tests)
@@ -44,11 +49,15 @@ THEMES_SRC = THEMES_DIR / "_themes.js"
 VOLYA_SRC = THEMES_DIR / "themes.volya.js"
 WEB_SRC = THEMES_DIR / "_web.js"
 SHARED_SRC = THEMES_DIR / "_shared.js"
+CLASSIC_SRC = THEMES_DIR / "_classic.js"
 PACKAGE = REPO / "Packages" / "PacenoteDesign"
 SWIFT_OUT = PACKAGE / "Sources" / "PacenoteDesign" / "PNTheme+Tokens.swift"
 LOCK = PACKAGE / "themes.lock"
 CSS_OUT = REPO / "app" / "Resources" / "tips" / "tokens.css"
 BEGIN, END = "/* BEGIN GENERATED THEMES (scripts/gen-theme.py, do not edit) */", "/* END GENERATED THEMES */"
+# Classic's shared-role variables (PB-160): written before the themes block, because :root[data-theme="dark"] and
+# [data-style][data-theme] have the same specificity and the later one wins
+BEGIN_CL, END_CL = "/* BEGIN GENERATED CLASSIC (scripts/gen-theme.py, do not edit) */", "/* END GENERATED CLASSIC */"
 
 
 def parse_js(src: str):
@@ -233,6 +242,54 @@ def px(v):
     return "0" if float(v) == 0 else num(v) + "px"
 
 
+def swift_classic(name, dark, t):
+    """PNTheme.classicLight / classicDark from _classic.js (PB-160). Not swift_theme(): Classic's legacy roles (turn,
+    onMe, danger, pending, pendingFill), its radii and its sizes are its own values, not the derived ones of the other
+    styles. The panel and glass roles take tok()'s defaults (they follow surface, ink, rule and frame), as they did."""
+    nrbg = opt(t, "nrBg")
+    lines = [
+        f"    public static let {name} = PNTheme(",
+        f"        style: .classic, dark: {'true' if dark else 'false'},",
+        f"        bg: {req(t,'bg')}, surface: {req(t,'surface')}, surface2: {req(t,'surface2')}, frame: {req(t,'frame')},",
+        f"        ink: {req(t,'ink')}, ink2: {req(t,'ink2')}, ink3: {req(t,'ink3')},",
+        f"        rule: {req(t,'rule')}, ruleStrong: {req(t,'ruleStrong')}, field: {req(t,'field')}, focus: {req(t,'focus')},",
+        f"        accent: {req(t,'accent')}, onAccent: {req(t,'onAccent')}, actEdge: {req(t,'actEdge')}, link: {req(t,'link')},",
+        f"        hlBg: {opt(t,'hlBg')}, hlFg: {req(t,'hlFg')},",
+        f"        markBg: {opt(t,'markBg')}, markFg: {req(t,'markFg')}, markDot: {req(t,'markDot')}, spDot: {req(t,'markDot')},",
+        f"        ready: {req(t,'ready')}, readyText: {req(t,'readyText')},",
+        "        // \"not ready\": light = text in ink on an orange plate, dark = orange text without a plate (Tokens r3, notready-plate)",
+        f"        notready: {req(t,'notready')}, notreadyText: {req(t,'notreadyText')}, nrBg: {nrbg},",
+        f"        rec: {req(t,'rec')}, recText: {req(t,'recText')},",
+        f"        answer: {req(t,'answer')}, docs: {req(t,'docs')}, edge: {req(t,'edge')},",
+        f"        turn: {req(t,'turn')}, onMe: {req(t,'onMe')}, danger: {req(t,'danger')}, pending: {req(t,'pending')}, pendingFill: {req(t,'pendingFill')},",
+        f"        caps: {'true' if t['caps']=='uppercase' else 'false'}, radiusButton: {num(t['rButton'])}, radiusCard: {num(t['rCard'])}, ruleHeavy: {num(t['ruleHeavy'])}, statusSquare: false,",
+        f"        display: {SWIFT_FACE[t['fD']]}, text: {SWIFT_FACE[t['fT']]}, mono: {SWIFT_FACE[t['fM']]},",
+        f"        bSize: {t['bSize']}, bigBtn: {t['bigBtn']}, tabSize: {t['tabSize']}, secSize: {t['secSize']}, titleSize: {t['titleSize']}, bigNum: {t['bigNum']},",
+        "        bTrack: 0, secTrack: 0, lblTrack: 0, dTrack: 0,",
+        "        ringSteps: nil, drawSteps: nil, barSteps: nil, barRound: true,",
+        f"        panelBg: {hexv(tok(t,'panelBg'))}, panelInk: {hexv(tok(t,'panelInk'))}, panelInk2: {hexv(tok(t,'panelInk2'))}, panelRule: {swift_rgba(tok(t,'panelRule'))}, panelDecor: {hexv(tok(t,'panelDecor'))},",
+        f"        glassBorder: {swift_rgba(tok(t,'glassBorder'))}, glassTop: {swift_rgba(tok(t,'glassTop'))}, glassBottom: {swift_rgba(tok(t,'glassBottom'))},",
+        f"        tileBg: {swift_rgba(tok(t,'tileBg'))}, tileInk: {hexv(tok(t,'tileInk'))}, darkFieldBg: {hexv(tok(t,'darkFieldBg'))}, placeholder: {hexv(tok(t,'placeholder'))},",
+        f"        chipShadow: {swift_shadow(tok(t,'chipShadow'))}, popShadow: {swift_shadow(tok(t,'popShadow'))},",
+        f"        radiusGlass: {num(t['rGlass'])}, radiusChip: {num(t['rChip'])}, radiusSegment: {num(t['rSegment'])}, radiusField: {num(t['rField'])}, radiusTile: {num(t['rTile'])}, radiusCheckbox: {num(t['rCheckbox'])}, radiusWindow: {num(t['rWindow'])},",
+        f"        border: {num(t['border'])}, hairline: {num(t['hairline'])})",
+    ]
+    return "\n".join(lines)
+
+
+# tips variable -> the source key it takes (the tips --accent is the link colour, as in css_block's `leg`)
+CLASSIC_TIPS = (("bg", "bg"), ("surface", "surface"), ("surface-2", "surface2"), ("text", "ink"), ("text-2", "ink2"),
+                ("text-3", "ink3"), ("accent", "link"), ("rec", "rec"), ("k-answer", "answer"), ("k-docs", "docs"))
+
+
+def css_classic(light, dark):
+    """The shared-role variables of the tips :root (light, and the two dark forms the file has), from _classic.js."""
+    v = lambda t, pad: "\n".join(f"{pad}--{n}:{t[k]};" for n, k in CLASSIC_TIPS)
+    return (f"{BEGIN_CL}\n:root{{\n{v(light, '  ')}\n}}\n"
+            f"@media (prefers-color-scheme: dark){{\n  :root:not([data-theme=\"light\"]){{\n{v(dark, '    ')}\n  }}\n}}\n"
+            f":root[data-theme=\"dark\"]{{\n{v(dark, '  ')}\n}}\n{END_CL}")
+
+
 def css_block(style, mode, t):
     rb = style == "roadbook"
     fam = lambda k: CSS_FONT[t[k].split(",")[0].strip()]
@@ -329,6 +386,10 @@ def main():
     swift.append("}\n")
     scale = gen_web_theme.parse_shared(SHARED_SRC.read_text())["SPACE"]
     swift.append(swift_space(scale))
+    classic = parse_js(CLASSIC_SRC.read_text())
+    swift.append("// Classic from design/themes/_classic.js (PB-160).\nextension PNTheme {")
+    swift.append(swift_classic("classicLight", False, classic["CLASSIC_L"]) + "\n")
+    swift.append(swift_classic("classicDark", True, classic["CLASSIC_D"]) + "\n}\n")
     swift_text = "\n".join(swift)
 
     blocks = css_space(scale) + "\n" + "\n".join(css_block(s, "dark" if d else "light", c[k]) for _, s, d, k in sets)
@@ -342,10 +403,15 @@ def main():
         css_new = re.sub(re.escape(BEGIN) + r".*?" + re.escape(END), lambda _: css_gen, css, flags=re.S)
     else:
         css_new = css.rstrip("\n") + "\n\n" + css_gen + "\n"
+    css_cl = css_classic(classic["CLASSIC_L"], classic["CLASSIC_D"])
+    if BEGIN_CL in css_new:
+        css_new = re.sub(re.escape(BEGIN_CL) + r".*?" + re.escape(END_CL), lambda _: css_cl, css_new, flags=re.S)
+    else:
+        css_new = css_new.replace(BEGIN, css_cl + "\n" + BEGIN, 1)
 
     web = gen_web_theme.outputs(THEMES_SRC.read_text(), WEB_SRC.read_text(), SHARED_SRC.read_text())
     version = (PACKAGE / "VERSION").read_text().strip()
-    sha = source_hash([THEMES_SRC, VOLYA_SRC, WEB_SRC, SHARED_SRC])
+    sha = source_hash([THEMES_SRC, VOLYA_SRC, WEB_SRC, SHARED_SRC, CLASSIC_SRC])
     lock_cur = LOCK.read_text() if LOCK.exists() else ""
     files = [(SWIFT_OUT, swift_text), (CSS_OUT, css_new), (LOCK, lock_text(version, sha))] + list(web.items())
 

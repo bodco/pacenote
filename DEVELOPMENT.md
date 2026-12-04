@@ -736,7 +736,7 @@ One source, one generator, one package. In Ukrainian: [Packages/PacenoteDesign/R
 - **Source.** `design/themes/` holds the themes, the only copy in git: `_themes.js` (Roadbook, Broadsheet),
   `themes.volya.js` (Volya), `_web.js` (Classic on the web, the web-only radii and type) and `_shared.js` (the spacing
   scale `SPACE` and the CSS stack of each font family `FONT_STACK`, written into `PN.Space`, `--space-1..6` of the
-  tips `tokens.css` and the web font stacks; the lock covers it). Each style has Light and Dark. Classic in the app is hand-written in `PNTheme.swift` (the look before the redesign) and is not generated.
+  tips `tokens.css` and the web font stacks; the lock covers it) and `_classic.js` (Classic, the app's values: `PNTheme.classicLight` and `classicDark` in `PNTheme+Tokens.swift` and the shared-role variables of the tips `:root`, in the GENERATED CLASSIC block of `tokens.css`; the lock covers it; the web Classic still comes from `_web.js` until PB-160 task 4). Each style has Light and Dark.
 - **Generator.** `python3 scripts/gen-theme.py` writes `Packages/PacenoteDesign/Sources/PacenoteDesign/PNTheme+Tokens.swift`,
   the generated block of `app/Resources/tips/tokens.css`, the web console theme `design/themes/web/theme.css` and
   `design/themes/web/webtheme_tokens.py`, and `Packages/PacenoteDesign/themes.lock`. `--check` exits 1 when any of
