@@ -1991,8 +1991,22 @@ month and a state chip per call. A series has What changed, the commitments and 
 that stay open as the panel. The Team tab has Calls and Overview as a segmented group and a row per colleague's call.
 Notices are white banners with the icon and border of their level (VoiceOver reads the level's word) and Close; a
 question such as End call? is a panel whose buttons are never red; the AI status is a chip with the list of AI routes. A narrow window puts the side column under
-the main one. Call pages, preparation, Settings and onboarding (groups 2 to 5) keep their current layouts until their
-steps. Roadbook and Broadsheet look as before.
+the main one. Call pages, preparation and Settings keep their current layouts until their steps; the onboarding and
+the service windows have their Volya layout since PB-9 (below). Roadbook and Broadsheet look as before.
+
+**Onboarding and the service windows laid out like the rest (PB-9, layouts R6).** The onboarding steps (permissions
+included), the sign-in window, the What's new window after an update, the Components window and the What to install
+list of the onboarding now use the layout of the other screens, in every
+style and mode. In Roadbook, Classic and Broadsheet: a left-aligned head in the style's display face with the step or
+the version as its small meta line, flat blocks under a rule instead of rounded grey cards, square framed fields with
+mono labels in the sign-in window, and the buttons on a rule at the bottom. An error that belongs to no field (an
+install that failed with Retry, no Python, a refused sign-in, Pacenote's server out of reach) sits on a tinted block
+with a bar in the danger colour. In Volya the same windows have white cards, the rounded progress bar, rounded fields,
+a Volya title and the state of each part in What to install as a chip with its word. The steps, texts, checks, buttons and
+window sizes are the same as before (the onboarding and What's new 760 x 680 pt, Components 640 x 640 pt, sign-in
+420 pt wide); a long text wraps or scrolls. The confirmation dialogs drawn by macOS are unchanged, and Settings >
+Components and Settings > Help > What's new keep the layout of Settings. For developers: `LT_SHEETSHOTS_ONLY=pb9 LiveTips --render-sheet-shots <out>` draws these windows in every style, Light
+and Dark, English and Ukrainian.
 
 **The default style depends on the build (0.28.0, PB-152).** The standard Pacenote build opens in Broadsheet; another
 build may pick its own default style (Roadbook, Broadsheet or Volya). A fresh install and a config without a style start

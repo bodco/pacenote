@@ -57,18 +57,37 @@ struct RequiredGroup: Identifiable {
 /// A small coloured label: Installed, Installing, Waiting, Failed.
 struct ComponentStatePill: View {
     let status: RequiredGroup.Status
+    /// PB-9: a Volya chip in the service windows (What to install); Settings > Components keeps its pill until Settings
+    /// gets its Volya layout.
+    var chip = false
+    @Environment(\.pnTheme) private var theme
+
     var body: some View {
-        let (t, c): (String, Color) = {
+        if chip && theme.style == .volya { volyaBody } else { standardBody }      // PB-9: Volya/VolyaService.swift
+    }
+
+    var label: String {
+        switch status {
+        case .installed: return L("cl.state.installed")
+        case .installing: return L("cl.state.installing")
+        case .waiting: return L("cl.state.waiting")
+        case .failed: return L("cl.state.failed")
+        case .checking: return L("cl.state.checking")
+        case .mismatch: return L("cl.state.mismatch")
+        }
+    }
+
+    private var standardBody: some View {
+        let c: Color = {
             switch status {
-            case .installed: return (L("cl.state.installed"), PN.C.turn)
-            case .installing: return (L("cl.state.installing"), PN.C.accent)
-            case .waiting: return (L("cl.state.waiting"), PN.C.onMe)
-            case .failed: return (L("cl.state.failed"), PN.C.danger)
-            case .checking: return (L("cl.state.checking"), PN.C.text3)
-            case .mismatch: return (L("cl.state.mismatch"), PN.C.onMe)
+            case .installed: return PN.C.turn
+            case .installing: return PN.C.accent
+            case .waiting, .mismatch: return PN.C.onMe
+            case .failed: return PN.C.danger
+            case .checking: return PN.C.text3
             }
         }()
-        Text(t).font(PN.Font.caption.weight(.semibold)).foregroundStyle(c)
+        return Text(label).font(PN.Font.caption.weight(.semibold)).foregroundStyle(c)
             .padding(.horizontal, 8).padding(.vertical, 2)
             .background(c.opacity(0.13), in: RoundedRectangle(cornerRadius: PN.r(6)))
     }
@@ -111,8 +130,9 @@ struct ComponentsChecklist: View {
         .onAppear { oc.refresh(); Task { await oc.measureAll() } }
     }
 
+    // PB-9 (R6): the two lists are flat blocks (a white card in Volya), not rounded surface cards
     var requiredCard: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        ServiceCard(padding: 0) {
             Text(L("cl.req.head")).pnLabel().foregroundStyle(PN.C.text3).frame(minHeight: 30)
             ForEach(RequiredGroup.all) { g in
                 Divider()
@@ -130,7 +150,8 @@ struct ComponentsChecklist: View {
                     Spacer()
                     Text(ComponentCatalog.format(g.bytes(oc) ?? g.measured.reduce(0) { $0 + ComponentCatalog.estimate($1) }))
                         .font(PN.Font.caption).foregroundStyle(PN.C.text3).frame(width: 64, alignment: .trailing)
-                    ComponentStatePill(status: g.status(setup)).frame(width: 100, alignment: .trailing)
+                    // PB-9: at least 100 pt, wider for a long word (Ukrainian "Встановлюється") instead of clipping it
+                    ComponentStatePill(status: g.status(setup), chip: true).fixedSize().frame(minWidth: 100, alignment: .trailing)
                 }
                 .padding(.vertical, 4)
             }
@@ -145,11 +166,13 @@ struct ComponentsChecklist: View {
             }
             .padding(.vertical, 8)
         }
-        .padding(.horizontal, 16)
-        .background(PN.C.surface, in: RoundedRectangle(cornerRadius: PN.Radius.m))
     }
 
-    var optionalCard: some View {
+    @ViewBuilder var optionalCard: some View {
+        if compact { optionalList } else { ServiceCard(padding: 0) { optionalList } }
+    }
+
+    var optionalList: some View {
         VStack(alignment: .leading, spacing: 0) {
             if !compact { Text(L("cl.opt.head")).pnLabel().foregroundStyle(PN.C.text3).frame(minHeight: 30) }
             ForEach(Array(offered.enumerated()), id: \.element.id) { i, c in
@@ -185,8 +208,6 @@ struct ComponentsChecklist: View {
                     .fixedSize(horizontal: false, vertical: true).padding(.bottom, 8)
             }
         }
-        .padding(.horizontal, compact ? 0 : 16)
-        .background(compact ? Color.clear : PN.C.surface, in: RoundedRectangle(cornerRadius: PN.Radius.m))
     }
 
     func note(_ id: String, allowed: Bool) -> String {

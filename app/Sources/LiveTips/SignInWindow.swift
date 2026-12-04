@@ -230,8 +230,7 @@ struct SignInView: View {
     // MARK: steps
 
     @ViewBuilder private var choose: some View {
-        Text(L("gate.title")).pnTitle()
-        Text(L("gate.intro")).font(PN.Font.body).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
+        ServiceHead(title: L("gate.title"), sub: L("gate.intro"))      // PB-9 (R6): the head of the service windows
         if let s = acct.lockedSession {
             // PB-12 (acceptance 9): the saved session waits for Touch ID or the Mac password
             VStack(alignment: .leading, spacing: PN.Space.x2) {
@@ -240,7 +239,7 @@ struct SignInView: View {
                 }
                 .buttonStyle(.pnPrimary)
                 Text(L("auth.lock.sub")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
-                if let e = acct.unlockProblem, !e.isEmpty { errorLine(e) }
+                if let e = acct.unlockProblem, !e.isEmpty { problemLine(e) }
             }
             .onAppear { acct.unlockOnce() }      // asks by itself once; coming back to this screen does not ask again
         }
@@ -257,19 +256,21 @@ struct SignInView: View {
                     Spacer()
                     Button(L("auth.cancel")) { acct.cancelSignIn() }.buttonStyle(.pnTertiary)
                 }
-            case .failed(let e): errorLine(e)
+            case .failed(let e): problemLine(e)
             case .idle: EmptyView()
             }
-            if !GoogleService.shared.configured { errorLine(L("google.err.noClient")) }
+            if !GoogleService.shared.configured { problemLine(L("google.err.noClient")) }
         }
         if acct.methods.email {
             Button(action: m.chooseEmail) { Text(L("account.signIn.email")).frame(maxWidth: .infinity) }.buttonStyle(.pnSecondary)
         }
         if !acct.serverReachable {
-            HStack(alignment: .top, spacing: 8) {
-                errorLine(L("gate.offline"))
-                Spacer()
-                Button(L("gate.retry")) { Task { await acct.loadMethods() } }.buttonStyle(.pnTertiary)
+            ServiceProblem {
+                HStack(alignment: .top, spacing: 8) {
+                    errorLine(L("gate.offline"))
+                    Spacer()
+                    Button(L("gate.retry")) { Task { await acct.loadMethods() } }.buttonStyle(.pnTertiary)
+                }
             }
         }
         if let n = acct.notice { Text(n).font(PN.Font.caption).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true) }
@@ -300,7 +301,7 @@ struct SignInView: View {
             Text(L("auth.name.hint")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
         }
         lockedLine
-        if m.error != nil, m.errorField == nil { errorLine(m.error!) }
+        if m.error != nil, m.errorField == nil { problemLine(m.error!) }
         if m.creating {
             Text(L("auth.create.legal")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
         }
@@ -316,8 +317,7 @@ struct SignInView: View {
     }
 
     @ViewBuilder private var codeStep: some View {
-        Text(L("auth.code.title")).pnTitle()
-        Text(L("auth.code.sent", ["email": m.codeEmail])).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
+        ServiceHead(title: L("auth.code.title"), sub: L("auth.code.sent", ["email": m.codeEmail]))
         codeField
         lockedLine
         if let i = m.info { Text(i).font(PN.Font.caption).foregroundStyle(PN.C.text2) }
@@ -333,13 +333,12 @@ struct SignInView: View {
     }
 
     @ViewBuilder private var resetAsk: some View {
-        Text(L("auth.reset.title")).pnTitle()
-        Text(L("auth.reset.intro")).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
+        ServiceHead(title: L("auth.reset.title"), sub: L("auth.reset.intro"))
         field(L("auth.email"), .email) {
             TextField("name@example.com", text: $m.email).textContentType(.username).focused($focus, equals: .email)
         }
         lockedLine
-        if m.error != nil, m.errorField == nil { errorLine(m.error!) }
+        if m.error != nil, m.errorField == nil { problemLine(m.error!) }
         HStack {
             Button(L("auth.code.back")) { m.step = .email }.buttonStyle(.pnTertiary)
             Spacer()
@@ -350,14 +349,13 @@ struct SignInView: View {
     }
 
     @ViewBuilder private var resetCode: some View {
-        Text(L("auth.reset.title")).pnTitle()
-        Text(L("auth.code.sent", ["email": m.codeEmail])).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
+        ServiceHead(title: L("auth.reset.title"), sub: L("auth.code.sent", ["email": m.codeEmail]))
         codeField
         passwordField(L("auth.reset.new"), $m.newPassword, .newPassword)
         rule(m.newPassword)
         lockedLine
         if let i = m.info { Text(i).font(PN.Font.caption).foregroundStyle(PN.C.text2) }
-        if m.error != nil, m.errorField == nil { errorLine(m.error!) }
+        if m.error != nil, m.errorField == nil { problemLine(m.error!) }
         resendRow
         HStack {
             Button(L("auth.code.back")) { m.restart() }.buttonStyle(.pnTertiary)
@@ -369,11 +367,10 @@ struct SignInView: View {
     }
 
     @ViewBuilder private var linkStep: some View {
-        Text(L("auth.link.title")).pnTitle().fixedSize(horizontal: false, vertical: true)
-        Text(L("auth.link.body", ["email": acct.pendingLink?.email ?? ""])).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
+        ServiceHead(title: L("auth.link.title"), sub: L("auth.link.body", ["email": acct.pendingLink?.email ?? ""]))
         passwordField(L("auth.password"), $m.linkPassword, .linkPassword)
         lockedLine
-        if m.error != nil, m.errorField == nil { errorLine(m.error!) }
+        if m.error != nil, m.errorField == nil { problemLine(m.error!) }
         HStack {
             Button(L("auth.cancel"), action: m.cancelLink).buttonStyle(.pnTertiary)
             Button(L("auth.forgot"), action: m.linkForgot).buttonStyle(.pnTertiary)
@@ -387,8 +384,7 @@ struct SignInView: View {
     /// PB-12 (acceptance 6, 8): the organization requires two-factor sign-in and it is off: the setup, with Sign out in
     /// place of Cancel. Closing it (after the recovery codes) opens the app; a failed setup starts again.
     @ViewBuilder private var enrollStep: some View {
-        Text(L("auth.2fa.gate.title")).pnTitle()
-        Text(L("account.2fa.required")).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
+        ServiceHead(title: L("auth.2fa.gate.title"), sub: L("account.2fa.required"))
         TwoFactorSheet(kind: .enable, email: acct.session?.email ?? "",
                        cancel: (L("account.signOut"), { Task { await acct.signOut(everywhere: false) } }),
                        close: { Task { await acct.leaveTwoFactorGate() } }, embedded: true)
@@ -397,16 +393,15 @@ struct SignInView: View {
 
     /// PB-12: the code from the authenticator app after the password, or a recovery code; what to do without the phone.
     @ViewBuilder private var twoFactorStep: some View {
-        Text(L("auth.2fa.title")).pnTitle()
-        Text(L(m.useRecovery ? "auth.2fa.recovery.intro" : "auth.2fa.intro")).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
-        field(L(m.useRecovery ? "auth.2fa.recovery.field" : "auth.2fa.code.field"), .twoFactor) {
+        ServiceHead(title: L("auth.2fa.title"), sub: L(m.useRecovery ? "auth.2fa.recovery.intro" : "auth.2fa.intro"))
+        field(L(m.useRecovery ? "auth.2fa.recovery.field" : "auth.2fa.code.field"), .twoFactor, height: 44) {
             TextField(m.useRecovery ? "xxxxx-xxxxx" : "123 456", text: Binding(get: { m.tfCode }, set: { m.tfTyped($0) }))
                 .font(PN.sys(22, .semibold, mono: true))
                 .textContentType(.oneTimeCode).focused($focus, equals: .twoFactor)
                 .onSubmit { m.submitTwoFactor() }
         }
         lockedLine
-        if m.error != nil, m.errorField == nil { errorLine(m.error!) }
+        if m.error != nil, m.errorField == nil { problemLine(m.error!) }
         Button(L(m.useRecovery ? "auth.2fa.useApp" : "auth.2fa.useRecovery"), action: m.toggleRecovery).buttonStyle(.pnTertiary)
         Text(L("auth.2fa.lost")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
         HStack {
@@ -421,10 +416,13 @@ struct SignInView: View {
     // MARK: parts
 
     /// A label above the field and the error under it, with an icon (never colour alone).
-    @ViewBuilder private func field<F: View>(_ label: String, _ f: SignInModel.Field, @ViewBuilder _ content: () -> F) -> some View {
+    /// PB-9 (R6): the label and the frame of the service windows (square in the boards, rounded in Volya); the field
+    /// with the error gets the error border too.
+    @ViewBuilder private func field<F: View>(_ label: String, _ f: SignInModel.Field, height: CGFloat = 36,
+                                             @ViewBuilder _ content: () -> F) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(label).pnSection()
-            content().textFieldStyle(.roundedBorder).accessibilityLabel(label)
+            ServiceFieldLabel(text: label)
+            content().serviceField(height: height, error: m.errorField == f && m.error != nil).accessibilityLabel(label)
             if m.errorField == f, let e = m.error { errorLine(e) }
         }
     }
@@ -452,7 +450,7 @@ struct SignInView: View {
     }
 
     private var codeField: some View {
-        field(L("auth.code.field"), .code) {
+        field(L("auth.code.field"), .code, height: 44) {
             TextField("1234 5678", text: Binding(get: { m.code }, set: { m.codeTyped($0) }))
                 .font(PN.sys(22, .semibold, mono: true))
                 .textContentType(.oneTimeCode).focused($focus, equals: .code)
@@ -479,6 +477,11 @@ struct SignInView: View {
             let left = PacenoteServer.secondsLeft(until: m.lockedUntil, now: ctx.date)
             if left > 0 { errorLine(L("auth.err.locked", ["time": PacenoteServer.countdown(left)])) }
         }
+    }
+
+    /// PB-9 (R6): an error that belongs to no field, on the error block of the service windows.
+    private func problemLine(_ e: String) -> some View {
+        ServiceProblem { errorLine(e) }
     }
 
     private func errorLine(_ e: String) -> some View {

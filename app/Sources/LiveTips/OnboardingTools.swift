@@ -139,7 +139,8 @@ struct OnboardingToolsStep: View {
 
     private func row<B: View, E: View>(_ symbol: String, _ name: String, _ sub: String, done: Bool,
                                        @ViewBuilder button: () -> B, @ViewBuilder extra: () -> E) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let b = button(), e = extra()
+        let content = VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 Image(systemName: done ? "checkmark.circle.fill" : symbol).font(PN.sys(16))
                     .foregroundStyle(done ? PN.C.turn : PN.C.text2).frame(width: 22).accessibilityHidden(true)
@@ -149,12 +150,12 @@ struct OnboardingToolsStep: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
-                button()
+                b
             }
-            extra()
+            e
         }
-        .padding(12)
-        .background(PN.C.surface, in: RoundedRectangle(cornerRadius: PN.Radius.m))
-        .accessibilityElement(children: .contain)
+        // PB-9 (R6): a row of the list under a rule (a white card in Volya)
+        return ServiceCard(section: false) { content }
+            .accessibilityElement(children: .contain)
     }
 }

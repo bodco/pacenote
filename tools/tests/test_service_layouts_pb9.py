@@ -1,0 +1,287 @@
+"""PB-9 (layouts R6): the onboarding steps, the sign-in window, What's new, the Components window and the errors of
+these windows use the current layout system (ServiceLayout.swift for Roadbook, Classic and Broadsheet, branched at the
+leaf to Volya/VolyaService.swift), with the same steps, texts, checks and actions. One test per acceptance line, read
+from the Swift sources the app ships (the windows cannot be launched here: never launch apps); the pictures come from
+`LT_SHEETSHOTS_ONLY=pb9 LiveTips --render-sheet-shots <out>` in the gate."""
+import json
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).absolute().parents[2]
+APP = ROOT / "app"
+SRC = APP / "Sources" / "LiveTips"
+VOLYA = SRC / "Volya"
+EN = json.loads((APP / "Resources" / "i18n" / "en.json").read_text())
+UK = json.loads((APP / "Resources" / "i18n" / "uk.json").read_text())
+
+
+def read(p):
+    return (SRC / p).read_text()
+
+
+def code(p):
+    """The source without line comments."""
+    return re.sub(r"//.*", "", read(p))
+
+
+def keys(src):
+    return set(re.findall(r'\bL\("([a-zA-Z0-9_.]+)"', src))
+
+
+SCREENS = ["Onboarding.swift", "OnboardingTools.swift", "SignInWindow.swift", "WhatsNewWindow.swift", "Setup.swift",
+           "ComponentsChecklist.swift"]
+
+# The text keys each screen file used before PB-9 (main at a616f5b): the same texts, nothing added, nothing dropped.
+BEFORE = {
+    'Onboarding.swift': [
+        'about.components.check', 'common.checking', 'common.continue', 'common.openSettings', 'common.save',
+        'common.works', 'keys.openai.hint', 'keys.openai.title', 'onb.ai.body', 'onb.calls.body', 'onb.calls.consent',
+        'onb.calls.consent.off', 'onb.calls.consent.on', 'onb.calls.foot', 'onb.calls.rec',
+        'onb.calls.rec.needsScreen', 'onb.calls.rec.off', 'onb.calls.rec.off.sub', 'onb.calls.rec.screen',
+        'onb.calls.rec.screen.sub', 'onb.calls.rec.sound', 'onb.calls.rec.sound.sub', 'onb.calls.sheet',
+        'onb.calls.sheet.expert', 'onb.calls.sheet.quick', 'onb.calls.tips', 'onb.calls.tips.ask',
+        'onb.calls.tips.ask.sub', 'onb.calls.tips.useful', 'onb.calls.tips.useful.sub', 'onb.calls.title',
+        'onb.chain.always', 'onb.chain.foot', 'onb.chain.local', 'onb.chain.rules', 'onb.chain.sub',
+        'onb.chain.title', 'onb.changeLater', 'onb.claude.haveKey', 'onb.claude.without', 'onb.done.body',
+        'onb.done.home', 'onb.done.keyHelp', 'onb.done.keyTips', 'onb.done.menubar', 'onb.done.practice',
+        'onb.done.practiceCta', 'onb.install.body', 'onb.install.title', 'onb.later', 'onb.stepOf', 'onb.tools.body',
+        'onb.tools.skip', 'onb.tools.title', 'onb.tree.create', 'onb.tree.hint', 'onb.welcome.audio',
+        'onb.welcome.body', 'onb.welcome.cta', 'onb.welcome.title', 'onboarding.back', 'onboarding.changeLater',
+        'onboarding.claude.continueNoKey', 'onboarding.claude.getKey', 'onboarding.claude.saved',
+        'onboarding.claude.title', 'onboarding.done.title', 'onboarding.folder.body', 'onboarding.folder.change',
+        'onboarding.folder.choose', 'onboarding.folder.chooseMessage', 'onboarding.folder.empty',
+        'onboarding.folder.none', 'onboarding.folder.projectFolders', 'onboarding.folder.title',
+        'onboarding.folder.workspaces', 'onboarding.install.details', 'onboarding.install.progress',
+        'onboarding.install.ready', 'onboarding.keySaved', 'onboarding.permissions.body',
+        'onboarding.permissions.calendars', 'onboarding.permissions.calendarsButton',
+        'onboarding.permissions.calendarsNote', 'onboarding.permissions.mic', 'onboarding.permissions.micButton',
+        'onboarding.permissions.screen', 'onboarding.permissions.screenButton', 'onboarding.permissions.screenNote',
+        'onboarding.permissions.screenOptional', 'onboarding.permissions.system',
+        'onboarding.permissions.systemButton', 'onboarding.permissions.systemNote', 'onboarding.permissions.title',
+        'onboarding.pic.a11y', 'onboarding.pic.general', 'onboarding.pic.pane', 'onboarding.pic.privacy',
+        'onboarding.pic.sound', 'onboarding.projects.title', 'onboarding.teamcal', 'onboarding.unsigned.body',
+        'onboarding.unsigned.title', 'onboarding.window.title', 'setup.python.missing', 'sheet.ui.expert',
+        'sheet.ui.quick', 'telemetry.onb.sub', 'telemetry.toggle',
+    ],
+    'OnboardingTools.swift': [
+        'common.cancel', 'google.addAnother', 'google.err.noClient', 'int.hubspot.key', 'int.hubspot.keyHint',
+        'keys.connected', 'nlc.body', 'nlc.later', 'nlc.no', 'nlc.on', 'nlc.title', 'ntauth.choice.create',
+        'ntauth.choice.pick', 'ntauth.waiting', 'onb.tools.addKey', 'onb.tools.connect', 'onb.tools.foot',
+        'onb.tools.google.sub', 'onb.tools.hubspot.how', 'onb.tools.hubspot.sub', 'onb.tools.notion.signIn',
+        'onb.tools.notion.sub', 'onb.tools.signIn', 'set.workFirst',
+    ],
+    'SignInWindow.swift': [
+        'account.2fa.required', 'account.privacy', 'account.signIn', 'account.signIn.email', 'account.signOut',
+        'account.terms', 'app.name', 'auth.2fa.gate.title', 'auth.2fa.lost', 'auth.2fa.submit', 'auth.2fa.title',
+        'auth.cancel', 'auth.code.back', 'auth.code.exists', 'auth.code.field', 'auth.code.other', 'auth.code.resend',
+        'auth.code.resendIn', 'auth.code.resent', 'auth.code.sent', 'auth.code.title', 'auth.create.legal',
+        'auth.email', 'auth.err.locked', 'auth.forgot', 'auth.google.sub', 'auth.link.body', 'auth.link.submit',
+        'auth.link.title', 'auth.lock.sub', 'auth.lock.unlock', 'auth.name', 'auth.name.hint', 'auth.password',
+        'auth.password.rule', 'auth.reset.intro', 'auth.reset.new', 'auth.reset.send', 'auth.reset.submit',
+        'auth.reset.title', 'auth.tab.create', 'auth.tab.signIn', 'gate.intro', 'gate.offline', 'gate.quit',
+        'gate.retry', 'gate.title', 'google.err.noClient', 'google.waiting',
+    ],
+    'WhatsNewWindow.swift': [
+        'feat.try', 'wn.choose', 'wn.done', 'wn.foot', 'wn.hide', 'wn.history', 'wn.later', 'wn.open', 'wn.stepDone',
+        'wn.sub', 'wn.sub.setup', 'wn.title', 'wn.updated', 'wn.window',
+    ],
+    'Setup.swift': [
+        'about.components.check', 'download.cancelled', 'download.localSetup', 'home.week.details',
+        'setup.allInstalled', 'setup.blocked', 'setup.installAll', 'setup.installing', 'setup.loader.a11y',
+        'setup.loader.eta', 'setup.loader.mb', 'setup.loader.now', 'setup.log.allSet', 'setup.log.someFailed',
+        'setup.python.own', 'setup.retry', 'setup.subtitle', 'setup.title', 'setup.window.title', 'sign.developer',
+        'sign.notarized', 'sign.unsigned',
+    ],
+    'ComponentsChecklist.swift': [
+        'cl.later', 'cl.note.agent', 'cl.note.agentClaudeOnly', 'cl.note.model', 'cl.note.model.ollama',
+        'cl.opt.head', 'cl.python.need', 'cl.python.ok', 'cl.req.a11y', 'cl.req.head', 'cl.req.locked',
+        'cl.state.checking', 'cl.state.failed', 'cl.state.installed', 'cl.state.installing', 'cl.state.mismatch',
+        'cl.state.waiting', 'cl.sum', 'cl.sum.none', 'comp.installed', 'download.continue',
+        'download.installSelected', 'download.localOllama',
+    ],
+}
+
+PIECES = ["ServiceHead", "ServiceCard", "ServiceProblem", "ServiceProgress", "ServiceFieldLabel", "ServiceFooter"]
+
+
+# --- acceptance 1: every listed screen uses the current layout system, in all four styles ---
+
+def test_every_screen_is_built_from_the_service_pieces():
+    want = {
+        "Onboarding.swift": ["ServiceProgress(value: m.progress)", "ServiceHead(meta:", "ServiceFooter {", "ServiceCard(",
+                             "ServiceProblem {"],
+        "OnboardingTools.swift": ["ServiceCard(section: false)"],
+        "SignInWindow.swift": ["ServiceHead(title: L(\"gate.title\")", "ServiceFieldLabel(text: label)", ".serviceField(height:",
+                               "ServiceProblem {"],
+        "WhatsNewWindow.swift": ["ServiceHead(meta: L(\"wn.updated\"", "ServiceCard(section: false)", "ServiceFooter {"],
+        "Setup.swift": ["ServiceHead(title: L(\"setup.title\")", "ServiceCard(", "ServiceFooter {", "ServiceProblem {"],
+        "ComponentsChecklist.swift": ["ServiceCard(padding: 0)", "if chip && theme.style == .volya { volyaBody }",
+                                      "ComponentStatePill(status: g.status(setup), chip: true)"],
+    }
+    for f, pieces in want.items():
+        src = code(f)
+        for p in pieces:
+            assert p in src, (f, p)
+
+
+def test_the_old_chrome_is_gone():
+    old = ["background(PN.C.surface, in: RoundedRectangle(cornerRadius: PN.Radius.m))", "PacenoteSymbol(", "WindowHeader(",
+           ".ltCard(", "LTPrimaryButton(", ".textFieldStyle(.roundedBorder)", "PN.sys(.title.weight(.semibold), 22, .bold)",
+           "background(PN.C.surface, in: RoundedRectangle(cornerRadius: PN.r(14)))"]
+    for f in SCREENS:
+        src = code(f)
+        if f == "WhatsNewWindow.swift":      # Settings > Help > What's new stays with Settings (below)
+            src = src[:src.index("struct WhatsNewHistory")]
+        for o in old:
+            assert o not in src, (f, o)
+    assert ".pnTitle()" not in code("SignInWindow.swift")
+
+
+def test_each_piece_branches_to_its_volya_half():
+    layout = code("ServiceLayout.swift")
+    volya = (VOLYA / "VolyaService.swift").read_text()
+    for p in PIECES:
+        m = re.search(r"^struct " + p + r"\b.*?(?=^struct |^extension |\Z)", layout, re.S | re.M)
+        assert m and "if t.style == .volya { volyaBody }" in m.group(0), p
+        assert re.search(r"^extension " + p + r" \{", volya, re.M), p
+    assert "if t.style == .volya {\n                volyaBody(" in layout                    # the field frame
+    assert re.search(r"^extension ServiceFieldFrame \{", volya, re.M)
+    assert re.search(r"^extension ComponentStatePill \{", volya, re.M)
+
+
+def test_the_board_halves_reuse_the_r3_pieces():
+    layout = code("ServiceLayout.swift")
+    for piece in ("t.homeDisplay(24, t.titleWeight)", "PrepFieldLabel(text:", ".prepField(height: height",
+                  "PN.C.ruleStrong", "t.ruleHeavy"):
+        assert piece in layout, piece
+    # the V components stay in the Volya folder (test_volya_components.py checks the whole tree)
+    assert not re.search(r"\bV(Card|Title|Chip|Progress|Button)\(|\bVM\.", layout)
+
+
+def test_the_volya_half_is_built_from_the_volya_components_and_tokens():
+    v = re.sub(r"//.*", "", (VOLYA / "VolyaService.swift").read_text())
+    for c in ("VCard {", "VTitle(text: title, size: .s)", "VProgress(value: value)", "VChip(text: label, kind: .state("):
+        assert c in v, c
+    assert not re.search(r"\.padding\(\d|spacing: [1-9]|\.frame\([^)]*\b\d{2,}\b|size: \d|height: \d|width: \d", v)
+    for banned in ("URLSession", "FileManager", "Process(", "UserDefaults", "@State", "@ObservedObject", "PN.C.danger",
+                   "PN.C.rec", ".red", "0x"):
+        assert banned not in v, banned
+
+
+def test_four_styles_light_and_dark():
+    theme = (ROOT / "Packages/PacenoteDesign/Sources/PacenoteDesign/PNTheme.swift").read_text()
+    assert "case classic, roadbook, broadsheet, volya" in theme
+    # the board half serves every style but Volya, Classic included (one layout per style family, as R2 and R3)
+    layout = code("ServiceLayout.swift")
+    assert ".classic" not in layout.replace("PrepFieldLabel", "")
+    # no fixed colours: the light and dark values come from the tokens
+    for f in ["ServiceLayout.swift"] + SCREENS:
+        assert not re.search(r"Color\((red|blue|white|black)|\.black\b|0x[0-9A-Fa-f]{6}", code(f)), f
+
+
+def test_settings_keeps_its_own_layout_until_its_step():
+    """Settings > Components and Settings > Help > What's new belong to Settings (R5; Volya Settings is its own step)."""
+    assert "ComponentStatePill(status: g.status(setup, checking: true)).frame(width: 100" in read("SettingsComponents.swift")
+    hist = read("WhatsNewWindow.swift")
+    hist = hist[hist.index("struct WhatsNewHistory"):]
+    assert "Service" not in hist and ".background(PN.C.surface, in: RoundedRectangle(cornerRadius: PN.Radius.m))" in hist
+
+
+# --- acceptance 2: no behaviour change (the same steps, texts and checks) ---
+
+def test_the_same_texts():
+    for f, before in BEFORE.items():
+        now = keys(code(f)) | keys(read(f))
+        assert now == set(before), (f, sorted(now - set(before)), sorted(set(before) - now))
+
+
+def test_the_same_steps():
+    onb = read("Onboarding.swift")
+    assert "enum Step: Int, CaseIterable { case welcome, permissions, folder, ai, install, calls, tools, done }" in onb
+    signin = read("SignInWindow.swift")
+    assert 'enum Step: String { case choose, email, code, resetAsk = "reset", resetCode = "reset_code", link, twoFactor = "two_factor" }' in signin
+    for step in ("case .choose: choose", "case .email: emailForm", "case .code: codeStep", "case .resetAsk: resetAsk",
+                 "case .resetCode: resetCode", "case .link: linkStep", "case .twoFactor: twoFactorStep"):
+        assert step in signin, step
+
+
+def test_the_same_actions_and_checks():
+    want = {
+        "Onboarding.swift": ["Button { m.back() }", "Button(L(\"onb.later\")) { close() }", "Button { primary() }",
+                             "finish(); (NSApp.delegate as? AppDelegate)?.openHome()", "m.askMic()", "m.askSystemAudio()",
+                             "cal.connect()", "m.chooseWorkFolder()", "checkComponents()", ".keyboardShortcut(.defaultAction)",
+                             "if m.step == .permissions { m.refreshPermissions() }", ".trackScreen(\"onboarding\", sub: \"\\(m.step)\")",
+                             "if ![.welcome, .permissions, .done].contains(m.step)", "if m.step != .install {",
+                             "ComponentsChecklist(provider: provider) { m.next() }"],
+        "OnboardingTools.swift": ["g.addAccount()", "auth.connect()", "SignInWindow.show()", "hubspotOpen.toggle()"],
+        "SignInWindow.swift": ["Button(action: m.google)", "Button(action: m.chooseEmail)", "action: m.submitEmail",
+                               "action: m.forgot", "m.restart()", "m.verify()", "action: m.resend", "action: m.sendReset",
+                               "action: m.submitReset", "action: m.submitLink", "action: m.cancelLink",
+                               "action: m.submitTwoFactor", "action: m.toggleRecovery", "Button(action: acct.unlock)",
+                               "Task { await acct.loadMethods() }", "Button(L(\"gate.quit\"), action: quit)",
+                               ".focused($focus, equals: .email)", ".focused($focus, equals: f)", ".focused($focus, equals: .code)",
+                               ".focused($focus, equals: .twoFactor)", "if m.errorField == f, let e = m.error { errorLine(e) }",
+                               ".disabled(m.busy)", ".disabled(m.locked)", "SecureField(\"\", text: text)"],
+        "WhatsNewWindow.swift": ["close(false)", "close(true)", "FeatureRegistry.tryIt(f)", ".trackScreen(\"whats_new\")",
+                                 "doneSteps.insert(\"addons\"); open = nil"],
+        "Setup.swift": ["Task { await model.installMissing() }", "Task { await model.checkAll() }",
+                        ".disabled(model.busy || model.allRequiredOK)", ".keyboardShortcut(.defaultAction)",
+                        "Button(L(\"setup.retry\")) { Task { await model.installMissing() } }"],
+        "ComponentsChecklist.swift": ["Button { install() }", ".disabled(installed || !allowed || submitted || (!compact && !setup.allRequiredOK))"],
+    }
+    for f, items in want.items():
+        src = read(f)
+        for a in items:
+            assert a in src, (f, a)
+        empties = re.findall(r"Button\([^)]*\)\s*\{\s*\}", code(f))
+        assert not empties, (f, empties)
+
+
+# --- acceptance 3: EN and UK fit at the minimum window size (the sizes stay; the pictures show both languages) ---
+
+def test_window_sizes_unchanged():
+    assert ".frame(width: 760, height: 680)" in read("Onboarding.swift")
+    assert ".frame(width: 760, height: 680)" in read("WhatsNewWindow.swift")
+    assert ".frame(width: 640, height: 640)" in read("Setup.swift")
+    assert ".frame(width: 420, alignment: .leading)" in read("SignInWindow.swift")
+    for f in ("Onboarding.swift", "WhatsNewWindow.swift"):
+        assert "w.styleMask.remove(.resizable)" in read(f), f
+
+
+def test_long_texts_wrap_or_scroll_instead_of_clipping():
+    layout = code("ServiceLayout.swift")
+    head = layout[layout.index("struct ServiceHead"):layout.index("struct ServiceCard")]
+    assert head.count(".fixedSize(horizontal: false, vertical: true)") == 2      # the title and the line wrap
+    assert "VStack(alignment: .leading, spacing: 0) { content() }" in (VOLYA / "VolyaService.swift").read_text()   # no extra gaps
+    assert ".fixedSize().frame(minWidth: 100, alignment: .trailing)" in read("ComponentsChecklist.swift")      # a long state word grows
+    onb = code("Onboarding.swift")
+    assert "ScrollView { content.frame(maxWidth: .infinity, alignment: .leading) }" in onb
+    assert "ScrollView {\n                VStack(spacing: 10) { ForEach(items, id: \\.id) { card($0) } }" in code("WhatsNewWindow.swift")
+    for k in set().union(*BEFORE.values()):
+        assert k in EN and k in UK, k
+
+
+# --- acceptance 4: the screenshot QA set (every style, Light and Dark, EN and UK, the windows' own sizes) ---
+
+def test_the_pb9_shot_set():
+    shots = read("SheetShotsPB9.swift")
+    for piece in ('LT_SHEETSHOTS_ONLY"] == "pb9"', "for lang in [\"en\", \"uk\"]", "for style in PNStyle.allCases",
+                  "for t in [\"light\", \"dark\"]", "OnboardingModel.Step.allCases", "OnboardingView(m: m, close: {})",
+                  "SignInView(m: m, quit: {})", "WhatsNewView(items: all", "SetupView(model: SetupWindow.model)",
+                  "pb9-components-failed", "pb9-onb-failed", "x.state = .failed", "NSSize(width: 760, height: 680)",
+                  "NSSize(width: 640, height: 640)", "NSSize(width: 420,"):
+        assert piece in shots, piece
+    for step in ("choose", "email", "create", "password-error", "form-error", "code", "two-factor"):
+        assert '("%s", ' % step in shots, step
+    for k in re.findall(r'"(auth\.err\.[a-zA-Z]+)"', shots):
+        assert k in EN and k in UK, k
+    assert "if Self.pb9 { pb9Queue() }" in read("SheetShots.swift")
+    assert "Self.r3 || Self.pb9 ? []" in read("SheetShots.swift")
+
+
+# --- repo rules ---
+
+def test_no_long_dash_and_american_names():
+    for p in [SRC / "ServiceLayout.swift", VOLYA / "VolyaService.swift", SRC / "SheetShotsPB9.swift", Path(__file__)] + [SRC / f for f in SCREENS]:
+        assert chr(0x2014) not in p.read_text(), p
+    assert "emily@example.com" in read("SheetShotsPB9.swift")

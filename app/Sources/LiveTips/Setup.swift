@@ -444,11 +444,11 @@ struct SetupView: View {
     @State private var showLog = false
 
     // 2026-10-26 (owner): the welcome tour's look: header, one soft card, one big button.
+    // PB-9 (R6): the head of the service windows, the parts as a flat block (a white card in Volya), the button in the style.
     var body: some View {
-        VStack(spacing: 14) {
-            WindowHeader(symbol: "arrow.down.circle", title: L("setup.title"),
-                         subtitle: L("setup.subtitle"))
-            VStack(spacing: 0) {
+        VStack(alignment: .leading, spacing: 14) {
+            ServiceHead(title: L("setup.title"), sub: L("setup.subtitle"))
+            ServiceCard(padding: 6) {
                 ForEach(model.steps) { s in
                     HStack(alignment: .top, spacing: 10) {
                         icon(s.state).frame(width: 18)
@@ -462,7 +462,6 @@ struct SetupView: View {
                     .padding(.vertical, 6)
                 }
             }
-            .ltCard()
             SetupLoader(model: model, showButton: false)
             DisclosureGroup(L("home.week.details"), isExpanded: $showLog) {
                 ScrollViewReader { proxy in
@@ -483,15 +482,23 @@ struct SetupView: View {
                 Text(last).font(PN.Font.caption.monospaced()).foregroundStyle(PN.C.text3).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
             }
             Spacer(minLength: 0)
-            VStack(spacing: 8) {
-                LTPrimaryButton(title: model.allRequiredOK ? L("setup.allInstalled") : (model.busy ? L("setup.installing") : L("setup.installAll")),
-                                symbol: model.allRequiredOK ? "checkmark" : (model.busy ? nil : "arrow.down")) {
-                    Task { await model.installMissing() }
+            ServiceFooter {
+                HStack(spacing: 10) {
+                    Button(L("about.components.check")) { Task { await model.checkAll() } }.buttonStyle(.pnTertiary).foregroundStyle(PN.C.text3)
+                        .disabled(model.busy)
+                    Spacer()
+                    let symbol: String? = model.allRequiredOK ? "checkmark" : (model.busy ? nil : "arrow.down")
+                    Button { Task { await model.installMissing() } } label: {
+                        HStack(spacing: 6) {
+                            if let symbol { Image(systemName: symbol).accessibilityHidden(true) }
+                            Text(model.allRequiredOK ? L("setup.allInstalled") : (model.busy ? L("setup.installing") : L("setup.installAll")))
+                        }
+                        .frame(minWidth: 200)
+                    }
+                    .buttonStyle(.pnPrimary)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(model.busy || model.allRequiredOK)
                 }
-                .keyboardShortcut(.defaultAction)
-                .disabled(model.busy || model.allRequiredOK)
-                Button(L("about.components.check")) { Task { await model.checkAll() } }.buttonStyle(.pnTertiary).foregroundStyle(PN.C.text3)
-                    .disabled(model.busy)
             }
         }
         .padding(.horizontal, 28).padding(.vertical, 22)
@@ -536,14 +543,17 @@ struct SetupLoader: View {
                 Text(L("download.cancelled")).font(PN.Font.caption).foregroundStyle(PN.C.text2)
                 Button(L("setup.retry")) { Task { await model.installMissing() } }.buttonStyle(.pnSecondary)
             } else if !model.busy && !failed.isEmpty {
-                ForEach(failed) { s in
-                    HStack(alignment: .top, spacing: 6) {
-                        Image(systemName: "xmark.circle.fill").foregroundStyle(PN.C.danger).accessibilityHidden(true)
-                        Text(s.title + (s.detail.isEmpty ? "" : ": " + s.detail)).font(PN.Font.caption).foregroundStyle(PN.C.text2)
-                            .lineLimit(compact ? 1 : 3).fixedSize(horizontal: false, vertical: !compact)
+                // PB-9 (R6): what failed sits on the error block of the service windows, Retry with it
+                ServiceProblem {
+                    ForEach(failed) { s in
+                        HStack(alignment: .top, spacing: 6) {
+                            Image(systemName: "xmark.circle.fill").foregroundStyle(PN.C.danger).accessibilityHidden(true)
+                            Text(s.title + (s.detail.isEmpty ? "" : ": " + s.detail)).font(PN.Font.caption).foregroundStyle(PN.C.text2)
+                                .lineLimit(compact ? 1 : 3).fixedSize(horizontal: false, vertical: !compact)
+                        }
                     }
+                    Button(L("setup.retry")) { Task { await model.installMissing() } }.buttonStyle(.pnSecondary)
                 }
-                Button(L("setup.retry")) { Task { await model.installMissing() } }.buttonStyle(.pnSecondary)
             } else if showButton && !model.busy && model.checked && !model.allRequiredOK {
                 Button(L("setup.installAll")) { Task { await model.installMissing() } }.buttonStyle(.pnPrimary)
             }

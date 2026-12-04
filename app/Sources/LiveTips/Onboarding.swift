@@ -121,55 +121,44 @@ struct OnboardingView: View {
     var body: some View {
         Group {
         VStack(spacing: 0) {
-            GeometryReader { g in
-                ZStack(alignment: .leading) {
-                    Rectangle().fill(PN.C.surface2)
-                    Rectangle().fill(PN.C.accentFill).frame(width: g.size.width * m.progress)
-                }
-            }
-            .frame(height: 3)
-            .animation(.easeInOut(duration: 0.25), value: m.step)
-            VStack(spacing: m.step == .install ? 8 : 14) {      // What to install: tighter, so it fits 680
+            // PB-9 (R6): the layout of the service windows (ServiceLayout.swift): the progress line, a left-aligned head
+            // in the style's display face with the step as its meta line, flat blocks, the buttons on a footer rule.
+            ServiceProgress(value: m.progress)
+                .animation(.easeInOut(duration: 0.25), value: m.step)
+            VStack(alignment: .leading, spacing: m.step == .install ? 8 : 14) {      // What to install: tighter, so it fits 680
                 HStack {
                     if ![.welcome, .permissions, .done].contains(m.step) {
                         Button { m.back() } label: { Image(systemName: "arrow.left") }.buttonStyle(.borderless).accessibilityLabel(L("onboarding.back"))
                     } else { Color.clear.frame(width: 16, height: 16) }
                     Spacer()
-                    if m.step != .welcome {
-                        Text(L("onb.stepOf", ["n": "\(m.step.rawValue)", "total": "\(OnboardingModel.Step.allCases.count - 1)"]))
-                            .pnLabel().foregroundStyle(PN.C.text3)
-                    }
-                    Spacer()
                     if m.step != .done { Button(L("onb.later")) { close() }.buttonStyle(.pnTertiary) } else { Color.clear.frame(width: 16, height: 16) }
                 }
                 if m.step == .done {
-                    Image(nsImage: Brand.appIcon).resizable().interpolation(.high).frame(width: 96, height: 96).accessibilityHidden(true)
-                } else if m.step == .install {
-                    EmptyView()                     // What to install is the tallest step: no mark, so it fits 680
+                    Image(nsImage: Brand.appIcon).resizable().interpolation(.high).frame(width: 64, height: 64).accessibilityHidden(true)
                 } else if let logo = logo {
                     IconTile(symbol: "sparkles", image: logo)
-                } else {
-                    PacenoteSymbol(height: 44)      // the brand symbol above each step's title
                 }
-                Text(title).font(PN.sys(.title.weight(.semibold), 22, .bold)).multilineTextAlignment(.center).foregroundStyle(PN.C.text)
-                Text(subtitle).font(PN.sys(.body, 13)).foregroundStyle(PN.C.text2).multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 560)
+                ServiceHead(meta: m.step == .welcome ? "" : L("onb.stepOf", ["n": "\(m.step.rawValue)", "total": "\(OnboardingModel.Step.allCases.count - 1)"]),
+                            title: title, sub: subtitle)
                 if m.step == .folder {      // smoke 15.11: What to install scrolls too, so a long language never clips the header
-                    content.frame(maxWidth: 620)
+                    content.frame(maxWidth: .infinity, alignment: .leading)
                 } else {
-                    ScrollView { content.frame(maxWidth: 620) }.scrollBounceBehavior(.basedOnSize)
+                    ScrollView { content.frame(maxWidth: .infinity, alignment: .leading) }.scrollBounceBehavior(.basedOnSize)
                 }
                 Spacer(minLength: 0)
-                HStack(spacing: 10) {
-                    if m.step == .done {
-                        Button(L("onb.done.home")) { finish(); (NSApp.delegate as? AppDelegate)?.openHome() }.buttonStyle(.pnSecondary)
+                ServiceFooter {
+                    HStack(spacing: 10) {
+                        Spacer()
+                        if m.step == .done {
+                            Button(L("onb.done.home")) { finish(); (NSApp.delegate as? AppDelegate)?.openHome() }.buttonStyle(.pnSecondary)
+                        }
+                        if m.step != .install {          // What to install has its own "Install N and continue"
+                            Button { primary() } label: { Text(primaryLabel).frame(minWidth: 200) }
+                                .buttonStyle(.pnPrimary).keyboardShortcut(.defaultAction)
+                        }
                     }
-                    if m.step != .install {          // What to install has its own "Install N and continue"
-                        Button { primary() } label: { Text(primaryLabel).frame(minWidth: 200) }
-                            .buttonStyle(.pnPrimary).keyboardShortcut(.defaultAction)
-                    }
+                    installFooter
                 }
-                installFooter
             }
             .padding(.horizontal, 32).padding(.vertical, 16)
         }
@@ -202,16 +191,17 @@ struct OnboardingView: View {
         } else if m.step == .welcome {
             Text(L("onb.changeLater")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
         } else if setup.pythonMissing && !setup.busy {
-            // 0.8.7 (L3.5): without Python nothing else installs; say how to get it
-            HStack(alignment: .top, spacing: 8) {
-                Image(systemName: "exclamationmark.triangle").foregroundStyle(PN.C.onMe)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(L("setup.python.missing")).font(PN.Font.caption.weight(.semibold)).foregroundStyle(PN.C.text)
-                    PythonInstallHint()
-                    Button(L("about.components.check")) { checkComponents() }.buttonStyle(.pnTertiary)
+            // 0.8.7 (L3.5): without Python nothing else installs; say how to get it. PB-9: on the error block.
+            ServiceProblem {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle").foregroundStyle(PN.C.onMe)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L("setup.python.missing")).font(PN.Font.caption.weight(.semibold)).foregroundStyle(PN.C.text)
+                        PythonInstallHint()
+                        Button(L("about.components.check")) { checkComponents() }.buttonStyle(.pnTertiary)
+                    }
                 }
             }
-            .frame(maxWidth: 520, alignment: .leading)
         } else if failed || setup.busy {
             // 0.24.1 (F1): the one loader (part, MB, percent, time left; what failed with Retry)
             HStack(alignment: .top, spacing: 8) {
@@ -272,16 +262,16 @@ struct OnboardingView: View {
                 // 2026-10-29 (owner): while the beta is not notarized, say why macOS asked for "Open Anyway" and that an
                 // update may ask again. Shown only when this copy is not notarized.
                 if sig.kind == .developer || sig.kind == .unsigned {
-                    HStack(alignment: .top, spacing: 10) {
-                        Image(systemName: "checkmark.shield").foregroundStyle(PN.C.onMe)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(L("onboarding.unsigned.title")).font(PN.Font.body.weight(.semibold))
-                            Text(L("onboarding.unsigned.body")).font(PN.Font.caption).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
+                    ServiceCard(section: false) {
+                        HStack(alignment: .top, spacing: 10) {
+                            Image(systemName: "checkmark.shield").foregroundStyle(PN.C.onMe)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(L("onboarding.unsigned.title")).font(PN.Font.body.weight(.semibold))
+                                Text(L("onboarding.unsigned.body")).font(PN.Font.caption).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
+                            }
+                            Spacer(minLength: 0)
                         }
-                        Spacer(minLength: 0)
                     }
-                    .padding(12)
-                    .background(PN.C.onMe.opacity(0.10), in: RoundedRectangle(cornerRadius: PN.Radius.m))
                 }
             }
             .onAppear { sig.check() }
@@ -324,14 +314,15 @@ struct OnboardingView: View {
             }
         case .folder:
             VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Image(systemName: "folder").foregroundStyle(PN.C.text3)
-                    Text(settings.config.workRoot.isEmpty ? L("onboarding.folder.none") : settings.config.workRoot).lineLimit(1).truncationMode(.middle)
-                    Spacer()
-                    Button(settings.config.workRoot.isEmpty ? L("onboarding.folder.choose") : L("onboarding.folder.change")) { m.chooseWorkFolder() }
-                        .buttonStyle(.pnSecondary)
+                ServiceCard(section: false) {
+                    HStack {
+                        Image(systemName: "folder").foregroundStyle(PN.C.text3)
+                        Text(settings.config.workRoot.isEmpty ? L("onboarding.folder.none") : settings.config.workRoot).lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                        Button(settings.config.workRoot.isEmpty ? L("onboarding.folder.choose") : L("onboarding.folder.change")) { m.chooseWorkFolder() }
+                            .buttonStyle(.pnSecondary)
+                    }
                 }
-                .padding(12).background(PN.C.surface, in: RoundedRectangle(cornerRadius: PN.Radius.m))
                 let cands = settings.folderCandidates
                 if !cands.isEmpty {
                     Text(L("onboarding.folder.workspaces")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
@@ -381,7 +372,7 @@ struct OnboardingView: View {
             OnboardingToolsStep(settings: settings)
         case .done:
             VStack(spacing: 10) {
-                VStack(spacing: 0) {
+                ServiceCard(padding: 0) {
                     HStack(spacing: 10) {
                         Image(nsImage: Brand.menuBarImage(recording: false))
                             .padding(6).background(RoundedRectangle(cornerRadius: PN.r(6)).fill(PN.C.surface2))
@@ -396,8 +387,6 @@ struct OnboardingView: View {
                     Divider()
                     OnboardingTelemetryRow().padding(.vertical, 10)          // 0.10.1 (A6, D15): on by default, said here with the switch
                 }
-                .padding(.horizontal, 16)
-                .background(PN.C.surface, in: RoundedRectangle(cornerRadius: PN.Radius.m))
                 Text(L("onb.done.practice")).font(PN.Font.caption).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -419,7 +408,7 @@ struct OnboardingView: View {
             DisclosureGroup(L("onb.claude.haveKey"), isExpanded: $keyOpen) {
             HStack {
                 SecureField("", text: $m.apiKey, prompt: Text(settings.isSet(.claudeAPIKey) ? L("onboarding.claude.saved") : "sk-ant-…"))
-                    .textFieldStyle(.roundedBorder)
+                    .serviceField()      // PB-9 (R6): the field frame of the service windows
                 Button(L("common.save")) { m.saveKey() }.buttonStyle(.pnSecondary).disabled(m.apiKey.isEmpty)
             }
             keyState(settings.keyState[.claudeAPIKey], fallback: m.keyNote)
@@ -437,16 +426,17 @@ struct OnboardingView: View {
     }
 
     func beat(_ symbol: String, _ id: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Image(systemName: symbol).font(PN.sys(18)).foregroundStyle(PN.C.accent).accessibilityHidden(true)
-            Text(L("onb.beat.\(id).when")).pnLabel().foregroundStyle(PN.C.text3).padding(.top, 4)
-            Text(L("onb.beat.\(id).head")).pnSection().foregroundStyle(PN.C.text)
-            Text(L("onb.beat.\(id).body", ["help": HotKeys.shared.combo(.help).display])).font(PN.Font.caption).foregroundStyle(PN.C.text2)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
+        ServiceCard(padding: 14) {
+            VStack(alignment: .leading, spacing: 4) {
+                Image(systemName: symbol).font(PN.sys(18)).foregroundStyle(PN.C.accent).accessibilityHidden(true)
+                Text(L("onb.beat.\(id).when")).pnLabel().foregroundStyle(PN.C.text3).padding(.top, 4)
+                Text(L("onb.beat.\(id).head")).pnSection().foregroundStyle(PN.C.text)
+                Text(L("onb.beat.\(id).body", ["help": HotKeys.shared.combo(.help).display])).font(PN.Font.caption).foregroundStyle(PN.C.text2)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, minHeight: 130, alignment: .topLeading)
         }
-        .padding(16).frame(maxWidth: .infinity, minHeight: 150, alignment: .topLeading)
-        .background(PN.C.surface, in: RoundedRectangle(cornerRadius: PN.r(14)))
         .accessibilityElement(children: .combine)
     }
 
@@ -504,17 +494,18 @@ struct OnboardingView: View {
     }
 
     func permissionRow(_ icon: String, _ t: String, ok: Bool, button: String, note: String = "", action: @escaping () -> Void) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: icon).frame(width: 22).foregroundStyle(PN.C.accent)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(t).foregroundStyle(PN.C.text)
-                if !note.isEmpty { Text(note).font(PN.Font.caption).foregroundStyle(PN.C.text3) }
+        ServiceCard(section: false) {      // PB-9 (R6): a row of the list under a rule (a white card in Volya)
+            HStack(spacing: 12) {
+                Image(systemName: icon).frame(width: 22).foregroundStyle(PN.C.accent)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(t).foregroundStyle(PN.C.text)
+                    if !note.isEmpty { Text(note).font(PN.Font.caption).foregroundStyle(PN.C.text3) }
+                }
+                Spacer()
+                if ok { Image(systemName: "checkmark").foregroundStyle(PN.C.turn).accessibilityLabel(L("common.works")) }
+                else { Button(button, action: action).buttonStyle(.pnSecondary) }
             }
-            Spacer()
-            if ok { Image(systemName: "checkmark").foregroundStyle(PN.C.turn).accessibilityLabel(L("common.works")) }
-            else { Button(button, action: action).buttonStyle(.pnSecondary) }
         }
-        .padding(12).background(PN.C.surface, in: RoundedRectangle(cornerRadius: PN.Radius.m))
     }
 
     @ViewBuilder func keyState(_ s: KeyState?, fallback: String) -> some View {
@@ -550,6 +541,10 @@ struct OnboardingAIChain: View {
     }
 
     var body: some View {
+        ServiceCard(padding: 14) { chain }      // PB-9 (R6): a flat block (a white card in Volya)
+    }
+
+    var chain: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(L("onb.chain.title")).pnSection().foregroundStyle(PN.C.text)
             Text(L("onb.chain.sub")).font(PN.Font.caption).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true)
@@ -569,8 +564,7 @@ struct OnboardingAIChain: View {
             }
             Text(L("onb.chain.foot")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
         }
-        .padding(16).frame(maxWidth: .infinity, alignment: .leading)
-        .background(PN.C.surface, in: RoundedRectangle(cornerRadius: PN.Radius.m))
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -603,7 +597,7 @@ struct OnboardingCallsStep: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            VStack(spacing: 0) {
+            ServiceCard(padding: 0) {      // PB-9 (R6): a flat block (a white card in Volya)
                 row(L("onb.calls.sheet"), sheetMode.wrappedValue == "quick" ? L("onb.calls.sheet.quick") : L("onb.calls.sheet.expert")) {
                     PNSegmented(selection: sheetMode, options: [("quick", L("sheet.ui.quick")), ("expert", L("sheet.ui.expert"))])
                 }
@@ -639,8 +633,6 @@ struct OnboardingCallsStep: View {
                 }
                 .padding(.vertical, 12)
             }
-            .padding(.horizontal, 16)
-            .background(PN.C.surface, in: RoundedRectangle(cornerRadius: PN.Radius.m))
             Text(L("onb.calls.foot")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
         }
     }

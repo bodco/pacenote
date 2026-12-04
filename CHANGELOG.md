@@ -5,6 +5,19 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Onboarding and the service windows laid out like the rest of the app (PB-9, layouts R6).** The onboarding steps
+  (permissions included), the sign-in window, the What's new window after an update, the Components window and the
+  What to install list now use the current layouts in every style, Light and Dark. Roadbook, Classic and
+  Broadsheet: a left-aligned head in the style's display face with the step or version as its meta line, flat blocks
+  under a rule instead of rounded grey cards, square framed fields with mono labels when signing in, the buttons on a
+  rule at the bottom, and an error that belongs to no field (an install that failed, no Python, a refused sign-in, the
+  server out of reach) on a tinted block with a bar in the danger colour. Volya: white cards, the rounded progress bar,
+  rounded fields, a Volya title and the states in What to install as chips with their word. Same steps, texts, checks, buttons
+  and window sizes; dialogs drawn by macOS are unchanged, and Settings > Components and Settings > Help > What's new
+  keep the Settings layout. The `d3-onb-*` and `d3-whatsnew` sheet pictures and the onboarding pictures of the app gate
+  change once. For the design pass and the screenshot QA before the release,
+  `LT_SHEETSHOTS_ONLY=pb9 LiveTips --render-sheet-shots <out>` draws these windows in all four styles, Light and Dark,
+  English and Ukrainian. Test: `tools/tests/test_service_layouts_pb9.py`.
 - **A fixed demo state for the native screenshots (PB-2, release tooling).** `--shots` and `--render-sheet-shots` now
   use a frozen clock (Wednesday 18 Nov 2026 10:25 local time, also inside the tips page), draw live timers and brand
   animations as a still frame, show a fixed component and permission state instead of probing this Mac, start from
