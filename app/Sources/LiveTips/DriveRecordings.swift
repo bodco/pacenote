@@ -111,9 +111,12 @@ final class DriveRecordings: ObservableObject {
         guard checking.insert(t).inserted else { return }
         Task {
             // PB-6 T4b: a call whose files were deleted is never uploaded again (also after a Put Back): it leaves the
-            // queue, so it is not tried at every launch, and the call page's button says why
-            guard await CallWriteGate.auto(file: t, place: nil, what: "drive") else {
-                checking.remove(t); dequeue(t)
+            // queue, so it is not tried at every launch, and the call page's button says why. An unreadable ledger
+            // keeps (or puts) the call in the queue: the next launch tries again (fix round 1, spec 4.3: block, not drop)
+            let d = await CallWriteGate.autoDecision(file: t, place: nil, what: "drive")
+            guard d.allows else {
+                checking.remove(t)
+                if CallDeleteGate.retriesLater(d) { enqueue(t) } else { dequeue(t) }
                 if !auto { CallEngine.shared.notify(L("call.delete.notSent", ["place": CallWriteGate.to(nil)]), level: .error) }
                 return
             }

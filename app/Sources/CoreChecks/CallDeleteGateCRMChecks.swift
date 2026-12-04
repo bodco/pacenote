@@ -35,6 +35,12 @@ func callDeleteGateCRMPB6() async {
     expect(CallDeleteGate.decide(led, key: "k-hub", place: nil) == .allow, "PB-6 T4b: a HubSpot delete does not stop the Drive copy")
     expect(CallDeleteGate.decide(led, key: "k-none", place: nil) == .allow, "PB-6 T4b: a call not in the ledger goes to Drive")
     expect(CallDeleteGate.decide(nil, key: "k-none", place: nil) == .unreadable, "PB-6 T4b: an unreadable ledger stops the Drive copy too")
+    // fix round 1: a refused Drive upload leaves the queue only when the call was deleted; an unreadable ledger keeps
+    // (or puts) it in the queue, so the next launch tries again instead of dropping it for good
+    expect(!CallDeleteGate.retriesLater(.callDeleted), "PB-6 T4b r1: a deleted call leaves the Drive queue")
+    expect(CallDeleteGate.retriesLater(.unreadable), "PB-6 T4b r1: an unreadable ledger keeps the call in the Drive queue")
+    expect(CallDeleteGate.retriesLater(CallDeleteGate.decide(nil, key: "k-none", place: nil)), "PB-6 T4b r1: a damaged ledger is retried later")
+    expect(!CallDeleteGate.retriesLater(CallDeleteGate.decide(led, key: "k-local", place: nil)), "PB-6 T4b r1: the default delete drops the Drive retry")
     typealias S = DeleteManualStep
     expect(CallDeleteGate.manualStep(.allow, writesPlace: true) == S.go, "PB-6 T4b: manual, allowed: go")
     expect(CallDeleteGate.manualStep(.deleted(at), writesPlace: true) == S.ask(at), "PB-6 T4b: manual, place deleted: ask Send it again")
@@ -220,13 +226,18 @@ func callDeleteGateCRMWritersPB6() {
     // the Drive upload: the recording parts and the transcript copy, automatic or the call page's button
     let drive = read(app, "DriveRecordings.swift")
     let up = body(drive, "func upload(transcript t: String, auto: Bool = false)")
-    expect(before(up, "CallWriteGate.auto(file: t, place: nil", "uploadParts("), "PB-6 T4b: the recording upload asks the gate first")
-    expect(up.contains("dequeue(t)") && up.contains("call.delete.notSent"), "PB-6 T4b: a refused upload leaves the queue and the button says why")
+    expect(before(up, "CallWriteGate.autoDecision(file: t, place: nil", "uploadParts("), "PB-6 T4b: the recording upload asks the gate first")
+    expect(up.contains("if CallDeleteGate.retriesLater(d) { enqueue(t) } else { dequeue(t) }") && up.contains("call.delete.notSent"),
+           "PB-6 T4b r1: a refused upload leaves the queue only for a deleted call (an unreadable ledger keeps it) and the button says why")
     let tr = body(drive, "func syncTranscript(_ t: String, create: Bool)")
     expect(before(tr, "CallWriteGate.auto(file: t, place: nil", "sendTranscript("), "PB-6 T4b: the transcript copy asks the gate first")
     let ren = body(drive, "func renamed(file t: String, title: String)")
     expect(before(ren, "CallWriteGate.auto(file: t, place: nil", "renameParts("), "PB-6 T4b: the rename of the Drive copies asks the gate first")
     expect(body(read(app, "CRMFlow.swift"), "    func applyNow() {").contains("guard !busy else { return }"), "PB-6 T4b: a second Apply while the gate answers starts nothing")
+    expect(!flow.contains("(cause as? CRMError)?.code == CRMCallSync.deletedCode ") && flow.contains("CRMCallSync.isRefusal(cause)"),
+           "PB-6 T4b r1: Update HubSpot tells a refusal by code and scope, not by a 423 HubSpot could send")
+    expect(CRMCallSync.isRefusal(CRMError(code: CRMCallSync.deletedCode, message: "x", scope: CRMCallSync.deletedScope))
+           && !CRMCallSync.isRefusal(CRMError(code: 423, message: "Locked", scope: "")), "PB-6 T4b r1: a HubSpot 423 is not a refusal")
 
     // only the Send it again answers lift a place
     let lifting = names(app).filter { read(app, $0).contains("CallDeleteGate.liftNow(") }
@@ -249,7 +260,7 @@ func callDeleteGateCRMMainThreadPB6() {
     let tree = MainThreadCallGraph.sources(root: src)
     let decls = MainThreadCallGraph.index(sources: tree)
     func label(_ d: MainThreadCallGraph.Decl) -> String { (d.owner.isEmpty ? "" : d.owner + ".") + d.name }
-    let entries: Set<String> = ["CallWriteGate.decision", "CallWriteGate.auto", "CallWriteGate.manual", "CallWriteGate.lift"]
+    let entries: Set<String> = ["CallWriteGate.decision", "CallWriteGate.auto", "CallWriteGate.autoDecision", "CallWriteGate.manual", "CallWriteGate.lift"]
     for name in entries {
         expect(decls.contains { label($0) == name && !$0.nested }, "PB-6 T4b: the guard indexes \(name)")
     }

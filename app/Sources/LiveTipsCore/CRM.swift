@@ -155,6 +155,10 @@ public enum CRMCallSync {
     public static let notAllowedCode = 0
     /// PB-6 T4b: thrown when the deleted-call ledger refused the write when its turn came; nothing was sent.
     public static let deletedCode = 423, deletedScope = "deleted"
+    /// The ledger's refusal, told by code and scope together (HubSpot itself may answer 423).
+    public static func isRefusal(_ e: Error?) -> Bool {
+        (e as? CRMError).map { $0.code == deletedCode && $0.scope == deletedScope } ?? false
+    }
 
     /// PB-6 T4b: the gate's answer at the turn; anything but `allow` stops the write before any request.
     static func checkGate(_ gate: () async -> DeleteGateDecision) async throws {

@@ -55,6 +55,10 @@ public enum CallDeleteGate {
         }
     }
 
+    /// PB-6 T4b (fix round 1): a refused automatic copy (the Drive upload queue) is tried again later only when the
+    /// ledger could not be read; a deleted call leaves the queue for good. Spec 4.3: block, never drop.
+    public static func retriesLater(_ d: DeleteGateDecision) -> Bool { d == .unreadable }
+
     /// Reads the ledger and decides. Off the main thread only (it reads a file): on the main thread it answers
     /// `unreadable`, so a caller that breaks the rule blocks instead of writing. The app calls it on `DeleteStore.queue`.
     public static func checkNow(key: String, place: DeletePlace?, dir: URL) -> DeleteGateDecision {

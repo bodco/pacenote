@@ -18,9 +18,14 @@ enum CallWriteGate {
 
     /// Automatic writers: true only when the ledger allows the write; any other answer is one log line, nothing sent.
     nonisolated static func auto(file: String, place: DeletePlace?, what: String) async -> Bool {
+        await autoDecision(file: file, place: place, what: what).allows
+    }
+
+    /// The same check with the answer itself, for a writer that acts on why it was refused (the Drive queue).
+    nonisolated static func autoDecision(file: String, place: DeletePlace?, what: String) async -> DeleteGateDecision {
         let d = await decision(file: file, place: place)
         if !d.allows { AppLog.app("\(what): not sent (\(reason(d, place))) call=\(AppLog.stem(file))") }
-        return d.allows
+        return d
     }
 
     /// Manual writers (Retry, Allow, Apply, Upload): a place deleted on a date asks "Send it again?" and only Yes lifts

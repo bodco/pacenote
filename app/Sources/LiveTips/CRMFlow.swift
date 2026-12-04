@@ -631,7 +631,7 @@ struct CRMUpdateView: View {
                 let cause = (error as? CRMCallDeal.Partial)?.cause ?? error
                 let mismatch = (cause as? CRMError)?.code == CRMPortal.mismatchCode
                 needsRelink = mismatch && retryPortal == nil
-                let deleted = (cause as? CRMError)?.code == CRMCallSync.deletedCode     // PB-6 T4b: refused in its turn
+                let deleted = CRMCallSync.isRefusal(cause)     // PB-6 T4b: refused in its turn
                 status = mismatch ? (retryPortal == nil ? L("crm.relink.needed") : L("crm.log.otherPortal"))
                     : deleted ? L("call.delete.notSent", ["place": "HubSpot"]) : ((error as? CRMError)?.message ?? error.localizedDescription)
                 // a portal mismatch sent nothing for its row (Relink, not Retry, is the way on, so no failed line), but
