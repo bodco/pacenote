@@ -20,7 +20,7 @@ PUBLIC_HOSTS = {"fonts.googleapis.com", "fonts.gstatic.com", "github.com", "www.
 # what the generator reads and writes, relative to the repo (copied into a scratch repo for the drift and bump tests)
 GEN_FILES = ["scripts/gen-theme.py", "scripts/gen_web_theme.py", "design/themes/_themes.js",
              "design/themes/themes.volya.js", "design/themes/_web.js", "design/themes/_shared.js", "design/themes/_classic.js",
-             "design/themes/web/theme.css",
+             "design/themes/web/theme.css", "design/themes/web/pacenote-theme-tokens.v1.json",
              "design/themes/web/webtheme_tokens.py", "Packages/PacenoteDesign/VERSION",
              "Packages/PacenoteDesign/themes.lock", "Packages/PacenoteDesign/CHANGELOG.md",
              "Packages/PacenoteDesign/Sources/PacenoteDesign/PNTheme+Tokens.swift", "app/Resources/tips/tokens.css"]
@@ -77,6 +77,7 @@ DRIFTS = {
     "Packages/PacenoteDesign/Sources/PacenoteDesign/PNTheme+Tokens.swift": lambda s: s.replace("0xFFD60A", "0xFFD60B", 1),
     "design/themes/web/theme.css": lambda s: s.replace("#FFD60A", "#FFD60B", 1),
     "design/themes/web/webtheme_tokens.py": lambda s: s.replace('"#1C1A17"', '"#1C1A18"', 1),
+    "design/themes/web/pacenote-theme-tokens.v1.json": lambda s: s.replace('"#1C1A17"', '"#1C1A18"', 1),
     "app/Resources/tips/tokens.css": _drift_tokens_css,
     "Packages/PacenoteDesign/themes.lock": _flip_last_hex_digit,
 }

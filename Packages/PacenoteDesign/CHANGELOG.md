@@ -20,6 +20,11 @@ with a new version here: `scripts/gen-theme.py` refuses to write a changed sourc
   follow `surface2`, `bg` and `ink2`; new `--pn-focus`, `--pn-accent-edge` and `--pn-r-chip` (not used yet). Roadbook and
   Broadsheet do not change. The console shows it once the server builds from these files (a later task of PB-160).
   The canvas boards include `_classic.js` before `_web.js` (`design/boards/build.py`), so they draw the same Classic.
+- New output: `design/themes/web/pacenote-theme-tokens.v1.json` (schema 1), written by the same run as the other outputs
+  and covered by `--check`. Six themes (Roadbook, Broadsheet, Classic, each Light and Dark), 30 colours under readable
+  public names, fonts as `family` and `stack` per role plus `uppercaseLabels`, radii `button`, `card`, `chip`, `field`,
+  the spacing scale, and `schema`, `version`, `sourceSha256`. Deterministic bytes. It only ever grows: keys are never
+  removed or renamed (the key snapshot `tools/tests/fixtures/theme-tokens-keys-v1.txt` enforces it). No Volya, no weights.
 
 ## 1.0.0
 

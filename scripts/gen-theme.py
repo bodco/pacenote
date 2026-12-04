@@ -17,6 +17,8 @@ Writes:
                                               shared-role variables of :root, light and both dark forms, from _classic.js)
   design/themes/web/theme.css                 the web console theme (scripts/gen_web_theme.py)
   design/themes/web/webtheme_tokens.py        the same palettes as a dict, plus the email skin
+  design/themes/web/pacenote-theme-tokens.v1.json   the theme data for client apps that are not Swift (PB-160, schema 1: six
+                                              themes, readable key names, fonts, radii, spacing; it only ever grows)
   Packages/PacenoteDesign/themes.lock         the package version and the hash of the source it was built from
 
 A changed source needs a new package version: the generator stops when the source hash differs from themes.lock while
@@ -36,6 +38,7 @@ Usage:  python3 scripts/gen-theme.py [--check]
   --check  exit 1 when a generated file differs from what is on disk (CI, the ship checklist, tools/tests)
 """
 import hashlib
+import json
 import re
 import sys
 from pathlib import Path
@@ -53,6 +56,7 @@ CLASSIC_SRC = THEMES_DIR / "_classic.js"
 PACKAGE = REPO / "Packages" / "PacenoteDesign"
 SWIFT_OUT = PACKAGE / "Sources" / "PacenoteDesign" / "PNTheme+Tokens.swift"
 LOCK = PACKAGE / "themes.lock"
+JSON_OUT = THEMES_DIR / "web" / "pacenote-theme-tokens.v1.json"
 CSS_OUT = REPO / "app" / "Resources" / "tips" / "tokens.css"
 BEGIN, END = "/* BEGIN GENERATED THEMES (scripts/gen-theme.py, do not edit) */", "/* END GENERATED THEMES */"
 # Classic's shared-role variables (PB-160): written before the themes block, because :root[data-theme="dark"] and
@@ -340,6 +344,52 @@ def css_block(style, mode, t):
     return f'[data-style="{style}"][data-theme="{mode}"]{{\n' + "\n".join(v) + "\n}"
 
 
+# The public names of the JSON (spec 3.3, approved by the owner 04.12, frozen by the additive-only rule): source key ->
+# public key. The source's short keys are never public. This is the one place the mapping lives.
+JSON_COLORS = (("bg", "background"), ("surface", "surface"), ("surface2", "surfaceAlt"), ("frame", "frame"), ("ink", "text"),
+               ("ink2", "textSecondary"), ("ink3", "textTertiary"), ("rule", "line"), ("edge", "edge"),
+               ("hlBg", "highlightBackground"), ("ruleStrong", "lineStrong"), ("field", "fieldBorder"), ("focus", "focus"),
+               ("accent", "accent"), ("onAccent", "onAccent"), ("actEdge", "accentEdge"), ("link", "link"),
+               ("markBg", "markBackground"), ("markFg", "markForeground"), ("markDot", "markDot"), ("ready", "success"),
+               ("readyText", "successText"), ("notready", "warning"), ("notreadyText", "warningText"),
+               ("nrBg", "warningPlate"), ("rec", "recording"), ("recText", "recordingText"), ("answer", "answer"),
+               ("docs", "docs"), ("hlFg", "highlightForeground"))
+JSON_RADII = (("rButton", "button"), ("rCard", "card"), ("rChip", "chip"), ("rField", "field"))
+JSON_THEMES = (("roadbook", "rbL", "rbD"), ("broadsheet", "bsL", "bsD"), ("classic", "CLASSIC_L", "CLASSIC_D"))
+JSON_SCHEMA = 1
+
+
+def json_color(t, k):
+    """'#RRGGBB' upper case, or 'transparent' for a colour the theme does not set (nil in the app); anything else (an
+    alpha colour) is not in schema 1 and stops the generator."""
+    v = t.get(k, "transparent")
+    if not v or v == "transparent":
+        return "transparent"
+    assert re.fullmatch(r"#[0-9A-Fa-f]{6}", v), f"{k}: {v} is not a colour schema 1 can publish"
+    return v.upper()
+
+
+def json_theme(t, stacks):
+    """One theme and mode of the JSON. Radii go through tok(), so a changed default of NEW_DEFAULTS moves the JSON."""
+    def face(k):
+        family = t[k].split(",")[0].strip()
+        return {"family": family, "stack": stacks[family]}
+
+    return {"color": {pub: json_color(t, src) for src, pub in JSON_COLORS},
+            "font": {"display": face("fD"), "text": face("fT"), "mono": face("fM"), "uppercaseLabels": t["caps"] == "uppercase"},
+            "radius": {pub: int(tok(t, src)) for src, pub in JSON_RADII}}
+
+
+def json_text(version, sha, c, classic, shared) -> str:
+    """pacenote-theme-tokens.v1.json (spec 3.3): sorted keys, two-space indent, LF, ASCII, trailing newline, no timestamp."""
+    pal = dict(c, CLASSIC_L=classic["CLASSIC_L"], CLASSIC_D=classic["CLASSIC_D"])
+    themes = {name: {"light": json_theme(pal[light], shared["FONT_STACK"]), "dark": json_theme(pal[dark], shared["FONT_STACK"])}
+              for name, light, dark in JSON_THEMES}
+    doc = {"schema": JSON_SCHEMA, "version": version, "sourceSha256": sha, "themes": themes,
+           "spacing": {str(i): v for i, v in enumerate(shared["SPACE"], 1)}}
+    return json.dumps(doc, indent=2, sort_keys=True) + "\n"
+
+
 def source_hash(paths) -> str:
     """sha256 over the theme source files, in a fixed order (names included, so a renamed file counts)."""
     h = hashlib.sha256()
@@ -384,7 +434,8 @@ def main():
              "", "import SwiftUI", "", "extension PNTheme {"]
     swift += [swift_theme(n, s, d, c[k]) + "\n" for n, s, d, k in sets]
     swift.append("}\n")
-    scale = gen_web_theme.parse_shared(SHARED_SRC.read_text())["SPACE"]
+    shared = gen_web_theme.parse_shared(SHARED_SRC.read_text())
+    scale = shared["SPACE"]
     swift.append(swift_space(scale))
     classic = parse_js(CLASSIC_SRC.read_text())
     swift.append("// Classic from design/themes/_classic.js (PB-160).\nextension PNTheme {")
@@ -414,7 +465,8 @@ def main():
     version = (PACKAGE / "VERSION").read_text().strip()
     sha = source_hash([THEMES_SRC, VOLYA_SRC, WEB_SRC, SHARED_SRC, CLASSIC_SRC])
     lock_cur = LOCK.read_text() if LOCK.exists() else ""
-    files = [(SWIFT_OUT, swift_text), (CSS_OUT, css_new), (LOCK, lock_text(version, sha))] + list(web.items())
+    json_out = json_text(version, sha, c, classic, shared)
+    files = [(SWIFT_OUT, swift_text), (CSS_OUT, css_new), (LOCK, lock_text(version, sha)), (JSON_OUT, json_out)] + list(web.items())
 
     if check:
         stale = [str(p.relative_to(REPO)) for p, new in files if not p.exists() or p.read_text() != new]
