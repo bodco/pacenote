@@ -7,6 +7,8 @@ Scope: onboarding, sign-in, What's new and the Components window moved to the cu
 - Gate screenshots: **not found**. `private/team/shots/` has no folder for PB-9 (no `pb9` set, no `diff/` folders), and this session could not browse outside the worktree. The pixels were therefore not judged.
 - Diff checked instead (`git diff main...HEAD`, Swift files only).
 
+Re-checked 2026-12-04 after fix round 1 (24b3e1b): `~/code/Bodco/Pacenote/private/team/shots/` is outside this session's allowed directories and a glob for `pb9*` PNGs in the worktree and team folders finds nothing. Still no pixels to judge.
+
 ## Owner UI rules, checked on the diff
 
 | Rule | Result |
