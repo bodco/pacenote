@@ -38,7 +38,7 @@ struct AIUsageView: View {
     }
 
     private var connected: [String] {
-        let s = SecretStore(service: Bundle.main.bundleIdentifier ?? "io.github.example.livetips")
+        let s = SecretStore(service: BuildVariant.appBundleID)
         return AIUsage.providers.filter { p in
             s.has(p == "claude" ? .claudeAPIKey : p == "openai" ? .openaiAPIKey : .geminiAPIKey)     // presence only
         }

@@ -274,8 +274,9 @@ struct SignInView: View {
         }
         if let n = acct.notice { Text(n).font(PN.Font.caption).foregroundStyle(PN.C.text2).fixedSize(horizontal: false, vertical: true) }
         HStack {
-            Link(L("account.privacy"), destination: URL(string: "https://pacenote.bodco.pm/privacy/")!)
-            Link(L("account.terms"), destination: URL(string: "https://pacenote.bodco.pm/terms/")!)
+            // PB-23: the links of this build variant, hidden when it has none
+            if let u = BuildVariant.link(BuildVariant.current.privacy) { Link(L("account.privacy"), destination: u) }
+            if let u = BuildVariant.link(BuildVariant.current.terms) { Link(L("account.terms"), destination: u) }
             Spacer()
             Button(L("gate.quit"), action: quit).buttonStyle(.pnTertiary)
         }

@@ -81,7 +81,8 @@ import LiveTipsCore
         var s = Telemetry.ensured(load(), now: Date())
         if s.since.isEmpty { s.since = Telemetry.day(Date()) }
         save(s)
-        guard let w = Telemetry.due(s, now: Date()), let worker = URL(string: Telemetry.workerEndpoint) else { return }
+        guard let w = Telemetry.due(s, now: Date()) else { return }
+        let worker = BuildVariant.link(Telemetry.workerEndpoint)   // PB-23: nil in a variant without a Worker
         let b = batch(from: w.from, to: w.to, state: s)
         let n = (b["events"] as? [Any])?.count ?? 0
         guard let body = try? JSONSerialization.data(withJSONObject: b) else { return }
@@ -101,7 +102,7 @@ import LiveTipsCore
             case .sent: break
             case .later: return
             case .tryWorker:
-                guard Telemetry.sent(workerStatus: await post(worker)) else { return }
+                guard let worker, Telemetry.sent(workerStatus: await post(worker)) else { return }
                 to = "worker"
             }
             var s2 = load()

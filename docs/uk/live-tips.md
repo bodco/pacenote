@@ -1268,7 +1268,8 @@ judge.send_scores`), Pacenote отримуватиме лише оцінки у 
   модель мовлення, модель локального AI; разом приблизно 2.5 ГБ), з галочкою біля кожного
   кроку. Пароль адміністратора не потрібен.
 - Налаштування, проєкти і локальні дані застосунку лежать у `~/Library/Application Support/LiveTips` для
-  стандартної збірки (`io.github.example.livetips` або порожній bundle id). Паралельна збірка з іншим bundle id
+  стандартної збірки (`io.github.example.livetips`, будь-який bundle id, що закінчується на `.livetips`, або порожній).
+  Паралельна збірка з іншим bundle id
   тримає власну папку `~/Library/Application Support/LiveTips-<остання частина id>` (наприклад,
   `io.github.bodco.pacenote` використовує `LiveTips-pacenote`), а `LT_SUPPORT_DIR` досі має пріоритет. Наявні
   папки використовуються як є; на диску нічого не переноситься і не видаляється.
@@ -2021,8 +2022,23 @@ End call? це панель, кнопки якої ніколи не черво�
 стилю починають зі стилю збірки, і саме біля нього в Settings > General > Appearance стоїть позначка "типовий". Один раз
 після оновлення до 0.28.0 конфіг на Roadbook переходить на стиль збірки, якщо це не Roadbook; стиль, обраний після
 цього (зокрема знову Roadbook), лишається. Mode (Same as the Mac, Light, Dark) не змінюється ніколи. Для розробників:
-`buildtools/bundle.sh` записує `PNDefaultStyle` в Info.plist зі змінної середовища `PACENOTE_DEFAULT_STYLE`
-(`roadbook`, `broadsheet` або `volya`); без неї, а також у `swift run`, це Broadsheet.
+`buildtools/bundle.sh` записує `PNDefaultStyle` в Info.plist з `defaultStyle` варіанта збірки
+(`app/variants/<id>.json`, PB-23); змінна середовища `PACENOTE_DEFAULT_STYLE` (`roadbook`, `broadsheet` або `volya`)
+досі має перевагу. У `swift run` це Broadsheet.
+
+**Варіанти збірки (PB-23).** Один код збирає Pacenote і Volya. Варіант - це один файл у `app/variants`: назва
+застосунку, bundle id, знак на іконці (форма і кольори), стиль за замовчуванням, сервер, консоль, посилання на сайт,
+privacy і terms, репозиторій коду (About: GitHub, License, ручна перевірка оновлень), стрічка оновлень, запасна
+адреса телеметрії і ключ entitlements. `buildtools/bundle.sh <version>
+<build> [identity] [variant]` збирає обраний варіант (за замовчуванням `pacenote`); варіант, відмінний від Pacenote,
+кладеться в окрему теку, тож обидва застосунки можна зібрати один за одним. Застосунок читає свої адреси з Info.plist
+(`PNVariant`); порожня адреса ховає посилання або вимикає функцію, і застосунок ніколи не бере адресу іншого варіанта.
+Перед підписом збірка зупиняється, якщо в застосунку є хост, ключ або bundle id іншого варіанта, або застосунок
+називає себе назвою іншого варіанта в Info.plist чи `InfoPlist.strings` (поля, перелічені у `shared` варіанта,
+дозволені). Варіант може мати власні назву і bundle id; тоді його налаштування і записи в Keychain окремі від
+Pacenote. Збірка Volya має свій сервер, консоль, стрічку оновлень і ключ entitlements; поки її
+адреси сайту, privacy і terms не задані, вона не показує цих посилань, не шле телеметрію на запасну адресу, а Confirm in
+Google відкриває файл у браузері.
 
 **Settings.** Сайдбар має чотири групи: You (Account, General), Calls (Projects, Meeting Sheet, Call recording,
 Transcription), Connections (Integrations, AI) і More (Modules, Components, Usage, Help, About). З 0.25 кожна

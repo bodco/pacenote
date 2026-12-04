@@ -148,12 +148,12 @@ final class PrepRunner: ObservableObject {
     private var checking = false
 
     /// 0.9.0: an OpenAI key is in Keychain (presence only, no prompt).
-    var hasOpenAIKey: Bool { SecretStore(service: Bundle.main.bundleIdentifier ?? "io.github.example.livetips").has(.openaiAPIKey) }
+    var hasOpenAIKey: Bool { SecretStore(service: BuildVariant.appBundleID).has(.openaiAPIKey) }
     /// 0.9.3: a Gemini key is in Keychain (presence only, no prompt).
-    var hasGeminiKey: Bool { SecretStore(service: Bundle.main.bundleIdentifier ?? "io.github.example.livetips").has(.geminiAPIKey) }
+    var hasGeminiKey: Bool { SecretStore(service: BuildVariant.appBundleID).has(.geminiAPIKey) }
 
     var hasAPIKey: Bool {
-        let store = SecretStore(service: Bundle.main.bundleIdentifier ?? "io.github.example.livetips")
+        let store = SecretStore(service: BuildVariant.appBundleID)
         return store.has(.claudeAPIKey)     // 0.8.7.1: presence only, no Keychain prompt
     }
 
@@ -680,7 +680,7 @@ final class PrepRunner: ObservableObject {
         // Passed to the child only, never written or logged.
         env.removeValue(forKey: "ANTHROPIC_API_KEY")      // account mode: Claude Code's own sign-in
         env.removeValue(forKey: "ANTHROPIC_CUSTOM_HEADERS")
-        let store = SecretStore(service: Bundle.main.bundleIdentifier ?? "io.github.example.livetips")
+        let store = SecretStore(service: BuildVariant.appBundleID)
         if useAPI, let key = store.get(.claudeAPIKey), !key.isEmpty {
             env["ANTHROPIC_API_KEY"] = key
             if let ws = store.get(.claudeWorkspaceID), !ws.isEmpty { env["ANTHROPIC_CUSTOM_HEADERS"] = "anthropic-workspace-id: " + ws }

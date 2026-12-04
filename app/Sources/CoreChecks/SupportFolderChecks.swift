@@ -52,7 +52,7 @@ func supportFolderPB155() {
         expect(text.contains("Application Support/{folder}") && !text.contains("Application Support/LiveTips"),
                "PB-155: set.settingsSaveAutomaticallyAnd (\(lang)) uses {folder} placeholder instead of hardcoded LiveTips")
         let renderedOwn = text.replacingOccurrences(of: "{folder}", with: SupportFolder.name(bundleID: "io.github.bodco.pacenote"))
-        let renderedDefault = text.replacingOccurrences(of: "{folder}", with: SupportFolder.name(bundleID: SupportFolder.defaultBundleID))
+        let renderedDefault = text.replacingOccurrences(of: "{folder}", with: SupportFolder.name(bundleID: "io.github.example.livetips"))
         let hasExactFolder: (String, String) -> Bool = { rendered, folder in
             guard let r = rendered.range(of: "Application Support/\(folder)") else { return false }
             if r.upperBound == rendered.endIndex { return true }
@@ -72,7 +72,7 @@ func supportFolderPB155() {
     reg.projects = [withMemory, Project(name: "Globex", slug: "globex", root: "/w/Globex")]
     let workState = "/Users/example/work/Tools/LiveTips/state/ai-routes.json"
     for (bundleID, expectedFolder) in [("io.github.bodco.pacenote", "LiveTips-pacenote"),
-                                       (SupportFolder.defaultBundleID, "LiveTips")] {
+                                       ("io.github.example.livetips", "LiveTips")] {
         let support = SupportFolder.url(applicationSupport: base, bundleID: bundleID, envDir: nil).path
         var scOn: [String: Any] = ["variant": "app"]
         if let ev = EvidenceLive.sidecarBlock(flagOn: true, registry: reg, root: "/w/Northpoint") {

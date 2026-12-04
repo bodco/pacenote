@@ -35,7 +35,7 @@ final class ModelCatalogStore: ObservableObject {
     func refresh(_ p: ModelCatalog.Provider, force: Bool = false) {
         if status[p] == .loading { return }
         if !force, let t = fetchedAt[p], ModelCatalog.isFresh(fetchedAt: t) { return }
-        let service = Bundle.main.bundleIdentifier ?? "io.github.example.livetips"
+        let service = BuildVariant.appBundleID
         status[p] = .loading
         Task {
             let creds = await Task.detached(priority: .utility) { Self.credentials(p, service: service) }.value

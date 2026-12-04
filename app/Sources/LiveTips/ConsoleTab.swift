@@ -1,4 +1,4 @@
-// 0.17.0 (server 0.8.0, plan 2026-11-16 item 4): the Console tab. The web console (pacenote-admin.bodco.pm) inside a
+// 0.17.0 (server 0.8.0, plan 2026-11-16 item 4): the Console tab. The web console (the variant's console host) inside a
 // WKWebView, no separate UI in the app. Shown only to someone who runs something in an organization (owner, admin,
 // C-level, team lead; contract 6) or to Pacenote staff.
 //

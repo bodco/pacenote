@@ -179,7 +179,7 @@ final class CRMService: ObservableObject {
     enum State: Equatable { case idle, testing, ok(String), failed(String) }
     @Published var state: State = .idle
     @Published var unverifiedScopes: [String] = []     // H6: probes of the last check that failed for another reason than 403
-    var store: SecretStore { SecretStore(service: Bundle.main.bundleIdentifier ?? "io.github.example.livetips") }
+    var store: SecretStore { SecretStore(service: BuildVariant.appBundleID) }
 
     var connected: Bool { store.has(.hubspotKey) }     // 0.8.7.1: presence only, no Keychain prompt
 

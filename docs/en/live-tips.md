@@ -1258,7 +1258,7 @@ What it does:
   the speech model, the local AI model; about 2.5 GB in total) with a tick next to each step.
   Nothing needs an administrator password.
 - Settings, projects and local app data live in `~/Library/Application Support/LiveTips` for the standard
-  build (`io.github.example.livetips` or an empty bundle id). A side-by-side build with another bundle id keeps
+  build (`io.github.example.livetips`, any bundle id ending in `.livetips`, or an empty one). A side-by-side build with another bundle id keeps
   its own folder `~/Library/Application Support/LiveTips-<last part of the id>` (for example
   `io.github.bodco.pacenote` uses `LiveTips-pacenote`), and `LT_SUPPORT_DIR` still overrides it. Existing folders
   are kept as is; nothing is moved or deleted on disk.
@@ -1999,8 +1999,23 @@ build may pick its own default style (Roadbook, Broadsheet or Volya). A fresh in
 on the build's style, and that card carries the default tag in Settings > General > Appearance. Once, after the update to
 0.28.0, a config on Roadbook moves to the build's style when that is not Roadbook; a style picked after that (Roadbook
 again too) is kept. The Mode (Same as the Mac, Light, Dark) never changes. For developers: `buildtools/bundle.sh` writes
-`PNDefaultStyle` into Info.plist from the `PACENOTE_DEFAULT_STYLE` environment variable (`roadbook`, `broadsheet` or
-`volya`); without it, and in `swift run`, it is Broadsheet.
+`PNDefaultStyle` into Info.plist from the build variant's `defaultStyle` (`app/variants/<id>.json`, PB-23); the
+`PACENOTE_DEFAULT_STYLE` environment variable (`roadbook`, `broadsheet` or `volya`) still overrides it. In `swift run`
+it is Broadsheet.
+
+**Build variants (PB-23).** One code base builds Pacenote and Volya. A variant is one file in `app/variants`: the app
+name, the bundle id, the icon mark (shape and colors), the default style, the server, the console, the website,
+privacy and terms links, the source repository (About: GitHub, License, the manual update check), the update feed,
+the telemetry fallback and the entitlements key. `buildtools/bundle.sh
+<version> <build> [identity] [variant]` builds the chosen variant (`pacenote` by default); a variant other than
+Pacenote goes to its own folder, so both apps can be built one after the other. The app reads its addresses from
+Info.plist (`PNVariant`); an empty address hides that link or turns that feature off, and the app never falls back to
+another variant's address. Before signing, the build stops when the app holds another variant's host, key or bundle id,
+or names itself with another variant's name in Info.plist or `InfoPlist.strings` (fields a variant lists in `shared`
+are allowed). A variant can have its own name and bundle id; its settings and Keychain items then stay apart from
+Pacenote's. The Volya build has its own server, console, update feed and
+entitlements key; until its website, privacy and terms addresses are set it shows no such links, sends no telemetry to
+the fallback endpoint, and Confirm in Google opens the file in the browser.
 
 **Windows and navigation.** Pacenote windows never join a tab group. The call page, a series, a transcript and
 Statistics open inside Home; Back (or Command-[) returns. The follow-up email is a tab of the call page (0.25).

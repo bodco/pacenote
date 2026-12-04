@@ -78,7 +78,7 @@ final class PacenoteAccount: ObservableObject {
     @Published var unlockProblem: String?
     static let sessionChanged = Notification.Name("PacenoteSessionChanged")
     var base: URL { PacenoteServer.baseURL(override: UserDefaults.standard.string(forKey: "pacenoteServerURL")) }
-    var store: SecretStore { SecretStore(service: Bundle.main.bundleIdentifier ?? "io.github.example.livetips") }
+    var store: SecretStore { SecretStore(service: BuildVariant.appBundleID) }
 
     private var access: (token: String, expires: Date)?
     /// One refresh at a time: the server rotates the refresh token, and a second request with the old one would make

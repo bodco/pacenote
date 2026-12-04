@@ -94,7 +94,7 @@ events:
 telemetry:                               # 0.9.4 (owner): Help improve Pacenote
   setting: shareUsage                    # Settings > General > Privacy, on by default since 0.10.1 (D15), also once for updates
                                          # (said at the next launch); needs usageLog on, a usage log turned off keeps it off
-  endpoint: https://pacenote-telemetry.neymet-bogdan.workers.dev/v1/batch   # app/telemetry (Cloudflare Worker + D1)
+  endpoint: the build variant's urls.telemetry   # PB-23: app/variants/<id>.json; app/telemetry (Cloudflare Worker + D1)
   when: once a week (checked at launch and every 6 hours), complete days only, never days before it was turned on
   what: the lines of this usage log, each re-checked against events above; the time becomes the day
   header: schema 1, install (a random id made on this Mac when sharing is turned on, kept until it is turned off, to tell users apart; no accounts yet), app_version, rules_version, ui_lang, routes per job
