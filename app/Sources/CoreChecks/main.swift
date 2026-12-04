@@ -673,6 +673,14 @@ func settings087() {
     let e = try? JSONDecoder().decode(AppConfig.self, from: Data(old.utf8))
     expect(e?.notionMeetingsDB == "z" && e?.notionMigrationNote == "all", "an old config migrates silently on load")
     expect(AppConfig().models.tip.contains("haiku"), "Haiku is the default tip model")
+    // PB-126-A: a fresh install writes the after-call notes with Sonnet; an explicit Opus choice survives save and load
+    expect(AppConfig().models.analysis.contains("sonnet"), "PB-126: Sonnet is the default after-call model: \(AppConfig().models.analysis)")
+    let freshCfg = try? JSONDecoder().decode(AppConfig.self, from: Data("{}".utf8))
+    expect(freshCfg?.models.analysis == AppConfig().models.analysis, "PB-126: a config without models reads the default after-call model")
+    let opusId = AppConfig.fallbackModels.first { $0.contains("opus") } ?? ""
+    var opusCfg = AppConfig(); opusCfg.models.analysis = opusId
+    let opusBack = (try? JSONEncoder().encode(opusCfg)).flatMap { try? JSONDecoder().decode(AppConfig.self, from: $0) }
+    expect(!opusId.isEmpty && opusBack?.models.analysis == opusId, "PB-126: an explicit Opus choice for the after-call notes is kept")
     expect(AppConfig().salesWebSearch && AppConfig().usageLog && !AppConfig().crm.transcriptInNote, "0.8.7 defaults")
     // a project saved before 0.8.7 (no new keys) still decodes
     let pj = #"{"name":"Orbit","slug":"orbit","root":"/tmp/orbit"}"#

@@ -13,7 +13,7 @@ public struct AppConfig: Codable, Equatable {
     public struct Models: Codable, Equatable {
         public var classify = "claude-haiku-5-5"
         public var tip = "claude-haiku-5-5"      // 0.8.7: Haiku for live tips (owner, 29.10: fast and cheap enough; Sonnet if tips run late)
-        public var analysis = "claude-opus-5-5"
+        public var analysis = "claude-sonnet-5-5"   // PB-126-A (owner, 04.12): Sonnet for the after-call notes; Opus stays a choice in Settings
         public init() {}
     }
     public struct Budget: Codable, Equatable {
