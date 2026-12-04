@@ -4927,6 +4927,8 @@
  "call.delete.sendAgain": "This call was deleted from {place} on {date}. Send it again?",
  "call.delete.sendAgainYes": "Send again",
  "call.delete.notSent": "Not sent to {place}: this call is deleted or its deletion is not finished.",
+ "call.delete.place.serverFrom": "the Pacenote server",
+ "call.delete.place.serverTo": "the Pacenote server",
  "call.outlang.followUpFailed": "The follow-up was not written again: {why}",
  "call.outlang.notionFailed": "The Notion page was not rewritten: {why}",
  "call.outlang.notionNoNotes": "The Notion page was not rewritten: the call has no meeting notes yet. Make meeting notes first.",

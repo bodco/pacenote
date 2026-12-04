@@ -141,6 +141,7 @@ enum CRMCallLogger {
                       attempt: CRMSyncLog.Attempt = CRMSyncLog.Attempt()) async throws -> CRMCallResult {
         try await CRMCallSync.log(entry, connector: c, fallback: CRMSyncLog.retryTarget(bound: bound, target(link)),
                                   allowed: allowed, checked: attempt.record,
+                                  gate: { await CallWriteGate.decision(file: base, place: .hubspot) },     // PB-6 T4b
                                   load: { CRMLink.load(base: base).map { CRMSyncLog.retryTarget(bound: bound, target($0)) } },
                                   save: { id in var d = CRMLink.load(base: base) ?? link; d.callId = id; d.save(base: base) })
     }
@@ -196,6 +197,9 @@ enum CRMCallLogger {
         l = keyed(base: base, l)     // H3: before the people write, so it queues with an open window's Apply and Relink
         var saved = true
         if source == "auto" {
+            // PB-6 T4b: a call whose files were deleted gets nothing in HubSpot by itself, people included (the Call
+            // itself is checked against its own HubSpot place inside its turn)
+            guard await CallWriteGate.auto(file: file, place: nil, what: "hubspot auto") else { return ("", saved) }
             let cfg = SettingsWindow.model.config.crm
             if cfg.autoCreateContacts || cfg.autoCreateCompanies || (cfg.autoCreateLeads && cfg.proposeLeads) {
                 // before the Call, so it gets them; nothing is created into another portal's link (the Call below checks
@@ -226,6 +230,10 @@ enum CRMCallLogger {
             return ("", saved)
         } catch let e as CRMError where e.code == CRMCallSync.notAllowedCode && e.scope == "auto" {
             return ("", saved)       // the switch was turned off while the write waited: nothing sent, nothing logged
+        } catch let e as CRMError where e.code == CRMCallSync.deletedCode && e.scope == CRMCallSync.deletedScope {
+            // PB-6 T4b: the call is deleted from HubSpot (or being deleted): nothing sent, no failed line to retry
+            AppLog.app("hubspot: Call not written (\(source): deleted) call=\(AppLog.stem(file))")
+            return (source == "auto" ? "" : L("call.delete.notSent", ["place": "HubSpot"]), saved)
         } catch let e as CRMError where bound != nil && e.code == CRMPortal.mismatchCode {
             return (L("crm.log.otherPortal"), saved)     // Retry for another portal: nothing sent, the line stays as it is
         } catch {
@@ -524,6 +532,14 @@ struct CRMUpdateView: View {
     }
 
     func apply() {
+        // PB-6 T4b: a Call deleted from HubSpot asks "Send it again?" first (only Yes lifts it); a call whose files were
+        // deleted gets nothing. The other rows are not stopped by the Call's own place (extras are T9).
+        let callOn = plan?.rows.first(where: { $0.id == "call" })?.on == true
+        CallWriteGate.manual(file: file, place: .hubspot, writesPlace: callOn, origin: .window) { applyNow() }
+    }
+
+    func applyNow() {
+        guard !busy else { return }      // PB-6 T4b: the gate answers later than the click; a second click waits for none
         guard var p = plan, var l = link, let c = crm.connector(), dm.ready(for: l.dealId) else { return }
         l = CRMCallLogger.keyed(base: base, l); link = l      // H3: one queue key with Auto and Relink, before any write
         let dealFields = dm.fields(for: l.dealId)      // H4: ticked suggestions and a stage of the deal's own pipeline; evidence is never part of it
@@ -615,7 +631,9 @@ struct CRMUpdateView: View {
                 let cause = (error as? CRMCallDeal.Partial)?.cause ?? error
                 let mismatch = (cause as? CRMError)?.code == CRMPortal.mismatchCode
                 needsRelink = mismatch && retryPortal == nil
-                status = mismatch ? (retryPortal == nil ? L("crm.relink.needed") : L("crm.log.otherPortal")) : ((error as? CRMError)?.message ?? error.localizedDescription)
+                let deleted = (cause as? CRMError)?.code == CRMCallSync.deletedCode     // PB-6 T4b: refused in its turn
+                status = mismatch ? (retryPortal == nil ? L("crm.relink.needed") : L("crm.log.otherPortal"))
+                    : deleted ? L("call.delete.notSent", ["place": "HubSpot"]) : ((error as? CRMError)?.message ?? error.localizedDescription)
                 // a portal mismatch sent nothing for its row (Relink, not Retry, is the way on, so no failed line), but
                 // rows written before it (a note before a Call relinked meanwhile) still get their lines (fix round 9)
                 if !mismatch || !done.isEmpty {

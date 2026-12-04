@@ -173,7 +173,11 @@ final class HubSpotTasks: ObservableObject {
     /// HubSpot task, once. When Notion tasks are set up too, only when the PM chose HubSpot for new tasks.
     func afterCall(file: String) {
         let dest = destination
-        Task { await flow.afterCall(file: file, folder: CallLayout.liveFolder(of: file), destination: dest, draft: draft) }
+        Task {
+            // PB-6 T4b: a call whose files were deleted makes no tasks by itself (the tasks' own ledger mark comes in T9)
+            guard await CallWriteGate.auto(file: file, place: nil, what: "hubspot tasks") else { return }
+            await flow.afterCall(file: file, folder: CallLayout.liveFolder(of: file), destination: dest, draft: draft)
+        }
     }
 
     // MARK: the call window

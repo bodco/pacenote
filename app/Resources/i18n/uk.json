@@ -4927,6 +4927,8 @@
  "call.delete.sendAgain": "Цей дзвінок видалено з {place} {date}. Надіслати його знову?",
  "call.delete.sendAgainYes": "Надіслати знову",
  "call.delete.notSent": "Не надіслано в {place}: цей дзвінок видалено або його видалення ще не завершено.",
+ "call.delete.place.serverFrom": "сервера Pacenote",
+ "call.delete.place.serverTo": "сервер Pacenote",
  "call.outlang.followUpFailed": "Лист не переписано: {why}",
  "call.outlang.notionFailed": "Сторінку Notion не переписано: {why}",
  "call.outlang.notionNoNotes": "Сторінку Notion не переписано: у дзвінка ще немає нотаток зустрічі. Спершу зроби нотатки зустрічі.",

@@ -3,7 +3,8 @@ import Foundation
 // PB-6 "Delete a call everywhere", T4a: the gate every automatic or manual writer asks before it writes a call's copy
 // to a place (spec docs/specs/PB-6-delete-call-everywhere.md, 4.3 "Where the check sits" and "Lifting").
 // The decision is pure and the same for every place; the app's Notion writers ask it through `NotionWriteGate`
-// (T4a), the HubSpot, server and Drive writers through their own choke points (T4b).
+// (T4a), the HubSpot, server and Drive writers through `CallWriteGate` at their choke points (T4b): the Call write
+// inside its `CRMCallQueue` turn, `CallSyncService.sync` and `run`, the Drive recording and transcript uploads.
 
 /// What a writer may do with a call's copy in a place.
 public enum DeleteGateDecision: Equatable, Sendable {
@@ -23,19 +24,40 @@ public enum DeleteGateDecision: Equatable, Sendable {
     public var allows: Bool { self == .allow }
 }
 
+/// PB-6 T4b: what a manual writer (a click of the PM) does with the gate's answer.
+public enum DeleteManualStep: Equatable, Sendable {
+    case go
+    /// Ask "This call was deleted from {place} on {date}. Send it again?"; only Yes lifts the place.
+    case ask(Date)
+    /// Not sent, and the PM is told so.
+    case refuse
+}
+
 public enum CallDeleteGate {
-    /// The one decision. `ledger` nil means it could not be read.
-    public static func decide(_ ledger: DeletedCallLedger?, key: String, place: DeletePlace) -> DeleteGateDecision {
+    /// The one decision. `ledger` nil means it could not be read. `place` nil is a copy that has no place of its own in
+    /// the ledger (the Google Drive upload, D3; the HubSpot tasks after a call until T9): only a `local` row blocks it.
+    public static func decide(_ ledger: DeletedCallLedger?, key: String, place: DeletePlace?) -> DeleteGateDecision {
         guard let ledger else { return .unreadable }
         guard let row = ledger.row(key) else { return .allow }
         if place != .local, row.mark(.local) != nil { return .callDeleted }
-        guard let m = row.mark(place) else { return .allow }
+        guard let place, let m = row.mark(place) else { return .allow }
         return m.state == .deleted ? .deleted(m.at) : .pending
+    }
+
+    /// PB-6 T4b: a manual write. `writesPlace` false is a write that does not touch the place's own copy (Apply in
+    /// Update HubSpot without the Call row): a deleted or pending place does not stop it, a deleted call does.
+    public static func manualStep(_ d: DeleteGateDecision, writesPlace: Bool) -> DeleteManualStep {
+        switch d {
+        case .allow: return .go
+        case .deleted(let at): return writesPlace ? .ask(at) : .go
+        case .pending: return writesPlace ? .refuse : .go
+        case .callDeleted, .unreadable: return .refuse
+        }
     }
 
     /// Reads the ledger and decides. Off the main thread only (it reads a file): on the main thread it answers
     /// `unreadable`, so a caller that breaks the rule blocks instead of writing. The app calls it on `DeleteStore.queue`.
-    public static func checkNow(key: String, place: DeletePlace, dir: URL) -> DeleteGateDecision {
+    public static func checkNow(key: String, place: DeletePlace?, dir: URL) -> DeleteGateDecision {
         if Thread.isMainThread { return .unreadable }
         return decide(DeleteStore.readLedger(dir: dir), key: key, place: place)
     }

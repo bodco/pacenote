@@ -153,6 +153,15 @@ public struct CRMCallTarget: Equatable {
 public enum CRMCallSync {
     /// H6: thrown when the Auto switch was turned off while the write waited for its turn; nothing was sent.
     public static let notAllowedCode = 0
+    /// PB-6 T4b: thrown when the deleted-call ledger refused the write when its turn came; nothing was sent.
+    public static let deletedCode = 423, deletedScope = "deleted"
+
+    /// PB-6 T4b: the gate's answer at the turn; anything but `allow` stops the write before any request.
+    static func checkGate(_ gate: () async -> DeleteGateDecision) async throws {
+        guard await gate().allows else {
+            throw CRMError(code: deletedCode, message: "This call is deleted from HubSpot or its deletion is not finished. Nothing was sent.", scope: deletedScope)
+        }
+    }
 
     /// One write of a call's Call: in turn per call key (Relink of the call takes the same turns), the portal checked,
     /// the stored id and the associations read when the turn comes. The new id is stored only if the link still names
@@ -161,11 +170,16 @@ public enum CRMCallSync {
     /// goes away while HubSpot answers is a change, so nothing is stored.
     /// H6: `allowed` is asked when the turn comes (Auto rechecks its switch); `checked` hears the portal the write is
     /// checked against, once the link passed, so the sync line names it (never the link read after the request).
+    /// PB-6 T4b: `gate` is the deleted-call ledger's answer for the call (the app passes the one of the call's stem; the
+    /// queue key is the HubSpot call key, not the ledger's). It is asked when the turn comes, so a delete that started
+    /// while this write waited stops it; a refusal throws `deletedCode` and sends nothing.
     public static func log(_ entry: CRMCallLog, connector c: CRMConnector, queue: CRMCallQueue = .shared, fallback: CRMCallTarget,
                            allowed: @escaping () async -> Bool = { true }, checked: @escaping (String) -> Void = { _ in },
+                           gate: @escaping () async -> DeleteGateDecision = { .allow },
                            load: @escaping () -> CRMCallTarget?, save: @escaping (String) -> Void) async throws -> CRMCallResult {
         try await queue.run(entry.key) {
             guard await allowed() else { throw CRMError(code: notAllowedCode, message: "", scope: "auto") }
+            try await checkGate(gate)
             let stored = load()
             let t = stored ?? fallback
             // the entry (participants' names) was made from the fallback link: it goes only to that link's portal

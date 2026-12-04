@@ -399,6 +399,9 @@ final class CallSyncService: ObservableObject {
         Task {
             let exists = await Task.detached(priority: .utility) { FileManager.default.fileExists(atPath: t) }.value
             guard exists else { running.remove(t); syncAgain.remove(t); return }
+            // PB-6 T4b: a call deleted from the server, or whose files were deleted, is never sent again by itself
+            // (its state file may be in the Trash and never got `removed`); Retry asks "Send it again?" first
+            guard await CallWriteGate.auto(file: t, place: .server, what: "sync") else { running.remove(t); syncAgain.remove(t); return }
             let path = CallSync.statePath(transcript: t)
             let before = await Task.detached(priority: .utility) { CallSync.State.load(path) }.value
             let t0 = Date()
@@ -460,6 +463,8 @@ final class CallSyncService: ObservableObject {
     /// sync (CallSync.commit), so a toggle made during the network waits is kept. Returns true when such a toggle
     /// came, so the call is sent again with it.
     private func run(_ t: String, project p: Project) async -> Bool {
+        // PB-6 T4b: asked again here, right before the push (a deletion may have started while `sync` waited)
+        guard await CallWriteGate.auto(file: t, place: .server, what: "sync") else { return false }
         let path = CallSync.statePath(transcript: t)
         // PB-164 (fix round 4): a state there but not readable now is never replaced by a blank one: nothing is sent
         var st: CallSync.State

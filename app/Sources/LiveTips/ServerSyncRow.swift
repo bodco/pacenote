@@ -14,9 +14,10 @@ struct ServerSyncRow: View {
             PageStatusLine(key: L("sync.line.key"), kind: warn(s) ? .notReady : ok(s) ? .ready : .neutral, value: text(s)) {
                 switch s {
                 case .failed, .waiting:
-                    Button(L("sync.page.retry")) { sync.sync(file) }.buttonStyle(.pnRow)
+                    // PB-6 T4b: a call deleted from the server asks "Send it again?" first; only Yes lifts it
+                    Button(L("sync.page.retry")) { CallWriteGate.manual(file: file, place: .server, origin: .window) { sync.sync(file) } }.buttonStyle(.pnRow)
                 case .skipped:
-                    PageLineLink(L("sync.call.allow")) { sync.setSkip(false, transcript: file) }
+                    PageLineLink(L("sync.call.allow")) { CallWriteGate.manual(file: file, place: .server, origin: .window) { sync.setSkip(false, transcript: file) } }
                 case .synced:
                     PageLineLink(L("sync.call.skip")) { sync.setSkip(true, transcript: file) }
                 default:

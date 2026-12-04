@@ -128,10 +128,13 @@ struct CRMSyncLogView: View {
     /// of the failed line (CRMSyncLog.retryPortal), checked when the write goes out.
     func retry(_ e: CRMSyncEntry) {
         if e.object == "calls" {
-            busy = true; line = L("crm.writing")
-            Task {
-                let r = await CRMCallLogger.run(file, source: "retry", portal: e.portal)
-                line = CRMSyncRecorder.status(r.line.isEmpty ? L("crm.updated", ["crm": "HubSpot"]) : r.line, saved: r.saved); busy = false
+            // PB-6 T4b: a Call deleted from HubSpot asks "Send it again?" first; only Yes lifts it
+            CallWriteGate.manual(file: file, place: .hubspot, origin: .window) {
+                busy = true; line = L("crm.writing")
+                Task {
+                    let r = await CRMCallLogger.run(file, source: "retry", portal: e.portal)
+                    line = CRMSyncRecorder.status(r.line.isEmpty ? L("crm.updated", ["crm": "HubSpot"]) : r.line, saved: r.saved); busy = false
+                }
             }
         } else {
             let row = ["notes": "note", "deals": "deal", "tasks": "task", "meetings": "meeting", "emails": "email"][e.object]

@@ -178,7 +178,8 @@ func callDeleteGateWritersPB6() {
            && engine.contains("NotionWriteGate.manual(file: file, origin: .window) { [weak self] in self?.writeToNotion(file: file) }"),
            "PB-6 T4a: both Retry buttons of a failed page write ask the gate")
     let lifting = names.filter { read($0).contains("CallDeleteGate.liftNow(") }
-    expect(lifting == ["NotionWriteGate.swift"], "PB-6 T4a: only the Send it again answer lifts a place: \(lifting)")
+    // T4b adds the HubSpot and server answer (CallWriteGate), checked in CallDeleteGateCRMChecks
+    expect(lifting == ["CallWriteGate.swift", "NotionWriteGate.swift"], "PB-6 T4a: only the Send it again answer lifts a place: \(lifting)")
     let gate = read("NotionWriteGate.swift")
     expect(gate.contains("fileprivate init(key: String)"), "PB-6 T4a: only the gate makes a pass")
 

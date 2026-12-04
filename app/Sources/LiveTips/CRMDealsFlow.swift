@@ -31,6 +31,7 @@ extension CRMCallLogger {
                               attempt: CRMSyncLog.Attempt = CRMSyncLog.Attempt()) async throws -> CRMCallDeal.Move {
         try await CRMCallDeal.write(entry, connector: c, fallback: (CRMSyncLog.retryTarget(bound: bound, target(link)), link.callDealId),
                                     allowed: allowed, checked: attempt.record,
+                                    gate: { await CallWriteGate.decision(file: base, place: .hubspot) },     // PB-6 T4b
                                     load: { CRMLink.load(base: base).map { (CRMSyncLog.retryTarget(bound: bound, target($0)), $0.callDealId) } },
                                     save: { id, managed in var d = CRMLink.load(base: base) ?? link; d.callId = id; d.callDealId = managed; d.save(base: base) })
     }
