@@ -23,10 +23,10 @@ Today (server repo working tree as read in this step; git history was not read, 
 |---|---|
 | Nightly dump | `backup.sh`, timer 03:15 UTC (random delay up to 10 min): `pg_dump -Fc` piped to `age -r $PN_BACKUP_AGE_RECIPIENT`, file `pacenote-<UTC>.dump.age`, refuses files under 1 KB, local copies older than 30 days deleted |
 | Off-server copy | Hook only: if `PN_BACKUP_TARGET` is set, `rsync --delete` mirrors the folder to a Storage Box over SSH port 23. By the script's own comment it is not set yet (decision 15.11.2026, reminder 15.12), so **no copy leaves the server today**; the server `.env` itself was not read |
-| Private key | One age identity, on the owner's Mac only (the server cannot read its own backups). One copy. Called "the only copy" in `restore_test_from_mac.py` |
+| Private key | One age identity, kept in the owner's secrets folder (per the `backup.sh` header comment; the ADR describes that folder as cloud-synced); the server cannot read its own backups. One logical copy (plus whatever the cloud sync holds). Called "the only copy" in `restore_test_from_mac.py` |
 | Restore test | `restore_test_from_mac.py`: streams the newest **local** dump from the server to the Mac, decrypts it, streams the plain dump into a throwaway Postgres container **on the API server** (`--network none`), prints "restored N users, N orgs, N calls" next to the live counts. Manual, not scheduled |
 | Marker and alert | `last-ok` timestamp file in the backup folder; the 15-minute health job (`health.py`, service `backup`) turns its age into ok, warning or alarm and posts to the Slack webhook (`PN_HEALTH_SLACK_WEBHOOK`) |
-| Pre-migration dump | `server-deploy.sh` writes a **plain** `pre-<tag>.dump` (mode 600, 10 kept) on the server disk |
+| Pre-migration dump | `server-deploy.sh:60-62` writes a **plain** `pre-<tag>.dump` (mode 600) on the server disk and keeps the newest 10 **by count, with no age limit**. With rare releases a dump can stay for months, so today the "removed from backups within 30 days" promise (ADR 12.1, PRIVACY) can be exceeded |
 | Objects | None. The server has no bucket yet; SX3 adds `pn-prod-content`, `pn-prod-media`, `pn-prod-backup` |
 | `PN_MASTER_KEY` | In the server `.env` and in the owner's secrets file. No offline copy. ADR risk table: loss = loss of all content on the server |
 
@@ -40,11 +40,13 @@ What is wrong for the switch release, in order of severity:
    either one is unrecoverable loss of customer content, and the ADR's old mitigation ("the data still lives on the Macs")
    no longer holds in mode M2.
 4. Nothing protects the objects at all.
+5. Plaintext pre-migration dumps are kept by count only, so they can outlive the 30-day deletion promise (section 6).
 
 The spec is split in two stages so the first one does not wait for SX3 build:
 
-- **Stage A (can start now, independent of SX3):** off-server dump copy, immutability, manifest, second age recipient, key
-  copies, monitoring, restore test of Postgres only, rebuild drill.
+- **Stage A (can start now, independent of SX3):** 29-day age prune of nightly and `pre-*.dump` files on the server,
+  off-server dump copy, immutability, manifest, second age recipient, key copies, monitoring, restore test of Postgres only,
+  rebuild drill.
 - **Stage B (with the SX3 build, before the switch release):** bucket copy in the second location (already designed in SX3
   2.2, referenced here, not redesigned), restore test extended with objects.
 
@@ -59,11 +61,11 @@ The release gate is the checklist in section 10.
 | Bucket `pn-prod-content` (text, archives, project files) | yes (stage B) | `pn-prod-backup`, second location | nightly incremental copy, SX3 2.2 | objects are already ciphertext (app-side AES-256-GCM) |
 | Bucket `pn-prod-media` (recordings) | yes (stage B) | `pn-prod-backup`, second location | same | largest volume; retention per organization (90 days default) |
 | `PN_MASTER_KEY` | yes | two offline copies + owner's secrets file (see decision 4) | section 5 | without it every dump and object is unreadable |
-| age private identity (backup key) | yes | two offline copies + owner's Mac | section 5 | without it no dump is readable |
+| age private identity (backup key) | yes | two offline copies + owner's secrets folder (Drive-synced, see decision 4) | section 5 | without it no dump is readable |
 | Server `.env` | no, rebuilt | owner's secrets file holds each value by variable name | restored by hand at rebuild | the rebuild drill proves the list is complete |
 | Docker images, code | no, rebuilt | git tag + `deploy_from_mac.py <tag>` | | |
 | Caddy data, Cloudflare origin certificate, DNS, Cloudflare and Hetzner settings | no | Cloudflare and Hetzner consoles | rebuilt by hand per the ADR section 20 | out of scope; the rebuild drill lists the steps |
-| Plain `pre-<tag>.dump` on the server disk | not a backup | local only | | see decision 10: it is plaintext on the server disk |
+| `pre-<tag>.dump` on the server disk (written before each migration) | yes, a backup in the sense of the deletion promise | local only, never copied off the server | `pg_dump -Fc`, plaintext today; age-encrypted after Stage A (decision 10) | holds the same personal data and wrapped DEKs as the nightly dump, so it falls under the 30-day ceiling of section 6 (age cap is a Stage A requirement, not an option) |
 | Staging (`pn-staging-*`, staging database) | no | | | never real data |
 | Server logs | no | | 14-day retention | contain no content |
 | Paid Hetzner server snapshots | off (owner decision 14.11) | | | decision 12 asks whether to revisit |
@@ -89,7 +91,7 @@ server or a compromised server credential, (d) an operator mistake. Not covered:
 
 | Data | Primary | Second copy | Immutability layer |
 |---|---|---|---|
-| Postgres dumps | server disk (30 days, as today) | **Hetzner Storage Box** in Falkenstein or Nuremberg, not Helsinki (recommended, decision 1) | daily Storage Box snapshots, made and deleted only with the Hetzner account (console or API), never by the server's SSH sub-account **(verify: Storage Box snapshots, sub-accounts and their rights)** |
+| Postgres dumps | server disk (under 30 days: 29-day prune every 6 h, section 6) | **Hetzner Storage Box** in Falkenstein or Nuremberg, not Helsinki (recommended, decision 1) | daily Storage Box snapshots, made and deleted only with the Hetzner account (console or API), never by the server's SSH sub-account **(verify: Storage Box snapshots, sub-accounts and their rights)** |
 | Objects | `pn-prod-content`, `pn-prod-media` (Helsinki) | `pn-prod-backup` (Falkenstein or Nuremberg), SX3 2.2 | copy credential without delete, delete-only credential used only by the deletion sweep, versioning, object lock if available (all **verify**) |
 
 Why Storage Box for the dumps and not the bucket (recommendation, decision 1): the dumps and the objects then sit on two
@@ -98,18 +100,18 @@ in 2.2 lists the dump in `pn-prod-backup` too; if decision 1 is accepted, that r
 dump moves here. The alternative (dump into `pn-prod-backup`) is cheaper to operate (one target) and is option B of decision 1.
 
 **Replacing `rsync --delete`.** The mirror with `--delete` is replaced by: upload new files (no mirror delete), then prune
-the live folder of dumps older than 14 days **with the same upload sub-account** (a Storage Box sub-account is limited to a
+the live folder of dumps older than 13 days **with the same upload sub-account** (a Storage Box sub-account is limited to a
 directory, not to "write but not delete", V1). So the server **can** delete live files on the box; the protection is the
 snapshots, which the sub-account cannot touch. The real guarantee is therefore: a wiped or malicious server can destroy the
-live folder, but every dump that existed at the last daily snapshot survives for 15 days. Dumps made after the last snapshot
+live folder, but every dump that existed at the last daily snapshot survives for 14 days. Dumps made after the last snapshot
 and before an attack (up to about a day) are not protected. That residual loss is accepted under decision 2; if it is not,
 use option C there (the Mac pulls from the server and the server holds no write credential to the second location). If
 snapshots cannot be protected from the sub-account (V1), option C or B applies instead.
 
 **Connection.** SSH key pair per purpose: a server upload key (variable `PN_BACKUP_SSH_KEY_FILE`, file mode 600 on the server,
 pinned host key via `PN_BACKUP_KNOWN_HOSTS`), and a separate key for the restore test on the owner's Mac (reads dumps,
-writes only the marker). The
-destination stays in `PN_BACKUP_TARGET` (existing variable).
+reads dumps and uploads the `restore-test-ok` marker; like any sub-account it is limited to its directory, not to read-only
+rights, so it can also write and delete there, V1). The destination stays in `PN_BACKUP_TARGET` (existing variable).
 
 ## 4. Encryption
 
@@ -117,7 +119,8 @@ destination stays in `PN_BACKUP_TARGET` (existing variable).
 `PN_BACKUP_AGE_RECIPIENT_2` (identity B, offline only, never on a computer in daily use). Either identity alone opens every
 dump, so one lost identity does not lose all backups. The server holds only public keys. A dump still contains plaintext
 metadata (ids, times, organization structure, `objects` rows), so the dump is sensitive on its own and stays encrypted
-everywhere it is stored, including on the server disk (decision 10 for the pre-migration dump).
+everywhere it is stored, including on the server disk (decision 10 for the pre-migration dump, which also gets the 30-day
+age cap of section 6).
 
 **Content fields inside the dump** are `[enc]` (AES-256-GCM with each person's DEK, the DEK wrapped by `PN_MASTER_KEY`, ADR
 section 11). `PN_MASTER_KEY` is **not** in the database and not in the dump, so reading content from a stolen dump needs both
@@ -131,7 +134,7 @@ location sees nothing readable. Provider-side encryption is not assumed (**verif
 
 | Secret | Daily-use holder | Offline copies | Needed for |
 |---|---|---|---|
-| age identity A | owner's Mac (restore test) | copy 1, copy 2 | decrypt dumps |
+| age identity A | owner's secrets folder (Drive-synced, used from the Mac for the restore test; decision 4) | copy 1, copy 2 | decrypt dumps |
 | age identity B | nobody (offline only) | copy 1, copy 2 | decrypt dumps if A is lost |
 | `PN_MASTER_KEY` | server `.env`; owner's Mac for the restore test | copy 1, copy 2 | unwrap DEKs: read any content |
 | Storage Box and bucket credentials | server `.env` (write side), owner's Mac (read side) | none (re-issued in the Hetzner console) | access to the copies |
@@ -166,18 +169,19 @@ with the one recorded in the runbook, and compares the fingerprint of the key in
 printed by a one-line command, not the key). Then the copy is re-sealed. Once a year both copies are checked, once a year
 the second location is visited. The date goes on the board.
 
-**Today's gap.** `restore_test_from_mac.py` calls the age identity "the only copy" and the ADR places it in the owner's secrets
-folder, which is synced through Drive; I did not check which location holds it now, so it counts as one logical copy that may
-also be in a cloud sync.
+**Today's gap.** `restore_test_from_mac.py` calls the age identity "the only copy"; the `backup.sh` header comment and ADR 12.3
+place it in the owner's secrets folder, which the ADR describes as cloud-synced. So it is one logical copy that
+also sits in a cloud sync.
 Phase 0 closes the gap with identity B and the two sheets. Whether keys may stay in a Drive-synced folder at all is decision 4.
 
 ## 6. Schedule and retention
 
 | Job | When | What | Keeps |
 |---|---|---|---|
-| Dump to local disk | every 6 h at 03:15, 09:15, 15:15, 21:15 UTC (recommended, decision 3; today only 03:15) | `backup.sh`: dump, age, size check, manifest | up to 30 days on the server, thinned: all dumps for 3 days, then one per day, so the count stays near 30 and the 40 GB disk is not filled (a free-space guard stops the job below 15 % free and alarms) |
-| Upload to Storage Box | same run, after the local file is complete | upload the `.dump.age` and its `.manifest.json`, prune live files older than 14 days (same sub-account, section 3), then write `offsite-ok` | live folder on the box 14 days |
-| Box snapshots | daily | Hetzner-side snapshot of the box | 15 days |
+| Dump to local disk | every 6 h at 03:15, 09:15, 15:15, 21:15 UTC (recommended, decision 3; today only 03:15) | `backup.sh`: dump, age, size check, manifest; prune by minutes, not days (`-mmin +41760`, 29 days), on every run | under 30 days on the server, thinned: all dumps for 3 days, then one per day, so the count stays near 30 and the 40 GB disk is not filled (a free-space guard stops the job below 15 % free and alarms) |
+| Pre-migration dump prune | every `backup.sh` run (every 6 h) **and** every deploy | delete `pre-*.dump` (and `pre-*.dump.age`) older than 29 days (`-mmin +41760`), in addition to the existing keep-10 rule | under 30 days, at most 10 files |
+| Upload to Storage Box | same run, after the local file is complete | upload the `.dump.age` and its `.manifest.json`, prune live files older than 13 days (same sub-account, section 3), then write `offsite-ok` | live folder on the box 13 days |
+| Box snapshots | daily | Hetzner-side snapshot of the box | 14 snapshots |
 | Bucket copy (stage B) | nightly | SX3 2.2 copy job, sets `backup_verified_at` | current objects as long as they live; noncurrent versions and delete markers 28 days |
 | Deletion sweep (stage B) | nightly | SX3 3.1 | removes deleted objects from all three buckets |
 | Restore test, monthly | 1st week of each month | section 7 | report kept 12 months |
@@ -186,12 +190,26 @@ Phase 0 closes the gap with identity B and the two sheets. Whether keys may stay
 
 **Retention vs the deletion promise.** PRIVACY says deleted data leaves backups within 30 days, and a person's DEK is
 destroyed at once but stays wrapped in dumps (SX3 3.1). A dump must therefore be gone from every place **30 days after it was
-made**: server disk 30 days; box live folder 14 days plus box snapshots 15 days is at most 29 days. Never raise one of the
-three numbers without revisiting the other (decision 9). The same 30-day ceiling applies to noncurrent bucket versions.
+made**, in all four places that hold a dump:
+
+- **Server disk, nightly dumps:** today `backup.sh` uses `find -mtime +30` once a day, which deletes a file only when it is at
+  least 31 full days old and then waits for the next run, so a dump can live about 32 days. Stage A prunes with
+  `-mmin +41760` (29 days) on every 6-hourly run: worst case 29 days 6 h.
+- **Server disk, pre-migration dumps (`pre-*.dump`):** today kept by count (10) with no age limit. Stage A adds the same
+  29-day age prune, run from `backup.sh` (so it fires even when there is no release for months) and from `server-deploy.sh`:
+  worst case 29 days 6 h. The keep-10 rule stays as an extra cap.
+- **Box live folder:** pruned at 13 days on every 6-hourly upload run: a file leaves the live folder by 13 days 6 h.
+- **Box snapshots:** daily, kept 14. The last snapshot that can hold a dump is taken before the live prune removes it, so
+  by 13 days 6 h after the dump; it is kept 14 days: worst case 27 days 6 h plus Hetzner's expiry lag, which leaves about
+  2 days of margin. **Verify** the snapshot timing and expiry lag in V1.
+
+Never raise one of these numbers without revisiting the others (decision 9). The same 30-day ceiling applies to noncurrent
+bucket versions (28 days).
 
 **Manifest.** Next to each dump `backup.sh` writes `pacenote-<UTC>.manifest.json`, plain (no content, no names): dump file
 name, byte size, SHA-256 of the **encrypted** file, dump time, schema version (Alembic head), row counts of the main
-tables (`users`, `organizations`, `calls`, `objects`, `call_summaries`, `decisions`, `tasks`), and the largest `objects.created_at`.
+tables (`users`, `organizations`, `calls`, `call_summaries`, `decisions`, `tasks`; plus `objects` and the largest
+`objects.created_at` once that table exists, stage B: it comes with SX3 and is not in the server migrations today).
 The counts are taken in the same snapshot as the dump (the dump uses an exported snapshot, so the numbers match exactly, not
 approximately). The manifest is what the restore test compares against: **never against the live database**, which has moved on.
 
@@ -240,7 +258,7 @@ secrets:  age identity A (Mac), PN_MASTER_KEY (Mac), box read key, bucket read c
 - no row without an object, leftovers within the rule above.
 
 The report line reads like this: `restore test 2026-xx-xx: dump of <UTC> restored, 12 users, 3 orgs, 410 calls, 2310 objects
-(manifest match); 20 objects sampled, 20 checksums ok, 3 fields decrypted; rows without object 0, leftovers 0; duration 11 min`.
+(manifest match; the objects count appears from stage B); 20 objects sampled, 20 checksums ok, 3 fields decrypted; rows without object 0, leftovers 0; duration 11 min`.
 This is the "restored N calls" report required by ADR 12.3.
 
 **Failure handling.** Any FAIL: the report goes to Slack at once with the failing step, the board gets a P1 task under the
@@ -280,7 +298,8 @@ feeds; an email alert is not part of today's job and is not assumed. Because a d
 
 | Signal | Source | Warning | Alarm |
 |---|---|---|---|
-| Local dump age | `last-ok` marker (exists, health service `backup`) | over 8 h | over 26 h |
+| Local dump age | `last-ok` marker (exists, health service `backup`). Today `health.py` uses 26 h / 50 h (`BACKUP_OK_HOURS`, `BACKUP_WARN_HOURS`); proposed with 6-hourly dumps: | over 8 h | over 26 h |
+| Pre-migration dump age | health job: oldest `pre-*.dump*` in `/opt/pacenote/backups` | over 29 days 12 h (the 6-hourly prune missed a run) | over 30 days (the deletion promise is broken) |
 | **Off-site** copy age | new `offsite-ok` marker written only after the box upload succeeded; health job reads it like `last-ok` | over 8 h | over 26 h |
 | Dump size anomaly | `backup.sh` compares with the median of the last 7 dumps | under 50 % or over 300 % | under 1 KB (exists, run fails) |
 | Box free space | upload step prints the free space (`df` over SSH) | over 80 % used | over 90 % |
@@ -307,6 +326,7 @@ Checked by the owner on the production server, not by the builder alone:
 - [ ] Monthly restore test passed twice in a row, once with a real recording sampled (stage B) and once with the key from an offline copy.
 - [ ] Rebuild drill passed within the RTO.
 - [ ] Alerts fire: each alert of section 9 was triggered once on purpose (stale marker, fake lag) and reached Slack.
+- [ ] No dump of any kind (nightly or `pre-*.dump`) older than 30 days on the server, on the box or in a box snapshot; the age prune of section 6 is in `backup.sh` and `server-deploy.sh`.
 - [ ] PRIVACY text says backups are kept up to 30 days (it does today, ADR 12.1); nothing in this spec lengthens it.
 
 ## 11. Cost
@@ -316,7 +336,7 @@ Hetzner price pages, at ordering):
 
 | Parameter | Meaning |
 |---|---|
-| `P_sb` | Storage Box, monthly, the smallest plan whose size covers `V_dump x (4 per day x 14 days) + margin`. ADR estimated EUR 3-4 (never checked; the ADR's own sources report Hetzner price changes in 2026, so re-check) |
+| `P_sb` | Storage Box, monthly, the smallest plan whose size covers `V_dump x (4 per day x 13 days) + margin`. ADR estimated EUR 3-4 (never checked; the ADR's own sources report Hetzner price changes in 2026, so re-check) |
 | `V_dump` | size of one encrypted dump: **not measured**, the first week of Stage A records it. At 5 to 50 users with text in `[enc]` fields it is expected to be small compared with the box, but the graph and full-text index (SX3 5.1) can make it grow |
 | `P_snap` | Storage Box snapshots: included or charged per snapshot (**verify**) |
 | Bucket copy | `P_base`, `T_inc`, `P_tb` of SX3 9.1. The copy holds `TB_c + TB_m`, half of the "stored in total" column of SX3 9.2: about 0.03 TB for 5 users with sound only, about 0.35 TB for 5 users with video, about 3.5 TB for 50 users filming every call (volumes from the SX3 estimates, not prices) |
@@ -332,20 +352,23 @@ copy is a large share of the storage bill, that is an input to the quota numbers
 Nothing here is done by the team. Secrets are named, not shown.
 
 1. **Order the Storage Box** in Falkenstein or Nuremberg (not Helsinki), smallest plan that fits section 11, SSH enabled, WebDAV and SMB off. Read and write down the price and the term (monthly cancellation: **verify**).
-2. Create **a sub-account for the server** (limited to one directory, SSH only; it uploads dumps and prunes the live folder after 14 days, section 3) and a **second sub-account** for the Mac test (it reads dumps and writes only the `restore-test-ok` marker into a `status/` folder; both sub-accounts must see the same directory so the server's nightly job can read the marker, **verify** that sub-accounts and a shared directory root exist, V1). Enable the daily snapshot plan, keep 15 (**verify** the limit of snapshots on the plan).
+2. Create **a sub-account for the server** (limited to one directory, SSH only; it uploads dumps and prunes the live folder after 13 days, section 3) and a **second sub-account** for the Mac test (it reads dumps and uploads the `restore-test-ok` marker into a `status/` folder; like the first one it is limited to a directory, not to read-only rights; both sub-accounts must see the same directory so the server's nightly job can read the marker, **verify** that sub-accounts and a shared directory root exist, V1). Enable the daily snapshot plan, keep 14 (**verify** the limit of snapshots on the plan).
 3. Generate the two SSH key pairs **on the Mac**; install the public keys on the sub-accounts; put the upload private key on the server as a mode-600 file and set `PN_BACKUP_SSH_KEY_FILE`, `PN_BACKUP_KNOWN_HOSTS`, `PN_BACKUP_TARGET` in the server `.env`. The Mac test key stays on the Mac (file variable `PN_STORAGEBOX_TEST_KEY_FILE`, proposed name, see decision 4 for where it lives).
 4. **Generate age identity B** on an offline or trusted machine; print it (section 5); put only the public part into `PN_BACKUP_AGE_RECIPIENT_2` on the server and in the secrets file.
 5. **Print and seal** the sheets for `PN_MASTER_KEY`, identity A and identity B; place copy 1 and copy 2 (decision 5).
 6. In the Hetzner console create the bucket `pn-prod-backup` in the second location with versioning (and object lock if available, which must be chosen **at creation**: verify), then the three credentials of SX3 2.2: `PN_S3_BACKUP_ACCESS_KEY` (copy: put, list, head, get), `PN_S3_BACKUP_DELETE_ACCESS_KEY` (delete only, for the sweep), and a read credential for the Mac test (`PN_S3_RESTORE_ACCESS_KEY`, proposed name). Matching `_SECRET_KEY` variables. **Verify** that Hetzner can scope credentials per permission; if not, decision 2 applies. Stage B only.
 7. Create the project token `PN_HCLOUD_TOKEN` with minimum rights for the drill, stored only in the secrets file.
 8. Add recurring board tasks: monthly restore test, 6-monthly key readability check and rebuild drill.
-9. Review and approve each stage's checklist in section 10 on the production server.
+9. **Approve the one-time deletion** of `pre-*.dump` files already older than 30 days on the server (they exist today if
+   releases were rare). The team lists them by name and date only; deleting them needs the owner's OK (repo rule). The new `backup.sh` with the age prune is deployed only after this OK,
+   because its first run deletes them.
+10. Review and approve each stage's checklist in section 10 on the production server.
 
 ## 13. Rollback
 
 Phase 0 is additive and reversible without touching product behavior.
 
-- **Off-site copy:** unset `PN_BACKUP_TARGET`; the job returns to today's local-only behavior. Cancel the box when its last dump is older than 30 days (nothing older is kept, so nothing lingers beyond the deletion promise).
+- **Off-site copy:** unset `PN_BACKUP_TARGET`; the job returns to today's local-only behavior. Cancel the box when its last dump is older than 30 days (nothing older is kept, so nothing lingers beyond the deletion promise). The age prune of nightly and `pre-*.dump` files on the server is **not** rolled back with the rest: it is what keeps the server inside the promise.
 - **Dump frequency, manifest, second recipient:** all backwards compatible. Old dumps stay readable with identity A. Removing recipient B only affects future dumps.
 - **Health services `offsite` and `restore`:** removing them leaves `backup` as today.
 - **Bucket copy (stage B):** set the copy job off; objects stay in the primary buckets; `backup_verified_at` stays null and SX3's local-delete rule is unaffected because it depends on `verified_at`, not on the copy.
@@ -357,7 +380,7 @@ Phase 0 is additive and reversible without touching product behavior.
 
 | # | Item | Needed by |
 |---|---|---|
-| V1 | Storage Box: sub-accounts, directory limit, SSH/rsync on port 23, snapshots, their maximum count, whether snapshots count against the box quota, whether a sub-account can delete them | stage A, ordering |
+| V1 | Storage Box: sub-accounts, directory limit, SSH/rsync on port 23, snapshots, their maximum count, retention by count or by days and the lag before an expired snapshot is removed (section 6 needs at most about 2 days), whether snapshots count against the box quota, whether a sub-account can delete them | stage A, ordering |
 | V2 | Storage Box and Object Storage prices, included traffic, price once or per bucket, traffic charges between locations | decision 11 |
 | V3 | Object Storage: per-credential permissions, object lock (must it be set at bucket creation), versioning, lifecycle for noncurrent versions, checksum headers | stage B (SX3 2.2 already lists them) |
 | V4 | Whether Hetzner's Storage Box in Falkenstein or Nuremberg and Object Storage in the other location are both available in the owner's project | ordering |
@@ -402,7 +425,7 @@ Recommendation: B. The cost is one more sheet and a few bytes per dump.
 **7. Where does the monthly restore test run?**
 Why: the test needs the age identity and the master key and a clean database.
 Options: (A) the owner's Mac with Docker, reading from the second location; (B) a temporary Hetzner server created for the test; (C) a CI runner.
-Recommendation: A monthly (keys stay on the Mac); B for the 6-monthly rebuild drill, with the key given at run time. Not C (keys in CI).
+Recommendation: A monthly (keys stay on the Mac); B for the 6-monthly rebuild drill, with the key given at run time. Not C (keys in CI). Note: A is a change to ADR 12.3, which runs the monthly test on a temporary server; the reason is that the keys then never leave the Mac and the test costs no server hours. If you choose A, the ADR gets a line pointing here.
 
 **8. How often is the full rebuild drill run?**
 Why: a monthly database test does not prove `.env`, roles, migrations, DNS steps and the bucket switch.
@@ -410,14 +433,16 @@ Options: (A) once before the switch release only; (B) every 6 months and before 
 Recommendation: B.
 
 **9. Retention: stay at 30 days everywhere, or add a longer monthly archive?**
-Why: PRIVACY promises deleted data leaves backups within 30 days; a longer archive would break it or need a new text. The alignment is 30 days on the server, 14 plus 15 on the box, 28 on versions.
+Why: PRIVACY promises deleted data leaves backups within 30 days; a longer archive would break it or need a new text. The alignment is under 30 days on the server for both nightly and pre-migration dumps (29-day prune every 6 h), 13 days live plus 14 snapshots on the box, 28 days on versions (section 6).
 Options: (A) 30 days ceiling everywhere; (B) 30 days plus a 12-month monthly archive (needs PRIVACY change and crypto-delete reasoning).
 Recommendation: A.
 
 **10. Encrypt the pre-migration dump (`pre-<tag>.dump`) that now lies unencrypted on the server disk?**
-Why: it holds all plaintext metadata and the wrapped DEKs; the nightly dump is encrypted, this one is not (ten kept).
-Options: (A) leave as is; (B) pipe it through age like the nightly one (a one-line change in the deploy script, a later build task); (C) also remove it once the migration is confirmed healthy.
+Why: it holds all plaintext metadata and the wrapped DEKs; the nightly dump is encrypted, this one is not. It is kept by count (ten), not by age, so with rare releases it outlives the 30-day promise.
+Not a choice: the 30-day age prune of section 6 (from `backup.sh` and the deploy script) applies under every option below; it is a Stage A requirement because it is what the PRIVACY text already promises.
+Options: (A) plaintext as today, with the age prune; (B) pipe it through age like the nightly one, with the age prune (a small change in the deploy script, a later build task); (C) B and also remove it once the migration is confirmed healthy.
 Recommendation: B, the existing restore tool already decrypts age on the Mac. C is optional.
+Consequence of the age prune: more than 29 days after a deploy its pre-migration dump is gone, so a manual schema rollback that late uses a nightly dump instead (`server-deploy.sh` only writes and prunes the file; no script in the server repo reads it).
 
 **11. Monthly ceiling for the phase 0 infrastructure.**
 Why: prices were not read (section 11); the object-storage copy scales with recordings (up to about 3.5 TB for 50 users filming every call).
