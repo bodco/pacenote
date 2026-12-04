@@ -1,12 +1,13 @@
 """W2 spike: a live call on Windows without a microphone, through the unchanged recorder (recorder/src/transcriber.py).
 
-  python run_live.py out/en --mode loopback|file [--model small] [--slug portal] [--lang en]
+  python run_live.py out/en --mode loopback|file [--asr fw|wcpp] [--model small] [--slug portal] [--lang en]
 
 What happens:
   1. recorder/ is copied into .run/lt (the recorder writes control/, state/, logs/ next to its src/, like the Mac's
      ~/work/Tools/LiveTips). config.json there: no tips window, no Ollama layer.
   2. In this process the recorder module is imported and only three things are swapped, nothing in recorder/ is edited:
-     Whisper -> faster-whisper (win_whisper.py), the audiocap binary -> audiocap_win.py, SIGHUP -> SIGBREAK.
+     Whisper -> faster-whisper (win_whisper.py, --asr fw) or whisper.cpp (win_whispercpp.py, --asr wcpp),
+     the audiocap binary -> audiocap_win.py, SIGHUP -> SIGBREAK.
   3. "me" (microphone) comes from me.wav in real time (file source).
      "them" (system audio): --mode loopback plays them.wav to the default speakers and the recorder captures it with
      WASAPI loopback, the real device path; --mode file feeds them.wav directly (CI path, no sound card needed).
@@ -93,18 +94,21 @@ def main() -> int:
     ap.add_argument("call", type=Path, help="folder from synth_call.py (me.wav, them.wav, reference.json)")
     ap.add_argument("--mode", choices=["loopback", "file"], default="loopback")
     ap.add_argument("--model", default=os.environ.get("PN_WIN_MODEL", "small"))
+    ap.add_argument("--asr", choices=["fw", "wcpp"], default=os.environ.get("PN_WIN_ASR", "fw"),
+                    help="fw = faster-whisper (win_whisper.py), wcpp = whisper.cpp (win_whispercpp.py)")
     ap.add_argument("--slug", default="portal")
     ap.add_argument("--tail", type=float, default=12.0, help="seconds after the audio ends before stop")
     ap.add_argument("--no-speakers", action="store_true")
     ap.add_argument("--output", default=os.environ.get("PN_LOOPBACK_DEVICE", ""),
                     help="part of the output device name to play to and capture from (default: the default output)")
-    ap.add_argument("--run", type=Path, help="run folder (default: <call>/run-<mode>-<model>)")
+    ap.add_argument("--run", type=Path, help="run folder (default: <call>/run-<mode>-<model>[-wcpp])")
     a = ap.parse_args()
 
     call = a.call.resolve()
     ref = json.loads((call / "reference.json").read_text(encoding="utf-8"))
     lang = ref["lang"]
-    run = (a.run or call / f"run-{a.mode}-{a.model}").resolve()
+    suffix = "" if a.asr == "fw" else f"-{a.asr}"
+    run = (a.run or call / f"run-{a.mode}-{a.model}{suffix}").resolve()
     shutil.rmtree(run, ignore_errors=True)
     project = run / "project"
     project.mkdir(parents=True)
@@ -120,6 +124,7 @@ def main() -> int:
     if a.output:
         os.environ["PN_LOOPBACK_DEVICE"] = a.output
     os.environ["PN_AUDIO_FILE_MIC"] = str(call / "me.wav")
+    os.environ["PN_WCPP_LOG"] = str(run / "wcpp_calls.jsonl")   # whisper.cpp only: per-call attempts
     os.environ["PN_AUDIO_EPOCH_FILE"] = str(run / "audio_epoch.txt")   # restarts resume the files, see audiocap_win
     if a.mode == "file":
         os.environ["PN_AUDIO_FILE_SYSTEM"] = str(call / "them.wav")
@@ -133,10 +138,13 @@ def main() -> int:
     import faulthandler
     faulthandler.dump_traceback_later(float(os.environ.get("PN_HANG_DUMP_S", "1800")), exit=False)
     import transcriber as T
-    import win_whisper
+    if a.asr == "wcpp":
+        import win_whispercpp as asr_backend
+    else:
+        import win_whisper as asr_backend
 
     # --- the three swaps -------------------------------------------------------------------------------
-    T.Whisper = win_whisper.make_whisper_class(T)
+    T.Whisper = asr_backend.make_whisper_class(T)
     if not hasattr(signal, "SIGHUP"):
         signal.SIGHUP = signal.SIGBREAK   # the recorder stops cleanly on a closed console window
     real_popen = subprocess.Popen
@@ -195,7 +203,7 @@ def main() -> int:
     wall = time.time() - t0
 
     mds = sorted(p for p in (project / "live").rglob("*.md") if not p.name.endswith(".named.md"))
-    result = {"mode": a.mode, "model": a.model, "lang": lang, "exit": code, "wall_s": round(wall, 1),
+    result = {"mode": a.mode, "asr": a.asr, "model": a.model, "lang": lang, "exit": code, "wall_s": round(wall, 1),
               "audio_s": round(dur, 1), "transcripts": [str(p) for p in mds], "runtime": str(root)}
     (run / "result.json").write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
     print(json.dumps(result, ensure_ascii=False))

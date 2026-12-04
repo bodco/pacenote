@@ -68,7 +68,7 @@ def score(run: Path) -> dict:
     for l in lines:
         l["ch"] = "me" if l["label"] == me_label else "them"
 
-    out: dict = {"run": run.name, "model": res["model"], "mode": res["mode"], "lang": ref["lang"],
+    out: dict = {"run": run.name, "asr": res.get("asr", "fw"), "model": res["model"], "mode": res["mode"], "lang": ref["lang"],
                  "audio_s": res["audio_s"], "lines": len(lines), "labels": dict(labels), "wer": {}}
     for ch in ("me", "them"):
         r = [w for t in ref["turns"] if t["ch"] == ch for w in norm(t["text"])]
