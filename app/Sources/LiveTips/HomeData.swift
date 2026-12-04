@@ -456,6 +456,10 @@ final class CallHistory: ObservableObject {
         var end: Date?
         var lines: Int?
         var notionURL: String?
+        // PB-6 T3: the page id and whether Pacenote created the page, from the wrapup_notion line (CallDelete.notionKind);
+        // nil for a call written before (an older history.json decodes as before)
+        var notionPageID: String?
+        var notionCreated: Bool?
         var costUSD: Double?
         var hidden = false
         var minutes: Double?       // from the first to the last line of the transcript
@@ -555,8 +559,20 @@ final class CallHistory: ObservableObject {
         if records.contains(where: { $0.file == file }) { update(file) { $0.recordedSeconds = seconds; $0.resumed = resumed } }
     }
 
-    func setNotion(file: String, url: String) {
-        if records.contains(where: { $0.file == file }) { update(file) { $0.notionURL = url } }
+    /// The call's Notion page. All three fields are written every time, so a new or cleared url never keeps an old
+    /// page id or `created` (a stale true could archive a page that is not Pacenote's, PB-6).
+    func setNotion(file: String, url: String, pageID: String? = nil, created: Bool? = nil) {
+        if records.contains(where: { $0.file == file }) {
+            update(file) {
+                let keep = CallDelete.keepCreated(oldPageID: $0.notionPageID, oldCreated: $0.notionCreated, pageID: pageID, created: created)
+                $0.notionURL = url; $0.notionPageID = pageID; $0.notionCreated = keep
+            }
+        }
+    }
+
+    /// PB-6 T3: the page a wrapup_notion write reported (CallDelete.notionCapture).
+    func setNotion(file: String, capture c: NotionPageCapture) {
+        setNotion(file: file, url: c.url, pageID: c.pageID, created: c.created)
     }
 
     func addCost(file: String, _ usd: Double) {

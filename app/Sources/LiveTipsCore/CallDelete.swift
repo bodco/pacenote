@@ -11,8 +11,8 @@ public enum DeletePlace: String, Codable, CaseIterable, Sendable {
     case pacenote, local, notion, hubspot, server
 }
 
-/// What the call's Notion link points at (4.4 Notion). Derived from the `wrapup_notion` output in T3; a call written
-/// before that has no kind and is `unconfirmed` (owner decision D4: Open in Notion only).
+/// What the call's Notion link points at (4.4 Notion). Derived by `CallDelete.notionKind` from the `wrapup_notion`
+/// output kept on the record (T3); a call written before that is `unconfirmed` (owner decision D4: Open in Notion only).
 public enum NotionKind: String, Codable, CaseIterable, Sendable {
     case ownPage, sectionOnPMPage, unconfirmed
 }
@@ -166,5 +166,56 @@ public enum CallDelete {
 
     static func enabledPlaces(_ options: [DeleteOption]) -> Set<DeletePlace> {
         Set(options.filter(\.enabled).map(\.place))
+    }
+}
+
+/// T3: what `wrapup_notion` reported about the call's page, kept on the record (`CallHistory.Record`).
+/// `pageID` is the 32 lower-case hex of the page; `created` is true when Pacenote made the page, false when it appended
+/// its section to a page that was there. Both are nil for a line without them.
+public struct NotionPageCapture: Equatable, Sendable {
+    public var url: String
+    public var pageID: String?
+    public var created: Bool?
+    public init(url: String, pageID: String?, created: Bool?) { self.url = url; self.pageID = pageID; self.created = created }
+}
+
+extension CallDelete {
+    private static let idPattern = try? NSRegularExpression(
+        pattern: "[0-9a-fA-F]{8}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{12}")
+
+    /// The 32 hex characters of a Notion page id or url (dashes allowed, any case), lower case, or "".
+    /// The last id in the text wins, as `wrapup_notion.page_id_of` reads it.
+    public static func notionID(_ ref: String) -> String {
+        let ns = ref as NSString
+        guard let m = idPattern?.matches(in: ref, range: NSRange(location: 0, length: ns.length)).last else { return "" }
+        return ns.substring(with: m.range).replacingOccurrences(of: "-", with: "").lowercased()
+    }
+
+    /// The page of a successful `wrapup_notion` result line (`ok`, `url`, `page_id`, `created`); nil when the write
+    /// failed or gave no url. Both callers (`CallEngine`, `CallReassignUI`) store it with `CallHistory.setNotion`.
+    public static func notionCapture(_ d: [String: Any]) -> NotionPageCapture? {
+        guard (d["ok"] as? Bool) == true, let url = d["url"] as? String, !url.isEmpty else { return nil }
+        let id = (d["page_id"] as? String).map(notionID) ?? ""
+        return NotionPageCapture(url: url, pageID: id.isEmpty ? nil : id, created: d["created"] as? Bool)
+    }
+
+    /// The `created` to store for a new write. A later write of the same call that appends to the page Pacenote created
+    /// (`find_page` finds it) reports false; the page is still Pacenote's own. Any other write takes its own value, so a
+    /// new page or a write that reports nothing never keeps an old true.
+    public static func keepCreated(oldPageID: String?, oldCreated: Bool?, pageID: String?, created: Bool?) -> Bool? {
+        if created == false, oldCreated == true, let o = oldPageID, let n = pageID, !n.isEmpty, notionID(o) == notionID(n) { return true }
+        return created
+    }
+
+    /// What the record's Notion link points at (4.4 Notion). `blocksPageID` is the `page_id` of the call's
+    /// `.notion-blocks.json` (`ResumableCall.recordedPageID`). Never from `.notion.json`: those are decision and risk pages.
+    /// - own page: Pacenote created it and its id is the url's;
+    /// - section: Pacenote appended to that page and its blocks record is of the same page;
+    /// - anything else, including a record written before T3 (no page id, no created), is unconfirmed (owner decision D4).
+    public static func notionKind(notionURL: String, pageID: String?, created: Bool?, blocksPageID: String?) -> NotionKind {
+        let page = notionID(notionURL)
+        guard !page.isEmpty, let id = pageID, notionID(id) == page, let created else { return .unconfirmed }
+        if created { return .ownPage }
+        return notionID(blocksPageID ?? "") == page ? .sectionOnPMPage : .unconfirmed
     }
 }

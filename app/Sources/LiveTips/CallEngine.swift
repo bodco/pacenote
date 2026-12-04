@@ -1212,13 +1212,14 @@ final class CallEngine {
                     SpendDays.add(c)
                     MainActor.assumeIsolated { CallHistory.shared.addCost(file: file, c) }
                 }
-                if (d["ok"] as? Bool) == true, let url = d["url"] as? String {
+                if let page = CallDelete.notionCapture(d) {     // PB-6 T3: url, page id and created
+                    let url = page.url
                     self.notionResult = url; UsageLog.log("notion_page_written")
                     IntegrationIssues.shared.clear(.notion)      // PB-13: a written page is a good answer
                     let ai = Self.aiCallsNote(d)
                     if !ai.isEmpty { AppLog.app("notion: page written call=\(AppLog.stem(file))" + ai) }
                     MainActor.assumeIsolated {
-                        CallHistory.shared.setNotion(file: file, url: url)
+                        CallHistory.shared.setNotion(file: file, capture: page)
                         if (d["notes"] as? String) == "pending" {
                             self.notionFillQueue.add(file)      // PB-127 (review 3): kept until a fill lands, across a relaunch
                             // PB-127: the notes ended while the page was being written: fill them in now

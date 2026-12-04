@@ -177,10 +177,11 @@ enum NotionCallMove {
         if !title.isEmpty { args += ["--title", title] }
         PyTool.run("wrapup_notion", args, notion: true, needsAI: false) { r in     // PB-127: no model request, no AI keys
             if let usd = r["cost_usd"] as? Double, usd > 0 { SpendDays.add(usd); CallHistory.shared.addCost(file: file, usd) }
-            guard (r["ok"] as? Bool) == true, let url = r["url"] as? String else {
+            guard let page = CallDelete.notionCapture(r) else {      // PB-6 T3: url, page id and created
                 CallEngine.shared.notify(failure(r), level: .error); return
             }
-            CallHistory.shared.setNotion(file: file, url: url)
+            let url = page.url
+            CallHistory.shared.setNotion(file: file, capture: page)
             UsageLog.log("call_reassign_notion", ["kind": "new_page"])
             guard !oldURL.isEmpty else { return }
             PyTool.run("notion_move", ["--moved-to", url, "--page", oldURL, "--lang", L10n.lang == "uk" ? "uk" : "en"],
