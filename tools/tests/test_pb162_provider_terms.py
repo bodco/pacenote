@@ -40,4 +40,4 @@ def test_flag_off_unless_allowed():
 
 
 def test_no_em_dash():
-    assert "—" not in section11()
+    assert chr(0x2014) not in section11()
