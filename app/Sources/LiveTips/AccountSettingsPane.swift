@@ -47,8 +47,9 @@ struct AccountSettingsPane: View {
                 Text(L("account.what.never")).fixedSize(horizontal: false, vertical: true)
                 Text(L("account.what.where")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 14) {
-                    Link(L("account.privacy"), destination: URL(string: "https://pacenote.bodco.pm/privacy/")!)
-                    Link(L("account.terms"), destination: URL(string: "https://pacenote.bodco.pm/terms/")!)
+                    // PB-23: the links of this build variant, hidden when it has none
+                    if let u = BuildVariant.link(BuildVariant.current.privacy) { Link(L("account.privacy"), destination: u) }
+                    if let u = BuildVariant.link(BuildVariant.current.terms) { Link(L("account.terms"), destination: u) }
                 }
                 .font(PN.Font.caption)
             } header: { Text(L("account.what.head")) }

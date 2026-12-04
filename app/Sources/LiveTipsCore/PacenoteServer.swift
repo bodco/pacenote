@@ -7,7 +7,8 @@ import Foundation
 // (CoreChecks); the network is in the app (PacenoteAccount.swift).
 
 public enum PacenoteServer {
-    public static let defaultURL = "https://pacenote-api.bodco.pm"
+    /// PB-23: this build variant's server (app/variants/<id>.json); empty in a build without one.
+    public static var defaultURL: String { BuildVariant.current.api }
 
     /// The server address: an override for a development server (UserDefaults "pacenoteServerURL"), else the default.
     /// Only https, or http to this Mac, is accepted; anything else falls back to the default.
@@ -17,7 +18,8 @@ public enum PacenoteServer {
            s == "https" || (s == "http" && (h == "127.0.0.1" || h == "localhost")) {
             return URL(string: o.hasSuffix("/") ? String(o.dropLast()) : o)!
         }
-        return URL(string: defaultURL)!
+        // PB-23: a build without a server address gets the reserved .invalid name (no request reaches anyone)
+        return BuildVariant.link(defaultURL) ?? URL(string: "https://server.invalid")!
     }
 
     /// What the app keeps in the Keychain (SecretStore.Key.pacenoteSession): the refresh token and who signed in.
@@ -155,10 +157,11 @@ public enum PacenoteServer {
     public static func consoleNoteKey(_ me: Me) -> String { me.runsSomething ? "console.note" : "console.note.me" }
 
     /// The console's host. The tab's web view stays on it; any other link opens in the browser.
-    public static let consoleHost = "pacenote-admin.bodco.pm"
+    /// PB-23: from this build variant (app/variants/<id>.json); "" when it has no console.
+    public static var consoleHost: String { BuildVariant.current.consoleHost }
 
     public static func isConsoleURL(_ u: URL?) -> Bool {
-        guard let u, u.scheme == "https" else { return false }
+        guard let u, u.scheme == "https", !consoleHost.isEmpty else { return false }
         return u.host?.lowercased() == consoleHost
     }
 

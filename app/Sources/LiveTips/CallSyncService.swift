@@ -371,7 +371,7 @@ final class CallSyncService: ObservableObject {
     /// new prompt); nil when it cannot be read or written, then the call goes without a series.
     static func seriesKey(project: String, title: String) -> String? {
         guard let uid = PacenoteAccount.shared.session?.userID, !uid.isEmpty, !title.isEmpty else { return nil }
-        let store = SecretStore(service: Bundle.main.bundleIdentifier ?? "io.github.example.livetips")
+        let store = SecretStore(service: BuildVariant.appBundleID)
         var salt = TeamCalls.salt(store.get(.seriesSalt))
         if salt == nil {
             let s = TeamCalls.newSalt()

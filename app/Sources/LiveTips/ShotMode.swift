@@ -1180,7 +1180,7 @@ final class ShotMode: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// 0.23.0: the pictures for pacenote.bodco.pm in Roadbook (the site's default style): the co-driver card,
+    /// 0.23.0: the pictures for the Pacenote website in Roadbook (the site's default style): the co-driver card,
     /// the presentation window, the tips window during a call and Home. Files site-*-<theme>(-uk).png.
     func siteShots(_ theme: String) {
         let rb = "LiveTips.setStyle('roadbook');"

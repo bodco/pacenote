@@ -563,17 +563,46 @@ version `0.9.4-test`) is still there; delete it only with the owner's agreement.
 
 ## Default style per build (0.28.0, PB-152)
 
-- `buildtools/bundle.sh` writes `PNDefaultStyle` into Info.plist from `PACENOTE_DEFAULT_STYLE` (`roadbook`,
-  `broadsheet` or `volya`; any other value stops the build). Unset, and in `swift run` or CoreChecks, the default is
-  Broadsheet. `AppConfig.buildDefaultStyle` reads it; a fresh config, a config without a style and the one-time 0.28.0
+- `buildtools/bundle.sh` writes `PNDefaultStyle` into Info.plist from the variant's `defaultStyle`
+  (`app/variants/<id>.json`); `PACENOTE_DEFAULT_STYLE` (`roadbook`, `broadsheet` or `volya`; any other value stops the
+  build) still overrides it. In `swift run` or CoreChecks the default is Broadsheet. `AppConfig.buildDefaultStyle` reads it; a fresh config, a config without a style and the one-time 0.28.0
   pass (Roadbook moves to the build default, `appearanceStyleBuildPass` marks it done) use it. The mode never changes.
   `PNStyle.buildDefault` in PacenoteDesign stays Roadbook: the shot modes reset to it.
+
+## Build variants (PB-23)
+
+- One file per variant in `app/variants` (`pacenote.json`, `volya.json`): `name`, `bundleID`, `defaultStyle`, `mark`
+  (shape `route-p` and four `#RRGGBB` colors for `buildtools/make_icon.swift`), `urls` (`api`, `console`, `site`,
+  `website`, `privacy`, `terms`, `appcast`, `telemetry`, `source` (the GitHub repository for About and the manual
+  update check); `api` and `console` required, the rest https or empty),
+  `entitlementKeys` (key id to public key) and `shared` (fields kept equal to another variant on purpose: only `name`,
+  `bundleID`, `defaultStyle`, `mark`). No host or key of any variant is written anywhere else in the app.
+- `buildtools/bundle.sh <version> <build> [identity] [variant]` (or `LIVETIPS_VARIANT`) reads the file through
+  `buildtools/variant.py` (`env`, `plist`, `check`, `name`, `validate`). Pacenote builds to `$SCRATCH/LiveTips.app`
+  as before, another variant to `$SCRATCH/variant-<id>/LiveTips.app`. `LIVETIPS_BUNDLE_ID`, `LIVETIPS_APP_NAME`,
+  `PACENOTE_DEFAULT_STYLE` and `PACENOTE_SPARKLE_FEED` still override the file for older scripts.
+- Info.plist gets `PNVariant` (id, the URLs except the feed, the entitlements keys); `BuildVariant.current`
+  (LiveTipsCore) reads it. A bundle without it has no addresses; an unbundled run (`swift run`, CoreChecks) reads
+  `app/variants/pacenote.json` from the source tree (`PN_VARIANT=volya` picks another file).
+- Before signing, `variant.py check` scans Info.plist, the binary and the bundled text files; another variant's host,
+  key id, key or bundle id stops the build. The name is checked only where it names the app: `CFBundleName` and
+  `CFBundleDisplayName` in Info.plist and `InfoPlist.strings` (a permission text or a comment saying Pacenote is not an
+  identity). CoreChecks `variantPB23` checks the configs, the resolver and that no variant's host, key or bundle id is
+  hard-coded in `Sources/LiveTips`, `Sources/LiveTipsCore` or the trees bundle.sh copies into the app, with a test
+  Volya that has its own name and bundle id (`--pb23-rev <rev>` scans the sources of an older commit, `PB23_LIST=1`
+  lists the hits). When a `LiveTips` binary newer than the sources sits next to CoreChecks (`swift build`), it is
+  scanned too. pytest: `tools/tests/test_variant_build.py`.
+- The app gets its bundle id (the Keychain service of its secrets) from `BuildVariant.appBundleID`: `Bundle.main`'s,
+  or the source tree variant's `bundleID` in an unbundled run. The Application Support folder goes by the id's shape
+  (`SupportFolder`): `LiveTips` for an id ending in `.livetips` (Pacenote's existing folder), `LiveTips-<last part>` for
+  any other. `variant.py validate` stops when two variants with different ids would share a folder.
 
 ## Updates (0.16.0, Sparkle 2)
 
 - Sparkle comes from SwiftPM (`app/Package.swift`, pinned in `Package.resolved`); `buildtools/bundle.sh` copies
   `Sparkle.framework` into `Contents/Frameworks`, signs its helpers and the framework, and writes `SUFeedURL`
-  (`https://pacenote.bodco.pm/appcast.xml`) and `SUPublicEDKey` into Info.plist from `PACENOTE_SPARKLE_PUBLIC_KEY` in
+  (the variant's `urls.appcast`, `https://pacenote.bodco.pm/appcast.xml` for Pacenote; a variant without an appcast
+  builds with updates off) and `SUPublicEDKey` into Info.plist from `PACENOTE_SPARKLE_PUBLIC_KEY` in
   the build machine's environment. PB-24 (SEC-02): `buildtools/sparkle_keys.sh` checks it before `swift build`;
   missing or not a Sparkle EdDSA public key (base64 of 32 bytes), the build stops. A developer build with updates off
   sets `PACENOTE_SPARKLE_OFF=1` (the log then says "sparkle: no PACENOTE_SPARKLE_PUBLIC_KEY in the environment,

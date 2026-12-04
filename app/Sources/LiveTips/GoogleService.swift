@@ -126,7 +126,7 @@ final class GoogleService: ObservableObject {
     private var tokens: [String: (String, Date)] = [:]      // email -> access token, expiry (memory only)
     private var receiver: LoopbackReceiver?
     private var timer: Timer?
-    var store: SecretStore { SecretStore(service: Bundle.main.bundleIdentifier ?? "io.github.example.livetips") }
+    var store: SecretStore { SecretStore(service: BuildVariant.appBundleID) }
     var configured: Bool { GoogleClientConfig.load() != nil }
     var connected: Bool { !accounts.isEmpty }
     /// PB-161 round 1: Google accounts are saved but their first load after app start (accounts, calendars, events)

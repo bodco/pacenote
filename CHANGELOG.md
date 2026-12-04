@@ -46,6 +46,15 @@ Pacenote. Earlier versions are described in the commit messages and in
   (before: on a Ukrainian window the English "Nothing found" line was replaced by a quote of the question), and its
   sources line is in the tips language too. The check compares Cyrillic and Latin only. Test:
   `spikes/m0/tests/test_say_lang_pb106.py` (a replay shaped like the 24.11 call and the 19:39:51 English gists).
+- **Build variants from one code base (PB-23).** Pacenote and Volya are built from the same code with one file per
+  variant in `app/variants`: name, bundle id, icon mark, default style, server, console, links, update feed and
+  entitlements key. `bundle.sh <version> <build> [identity] [variant]` takes the variant and stops before signing when
+  the app holds another variant's host, key or bundle id, or names itself with another variant's name. A variant can
+  have its own name and bundle id. The app reads its addresses from Info.plist and no longer has any server, console,
+  website, key or bundle id written in its code; CoreChecks (`variantPB23`) and pytest guard both. The
+  About and Account privacy and terms links now open pacenote.bodco.pm directly (the same pages as before). The
+  Meeting Sheet's web reader no longer names the website in its User-Agent.
+
 - **Tip rating reasons in one click (PB-124).** After the wave or the cross on a tip, the reason chips are now Wrong
   fact, Too late, Too long, Not relevant and Not for this client, in the app's tips window and in the skill's window.
   One click on a chip records the rating, no Save needed; the comment stays optional. Usage analytics (`tip_rated`)

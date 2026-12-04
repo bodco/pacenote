@@ -29,7 +29,7 @@ final class NotionAuth: ObservableObject {
     private var receiver: LoopbackReceiver?
     private var refreshing: Task<String?, Never>?
 
-    nonisolated static var store: SecretStore { SecretStore(service: Bundle.main.bundleIdentifier ?? "io.github.example.livetips") }
+    nonisolated static var store: SecretStore { SecretStore(service: BuildVariant.appBundleID) }
 
     private init() {
         if SheetShots.active { return }

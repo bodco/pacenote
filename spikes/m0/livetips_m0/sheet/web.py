@@ -30,7 +30,7 @@ from datetime import datetime, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 
-USER_AGENT = "Pacenote/0.10 (Meeting Sheet; one site at a time, started by a person; +https://pacenote.bodco.pm)"
+USER_AGENT = "Pacenote/0.10 (Meeting Sheet; one site at a time, started by a person)"  # PB-23: no product host, the engine ships in every build variant
 ROBOTS_AGENT = "Pacenote"
 DEFAULT_DEPTH = 2
 DEFAULT_MAX_PAGES = 15

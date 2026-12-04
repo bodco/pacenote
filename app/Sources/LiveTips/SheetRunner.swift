@@ -471,7 +471,7 @@ final class SheetRunner: ObservableObject {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         env["PATH"] = [home + "/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", env["PATH"] ?? ""].joined(separator: ":")
         for k in ["ANTHROPIC_API_KEY", "ANTHROPIC_CUSTOM_HEADERS", "OPENAI_API_KEY", "GEMINI_API_KEY"] { env.removeValue(forKey: k) }
-        let store = SecretStore(service: Bundle.main.bundleIdentifier ?? "io.github.example.livetips")
+        let store = SecretStore(service: BuildVariant.appBundleID)
         env["LT_AI_STATE"] = AIRoute.statePath          // 0.10.0 (AI chain): the shared out state, switches, account usage
         env[PromptAdditions.env] = PromptsFile.path      // PB-8: the PM's additions for the Meeting Sheet prompt
         switch j.route {

@@ -1143,7 +1143,7 @@ final class CallEngine {
             AppLog.app("notion: not written (\(lines ?? 0) lines) call=\(AppLog.stem(file))")
             notionResult = L("notion.tooShort"); notify(notionResult); skip(); return
         }
-        let store = SecretStore(service: Bundle.main.bundleIdentifier ?? "io.github.example.livetips")
+        let store = SecretStore(service: BuildVariant.appBundleID)
         // PB-127 (review): the page makes no model request, so it needs the Notion token only, not an AI for After the call
         guard let notionToken = NotionAuth.token() else {
             AppLog.app("notion: not written (no token) call=\(AppLog.stem(file))")
