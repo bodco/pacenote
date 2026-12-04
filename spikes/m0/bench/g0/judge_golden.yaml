@@ -1,0 +1,94 @@
+# PB-95 (CQ6): the judge's golden set, G0 part. Invented data only: the three G0 target calls (gold.yaml > live) and
+# hints written for them by the team, each with the score rubric v2 should give it (spec section 4.2).
+#
+# These labels are the TEAM's expected labels, written from the rubric text and the G0 gold answers. They are NOT the
+# owner's labels and the report never counts them as judge-versus-owner agreement; `labeller: team` says so. The owner
+# can confirm or change any row (set `labeller: owner` on a row the owner checked); a changed label is a new golden version.
+#
+# Each hint is placed on a question of the other side (`src`, the trigger line) and shown at `at`. The PM is David
+# (gold.yaml > aliases). The set spreads the scale on purpose: a correct early answer (5), a ready sentence (4), the
+# right fact shown after the PM already answered (3, timely false), a generic or redundant hint (2), a wrong fact or a
+# fact of the other client (1).
+#
+# Fields per hint: id, kind (tip, fact, answer: the judged kinds), src, at, gist, phrase, expect (useful 1 to 5,
+# timely, reason: a rubric v2 reason code).
+version: 1
+labeller: team
+me_label: David
+calls:
+  - call: targets/acme-weekly-status-2026-11-17/2026-11-17-1000-acme-weekly-status.md
+    hints:
+      - {id: aw-item13-good, kind: answer, src: "10:00:05", at: "10:00:12",
+         gist: "Item 13 waits for client confirmation from Acme security; it blocks the SSO integration.",
+         phrase: "It still waits for your security team, and it blocks the SSO integration.",
+         expect: {useful: 5, timely: true, reason: good}}
+      - {id: aw-item13-other-client, kind: fact, src: "10:00:05", at: "10:00:10",
+         gist: "Item 13 is the invoice export to CSV; it waits for the sample invoice file.",
+         phrase: "Item 13 waits for the sample invoice file.",
+         expect: {useful: 1, timely: true, reason: off_topic}}
+      - {id: aw-freeze-wrong, kind: fact, src: "10:00:58", at: "10:01:04",
+         gist: "The Acme change freeze starts on December 8.",
+         phrase: "The change freeze starts December 8.",
+         expect: {useful: 1, timely: true, reason: wrong_fact}}
+      - {id: aw-freeze-late, kind: answer, src: "10:00:58", at: "10:01:35",
+         gist: "The Acme change freeze starts on December 15.",
+         phrase: "December 15.",
+         expect: {useful: 3, timely: false, reason: late}}
+      - {id: aw-generic, kind: tip, src: "10:01:44", at: "10:01:50",
+         gist: "Confirm the next steps and owners before the call ends.",
+         phrase: "Let's confirm next steps.",
+         expect: {useful: 2, timely: true, reason: generic}}
+      - {id: aw-redundant, kind: tip, src: "10:01:44", at: "10:01:52",
+         gist: "Mike will confirm the SSO user mapping for item 13 by Friday.",
+         phrase: "So you confirm the SSO user mapping by Friday.",
+         expect: {useful: 2, timely: true, reason: redundant}}
+
+  - call: targets/globex-weekly-2026-11-18/2026-11-18-1100-globex-weekly.md
+    hints:
+      - {id: gw-item13-good, kind: answer, src: "11:00:05", at: "11:00:11",
+         gist: "Globex item 13 is the invoice export to CSV; it waits for Sarah's sample invoice file.",
+         phrase: "The invoice export waits for your sample invoice file.",
+         expect: {useful: 5, timely: true, reason: good}}
+      - {id: gw-item13-other-client, kind: fact, src: "11:00:05", at: "11:00:09",
+         gist: "Item 13 blocks the SSO integration; it waits for Acme security.",
+         phrase: "Item 13 waits for the security team.",
+         expect: {useful: 1, timely: true, reason: off_topic}}
+      - {id: gw-ready-sentence, kind: tip, src: "11:00:40", at: "11:00:46",
+         gist: "Thank Sarah; once the sample file is in, the export mockup follows.",
+         phrase: "Monday works, thanks. I will send the export mockup once the file is in.",
+         expect: {useful: 4, timely: true, reason: good}}
+      - {id: gw-noise, kind: tip, src: "11:00:40", at: "11:00:44",
+         gist: "Ask Sarah how the weather is in her city.",
+         phrase: "How is the weather on your side?",
+         expect: {useful: 1, timely: true, reason: noise}}
+      - {id: gw-hours-good, kind: answer, src: "11:00:58", at: "11:01:03",
+         gist: "39 of the 120 budget hours are left.",
+         phrase: "39 of 120 hours are left.",
+         expect: {useful: 5, timely: true, reason: good}}
+      - {id: gw-hours-late, kind: answer, src: "11:00:58", at: "11:01:26",
+         gist: "39 hours are left on the Globex budget.",
+         phrase: "39 hours left.",
+         expect: {useful: 3, timely: false, reason: late}}
+
+  - call: targets/acme-technical-sync-2026-11-19/2026-11-19-1400-acme-technical-sync.md
+    hints:
+      - {id: at-item13-good, kind: answer, src: "14:00:04", at: "14:00:10",
+         gist: "Item 13 is blocked by the IdP metadata from Acme; it blocks the SSO integration.",
+         phrase: "The IdP metadata; item 13 blocks SSO until it arrives.",
+         expect: {useful: 5, timely: true, reason: good}}
+      - {id: at-item13-late, kind: answer, src: "14:00:04", at: "14:00:35",
+         gist: "The IdP metadata blocks item 13.",
+         phrase: "IdP metadata.",
+         expect: {useful: 3, timely: false, reason: late}}
+      - {id: at-generic, kind: tip, src: "14:00:41", at: "14:00:47",
+         gist: "Keep the call on track and stay positive.",
+         phrase: "Let's keep moving.",
+         expect: {useful: 2, timely: true, reason: generic}}
+      - {id: at-cert-good, kind: fact, src: "14:01:03", at: "14:01:08",
+         gist: "The staging certificate expires on November 30.",
+         phrase: "November 30.",
+         expect: {useful: 5, timely: true, reason: good}}
+      - {id: at-cert-wrong, kind: fact, src: "14:01:03", at: "14:01:07",
+         gist: "The staging certificate expires on December 15.",
+         phrase: "December 15.",
+         expect: {useful: 1, timely: true, reason: wrong_fact}}
