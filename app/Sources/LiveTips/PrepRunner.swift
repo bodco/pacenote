@@ -849,7 +849,8 @@ final class PrepRunner: ObservableObject {
                     if !readList.isEmpty { extra["read"] = readList }
                     extra["model"] = runModel
                     if let c = self.costUSD { extra["cost_usd"] = (c * 10000).rounded() / 10000 }
-                    Freshness.writeSnapshot(base: base, refreshOf: r.refreshOf, extra: extra)      // rules/freshness.json > snapshot
+                    Freshness.writeSnapshot(base: base, refreshOf: r.refreshOf, extra: extra,      // rules/freshness.json > snapshot
+                                            usage: meta, keepModel: !isLocal)                      // PB-170: the call_usage prep numbers
                     PromptAdditions.writeStamps(transcript: base + ".md", ids: ["brief"], store: promptStore)   // PB-8: the prompt it ran with
                     if let res = TalkFiles.after(base: base, deck: r.deck, oldTexts: deckTexts) { self.lastTalk = res }
                     self.progress = 1; self.stage = L("prep.st.done")

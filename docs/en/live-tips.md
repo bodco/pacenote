@@ -4094,6 +4094,22 @@ teams, organization projects and invites are managed in the Pacenote console, no
   scores. A scoring that one of these switches stopped while it waited or ran sends no scores at all, even after the
   switch is back on: its call goes as not scored, with the switch as the reason. Each call is sent once (the file records it): the app looks for final quality files of the last 14 days at
   launch and every hour. Only Pacenote staff see these events.
+  Token numbers per call (PB-170, PB-126 decision 6): from the same final quality file, one `call_usage` per call, to
+  measure the cost of a call hour before any price is public. It carries the call's length and, for each role (the
+  preparation, live classify, live tips, the call picture, the repeated request a slow answer causes, and the
+  after-call jobs), the number of requests, input, output, cache read and cache write tokens and the model id (the one
+  the role used most). For the preparation, the number of requests is the number of runs (its last successful run plus
+  each refresh of it): a successful preparation writes its numbers to a small `<base>.prep-usage.json` (numbers and the
+  model only, no model name on the local route), and the call takes that file with the brief, whether the preparation
+  was chosen, picked up by title or finished during the call. A failed run and a preparation made outside the app
+  are not counted, and on every route but Claude Code the cache reads are part of the input. Wrap-up is every after-call job tagged with the call (notes,
+  Notion page, follow-up and their extra passes) that finished before the event went. Never a prompt, an answer, a
+  transcript or a name: the numbers are read from that file, the engine's log and the local spend ledger through a list
+  of numeric fields. It is not part of `call_ended`, because the after-call jobs run after it goes, and it waits until
+  30 minutes after the call's end so the notes jobs are counted; it is read away from the app's main thread and goes
+  with the next hourly send. Only Help improve Pacenote allows it (an organization's analytics setting does not), and
+  it is sent once: requests of a continued call or notes rewritten after that are not counted. Not counted: a typed
+  question's request, deep lookups, the call agent and the quality judge.
 
 ### 14.1z11 First run and readiness of a call (0.24.1, beta)
 

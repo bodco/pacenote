@@ -593,7 +593,8 @@ final class SheetRunner: ObservableObject {
             for (k, v) in sources where v.status == "reading" || v.status == "ok" { sources[k]?.status = "read" }
             var extra: [String: Any] = ["route": routeName, "model": o["model"] ?? "", "sheet": sheetPath ?? ""]
             if let u = usd { extra["cost_usd"] = (u * 10000).rounded() / 10000 }
-            Freshness.writeSnapshot(base: j.base, refreshOf: j.refresh ? Date() : nil, extra: extra)
+            Freshness.writeSnapshot(base: j.base, refreshOf: j.refresh ? Date() : nil, extra: extra,
+                                    usage: meta, keepModel: j.route != AIRoute.local)      // PB-170: the call_usage prep numbers
             if j.route == AIRoute.api, let u = usd { SpendDays.add(u) }
             let mins = max(1, Int(Date().timeIntervalSince(startedAt) / 60))
             result = L("sheet.ready", ["min": "\(mins)", "state": (o["readiness"] as? String) ?? ""])

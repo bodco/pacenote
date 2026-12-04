@@ -369,14 +369,43 @@ final class AnalyticsTracker {
         let roots: [(String, Project?)] = reg.projects.filter { $0.status != "archived" }.map { ($0.root, $0) }
             + reg.workspaces.map { ($0.root, nil) }
         var seen = Set<String>()
+        var usage: [UsageJob] = []
         for (root, project) in roots where !root.isEmpty && seen.insert(root).inserted {
             for f in CallQualityEvents.recentFiles(live: (root as NSString).appendingPathComponent("live"), now: now) {
-                sendQuality(path: f, project: project, qualityOn: qualityOn)
+                usage.append(sendQuality(path: f, project: project, qualityOn: qualityOn))
+            }
+        }
+        sendUsage(usage)
+    }
+
+    /// PB-170: one call_usage candidate (the quality file and its gate as decided on the main thread).
+    struct UsageJob: Sendable { let path: String; let personalOn: Bool; let mayGo: Bool; let org: String? }
+    /// PB-170 (fix round 1, B2): call_usage reads the quality file, the engine's log and the whole spend ledger, so it runs
+    /// on its own serial queue (two sweeps never overlap on a file), after this sweep's call_quality writes; `track` hops
+    /// back to the main thread. The ledger is read once per sweep and only when a file is due.
+    private static let usageQueue = DispatchQueue(label: "pacenote.analytics.call-usage", qos: .utility)
+
+    private func sendUsage(_ jobs: [UsageJob]) {
+        guard !jobs.isEmpty else { return }
+        let ledgerPath = ((AIRoute.statePath as NSString).deletingLastPathComponent as NSString).appendingPathComponent("spend-ledger.jsonl")
+        Self.usageQueue.async {
+            var cached: [[String: Any]]?
+            let ledger = { () -> [[String: Any]] in
+                if let c = cached { return c }
+                let r = CallUsageEvents.rows(ledgerPath)
+                cached = r
+                return r
+            }
+            for j in jobs {
+                CallUsageEvents.sendOnce(path: j.path, ledger: ledger, personalOn: j.personalOn, mayGo: j.mayGo, now: Date()) { e, p in
+                    DispatchQueue.main.async { MainActor.assumeIsolated { AnalyticsTracker.shared.track(e, p, o: j.org) } }
+                }
             }
         }
     }
 
-    private func sendQuality(path: String, project: Project?, qualityOn: Bool) {
+    /// Returns the call_usage candidate of the same file (sent by `sendUsage`, off the main thread).
+    private func sendQuality(path: String, project: Project?, qualityOn: Bool) -> UsageJob {
         let o = Self.orgFor(project: project)
         let me = PacenoteAccount.shared.me
         let may = Analytics.mayGo(o: o, defaultOrg: me?.defaultOrg?.isPersonal == false ? me?.defaultOrg?.id : nil,
@@ -384,6 +413,7 @@ final class AnalyticsTracker {
         CallQualityEvents.sendOnce(path: path, personalOn: personalOn, qualityOn: qualityOn, mayGo: may, now: Date()) { e, p in
             track(e, p, o: o)
         }
+        return UsageJob(path: path, personalOn: personalOn, mayGo: may, org: o)
     }
 
     /// A line of the tips file reached the window: tip_shown for a finished card (never its text), first_tip once.

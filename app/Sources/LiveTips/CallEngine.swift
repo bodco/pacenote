@@ -568,8 +568,11 @@ final class CallEngine {
         if fm.fileExists(atPath: CallLayout.sidecar(stem, ".brief.md")), fm.fileExists(atPath: CallLayout.sidecar(base, ".brief.md")) {
             try? fm.removeItem(atPath: CallLayout.sidecar(stem, ".brief.prev.md")); try? fm.copyItem(atPath: CallLayout.sidecar(stem, ".brief.md"), toPath: CallLayout.sidecar(stem, ".brief.prev.md"))
         }
+        // PB-170: the replaced preparation's numbers never stay with the call (the late one may have none)
+        if !fm.fileExists(atPath: CallLayout.sidecar(base, CallUsageEvents.prepSuffix)) { try? fm.removeItem(atPath: CallLayout.sidecar(stem, CallUsageEvents.prepSuffix)) }
         // 0.10.0 (Meeting Sheet, phase 7): + .sheet.json, live takes the sheet as its base
-        for ext in [".brief.md", ".cards.json", ".facts.json", ".outline.json", ".slides.json", ".deck.json", ".sheet.json", PromptAdditions.stampSuffix] where fm.fileExists(atPath: CallLayout.sidecar(base, ext)) {
+        for ext in [".brief.md", ".cards.json", ".facts.json", ".outline.json", ".slides.json", ".deck.json", ".sheet.json", PromptAdditions.stampSuffix,
+                    CallUsageEvents.prepSuffix] where fm.fileExists(atPath: CallLayout.sidecar(base, ext)) {
             let dst = CallLayout.sidecar(stem, ext)
             let tmp = dst + ".tmp"
             try? fm.removeItem(atPath: tmp)
@@ -614,7 +617,8 @@ final class CallEngine {
             auto = false
             let base = String(chosen.dropLast(chosen.hasSuffix(".sheet.json") ? ".sheet.json".count : ".brief.md".count))
             let stem = file.hasSuffix(".md") ? String(file.dropLast(3)) : file
-            for ext in [".brief.md", ".cards.json", ".facts.json", ".outline.json", ".slides.json", ".deck.json", ".sheet.json", PromptAdditions.stampSuffix] {
+            for ext in [".brief.md", ".cards.json", ".facts.json", ".outline.json", ".slides.json", ".deck.json", ".sheet.json", PromptAdditions.stampSuffix,
+                        CallUsageEvents.prepSuffix] {      // PB-170: the preparation's numbers for call_usage
                 let dst = CallLayout.sidecar(stem, ext)
                 if FileManager.default.fileExists(atPath: CallLayout.sidecar(base, ext)), !FileManager.default.fileExists(atPath: dst) {
                     try? FileManager.default.copyItem(atPath: CallLayout.sidecar(base, ext), toPath: dst)
