@@ -12,8 +12,14 @@ with a new version here: `scripts/gen-theme.py` refuses to write a changed sourc
   `tokens.css`, and the web font stacks come from the same file. Same names and values, no change for a user.
 - Classic has one source for the app (`design/themes/_classic.js`, covered by `themes.lock`): `PNTheme.classicLight` and
   `classicDark` are generated into `PNTheme+Tokens.swift` (moved out of `PNTheme.swift`), and the shared-role variables of
-  the tips `:root` are a second GENERATED block of `tokens.css`. Same values, no change for a user. The web Classic moves
-  to `_classic.js` in a later task of PB-160.
+  the tips `:root` are a second GENERATED block of `tokens.css`. Same values, no change for a user.
+- The web Classic takes its published values (colours, fonts, caps, radii) from `_classic.js` too; `_web.js` keeps only
+  the web-only Classic values. `web/theme.css` and `webtheme_tokens.py` change in Classic by the list of the PB-160 spec,
+  section 3.4: light `bg`, `surface2`, `ink2`, `rec`, `answer`, `docs`; dark `surface`, `surface2`, `ready`, `answer`,
+  `docs`; card radius 14 and button radius 7; the card and call-to-action backgrounds and the Classic email values that
+  follow `surface2`, `bg` and `ink2`; new `--pn-focus`, `--pn-accent-edge` and `--pn-r-chip` (not used yet). Roadbook and
+  Broadsheet do not change. The console shows it once the server builds from these files (a later task of PB-160).
+  The canvas boards include `_classic.js` before `_web.js` (`design/boards/build.py`), so they draw the same Classic.
 
 ## 1.0.0
 

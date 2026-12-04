@@ -72,7 +72,8 @@ def test_theme_css_diff_to_the_fixture_is_exactly_the_same_list():
     old, new = (FIX / "web-theme.css.txt").read_bytes().decode(), (WEB / "theme.css").read_bytes().decode()
     ob = [(re.sub(r"\s+", " ", m.group(1)).strip(), m.group(2)) for m in BLOCK.finditer(old)]
     nb = [(re.sub(r"\s+", " ", m.group(1)).strip(), m.group(2)) for m in BLOCK.finditer(new)]
-    assert len(ob) == len(nb) > 15 and [s for s, _ in ob] == [s for s, _ in nb]
+    # 3 styles x (light with auto, dark, auto inside the dark media query)
+    assert len(ob) == len(nb) == 9 and [s for s, _ in ob] == [s for s, _ in nb]
     changed = 0
     for (sel, o), (_, n) in zip(ob, nb):
         if 'data-style="classic"' not in sel:
@@ -80,16 +81,14 @@ def test_theme_css_diff_to_the_fixture_is_exactly_the_same_list():
             continue
         ov = dict(re.findall(r"--pn-([\w-]+):\s*([^;]+);", o))
         nv = dict(re.findall(r"--pn-([\w-]+):\s*([^;]+);", n))
-        # a block holds the dark values when it is the dark block or the auto block inside the media query
-        dark = 'data-theme="dark"' in sel or sel.startswith('[data-style="classic"][data-theme="auto"]') and "@media" in sel
-        light_block = 'data-theme="light"' in sel
-        moves = TOKENS_LIGHT if light_block else TOKENS_DARK
+        # only the light block names data-theme="light"; the dark block and the auto block of the media query hold dark
+        moves = TOKENS_LIGHT if 'data-theme="light"' in sel else TOKENS_DARK
         want = dict(ov)
         for k, (_, after) in moves.items():
             want[kebab(k)] = after
         assert nv == want, sel
         changed += 1
-    assert changed >= 2
+    assert changed == 3
     # everything outside the blocks (font faces, keyframes) is untouched
     assert BLOCK.sub("", old) == BLOCK.sub("", new)
 
@@ -103,6 +102,18 @@ def test_published_classic_keys_left_the_web_source_and_come_from_classic_js():
         assert re.search(r"\b" + k + r"\s*:", cl), k
     gen = (ROOT / "scripts" / "gen_web_theme.py").read_text(encoding="utf-8")
     assert "_classic.js" in gen
+
+
+def test_boards_merge_the_same_classic_keys_as_the_generator():
+    # the canvas boards run _web.js as JS: its CLK list must be the generator's CLASSIC_KEYS, and the Classic radii
+    # of wt() come from the merged rCard, rButton, rField (WX.cl no longer has r, rb, rf)
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import gen_web_theme
+    web = WEBJS.read_text(encoding="utf-8")
+    clk = re.search(r"const CLK = \[([^\]]*)\];", web).group(1)
+    assert tuple(re.findall(r"'(\w+)'", clk)) == gen_web_theme.CLASSIC_KEYS
+    assert "CLASSIC_L[k]" in web and "CLASSIC_D[k]" in web
+    assert "base.rCard" in web and "base.rButton" in web and "base.rField" in web
 
 
 def test_a_change_in_classic_js_moves_the_web_output():

@@ -216,7 +216,5 @@ def test_check_fails_on_a_hand_edit_of_the_classic_blocks(tmp_path):
     assert run_gen(repo, "--check").returncode == 0
 
 
-def test_the_web_outputs_do_not_move_in_this_task():
-    # task 4 moves web Classic to _classic.js; until then the console files equal the task 1 fixtures byte for byte
-    assert read(THEMES / "web" / "theme.css") == read(FIX / "web-theme.css.txt")
-    assert read(THEMES / "web" / "webtheme_tokens.py") == read(FIX / "web-webtheme_tokens.py.txt")
+# The web outputs stayed equal to the task 1 fixtures until task 4 moved the web Classic to _classic.js; their diff to the
+# fixtures is now checked to be exactly the list of spec 3.4 in test_theme_web_classic_pb160.py.

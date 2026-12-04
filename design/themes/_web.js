@@ -3,6 +3,10 @@
   const CLB = { tW: 700, dLS: '-0.01em', iLS: '-0.01em', bLS: '0', bSize: 14, bigBtn: 16, tabSize: 15, secSize: 13, secLS: '0', lblCase: 'none', lblLS: '0', lblW: 500, stR: '50%', markSize: 19, markW: 800, heroW: 700, numSize: 88, numLS: '0', bigNum: 72, hlPad: 0, titleSize: 32, nrPad: '0' };
   const clL = Object.assign({}, CLB, { nrPad: '0 4px', p1: '#0A6CFF', p2: '#1D1D1F', p3: '#C7C7CC' });
   const clD = Object.assign({}, clL, { nrPad: '0' });
+  // Classic's published values come from _classic.js (PB-160 task 4): design/boards/build.py includes it right before this
+  // file, and scripts/gen_web_theme.py merges the same keys (CLASSIC_KEYS) for the web console.
+  const CLK = ['bg', 'surface', 'surface2', 'frame', 'ink', 'ink2', 'ink3', 'rule', 'ruleStrong', 'field', 'accent', 'onAccent', 'link', 'markBg', 'markFg', 'markDot', 'hlBg', 'hlFg', 'ready', 'readyText', 'notready', 'notreadyText', 'nrBg', 'rec', 'recText', 'answer', 'docs', 'edge', 'fD', 'fT', 'fM', 'caps', 'focus', 'actEdge', 'rButton', 'rCard', 'rChip', 'rField'];
+  CLK.forEach((k) => { clL[k] = CLASSIC_L[k]; clD[k] = CLASSIC_D[k]; });
   // web-only tokens: corner radius (r card, rb button, rf field), hero type, the highlighted words, the answer card, the motion curves
   const WX = {
     cl: { id: 'cl', bw: '1px', heroSize: 64, heroLS: '-0.025em', heroCase: 'none', heroLH: '1.04', h2Size: 40, h2LS: '-0.02em',
@@ -15,6 +19,7 @@
       hiBg: 'transparent', hiPad: '0', cardBg: 'bg', cardBd: 'transparent', cardTop: '4px', cardBar: '4px', phBg: 'transparent', phPad: '0', nameSize: 24, nameW: 900, nameLS: '-0.04em', nameCase: 'none',
       mo: { ring: 'cubic-bezier(.3,0,.2,1)', draw: 'cubic-bezier(.45,0,.2,1)', bar: 'ease-in-out', br: '99px' } } };
   const wt = (base, id) => { const x = WX[id]; const t = Object.assign({}, base, x);
+    if (id === 'cl') Object.assign(t, { r: base.rCard + 'px', rb: base.rButton + 'px', rf: base.rField + 'px' });
     t.cardBg = base[x.cardBg]; t.cardBd = x.cardBd === 'transparent' ? 'transparent' : base[x.cardBd];
     t.hiFg = id === 'rb' ? '#0D0D0B' : base.accent === '#0B0B0C' ? base.ink : (id === 'bs' ? base.link : base.link);
     t.phFg = id === 'rb' ? '#0D0D0B' : base.ink;

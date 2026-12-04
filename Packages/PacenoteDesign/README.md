@@ -23,7 +23,7 @@ The web console theme is `design/themes/web/` (`theme.css`, `webtheme_tokens.py`
 files from the same two sources; pointing its generator's source folder at this repo's `design/themes` is a one-line
 change there, or it takes the two generated files as they are. The canvas board generator is `design/boards/build.py`;
 it embeds `design/themes/_themes.js` in every board and reads `_web.js` (any included file that exists in
-`design/themes/`) from the repo too.
+`design/themes/`) from the repo too; `_classic.js` comes in right before `_web.js`, which takes the Classic values from it.
 
 A changed source needs a new version: the script stops when the source hash differs from `themes.lock` while
 `VERSION` is unchanged. Bump `VERSION`, add a section to `CHANGELOG.md`, run the script again. It also stops when the

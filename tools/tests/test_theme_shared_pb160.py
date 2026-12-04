@@ -47,9 +47,13 @@ def test_shared_source_holds_the_scale_and_every_stack():
 
 
 def test_classic_fonts_in_the_web_source_are_the_system_faces():
+    # task 4 moved the Classic fonts from CLB of _web.js to _classic.js (the one Classic)
     web = (THEMES / "_web.js").read_text()
     clb = re.search(r"const CLB = \{([^\n]*)\};", web).group(1)
-    assert "fD: 'system-ui'" in clb and "fT: 'system-ui'" in clb and "fM: 'ui-monospace'" in clb
+    assert not re.search(r"\bf[DTM]\s*:", clb)
+    classic = web_module().parse_js((THEMES / "_classic.js").read_text())
+    for k in ("CLASSIC_L", "CLASSIC_D"):
+        assert (classic[k]["fD"], classic[k]["fT"], classic[k]["fM"]) == ("system-ui", "system-ui", "ui-monospace"), k
     gen = (ROOT / "scripts" / "gen_web_theme.py").read_text()
     # the strip of the SYS stack and the Classic mono special case are gone
     assert 'replace("fD: SYS' not in gen and 'if style != "classic"' not in gen
@@ -78,6 +82,7 @@ def test_web_font_stacks_of_every_theme_are_the_stack_of_the_family_it_names():
     stacks = web.parse_shared(SHARED.read_text())["FONT_STACK"]
     c = web.parse_js((THEMES / "_themes.js").read_text())
     c.update(web.parse_js((THEMES / "_web.js").read_text()))
+    web.merge_classic(c, web.parse_js((THEMES / "_classic.js").read_text()))   # as outputs() does (task 4)
     css = (THEMES / "web" / "theme.css").read_text()
     for (style, mode), key in web.PALETTES.items():
         block = css[css.index(f'[data-style="{style}"][data-theme="{mode}"]'):]

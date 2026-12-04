@@ -197,6 +197,8 @@ def test_board_generator_embeds_the_repo_theme_source(tmp_path):
     out = (tmp_path / "out" / "XX-Probe.dc.html").read_text()
     assert (THEMES / "_themes.js").read_text() in out
     assert (THEMES / "_web.js").read_text() in out and "DECOY_WEB_THEME" not in out
+    # the web Classic reads its published values from _classic.js (PB-160 task 4): it comes in right before _web.js
+    assert (THEMES / "_classic.js").read_text() + (THEMES / "_web.js").read_text() in out
     assert "<i>probe part</i>" in out
 
 
