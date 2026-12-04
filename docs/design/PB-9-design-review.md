@@ -36,6 +36,8 @@ print(appshots.render(exe, '--render-sheet-shots', out, timeout=3600, env_extra=
 
 Re-checked 2026-12-04 after fix round 3 (dcac3bd): a glob of `~/code/Bodco/Pacenote/private/team/shots/` returns no files at all (no gate folder, no `pb9-*` PNG), and shell listing of `private/team/` is denied. Still no pixels to judge, so the verdict stays CHANGES. Needed: render the pb9 set as described in the dev note and make the folder readable.
 
+Re-checked 2026-12-04 after fix round 4 (d92327d): Glob of `~/code/Bodco/Pacenote/private/team/shots/**/*.png` still returns no files. The pb9 set has not been rendered, so there are no pixels to judge. The orchestrator render recipe above is still the only way to unblock; verdict stays CHANGES.
+
 ## Owner UI rules, checked on the diff
 
 | Rule | Result |
