@@ -28,7 +28,6 @@
   --k-neutral:#3A3A3C; --k-neutral-soft:#EEEEF1;
 
   --radius-s:6px; --radius-m:10px; --radius-l:14px;
-  --space-1:4px; --space-2:8px; --space-3:12px; --space-4:16px; --space-5:20px; --space-6:24px;
   --shadow-card:0 1px 2px rgba(0,0,0,.06),0 0 0 1px rgba(0,0,0,.04);
 
   --fs-caption:12px; --fs-body:14px; --fs-label:11px; --fs-hero:22px; --fs-hero-wide:24px;
@@ -63,6 +62,14 @@
 }
 
 /* BEGIN GENERATED THEMES (scripts/gen-theme.py, do not edit) */
+:root{
+  --space-1:4px;
+  --space-2:8px;
+  --space-3:12px;
+  --space-4:16px;
+  --space-5:20px;
+  --space-6:24px;
+}
 [data-style="roadbook"][data-theme="dark"]{
   --pn-bg:#1C1A17;
   --pn-surface:#24211D;

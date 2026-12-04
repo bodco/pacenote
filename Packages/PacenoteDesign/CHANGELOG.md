@@ -7,6 +7,9 @@ with a new version here: `scripts/gen-theme.py` refuses to write a changed sourc
 ## 1.1.0
 
 - Opened for PB-160 (theme tokens as versioned data for client apps); the entries are added as its tasks land.
+- Spacing scale and font stacks moved into the source (`design/themes/_shared.js`, covered by `themes.lock`):
+  `PN.Space` is generated into `PNTheme+Tokens.swift`, `--space-1..6` into the generated block of the tips
+  `tokens.css`, and the web font stacks come from the same file. Same names and values, no change for a user.
 
 ## 1.0.0
 

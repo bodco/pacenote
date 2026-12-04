@@ -155,3 +155,14 @@ extension PNTheme {
         border: 2, hairline: 1)
 
 }
+
+extension PN {
+    public enum Space {
+        public static let x1: CGFloat = 4
+        public static let x2: CGFloat = 8
+        public static let x3: CGFloat = 12
+        public static let x4: CGFloat = 16
+        public static let x5: CGFloat = 20
+        public static let x6: CGFloat = 24
+    }
+}

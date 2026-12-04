@@ -5,11 +5,13 @@ Source (in git, the only copy): design/themes/
   _themes.js        Roadbook and Broadsheet palettes and style parameters (the canvas boards embed this file)
   themes.volya.js   Volya Light and Dark (PB-74, from the Volya handoff spec)
   _web.js           Classic on the web and the web-only tokens (radii, borders, hero type)
+  _shared.js        the spacing scale (SPACE) and the CSS stack of each font family (FONT_STACK), same for every style
 
 Writes:
   Packages/PacenoteDesign/Sources/PacenoteDesign/PNTheme+Tokens.swift   PNTheme.roadbookDark / roadbookLight /
-                                              broadsheetLight / broadsheetDark / volyaLight / volyaDark
-  app/Resources/tips/tokens.css               the block between the GENERATED markers (data-style x data-theme)
+                                              broadsheetLight / broadsheetDark / volyaLight / volyaDark, and PN.Space
+  app/Resources/tips/tokens.css               the block between the GENERATED markers (--space-1..6, then data-style x
+                                              data-theme)
   design/themes/web/theme.css                 the web console theme (scripts/gen_web_theme.py)
   design/themes/web/webtheme_tokens.py        the same palettes as a dict, plus the email skin
   Packages/PacenoteDesign/themes.lock         the package version and the hash of the source it was built from
@@ -41,6 +43,7 @@ THEMES_DIR = REPO / "design" / "themes"
 THEMES_SRC = THEMES_DIR / "_themes.js"
 VOLYA_SRC = THEMES_DIR / "themes.volya.js"
 WEB_SRC = THEMES_DIR / "_web.js"
+SHARED_SRC = THEMES_DIR / "_shared.js"
 PACKAGE = REPO / "Packages" / "PacenoteDesign"
 SWIFT_OUT = PACKAGE / "Sources" / "PacenoteDesign" / "PNTheme+Tokens.swift"
 LOCK = PACKAGE / "themes.lock"
@@ -152,11 +155,28 @@ def swift_shadow(v):
     return f"PNShadow(y: {sh[0]}, blur: {sh[1]}, color: PNRGBA({h}, {num(a)}))"
 
 
+# The family a theme names -> its PNFace. The system faces (PB-160, Classic) are PNFace.system: PNTheme.font draws the
+# mono role in the monospaced design of the system font.
+SWIFT_FACE = {"Barlow Condensed": ".barlowCondensed", "Barlow": ".barlow", "Inter Tight": ".interTight",
+              "JetBrains Mono": ".jetBrainsMono", "IBM Plex Mono": ".plexMono", "Hanken Grotesk": ".hankenGrotesk",
+              "Inter": ".inter", "system-ui": ".system", "ui-monospace": ".system"}
+
+
+def swift_space(scale):
+    """PN.Space (x1...xN) from SPACE of _shared.js: same names and values the hand-written enum had."""
+    items = "\n".join(f"        public static let x{i}: CGFloat = {v}" for i, v in enumerate(scale, 1))
+    return f"extension PN {{\n    public enum Space {{\n{items}\n    }}\n}}\n"
+
+
+def css_space(scale):
+    """--space-1...N inside the GENERATED block of tokens.css (the scale is the same for every style)."""
+    items = "\n".join(f"  --space-{i}:{v}px;" for i, v in enumerate(scale, 1))
+    return f":root{{\n{items}\n}}"
+
+
 def swift_theme(name, style, dark, t):
     rb = style == "roadbook"
-    font = {"Barlow Condensed": ".barlowCondensed", "Barlow": ".barlow", "Inter Tight": ".interTight",
-            "JetBrains Mono": ".jetBrainsMono", "IBM Plex Mono": ".plexMono", "Hanken Grotesk": ".hankenGrotesk",
-            "Inter": ".inter"}
+    font = SWIFT_FACE
     panel = tok(t, "panelBg")
     face = lambda k: font[t[k].split(",")[0].strip()]
     nrbg = opt(t, "nrBg")
@@ -307,9 +327,11 @@ def main():
              "", "import SwiftUI", "", "extension PNTheme {"]
     swift += [swift_theme(n, s, d, c[k]) + "\n" for n, s, d, k in sets]
     swift.append("}\n")
+    scale = gen_web_theme.parse_shared(SHARED_SRC.read_text())["SPACE"]
+    swift.append(swift_space(scale))
     swift_text = "\n".join(swift)
 
-    blocks = "\n".join(css_block(s, "dark" if d else "light", c[k]) for _, s, d, k in sets)
+    blocks = css_space(scale) + "\n" + "\n".join(css_block(s, "dark" if d else "light", c[k]) for _, s, d, k in sets)
     anim = ("@keyframes pn-draw{0%{stroke-dashoffset:1;opacity:1}60%,85%{stroke-dashoffset:0;opacity:1}100%{stroke-dashoffset:0;opacity:0}}\n"
             "@keyframes pn-ping{0%{transform:scale(1);opacity:.6}70%,100%{transform:scale(2.4);opacity:0}}\n"
             "@keyframes pn-bar{0%,100%{transform:scaleY(.25)}50%{transform:scaleY(1)}}\n"
@@ -321,9 +343,9 @@ def main():
     else:
         css_new = css.rstrip("\n") + "\n\n" + css_gen + "\n"
 
-    web = gen_web_theme.outputs(THEMES_SRC.read_text(), WEB_SRC.read_text())
+    web = gen_web_theme.outputs(THEMES_SRC.read_text(), WEB_SRC.read_text(), SHARED_SRC.read_text())
     version = (PACKAGE / "VERSION").read_text().strip()
-    sha = source_hash([THEMES_SRC, VOLYA_SRC, WEB_SRC])
+    sha = source_hash([THEMES_SRC, VOLYA_SRC, WEB_SRC, SHARED_SRC])
     lock_cur = LOCK.read_text() if LOCK.exists() else ""
     files = [(SWIFT_OUT, swift_text), (CSS_OUT, css_new), (LOCK, lock_text(version, sha))] + list(web.items())
 

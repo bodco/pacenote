@@ -41,16 +41,34 @@ def test_package_version_is_1_1_0_and_the_lock_follows_it():
     assert re.search(r"^## 1\.1\.0$", (PKG / "CHANGELOG.md").read_text(), re.M)
 
 
-def test_the_source_hash_did_not_change_when_1_1_0_was_opened():
-    # the source of 1.0.0 had this hash; opening 1.1.0 changes only the version line (PB-160, task 1)
+def test_lock_follows_the_source_with_the_shared_file_in_it():
+    # task 2 of PB-160: _shared.js joined the source, so the hash of 1.0.0 is gone by design (spec 2.1, 13)
     lock = (PKG / "themes.lock").read_text()
-    assert "6886d7e44c0112949cc5d785a77a6ee04d90a9f4c1b8c38c298fb4c97a42bbf5" in lock
+    assert "6886d7e44c0112949cc5d785a77a6ee04d90a9f4c1b8c38c298fb4c97a42bbf5" not in lock
+    assert (ROOT / "design" / "themes" / "_shared.js").exists()
+
+
+SPACE_LINE = "  --space-1:4px; --space-2:8px; --space-3:12px; --space-4:16px; --space-5:20px; --space-6:24px;\n"
+
+
+def without_generated_space(name, text):
+    """the generated spacing (task 2) cut out, so the rest can be compared with the task 1 fixture byte for byte"""
+    if name == "PNTheme+Tokens.swift.txt":
+        return text[:text.index("\nextension PN {")]
+    if name == "tips-tokens.css.txt":
+        i = text.index(":root{", text.index(BEGIN))
+        return text[:i] + text[text.index("}\n", i) + 2:]
+    return text
 
 
 def test_generated_outputs_equal_the_frozen_fixtures():
+    # task 2 moves only the spacing: the web outputs stay byte for byte, the app outputs differ by the spacing lines
     for name, src in WHOLE_FILES.items():
         assert (FIX / name).exists(), name
-        assert read(src) == read(FIX / name), f"{src.relative_to(ROOT)} differs from fixtures/pb160/{name}"
+        got, want = read(src), read(FIX / name)
+        if name == "tips-tokens.css.txt":
+            want = want.replace(SPACE_LINE, "")
+        assert without_generated_space(name, got) == want, f"{src.relative_to(ROOT)} differs from fixtures/pb160/{name}"
 
 
 def test_classic_swift_equals_the_frozen_fixture():
@@ -59,7 +77,9 @@ def test_classic_swift_equals_the_frozen_fixture():
 
 
 def test_tips_root_block_equals_the_frozen_fixture():
-    assert tips_root(read(ROOT / "app" / "Resources" / "tips" / "tokens.css")) == read(FIX / "tips-root.css.txt")
+    want = read(FIX / "tips-root.css.txt")
+    assert SPACE_LINE in want                      # task 1 had the hand-written scale here; task 2 generates it
+    assert tips_root(read(ROOT / "app" / "Resources" / "tips" / "tokens.css")) == want.replace(SPACE_LINE, "")
 
 
 def test_fixtures_hold_no_long_dash():
