@@ -4,17 +4,23 @@ Status: spec, step 1 of PB-56. No product code, no schema migration and no endpo
 behind the storage modes of SX3 and ships with the server release of SX3.
 
 Sources read for this spec: `research/pacenote-server-sot-spec-2026-11-25.md` (SX3 / PB-122: sections 0, 1, 1A, 2, 3,
-4.2 to 4.6, 5, 6, 7, 8, 9.1, 9.4 and 14 with the owner decisions of 04.12; sections 9.2, 9.3, 10 to 13 were not read, so
-nothing here depends on them), `docs/specs/PB-52-g2-evidence-store.md` (sections 5.1 to 5.3, 6, 7, 8.4, 8.5, 11, 13.1 and
+4.2 to 4.6, 5, 6, 7, 8, 9.1, 9.3, 9.4 and 14 with the owner decisions of 04.12; sections 9.2 and 10 to 13 were not
+read, so nothing here depends on them), `docs/specs/PB-52-g2-evidence-store.md` (sections 5.1 to 5.3, 6, 7, 8.4, 8.5, 11, 13.1 and
 14; the local SQLite store this spec moves to Postgres; 8.1 to 8.3, 8.6, 9, 13.2 to 13.4 are cited only as PB-52 itself
 cites them), a grep of `docs/specs/PB-54-g4-live.md` (the live budget) and the tail of `docs/specs/PB-55-g5-after-call.md`,
 and the D40 entries of `CHANGELOG.md` (shared registers). The server repo `bodco/pacenote-server` is not readable from
 this worktree: **every Postgres table, column and endpoint name below is a working name to verify against the server
-code**, and every existing server fact (RLS, `objects`, `calls`, D40 item ids, `user_keys`) is taken from SX3, not from
-the code.
+code**, and every existing server fact (RLS, `objects`, `calls`, D40 item ids, `user_keys`) is taken from SX3 or the D40
+changelog entries, not from the code. What D40 does is taken only from those changelog entries: stable item ids, edits of
+status, owner and due date by the task owner, the call author and the author's lead, delete for everyone by the author
+and the lead. A D40 **merge** of two items is not in them; this spec does not assume one (section 4.3).
 
-Owner decisions this spec implements (SX3 section 14.1, 04.12). They are not reopened; the only place that touches
-decision 10 is decision 11 below, and it is an optional organization policy that is off by default:
+**Numbering.** "SX3 decision N" is an owner decision of SX3 section 14.1. "Decision N" without a prefix is a decision of
+this spec, in the list at the end.
+
+Owner decisions this spec implements (SX3 section 14.1, 04.12). They are not reopened. Two decisions of this spec touch
+SX3 decision 10, both inside it: decision 11 (an optional organization policy, off by default) and decision 12 (a member
+removed from a project, a case SX3 does not cover):
 
 - **19**: GraphRAG extraction runs on the Mac that recorded the call, with the person's own AI account. The extracted
   graph is uploaded and stored on the server. The server stores and queries the graph **without AI** (no model call, no
@@ -51,8 +57,8 @@ What this spec adds, in one list:
 ### 0.1 The invariant everything is built on
 
 > A **shared row** (entity, claim, edge) holds only a deterministic key and enumerated fields. **All content, all
-> visibility and all encryption sit on rows that belong to exactly one call or one object** (snippet, evidence, name
-> observation, ingest batch).
+> visibility and all encryption sit on rows that belong to exactly one call, one object or one person** (snippet,
+> evidence, name observation, ingest batch; a client alias and an override belong to the person who wrote them).
 
 Why: a merged claim or entity has no single owner. If display text or visibility lived on the shared row, then one
 member's private call, delete, hide, leaving the organization, move to M1, or crypto-delete would either leak into or
@@ -116,25 +122,43 @@ Working names, `graph_` prefix. Columns marked `(vis)` are the denormalized visi
 CREATE TABLE graph_project (
   project_id    uuid PRIMARY KEY,
   org_id        uuid NOT NULL,
-  seq           bigint NOT NULL DEFAULT 0,      -- bumped by every ingest and every state change (section 7.3)
+  seq           bigint NOT NULL DEFAULT 0,      -- bumped under the advisory lock by every run activation, event,
+                                                -- change row and state change (sections 3.2 and 7.3)
+  full_seq      bigint NOT NULL DEFAULT 0,      -- last seq of a change a delta cannot carry (section 7.3)
   fold_version  int NOT NULL,                   -- version of the server's fold rules (section 4.2)
   created_at    timestamptz NOT NULL
 );
 
 -- The canonical client list of a project (section 5.5). Empty for a one-client project.
-CREATE TABLE graph_client (
+CREATE TABLE graph_client (                     -- shared row: key only
   project_id    uuid NOT NULL,
   client_id     text NOT NULL,                  -- canonical slug, e.g. 'acme'
-  display_enc   bytea,                          -- display name [enc, project owner's DEK]
   PRIMARY KEY (project_id, client_id)
 );
-CREATE TABLE graph_client_alias (               -- folder names members use for the same client
+CREATE TABLE graph_client_alias (               -- folder names members use for the same client; owned by its uploader
   project_id    uuid NOT NULL,
   alias_norm    text NOT NULL,
   client_id     text NOT NULL,
+  owner_id      uuid NOT NULL,                  -- the member whose upload carried the name
+  display_enc   bytea,                          -- the name as that member wrote it [enc, owner DEK]; the client's
+                                                -- display name is the newest readable confirmed alias
   status        text NOT NULL,                  -- confirmed, suggested
-  PRIMARY KEY (project_id, alias_norm)
+  PRIMARY KEY (project_id, alias_norm, owner_id)
 );
+
+-- One extraction run of one unit (section 3.6): the unit of replacement.
+CREATE TABLE graph_run (
+  run_id        uuid PRIMARY KEY,               -- minted by the Mac per extraction run of a unit
+  project_id uuid NOT NULL, owner_id uuid NOT NULL,
+  object_id     uuid NOT NULL, object_rev int NOT NULL,
+  extractor_id  text NOT NULL,                  -- the unit is (object_id, object_rev, extractor_id)
+  parts         int NOT NULL,                   -- number of batches of this run
+  supersedes    uuid,                           -- the run of the same unit this one replaces
+  state         text NOT NULL,                  -- staging, active, superseded, expired, deleted
+  seq           bigint,                         -- graph_project.seq at activation (section 7.3)
+  created_at    timestamptz NOT NULL
+);
+-- unique (object_id, object_rev, extractor_id) WHERE state = 'active': one active run per unit
 
 -- Snippet: the only place source text lives. Owned by one object revision.
 CREATE TABLE graph_snippet (
@@ -157,7 +181,10 @@ CREATE TABLE graph_snippet (
   marks         jsonb NOT NULL DEFAULT '[]',    -- client marks, uploaded by the Mac (section 5.5)
   vis_class     text NOT NULL,                  -- (vis) copied from objects.visibility_class
   private       boolean NOT NULL,               -- (vis) copied from the call
-  state         text NOT NULL DEFAULT 'active', -- (vis) active, hidden, revoked, deleted (section 5.2)
+  state         text NOT NULL DEFAULT 'staged', -- (vis) staged, active, hidden, revoked, deleted (section 5.2); a new
+                                                -- snippet is staged until the run that brought it is activated (3.6)
+  run_id        uuid NOT NULL,                  -- the run that first wrote it; activation and expiry find staged
+                                                -- snippets by it; a snippet another run already holds is reused
   UNIQUE (object_id, object_rev, ord)
 );
 -- indexes: GIN(lex); (project_id, state, owner_id); (call_id); (object_id, object_rev)
@@ -181,7 +208,11 @@ CREATE TABLE graph_name (                       -- name observations: owned, rep
   call_id       uuid,                           -- (vis)
   snippet_id    bigint REFERENCES graph_snippet(id) ON DELETE CASCADE,  -- NULL only for register-derived names
   ref           text,                           -- register-derived names: 'd40:<item id>@<version>' (section 3.7)
-  ingest_id     uuid,                           -- NULL for register-derived rows
+  run_id        uuid,                           -- the run that wrote it (section 3.6); NULL for register-derived rows
+  ingest_id     uuid,                           -- the batch of that run, provenance only, never part of a key
+  seq           bigint,                         -- register-derived rows only, stamped under the lock (section 7.3)
+  object_kind   text NOT NULL,                  -- (vis) copy of the snippet's object kind; 'register_item' otherwise
+  said_at       timestamptz NOT NULL,           -- the snippet's said_at, or the D40 item's creation time
   name_enc      bytea NOT NULL,                 -- [enc, owner DEK]
   alias_norm    text NOT NULL,                  -- casefolded, whitespace collapsed (queried)
   lex           tsvector NOT NULL,
@@ -189,7 +220,7 @@ CREATE TABLE graph_name (                       -- name observations: owned, rep
   status        text NOT NULL,                  -- confirmed, suggested, rejected
   vis_class text NOT NULL, private boolean NOT NULL, state text NOT NULL   -- (vis)
 );
--- unique (project_id, entity_id, alias_norm, owner_id, coalesce(snippet_id, 0), coalesce(ref, ''))
+-- unique (project_id, entity_id, alias_norm, owner_id, coalesce(snippet_id, 0), coalesce(ref, ''), coalesce(run_id, nil))
 
 CREATE TABLE graph_claim (                      -- shared row: key and enums only, no value
   id            bigserial PRIMARY KEY,
@@ -226,15 +257,18 @@ CREATE TABLE graph_evidence (                   -- the owned content: one row pe
   said_at       timestamptz NOT NULL,
   confidence    real,
   extractor_id  text NOT NULL,                  -- <rules_version>:<prompt hash>:10 (SX3 5.5)
-  ingest_id     uuid,                           -- the batch that wrote it (section 3.2); NULL for register-derived rows
+  run_id        uuid,                           -- the run that wrote it (section 3.6); NULL for register-derived rows
+  ingest_id     uuid,                           -- the batch of that run, provenance only, never part of a key
+  seq           bigint,                         -- register-derived rows only, stamped under the lock (section 7.3)
   status        text NOT NULL,                  -- accepted, suggestion
   indep_key     text NOT NULL,                  -- independence group for confirmation counting (section 4.5)
   origin_class  text NOT NULL,                  -- primary, derived (PB-52 section 7.4)
   object_kind   text NOT NULL,                  -- (vis) the source kind; 'register_item' for register-derived rows
   vis_class text NOT NULL, private boolean NOT NULL, state text NOT NULL   -- (vis)
 );
--- unique (target, target_id, owner_id, coalesce(snippet_id, 0), coalesce(ref, ''), q_start, coalesce(ingest_id, nil)):
--- the batch is part of the key, so a re-extracted identical quote is a NEW row beside the old superseded one (3.6)
+-- unique (target, target_id, owner_id, coalesce(snippet_id, 0), coalesce(ref, ''), q_start, coalesce(run_id, nil)):
+-- the run is part of the key, so a re-extracted identical quote is a NEW row beside the old superseded one (3.6),
+-- while the same run's batch sent again under another ingest_id writes nothing new (3.2)
 
 CREATE TABLE graph_merge (                      -- entity merge and split events, never edited, replayed for the current view
   id bigserial PRIMARY KEY, project_id uuid NOT NULL,
@@ -242,29 +276,37 @@ CREATE TABLE graph_merge (                      -- entity merge and split events
   a text NOT NULL, b text NOT NULL,
   by text NOT NULL,                             -- fold (automatic key join), member (user id), register (D40)
   by_user uuid, at timestamptz NOT NULL,
-  scope text NOT NULL                           -- project or personal (section 4.6)
+  scope text NOT NULL,                          -- project or personal (section 4.6)
+  seq bigint NOT NULL                           -- stamped under the advisory lock (section 7.3)
 );
-CREATE TABLE graph_override (                   -- PM edits: confirm, reject, supersede, rename, lock
+CREATE TABLE graph_override (                   -- PM edits: confirm, reject, supersede, rename, lock; owned by by_user
   id bigserial PRIMARY KEY, project_id uuid NOT NULL,
   target text NOT NULL, target_key text NOT NULL,   -- the natural keys of PB-52 section 6, never row ids
-  field text NOT NULL, value_enc bytea,
+  field text NOT NULL, value_enc bytea,         -- [enc, by_user's DEK]
   by_user uuid NOT NULL, scope text NOT NULL,   -- project or personal
-  at timestamptz NOT NULL
+  at timestamptz NOT NULL,
+  seq bigint NOT NULL                           -- stamped under the advisory lock (section 7.3)
 );
 
 CREATE TABLE graph_batch (                      -- the raw validated upload, kept to rebuild and to move (section 4.8)
   ingest_id     uuid PRIMARY KEY,
+  run_id        uuid,                           -- NULL only for a batch rejected before its run was known
+  part          int,                            -- 1..graph_run.parts; unique (run_id, part)
   project_id uuid NOT NULL, owner_id uuid NOT NULL, call_id uuid, object_id uuid,
   extractor_id text NOT NULL, rules_version text NOT NULL,
   payload_enc   bytea NOT NULL,                 -- compressed, [enc, owner DEK]
+  payload_hash  text NOT NULL,                  -- sha256 of the validated payload, for (run_id, part) retries (3.2)
   counts        jsonb NOT NULL,                 -- accepted and rejected per class (section 3.3)
-  state         text NOT NULL,                  -- applied, superseded, deleted
+  state         text NOT NULL,                  -- staged, applied, superseded, expired, rejected, deleted
   received_at   timestamptz NOT NULL
 );
 
-CREATE TABLE graph_tombstone (                  -- the change feed for open slices (section 7.4)
+CREATE TABLE graph_change (                     -- the change feed for open slices and deltas (sections 7.3, 7.4)
   seq bigint NOT NULL, project_id uuid NOT NULL,
-  kind text NOT NULL,                           -- call_private, call_hidden, call_deleted, object_revoked, member_left
+  kind text NOT NULL,                           -- removals: call_private, call_hidden, call_deleted, object_revoked,
+                                                --   member_left, run_superseded, run_deleted, register_retired;
+                                                -- returns: call_public, call_unhidden, object_restored, member_back;
+                                                -- other: revision_closed (valid_to set), client_list, fold_version
   ref uuid NOT NULL, at timestamptz NOT NULL,
   PRIMARY KEY (project_id, seq)
 );
@@ -279,8 +321,8 @@ Notes:
 
 - **Every reference between graph rows is a `(project_id, id)` pair** (`subject_id`, `src_id`, `dst_id`, `entity_id`,
   `merged_into`, the merge and override keys), so the same key in two projects can never meet. Row states used in the
-  copies: `active`, `hidden`, `revoked`, `deleted`, `superseded`; batch states: `applied`, `superseded`, `rejected`,
-  `deleted`.
+  copies: `staged`, `active`, `hidden`, `revoked`, `deleted`, `superseded`; run states: `staging`, `active`,
+  `superseded`, `expired`, `deleted`; batch states: `staged`, `applied`, `superseded`, `expired`, `rejected`, `deleted`.
 - **There is no `value`, `name`, `status`, `client`, `said_at` or `said_by` cache on `graph_claim`, `graph_edge` or
   `graph_entity`.** PB-52 keeps such caches for display and says access never reads them; here they would also
   cross owners, so they are dropped. A claim's value, date, speaker and quotes are derived from the passing
@@ -291,25 +333,28 @@ Notes:
   and its neighbours. This bounds duplication (section 10).
 - `vis_class`, `private` and `state` are copies of the call and the object. They are kept equal by one server trigger
   on `objects.visibility_class`, `calls.private` and the hide, revoke and delete paths, in the same transaction as the
-  change. A test (section 11.3) compares every copy with its source after every state change.
+  change. The project membership trigger (a member removed from or added back to a project, a person leaving the
+  organization) copies nothing, since membership is read at query time (section 5.3), but writes the `member_left` or
+  `member_back` change under the advisory lock. A test (section 11.3) compares every copy with its source after every state change.
 - RLS on every table: the session's org, plus the viewer predicate of section 5.3 on the content tables.
 
 ## 3. Upload
 
 ### 3.1 What the Mac sends
 
-The Mac that recorded the call extracts it (decision 19), then sends one **batch** per (call or project-file
-revision, `extractor_id`):
+The Mac that recorded the call extracts it (SX3 decision 19). One extraction of one **unit**, that is one (object
+revision, `extractor_id`), is one **run**; a run is sent as one or more **batches** (parts):
 
 ```
 POST /v1/graph/ingest
 {
-  "ingest_id": "<uuid minted by the Mac>",          // idempotency key
-  "project_id": "...", "call_id": "...",             // or "object_id" for a project file
+  "ingest_id": "<uuid minted by the Mac>",          // idempotency key of this batch
+  "run_id": "<uuid minted by the Mac>", "part": 1, "parts": 3,   // section 3.6
+  "project_id": "...", "call_id": "...",             // NULL for a project file
   "extractor_id": "<rules_version>:<hash>:10", "rules_version": "...",
   "base_seq": 1234,                                  // the slice version the Mac folded against; a hint only
-  "supersedes": [{"extractor_id": "..."}],           // optional: replace this unit's earlier batch (section 3.6)
-  "objects": [{"object_id": "...", "rev": 3, "content_hash": "sha256:..."}],
+  "supersedes": "<run_id>",                          // the active run of the same unit this run replaces (3.6)
+  "object": {"object_id": "...", "rev": 3, "content_hash": "sha256:..."},   // the run's one object revision
   "snippets": [{"ref": "s1", "object_id": "...", "rev": 3, "ord": 7, "text": "...", "locator": {...},
                 "said_at": "...", "speaker": "person:...", "marks": [...]}],
   "entities": [{"key": "e-ab12...", "type": "system", "names": [{"text": "SSO", "lang": "en", "snippet": "s1"}]}],
@@ -320,23 +365,38 @@ POST /v1/graph/ingest
 }
 ```
 
-It is the validated extraction output of PB-52 (section 8.4 already ran on the Mac). Everything in it is a **claim by
+Every snippet of the batch must be of the run's object revision; the same `object`, `extractor_id`, `parts` and
+`supersedes` must come in every part of a run, otherwise the batch is rejected. It is the validated extraction output of
+PB-52 (section 8.4 already ran on the Mac). Everything in it is a **claim by
 the Mac**; the server trusts none of it (section 3.3). A batch is capped by `ingest_max_items` and `ingest_max_mb`
-(named parameters, section 10); a larger result is sent as several batches by segment boundary.
+(named parameters, section 10); a larger run is sent as several batches by segment boundary, all with the same `run_id`
+and `parts`.
 
 ### 3.2 Idempotency and atomicity
 
-- `ingest_id` is the idempotency key. The same `ingest_id` twice returns the first answer and writes nothing. A
-  crash between "server applied" and "Mac heard the answer" is safe: the Mac re-sends the same id.
-- **One transaction per batch.** Rows of the batch and the retirement of a superseded batch (3.6) commit together or not
-  at all. A batch that fails validation entirely writes nothing except a `graph_batch` row with `state = rejected` and
-  the counts, so the Mac can show why.
+- `ingest_id` is the idempotency key of a batch. The same `ingest_id` twice returns the first answer and writes nothing.
+  A crash between "server applied" and "Mac heard the answer" is safe: the Mac re-sends the same id.
+- `(run_id, part)` is a second idempotency key: a part the server already holds, sent again under another `ingest_id`,
+  returns the first answer and writes nothing when its payload hash (`graph_batch.payload_hash`) is equal, and is
+  rejected `409 part_differs`
+  otherwise (the Mac starts a new run). Evidence and name rows are keyed by `run_id`, never by `ingest_id`, so a re-sent
+  part cannot add rows.
+- **One transaction per batch.** The rows of one batch commit together or not at all, in state `staged` (section 3.6).
+  A batch that fails validation entirely writes nothing except a `graph_batch` row with `state = rejected` and the
+  counts, so the Mac can show why.
+- **Activation is one transaction.** The transaction that stores the last missing part of a run also activates the
+  run: its staged rows become `active`, the run it supersedes and that run's rows become `superseded`, its merge events
+  are written and `graph_project.seq` is bumped (section 3.6). Nothing of a run is visible before that commit, and
+  nothing of the replaced run disappears before it.
 - **Order independence.** The server never depends on the order in which batches arrive. All shared rows are upserts on
-  deterministic keys (`ON CONFLICT DO NOTHING`), evidence rows are keyed by owner, and name joins are events replayed
-  by `at` (section 4.3). Two members' batches arriving in either order, or the same batch twice, produce the same
+  deterministic keys (`ON CONFLICT DO NOTHING`), evidence rows are keyed by owner and run, and name joins are events
+  replayed by `at` (section 4.3). Two members' runs arriving in either order, or the same batch twice, produce the same
   graph. This is a tested property (section 11.2).
-- A per-project advisory lock is taken **only** for the short step that writes `graph_merge` events and bumps
-  `graph_project.seq`; row upserts run without it, so two members ingesting at once do not queue behind each other.
+- A per-project transaction-level advisory lock (held until commit) is taken **only** at the end of a transaction, for
+  the short activation step (merge events, `seq` bump, the run's
+  `seq`) and for other `seq` stamps (events, changes, register rows, section 7.3); row upserts run without it, so two
+  members ingesting at once do not queue behind each other. Every `seq` is therefore assigned in lock order, and a
+  reader that saw `seq = n` can never later meet a new row or event stamped `n` or below.
 
 ### 3.3 What the server checks (a named subset of PB-52 section 8.4)
 
@@ -362,7 +422,7 @@ Plus checks that exist only because the writer is another machine:
   the Mac keeps the batch as a `pending` file in its workspace (SX3 4.2: a pending file is never wiped).
 - **Visibility is the server's.** `vis_class`, `private` and `state` are copied from the object and the call. A
   `visibility` field in the batch is ignored (SX3 5.5).
-- **Content hash.** `objects[].content_hash` must equal the server's own normalized hash of that revision (section 3.5),
+- **Content hash.** `object.content_hash` must equal the server's own normalized hash of that revision (section 3.5),
   otherwise the batch is rejected for that revision (the file changed after extraction; the Mac re-extracts it).
 - **Rules file parity.** The server keeps the pinned `rules/evidence.yaml` and `evidence_schema.json` of each accepted
   `rules_version` in `graph_rules`; a parity test (section 11.1) compares them with the repo's copy.
@@ -378,12 +438,12 @@ every member:
 | person, a project member | `u:<user_id>` | `me` becomes the uploader's `u:`. A roster name (the SX3 2.4 roster has only `name`, `side`, `src`) becomes a `u:` only when it equals, casefolded, the display name of a member in the `members` list the slice header carries (members of the project are already visible to members, D40), or the person confirmed it in the speaker screen; anything else is a `p:` key plus a `same_as` suggestion to the member it resembles |
 | person, not a member | `p:<sha1(norm name)>:10` within the project | joins by name only; a near match is a suggestion, never a merge (PB-52 section 7.1) |
 | task, decision, risk | the **D40 item id** (`t:`, `d:`, `r:` + server id) | the call sync already gives every item a stable id (CHANGELOG D40, server 0.7.0); the Mac keeps the map local id to server id and sends the server id |
-| task, decision, risk not yet synced | `x:<owner_id>:<local id>` | owner-only (the register is an owner-only object); replaced by the D40 key when the sync assigns one, by a `same` merge event of origin `register` |
+| task, decision, risk not yet synced | `x:<owner_id>:<local id>` | owner-only (the register is an owner-only object); replaced by the D40 key when the sync assigns one, by a `same` merge event with `by = fold` (section 4.3) |
 | client | `client:<canonical slug>` | from `graph_client` (section 5.5) |
 | call | `call:<call_id>` | the server call id |
 | everything the model finds | `e-<sha1(type|norm name)>:10` | unchanged from PB-52 section 7.1; the server recomputes it from the type and name and ignores the Mac's value if it differs |
 
-Voice vectors, `.voices.json` and the voice library never appear in a batch (decision 9); the suffix test of SX3 2.4
+Voice vectors, `.voices.json` and the voice library never appear in a batch (SX3 decision 9); the suffix test of SX3 2.4
 already covers the sidecars, and a server test rejects any batch field that looks like a vector (a number array above a
 small length).
 
@@ -399,20 +459,36 @@ index). To check a quote it needs the **same normalization the Mac used**:
 - For a **text object** (transcript, notes, `.md`, `.txt`, `.html`), the server re-derives the normalized text of the
   uploaded revision, takes `sha256` (compared with `content_hash`), checks that the snippet text equals the slice at the
   locator, and that the quote is a substring of the snippet text. It then recomputes `q_start` and `q_end`.
-- For a **binary project file** (pdf, docx, pptx, xlsx, doc, rtf, odt, pages) the text comes from the Mac's readers
-  (`sheet/readers.py`); the server has no reader for them. Two options appear in decision 6. Until it is decided, such a
-  quote is checked only for internal consistency (quote inside snippet, snippet hash given) and marked
-  `verified = 'client'`; text quotes are `verified = 'server'`. Search can show the difference.
+- For a **binary project file** (pdf, docx, pptx, xlsx, doc, rtf, odt, pages) the Mac's text comes from its readers
+  (`sheet/readers.py`). SX3 3.3 says the server reads, decrypts and segments a project file for the full-text index,
+  but not how it gets text out of a binary format. **Whether the server has readers for these formats, and whether they
+  give the same text as the Mac's, is to verify against the server code** (like `pg_trgm` in section 4.1). If it has
+  none, or they differ, the three options of decision 6 apply. Until that is settled, such a quote is checked only for
+  internal consistency (quote inside snippet, snippet hash given) and marked `verified = 'client'`; text quotes are
+  `verified = 'server'`. Search can show the difference.
 
 ### 3.6 Replace, supersede and re-extraction
 
-- The unit of replacement is **(call or object revision, `extractor_id`)**. A batch with `supersedes` marks the earlier
-  batch of that unit `superseded` and the evidence rows it wrote `state = superseded` in the same transaction, then the
-  new rows go in. The batch (`ingest_id`) is part of the evidence key, so an identical quote found again is a **new row
-  beside the old one**: the new row is `active` and wins, the old one is `superseded` and is deleted by the vacuum after
-  its grace period. Items the new run did not find disappear with the old rows (vacuum, section 4.7).
+- The **unit** is (object revision, `extractor_id`): a call's transcript, its notes, or one project file revision, under
+  one extractor. The unit of replacement is a **run** of that unit (`graph_run`), never a single batch. A unit has at
+  most one `active` run.
+- **Staging.** Each batch of a run writes its rows as `staged` (snippets new to the server included). Staged rows are
+  class `ignored` for every viewer (section 5.3), so a half-uploaded run is invisible.
+- **Activation.** When the last of `parts` arrives, the same transaction activates the run (section 3.2): staged rows
+  become `active`; if `supersedes` names the unit's active run, that run, its batches and its rows become `superseded`
+  and a `run_superseded` change is written. The run's identity (`run_id`) is part of the evidence and name keys, so an
+  identical quote found again is a **new row beside the old one**: the new row is `active`, the old one `superseded` and
+  deleted by the vacuum after its grace period. Items the new run did not find disappear with the old rows. A replace
+  therefore leaves either the old run or the new run visible, never neither and never a mix.
+- **A second run without `supersedes`.** If the unit already has an active run and a new run does not name it in
+  `supersedes`, its first batch is answered `409 unit_active` with the active `run_id`; the Mac either names it (a
+  deliberate re-extraction) or drops the run. A run whose `supersedes` is no longer the active run (another run won
+  meanwhile) is answered `409 supersedes_stale`, with the same choice. Two members cannot both write a unit: the ownership
+  check (section 3.3) admits only the object's owner; the owner's second Mac gets the same `409`.
+- **An abandoned run.** A run still `staging` after `ingest_run_ttl` (named parameter, section 10; proposal 24 hours,
+  not measured) becomes `expired`; the vacuum deletes its staged rows and batches. The active run is untouched.
 - Rules-version changes follow SX3 5.5: the owner's Mac re-extracts its own calls on its next preparation under its
-  cost ceiling; versions coexist and the server ranks the newest `extractor_id` of a unit first; a call whose owner has
+  cost ceiling; versions coexist (each is its own unit) and the server ranks the newest `extractor_id` of an object revision first; a call whose owner has
   left stays at its old version. The server never re-extracts anything (no AI); a **server fold-rules** change
   (`fold_version`) is a rebuild from `graph_batch` (section 4.8), not an extraction.
 
@@ -422,15 +498,19 @@ index). To check a quote it needs the **same normalization the Mac used**:
 as D40 items (shared, with their own authority), while the register **files** (`commitments.jsonl`, `lessons.md`) are
 owner-only objects (SX3 3.2). The graph therefore does **not** read register files for colleagues:
 
-- A **server projection job**, in the same transaction as every D40 write (create, edit, status, owner, due, merge,
-  delete) of a non-private call, writes: the entity (`origin = register`, key `t:`, `d:`, `r:` + item id), a name
+- A **server projection job**, in the same transaction as every D40 write (create, a status, owner or due change,
+  delete; the writes the D40 changelog entries describe) of a non-private call, writes: the entity (`origin = register`, key `t:`, `d:`, `r:` + item id), a name
   observation (owner = the item's call owner, `ref = d40:<item id>@<version>`, no snippet) and claims for `status`,
   `owner` and `due` with one evidence row each (`ref` as above, `object_kind = register_item`, `origin_class = primary`,
   `indep_key = d40:<item id>`). Visibility comes from the call (private calls project nothing for others) and the kind
   `register_item` is a shared kind, so members see these rows exactly as they see the items in the Tracker today, and no
   more. The Mac uploads no register item to the graph.
-- A later D40 edit retires the old rows (`superseded`) and writes new ones. A D40 delete removes them. The register
-  authority (section 4.6) is unchanged.
+- A later D40 edit retires the old rows (`superseded`) and writes new ones. A D40 delete removes them. Both stamp the
+  new rows' `seq` and write a `register_retired` change under the advisory lock (section 7.3). The register authority
+  (section 4.6) is unchanged.
+- **To verify against the server code**: that the D40 items of a member removed from the project (section 5.2) stay in
+  the Tracker for the others. The register rows here follow the graph rule of section 5.3 (fail closed); if the Tracker
+  keeps showing them, decision 12 decides whether the graph should match it.
 - The owner's own **unsynced** register items (M1 history before a project moves to M2 or M3) enter at migration as
   owner-only `x:` entities (section 9) until the sync gives them a D40 id.
 - Model claims about a task (for example "item 13 blocks SSO") are uploaded by the Mac as ordinary batch rows whose
@@ -472,9 +552,11 @@ view replays the events dated at or before `as_of` (PB-52 section 11.2 step 2: a
 after `as_of`). `graph_entity.merged_into` is a cache of the replay for speed and is never read for access or for a
 replay. Who writes events:
 
-- `by = register`: a D40 `same` or `split` on tasks, with the authority rules D40 already has (the task owner, the call
-  author, the author's lead).
-- `by = fold`: an automatic key join (for example a `x:` key replaced by its D40 key).
+- `by = register`: reserved for a D40 merge or split of two items. The D40 changelog entries describe none, so the
+  server writes no such event until D40 has one (to verify against the server code). Two members' tasks that are the
+  same thing are, until then, a suggested `same_as` that a member confirms (`by = member`).
+- `by = fold`: an automatic key join (for example a `x:` key replaced by its D40 key), written at run activation
+  (section 3.2), never by a staged batch.
 - `by = member`: a person confirming a suggested merge, with the scope rule of section 4.6.
 
 A `reject` event stops the same pair from being suggested again (PB-52 section 7.3, now keyed per project).
@@ -518,8 +600,9 @@ PB-52 says PM edits always win. With several members "the PM" is not one person.
 for each person and avoid a silent fight between members. The open part is decision 1.
 
 - **Tasks, decisions, risks**: edited through the D40 register with its existing authority (the task owner, the call
-  author and their lead change status, owner, due; the author and the lead delete for everyone). A register edit is
-  ingested as `graph_merge` or `graph_override` with `by = register`, `scope = project`. One authority, no second one.
+  author and their lead change status, owner, due; the author and the lead delete for everyone). A register edit
+  reaches the graph only through the projection of section 3.7 (new register rows), never as a graph override. One
+  authority, no second one.
 - **Everything else** (confirm or reject a suggested edge, name, claim or `same_as`; supersede a decision; lock an entity):
   written as `graph_override` with the editor's `by_user`. Default `scope = personal`: it changes only that person's
   results. A member with project authority (the project owner or the organization admin) can **promote** an edit to
@@ -527,11 +610,16 @@ for each person and avoid a silent fight between members. The open part is decis
   an override and never re-suggests a rejected pair.
 - A personal override is part of the viewer's query (`WHERE scope = 'project' OR by_user = viewer`), so it needs no
   copy and disappears with its author.
+- An override is an **owned row** of its author (invariant 0.1): its `value_enc` is under the author's DEK. When the
+  author leaves the organization or is crypto-deleted, their overrides, promoted ones included, are removed by the
+  vacuum and the graph falls back to what the evidence says. A promoted edit that must outlive its author is made again
+  by another member with project authority.
 
 ### 4.7 Vacuum
 
-The vacuum runs in the same transaction as a delete, a state change and a batch replacement, and nightly as a safety net.
-It deletes, in this order: evidence rows with `state` in `deleted` or `superseded` after their grace period;
+The vacuum runs in the same transaction as a delete, a state change and a run activation, and nightly as a safety net.
+It deletes, in this order: staged rows and batches of `expired` runs (section 3.6); evidence rows with `state` in
+`deleted` or `superseded` after their grace period;
 `graph_name` rows with no snippet and no register origin left; claims and edges with **no evidence row at all**;
 entities with no name observation, no claim or edge end, no D40 key and no override; snippets no evidence or name cites
 (except snippets of an older revision that an accepted claim still cites, kept for replay as in PB-52 section 13.4).
@@ -541,7 +629,8 @@ orphaned in a way a viewer can see: it has no passing row for them (section 6.2)
 ### 4.8 Rebuild and move from batches
 
 `graph_batch` keeps every applied batch (validated, compressed, encrypted with the owner's DEK). The graph tables are a
-**projection** of the batches plus the D40 registers and the overrides. That gives three things:
+**projection** of the batches of `active` runs plus the D40 registers and the overrides; a rebuild replays only active
+runs, never staged, superseded or expired ones. That gives three things:
 
 - a fold-rules change is a rebuild, not a re-extraction (no AI);
 - the move job of SX3 2.2 (a person leaves an organization and takes their calls to their personal organization) copies
@@ -557,8 +646,10 @@ by `UPDATE` and to rebuild nothing.
 Mike and Emily both record the Monday sync. Two calls, two transcripts, two extractions. The server does **not** merge
 the calls. It creates a **meeting group** candidate when two calls of one project overlap in time by at least
 `meeting_overlap_min` (named parameter; proposal 10 minutes, not measured) **and** share at least one attendee or company,
-or when both carry the same calendar event id (that alone is enough, when the Mac has one). A candidate is a `same_as` suggestion between `call:` entities;
-the call owners (or the project owner) confirm it. Until confirmed, the two transcripts count as two independent
+or when both carry the same calendar event id (that alone is enough, when the Mac has one). **A private or hidden call
+is never a candidate**, and a call that becomes private or hidden leaves its group (its `indep_key` falls back to its
+own), so a suggestion can never tell another member or the project owner that such a call exists. A candidate is a
+`same_as` suggestion between `call:` entities; the call owners (or the project owner) confirm it. Until confirmed, the two transcripts count as two independent
 sources; after confirmation they share one `indep_key` (section 4.5). Claims from both calls fold by `nkey` into the same
 claim with two evidence rows either way. Decision 4 asks whether the grouping should be automatic.
 
@@ -566,18 +657,27 @@ claim with two evidence rows either way. Decision 4 asks whether the grouping sh
 
 ### 5.1 The rule
 
-**Permission = project membership** (decision 10), evaluated **at query time** from the current membership, never from a
-copy. A member who is removed from the project or the organization stops getting results at once; their material
-disappears from everyone's results when the rows' `project_id` and membership change (SX3 3.2, the move job).
+**Permission = project membership** (SX3 decision 10), evaluated **at query time** from the current membership, never
+from a copy. A member who is removed from the project or the organization stops getting results at once. Their own
+material then:
+
+- **leaves the organization**: moves to their personal organization by the move job, and disappears from the old
+  project's results when the rows are updated (SX3 3.2 and 2.2);
+- **is removed from the project but stays in the organization**: SX3 does not say. This spec fails closed: the rows
+  that person owns in the project (calls, uploaded project files, register-derived rows of their calls) are not visible
+  to the others while they are not a member (section 5.3), and come back if they are added again. Decision 12 asks
+  whether the project should keep them instead.
 
 A graph row is visible to a viewer when all of these hold:
 
 1. the viewer is a member of `project_id` now;
 2. the row's `state` passes for the viewer (section 5.2);
-3. the row's owner is the viewer, **or** the row is not `private`, its `vis_class` is `call` or `project_member`, and the
-   source kind is one of the **shared kinds**: transcript, notes (and `.app.` variants) of a non-private call, and
-   project files of an org project (SX3 3.2 and 5.4, open question 2 (a));
-4. the client scope passes (section 5.5).
+3. the row's owner is the viewer, **or** the owner is a member of `project_id` now, the row is not `private`, its
+   `vis_class` is `call` or `project_member`, and the source kind is one of the **shared kinds**: transcript, notes (and
+   `.app.` variants) of a non-private call, project files of an org project (SX3 3.2 and 5.4, open question 2 (a)),
+   and `register_item`;
+4. the row is not of an object the request excludes (`exclude`, section 6.1);
+5. the client scope passes (section 5.5).
 
 ### 5.2 Which rows are hidden from whom: denied and ignored, across owners
 
@@ -595,51 +695,69 @@ claim stands for is the same statement its passing rows make (the `nkey` holds t
 | owner-only kind (brief, sheet, `.work`, web page, Google copy, register file) | shown | row not visible | **ignored** for others |
 | object revoked (Google or Notion access lost, signal from the Mac), where the viewer could otherwise see it | not shown | not shown | **denied** (strict, like PB-52 `revoked`) |
 | call or object deleted | gone | gone | rows removed (section 4.7) |
-| member removed from the project | n/a | rows of that member not visible to the others | membership predicate |
-| rows of a superseded batch | not shown | not shown | **ignored**; the replacement batch holds the truth |
+| owner removed from the project, still in the organization (5.1) | n/a | rows of that owner not visible | **ignored** for others (fail closed; decision 12) |
+| history before the viewer joined, when the organization turned `graph_history_from_join` on (decision 11) | n/a | rows said before the viewer's join date not visible | **ignored** for that viewer |
+| object in the request's `exclude` (section 6.1) | not used | not used | **ignored** |
+| rows of a run still `staging` (section 3.6) | not shown | not shown | **ignored** |
+| rows of a superseded run | not shown | not shown | **ignored**; the active run holds the truth |
 
 In every case the claim, edge, entity and name that a viewer sees must have at least one passing evidence (or name)
-row; a claim with none is not returned. The classification lives in **one SQL expression** on the evidence row, written
-out in section 5.3 (`CASE ... 'ignored' | 'denied' | 'pass'`), so a new state is put in one class in one place, as in PB-52.
+row; a claim with none is not returned. The classification lives in **one SQL function**, `graph_class` in section 5.3
+(`'ignored' | 'denied' | 'pass'`), applied to every owned row that carries content (snippet, evidence, name), so a new
+state is put in one class in one place, as in PB-52. Every row of this table is one line of that function.
 
 ### 5.3 Visibility in SQL
 
 The visibility inputs `owner_id`, `call_id`, `private`, `vis_class`, `object_kind` and `state` are columns on every owned
-row (section 2.2), so the check is a `CASE` inside the candidate query, never a post-filter on a ranked list (PB-52
-section 11.2, steps 1 and 2). One CTE per request **classes every row** instead of dropping it, because section 6.2 needs
-to know whether a claim also has a denied row:
+row that carries content (snippet, evidence, name; section 2.2), so the check is a function call inside the candidate
+query, never a post-filter on a ranked list (PB-52 section 11.2, steps 1 and 2). Every row is **classed**, not dropped,
+because section 6.2 needs to know whether a claim also has a denied row. The request context `r` holds the session's
+viewer, the project, the client `scope`, the `exclude` list (object ids) and the viewer's `member_since` with the
+organization's `graph_history_from_join` flag:
 
 ```
-classed_evidence(viewer, project, scope) =
-  SELECT e.*, s.marks, s.valid_from, s.valid_to,
-    CASE
-      WHEN NOT is_member(:viewer, :project)                                      THEN 'none'    -- the endpoint returns nothing
-      WHEN e.state IN ('deleted','superseded')                                   THEN 'ignored'
-      WHEN e.owner_id <> :viewer AND ( e.private OR e.vis_class NOT IN ('call','project_member')
-                                       OR NOT shared_kind(e.object_kind) )       THEN 'ignored' -- not this viewer's to see
-      WHEN e.state = 'revoked'                                                   THEN 'denied'
-      WHEN e.state = 'hidden' AND e.owner_id = :viewer                           THEN 'denied'
-      WHEN e.state = 'hidden'                                                    THEN 'ignored'
-      WHEN client_side(s.marks, :scope) = 'other'                                THEN 'denied'  -- PB-70, strict
-      ELSE 'pass' END AS class
-  FROM graph_evidence e LEFT JOIN graph_snippet s ON s.id = e.snippet_id
-  WHERE e.project_id = :project
+graph_class(row, object_id, marks, said_at, valid_from, r) =  -- object_id, marks: the row's snippet's (NULL for register rows);
+                                                     -- valid_from: the snippet's, or the register row's said_at
+  CASE
+    WHEN NOT is_member(r.viewer, r.project)                                    THEN 'none'    -- the endpoint returns nothing
+    WHEN row.state IN ('staged','deleted','superseded')                        THEN 'ignored' -- staging or retired run
+    WHEN object_id = ANY(r.exclude)                                            THEN 'ignored' -- section 6.1
+    WHEN row.owner_id <> r.viewer AND (
+           NOT is_member(row.owner_id, r.project)                                             -- owner removed (5.1)
+        OR row.private OR row.vis_class NOT IN ('call','project_member')
+        OR NOT shared_kind(row.object_kind)
+        OR (r.history_from_join AND coalesce(said_at, valid_from) < r.member_since) )               THEN 'ignored' -- not this viewer's to see
+    WHEN row.state = 'revoked'                                                 THEN 'denied'
+    WHEN row.state = 'hidden' AND row.owner_id = r.viewer                      THEN 'denied'
+    WHEN row.state = 'hidden'                                                  THEN 'ignored'
+    WHEN client_side(marks, r.scope) = 'other'                                 THEN 'denied'  -- PB-70, strict
+    ELSE 'pass' END
+
+classed_evidence(r) = SELECT e.*, s.marks, s.valid_from, s.valid_to,
+                        graph_class(e, s.object_id, s.marks, e.said_at, coalesce(s.valid_from, e.said_at), r) AS class
+                      FROM graph_evidence e LEFT JOIN graph_snippet s ON s.id = e.snippet_id
+                      WHERE e.project_id = r.project
+classed_name(r)     = the same over graph_name n LEFT JOIN graph_snippet s ON s.id = n.snippet_id, with n.said_at
+                      and coalesce(s.valid_from, n.said_at)
+classed_snippet(r)  = the same over graph_snippet s, with its own object_id, marks, said_at and valid_from
 ```
 
-Order matters and is the point of the single expression: a row the viewer may not see at all is **ignored first**, so
+Order matters and is the point of the single function: a row the viewer may not see at all is **ignored first**, so
 another member's private row can never turn into a denial (or a signal) for a viewer who was never allowed to know it;
 only rows the viewer could otherwise see can be denied. Time is a separate axis applied after the class: a `pass` row
 that is not valid at `as_of` (section 6.2 step 2) counts as absent. A claim or edge is returned when it has at least one
-`pass` row valid at `as_of` and no `denied` row. `is_member` and `shared_kind` (transcript, notes, `project_file` of an
-org project, `register_item`) are stable SQL functions over tables that already exist. The viewer is the authenticated
-session, never a request field. Every endpoint of section 6 reads content through `classed_evidence` and nothing else.
-Name observations use the same expression over `graph_name`.
+`pass` row valid at `as_of` and no `denied` row. `is_member` (current membership) and `shared_kind` (transcript, notes,
+`project_file` of an org project, `register_item`) are stable SQL functions over tables that already exist. The viewer is
+the authenticated session, never a request field. Every endpoint of section 6 reads content through `classed_evidence`,
+`classed_name` and `classed_snippet` and nothing else; a full-text candidate (section 6.2 step 3) is a `classed_snippet`
+row with class `pass`.
 
 ### 5.4 Private calls and the lead
 
 - A **private call**: its snippets, evidence, names and batches are stored (SX3 decision 3) and visible only to the
   owner. Flipping a call to private (or back) updates the copies in one transaction and writes a `call_private`
-  tombstone (section 7.4); the call vanishes from colleagues' results and open slices.
+  (or `call_public`) change (sections 7.3 and 7.4); the call vanishes from colleagues' results and open slices, or
+  comes back in the next delta.
 - A **lead** (D37) and C-level see no graph items (SX3 3.2 table). The graph endpoints do not accept a lead role as a
   reason for access. Opening a transcript behind a graph result is the SX3 `open` view with its own log, not a graph
   right.
@@ -655,7 +773,10 @@ Members' trees differ (Mike has `docs/acme`, Emily has `clients/acme-corp`), and
 
 - The project has a **canonical client list** on the server (`graph_client`, plus `graph_client_alias` mapping folder
   names to a client). It is built from uploads: the first batch that carries a slug creates a `suggested` alias; the
-  project owner (or the member whose call it is) confirms it. A one-client project has an empty list, and `decide()`
+  project owner (or the member whose call it is) confirms it. Alias rows are owned by the member whose upload carried
+  the name (invariant 0.1). A mark resolves to a client only through **confirmed** aliases; if confirmed aliases of two
+  owners map one name to two different clients, the name resolves to none and counts as `unmapped` (fail closed below).
+  A one-client project has an empty list, and `decide()`
   returning no scope means "everything of the project that is not denied or ignored", as in PB-52.
 - The Mac computes `marks` per snippet exactly as PB-52 section 5.3 does (path, heading and line marks) and maps each
   name to a canonical `client_id` when it can, using the list it downloaded with the slice. A name it cannot map is
@@ -671,14 +792,15 @@ Members' trees differ (Mike has `docs/acme`, Emily has `clients/acme-corp`), and
 
 ## 6. Query API for preparation and for the live call
 
-Working endpoint names; the first four are the names of SX3 section 5.1. Every endpoint checks RLS and section 5, reads
-content only through `visible_evidence` (section 5.3), never logs query text, and runs no model.
+Working endpoint names. Four come from SX3 section 5.1: `retrieve`, `graph/slice`, `graph/ingest` and `search`; the
+other four (`graph/changes`, `graph/entity`, `graph/override`, `graph/state`) are new in this spec. Every endpoint checks
+RLS and section 5, reads content only through the classed rows of section 5.3, never logs query text, and runs no model.
 
 | Endpoint | Used for | Notes |
 |---|---|---|
 | `POST /v1/retrieve` | preparation (`mode=prep`) and the live fallback (`mode=live`) | the graph part of SX3 5.2 and 5.3 |
 | `POST /v1/graph/slice` | the project slice for a call (section 7) | SX3 names `GET ...slice?project=`; it is a POST here because the call context (attendees, companies, series, terms) is the body |
-| `GET /v1/graph/changes?project=&since=` | tombstones for an open slice (section 7.4) | tiny, counts and ids only |
+| `GET /v1/graph/changes?project=&since=` | removal changes for an open slice (section 7.4) | tiny, kinds and ids only |
 | `POST /v1/graph/ingest` | upload (section 3) | |
 | `POST /v1/search` | team search, graph items included (SX3 5.4) | |
 | `GET /v1/graph/entity/{id}` | entity card: claims and edges of one entity, dated | PB-52 `entity_card` |
@@ -708,19 +830,21 @@ POST /v1/retrieve
   `auto_sources` becomes one retrieval rule. The Mac downloads only the selection (cap `prep_max_mb`).
 - `mode=live` returns at most a few graph items and snippets, no object selection, no `ask_global`, no hops above 1, and
   every item carries `source: "server"` so the UI can flag it (SX3 5.6, G4 requirement).
-- `exclude` is the PB-52 `exclude`: the call's own files for G5's "what changed". Excluded rows are class **ignored**.
+- `exclude` is the PB-52 `exclude`: the call's own files for G5's "what changed". Rows whose snippet is of an excluded
+  object are class **ignored** (the `exclude` line of `graph_class`, section 5.3).
 
 ### 6.2 Order of a query (PB-52 section 11.2, moved to SQL)
 
-1. **Access**: the `visible_evidence` CTE (section 5.3). A claim or edge passes when at least one evidence row passes and,
-   for the strict classes of section 5.2 (other client, revoked), no row is denied. Quotes, `said_at`, `said_by`, first
+1. **Access**: `classed_evidence` (section 5.3). A claim or edge passes when at least one evidence row passes and no
+   row is denied (the strict classes of section 5.2: other client, revoked, and a call the viewer hid themselves). Quotes, `said_at`, `said_by`, first
    and last said, value, confirmations and the `conflict_with` pair are computed from the passing rows only.
 2. **Time**: with `as_of`, a revision is valid when `valid_from <= as_of` and (`valid_to` is null or `valid_to > as_of`);
    snippets need `said_at <= as_of`; a claim is current while a passing row sits on a valid revision; merges, supersedes
    and statuses are replayed from events dated at or before `as_of` (section 4.3). A PM rejection of an extracted claim
    corrects the store, not the world, and applies in every replay (PB-52 section 11.2 step 2). Personal overrides of the
    viewer apply; those of others do not (section 4.6).
-3. **Candidates**: Postgres full-text on `graph_snippet.lex` (`simple` configuration, `unaccent`), and `graph_name.lex` /
+3. **Candidates**: Postgres full-text on `graph_snippet.lex` of `pass` rows of `classed_snippet` (`simple` configuration,
+   `unaccent`), and `graph_name.lex` of `pass` rows of `classed_name` /
    `alias_norm` against the context's attendees, companies, series and terms. No vectors (SX3 non-goal), so a question
    in another language than the text is found only through names and aliases, the same weakness PB-52 section 14.2 item 2
    reports for the no-vector run. A Ukrainian stemming dictionary is a server option to verify, not assumed.
@@ -730,7 +854,8 @@ POST /v1/retrieve
    whose own rows pass. A name or an entity that is not visible is never returned and never appears in a `why` path.
 5. **Rank**: full-text rank, entity match, path length, recency, primary confirmations counted by `indep_key`
    (section 4.5); at most 2 items per source. The Postgres rank is `ts_rank_cd`, not the BM25 of SQLite FTS5, so scores
-   differ from the local store; whether that is acceptable is decided by the G0 `server` gate (section 8) and decision 10.
+   differ from the local store; whether that is acceptable is decided by the G0 `server` gate (section 8) and decision 10
+   below.
 6. **Budget**: stop at `k`, `chars` or `ms`, whichever first, and say `truncated`. A statement timeout
    (`graph_query_timeout_ms`) cancels a runaway query and returns the items found so far.
 
@@ -754,7 +879,7 @@ staging Postgres with synthetic data (section 8), then re-set.
 | `slice_build_ms` | server time to build and stream a slice of `slice_max_items` | target 3000, not measured | this spec |
 | `slice_max_items` | cap on items in a slice | named parameter, no value yet (S2 calibrates) | SX3 5.3 |
 | `graph_query_timeout_ms` | statement timeout of a graph query | 1500, not measured | this spec |
-| `slice_poll_s` | how often an open call asks for tombstones | 60, not measured | this spec |
+| `slice_poll_s` | how often an open call asks for removal changes | 60, not measured | this spec |
 | `ingest_p95_ms` | one batch of `ingest_max_items` | target 5000, not measured | this spec |
 
 Rules: the live fallback never blocks a tip (SX3 5.3: a late answer is dropped); a server miss is silent; the query is
@@ -774,10 +899,12 @@ call needs no server for its normal tips. In M2 the file lives in the workspace 
 ### 7.2 Contents and selection
 
 ```
-POST /v1/graph/slice  { project_id, as_of, scope, context, max_items, since_seq?, export? = "own" }
+POST /v1/graph/slice  { project_id, as_of, scope, context, max_items, since_seq?, sel_hash?, export? = "own" }
 -> application/x-ndjson, gzip:
-   line 1: {"header": {"seq", "fold_version", "rules_versions", "generated_at", "items", "truncated", "client_list", "members"}}
+   line 1: {"header": {"seq", "full", "sel_hash", "fold_version", "rules_versions", "generated_at", "items",
+                       "truncated", "client_list", "members"}}
    then:   {"snippet": ...} {"entity": ...} {"name": ...} {"claim": ...} {"edge": ...} {"evidence": ...} {"merge": ...}
+           (a delta adds {"removed": {"kind", "ref"}} lines; every owned row carries run_id or ref, call_id, object_id)
 ```
 
 - Only rows that pass section 5 **for this viewer**: the project's non-private shared-kind graph items, plus the viewer's
@@ -793,25 +920,66 @@ POST /v1/graph/slice  { project_id, as_of, scope, context, max_items, since_seq?
 - The loader writes the G2 tables and fills the G2 cache columns (`claim.said_at`, `entity.name`, ...) from the
   viewer-computed values, creating a synthetic `source` and `revision` per object revision with `uri = server:<object id>`.
   The local live reader is unchanged. The local client-scope check still runs on the marks (defense in depth).
-- `export = own` (a field of the same request, not the client `scope`: no cap, private included, the person's own batches only) is the same endpoint; it feeds the **M3
-  read-only graph file** (SX3 1A.4) and the download of M2 or M3 to M1 (SX3 1A.3).
+- `export = own` (a field of the same request, not the client `scope`: no cap, private included, the person's own active
+  runs only) is the same endpoint; it feeds the **M3 read-only graph file** (SX3 1A.4) and the download of M2 or M3 to M1 (SX3 1A.3).
 
 ### 7.3 Version
 
-`graph_project.seq` is bumped by every ingest, override, merge event, state change and tombstone. The slice header carries
-the `seq` it was built at. The Mac sends it back as `base_seq` in an ingest (a hint, section 3.1) and as `since_seq` to
-refresh a slice of a prepared call within `workspace_max_days` (SX3 4.2): the server then sends a delta (added rows and
-tombstones) instead of the whole slice. The server's fold never depends on `base_seq`.
+`graph_project.seq` is bumped, under the advisory lock of section 3.2, by every run activation, override, merge event,
+register projection and `graph_change` row. Everything a delta needs therefore carries a `seq` stamped in lock order:
+
+| What changed | Where its `seq` is |
+|---|---|
+| a run activated (new rows) | `graph_run.seq`; its rows are the run's rows |
+| a run superseded or deleted (rows gone) | a `run_superseded` or `run_deleted` change |
+| a register item projected or retired (section 3.7) | the register rows' own `seq`; a `register_retired` change |
+| an override or a merge event | its own `seq`; one that applies to the viewer makes the refresh a full slice |
+| a call made private, hidden, deleted, an object revoked, an owner removed | a removal change (section 7.4) |
+| a call made public or unhidden, an object restored, an owner added back | a return change |
+| a revision closed (`valid_to` set by a newer revision) | a `revision_closed` change |
+| the client list, `fold_version` | a `client_list` or `fold_version` change; also sets `graph_project.full_seq` |
+
+The slice header carries the `seq` it was built at, `truncated`, and `sel_hash`: a hash of the selected entity ids
+(after merges) and of the request's `context` and `scope`. The Mac sends `seq` back as `base_seq` in an ingest (a hint,
+section 3.1) and, with `sel_hash`, as `since_seq` to refresh a slice of a prepared call within `workspace_max_days`
+(SX3 4.2). The server's fold never depends on `base_seq`.
+
+For a refresh the server **re-runs the selection** of section 7.2 at the current `seq` and compares its `sel_hash` with
+the Mac's. It answers a **full slice** (header `full: true`) when any of these hold:
+
+- the selected entity set, the `context` or the `scope` differ (`sel_hash` differs): a new edge, name or merge made other
+  entities reachable, or some fell out;
+- the old or the new slice is `truncated`;
+- `full_seq > since_seq` (client list, `fold_version`);
+- an override or merge event that applies to this viewer (project scope, or their own personal one) has a `seq` above
+  `since_seq`;
+- the viewer's membership or `member_since` changed after `since_seq`;
+- `since_seq` is older than the change-feed retention (`graph_change_days`, named parameter, not set).
+
+Otherwise it answers a **delta** (header `full: false`), restricted to the selected entities and passed through section
+5 for this viewer: the rows of runs activated after `since_seq` and register rows stamped after it, each only where it
+touches a selected entity; the removal changes after it (section 7.4); and for each return or `revision_closed` change
+after it, the current rows of that call or object for the selected entities. Every row in a slice or delta carries its
+`run_id` (or the register `ref`) and its `call_id` and `object_id`, so the Mac can apply a removal change to exactly the
+rows it names. Under these conditions the old slice with the delta applied has the same rows as a full slice built at
+the new `seq` (test 11.5); in every other case the server does not try and sends the full slice.
 
 ### 7.4 Changes during a call: hide, private, delete, revoke, leave
 
 The tip path makes no network call (PB-52 11.4, SX3 5.3). A change that lands while a call is open reaches the slice in
 two ways:
 
-- **A background poll**, `GET /v1/graph/changes?since=<seq>` every `slice_poll_s`: tombstones of kind `call_private`,
-  `call_hidden`, `call_deleted`, `object_revoked`, `member_left`. The app deletes the named call's or object's rows from
+- **A background poll**, `GET /v1/graph/changes?since=<seq>` every `slice_poll_s`: the removal changes `call_private`,
+  `call_hidden`, `call_deleted`, `object_revoked`, `member_left` (an owner who left the organization or was removed from
+  the project), `run_superseded`, `run_deleted`, `register_retired`. The app deletes the named call's or object's rows from
   the temporary file (the same operation PB-52 requires of G4 for a hide or revoke) before the next tip. The poll is a
   background request, never on the tip's critical path; an unreachable server skips it silently.
+- **Which viewer gets which change.** A change is part of a viewer's feed (and of a delta) only when the call, object
+  or run it names had rows that passed `graph_class` for that viewer just before the change: the viewer owns it, or it
+  was of a shared kind, not private, not hidden and its owner a member. A `run_superseded`, `call_deleted` or
+  `call_hidden` of a private call, of an owner-only object, or of a call already hidden is therefore never sent to a
+  colleague, so the feed cannot tell anyone that such a call exists. A return change follows the same rule after the
+  change. `client_list` and `fold_version` carry no call or object and only set `full_seq`.
 - **The author's own Mac** applies its own hide, private flip and revoke locally at once (it knows), as PB-52 does.
 
 Known limit, stated plainly: until the next successful poll, a colleague's open call can quote an item that has just been
@@ -869,6 +1037,8 @@ the rows below, with its own hash and its own extraction fixture recorded once o
 8. **Hide**: Emily hides a call; Sam's results lose it (decision 8) and a claim also evidenced by Mike's call stays.
 9. **Membership**: Sam is removed; he gets nothing at once. Mike leaves the organization: his calls leave the project's
    results, claims only he stated vanish, shared ones stay, and his rebuild in the personal organization answers the same.
+   Emily is removed from the project but stays in the organization: her calls' rows vanish for Mike and Sam and come
+   back when she is added again (decision 12).
 10. **History for a new member** (decision 11): a member added after the calls sees them or does not, per the decision.
 
 ### 8.4 New metrics (added to the results JSON next to PB-52 section 14.3)
@@ -879,7 +1049,7 @@ the rows below, with its own hash and its own extraction fixture recorded once o
 | Cross-client leaks (server) | PB-70 leaks with members' differing folder trees | 0 |
 | Shared facts kept | a fact held by a hidden or private call and a visible one still answered | 100% |
 | Server quote validity | returned quotes verbatim at their locator, text objects | 100% |
-| Fold idempotency | graph after the batches in any order and twice, compared with a canonical dump | identical |
+| Fold idempotency | graph after the runs in any order, a batch sent twice (same or another `ingest_id`) and a run superseded by an identical run, compared with a canonical dump (rows of active runs only; no `run_id`, `ingest_id`, row ids or `seq`; superseded and expired rows left out) | identical |
 | Rebuild equality | graph rebuilt from `graph_batch` against the live graph | identical |
 | Slice vs server | answers of `slice` against `server` for covered questions | equal |
 | Slice size | items, bytes, `truncated`, build ms at `slice_max_items` | reported |
@@ -910,7 +1080,8 @@ This is step 3 of SX3 section 6 and step 3 of 8.2, in detail. It runs per projec
 1. **Order.** Objects first (calls, files; each `verified_at` set), then the graph. The server's ownership and content-hash
    checks (section 3.3) need the objects.
 2. **Export on the Mac.** A CLI command (`evidence export-batch`, working name, same JSON interface as PB-52 section
-   11.6) turns the local SQLite into batches, one per source revision and `extractor_id`, with the section 3.4 key
+   11.6) turns the local SQLite into runs, one per source revision and `extractor_id` (a unit, section 3.6), each sent as one or
+   more batches, with the section 3.4 key
    translation: `me` and voice-library names become `u:` keys through the roster (names with no member become `p:`),
    local `c-`, `d-`, `r-` ids become D40 server ids through the local map, or `x:<owner>:<id>` when the sync has not yet
    assigned one. **Voice data is never exported.**
@@ -934,7 +1105,8 @@ This is step 3 of SX3 section 6 and step 3 of 8.2, in detail. It runs per projec
 8. **Back to M1.** SX3 1A.3: `slice export=own` downloads the person's own batches into a new local store in the G2 schema;
    their personal overrides come with them; colleagues' items stay on the server; only then the person's graph rows are
    deleted by section 4.7. Claims that a colleague also evidenced stay for the colleague.
-9. **Rollback of a bad ingest.** A batch is a unit: `graph_batch.state = deleted` retires its rows. No migration step is
+9. **Rollback of a bad ingest.** A run is the unit: `graph_run.state = deleted` retires its batches and rows (a
+   `run_deleted` change); a run that never completed expires (section 3.6). No migration step is
    irreversible before the local store is removed.
 
 ## 10. Cost and limits
@@ -942,13 +1114,13 @@ This is step 3 of SX3 section 6 and step 3 of 8.2, in detail. It runs per projec
 No money figure is given (prices are parameters of SX3 9.1, not verified). Quantities come from PB-52 and SX3; anything
 else says "not measured".
 
-- **Server AI cost: none** (decision 19). **AI cost for team context** moves to the Mac: the extraction catalog (PB-52
+- **Server AI cost: none** (SX3 decision 19). **AI cost for team context** moves to the Mac: the extraction catalog (PB-52
   section 8.3) can now hold project-wide entities, so its token size grows with team size and history; it keeps its
   PB-52 cap, and the slice cut (`slice_max_items`) is what bounds it. S3 of PB-52 measures catalog tokens; this spec adds a
   10-member project to that measurement.
 - **Storage.** Graph rows are Postgres rows, not bucket objects, and follow the Postgres backup (SX3 2.2). They do not count
   in `text_mb` (SX3 9.4: "the graph, the index and backups do not count"). That leaves them unbounded by quota, so the
-  limits below are safety caps (decision 9). Size drivers: cited snippets (at most about 1800 characters each, PB-52
+  limits below are safety caps (decision 9 below). Size drivers: cited snippets (at most about 1800 characters each, PB-52
   section 5.2) plus lexemes plus indexes; evidence quotes (at most 300 characters); name observations; `graph_batch`
   (a compressed copy, decision 7); per segment at most 40 entities, 60 claims and 60 relations (PB-52 8.4). Rows per call
   and bytes per row are **not measured**; S2 reports them on the scale set and with 10 members over 12 months of
@@ -965,11 +1137,14 @@ else says "not measured".
 | `prep_max_mb` | download per preparation | not set (SX3 5.2) |
 | `graph_fanout`, `hops` | graph step | proposal 20 per hop, hops 2 (prep) and 1 (live), not measured |
 | `graph_query_timeout_ms` | statement timeout | 1500, not measured |
+| `ingest_run_ttl` | how long a run may stay `staging` before it expires (section 3.6) | proposal 24 hours, not measured |
+| `graph_change_days` | how long `graph_change` rows are kept for deltas and polls (section 7.3) | not set |
 
 - **At a cap**: the server answers `413` with the counts; the Mac splits by segment or keeps the batch `pending`
   (SX3 4.3: a pending file is never wiped) and the owner sees the reason. Nothing is silently dropped.
 - **Postgres load**: ingest is a transaction of upserts; query is read-only with a statement timeout; the advisory lock
-  covers only the short event write (section 3.2). The API server is one host today (SX3 9.3 sizes it); whether graph
+  covers only the short activation and `seq` step (section 3.2). The API server is one host today; SX3 9.3 names graph
+  queries and retrieval as new, unmeasured load on it and plans the 8 GB step above about 20 active seats; whether graph
   load needs the next size step is an input from the first measurement, not a design change.
 - **Retention.** The graph keeps what the text keeps (SX3 decision 11: text kept, recordings 90 days). A recording's expiry
   does not touch the graph. `history_months` limits what the server shows, not what it keeps (SX3 4.5), and applies to
@@ -992,20 +1167,26 @@ steps know the bar; none is written in this step.
 
 ### 11.2 Fold properties
 
-- **Idempotent**: the same batch twice (same and different `ingest_id`) gives one graph.
+- **Idempotent**: the same batch twice under the same `ingest_id`, and the same part of a run under another `ingest_id`,
+  write nothing new; a changed payload under a held `(run_id, part)` is `409 part_differs`; a run that supersedes an
+  identical run gives the same canonical dump (section 8.4) after activation.
 - **Order independent**: the batches of 3 synthetic members in every permutation (a seeded sample for large sets) give an
   identical canonical dump.
 - **Concurrent**: two members ingesting overlapping entities at the same time (parallel transactions) give no duplicate
   and no deadlock; the advisory lock never covers a row upsert.
-- **Atomic**: a failure injected at every statement of an ingest leaves nothing partial; a replace leaves either the old
-  or the new unit, never neither.
-- **Rebuild equality**: a `graph_batch` replay equals the live graph; a `fold_version` bump changes only joins.
+- **Atomic**: a failure injected at every statement of an ingest leaves nothing partial; a run of 3 parts that
+  supersedes an active run shows the old run (and nothing of the new) after parts 1 and 2, the new run (and nothing of
+  the old) after part 3, never neither and never a mix; a run abandoned after part 2 expires and the old run stays.
+- **Seq order**: under concurrent activations, events and register writes, no row or event commits with a `seq` at or
+  below one a reader has already seen.
+- **Rebuild equality**: a replay of the batches of active runs equals the live graph; a `fold_version` bump changes only joins.
 
 ### 11.3 Visibility matrix (the main security test)
 
 Three synthetic members (Mike, Emily, Sam) and an outsider with no membership, one org, two projects, two clients, every
-row kind (transcript, notes, project file, brief, sheet, web page, Google copy, register file) and every state (active,
-private, hidden, revoked, deleted, superseded). For every viewer and every endpoint (`retrieve prep`, `retrieve live`,
+row kind (transcript, notes, project file, brief, sheet, web page, Google copy, register file) and every state (staged,
+active, private, hidden, revoked, deleted, superseded), an owner removed from the project, an `exclude` list and the
+`graph_history_from_join` policy on and off. For every viewer and every endpoint (`retrieve prep`, `retrieve live`,
 `search`, `slice`, `entity`, `changes`) the test asserts the exact set of visible rows against a table of expectations,
 including a **claim with one private and one public row**, an **edge in two clients' files** (strict), `conflict` pairs,
 and `why` paths that never pass through an invisible entity. Also: the copies `vis_class`, `private` and `state` equal
@@ -1022,8 +1203,10 @@ Slice: one DEK unwrap per owner per request.
 
 ### 11.5 Slice and live
 
-The slice equals `retrieve` for covered questions; selection order and the cut at `slice_max_items`; a `since_seq` delta
-equals a full slice; a tombstone applied to a temporary file removes the call from the local live answers before the next
+The slice equals `retrieve` for covered questions; selection order and the cut at `slice_max_items`; under the
+conditions of section 7.3, the old slice plus a `since_seq` delta has the same rows as a full slice at the new `seq`
+(for every kind of the section 7.3 table, a return change included), and each listed exception gets `full: true`; a
+removal change applied to a temporary file removes the call from the local live answers before the next
 tip; a poll that fails changes nothing; the local live reader returns within `live_slice_ms` on the scale set; the
 `retrieve live` fallback never blocks (a late answer is dropped) and its items are flagged `server`.
 
@@ -1048,7 +1231,7 @@ ingest p95; slice build; Postgres memory and the effect of a vacuum run on query
 | Another member's private fact leaks through structure (an edge or an entity name) | no cache on shared rows; every returned field is computed from passing rows; the visibility matrix test (11.3) |
 | Server operator reads lexemes | accepted in SX3 3.3 and its open question 1; display text stays [enc] |
 | Ranking differs from SQLite BM25 and G0 regresses | measured by the `server` variant; decision 10 |
-| Slice shows an item made private seconds ago | tombstone poll; stated limit in 7.4 |
+| Slice shows an item made private seconds ago | change-feed poll; stated limit in 7.4 |
 | Canonical client list unmaintained | fail closed: coverage loss, never a leak (5.5); decision 5 |
 | `graph_batch` adds a second copy of graph content | compressed; caps; decision 7 |
 | The server repo differs from the SX3 description | all names are working names; step S1 starts by reading the server code and correcting this spec |
@@ -1082,13 +1265,16 @@ Each step is its own task with its own review; the visibility matrix is the gate
 дзвінка (приватний, прихований, видалений) доходять фоновим опитуванням. G0 крутиться на сервері через справжній
 ендпоінт з двома синтетичними учасниками, командні питання входять у золоту версію 3. Міграція вантажить уже
 видобуті локальні графи без нової вартості, з перевіркою цитат і лічильників. Ліміти й затримки названі
-параметрами і ще не виміряні. Нижче 11 рішень для Bohdan.
+параметрами і ще не виміряні. Одиниця заміни - прогін (run) одного об'єкта й екстрактора: його пакети невидимі, доки
+не прийде останній, і тоді старий прогін змінюється новим в одній транзакції. Рядки учасника, якого прибрали з
+проєкту, ховаються від інших (закрито за замовчуванням), а дельта зрізу будується з `seq`, які ставляться під одним
+блокуванням. Нижче 12 рішень для Bohdan.
 
 ## Decisions for Bohdan
 
 Each decision has a recommendation. Nothing here reopens SX3 decisions 10 and 19, the three modes, no server AI or no
-server vectors. Decision 11 only asks whether an organization may **narrow** decision 10 for history; with the
-recommended default, decision 10 applies unchanged.
+server vectors. Decision 11 only asks whether an organization may **narrow** SX3 decision 10 for history; with the
+recommended default, SX3 decision 10 applies unchanged.
 
 **1. Who may change the shared graph when several people are on a project?**
 Why it arises: PB-52 says the PM's edits always win, which is clear for one person. In a project a confirm, reject,
@@ -1133,8 +1319,11 @@ project owner; (c) fully automatic by name similarity.
 Recommendation: (a). Automatic confirmation by similarity could join two real clients and leak between them.
 
 **6. Extracted text of binary project files (pdf, docx, pptx, xlsx and others).**
-Why it arises: the server has readers only for text; for these files the Mac's readers produce the text. Without it the
-server cannot verify quotes, and the SX3 full-text index cannot index them either (a gap in SX3 3.3 that this spec found).
+Why it arises: for these files the Mac's readers produce the text. SX3 3.3 says the server reads project files for the
+full-text index but not how it reads binary formats, and the server code was not read for this spec: **whether the
+server has readers for them, and whether their text equals the Mac's, is to verify**. If it has none, the server cannot
+verify such quotes, and the full-text index cannot hold these files either. If it has readers whose text equals the
+Mac's, this decision is not needed.
 Options: (a) the Mac uploads the extracted text as a derived object (`text_extract`) with the same visibility as the file,
 counted as text; (b) the server gets its own readers (a new dependency and attack surface); (c) quotes from binary files
 stay `verified = client` and are not full-text indexed.
@@ -1170,10 +1359,21 @@ candidates again in the application with a BM25 formula over the lexemes.
 Recommendation: (a), then (c) if G0 shows a regression; (b) only if both fail. Decide after the first G0 `server` run.
 
 **11. May an organization limit what a newly added member sees of the project's history?**
-Why it arises: decision 10 gives members the material of the project, and nothing in SX3 says whether that includes calls
-recorded before the member joined. This is an optional narrowing, not a change of decision 10.
-Options: (a) no limit, a new member sees the full non-private history (decision 10 and D40 as they are, where a new
+Why it arises: SX3 decision 10 gives members the material of the project, and nothing in SX3 says whether that includes calls
+recorded before the member joined. This is an optional narrowing, not a change of SX3 decision 10.
+Options: (a) no limit, a new member sees the full non-private history (SX3 decision 10 and D40 as they are, where a new
 member sees the project registers); (b) always only from the join date forward; (c) an organization policy
 `graph_history_from_join`, off by default, which turns (b) on for that organization.
-Recommendation: (c) with the default off, so decision 10 holds unchanged. It is one `member_since` comparison in the
+Recommendation: (c) with the default off, so SX3 decision 10 holds unchanged. It is one `member_since` comparison in the
 visibility expression and lets a cautious organization choose (b) without a release.
+
+**12. A member removed from a project but still in the organization: do their calls stay in the project's graph?**
+Why it arises: SX3 3.2 says what happens when a person leaves the organization (the move job), not when they are only
+removed from one project. Their calls and uploaded files still belong to the project, so the choice is open. Section 5.3
+fails closed until it is decided; the D40 Tracker behavior for the same case is to verify against the server code.
+Options: (a) hide the person's rows from the others while they are not a member, show them again if they are added back
+(the current text); (b) keep everything the person contributed visible to the remaining members, as project material;
+(c) keep register items (tasks, decisions, risks) visible, as the Tracker may already do, and hide calls and files.
+Recommendation: (a) for the first release: it cannot show more than the person would expect after removal, and it is one
+line of `graph_class`. Move to (c) if the server check shows the Tracker keeps such items, so the graph and the Tracker do
+not disagree.
