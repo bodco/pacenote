@@ -9093,7 +9093,41 @@ func callAnalysisPresetsPB15() {
     expect(Set(s?.criteria.map(\.key) ?? []).isDisjoint(with: methodKeys), "PB-15 A1: Sales keys never a method criterion's key")
 }
 
+/// PB-15 A2 (spec 4.1, 9): the run's state and score from the levels and weights, computed by the app and never read
+/// from the model. The same table as pytest test_call_analysis_pb15 (Fixtures/call_analysis_score_cases.json): the
+/// four worked examples of 4.1, `not_observed` counting 0 in the denominator, `na` out of it, the 50% edge, `too_short`,
+/// rounding half up, a hard flag never scored.
+func callAnalysisScorePB15() {
+    typealias C = CallAnalysis
+    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().appendingPathComponent("Fixtures/call_analysis_score_cases.json")
+    guard let data = try? Data(contentsOf: url), let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+          let cases = root["cases"] as? [[String: Any]] else { expect(false, "PB-15 A2: fixture table not found"); return }
+    expect(cases.count >= 18, "PB-15 A2: the table is read")
+    for c in cases {
+        let i = (c["input"] as? [String: Any]) ?? [:], e = (c["expect"] as? [String: Any]) ?? [:], n = (c["name"] as? String) ?? ""
+        let r = C.runScore(criteria: (i["criteria"] as? [[String: Any]]) ?? [], durationS: (i["duration_s"] as? Double) ?? -1,
+                           ownLines: (i["own_lines"] as? Int) ?? -1)
+        expect(r.state.rawValue == (e["state"] as? String) && r.score == (e["score"] as? Int) && r.applicable == (e["applicable"] as? Int)
+               && r.observed == (e["observed"] as? Int) && r.points == (e["points"] as? Int), "PB-15 A2: \(n) \(r)")
+    }
+    expect(C.minDurationS == 180 && C.minOwnLines == 10, "PB-15 A2: too_short under 3 minutes or 10 own lines")
+    let empty = C.runScore(criteria: [], durationS: 1800, ownLines: 40)
+    expect(empty.state == .noApplicable && empty.score == nil, "PB-15 A2: no criteria, no_applicable, no division")
+    // a stray level never raises the score: it counts as not_observed (A3 normalizes the model's answer before this)
+    let odd = (try? JSONSerialization.jsonObject(with: Data("[null, 3, \"2\", true, 2.0, \"unknown\"]".utf8))) as? [Any] ?? []
+    expect(odd.count == 6, "PB-15 A2: odd levels parsed")
+    for v in odd {
+        let r = C.runScore(criteria: [["weight": 2, "level": 2], ["weight": 2, "level": v]], durationS: 1800, ownLines: 40)
+        expect(r.state == .scored && r.score == 50 && r.applicable == 4 && r.observed == 2 && r.points == 4, "PB-15 A2: odd level \(v) \(r)")
+    }
+    // the typed entry gives the same as the JSON one
+    let typed = C.runScore([(2, .two), (1, .na), (2, .one), (3, .two), (3, .zero), (1, .na), (2, .notObserved)], durationS: 1800, ownLines: 40)
+    expect(typed.state == .scored && typed.score == 50, "PB-15 A2: typed entry, example 1")
+}
+
 callAnalysisPresetsPB15()
+callAnalysisScorePB15()
 indexLocationPB168()
 upNextWindowPB163()
 notionMirrorBuiltinPB167()
