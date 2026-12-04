@@ -222,6 +222,18 @@ final class EvidenceService: ObservableObject {
         stateRequest(p, .exclude(hidden: true, revoked: false))
     }
 
+    /// PB-6 T6: a call deleted with its files: after the hide above (same per-project queue, so the order holds), the
+    /// forget with the ledger's full list (`DeletedCallLedger.forgottenKeys`, read off the main thread by the caller),
+    /// then a vacuum. Project memory off: nothing sent. A project with no store yet gets one that holds only the list,
+    /// so a first pass after a Put Back never reads the call's files.
+    func forget(file: String, calls: [String]) {
+        guard on, let p = PyTool.project(of: file).project.map(current), let t = target(p),
+              let args = EvidenceCommand.forget(t, calls: calls, requestID: UUID().uuidString.lowercased()) else { return }
+        record(uid: p.evidenceUid, args)                 // kept at once, so a quit before it runs still re-sends it
+        stateRequest(p, .args(args))
+        stateRequest(p, .args(EvidenceCommand.vacuum(t)))
+    }
+
     /// A Meeting Sheet reported the access of its sources: a Google or Notion document that turned denied or not found
     /// joins the project's revoked list (and one readable again leaves it).
     func sheetFinished(sheet: String?, root: String) {

@@ -462,6 +462,10 @@ final class CallHistory: ObservableObject {
         var notionCreated: Bool?
         var costUSD: Double?
         var hidden = false
+        // PB-6 T6: deleted with its files ("Delete call…" with local files). The record stays hidden for good (it is the
+        // ignore list of the disk scan, so a Put Back from the Trash does not bring the call back, owner decision D1);
+        // nil for every other record (an older history.json decodes as before)
+        var deleted: Bool?
         var minutes: Double?       // from the first to the last line of the transcript
         var prepared: Bool?        // a preparation (<stem>.brief.md) was there
         var source: String?        // 0.8.6 (B): "file" or "link" for a transcribed recording, nil for a call
@@ -499,6 +503,15 @@ final class CallHistory: ObservableObject {
     func hide(_ r: Record) {
         update(r.file) { $0.hidden = true }
         EvidenceService.shared.hiddenChanged(file: r.file)     // PB-52 G2 (S5): the state-only pass at once, also during a call
+    }
+
+    /// PB-6 T6: the record step of "Delete call…": hidden like "Hide here", and with `full` (the call's files are
+    /// deleted) marked `deleted`. Every record of the key (the app's `.app.md` and the skill's `.md` of one call).
+    /// Returns their transcript paths; the caller (CallDeletePacenote) sends the hide's state-only pass for each.
+    func markDeleted(key: String, full: Bool) -> [String] {
+        let files = records.map(\.file).filter { CallDeleteLocal.key($0) == key }
+        for f in files { update(f) { $0.hidden = true; if full { $0.deleted = true } } }
+        return files
     }
 
     /// A call that has just ended.

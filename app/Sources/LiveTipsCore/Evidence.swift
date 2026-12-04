@@ -271,6 +271,16 @@ public enum EvidenceCommand {
                                       "--at", f.string(from: at), "--via", "app", "--request-id", requestID]
     }
 
+    /// PB-6 T6: the calls deleted with their files leave project memory: every source of them goes `forgotten` and
+    /// their text is purged (the full list of the deleted-call ledger; the engine's list only grows). Kept and sent
+    /// again until `evidence status` lists its request id as applied, like an override.
+    public static func forget(_ t: Target, calls: [String], requestID: String) -> [String]? {
+        guard !calls.isEmpty else { return nil }
+        return base("forget", t) + ["--calls", json(calls), "--request-id", requestID]
+    }
+    /// The purge's text also leaves the file's free pages (SQLite VACUUM), right after a forget.
+    public static func vacuum(_ t: Target) -> [String] { base("vacuum", t) }
+
     public static func status(_ t: Target) -> [String] { base("status", t) }
     public static func delete(_ t: Target) -> [String] { base("delete", t) }
 

@@ -320,8 +320,9 @@ class Ctx:
         self.embedder, self.observed, self.valid_from = embedder, observed, valid_from
         self.between = between
         self.stems, self.rids = deny_lists(store)
+        self.forgotten = forgotten_calls(store)
         self.report = {"new_revisions": 0, "unchanged": 0, "touched": 0, "moved": 0, "deleted": 0, "skipped": 0,
-                       "embed_requests": 0, "vectors_copied": 0, "sources": 0}
+                       "embed_requests": 0, "vectors_copied": 0, "sources": 0, "forgotten": 0}
 
 
 def deny_lists(store: S.Store) -> tuple:
@@ -336,6 +337,8 @@ def deny_lists(store: S.Store) -> tuple:
 
 
 def born_state(ctx: Ctx, kind: str, call_key: Optional[str], ext_id: Optional[str]) -> tuple:
+    if call_key and call_key in ctx.forgotten:        # PB-6: checked before the hidden list (a deleted call)
+        return "forgotten", FORGOTTEN_WHY
     if kind in CALL_KINDS and call_key and call_key in ctx.stems:
         return "excluded", "hidden call"
     if ext_id and ext_id in ctx.rids:
@@ -379,7 +382,9 @@ def ingest(store: S.Store, root: str, *, hidden_calls=None, revoked=None, web_di
     # 1. the vanished paths and the hashes of the new ones; 2. match moves; 3. ingest; 4. mark the rest deleted
     # only active sources become deleted: a revoked or hidden source stays denied when its file goes away
     vanished = [r for u, r in known.items() if u not in found and r["state"] == "active"]
-    new = {u: i for u, i in found.items() if u not in known and not i.get("busy")}
+    # PB-6: a file of a deleted call is never read into the store, so it never takes over a moved source either
+    new = {u: i for u, i in found.items() if u not in known and not i.get("busy")
+           and i.get("call_key") not in ctx.forgotten}
     texts: Dict[str, str] = {}
     for u, i in new.items():
         texts[u] = read_text(i["path"])
@@ -421,14 +426,16 @@ def ingest(store: S.Store, root: str, *, hidden_calls=None, revoked=None, web_di
             between()
         if apply_pending(store):
             ctx.stems, ctx.rids = deny_lists(store)
+            ctx.forgotten = forgotten_calls(store)
     with store.conn:
         for r in vanished:
             if r["id"] in moved_old:
                 continue
             if r["kind"] == "transcript" and found.get(r["uri"], {}).get("busy"):
                 continue
-            store.conn.execute("UPDATE source SET state='deleted', state_reason='file deleted', state_at=? WHERE id=?",
-                               (observed, r["id"]))
+            # still active: a hide, revoke or forget applied between sources (apply_pending) is never written over
+            store.conn.execute("UPDATE source SET state='deleted', state_reason='file deleted', state_at=? WHERE id=?"
+                               " AND state='active'", (observed, r["id"]))
             ctx.report["deleted"] += 1
     ingest_tracker(ctx, tracker_path)
     ingest_voices(ctx, voices)
@@ -444,6 +451,7 @@ def ingest(store: S.Store, root: str, *, hidden_calls=None, revoked=None, web_di
         store.set_meta("root_hint", root)
         store.set_meta("last_pass", observed)
     apply_pending(store)
+    purge_forgotten(store)      # PB-6: whatever of a deleted call reached the store on any path goes before the pass ends
     _reconcile(store)           # PB-53 G3: deleted files, moves and Tracker items gone reach the snapshots
     ctx.report["sources"] = store.one("SELECT count(*) FROM source")[0]
     if rep_relabel:
@@ -513,7 +521,31 @@ def remark_path(ctx: Ctx, sid: int, uri: str) -> None:
         ctx.conn.execute("UPDATE snippet SET client_set=? WHERE id=?", (_client_set(names, ctx.labels), snid))
 
 
+def _forgotten_file(ctx: Ctx, uri: str, info: dict) -> bool:
+    """PB-6: a file of a deleted call (Put Back from the Trash, a copy at another path, a rebuild) is never read: its
+    source row is kept or born `forgotten` with no revision, so search and the purge never meet its text."""
+    key = info.get("call_key")
+    if not key or key not in ctx.forgotten:
+        return False
+    src = ctx.store.one("SELECT id, state FROM source WHERE uri=?", (uri,))
+    with ctx.conn:
+        if src is None:
+            ctx.conn.execute("INSERT INTO source(kind, uri, title, origin, call_key, state, state_reason, state_at,"
+                             " first_seen, last_checked, ext_id) VALUES (?,?,?,?,?, 'forgotten',?,?,?,?,?)",
+                             (info["kind"], uri, uri.rsplit("/", 1)[-1], info["origin"], key, FORGOTTEN_WHY, ctx.observed,
+                              ctx.observed, ctx.observed, info.get("ext_id")))
+        elif src["state"] != "forgotten":
+            ctx.conn.execute("UPDATE source SET state='forgotten', state_reason=?, state_at=?, last_checked=? WHERE id=?",
+                             (FORGOTTEN_WHY, ctx.observed, ctx.observed, src["id"]))
+        else:
+            ctx.conn.execute("UPDATE source SET last_checked=? WHERE id=?", (ctx.observed, src["id"]))
+    ctx.report["forgotten"] += 1
+    return True
+
+
 def ingest_file(ctx: Ctx, uri: str, info: dict, text: Optional[str] = None) -> None:
+    if _forgotten_file(ctx, uri, info):
+        return
     path = info["path"]
     try:
         st = os.stat(path)
@@ -821,6 +853,21 @@ def register_events(store: S.Store, raw: str) -> List[dict]:
     return out
 
 
+def forgotten_item_ids(events: List[dict], stems) -> set:
+    """PB-6: the register ids a deleted call added (op add with that call)."""
+    return {str(e.get("id")) for e in events if e.get("op") == "add" and e.get("call")
+            and ID.call_stem(str(e["call"])) in stems}
+
+
+def drop_forgotten(events: List[dict], stems) -> List[dict]:
+    """PB-6: the register's events without every event of an item a deleted call added (its add, edits, ticks and
+    links), so none of its text is indexed again (a rebuild, the next change of the register)."""
+    if not stems:
+        return events
+    ids = forgotten_item_ids(events, stems)
+    return [e for e in events if str(e.get("id")) not in ids] if ids else events
+
+
 def _event_text(e: dict) -> str:
     op = e.get("op")
     if op == "add":
@@ -850,7 +897,7 @@ def ingest_register(ctx: Ctx) -> None:
     h = S.sha(raw)
     if act and act["content_hash"] == h:
         return
-    events = register_events(ctx.store, raw)
+    events = drop_forgotten(register_events(ctx.store, raw), ctx.forgotten)     # PB-6: a deleted call's items
     times = [t for t in (event_time(e) for e in events) if t]
     with ctx.conn:
         sid = _source(ctx, REGISTER, info, "commitments register")
@@ -1084,6 +1131,141 @@ def apply_state(store: S.Store, hidden_calls=None, revoked=None) -> dict:
     return rep
 
 
+# ---------------------------------------------------------------- PB-6: a deleted call leaves project memory
+
+FORGOTTEN_WHY = "deleted call"
+
+
+def forgotten_calls(store: S.Store) -> set:
+    """The call stems deleted from Pacenote (meta forgotten_calls) and the call keys of every forgotten source."""
+    out = set(store.meta_json("forgotten_calls", []) or [])
+    out |= {r[0] for r in store.q("SELECT DISTINCT call_key FROM source WHERE state='forgotten' AND call_key IS NOT NULL")}
+    return out
+
+
+def forget(store: S.Store, calls) -> dict:
+    """`evidence forget --calls`: the calls deleted with their files (the app sends the full list of its deleted-call
+    ledger). The list only grows: a key is never lifted here, so a forgotten call never comes back by itself (owner
+    decision D1; a restore is a follow-up). Every source of those calls, active, deleted or hidden, goes `forgotten`;
+    apply_state never restores that state and born_state gives it to a file that comes back. Then the purge."""
+    stems = forgotten_calls(store) | set(_stems(calls))
+    now = S.now_utc()
+    n = 0
+    with store.conn:
+        store.set_meta("forgotten_calls", json.dumps(sorted(stems)))
+        for k in sorted(stems):
+            n += store.conn.execute("UPDATE source SET state='forgotten', state_reason=?, state_at=? WHERE call_key=?"
+                                    " AND state<>'forgotten'", (FORGOTTEN_WHY, now, k)).rowcount
+    rep = {"forgotten": n, "calls": len(stems), "purge": purge_forgotten(store)}
+    _reconcile(store)
+    return rep
+
+
+def purge_forgotten(store: S.Store) -> dict:
+    """The text of forgotten calls out of the store, modeled on the revoked purge of vacuum: the revisions with their
+    snippets, every claim and edge they quote (with all its evidence, as for a revoked file), the topics that read or
+    cite them (deleted whole: the next detect builds them again from what is left), the extraction cache rows of their
+    segments, the call's register events and task entities, and every entity the call alone made (its decisions and
+    risks, model-made names seen only in it). The FTS index is rebuilt. A no-op when nothing is left to purge."""
+    rep = {"revisions": 0, "snippets": 0, "claims": 0, "edges": 0, "entities": 0, "topics": 0}
+    stems = forgotten_calls(store)
+    if not stems:
+        return rep
+    revs = [r[0] for r in store.q("SELECT rv.id FROM revision rv JOIN source s ON s.id=rv.source_id WHERE s.state='forgotten'")]
+    reg_snips, task_ids = [], set()
+    reg = store.q("SELECT sn.id, sn.locator FROM snippet sn JOIN revision rv ON rv.id=sn.revision_id JOIN source s"
+                  " ON s.id=rv.source_id WHERE s.kind='register'")
+    events = []
+    for r in reg:
+        try:
+            e = json.loads(r["locator"]).get("event")
+        except ValueError:
+            e = None
+        if isinstance(e, dict):
+            events.append((r["id"], e))
+    task_ids = forgotten_item_ids([e for _i, e in events], stems)
+    reg_snips = [i for i, e in events if str(e.get("id")) in task_ids]
+    tasks_left = [t for t in task_ids if store.one("SELECT 1 FROM entity WHERE id=?", (t,))]
+    if not revs and not reg_snips and not tasks_left:
+        return rep
+    c = store.conn
+    with c:
+        for t in ("_frev", "_fsn", "_fent", "_ftask", "_gone", "_fdel", "_ftop"):
+            c.execute("DROP TABLE IF EXISTS temp.{}".format(t))
+        c.execute("CREATE TEMP TABLE _frev(id INTEGER PRIMARY KEY)")
+        c.executemany("INSERT INTO _frev VALUES (?)", [(x,) for x in revs])
+        c.execute("CREATE TEMP TABLE _fsn(id INTEGER PRIMARY KEY)")
+        c.execute("INSERT INTO _fsn SELECT id FROM snippet WHERE revision_id IN (SELECT id FROM _frev)")
+        c.executemany("INSERT OR IGNORE INTO _fsn VALUES (?)", [(x,) for x in reg_snips])
+        c.execute("CREATE TEMP TABLE _ftask(id TEXT PRIMARY KEY)")
+        c.executemany("INSERT OR IGNORE INTO _ftask VALUES (?)", [(x,) for x in task_ids])
+        # the facts these snippets quote, and every entity the call touched (checked for other backing below)
+        c.execute("CREATE TEMP TABLE _gone AS SELECT DISTINCT target, target_id FROM evidence WHERE snippet_id IN"
+                  " (SELECT id FROM _fsn)")
+        c.execute("CREATE TEMP TABLE _fent(id TEXT PRIMARY KEY)")
+        c.execute("INSERT OR IGNORE INTO _fent SELECT entity_id FROM entity_source WHERE source_id IN"
+                  " (SELECT id FROM source WHERE state='forgotten')")
+        c.execute("INSERT OR IGNORE INTO _fent SELECT entity_id FROM entity_rev WHERE revision_id IN (SELECT id FROM _frev)")
+        c.execute("INSERT OR IGNORE INTO _fent SELECT entity_id FROM alias_seen WHERE snippet_id IN (SELECT id FROM _fsn)")
+        c.execute("INSERT OR IGNORE INTO _fent SELECT subject_id FROM claim WHERE id IN (SELECT target_id FROM _gone"
+                  " WHERE target='claim')")
+        for col in ("src_id", "dst_id"):
+            c.execute("INSERT OR IGNORE INTO _fent SELECT {} FROM edge WHERE id IN (SELECT target_id FROM _gone"
+                      " WHERE target='edge')".format(col))
+        c.execute("DELETE FROM _fent WHERE id IN ('me') OR id IN (SELECT id FROM entity WHERE origin='voices')")
+        # topics that read or cite any of it, or hold one of these entities: deleted whole
+        c.execute("CREATE TEMP TABLE _ftop(id INTEGER PRIMARY KEY)")
+        c.execute("INSERT OR IGNORE INTO _ftop SELECT topic_id FROM topic_source WHERE source_id IN"
+                  " (SELECT id FROM source WHERE state='forgotten')")
+        for t in ("topic_input", "topic_cite"):
+            col = "topic_id" if t == "topic_input" else "(SELECT topic_id FROM topic_sentence ts WHERE ts.id=x.sentence_id)"
+            c.execute("INSERT OR IGNORE INTO _ftop SELECT {} FROM {} x JOIN _gone g ON g.target=x.target AND"
+                      " g.target_id=x.target_id".format(col, t))
+        c.execute("INSERT OR IGNORE INTO _ftop SELECT topic_id FROM topic_member WHERE entity_id IN (SELECT id FROM _fent)"
+                  " OR entity_id IN (SELECT id FROM _ftask)")
+        if store.fts:
+            for r in c.execute("SELECT id, text FROM topic_sentence WHERE topic_id IN (SELECT id FROM _ftop)").fetchall():
+                c.execute("INSERT INTO topic_fts(topic_fts, rowid, text) VALUES ('delete', ?, ?)", (r[0], r[1]))
+        rep["topics"] = c.execute("DELETE FROM topic WHERE id IN (SELECT id FROM _ftop)").rowcount
+        # every claim and edge a forgotten snippet quotes goes with all its evidence (as for a revoked file)
+        for t in ("evidence", "topic_cite", "topic_input"):
+            c.execute("DELETE FROM {t} WHERE EXISTS (SELECT 1 FROM _gone g WHERE g.target={t}.target AND"
+                      " g.target_id={t}.target_id)".format(t=t))
+        rep["claims"] = c.execute("DELETE FROM claim WHERE id IN (SELECT target_id FROM _gone WHERE target='claim')").rowcount
+        rep["edges"] = c.execute("DELETE FROM edge WHERE id IN (SELECT target_id FROM _gone WHERE target='edge')").rowcount
+        c.execute("DELETE FROM segment_cache WHERE seg_hash IN (SELECT seg_hash FROM run_item WHERE revision_id IN"
+                  " (SELECT id FROM _frev) AND seg_hash IS NOT NULL)")
+        rep["snippets"] = c.execute("SELECT count(*) FROM _fsn").fetchone()[0]
+        c.execute("DELETE FROM snippet WHERE id IN (SELECT id FROM _fsn)")
+        rep["revisions"] = c.execute("DELETE FROM revision WHERE id IN (SELECT id FROM _frev)").rowcount
+        # the entities the call alone made: nothing else backs them any more; its register items always go
+        c.execute("CREATE TEMP TABLE _fdel(id TEXT PRIMARY KEY)")
+        c.execute("INSERT INTO _fdel SELECT id FROM _ftask WHERE id IN (SELECT id FROM entity)")
+        c.execute("INSERT OR IGNORE INTO _fdel SELECT f.id FROM _fent f JOIN entity en ON en.id=f.id WHERE"
+                  " NOT EXISTS (SELECT 1 FROM entity_source es JOIN source s ON s.id=es.source_id WHERE"
+                  " es.entity_id=f.id AND s.state<>'forgotten')"
+                  " AND NOT EXISTS (SELECT 1 FROM entity_rev er WHERE er.entity_id=f.id)"
+                  " AND NOT EXISTS (SELECT 1 FROM claim cl WHERE cl.subject_id=f.id)"
+                  " AND NOT EXISTS (SELECT 1 FROM alias_seen a WHERE a.entity_id=f.id)")
+        c.execute("DELETE FROM topic_member WHERE entity_id IN (SELECT id FROM _fdel)")
+        for col in ("src_id", "dst_id"):
+            rep["edges"] += c.execute("DELETE FROM edge WHERE {} IN (SELECT id FROM _fdel)".format(col)).rowcount
+        for t in ("evidence", "topic_cite", "topic_input"):
+            c.execute("DELETE FROM {t} WHERE (target='claim' AND target_id NOT IN (SELECT id FROM claim)) OR"
+                      " (target='edge' AND target_id NOT IN (SELECT id FROM edge))".format(t=t))
+        rep["claims"] += c.execute("DELETE FROM claim WHERE subject_id IN (SELECT id FROM _fdel)").rowcount
+        c.execute("UPDATE claim SET said_by=NULL WHERE said_by IN (SELECT id FROM _fdel)")
+        c.execute("UPDATE evidence SET said_by=NULL WHERE said_by IN (SELECT id FROM _fdel)")
+        c.execute("UPDATE entity SET merged_into=NULL WHERE merged_into IN (SELECT id FROM _fdel)")
+        c.execute("DELETE FROM pm_override WHERE target='entity' AND target_key IN (SELECT id FROM _fdel)")
+        rep["entities"] = c.execute("DELETE FROM entity WHERE id IN (SELECT id FROM _fdel)").rowcount
+        if store.fts:
+            c.execute("INSERT INTO snippet_fts(snippet_fts) VALUES ('rebuild')")
+        for t in ("_frev", "_fsn", "_fent", "_ftask", "_gone", "_fdel", "_ftop"):
+            c.execute("DROP TABLE IF EXISTS temp.{}".format(t))
+    return rep
+
+
 def _reconcile(store: S.Store) -> bool:
     """PB-53 G3 (7.2): after a writer commits, every snapshot and ledger of the store follows its state (outside the
     writer's transaction; a failure is retried by the next writer)."""
@@ -1099,6 +1281,8 @@ def apply_request(store: S.Store, req: dict) -> bool:
     kind, p = req["kind"], req.get("payload") or {}
     if kind == "hidden_calls":
         apply_state(store, hidden_calls=p.get("hidden_calls") or [])
+    elif kind == "forgotten_calls":
+        forget(store, p.get("calls") or [])
     elif kind == "revoked":
         apply_state(store, revoked=p.get("revoked") or [])
     elif kind == "override":

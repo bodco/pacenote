@@ -210,6 +210,22 @@ public struct DeletedCallLedger: Codable, Equatable, Sendable {
     /// The place is chosen for deletion of this call, pending or deleted (what the gates of T4 check).
     public func isMarked(_ key: String, _ p: DeletePlace) -> Bool { row(key)?.mark(p) != nil }
     public func isDeleted(_ key: String, _ p: DeletePlace) -> Bool { row(key)?.mark(p)?.state == .deleted }
+    /// PB-6 T6: the calls whose files are deleted (`local` deleted, never only pending: a forget cannot be undone, and
+    /// a Cancel drops a pending mark). The full list goes to `evidence forget --calls`, like the hidden list.
+    public var forgottenKeys: [String] { rows.filter { $0.mark(.local)?.state == .deleted }.map(\.key).sorted() }
+
+    /// PB-6 T6: what the record step does, read after the local step of the same run (the runner writes the ledger
+    /// after each step): `full` when the files are deleted (the deleted marker and the forget); `waitForLocal` when
+    /// local was chosen and is still pending (it failed): the hide now, then a failed row, so Retry runs the record step
+    /// again after local (the ledger would otherwise call the record step done); `hide` when local was not chosen.
+    public enum RecordStep: Equatable, Sendable { case hide, full, waitForLocal }
+    public func recordStep(_ key: String) -> RecordStep {
+        switch row(key)?.mark(.local)?.state {
+        case .deleted?: return .full
+        case .pending?: return .waitForLocal
+        case nil: return .hide
+        }
+    }
     /// A place a new run (or a Retry) does not repeat. A record mark set by a hide (`pacenote` alone) can be undone
     /// by an unhide, so the record step runs again until it has run as part of a full delete (its mark is `full`).
     public func isFinal(_ key: String, _ p: DeletePlace) -> Bool {
