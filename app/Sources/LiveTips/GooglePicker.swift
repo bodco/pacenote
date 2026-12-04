@@ -17,9 +17,11 @@ import LiveTipsCore
 /// The Picker values of this build: Resources/google_oauth.json (bundle.sh) or the same file in the support folder.
 enum GooglePickerConfig {
     /// The page's origin for the Picker (setOrigin): the product's own site; the page itself is the bundled file.
-    static let origin = "https://pacenote.bodco.pm"
+    /// PB-23: from this build variant; a variant without a site has no Picker (the file opens in the browser).
+    static var origin: String { BuildVariant.current.site }
 
     static func load() -> GooglePickerKeys? {
+        guard BuildVariant.link(origin) != nil else { return nil }
         let candidates = [Bundle.main.url(forResource: "google_oauth", withExtension: "json"),
                           AppPaths.support.appendingPathComponent("google_oauth.json")]
         for u in candidates.compactMap({ $0 }) { if let d = try? Data(contentsOf: u), let k = GooglePickerKeys.parse(d) { return k } }

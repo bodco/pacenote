@@ -4,7 +4,21 @@
 // The dark and tinted appearances need an asset catalog (Xcode), so 0.8 ships the light icon only.
 import AppKit
 
-let out = CommandLine.arguments[1]
+// PB-23: the mark comes from the build variant (app/variants/<id>.json > mark, passed by bundle.sh):
+//   make_icon.swift <out> <shape> <ink> <dot> <tileTop> <tileBottom>   shape: route-p; colors #RRGGBB
+let args = CommandLine.arguments
+guard args.count == 7, args[2] == "route-p" else {
+    FileHandle.standardError.write("usage: make_icon.swift <out.iconset> route-p <ink> <dot> <tileTop> <tileBottom>\n".data(using: .utf8)!)
+    exit(2)
+}
+func hex(_ s: String) -> UInt32 {
+    guard s.count == 7, s.hasPrefix("#"), let v = UInt32(s.dropFirst(), radix: 16) else {
+        FileHandle.standardError.write("make_icon: not a #RRGGBB color: \(s)\n".data(using: .utf8)!); exit(2)
+    }
+    return v
+}
+let out = args[1]
+let ink = hex(args[3]), dot = hex(args[4]), tileTop = hex(args[5]), tileBottom = hex(args[6])
 let sizes: [(String, Int)] = [("16x16", 16), ("16x16@2x", 32), ("32x32", 32), ("32x32@2x", 64), ("128x128", 128),
                               ("128x128@2x", 256), ("256x256", 256), ("256x256@2x", 512), ("512x512", 512), ("512x512@2x", 1024)]
 
@@ -34,7 +48,7 @@ for (name, px) in sizes {
         ctx.saveGState()
         ctx.addPath(shape)
         ctx.clip()
-        let grad = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: [rgb(0xFFFFFF), rgb(0xE6E8ED)] as CFArray, locations: [0, 1])!
+        let grad = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: [rgb(tileTop), rgb(tileBottom)] as CFArray, locations: [0, 1])!
         ctx.drawLinearGradient(grad, start: CGPoint(x: 0, y: tile.minY), end: CGPoint(x: 0, y: tile.maxY), options: [])
         ctx.restoreGState()
         ctx.addPath(CGPath(roundedRect: tile.insetBy(dx: 0.5, dy: 0.5), cornerWidth: 184.5, cornerHeight: 184.5, transform: nil))
@@ -42,12 +56,12 @@ for (name, px) in sizes {
         ctx.setLineWidth(1)
         ctx.strokePath()
         ctx.addPath(markPath())
-        ctx.setStrokeColor(rgb(0x1C1D21))
+        ctx.setStrokeColor(rgb(ink))
         ctx.setLineWidth(92)
         ctx.setLineCap(.round)
         ctx.setLineJoin(.round)
         ctx.strokePath()
-        ctx.setFillColor(rgb(0x0A6CFF))
+        ctx.setFillColor(rgb(dot))
         ctx.fillEllipse(in: CGRect(x: 400 - 70, y: 752 - 70, width: 140, height: 140))
         return true
     }

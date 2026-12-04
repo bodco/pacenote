@@ -1,17 +1,25 @@
 #!/bin/bash
 # Wrap the SwiftPM binary into LiveTips.app and sign it.
-#   bundle.sh <version> <build> [identity]   identity: a code signing identity name; "-" = ad-hoc (default)
+#   bundle.sh <version> <build> [identity] [variant]   identity: a code signing identity name; "-" = ad-hoc (default)
+#   variant: a file in app/variants (pacenote by default, or LIVETIPS_VARIANT): name, bundle id, mark, default style,
+#   server, console, links, update feed and entitlements key (PB-23). The same code builds every variant.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
-VER="${1:-0.0.1}"; BUILD="${2:-1}"; IDENT="${3:--}"
-BUNDLE_ID="${LIVETIPS_BUNDLE_ID:-io.github.example.livetips}"
+VER="${1:-0.0.1}"; BUILD="${2:-1}"; IDENT="${3:--}"; VARIANT="${4:-${LIVETIPS_VARIANT:-pacenote}}"
+VARIANT_ENV="$(python3 -I "$HERE/buildtools/variant.py" env "$VARIANT")" || exit 1
+eval "$VARIANT_ENV"
+# The environment overrides stay for older build scripts; the variant file is the place to set them.
+BUNDLE_ID="${LIVETIPS_BUNDLE_ID:-$VARIANT_BUNDLE_ID}"
+APP_NAME="${LIVETIPS_APP_NAME:-$VARIANT_NAME}"
 SCRATCH="${LIVETIPS_SCRATCH:-$HOME/Library/Caches/livetips-build}"
-# PB-152 (0.28.0): the style a fresh install opens in (Settings > General > Appearance); the standard build is Broadsheet,
-# another build sets PACENOTE_DEFAULT_STYLE (roadbook | broadsheet | volya). The app reads PNDefaultStyle.
-DEFAULT_STYLE="${PACENOTE_DEFAULT_STYLE:-broadsheet}"
+# PB-152 (0.28.0): the style a fresh install opens in (Settings > General > Appearance), from the variant file;
+# PACENOTE_DEFAULT_STYLE (roadbook | broadsheet | volya) still overrides it. The app reads PNDefaultStyle.
+DEFAULT_STYLE="${PACENOTE_DEFAULT_STYLE:-$VARIANT_STYLE}"
 case "$DEFAULT_STYLE" in roadbook|broadsheet|volya) ;; *) echo "PACENOTE_DEFAULT_STYLE must be roadbook, broadsheet or volya, not '$DEFAULT_STYLE'"; exit 1;; esac
 cd "$HERE" && swift build -c release --scratch-path "$SCRATCH"
-APP="${LIVETIPS_APP_OUT:-$SCRATCH}/LiveTips.app"
+# PB-23: another variant goes to its own folder, so building both keeps both apps
+if [ "$VARIANT_ID" = pacenote ]; then APP="${LIVETIPS_APP_OUT:-$SCRATCH}/LiveTips.app"
+else APP="${LIVETIPS_APP_OUT:-$SCRATCH/variant-$VARIANT_ID}/LiveTips.app"; fi
 rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$SCRATCH/release/LiveTips" "$APP/Contents/MacOS/LiveTips"
 # 0.16.0 (D3, updates): Sparkle 2 (SwiftPM binary target) next to the binary, found through @executable_path/../Frameworks
@@ -31,9 +39,12 @@ cp "$HERE/Resources/Fonts/"*.ttf "$HERE/Resources/Fonts/"OFL-*.txt "$APP/Content
 mkdir -p "$APP/Contents/Resources/i18n"
 cp "$HERE/Resources/i18n/"*.json "$APP/Contents/Resources/i18n/"
 cp -R "$HERE/Resources/InfoPlist/"*.lproj "$APP/Contents/Resources/"
+# PB-23: the variant's name in the menu bar and Finder (the permission texts keep naming Pacenote)
+for f in "$APP/Contents/Resources/"*.lproj/InfoPlist.strings; do python3 -I "$HERE/buildtools/variant.py" name "$f" "$APP_NAME"; done
 # App icon, drawn at build time (no binary assets in the repo)
 ICONSET="$(mktemp -d)/AppIcon.iconset"; mkdir -p "$ICONSET"
-xcrun swift "$HERE/buildtools/make_icon.swift" "$ICONSET" >/dev/null && iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns" || echo "icon: skipped"
+# shellcheck disable=SC2086  # VARIANT_MARK is five words on purpose: shape ink dot tileTop tileBottom
+xcrun swift "$HERE/buildtools/make_icon.swift" "$ICONSET" $VARIANT_MARK >/dev/null && iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns" || echo "icon: skipped"
 # Self-contained beta (2026-10-22): the recorder core and the tips engine travel inside the app;
 # the Setup window copies the core into the app folder and installs Python modules and models.
 LT="$HERE/../recorder"
@@ -85,23 +96,24 @@ codesign --force --sign "$IDENT" --identifier "$BUNDLE_ID.audiocap" "$APP/Conten
 # environment (PACENOTE_SPARKLE_PUBLIC_KEY, a public value); without it the build has updates off (About keeps the
 # manual check). The private key never enters the repo or the app.
 SPARKLE_KEYS=""
-if [ -n "${PACENOTE_SPARKLE_PUBLIC_KEY:-}" ]; then
-  SPARKLE_KEYS="<key>SUFeedURL</key><string>${PACENOTE_SPARKLE_FEED:-https://pacenote.bodco.pm/appcast.xml}</string>
+FEED="${PACENOTE_SPARKLE_FEED:-$VARIANT_APPCAST}"     # PB-23: the variant's urls.appcast; empty = updates off
+if [ -n "${PACENOTE_SPARKLE_PUBLIC_KEY:-}" ] && [ -n "$FEED" ]; then
+  SPARKLE_KEYS="<key>SUFeedURL</key><string>$FEED</string>
 <key>SUPublicEDKey</key><string>$PACENOTE_SPARKLE_PUBLIC_KEY</string>
 <key>SUEnableAutomaticChecks</key><true/>
 <key>SUScheduledCheckInterval</key><integer>43200</integer>
 <key>SUAllowsAutomaticUpdates</key><true/>
 <key>SUAutomaticallyUpdate</key><true/>"
 else
-  echo "sparkle: no PACENOTE_SPARKLE_PUBLIC_KEY in the environment, updates are off in this build"
+  echo "sparkle: no PACENOTE_SPARKLE_PUBLIC_KEY in the environment or no appcast in the variant, updates are off in this build"
 fi
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
-<key>CFBundleName</key><string>Pacenote</string>
-<key>CFBundleDisplayName</key><string>Pacenote</string>
+<key>CFBundleName</key><string>$APP_NAME</string>
+<key>CFBundleDisplayName</key><string>$APP_NAME</string>
 <key>CFBundleDevelopmentRegion</key><string>en</string>
 <key>CFBundleLocalizations</key><array><string>en</string><string>uk</string></array>
 <key>LSHasLocalizedDisplayName</key><true/>
@@ -112,6 +124,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <key>CFBundleVersion</key><string>$BUILD</string>
 <key>LSMinimumSystemVersion</key><string>14.4</string>
 <key>PNDefaultStyle</key><string>$DEFAULT_STYLE</string>
+$(python3 -I "$HERE/buildtools/variant.py" plist "$VARIANT_ID")
 $SPARKLE_KEYS
 <key>NSCalendarsFullAccessUsageDescription</key><string>Pacenote reads your calendars to suggest and prepare the right call. It never changes them.</string>
 <key>NSCalendarsUsageDescription</key><string>Pacenote reads your calendars to suggest and prepare the right call. It never changes them.</string>
@@ -130,6 +143,12 @@ $SPARKLE_KEYS
 </dict></array>
 </dict></plist>
 PLIST
+# PB-23: stop before signing when the app holds another variant's host, key or bundle id (Info.plist, the binary,
+# the bundled engine, rules, skill and pages)
+find "$APP/Contents/Info.plist" "$APP/Contents/MacOS" "$APP/Contents/Resources" -type f \
+  \( -name Info.plist -o -name LiveTips -o -name '*.py' -o -name '*.yaml' -o -name '*.json' -o -name '*.md' -o -name '*.js' \
+     -o -name '*.html' -o -name '*.sh' -o -name '*.strings' -o -name lt \) -print0 \
+  | xargs -0 python3 -I "$HERE/buildtools/variant.py" check "$VARIANT_ID" || { echo "variant $VARIANT_ID: another variant's values in the app, stop"; exit 1; }
 # Sparkle's helpers first (inside out), then the framework, then the app
 SF="$APP/Contents/Frameworks/Sparkle.framework/Versions/B"
 for x in "$SF/XPCServices/Installer.xpc" "$SF/XPCServices/Downloader.xpc" "$SF/Autoupdate" "$SF/Updater.app"; do
@@ -138,4 +157,4 @@ done
 codesign --force --sign "$IDENT" "$APP/Contents/Frameworks/Sparkle.framework"
 codesign --force --sign "$IDENT" --identifier "$BUNDLE_ID" "$APP"
 codesign -dr - "$APP" 2>&1 | tail -1
-echo "built $APP ($VER/$BUILD, identity $IDENT)"
+echo "built $APP ($VER/$BUILD, variant $VARIANT_ID, identity $IDENT)"

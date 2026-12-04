@@ -3,7 +3,7 @@ import Foundation
 /// 0.17.0 (spec 5.3, D39, Bohdan 16.11): setting up an organization after the upgrade, for its owner. The organization
 /// already exists (the upgrade happens in the console; the server has no `POST /v1/orgs`), so the steps start from it:
 /// 1 its name, 2 projects (move mine in, or a new one with the 5.2 wizard), 3 invites, 4 teams and leads, 5 policy.
-/// Steps 3-5 can wait: the console (pacenote-admin.bodco.pm/org/{id}) does the same. Pure rules here (CoreChecks);
+/// Steps 3-5 can wait: the console (<console host>/org/{id}) does the same. Pure rules here (CoreChecks);
 /// the window is in the app (OrgSetupView.swift).
 public enum OrgSetup {
     public enum Step: String, CaseIterable { case name, projects, invite, teams, policy }

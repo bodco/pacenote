@@ -72,7 +72,9 @@ def test_volya_is_offered_after_broadsheet_and_the_default_stays():
 
 def test_bundle_writes_the_default_style_pb152():
     sh = (APP / "buildtools" / "bundle.sh").read_text()
-    assert 'DEFAULT_STYLE="${PACENOTE_DEFAULT_STYLE:-broadsheet}"' in sh
+    # PB-23: the default comes from the build variant (app/variants/<id>.json), Broadsheet for the standard build
+    assert 'DEFAULT_STYLE="${PACENOTE_DEFAULT_STYLE:-$VARIANT_STYLE}"' in sh
+    assert json.loads((APP / "variants" / "pacenote.json").read_text())["defaultStyle"] == "broadsheet"
     assert "roadbook|broadsheet|volya) ;;" in sh
     assert "<key>PNDefaultStyle</key><string>$DEFAULT_STYLE</string>" in sh
 

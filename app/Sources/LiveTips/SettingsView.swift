@@ -1804,7 +1804,8 @@ struct AboutView: View {
     func checkUpdates() async {
         checking = true; updateURL = nil; updateNote = L("common.checking")
         defer { checking = false }
-        var r = URLRequest(url: URL(string: "https://api.github.com/repos/bodco/live-tips/releases/latest")!)
+        guard let api = BuildVariant.current.releasesAPI else { updateNote = L("settings.about.checkFailed"); return }   // PB-23
+        var r = URLRequest(url: api)
         r.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         r.timeoutInterval = 10
         guard let res = try? await URLSession.shared.data(for: r), (res.1 as? HTTPURLResponse)?.statusCode == 200,
@@ -1815,7 +1816,7 @@ struct AboutView: View {
         let mine = info["CFBundleShortVersionString"] as? String ?? "0"
         if AppVersion.isNewer(latest, than: mine) {
             updateNote = L("settings.about.newVersion", ["version": latest])
-            updateURL = URL(string: o["html_url"] as? String ?? "") ?? URL(string: "https://github.com/bodco/live-tips/releases/latest")
+            updateURL = URL(string: o["html_url"] as? String ?? "") ?? BuildVariant.link(BuildVariant.current.source + "/releases/latest")
         } else {
             updateNote = L("settings.about.upToDate", ["version": mine])
         }
@@ -1843,7 +1844,7 @@ struct AboutView: View {
                     Spacer()
                     // Asks GitHub for the latest release only when pressed; nothing is checked in the background.
                     // 0.16.0 (D3): only in builds without Sparkle (no key); otherwise About > Updates below.
-                    if !UpdateService.shared.isOn {
+                    if !UpdateService.shared.isOn, BuildVariant.current.releasesAPI != nil {   // PB-23: a variant without a source has no manual check
                         Button(L("settings.about.checkUpdates")) { Task { await checkUpdates() } }
                             .buttonStyle(.pnSecondary).disabled(checking)
                     }
@@ -1856,8 +1857,8 @@ struct AboutView: View {
                 }
                 Text(L("app.description")).fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 16) {
-                    Link(L("settings.about.website"), destination: URL(string: "https://tower.bodco.pm/pacenote/")!)
-                    Link("GitHub", destination: URL(string: "https://github.com/bodco/live-tips")!)
+                    if let u = BuildVariant.link(BuildVariant.current.website) { Link(L("settings.about.website"), destination: u) }   // PB-23
+                    if let u = BuildVariant.link(BuildVariant.current.source) { Link("GitHub", destination: u) }
                     Link("PM Control Tower", destination: URL(string: "https://tower.bodco.pm")!)
                 }
             }
@@ -1867,9 +1868,9 @@ struct AboutView: View {
                 Text(L("settings.about.dataBody"))
                     .font(PN.sys(.callout, 12)).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 16) {
-                    Link(L("settings.about.privacy"), destination: URL(string: "https://tower.bodco.pm/pacenote/privacy/")!)
-                    Link(L("settings.about.terms"), destination: URL(string: "https://tower.bodco.pm/pacenote/terms/")!)
-                    Link(L("settings.about.license"), destination: URL(string: "https://github.com/bodco/live-tips/blob/main/LICENSE")!)
+                    if let u = BuildVariant.link(BuildVariant.current.privacy) { Link(L("settings.about.privacy"), destination: u) }   // PB-23
+                    if let u = BuildVariant.link(BuildVariant.current.terms) { Link(L("settings.about.terms"), destination: u) }
+                    if let u = BuildVariant.link(BuildVariant.current.source + "/blob/main/LICENSE") { Link(L("settings.about.license"), destination: u) }
                 }
             } header: { Text(L("settings.about.yourData")) }
             // 0.16.0 (D3): the parts, their sizes and Remove moved to Settings > Components; here the signature and a link
