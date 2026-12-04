@@ -160,7 +160,7 @@ CREATE TABLE graph_run (
 );
 -- unique (object_id, object_rev, extractor_id) WHERE state = 'active': one active run per unit
 
--- Snippet: the only place source text lives. Owned by one object revision.
+-- Snippet: the only place source text lives. Owned by one object revision and by exactly one run of it (3.6).
 CREATE TABLE graph_snippet (
   id            bigserial PRIMARY KEY,
   org_id uuid NOT NULL, project_id uuid NOT NULL,
@@ -181,12 +181,15 @@ CREATE TABLE graph_snippet (
   marks         jsonb NOT NULL DEFAULT '[]',    -- client marks, uploaded by the Mac (section 5.5)
   vis_class     text NOT NULL,                  -- (vis) copied from objects.visibility_class
   private       boolean NOT NULL,               -- (vis) copied from the call
-  state         text NOT NULL DEFAULT 'staged', -- (vis) staged, active, hidden, revoked, deleted (section 5.2); a new
-                                                -- snippet is staged until the run that brought it is activated (3.6)
-  run_id        uuid NOT NULL,                  -- the run that first wrote it; activation and expiry find staged
-                                                -- snippets by it; a snippet another run already holds is reused
-  UNIQUE (object_id, object_rev, ord)
+  state         text NOT NULL DEFAULT 'staged', -- (vis) staged, active, hidden, revoked, deleted, superseded (5.2);
+                                                -- it follows its run: staged until activation, superseded with it (3.6)
+  run_id        uuid NOT NULL,                  -- the one run that owns it; never shared between runs, so another
+                                                -- run of the same revision brings its own copy (3.6)
+  UNIQUE (run_id, ord)
 );
+-- Same-run invariant: a graph_name or graph_evidence row may cite only a snippet with its own run_id (checked at ingest
+-- and by a constraint trigger). That is what makes ON DELETE CASCADE below safe: deleting a run's snippets removes only
+-- rows of that same run, never rows of another (active) run.
 -- indexes: GIN(lex); (project_id, state, owner_id); (call_id); (object_id, object_rev)
 
 CREATE TABLE graph_entity (                     -- shared row: key only
@@ -206,7 +209,8 @@ CREATE TABLE graph_name (                       -- name observations: owned, rep
   entity_id     text NOT NULL,                  -- (project_id, entity_id) references graph_entity
   owner_id      uuid NOT NULL,                  -- (vis)
   call_id       uuid,                           -- (vis)
-  snippet_id    bigint REFERENCES graph_snippet(id) ON DELETE CASCADE,  -- NULL only for register-derived names
+  snippet_id    bigint REFERENCES graph_snippet(id) ON DELETE CASCADE,  -- NULL only for register-derived names;
+                                                -- a snippet of this row's own run (same-run invariant above)
   ref           text,                           -- register-derived names: 'd40:<item id>@<version>' (section 3.7)
   run_id        uuid,                           -- the run that wrote it (section 3.6); NULL for register-derived rows
   ingest_id     uuid,                           -- the batch of that run, provenance only, never part of a key
@@ -241,12 +245,13 @@ CREATE TABLE graph_edge (                       -- shared row: key and enums onl
   UNIQUE (project_id, src_id, rel, dst_id, modality)
 );
 
-CREATE TABLE graph_evidence (                   -- the owned content: one row per (claim or edge, snippet, quote, batch)
+CREATE TABLE graph_evidence (                   -- the owned content: one row per (claim or edge, snippet, quote, run)
   id            bigserial PRIMARY KEY,
   target        text NOT NULL,                  -- 'claim' or 'edge'
   target_id     bigint NOT NULL,
   project_id    uuid NOT NULL,
-  snippet_id    bigint REFERENCES graph_snippet(id) ON DELETE CASCADE,  -- NULL only for register-derived rows
+  snippet_id    bigint REFERENCES graph_snippet(id) ON DELETE CASCADE,  -- NULL only for register-derived rows;
+                                                -- a snippet of this row's own run (same-run invariant above)
   ref           text,                           -- register-derived rows: 'd40:<item id>@<version>' (section 3.7)
   owner_id      uuid NOT NULL,                  -- (vis)
   call_id       uuid,                           -- (vis)
@@ -333,9 +338,13 @@ Notes:
   and its neighbours. This bounds duplication (section 10).
 - `vis_class`, `private` and `state` are copies of the call and the object. They are kept equal by one server trigger
   on `objects.visibility_class`, `calls.private` and the hide, revoke and delete paths, in the same transaction as the
-  change. The project membership trigger (a member removed from or added back to a project, a person leaving the
+  change. On a hide, unhide, revoke or restore it updates `vis_class` and `private` on every row but leaves a `staged`
+  or `superseded` row's `state` alone (activation reads the source state, section 3.6). A **delete** has no such
+  exemption: it removes the call's or object's rows in every state, staged and superseded included, and sets a run
+  still `staging` to `deleted`, so its later parts are refused (`409 run_deleted`). The project membership trigger (a member removed from or added back to a project, a person leaving the
   organization) copies nothing, since membership is read at query time (section 5.3), but writes the `member_left` or
-  `member_back` change under the advisory lock. A test (section 11.3) compares every copy with its source after every state change.
+  `member_back` change under the advisory lock. A test (section 11.3) compares every copy with its source after every
+  state change (`state` of `staged` and `superseded` rows excepted, as above).
 - RLS on every table: the session's org, plus the viewer predicate of section 5.3 on the content tables.
 
 ## 3. Upload
@@ -365,8 +374,9 @@ POST /v1/graph/ingest
 }
 ```
 
-Every snippet of the batch must be of the run's object revision; the same `object`, `extractor_id`, `parts` and
-`supersedes` must come in every part of a run, otherwise the batch is rejected. It is the validated extraction output of
+Every snippet of the batch must be of the run's object revision, and every part carries the snippets its own evidence
+and names cite: a run never relies on a snippet the server already holds from another run (section 3.6).
+The same `object`, `extractor_id`, `parts` and `supersedes` must come in every part of a run, otherwise the batch is rejected. It is the validated extraction output of
 PB-52 (section 8.4 already ran on the Mac). Everything in it is a **claim by
 the Mac**; the server trusts none of it (section 3.3). A batch is capped by `ingest_max_items` and `ingest_max_mb`
 (named parameters, section 10); a larger run is sent as several batches by segment boundary, all with the same `run_id`
@@ -385,9 +395,16 @@ and `parts`.
   A batch that fails validation entirely writes nothing except a `graph_batch` row with `state = rejected` and the
   counts, so the Mac can show why.
 - **Activation is one transaction.** The transaction that stores the last missing part of a run also activates the
-  run: its staged rows become `active`, the run it supersedes and that run's rows become `superseded`, its merge events
-  are written and `graph_project.seq` is bumped (section 3.6). Nothing of a run is visible before that commit, and
-  nothing of the replaced run disappears before it.
+  run: its staged rows (snippets, evidence, names) become `active` (or `hidden`, `revoked` when the source changed
+  meanwhile, section 3.6), the run it supersedes and that run's rows, snippets
+  included, become `superseded`, its merge events are written and `graph_project.seq` is bumped (section 3.6). Nothing
+  of a run is visible before that commit, and nothing of the replaced run disappears before it.
+- **"All parts present" is checked under a lock.** Every batch transaction, after writing its staged rows, takes the
+  `graph_run` row `FOR UPDATE` and only then counts the run's stored parts in a **new statement** (under READ COMMITTED
+  each statement takes a fresh snapshot, so the count sees a part committed while it waited). Two last parts arriving
+  in parallel are therefore serialized on that row: the second one to get the lock sees all parts and activates; the
+  run can never stay `staging` with every part stored. Lock order is always the run row first, then the project
+  advisory lock below, so the two cannot deadlock.
 - **Order independence.** The server never depends on the order in which batches arrive. All shared rows are upserts on
   deterministic keys (`ON CONFLICT DO NOTHING`), evidence rows are keyed by owner and run, and name joins are events
   replayed by `at` (section 4.3). Two members' runs arriving in either order, or the same batch twice, produce the same
@@ -395,7 +412,8 @@ and `parts`.
 - A per-project transaction-level advisory lock (held until commit) is taken **only** at the end of a transaction, for
   the short activation step (merge events, `seq` bump, the run's
   `seq`) and for other `seq` stamps (events, changes, register rows, section 7.3); row upserts run without it, so two
-  members ingesting at once do not queue behind each other. Every `seq` is therefore assigned in lock order, and a
+  members ingesting at once do not queue behind each other (the run row lock above covers one run only, never a
+  project). Every `seq` is therefore assigned in lock order, and a
   reader that saw `seq = n` can never later meet a new row or event stamped `n` or below.
 
 ### 3.3 What the server checks (a named subset of PB-52 section 8.4)
@@ -472,11 +490,21 @@ index). To check a quote it needs the **same normalization the Mac used**:
 - The **unit** is (object revision, `extractor_id`): a call's transcript, its notes, or one project file revision, under
   one extractor. The unit of replacement is a **run** of that unit (`graph_run`), never a single batch. A unit has at
   most one `active` run.
-- **Staging.** Each batch of a run writes its rows as `staged` (snippets new to the server included). Staged rows are
+- **Snippets belong to one run.** A run writes its own copy of every snippet it cites, keyed `(run_id, ord)`, even when
+  another run of the same revision (an abandoned one, the one it supersedes, or another `extractor_id`) holds the same
+  text. Evidence and names cite only snippets of their own run (section 2.2). A snippet's state is therefore always its
+  run's state, and expiring, superseding or deleting one run can never touch another run's snippets or, through
+  `ON DELETE CASCADE`, its evidence and names. The cost is a duplicate of cited snippet text while an old run waits for
+  the vacuum and across coexisting extractor versions (section 10); server queries dedupe it (section 6.2 step 3) and a
+  slice takes one run per revision (section 7.2).
+- **Staging.** Each batch of a run writes its rows as `staged` (its snippets included). Staged rows are
   class `ignored` for every viewer (section 5.3), so a half-uploaded run is invisible.
 - **Activation.** When the last of `parts` arrives, the same transaction activates the run (section 3.2): staged rows
-  become `active`; if `supersedes` names the unit's active run, that run, its batches and its rows become `superseded`
-  and a `run_superseded` change is written. The run's identity (`run_id`) is part of the evidence and name keys, so an
+  (snippets, evidence, names) become `active`; if `supersedes` names the unit's active run, that run, its batches and its
+  rows, snippets included, become `superseded` and a `run_superseded` change is written. A visibility change that landed
+  while the run was staging (the call hidden, the object revoked or deleted) is not lost: the copy trigger (section 2.2)
+  leaves staged rows `staged`, and activation sets each row's state from its object and call at that moment (`active`,
+  `hidden`, `revoked`, or `deleted`), never blindly `active`. The run's identity (`run_id`) is part of the evidence and name keys, so an
   identical quote found again is a **new row beside the old one**: the new row is `active`, the old one `superseded` and
   deleted by the vacuum after its grace period. Items the new run did not find disappear with the old rows. A replace
   therefore leaves either the old run or the new run visible, never neither and never a mix.
@@ -486,7 +514,9 @@ index). To check a quote it needs the **same normalization the Mac used**:
   meanwhile) is answered `409 supersedes_stale`, with the same choice. Two members cannot both write a unit: the ownership
   check (section 3.3) admits only the object's owner; the owner's second Mac gets the same `409`.
 - **An abandoned run.** A run still `staging` after `ingest_run_ttl` (named parameter, section 10; proposal 24 hours,
-  not measured) becomes `expired`; the vacuum deletes its staged rows and batches. The active run is untouched.
+  not measured) becomes `expired`; the vacuum deletes its staged rows (its own snippets, and with them by cascade its own
+  evidence and names) and its batches. The active run is untouched, including a later run of the same unit that cites
+  the same text: that run holds its own snippet copies (test 11.2).
 - Rules-version changes follow SX3 5.5: the owner's Mac re-extracts its own calls on its next preparation under its
   cost ceiling; versions coexist (each is its own unit) and the server ranks the newest `extractor_id` of an object revision first; a call whose owner has
   left stays at its old version. The server never re-extracts anything (no AI); a **server fold-rules** change
@@ -618,8 +648,9 @@ for each person and avoid a silent fight between members. The open part is decis
 ### 4.7 Vacuum
 
 The vacuum runs in the same transaction as a delete, a state change and a run activation, and nightly as a safety net.
-It deletes, in this order: staged rows and batches of `expired` runs (section 3.6); evidence rows with `state` in
-`deleted` or `superseded` after their grace period;
+It deletes, in this order: staged rows and batches of `expired` runs (section 3.6; a snippet belongs to one run, so
+this never reaches another run's rows); evidence, name and snippet rows with `state` in `deleted` or `superseded` after
+their grace period;
 `graph_name` rows with no snippet and no register origin left; claims and edges with **no evidence row at all**;
 entities with no name observation, no claim or edge end, no D40 key and no override; snippets no evidence or name cites
 (except snippets of an older revision that an accepted claim still cites, kept for replay as in PB-52 section 13.4).
@@ -845,7 +876,12 @@ POST /v1/retrieve
    viewer apply; those of others do not (section 4.6).
 3. **Candidates**: Postgres full-text on `graph_snippet.lex` of `pass` rows of `classed_snippet` (`simple` configuration,
    `unaccent`), and `graph_name.lex` of `pass` rows of `classed_name` /
-   `alias_norm` against the context's attendees, companies, series and terms. No vectors (SX3 non-goal), so a question
+   `alias_norm` against the context's attendees, companies, series and terms. Two active runs of one object revision
+   under different `extractor_id`s (section 3.6) can hold two copies of a cited snippet; candidates keep **one snippet
+   per `(object_id, object_rev, locator character range)`**, the copy of the newest `extractor_id`, before ranking
+   (keyed on the range, not on `ord`, because the chunker may number differently under another rules version; the
+   text is encrypted, the locator is not), so a copy never takes a
+   second place in the "2 items per source" cap or counts as a duplicate (section 8.4). No vectors (SX3 non-goal), so a question
    in another language than the text is found only through names and aliases, the same weakness PB-52 section 14.2 item 2
    reports for the no-vector run. A Ukrainian stemming dictionary is a server option to verify, not assumed.
 4. **Graph step**: from matched entities, up to `hops` steps (a recursive CTE, fan-out per hop capped by `graph_fanout`,
@@ -904,7 +940,8 @@ POST /v1/graph/slice  { project_id, as_of, scope, context, max_items, since_seq?
    line 1: {"header": {"seq", "full", "sel_hash", "fold_version", "rules_versions", "generated_at", "items",
                        "truncated", "client_list", "members"}}
    then:   {"snippet": ...} {"entity": ...} {"name": ...} {"claim": ...} {"edge": ...} {"evidence": ...} {"merge": ...}
-           (a delta adds {"removed": {"kind", "ref"}} lines; every owned row carries run_id or ref, call_id, object_id)
+           (a delta adds {"removed": {"kind", "ref"}} lines; every owned row, snippets included, carries its own
+            run_id or ref, owner_id, call_id, object_id)
 ```
 
 - Only rows that pass section 5 **for this viewer**: the project's non-private shared-kind graph items, plus the viewer's
@@ -915,11 +952,18 @@ POST /v1/graph/slice  { project_id, as_of, scope, context, max_items, since_seq?
   rank, cut at `slice_max_items` (SX3 5.3: beyond it the server keeps the most relevant). `truncated` says so; the call
   then relies on the `retrieve live` fallback for the rest.
 - **Snippets** are only the ones cited by an included evidence or name row (the quote anchor with its neighbours), not
-  whole transcripts. The material of the call is downloaded separately as objects (SX3 5.2).
+  whole transcripts. Each snippet line is the copy of the run that cites it (section 3.6). **One run per object
+  revision**: when a revision has active runs under several `extractor_id`s, the slice takes only the run of the newest
+  `extractor_id` (a complete extraction of the same unit), so a slice never holds two copies of a snippet. A delta that
+  brings a newer extractor's run of a revision adds a `removed {"kind": "run"}` line for each older active run of that
+  revision (a no-op on a Mac that does not hold it), so the old slice plus the delta still equals a full slice.
+  The material of the call is downloaded separately as objects (SX3 5.2).
 - **No vectors** are in the slice (the server has none). Decision 3 decides how live lookup behaves without them.
 - The loader writes the G2 tables and fills the G2 cache columns (`claim.said_at`, `entity.name`, ...) from the
-  viewer-computed values, creating a synthetic `source` and `revision` per object revision with `uri = server:<object id>`.
-  The local live reader is unchanged. The local client-scope check still runs on the marks (defense in depth).
+  viewer-computed values, creating a synthetic `source` per object and a synthetic `revision` per run of an object
+  revision (`uri = server:<object id>`), so the local `UNIQUE (revision_id, ord)` of PB-52 never meets two runs' copies
+  and a run removal deletes exactly that revision's rows. A delta is applied removals first, then additions, in one
+  local transaction. The local live reader is unchanged. The local client-scope check still runs on the marks (defense in depth).
 - `export = own` (a field of the same request, not the client `scope`: no cap, private included, the person's own active
   runs only) is the same endpoint; it feeds the **M3 read-only graph file** (SX3 1A.4) and the download of M2 or M3 to M1 (SX3 1A.3).
 
@@ -959,9 +1003,11 @@ the Mac's. It answers a **full slice** (header `full: true`) when any of these h
 Otherwise it answers a **delta** (header `full: false`), restricted to the selected entities and passed through section
 5 for this viewer: the rows of runs activated after `since_seq` and register rows stamped after it, each only where it
 touches a selected entity; the removal changes after it (section 7.4); and for each return or `revision_closed` change
-after it, the current rows of that call or object for the selected entities. Every row in a slice or delta carries its
-`run_id` (or the register `ref`) and its `call_id` and `object_id`, so the Mac can apply a removal change to exactly the
-rows it names. Under these conditions the old slice with the delta applied has the same rows as a full slice built at
+after it, the current rows of that call, object or owner (`member_back`) for the selected entities. Every row in a slice or delta, snippets
+included, carries its own `run_id` (or the register `ref`), its `owner_id`, `call_id` and `object_id`, so the Mac can
+apply a removal change to exactly the rows it names: a `run_superseded` removes the old run's snippets, evidence and
+names, and the new run's activation delivers its own snippet copies in the same delta; a `member_left` removes that
+owner's rows. Under these conditions the old slice with the delta applied has the same rows as a full slice built at
 the new `seq` (test 11.5); in every other case the server does not try and sends the full slice.
 
 ### 7.4 Changes during a call: hide, private, delete, revoke, leave
@@ -971,7 +1017,8 @@ two ways:
 
 - **A background poll**, `GET /v1/graph/changes?since=<seq>` every `slice_poll_s`: the removal changes `call_private`,
   `call_hidden`, `call_deleted`, `object_revoked`, `member_left` (an owner who left the organization or was removed from
-  the project), `run_superseded`, `run_deleted`, `register_retired`. The app deletes the named call's or object's rows from
+  the project), `run_superseded`, `run_deleted`, `register_retired`. The app deletes the named call's, object's, run's or
+owner's (`member_left`, matched on the rows' `owner_id`) rows from
   the temporary file (the same operation PB-52 requires of G4 for a hide or revoke) before the next tip. The poll is a
   background request, never on the tip's critical path; an unreachable server skips it silently.
 - **Which viewer gets which change.** A change is part of a viewer's feed (and of a delta) only when the call, object
@@ -1049,7 +1096,7 @@ the rows below, with its own hash and its own extraction fixture recorded once o
 | Cross-client leaks (server) | PB-70 leaks with members' differing folder trees | 0 |
 | Shared facts kept | a fact held by a hidden or private call and a visible one still answered | 100% |
 | Server quote validity | returned quotes verbatim at their locator, text objects | 100% |
-| Fold idempotency | graph after the runs in any order, a batch sent twice (same or another `ingest_id`) and a run superseded by an identical run, compared with a canonical dump (rows of active runs only; no `run_id`, `ingest_id`, row ids or `seq`; superseded and expired rows left out) | identical |
+| Fold idempotency | graph after the runs in any order, a batch sent twice (same or another `ingest_id`) and a run superseded by an identical run, compared with a canonical dump (rows of active runs only, snippets included; no `run_id`, `ingest_id`, row or snippet ids or `seq`, a citation written as the snippet's `(object_id, object_rev, ord)`; superseded and expired rows left out) | identical |
 | Rebuild equality | graph rebuilt from `graph_batch` against the live graph | identical |
 | Slice vs server | answers of `slice` against `server` for covered questions | equal |
 | Slice size | items, bytes, `truncated`, build ms at `slice_max_items` | reported |
@@ -1105,8 +1152,8 @@ This is step 3 of SX3 section 6 and step 3 of 8.2, in detail. It runs per projec
 8. **Back to M1.** SX3 1A.3: `slice export=own` downloads the person's own batches into a new local store in the G2 schema;
    their personal overrides come with them; colleagues' items stay on the server; only then the person's graph rows are
    deleted by section 4.7. Claims that a colleague also evidenced stay for the colleague.
-9. **Rollback of a bad ingest.** A run is the unit: `graph_run.state = deleted` retires its batches and rows (a
-   `run_deleted` change); a run that never completed expires (section 3.6). No migration step is
+9. **Rollback of a bad ingest.** A run is the unit: `graph_run.state = deleted` retires its batches and rows, its own
+   snippets included and no other run's (a `run_deleted` change); a run that never completed expires (section 3.6). No migration step is
    irreversible before the local store is removed.
 
 ## 10. Cost and limits
@@ -1121,7 +1168,8 @@ else says "not measured".
 - **Storage.** Graph rows are Postgres rows, not bucket objects, and follow the Postgres backup (SX3 2.2). They do not count
   in `text_mb` (SX3 9.4: "the graph, the index and backups do not count"). That leaves them unbounded by quota, so the
   limits below are safety caps (decision 9 below). Size drivers: cited snippets (at most about 1800 characters each, PB-52
-  section 5.2) plus lexemes plus indexes; evidence quotes (at most 300 characters); name observations; `graph_batch`
+  section 5.2) plus lexemes plus indexes, held once per run (section 3.6), so a re-extraction doubles a unit's snippet
+  text until the vacuum removes the superseded copy, and coexisting extractor versions keep one copy each; evidence quotes (at most 300 characters); name observations; `graph_batch`
   (a compressed copy, decision 7); per segment at most 40 entities, 60 claims and 60 relations (PB-52 8.4). Rows per call
   and bytes per row are **not measured**; S2 reports them on the scale set and with 10 members over 12 months of
   synthetic calls.
@@ -1177,6 +1225,17 @@ steps know the bar; none is written in this step.
 - **Atomic**: a failure injected at every statement of an ingest leaves nothing partial; a run of 3 parts that
   supersedes an active run shows the old run (and nothing of the new) after parts 1 and 2, the new run (and nothing of
   the old) after part 3, never neither and never a mix; a run abandoned after part 2 expires and the old run stays.
+- **Runs never share snippets**: run A of a unit uploads part 1 and is abandoned (after a `409 part_differs` or
+  `409 supersedes_stale`); run B of the same unit, citing the same snippet text, uploads all parts and activates; then A
+  expires and the vacuum runs. B's snippets, evidence and names are all still `active` and the canonical dump equals the
+  one before the expiry. Also: a run superseded by an identical run leaves the unit findable by full-text (section 6.2
+  step 3) and the canonical dump identical; a constraint test rejects an evidence or name row citing a snippet of
+  another run.
+- **Last parts in parallel**: the last two parts of a run committed in parallel transactions always activate the run
+  exactly once.
+- **Visibility during staging**: a call hidden (or an object revoked) while its run is staging; after activation the
+  run's rows are `hidden` (or `revoked`), never `active`. A call deleted while its run is staging: its staged rows are
+  gone in the delete's transaction and the next part gets `409 run_deleted`.
 - **Seq order**: under concurrent activations, events and register writes, no row or event commits with a `seq` at or
   below one a reader has already seen.
 - **Rebuild equality**: a replay of the batches of active runs equals the live graph; a `fold_version` bump changes only joins.
@@ -1190,7 +1249,8 @@ active, private, hidden, revoked, deleted, superseded), an owner removed from th
 `search`, `slice`, `entity`, `changes`) the test asserts the exact set of visible rows against a table of expectations,
 including a **claim with one private and one public row**, an **edge in two clients' files** (strict), `conflict` pairs,
 and `why` paths that never pass through an invisible entity. Also: the copies `vis_class`, `private` and `state` equal
-their source after every state change; RLS blocks a direct query with another org's session; a lead role gets no graph
+their source after every state change (the `state` of staged and superseded rows excepted, section 2.2, and set from
+the source at activation); RLS blocks a direct query with another org's session; a lead role gets no graph
 rows; the outsider gets nothing.
 
 ### 11.4 Deletion, leaving and keys
@@ -1205,7 +1265,10 @@ Slice: one DEK unwrap per owner per request.
 
 The slice equals `retrieve` for covered questions; selection order and the cut at `slice_max_items`; under the
 conditions of section 7.3, the old slice plus a `since_seq` delta has the same rows as a full slice at the new `seq`
-(for every kind of the section 7.3 table, a return change included), and each listed exception gets `full: true`; a
+(for every kind of the section 7.3 table, a return change included, and a `run_superseded` by an identical run whose
+delta must deliver the new run's snippet copies, and a newer `extractor_id` run of a revision the slice holds, whose
+delta must remove the older run), and each listed exception gets `full: true`; a `member_left` applied
+to an open slice removes exactly that owner's rows; a
 removal change applied to a temporary file removes the call from the local live answers before the next
 tip; a poll that fails changes nothing; the local live reader returns within `live_slice_ms` on the scale set; the
 `retrieve live` fallback never blocks (a late answer is dropped) and its items are flagged `server`.
