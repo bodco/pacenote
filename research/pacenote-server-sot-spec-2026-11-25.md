@@ -1,8 +1,12 @@
 # PB-122 (SX3): Server as the single source of truth
 
 Status: spec only (D58: no code before the owner's OK). Revision 2, 04.12.2026 (first version 25.11.2026). The owner
-approved the target on 04.12 with the answers listed in section 14; this revision describes exactly that target. Nothing
-in this document changes the app, the server or the public PRIVACY and TERMS until the owner gives the OK to build.
+approved the target on 04.12 with the answers listed in section 14; this revision describes exactly that target. Later
+the same day the owner added **three storage modes** (M1 local only, M2 server only, M3 server plus a read-only local
+copy) and **sync exclusions**; that addendum overrides the decisions where they differ and is described in section 1A.
+Where the text below says "server mode" or describes decisions 1 to 19, it means a project in M2 or M3; a project in M1
+works as today. Nothing in this document changes the app, the server or the public PRIVACY and TERMS until the owner
+gives the OK to build.
 
 How to read the names: "decision N" is the numbered owner decision list of section 14 (the numbers did not change
 between revisions); "D27", "D36" and so on are entries of the private roadmap decision log; "ADR" is the server ADR of
@@ -13,16 +17,20 @@ mode review of 25.11, the server ADR of 14.11 (B4, sections 0, 2, 6, 7, 9, 11 to
 spec of 16.11 (D40), the B9 team calls spec of 17.11 (D47), the decision log D20 to D58, `docs/specs/PB-52-g2-evidence-store.md`,
 `docs/specs/PB-53-g3-related-evidence-in-preparation.md`, `PRIVACY.md`, `TERMS.md`, `CHANGELOG.md`, `docs/en/live-tips.md`,
 `app/Sources/LiveTipsCore/RecordingCore.swift`, `spikes/m0/livetips_m0/evidence/`, `spikes/m0/livetips_m0/judge.py`,
-`rules/evidence.yaml`, `spikes/m0/bench/g0/`, on main `d84f227`. For revision 2 no code was re-read; only the CHANGELOG, `docs/en/live-tips.md`
-and `docs/team/README.md` lines marked "(04.12)" were re-read on `c31c8b6`. The owner decisions were applied to the text
-of the first version.
+`rules/evidence.yaml`, `spikes/m0/bench/g0/`, on main `d84f227`. For revision 2 the CHANGELOG, `docs/en/live-tips.md`
+and `docs/team/README.md` lines marked "(04.12)" were re-read on `c31c8b6`, and in the review fix round the recording
+sizes were re-read in code on `11b593f` (`app/Sources/LiveTipsCore/RecordingCore.swift:77` `mbPerHour`, pinned by
+`app/Sources/CoreChecks/main.swift:2281`: 569 MB an hour H.264, 366 HEVC, 29 sound only); no other code was re-read. The
+owner decisions and the addendum were applied to the text of the first version.
 
 **Line numbers.** Every `file:line` citation in sections 2, 10 and 12 is from main `d84f227` of 25.11 and was **not
 re-verified** on 04.12 (main has moved to `c31c8b6`; the citations that were re-read on `c31c8b6` are marked "(04.12)").
 The build task re-runs the greps of 2.4 and of the section 10 acceptance step on its own base before it edits anything.
 
 Not verified: current Hetzner Object Storage and Cloud prices (every price below is an unverified example and a named
-parameter), whether Hetzner offers all three locations, object lock and versioning in the owner's project today,
+parameter; the source to read is the Hetzner Object Storage price page, `https://www.hetzner.com/storage/object-storage/`,
+which **could not be read in this step: no web access**; section 9 shows the traffic between locations in both cases),
+whether Hetzner offers all three locations, object lock and versioning in the owner's project today,
 whether the base price is charged once or per bucket, whether Hetzner returns or checks a content checksum on upload
 (S3 `x-amz-checksum-*`) and how presigned multipart upload behaves for multi-GB recordings, the real call hours of a
 sales rep (the only grounded number is about 95 calls a month for one heavy user, ADR section 15), the size of the
@@ -31,22 +39,37 @@ Postgres (not measured), and PB-29 (PWA) scope (postponed, see 1).
 
 ## 0. Summary
 
-- **The target.** The Pacenote server is the single source of truth for everything a person and a team know about
+- **Three storage modes, chosen per project** (owner addendum, section 1A). **M1 Local only**: the Mac is the source of
+  truth as today, local graph, nothing new on the server, and team features (lead transcript view, project team search)
+  do not include this data, which the app says. **M2 Server only**: everything below. **M3 Server plus a local copy**:
+  the server is the source of truth and a full read-only copy of the project's Pacenote data sits in the normal visible
+  project folder for other apps; a change made outside Pacenote is overwritten from the server. An account default and a
+  one-click "same mode for all my projects" exist; an organization can forbid M1 for its projects. The bullets below
+  describe M2 and M3 unless they name a mode.
+- **Sync exclusions and the person's own files.** Inside a project in M2 or M3 the person can exclude folders and file
+  patterns (defaults: log folders and `*.log`, large archives, files above a size limit, all named parameters, editable
+  per project). Excluded files are never uploaded, never searched on the server and never seen by the team. **Pacenote
+  never deletes or moves a file in the person's project folder that Pacenote did not create, in any mode**; "nothing on
+  the Mac" in M2 is about Pacenote's own data.
+- **The target (M2 and M3).** The Pacenote server is the single source of truth for everything a person and a team know about
   their calls and projects: transcripts, notes, Meeting Sheets (Verbatim blocks included), briefs, tips logs,
-  recordings, the project register, **every file of every project folder**, researched pages, Google copies, the
+  recordings, the project register, **every file of the project folder that is not excluded**, researched pages, Google copies, the
   call working files, the evidence graph and a full-text index. Small structured data stays in Postgres as today; files
   go to Hetzner Object Storage (S3-compatible), encrypted by the app on the Mac before they reach the bucket.
-- **One switch, no phases.** One release switches over (section 8). On first start a one-time migration uploads all
-  existing local call and project material, verifies every object by checksum against the server, and only then does the
-  app work from the server. A local original is removed only after its checksum is confirmed. There is no period in
-  which the Mac and the server both act as the source: a project is either in local mode (before its switch) or in
-  server mode (after it). Testing happens during development, not as production phases.
-- **The Mac keeps nothing permanently** (decision 7). Material is downloaded into a temporary app folder for
-  preparation and for the call and wiped after the call. A call's recording and transcript stay on the Mac only until the
-  server confirms (checksum) that it has them. Offline mode is dropped. Permanent on the Mac: the Keychain, settings,
-  the local usage log, and **voice prints** (decision 9).
-- **Sync is always on** (decision 3). No per-project switch, no "Don't sync this call". A private call is stored on the
-  server too, visible only to its owner, never to a lead and never in a colleague's search.
+- **One switch, no phases.** One release brings the modes (section 8). Existing projects stay in M1 until the person
+  chooses a mode on the first start (8.0); a project that moves to M2 or M3 runs the one-time migration: it uploads all
+  the project's call and project material (minus exclusions), verifies every object by checksum against the server, and
+  only then does the app work from the server for that project. A Pacenote-created local original is removed (M2 only)
+  only after its checksum is confirmed. There is no period in which the Mac and the server both act as the source of one
+  project: a project is in exactly one mode. Testing happens during development, not as production phases.
+- **In M2 the Mac keeps none of Pacenote's data permanently** (decision 7). Material is downloaded into a temporary app
+  folder for preparation and for the call and wiped after the call. A call's recording and transcript stay on the Mac
+  only until the server confirms (checksum) that it has them. Offline mode is dropped for M2 and M3 (M1 keeps today's
+  offline behavior). Permanent on the Mac: the Keychain, settings, the local usage log, **voice prints** (decision 9), the
+  M3 copy, and the person's own folder files in every mode.
+- **Sync is always on in M2 and M3** (decision 3). The mode is the only per-project switch; inside M2 and M3 there is no
+  "Don't sync this call" (exclusions apply to the person's own folder files, not to calls). A private call is stored on
+  the server too, visible only to its owner, never to a lead and never in a colleague's search.
 - **Where the work happens.** Retrieval runs on the server with no AI (full-text and graph queries pick the relevant
   material); the Mac downloads only that selection and runs the AI step with the person's own AI account
   (decision 7b). GraphRAG extraction runs on the Mac that recorded the call, with the person's own AI account; the
@@ -76,15 +99,19 @@ The sales pilot (one rep for a month, then a team) needs three things the old de
    Drive, two permission systems. A colleague preparing for a call could not search the team's earlier calls.
 3. **A second or new Mac starts where the last one stopped**, without copying folders by hand.
 
-Goals (SG1 to SG6; G0 to G7 always mean the GraphRAG phases):
+Goals (SG1 to SG7; G0 to G7 always mean the GraphRAG phases):
 
 - SG1. A copy of record on the server for every artifact of section 2.1, except voice prints (decision 9).
 - SG2. Access by the same roles as today (D36, D37, D40, D47) plus the lead policies (decision 4) and project-member
   search (decision 10), always enforced by the server (clients never hold bucket keys).
-- SG3. The Mac holds nothing permanently: a temporary workspace for preparation and the call, a pending area for files
-  the server has not yet confirmed, and the voice store (section 4).
-- SG4. One-time migration of all existing local and Drive material with no loss, checked by checksum before any local
-  delete (section 8).
+- SG3. In M2 the Mac holds none of Pacenote's data permanently: a temporary workspace for preparation and the call, a
+  pending area for files the server has not yet confirmed, and the voice store (section 4). In M3 a read-only copy is
+  added; in M1 nothing changes (section 1A).
+- SG4. One-time migration of a project's local and Drive material with no loss when it enters M2 or M3, checked by
+  checksum before any local delete, and a verified way back to M1 (sections 1A.3 and 8).
+- SG7. The person chooses where each project lives (M1, M2, M3), with an account default and one click for all
+  projects; the person's own folder files are never deleted or moved by Pacenote, and excluded files never leave the Mac
+  (section 1A).
 - SG5. Search and retrieval on the server without AI, and a quality loop (G0 gold set, CQ metrics) that keeps working
   with the graph on the server (section 5.6).
 - SG6. Data-loss protection of the new single copy: backups off the server, a second location, restore tests, master
@@ -96,7 +123,176 @@ retention by deal stage (SX13 builds on this spec), the lead calendar (SX1), bil
 **Dependency: PB-29 (PWA).** PB-29, the phone client, is **postponed until after SX3**. Wherever this spec touches the
 phone (a phone or web client reading the server, the lead looking at a call away from the Mac, the same temporary
 download and wipe rules on a browser, the server-side access rules of 3.2), it assumes the server API of this spec
-exists first; this spec designs no phone client and no PWA storage.
+exists first; this spec designs no phone client and no PWA storage. A phone or web client only sees projects in M2 or
+M3; a project in M1 is not on the server, so it is not on the phone either.
+
+## 1A. Storage modes and sync exclusions (owner addendum 04.12)
+
+Numbered 1A so that the section numbers of revision 2 stay. This section overrides the rest of the spec where they
+differ.
+
+### 1A.1 The three modes
+
+| | M1 Local only | M2 Server only | M3 Server plus a local copy |
+|---|---|---|---|
+| Source of truth | this Mac | the server | the server |
+| On the Mac | everything, as today: the project folder with its calls, the local SQLite evidence store (G2) | the temporary workspace and `pending` files (section 4), the voice store, the person's own folder files (never touched) | as M2, plus a full **read-only** copy of the project's Pacenote data in the normal visible project folder (1A.4) |
+| On the server | nothing new; today's optional summary sync (D30) stays as it is (open question 8) | everything of 2.1 except excluded files (1A.5) | as M2 |
+| Graph | local SQLite store (G2, as today) | on the server, a slice in the workspace for a call (5.3, 5.5) | as M2, plus the person's own graph items as a read-only SQLite file in the copy (1A.4) |
+| Team features (lead transcript and recording view, project team search, the colleagues' graph slice) | **not included**, and the app says so where the team would look (1A.6, `storage.m1.teamNote`, `search.team.m1Note`) | included by the rules of 3.2 | as M2 |
+| Without the server | works as today (D50 offline with a saved session) | preparation, search and history need the server; a call still records and its files wait as `pending` (4.3) | as M2 for Pacenote; other apps keep reading the copy |
+
+Which owner decisions apply in which mode:
+
+| Decision | M1 | M2 | M3 |
+|---|---|---|---|
+| 1 one migration, checksum before local delete | runs only when the project moves to M2 or M3 (1A.3) | yes | yes, but nothing Pacenote made is deleted: it becomes the copy |
+| 2, 12, 13, 14, 17 storage tree, safety, DPA, owner's projects, files as they are | not applicable (nothing new on the server) | yes | yes |
+| 3 sync always on, no "Don't sync this call" | no, today's D30 sync | yes | yes |
+| 4, 10 lead policies, team search | not included | yes | yes |
+| 5 Drive upload optional, off by default | as today | yes | yes |
+| 6 all project folder files go | no | yes, minus exclusions (1A.5) | yes, minus exclusions |
+| 7 nothing kept on the Mac | no | yes, for Pacenote's own data | no: the copy stays |
+| 7b retrieval on the server | no: local, as today (G3 folder walk) | yes | yes |
+| 8, 19 graph on the server, no local snapshot | no: the local store is the graph | yes | yes, plus the read-only graph file of the copy |
+| 9 voice prints only on the Mac | yes | yes | yes |
+| 11, 16 retention and quotas | not applicable | yes | yes |
+| 15, 18 Verbatim block and researched pages uploaded | not applicable | yes | yes |
+
+### 1A.2 Choosing the mode
+
+- **Per project**, with an **account default** (Settings > Storage) that the new project wizard preselects, and a
+  one-click **"Use this for all my projects"** that sets the default and moves every existing project to that mode in one
+  go (one dialog shows the number of projects, the upload and download sizes, and the projects skipped because their
+  organization forbids M1). No choice per folder or per call is required.
+- **Org projects** (a reading: the addendum says "per project" and does not say whose choice it is in a shared
+  project; open question 11). The mode is the person's choice for **their own material** of the project: two members of one org
+  project can keep it in different modes (one in M3, one in M1), unless the organization forbids M1. What one member
+  keeps in M1 is simply absent from the team features (3.2, 5.4).
+- **Where the mode is stored.** For a project in M2 or M3 on the server (`projects.storage_mode`: `local`, `server`,
+  `server_copy`), so every Mac of the person follows it. For a personal project in M1 only on the Mac (nothing new on the
+  server); for an org project in M1 the server already knows the project (D40) and also stores the mode, so admins can
+  apply the policy below. The account default is a server setting (`account.default_storage_mode`, default `server`
+  for new accounts; existing projects at the switch release: 8.0).
+- **An organization can forbid M1** for its projects (org policy `allow_local_only`, default allowed, set by the
+  organization admin). Then M1 is not offered for that organization's projects (`storage.orgNoLocal`). An org project
+  that is in M1 when the policy is turned on keeps working on the Mac as before for `org_local_grace_days` (default 14, a
+  named parameter) with a banner (`storage.orgNoLocal.banner`); after that, preparation for that project asks for M2 or
+  M3 first. Pacenote never uploads or deletes anything without the person's choice. The person's personal projects are
+  not affected.
+
+### 1A.3 Switching between modes, and what happens to the data
+
+Every switch is resumable, shows what moves before it starts, and leaves the project in its old mode until the last step
+has succeeded. The person's own folder files (files Pacenote did not create) are never deleted or moved in any switch.
+
+| From > to | What happens |
+|---|---|
+| M1 > M2 | The migration of section 8 for this project: inventory with the exclusions applied (1A.5), upload, checksum verify, ingest of the local graph store, flip. Then the **Pacenote-created** files of the project (calls, `.work`, register, the local evidence store) are removed from a plain local folder, each only after its `verified_at` (8.3). The person's own files stay in the folder and stay the source of those files: a new or changed own file is uploaded as a new revision. Nothing is removed in a cloud-synced or shared folder (4.6). |
+| M1 > M3 | The same upload and verify. Nothing is removed: the Pacenote-created files stay where they are and become the read-only copy (1A.4); the local evidence store is ingested and then replaced by the read-only graph file of the copy. |
+| M2 > M3 | The app downloads the project's Pacenote data that the person owns into the project folder in today's layout, checks each file against its `hmac_plain`, and marks it read-only. The dialog shows the size (recordings included). |
+| M3 > M2 | A copy file whose `hmac_plain` equals a confirmed server object is removed. A copy file that differs (changed outside Pacenote) is first saved aside as in 1A.4, then removed. Own files are not touched. |
+| M2 or M3 > M1 | Refused if the organization forbids M1 (1A.2), and refused while another Mac of the person still has `pending` files of the project. 1) The app downloads every object of the project **that the person owns** (own calls, private ones included, Pacenote's files, recordings not yet expired, the person's own graph items into a new local SQLite store in the G2 schema) into the project folder in today's layout. Colleagues' material of an org project is not downloaded: it stays theirs on the server. An own file that exists on the server but not in the folder (added from another Mac) is written only where no file with that path exists, otherwise next to it with " (from server)" added to the name; an existing file is never overwritten. 2) Every downloaded file is checked against its object. 3) The project flips to M1. 4) Only then is the person's material of this project deleted from the server by the rules of 4.5 (rows marked deleted and keys cleared at once, index and graph rows removed at once, bytes gone from storage and backups within 30 days). The confirmation (`storage.toLocal.m`) says that the team stops seeing the calls and lists recordings that already expired by retention and cannot come back. There is no "keep a server copy" option: that would be a second source. |
+| Another Mac of the person | Follows the server setting at its next start: M2 > M3 creates its copy there, M3 > M2 removes it. A Mac that still has M1 files of a project another Mac moved to M2 or M3 runs its own migration (8.2, step 4). After M2 or M3 > M1 on one Mac, the other Macs show the project as "kept on another Mac" and hold nothing of it. |
+
+### 1A.4 The M3 copy
+
+- **Where.** The project folder itself, in today's layout (`live/<date>-<title>/`, `video/`, `live/commitments.jsonl`,
+  `live/lessons.md`, `live/sources/`, `.work/` inside each call), so other apps and skills (for example Claude Cowork
+  skills) read the paths they read today. The person's graph items are written as `live/graph/evidence.sqlite` in the G2
+  schema, read-only.
+- **What.** The Pacenote-created data of the person's own calls and project: transcripts, notes, sheets (Verbatim
+  included), briefs, the `.work` files, the register, researched pages, Google copies, recordings, the graph file.
+  **Not** colleagues' material of an org project: it stays on the server and in the temporary workspace of a
+  preparation, because writing it into a folder every app can read would spread colleagues' text beyond what decision 10
+  allows (open question 9). Not voice prints (voice store, 4.4). The person's own files are already in the folder.
+- **Read-only for other apps.** Each copy file is written without write permission and recorded in the manifest with
+  its `hmac_plain`. A file system watcher, a check at app start and a check before each preparation compare the copy
+  with the manifest. A Pacenote-created file that was changed, deleted or renamed outside Pacenote is **restored from the
+  server**. Before a changed file is overwritten, the changed version is moved to
+  `Application Support/Pacenote/overwritten/<project_id>/` and kept `overwritten_keep_days` (default 30, a named
+  parameter), and the person gets a notice (`storage.m3.restored`), so an edit made by mistake is not lost silently.
+- **Edits happen only through Pacenote.** An edit (a sheet, notes, a brief) is written in the workspace as `pending`,
+  uploaded, confirmed, and then the copy is updated from it.
+- **New files from other apps.** A file that another app creates in the project folder, even inside a call folder, is
+  not a Pacenote file: it is the person's own file, uploaded by the rules of 1A.5 and never deleted or overwritten.
+- **Use by Pacenote.** The workspace reads a copy file instead of downloading it when the `hmac_plain` matches, which
+  saves downloads. Preparation still runs the server retrieval (decision 7b).
+- **Cloud-synced folder.** A copy written into a Google Drive for desktop or iCloud folder is synced to everyone who
+  syncs that folder, as call files are today; the app says so once when M3 is chosen for such a folder.
+- Settings > Storage shows the size of each copy and of the overwritten folder.
+
+### 1A.5 Sync exclusions
+
+- **What they cover.** The person's own files in the project folder (files Pacenote did not create), in M2 and M3.
+  Pacenote's own data (calls, recordings, `.work`, the register) cannot be excluded: for a call the means is the private
+  flag (3.2), for a whole project M1 (`excl.callsNote`).
+- **Effect.** An excluded file is never uploaded, never indexed, never in retrieval or preparation, never seen by the
+  team and does not count toward the quota. It stays in the folder untouched in every mode.
+- **Defaults** (named parameters in `sync_exclude_defaults`, copied into each new project, editable per project, with
+  Restore defaults):
+  - folders `logs/`, `log/` at any depth, and developer folders `.git/`, `node_modules/`, `__pycache__/`;
+  - files `*.log`, rotated logs `*.log.*`, `.DS_Store`;
+  - archives (`*.zip`, `*.tar`, `*.gz`, `*.tgz`, `*.bz2`, `*.xz`, `*.7z`, `*.rar`, `*.dmg`, `*.iso`) larger than
+    `exclude_archive_mb` (default 50);
+  - any file larger than `exclude_file_mb` (default 200). Recordings in `video/` are Pacenote's data and not affected.
+- **Per project.** The person adds folders (a picker) and patterns (gitignore-like: a trailing `/` for a folder, `*` and
+  `**`, case-insensitive), for example `aws-logs/` or `presentments/*.csv`. The list is stored per project on the
+  server, encrypted with the owner's DEK (paths are content); the Mac keeps the list it applies in its project settings.
+- **Changing the list.** Adding an exclusion that matches files already on the server shows them
+  (`excl.removeUploaded.m`) and, on confirmation, removes them from the server by the rules of 4.5 (index and graph rows
+  at once, bytes within 30 days); the local files stay. Cancel keeps the list as it was. Removing an exclusion uploads
+  the matching files on the next scan.
+- **Before the first upload** the migration dry run (8.2) shows the excluded files per rule, with count and size, so the
+  person can tune the list before anything leaves the Mac.
+
+### 1A.6 Screens and texts (EN and UK)
+
+Screens: a step "Where this project is kept" in the new project wizard; Settings > Projects > the project > Storage
+(the mode and the exclusions); Settings > Storage (account default, "Use this for all my projects", copy sizes, the
+overwritten folder, the voice store); the first-start screen of the switch release (8.0); the M1 notes where the team
+would look (lead's team list, call page, team search). Keys go into `app/Resources/i18n/en.json` and `uk.json` together;
+counts use the existing plural rules.
+
+| Key | EN | UK |
+|---|---|---|
+| `storage.title` | Where this project is kept | Де зберігається цей проєкт |
+| `storage.m1.name` | This Mac only | Лише на цьому Маку |
+| `storage.m1.sub` | Calls and files stay on this Mac, as before. Nothing new goes to the Pacenote server. Your team lead and project members do not see these calls, and team search does not include them. | Дзвінки й файли лишаються на цьому Маку, як і раніше. Нічого нового не йде на сервер Pacenote. Керівник і учасники проєкту не бачать цих дзвінків, і пошук команди їх не охоплює. |
+| `storage.m2.name` | Pacenote server | Сервер Pacenote |
+| `storage.m2.sub` | Calls and files are kept on the Pacenote server, encrypted. This Mac downloads what a call needs and clears it after the call. Your own files in the project folder stay where they are. | Дзвінки й файли зберігаються на сервері Pacenote, зашифровані. Цей Мак завантажує те, що потрібно для дзвінка, і прибирає це після дзвінка. Ваші власні файли в папці проєкту лишаються на місці. |
+| `storage.m3.name` | Pacenote server and a copy on this Mac | Сервер Pacenote і копія на цьому Маку |
+| `storage.m3.sub` | The server keeps the original. A full copy stays in the project folder, so other apps can read it. The copy is read-only: a change made outside Pacenote is replaced by the server version. | Оригінал зберігається на сервері. Повна копія лежить у папці проєкту, тож інші застосунки можуть її читати. Копія лише для читання: зміну, зроблену поза Pacenote, замінить версія із сервера. |
+| `storage.default` | Default for new projects | Типово для нових проєктів |
+| `storage.allSame` | Use this for all my projects | Так для всіх моїх проєктів |
+| `storage.allSame.m` | {n} projects move to {mode}. To upload: {up}. To download: {down}. Skipped, because their organization keeps projects on the server: {list}. | Проєктів, що переходять у режим «{mode}»: {n}. Завантажити на сервер: {up}. Завантажити на Мак: {down}. Пропущено, бо їхня організація зберігає проєкти на сервері: {list}. |
+| `storage.firstRun.title` | Where should your projects be kept? | Де зберігати ваші проєкти? |
+| `storage.firstRun.sub` | Until you choose, every project stays on this Mac as before. You can change it for each project later. | Доки ви не оберете, кожен проєкт лишається на цьому Маку, як і раніше. Пізніше це можна змінити для кожного проєкту. |
+| `storage.orgNoLocal` | Your organization keeps its projects on the Pacenote server, so This Mac only is not available here. | Ваша організація зберігає свої проєкти на сервері Pacenote, тому режим «Лише на цьому Маку» тут недоступний. |
+| `storage.orgNoLocal.banner` | Your organization no longer allows This Mac only for {project}. Choose where to keep it within {days} days; until then it works on this Mac as before. | Ваша організація більше не дозволяє режим «Лише на цьому Маку» для {project}. Оберіть, де його зберігати, протягом {days} днів; до того він працює на цьому Маку, як і раніше. |
+| `storage.toServer.m` | Pacenote uploads {n} files ({size}) and checks each one on the server. Calls, transcripts and other files Pacenote made are removed from this Mac only after the server confirms them. Your own files stay where they are. | Pacenote завантажить на сервер {n} файлів ({size}) і перевірить кожен. Дзвінки, транскрипти та інші файли, які створив Pacenote, буде прибрано з цього Мака лише після того, як сервер їх підтвердить. Ваші власні файли лишаться на місці. |
+| `storage.toCopy.m` | Pacenote uploads {n} files ({size}) and checks each one on the server. Nothing is removed from this Mac: Pacenote's files stay in the folder as a read-only copy. | Pacenote завантажить на сервер {n} файлів ({size}) і перевірить кожен. З цього Мака нічого не прибирається: файли Pacenote лишаються в папці як копія лише для читання. |
+| `storage.toLocal.m` | Pacenote downloads your calls and files of this project ({size}) to this Mac, checks each one, and then deletes them from the server. Your team will no longer see them. Recordings that already expired cannot be downloaded: {n}. | Pacenote завантажить ваші дзвінки й файли цього проєкту ({size}) на цей Мак, перевірить кожен, а потім видалить їх із сервера. Ваша команда більше їх не бачитиме. Записи, строк зберігання яких минув, завантажити не можна: {n}. |
+| `storage.m1.teamNote` | Kept on this Mac only: not visible to your team. | Зберігається лише на цьому Маку: команда цього не бачить. |
+| `search.team.m1Note` | Projects that a member keeps on their Mac only are not searched. | Проєкти, які учасник зберігає лише на своєму Маку, пошук не охоплює. |
+| `team.list.m1Note` (lead) | Some calls of this person are kept on their Mac only and are not shown here. | Частина дзвінків цієї людини зберігається лише на її Маку і тут не показана. |
+| `storage.m3.restored` | {file} was changed outside Pacenote and was restored from the server. Your changed version is in {folder} for {days} days. | {file} змінено поза Pacenote, тому його відновлено із сервера. Вашу змінену версію збережено в {folder} на {days} днів. |
+| `storage.m3.syncedFolder` | This folder is synced by Google Drive or iCloud, so the copy is shared with everyone who syncs it. | Цю папку синхронізує Google Drive або iCloud, тож копію отримають усі, хто її синхронізує. |
+| `storage.ownRemoved.title` | Removed from your folder, still on the server | Видалено з вашої папки, але ще є на сервері |
+| `storage.ownRemoved.delete` | Delete from server | Видалити із сервера |
+| `storage.ownRemoved.keep` | Keep | Залишити |
+| `storage.otherMac` | Kept on another Mac ({mac}) | Зберігається на іншому Маку ({mac}) |
+| `excl.title` | Not uploaded | Не завантажується на сервер |
+| `excl.sub` | Folders and files listed here stay on this Mac. They are never uploaded, never searched on the server and never seen by your team. Pacenote does not move or delete them. | Папки й файли з цього списку лишаються на цьому Маку. Їх ніколи не завантажують на сервер, не шукають на сервері й не показують команді. Pacenote їх не переносить і не видаляє. |
+| `excl.addFolder` | Add folder | Додати папку |
+| `excl.addPattern` | Add pattern | Додати шаблон |
+| `excl.pattern.hint` | For example aws-logs/ or *.csv | Наприклад, aws-logs/ або *.csv |
+| `excl.maxFile` | Skip files larger than {n} MB | Пропускати файли, більші за {n} МБ |
+| `excl.maxArchive` | Skip archives larger than {n} MB | Пропускати архіви, більші за {n} МБ |
+| `excl.reset` | Restore defaults | Повернути типові |
+| `excl.count` | {n} files ({size}) are not uploaded | Не завантажується файлів: {n} ({size}) |
+| `excl.removeUploaded.m` | {n} files that match this are already on the server. They will be removed from the server and from team search. The files in your folder stay. | Файлів, що підпадають під це правило і вже є на сервері: {n}. Їх буде видалено із сервера й із пошуку команди. Файли у вашій папці лишаються. |
+| `excl.callsNote` | Calls cannot be excluded here. To keep a call to yourself, mark it private. | Дзвінки тут виключити не можна. Щоб дзвінок бачили лише ви, позначте його як приватний. |
 
 ## 2. Data model
 
@@ -111,13 +307,15 @@ exists first; this spec designs no phone client and no PWA storage.
 | `.work/` sidecars (tips text, inbox, speakers, cards, facts, HubSpot snapshot, model and timing logs, semantic vectors) | Mac | yes, one archive per call, **as they are** (decision 17); only voice vectors are removed (2.4) | object, `content` |
 | `.work/web/<host>` researched pages, `live/google/` Google copies | Mac | yes, owner only (decision 18) | object, `content` |
 | Project register `live/commitments.jsonl`, `live/lessons.md`, `live/sources/` | register items only | yes (files), owner only | object, `content` |
-| **Project folder files of every project** (decision 6) | Mac or the person's Drive; D40 index on the server | yes, all of them, as they are | object, `content` |
+| **Project folder files of every project** (decision 6) | Mac or the person's Drive; D40 index on the server | yes, all of them except sync exclusions (1A.5), as they are; the local files are never deleted or moved by Pacenote | object, `content` |
 | Recording `.recording*.mp4`/`.m4a`, `.recording.json` | Mac, optional Drive upload | yes, kept 90 days by default (decision 11) | object, `media` bucket |
-| **Evidence graph** (entities, claims, edges, snippets with source and line numbers, extractor id) | Mac, local SQLite (G2) | yes, extracted on the Mac and uploaded; stored and queried on the server (decision 19). No local snapshot (decision 8 is superseded) | Postgres |
+| **Evidence graph** (entities, claims, edges, snippets with source and line numbers, extractor id) | Mac, local SQLite (G2) | yes, extracted on the Mac and uploaded; stored and queried on the server (decision 19). No local snapshot in M2 (decision 8 is superseded); in M3 a read-only graph file of the person's own items in the copy (1A.4); in M1 the local SQLite store stays the graph, as today | Postgres |
 | **Full-text index** of transcripts, notes and project files | no | yes, built by the server (5.1) | Postgres |
 | Voice prints `.voices.json`, voice vectors inside `.speakers.json` (`centroid`, `embs`, `lib_added`), the voice library | Mac | **no, stay on the Mac only** (biometric, decision 9); removed from the uploaded archive (2.4) | Mac, permanent |
 | Keys, tokens, settings, local usage log | Mac, Keychain | no | Mac, permanent |
 | Google Drive recordings and transcripts | optional | an optional upload, **off by default** after the switch (decision 5); Drive files are never deleted by Pacenote | Drive |
+
+The column "After this spec" is for projects in M2 and M3. A project in M1 keeps the column "Today" (1A.1).
 
 Rule of thumb: rows the API must filter, list or check stay in Postgres; whole files go to object storage; the Postgres
 `objects` table (2.3) is the only index of the buckets.
@@ -194,6 +392,7 @@ New Postgres table `objects` (RLS like `calls`, ADR 7.3):
 | wrapped_key, key_version | the object's data key, wrapped (section 3) |
 | bucket, created_at, deleted_at, expires_at | `expires_at` is set for recordings by the retention rule (9.4) |
 | visibility_class | `owner_only`, `call` (follows the call: lead policy, 3.2), `project_member` (3.2) |
+| origin | `pacenote` (a file Pacenote created: call files, register, graph file) or `own` (the person's own folder file). Only `pacenote` objects may ever be removed from the Mac (M2, 4.6) or overwritten in the M3 copy (1A.4); `own` files never are. **How an existing file gets its origin** (an M1 folder has no record of who wrote what): `pacenote` only when its path and suffix are in the known call layout (`VISIBLE_CALL`, `VISIBLE_PREP` and the sidecar suffixes of `recorder/src/call_layout.py`, the same list the suffix test of 2.4 keeps complete, plus `video/` recordings with a `.recording.json`, `live/commitments.jsonl`, `live/lessons.md`, `live/sources/`, `live/google/`, `.work/`); **anything unknown is `own`**. A file written later by Pacenote is `pacenote` by construction |
 
 `call_assets` (ADR 6.2) keeps its Drive links for history; a new `kind = server_object` row points to `objects`.
 
@@ -295,6 +494,11 @@ only the fact and the length (D37); never in a project member's search, never in
 
 Rules:
 
+- **Projects in M1** (1A.1) are not on the server, so none of the rows above applies to them: their transcripts and
+  recordings are not in the lead's view and their material is not in project team search or in a colleague's graph
+  slice. The lead sees only what today's optional summary sync sends (D30). The app says so where the team would look:
+  the lead's team list (`team.list.m1Note`), team search (`search.team.m1Note`) and the call page of an M1 call
+  (`storage.m1.teamNote`). Excluded files (1A.5) are not on the server in any mode.
 - **Every opening** of another person's transcript, recording or project file by a lead, C-level **or a project member**
   is a `call_views` row (D47 "who viewed my calls", with the purpose `open`) and an audit event without content.
   Material that a colleague's preparation **downloads as a selection** (5.2) is logged once per preparation per call as
@@ -329,16 +533,18 @@ console, which shows counts only. Per-call delete and account delete remove thes
 deleted in the same transaction as `deleted_at`, so they do not wait for the 30-day sweep); backups hold them up to 30
 days. Open question 1 asks the owner to accept this.
 
-## 4. What the Mac holds (nothing permanently)
+## 4. What the Mac holds in M2 and M3 (none of Pacenote's data permanently in M2)
 
-Decision 7: nothing is kept on the Mac permanently. There is no cache, no pinning, no eviction and no "Keep on this
-Mac". The Mac has three areas:
+This section is for projects in M2 and M3; a project in M1 keeps today's project folder (1A.1). Decision 7 for M2:
+none of Pacenote's data (calls, transcripts, sheets, briefs, notes, the register, the graph) is kept on the Mac
+permanently. There is no cache, no pinning, no eviction and no "Keep on this Mac" (M3 is the way to keep a copy). The
+person's own folder files are not Pacenote's data and stay where they are in every mode (4.6). The Mac has three areas:
 
 | Area | Holds | Lifetime |
 |---|---|---|
 | **Workspace** `Application Support/Pacenote/workspace/<project_id>/` | downloaded material for preparation and the call, laid out like today's project folder (`live/<date>-<title>/`, `video/`) so the engine, the skill and the tips window keep their paths; the project graph slice (5.3); the person's edits | wiped after the call (4.2) |
 | **Pending** (a state of a file in the workspace, tracked in the manifest `workspace/manifest.json`) | every new or changed file the server has not yet confirmed: the call's recording, transcript, tips log, sheet edits, brief edits | until the server confirms the checksum (3.1); **never wiped before that** |
-| **Permanent** | Keychain (keys, tokens, the dedup key), settings, the local usage log, the **voice store** (4.4) | kept |
+| **Permanent** | Keychain (keys, tokens, the dedup key), settings, the local usage log, the **voice store** (4.4); in M3 the read-only copy (1A.4); in every mode the person's own folder files | kept |
 
 The manifest records per file: `downloaded` (a wipeable copy), `pending` (not yet confirmed, not wipeable),
 `confirmed` (server checksum confirmed, wipeable), with `hmac_plain` and the object id. It is never in a cloud-synced
@@ -347,9 +553,10 @@ folder.
 ### 4.1 Where files live and how the app reads them
 
 The workspace is the only place the engine, the skill, the tips window and the Finder-visible folder read from; it is
-filled from the server on demand. The old project folder (`<project>/live/...`) is no longer the home of calls after the
-switch (4.6 says what happens to it). A person who looks in Finder sees only what the workspace holds at that moment;
-Export (4.5) is the way to get files out.
+filled from the server on demand (in M3 from the copy when its `hmac_plain` matches, 1A.4). In M2 the project folder
+(`<project>/live/...`) is no longer the home of calls after the switch, but it stays the home of the person's own files
+(4.6). In M2 a person who looks in Finder sees only the workspace and their own files; Export (4.5) or M3 is the way to
+get Pacenote's files out.
 
 ### 4.2 Lifecycle: prepare, call, after the call
 
@@ -375,8 +582,9 @@ Export (4.5) is the way to get files out.
 
 ### 4.3 When the server cannot be reached, and when a quota blocks an upload
 
-- **Offline mode is dropped.** Preparation, search and history need the server. The first launch without a connection
-  shows the explanation and Retry (D50 amended: a saved session no longer gives an offline app).
+- **Offline mode is dropped for M2 and M3.** Preparation, search and history of those projects need the server. The
+  first launch without a connection shows the explanation and Retry (D50 amended for M2 and M3: a saved session no longer
+  gives an offline app for them). Projects in M1 work offline as today. In M3 other apps keep reading the copy offline.
 - **A call can still start and finish without the server.** Recording and transcription run on the Mac (unchanged). A
   call started with no server and no prepared material runs without context and says so on the call page; a call prepared
   earlier runs with its workspace but without the uncovered-question query (5.3). Everything the call writes is
@@ -400,7 +608,11 @@ Mac loses the voice library. Settings > Storage shows the size of the voice stor
 
 ### 4.5 Export and deletion when the server holds the only copy
 
-The server copy is the only copy, so deletion and expiry need a way out:
+In M2 the server copy is the only copy of Pacenote's data, so deletion and expiry need a way out. In M3 the read-only
+copy follows the server: a call deleted or a recording expired on the server is also removed from the copy (the copy is
+a mirror, not an archive; the same notice and Export come first), so Export is still the way to keep something past
+retention in every mode. The person's own folder files are never removed from the Mac by a server delete in any mode:
+a server delete of an own file removes only the server object.
 
 - **Export** (Settings > Account > Export): a zip with the folder layout of the person's calls and project files
   (transcripts, notes, sheets, briefs, the `.work` archives, recordings, researched pages), built from the server into
@@ -417,26 +629,36 @@ The server copy is the only copy, so deletion and expiry need a way out:
 
 ### 4.6 The old project folder, Google Drive, iCloud and shared folders
 
-Before the switch a project folder holds calls, the register and the person's own files. The migration (section 8)
-uploads **all of them** (decisions 1 and 6). What happens to the local originals depends on where they sit:
+Before the switch a project folder holds Pacenote's files (calls, `.work`, the register, the local evidence store) and
+the person's own files. When the project moves to M2 or M3 the migration (section 8) uploads all of them except the
+excluded files (decisions 1 and 6, 1A.5). **The rule of every mode: Pacenote never deletes or moves a file it did not
+create** (`origin = own`, 2.3). What happens to the local files:
 
-- **A plain local folder**: after the checksum is confirmed (8.3) the originals are removed, as decision 1 says. The
-  migration screen lists the count and size first and asks for one confirmation ("Remove N files from this Mac after the
-  server has them").
+- **The person's own files** stay where they are, in M2 and M3 alike. The project folder stays a **live source** for
+  them: the app watches it (a file system watcher plus a scan at app start and before each preparation), uploads a new
+  or changed own file as a new revision, and applies the exclusions. A file deleted locally by the person is not deleted
+  on the server automatically: the project's Storage page lists "Removed from your folder, still on the server" with
+  Delete from server and Keep, so a mistaken local delete cannot erase the only server copy.
+- **Pacenote's files in a plain local folder, M2**: after the checksum is confirmed (8.3) they are removed from the Mac,
+  as decision 1 says. The migration screen lists the count and size first and asks for one confirmation
+  (`storage.toServer.m`).
+- **Pacenote's files, M3**: nothing is removed; they become the read-only copy (1A.4).
 - **A folder inside Google Drive for desktop, iCloud Drive or a File Provider location, or a shared D40 Drive folder**
   (detected by the known paths and the File Provider attribute): the app uploads and verifies but **never deletes**
-  there, because a delete would propagate to every other person and Mac that syncs the folder. The folder becomes
-  import-only: Pacenote stops reading it after the switch. The person is told once.
-- **New project files after the switch** enter through "Add files" in the app (a picker or a drop on the project): the
-  app copies the file into the workspace, uploads it and confirms it. A file picked this way is **never deleted from
-  where it came from**; only the app's own workspace copy is wiped.
+  there, not even Pacenote's files in M2, because a delete would propagate to every other person and Mac that syncs the
+  folder. In M2 those old Pacenote files stay as they were and the app writes no new ones there; the person is told
+  once, and M3 is suggested for such a folder.
+- **"Add files" in the app** (a picker or a drop on the project) stays as a second way in, for a file that sits outside
+  the project folder: the app uploads it from where it is and **never deletes it there**; only the app's own workspace
+  copy is wiped. A file inside the project folder needs no "Add files": the watcher takes it.
 - A Mac that already has a file from a sync of the same folder and finds the same `hmac_plain` on the server marks it
   `confirmed` and uploads nothing (dedup between two Macs of one person).
 
-Both the removal of a person's own documents in a plain local folder and the never-delete exception for cloud-synced
-and shared folders (call files stay on the Mac there) deviate from decisions 1 and 7; open question 4 asks about them.
-
 ## 5. Retrieval, search and the graph (decisions 7b, 10, 19)
+
+Sections 5.1 to 5.5 describe projects in M2 and M3. A project in M1 keeps today's local path: G3 preparation by a
+folder walk, the local SQLite evidence store (G2) for extraction and lookup, no server retrieval and no server graph.
+5.6 covers the quality loop for both paths.
 
 ### 5.1 What the server stores and does (no AI)
 
@@ -490,6 +712,9 @@ project**; the permission is project membership. Server full-text search, no AI.
 - Scope: the member's own calls and every other member's **non-private** calls of **that project** (transcripts, notes,
   project folder files, graph items). Other projects of the same organization are not searched unless the person is a
   member. Private calls of anyone are never in the results (decision 3).
+- **M1 and excluded files are not searched.** Projects a member keeps in M1 and files excluded by 1A.5 are not on the
+  server, so they are never in the results. The search screen says so in a footer (`search.team.m1Note`) whenever the
+  project has a member who keeps it in M1, without naming the member.
 - Material that is not shared stays owner-only (3.2): briefs, sheets, the `.work` archive, researched pages, the register
   files, recordings.
 - A hit shows a snippet; opening the whole file is logged as purpose `open` (3.2); a preparation download is logged as
@@ -514,7 +739,7 @@ project**; the permission is project membership. Server full-text search, no AI.
   the switch (8.2): no new extraction cost for what is already extracted. Calls with no local extraction are extracted
   lazily **on the owner's Mac**, newest first, in the background, under that person's cost ceiling; no Mac extracts
   another person's call (a lead's AI never sees a rep's transcript through this path). The cost per call is not
-  estimated here (S3 calibrates). Open question 6 asks whether this backfill runs automatically.
+  estimated here (S3 calibrates). Open question 5 asks whether this backfill runs automatically.
 - **Rules version changes.** Items carry `extractor_id` and `rules_version`. When the rules change, the owner's Mac
   re-extracts its own calls for active projects on its next preparation, under the cost ceiling; the new items supersede
   the old ones for that call. Versions coexist meanwhile and the server ranks across them. A call whose owner has left
@@ -532,7 +757,9 @@ code runs (developer Mac, CI). What changes: the evidence code is split behind a
 store as the first implementation and the Postgres store as the second. G0 gets four variants on the same fixtures and
 the same gold hash (a small-gold miss still fails as "fixture stale", PB-52 section 14):
 
-1. `sqlite` (today's, the baseline);
+1. `sqlite` (today's): the baseline, and **a product path of its own**, because projects in M1 keep the local SQLite
+   store for extraction, preparation and live lookup (1A.1). It stays a release gate in its own right, not only a
+   reference for the other variants; the M3 graph file (1A.4) uses the same schema and is read through the same code;
 2. `server`: the extracted fixture is ingested into a staging Postgres and queried through the server search; **no column
    may regress** against `sqlite` (PB-52 G0 gate wording);
 3. `slice`: the server slice is downloaded, loaded into the temporary SQLite file and queried in live mode; the same
@@ -543,7 +770,8 @@ the same gold hash (a small-gold miss still fails as "fixture stale", PB-52 sect
 **CQ1 to CQ5.** They score the person's tips and calls on the Mac, right after the call, from the workspace files
 that are still there before the wipe (4.2); the scores go to the server as events (`call_quality`, `tip_scored`), never
 content. Telemetry gains `store` (`server_graph`), `source_mix` (own, colleague), `retrieval` counts (selected,
-downloaded, uncovered queries, time to answer) and the model, route and release ids, so a regression splits by
+downloaded, uncovered queries, time to answer), the project's `storage_mode` (so M1 and M2 or M3 quality can be compared)
+and the model, route and release ids, so a regression splits by
 release, route and store on the console Quality page (CQ5). These are requirements of this spec; CQ4 is not in code
 on this branch (grep finds nothing). The server logs only counts and latency for retrieval, no content.
 
@@ -552,8 +780,9 @@ and route on real calls catch a drop the synthetic set misses.
 
 **What changes for each GraphRAG phase** (PB-52 and PB-53 need amendments, not new designs):
 
-- **G2 (store).** The SQLite file is no longer the person's long-lived store. It becomes the **temporary** file built
-  from the server slice (for extraction dedupe and for live lookup). The state tables, revoke log and snapshot move to
+- **G2 (store).** In M1 nothing changes: the SQLite file stays the person's long-lived store. In M2 and M3 it is no longer
+  the long-lived store: it becomes the **temporary** file built from the server slice (for extraction dedupe and for live
+  lookup); M3 adds the read-only graph file of the copy. The store interface serves both. The state tables, revoke log and snapshot move to
   the server (5.5); the old "location flag" for evicted sources is not needed (no eviction). PB-52 gets an amendment
   for the ingest endpoint and the store interface.
 - **G3 (related evidence in preparation).** Keeps its logic; its inputs come from the server selection (5.2) and the
@@ -561,7 +790,9 @@ and route on real calls catch a drop the synthetic set misses.
 - **G4 (live lookup).** **No longer held.** It is built on the downloaded slice (local, read-only, in the G2 schema),
   with the bounded server fallback for an uncovered question (5.3). It is a new spec (there is none on main) and it must
   say: the slice is the project's, colleagues' items included; the fallback is never on the tip's critical path; its
-  results are flagged as from the server.
+  results are flagged as from the server. For a project in **M1** the same live lookup runs on the person's local
+  SQLite store, with **no** server fallback (nothing of the project is on the server); the G4 spec covers both, and the
+  G0 `sqlite` variant gates the M1 path while `slice` gates M2 and M3.
 - **G5 (after-call links).** After G3 as planned; runs on the Mac after the call with the slice and uploads the links as
   a delta.
 - **G7 (team graph).** Partly delivered by this spec: the project graph is shared between members of an org project.
@@ -569,10 +800,12 @@ and route on real calls catch a drop the synthetic set misses.
 
 ## 6. What the migration moves
 
-The migration is the one-time upload of section 8. This section lists the sources and their special cases.
+The migration is the one-time upload of section 8, run for a project when it moves from M1 to M2 or M3 (1A.3). A
+project that stays in M1 is not migrated. This section lists the sources and their special cases.
 
-1. **Local project folders**: every file of every project folder of this Mac: calls (`live/<date>-<title>/`, `video/`,
-   `.work/`), the register, `lessons.md`, `sources/`, the person's own files (decision 6), `.work/web/`, `live/google/`.
+1. **Local project folders**: every file of the project folder: calls (`live/<date>-<title>/`, `video/`, `.work/`), the
+   register, `lessons.md`, `sources/`, the person's own files except the excluded ones (decision 6, 1A.5),
+   `.work/web/`, `live/google/`.
    Per file: classify (2.4), build or split, encrypt, upload, server confirms the checksum (3.1), the manifest marks it
    `confirmed`.
 2. **Google Drive data.** Recordings and transcripts that Pacenote uploaded to Drive are app-created files, so `drive.file`
@@ -587,13 +820,14 @@ The migration is the one-time upload of section 8. This section lists the source
    file and the summary row describe the same notes; the summary row stays the one the API lists.
 5. **Voice prints** are not uploaded: `.voices.json`, the voice library and the vectors split out of `.speakers.json`
    move into the permanent voice store (4.4).
-6. **A second Mac of the same person**: it migrates on its own first start. Dedup by `hmac_plain` stops the same file
+6. **A second Mac of the same person**: when a project is in M2 or M3 on the server, it migrates its own local files of
+   that project on its next start (1A.3). Dedup by `hmac_plain` stops the same file
    uploading twice; its local copies are removed after the server confirms them. The old app on a Mac that has not
    updated is refused by the API (8.4).
 7. **Recordings older than the retention.** Retention (decision 11) would delete a migrated recording older than 90 days
    right after the upload, and the server copy would be the only one. So the retention clock of a **migrated** recording
    starts at the migration date, not at the recording date (`retention_started_at`), and the 14-day expiry notice
-   (4.5) applies as for any recording. Open question 5 asks whether the owner wants that grace.
+   (4.5) applies as for any recording. Open question 4 asks whether the owner wants that grace.
 8. **The Notion local copy** (`PRIVACY.md:12`, files in the work folder): not a call file and not in a project folder
    unless the person put it there; if it is in a project folder it is a project file (decision 6) and goes.
 
@@ -611,11 +845,26 @@ The migration is the one-time upload of section 8. This section lists the source
 | Lead opens a rep's recording on another Mac | downloads to that Mac's workspace for the viewing, logged (3.2), wiped when the page closes |
 | Two members extract calls of one project | the server merges by claim key and entity fold (5.5) |
 | Person leaves the organization | the move job (2.2) takes their calls to their personal organization; their material leaves the old project's search |
+| Another app edits, deletes or renames a Pacenote file of the M3 copy | restored from the server; a changed version is saved aside for 30 days with a notice (1A.4) |
+| Another app creates a file in the project folder (M2 or M3) | it is the person's own file: uploaded unless excluded, never deleted (1A.4, 4.6) |
+| The person deletes an own file from the folder (M2 or M3) | kept on the server and listed for Delete or Keep (4.6) |
+| An exclusion is added for files already on the server | they are listed and, on confirmation, removed from the server and the index; the local files stay (1A.5) |
+| The organization forbids M1 while a member's project is in M1 | works locally for the grace period, then asks for M2 or M3; nothing uploads or is deleted without the person's choice (1A.2) |
+| A switch to M1 is interrupted or a download fails its checksum | the project stays in M2 or M3 and nothing is deleted from the server; the switch resumes (1A.3) |
 
 ## 8. The switch release and its safety
 
 Decision 1: one release switches over; no phases, no canary weeks, no period of two sources of truth. Testing happens
-during development. This section keeps only what protects against data loss.
+during development. This section keeps only what protects against data loss. With the addendum the release brings the
+three modes; the migration below runs for each project that moves to M2 or M3, at the switch release or later.
+
+### 8.0 The mode of existing projects in the switch release
+
+On the first start of the switch release the app shows one screen (`storage.firstRun.title`) with the three modes, the
+account default and "Use this for all my projects". **Until the person chooses, every existing project stays in M1**,
+exactly as before the release: nothing is uploaded and nothing is removed without a choice. Org projects whose
+organization forbids M1 follow 1A.2 (grace period, then a choice of M2 or M3). Which mode the screen preselects is open
+question 10. New projects created after the release take the account default.
 
 ### 8.1 Preconditions of the release (decision 12)
 
@@ -632,11 +881,12 @@ then on the production server):
 DPA and lawyer review before the first **paying** team (decision 13) is a business precondition for that team, not a
 build gate of the switch release; the owner's own use needs neither (decision 14).
 
-### 8.2 The one-time migration (on first start of the new app)
+### 8.2 The one-time migration (when a project moves from M1 to M2 or M3)
 
-1. **Inventory (dry run first).** The app scans the Mac's project folders and evidence stores and builds the manifest
-   without uploading. It shows the counts and sizes ("about 2.4 GB, of which recordings 2.1 GB"), the files that will be
-   removed afterwards (4.6) and the cloud-synced folders that will not be touched. A dry-run command exists for the
+1. **Inventory (dry run first).** The app scans the project folder and evidence store and builds the manifest
+   without uploading. It shows the counts and sizes ("about 2.4 GB, of which recordings 2.1 GB"), the excluded files per
+   rule (1A.5), the Pacenote files that will be removed afterwards (M2 only, 4.6), and the cloud-synced folders that will
+   not be touched. A dry-run command exists for the
    build task and for the owner's check before the first real run.
 2. **Upload per project, resumable.** Per file: classify, build, encrypt, presigned upload (multipart for recordings,
    resumable), the server confirms the checksum (3.1), the manifest marks it. Order: projects with upcoming calls first,
@@ -644,15 +894,15 @@ build gate of the switch release; the owner's own use needs neither (decision 14
    the manifest. Files added while it runs join the manifest.
 3. **Verify.** The server holds `verified_at` for every object of the project, every `wrapped_key` is present, the
    graph ingest counts match the local store, and a second scan of the folders finds nothing new or changed.
-4. **The project flips to server mode** when step 3 is true for all its objects: the app starts working from the
-   server (preparation, search, the workspace of section 4). Until then the project is in local mode, exactly as before the
-   release; the server is not yet used for it. There is no state in which both are used. Other projects of the same
-   person flip independently. The flip is per Mac and per project: **this is my reading of "only then the app works from
-   the server"** (decision 1 does not say per project). A second Mac of the same person that still has local files of a
+4. **The project flips to M2 or M3** when step 3 is true for all its objects: the app starts working from the
+   server (preparation, search, the workspace of section 4). Until then the project is in M1, exactly as before; the
+   server is not yet used for it. There is no state in which both are used. Other projects of the same person flip
+   independently: the addendum makes the mode a per-project choice, so the per-project flip is now settled. A second Mac of the same person that still has local files of a
    project another Mac already flipped keeps working only on its own local files for that project and does not read the
    server for it; its files upload with dedup and it flips when its own step 3 is true, then it sees the union.
-5. **Local originals are removed** only after their checksum is confirmed (8.3) and, for a plain local folder, after the
-   confirmation of 4.6; never in a cloud-synced or shared folder.
+5. **In M2, Pacenote's local originals are removed** only after their checksum is confirmed (8.3) and, for a plain local
+   folder, after the confirmation of 4.6; never in a cloud-synced or shared folder, never in M3, and **never the
+   person's own files** (`origin = own`, in any mode).
 
 ### 8.3 What protects against data loss (the whole list)
 
@@ -661,22 +911,31 @@ build gate of the switch release; the owner's own use needs neither (decision 14
 - **Resumable upload.** An interrupted upload continues; it never restarts a multi-GB recording from zero and never leaves
   a half object counted as confirmed.
 - **Pending is never wiped** (4.2): a file the server has not confirmed is the only copy.
+- **Only Pacenote's own files are ever removed or overwritten** (`origin = pacenote`, 2.3); the person's own folder files
+  never are, in any mode (4.6, 1A.4).
+- **The way back to M1 deletes nothing on the server before every download is verified** (1A.3), and an M3 file changed
+  outside Pacenote is saved aside before it is overwritten (1A.4).
 - Nothing else is a gate. In particular there is **no 30-day dual-keep and no wait for the backup copy** before a local
   delete (decision 1 keeps only the two protections above). The nightly copy runs anyway (8.1); whether a local delete
-  should also wait for `backup_verified_at` (at most one night) is open question 7.
+  should also wait for `backup_verified_at` (at most one night) is open question 6.
 
 ### 8.4 Old clients and the release guard
 
 After the switch the API refuses a client older than the switch release (a minimum client version, with the message
 "Update Pacenote"). Without it an old app on another Mac would keep acting on its own local files while the server is the
-source, which would be two sources again. Material created by an old app before it updates is migrated on its first start
-of the new app (8.2).
+source, which would be two sources again. Material an old app created before it updates is migrated on the first start
+of the new app only for projects that are already in M2 or M3 (8.2); projects in M1 stay as they are (8.0).
 
 ### 8.5 Testing during development (not phases)
 
 All of it before the release, on staging buckets and synthetic data (no real calls): the archive and suffix tests (2.4); a
 kill of the app at every step of the upload and resume; an injected checksum mismatch; a test that the wipe never touches a
-`pending` file; a migrated recording older than the retention; a cloud-synced folder that must not be deleted from; the
+`pending` file; a migrated recording older than the retention; a cloud-synced folder that must not be deleted from; a
+the origin classifier on a fixture folder (known call-layout files are `pacenote`, a document named like a call file
+but outside the layout and every unknown file are `own`); a folder with the person's own files that must be
+byte-identical after every switch (M1 > M2, M1 > M3, M2 > M3, M3 > M2,
+M2 > M1, M3 > M1); an M3 copy file changed, deleted and renamed by another process; the default and a custom exclusion
+(an excluded file never reaches the bucket, the index or a search); a switch back to M1 killed at every step; the
 quota block; the restore drill of 8.1; the G0 variants (5.6); a dry run on a copy of the owner's folders only with the
 owner's OK. Then the owner's own first run is the release.
 
@@ -688,16 +947,22 @@ owner's OK. Then the owner's own first run is the release.
 |---|---|---|
 | Call hours per user per month, `H` | 40 (heavy), 20 (typical) | estimate; about 95 calls a month for one heavy user (ADR 15) at about 25 min |
 | Text per call | about 0.5 MB with `.work` sidecars | estimate |
-| Recording, standard preset, H.264 | about 569 MB per hour (1200 + 64 kbps) | `RecordingCore.swift` `mbPerHour` |
-| Recording, standard preset, HEVC | about 366 MB per hour | same |
-| Sound only | about 29 MB per hour (64 kbps) | same |
+| Recording, standard preset, H.264 | about 569 MB per hour (1200 + 64 kbps) | `app/Sources/LiveTipsCore/RecordingCore.swift:77` `mbPerHour`, pinned by `app/Sources/CoreChecks/main.swift:2281` (`== 569`), read on `11b593f` |
+| Recording, standard preset, HEVC | about 366 MB per hour | same lines (`== 366`) |
+| Sound only | about 29 MB per hour (64 kbps) | `main.swift:2281` (`RecordingPreset.audioMBPerHour == 29`) |
 | Share of calls recorded with video, `r` | 0, 0.5, 1 | scenario |
 | Recording retention `R` | 90 days (default, decision 11) | decision 11; an organization can raise it |
 | Project folder files per user, `F` | **placeholder 2 GB**, one-time plus growth | **not measured**; the dry run (8.2) reports the owner's real number first |
-| `P_base`: Object Storage base price per month, including 1 TB stored and 1 TB egress | example EUR 4.99 | **unverified** |
-| `P_tb`: each extra TB stored per month | example EUR 5 | **unverified** |
-| `P_egress`: each extra TB of egress | example EUR 1 | **unverified** |
+| `P_base`: Object Storage base price per month, including 1 TB stored and 1 TB egress | example EUR 4.99 | **unverified**: to be read from `https://www.hetzner.com/storage/object-storage/`; not read in this step (no web access) |
+| `P_tb`: each extra TB stored per month | example EUR 5 | **unverified**, same page |
+| `P_egress`: each extra TB of egress | example EUR 1 | **unverified**, same page |
 | Backup bucket in a second location | a second base price | same unverified prices |
+
+Only projects in M2 and M3 cost storage; a project in M1 costs nothing new. The numbers below assume every project is
+in M2 or M3. The build task reads the price page and the Hetzner rule for traffic between locations, writes the date it
+read them next to each price, and recomputes 9.2 and 9.3. At the example prices storage is the larger part of the total
+only in the 50-user video scenarios (9.3), and even there about EUR 1 per user a month; a price several times higher
+would change the totals but not the design. Both traffic cases are computed below.
 
 Stored: text and project files grow without limit; recordings reach a steady state of about `R/30` months of growth.
 Monthly storage cost: `2 x (P_base + max(0, TB - 1) x P_tb)` (content and media with their backup copy). This assumes the
@@ -722,8 +987,19 @@ included 1 TB.
 Egress and transfer:
 
 - The nightly copy to `pn-prod-backup` is incremental: about one month's growth a month, about 1.1 TB at 50 users with
-  video for every call. Whether traffic between two Hetzner locations counts as egress is not verified; if it does, the
-  backup copy alone uses or exceeds the included 1 TB at 50 users.
+  video for every call. Whether traffic between two Hetzner locations counts as egress is not verified, so both cases:
+  - **It does not count**: egress is only downloads (below), far under the included 1 TB; extra cost EUR 0.
+  - **It counts**: about 1.1 TB of copy plus about 0.1 TB of downloads is about 1.2 TB a month; with the included 1 TB
+    about 0.2 TB extra, about EUR 0.2 a month; even with no included egress at all, about EUR 1.2 a month at `P_egress`.
+    5 users with video: about 0.11 TB, inside the included 1 TB.
+  Without M3 the traffic is at most about EUR 1 a month at the example prices.
+- **M3 and switches add full-copy downloads.** Creating an M3 copy (M2 > M3, a second Mac in M3) or a switch to M1
+  downloads the person's whole project once, recordings included: up to about 70 GB for a heavy user with video and the
+  90-day rule, about 1 GB without recordings. Afterwards an M3 copy only takes each new or changed object once, which is
+  about the user's monthly growth (up to about 23 GB a month for a heavy user with video). Example, 50 users all in M3
+  with video for every call: about 1.1 TB a month of copy downloads, the same size as the backup copy; worst case (it
+  and the backup both count, no included egress) about 2.3 TB, about EUR 2.3 a month at `P_egress`; a one-time wave of
+  50 new M3 copies adds about 3.5 TB, about EUR 3.5 once.
 - **Preparation and calls download text only** (a selection of tens of MB at most, `prep_max_mb`, and the graph slice),
   so they add little egress. A recording downloads only when a lead or the owner watches it or on Export (a year of video
   for a heavy user is about 270 GB without the 90-day rule; with it at most about 70 GB).
@@ -743,17 +1019,20 @@ Egress and transfer:
 
 Today `storage_mb` is 500 for Solo, 2,000 per seat for Team and 5,000 per seat for Enterprise (ADR 10, D35, D41) and the
 API answers `402` over quota. Those numbers were set for summaries and sheets only. New quotas, with two measures:
-**text and files in MB** and **recordings in hours** (decision 16). The starting numbers below are **my own,
-unvalidated defaults** for the owner to change:
+**text and files in MB** and **recordings in hours** (decision 16). Decision 16 lets the team set the starting numbers;
+staff change them in the console without a release:
 
 | Plan | Text and files (MB) | Recordings (hours stored) | Recording retention (days) | `history_months` |
 |---|---|---|---|---|
-| Solo | 2,000 | 30 | 90 | 12 (unchanged) |
+| Solo | 2,000 | 80 | 90 | 12 (unchanged) |
 | Team, per seat | 10,000 | 150 | 90 | unchanged |
 | Enterprise, per seat | 25,000 | 300 | 90 | unchanged |
 
-Reasoning: a heavy user records about 40 hours a month, so 90 days is about 120 hours stored, and Team gets 150; text is
-about 0.6 GB a year plus project files (`F`); Solo is kept small so it is never a large cost.
+Reasoning: a typical user records about 20 hours a month, so 90 days is about 60 hours stored, and Solo gets 80 so that
+a typical person who records every call is not blocked by the default; a heavy user records about 40 hours a month (about
+120 hours stored), and Team gets 150. 80 hours of standard H.264 is about 46 GB, a few cents a month at the example
+prices. Text is about 0.6 GB a year plus project files (`F`, after exclusions). Excluded files and M1 projects do not
+count.
 
 - **What counts.** Text and files: the current revision of every object of kind other than `recording` and
   `recording_meta` (replaced revisions, the graph, the index and backups do not count). Recordings: the summed duration
@@ -774,7 +1053,24 @@ about 0.6 GB a year plus project files (`F`); Solo is kept small so it is never 
 
 PRIVACY.md lines to replace or add, **in the switch release** (and the site pages with them). Quotes are verbatim from
 `PRIVACY.md` and `TERMS.md` as of 25.11 (line numbers of 25.11, **not re-verified** on 04.12); the UK files get the same
-changes. There is no per-project Sync wording any more (decision 3) and no "when sync is on" condition.
+changes. There is no per-project Sync wording for M2 and M3 any more (decision 3) and no "when sync is on" condition.
+
+**Modes in PRIVACY, TERMS and the app text (addendum).** The replacement texts below describe a project in M2. They are
+written as "for a project kept on the Pacenote server" and PRIVACY gets one short paragraph that names the three modes:
+"You choose for each project where it is kept: on this Mac only (as before, nothing new goes to the server, your team
+does not see it), on the Pacenote server, or on the server with a read-only copy in the project folder for other apps.
+Files you exclude never leave your Mac. Pacenote never deletes or moves your own files in a project folder." Where a
+line differs by mode:
+
+- "Your Mac keeps nothing permanently" (`PRIVACY.md:9` below, `gate.intro`, `plans.local`, `tw.endInfo`): true for M2
+  only; M3 keeps a read-only copy in the project folder; M1 keeps everything on the Mac as today.
+- The Sync toggle, "Don't sync this call", `account.syncLater` and `sync.*` strings: removed for M2 and M3; for M1 they
+  stay as today if open question 8 keeps the D30 summary sync, otherwise they go.
+- `wiz.folder.sub` ("Nothing in it goes to the server"): stays true for M1; for M2 and M3 "the calls and every file in it,
+  except the ones you exclude, go to the server, encrypted".
+- "Offline" lines (`docs/en/live-tips.md:3706`, `:4041`): offline stays for M1 and is dropped for M2 and M3.
+- `account.optional` ("without signing in nothing is uploaded"): stays true; an account is needed only for M2 and M3.
+- The texts of 1A.6 are new keys and are added EN and UK together in the same release.
 
 - `PRIVACY.md:7`, the first promise: "**Audio stays on your Mac.** Speech is recognised locally with Whisper; audio is
   not sent to any AI service." Replace with: "**Audio is never sent to an AI.** Speech is recognised locally with
@@ -788,7 +1084,7 @@ changes. There is no per-project Sync wording any more (decision 3) and no "when
   the macOS Keychain." Replace with: "**Your calls and projects on the Pacenote server.** The app sends every call's
   transcript, notes, brief, Meeting Sheet (with its Verbatim block), the call's working files (including the text of the
   live tips, seen only by you, and the web pages researched for the call), the recording if you record, and every file of
-  your project folders. Files go as they are, including participants' names and email addresses that they contain. They
+  your project folders except the ones you exclude (they never leave your Mac). Files go as they are, including participants' names and email addresses that they contain. They
   are encrypted on your Mac before they leave it, with a key of their own protected by your content key; the storage
   (Hetzner Object Storage, EU) holds only encrypted files. The app also sends the evidence graph it extracted from your
   calls with your own AI account, and the server builds a search index of your transcripts, notes and files (the words,
@@ -817,8 +1113,9 @@ changes. There is no per-project Sync wording any more (decision 3) and no "when
   - Deletion. Today: "deleting all your data: your content key is destroyed at once and the rest is removed within 30
     days, also from backups." Add: "The files of your calls are removed from the storage and its backups within 30 days,
     and cannot be read by anyone once the last backup expires; the search index and graph rows are removed at once."
-    Where PRIVACY says deleting server data leaves the Mac copy, say instead: the server holds the only copy, so Pacenote
-    shows what exists and offers Export first (4.5).
+    Where PRIVACY says deleting server data leaves the Mac copy, say instead: for a project kept on the server the server holds
+    the only copy of Pacenote's data (an M3 copy is removed with it), so Pacenote shows what exists and offers Export first
+    (4.5); your own files in your project folders are not touched.
   - Deleting one call. Today: "A call's page can leave that one call out, or delete that call from the server (it is
     removed at once and not sent again)." (UK `PRIVACY.uk.md:14`: "видалити його із сервера (він зникає одразу і більше
     не надсилається)".) "Leave that one call out" disappears. Replace with: "A call's page can delete that call (it
@@ -867,8 +1164,10 @@ changes. There is no per-project Sync wording any more (decision 3) and no "when
 
 TERMS.md (`TERMS.md:12`):
 
-- Replace "keep your own copies, your calls stay on your Mac" with: "The server keeps the only copy of your calls and
-  project files. It is in beta without an uptime promise: export your data regularly (Settings > Account > Export)."
+- Replace "keep your own copies, your calls stay on your Mac" with: "For projects kept on the Pacenote server, the server
+  holds the original of your calls and project files (a copy in your project folder, if you chose one, follows it). It is
+  in beta without an uptime promise: export your data regularly (Settings > Account > Export). Projects kept on your Mac
+  only stay your own copies."
 - "including confidential and personal information in summaries, Meeting Sheets and (with organizations) shared project
   cards, project state and file descriptions": add transcripts, recordings, project files and the call's files.
 - Add to the organization part: the organization decides whether leads open transcripts and recordings and what
@@ -915,7 +1214,7 @@ the new wording follows PRIVACY above and is written EN and UK together.
 | `account.what.never` (Settings > Account) | "Never: audio, video, transcripts, voice prints or the text of live tips." / "Ніколи: аудіо, відео, транскрипти, голосові відбитки і тексти живих підказок." | never: voice prints (also inside the speaker list), settings, keys, the local usage log |
 | `account.what.goes` | "links to your recording and transcript in Google Drive" and "Participants' names do not go yet; their email addresses never do." / "Імена учасників поки не надсилаються, їхні адреси не надсилаються ніколи." | add the files of 2.1 (transcript, notes, brief, sheet file, the call's working files with the tips text, the recording), encrypted; names and emails as `PRIVACY.md:14` (decision 17); researched pages (decision 18) and the Verbatim block (decision 15) |
 | `settings.about.dataBody` | "Audio stays on this Mac. Transcripts, voice prints, settings and logs stay in your folders and the Keychain." / "Аудіо лишається на цьому Mac. Транскрипти, голосові відбитки, налаштування і логи лишаються у ваших папках і Keychain." | as `PRIVACY.md:7` and `:9` above |
-| `wiz.folder.sub` (new project) | "Nothing in it goes to the server." / "Нічого з неї не йде на сервер." | the calls and every file in it go to the server, encrypted (decision 6) |
+| `wiz.folder.sub` (new project) | "Nothing in it goes to the server." / "Нічого з неї не йде на сервер." | by mode (modes paragraph above): true for M1; for M2 and M3 the calls and every file in it except excluded ones go to the server, encrypted, and Pacenote never moves or deletes the person's files (decision 6, 1A.5) |
 | `page.has.note` (call page) | "The transcript and the audio stay on this Mac." / "Транскрипт і аудіо лишаються на цьому Маці." | say where this call is: on the Pacenote server, and on this Mac only while its files wait for the server (4.2); a private call says "only you can open it" |
 | `onb.calls.rec.sound.sub` | "Stays on this Mac." / "Лишається на цьому Маку." | kept with the call, on the server, encrypted; on this Mac until the server confirms it |
 | `page.rec.driveManual` | "Stays on this Mac; upload from the call page" / "Лишається на цьому Маці; завантаження зі сторінки дзвінка" | this line is the Drive status: "Not in Drive; upload from the call page" |
@@ -923,7 +1222,7 @@ the new wording follows PRIVACY above and is written EN and UK together.
 | `tracker.localBanner`, `tracker.kept` | "Everything here is kept in Pacenote on this Mac." and "Kept on this Mac" / "Усе тут зберігається в Pacenote на цьому Маку." and "Зберігається на цьому Маку" | the project register goes to the server as a file, owner only (2.1, 3.2): "kept in Pacenote on the Pacenote server, encrypted, owner only" |
 | `tr.privacy`, `tr.nothingSent` (Transcribe window), and the rule text `rules/transcribe.yaml:15` | "Nothing leaves it until you click Add to Notion." and "Nothing is sent without a click." / "Нічого не виходить назовні, поки ви не натиснете Додати в Notion." and "Без кліку нічого не надсилається." | with a project chosen the transcript joins that project's `live/` folder as a call (`TranscribeWindow.swift:377`), so it also goes to the server, encrypted, without another click; say so |
 | the rule text `rules/google.yaml:42` | "kept on this Mac" (the Google copy) | as `PRIVACY.md:13`: stored with the call on the server, encrypted, owner only, and not kept on this Mac after the call (3.2, 4.2) |
-| `sync.call.delete.m` | "Its notes, decisions, tasks, Meeting Sheet and Drive links are removed from the server" and "The files on this Mac and in Google Drive stay." / "Файли на цьому Маці і в Google Drive лишаються." | the "Files on this Mac stay" half is false: the server holds the only copy, so the dialog offers Export first (4.5); the call's files are removed from the storage and its backups within 30 days (as `PRIVACY.md:14`); "leave this call out" is gone (decision 3) |
+| `sync.call.delete.m` | "Its notes, decisions, tasks, Meeting Sheet and Drive links are removed from the server" and "The files on this Mac and in Google Drive stay." / "Файли на цьому Маці і в Google Drive лишаються." | for M2 and M3 the "Files on this Mac stay" half is false: the server holds the only copy of Pacenote's data (an M3 copy is removed with it), so the dialog offers Export first (4.5); the person's own files are not touched; the call's files are removed from the storage and its backups within 30 days (as `PRIVACY.md:14`); "leave this call out" is gone (decision 3) |
 | `account.export.sub` | "export.json with every call and part, and a readable Markdown file per call" / "export.json з кожним дзвінком і його частинами" | add the call's files in the folder layout (TERMS above) |
 | Audio promises: `onb.welcome.audio`, `home.welcome.body`, `how.12`, `setup.step.recorder.why`, `set.audioAndVoicePrints`, `page.transcript.local`, `tips.js` `onDevice` (EN line 101, UK line 192), `NSMicrophoneUsageDescription` (both `InfoPlist.strings`) | EN: "Audio stays on this Mac.", "The sound stays on this Mac", "Audio never leaves the Mac", "audio never leaves the Mac", "Audio and voice prints never leave the Mac", "Audio stayed on this Mac.", 'Audio stays on this Mac', "Audio never leaves it." / UK: "Аудіо лишається на цьому Маку.", "Звук лишається на цьому Маці", "Аудіо ніколи не залишає Mac", "аудіо ніколи не залишає Mac", "Аудіо й голосові відбитки ніколи не залишають Mac", "Аудіо лишилось на цьому Маку.", 'Аудіо лишається на цьому Mac', "Аудіо його не залишає." | false for a recorded call. New core: "Speech is recognised on this Mac; audio is never sent to an AI", plus, where the text has room, "a recording you turn on is kept on the Pacenote server, encrypted". Voice prints keep "never leave the Mac". The tips window footer `onDevice` becomes "Transcribed on this Mac" / "Розпізнається на цьому Mac" |
 | `team.mark.rec`, `team.drive.rec`, `team.drive.transcript` (lead's team list) | "Has a recording in Drive", "Open the recording in Drive", "Open the transcript in Drive" / "Є запис у Drive", "Відкрити запис у Drive", "Відкрити транскрипт у Drive" | with `share_recordings` or `share_transcripts` on (decision 4), new labels that open from the server; the Drive labels stay for calls that only have a Drive link |
@@ -934,8 +1233,8 @@ the new wording follows PRIVACY above and is written EN and UK together.
 | `account.syncLater` | "Off by default" / "За замовчуванням вимкнено" | **remove**: there is no Sync setting any more (decision 3), and the Settings row goes with it |
 
 **Changed by this revision (were "stay true" on 25.11, now false or to re-read):** `tw.endInfo` ("the transcript and tips
-stay in the project folder": the Mac keeps nothing permanently, 4); `account.optional` ("without signing in nothing is
-uploaded": every call goes to the server, so the account is needed); `sync.page.deleted`, `sync.page.removed`,
+stay in the project folder": by mode, see the modes paragraph above); `account.optional` ("without signing in nothing is
+uploaded": still true, reworded to say an account is needed for projects kept on the server); `sync.page.deleted`, `sync.page.removed`,
 `sync.line.deleted`, `sync.line.removed` ("not sent again": there is no "leave this call out" any more, decision 3, so
 these strings are removed or reworded as plain delete); `mem.consent.local`, `set.builtInBgeM3`, `ai.group.sub.mac` and
 `proj.leaves` (written for a local-only project memory; the graph is now stored on the server and colleagues' text can
@@ -1003,10 +1302,13 @@ other's transcripts and a member's AI account receiving colleagues' text (3.2); 
 scorecard points closer to EU AI Act employee evaluation rules. The owner's own projects, including work projects of his
 employer, sync to his own closed server and are his decision (decision 14); the question is removed.
 
-## 11. Recovery (there is no rollback to local)
+## 11. Recovery, and the way back to local (M1)
 
-After a project's switch the server copy is the only long-term copy, so "rollback" is recovery, not a return to local
-files. Before a project's switch nothing was deleted and the project still works locally (8.2, step 4).
+For a project in M2 the server copy is the only long-term copy of Pacenote's data (in M3 the copy on the Mac is a
+read-only mirror, not a backup the app restores from). A release problem is handled by recovery, not by turning the
+release back. A **person** who wants a project local again switches it to M1 (1A.3): every file is downloaded and
+verified before anything is deleted from the server. Before a project's switch nothing was deleted and the project
+still works locally (8.2, step 4).
 
 - **Before the flip** of a project: stop the migration; nothing was removed; the project stays in local mode.
 - **Bad release**: the server keeps the deploy rollback by tag (ADR 4.2); object writes are new revisions and never
@@ -1014,37 +1316,39 @@ files. Before a project's switch nothing was deleted and the project still works
   to the previous revisions. A bad client release is stopped by the minimum client version (8.4).
 - **Server loss**: Postgres from the off-server dump, buckets from `pn-prod-backup`, keys from the offline master key
   copies; the monthly restore test covers a sample of objects, not only Postgres (8.1).
-- **A person wants their data**: Export (4.5).
-- There is no organization flag that turns the feature off and no per-project sync switch (decision 3). An incident
-  switch exists on the server only to stop new uploads; the app then keeps files `pending` (4.3).
+- **A person wants their data**: Export (4.5), M3 for a standing copy, or M1 to take a project back (1A.3).
+- Inside M2 and M3 there is no per-call sync switch (decision 3); the per-project switch is the mode (1A.2), and an
+  organization can only forbid M1, not turn the server off. An incident switch exists on the server only to stop new
+  uploads; the app then keeps files `pending` (4.3).
 
 ## 12. What this overrides and what stays valid
 
 | Decision or document | Status after approval | Note |
 |---|---|---|
-| D27 (transcripts stay on the Mac; video only on Drive; server gets summaries, decisions, tasks, metadata, sheet) | **overridden** | transcripts, recordings, project files and call files go to the server |
+| D27 (transcripts stay on the Mac; video only on Drive; server gets summaries, decisions, tasks, metadata, sheet) | **overridden for M2 and M3**, still valid for M1 | transcripts, recordings, project files and call files go to the server for projects in M2 and M3 |
 | ADR 14.11 section 0.1 and section 2 table | **overridden** | replaced by section 2.1 here |
-| ADR section 9 "the Mac stays the source of truth for its calls" | **overridden** | the server is the source of truth; the Mac holds a temporary workspace |
+| ADR section 9 "the Mac stays the source of truth for its calls" | **overridden for M2 and M3**, still valid for M1 | the server is the source of truth; the Mac holds a temporary workspace (and in M3 a read-only copy) |
 | ADR section 3 (Drive upload, `drive.file`, folder move) | amended | stays as an optional export, off by default; the server never gets Drive tokens |
 | ADR section 11 (per-user DEK, crypto-delete) | still valid, extended | object keys wrapped by the DEK; derived rows deleted with the call (3.3) |
 | ADR section 13 (no AI on the server) | **still valid** | the server stores and queries the graph and the index without calling any model (decisions 7b, 19) |
 | D25 (leads review recordings and transcripts) | restored | through the server, by policy (decision 4) |
-| D30 (sync off by default, per project, "Don't sync this call") | **overridden** | sync is always on (decision 3) |
+| D30 (sync off by default, per project, "Don't sync this call") | **overridden for M2 and M3**; for M1 open question 8 | sync is always on in M2 and M3 (decision 3); the per-project choice is now the storage mode (1A.2) |
 | D34 (live tip fragments only in transit through the proxy) | still valid | the tips log is stored after the call, owner only |
 | D36 (personal organization private; people take their calls when they leave) | still valid | the move job moves objects between prefixes (2.2) |
 | D37 (teams, leads, C-level, admin sees no content) | still valid | new kinds follow the same visibility; private calls stored but owner only |
 | D40 (org project sharing: decisions, tasks, risks; files in Drive, index on the server) | **amended** | all project files go to the server (decision 6); members search each other's material (decision 10) |
 | D47 (B9 server search by decryption, team list not cached) | still valid, extended | transcripts are now searchable by project members; leads' search over transcripts is open question 2 |
 | D49 (quotes up to 20 words for leads) | amended | stays the scorecard rule; the full transcript only by policy |
-| D50 (account required, offline with a session works) | **amended** | offline mode is dropped (decision 7); a call still records without the server (4.3) |
+| D50 (account required, offline with a session works) | **amended for M2 and M3**, still valid for M1 | offline mode is dropped for M2 and M3 (decision 7); a call still records without the server (4.3) |
 | ADR 10, D35, D41 (plan storage quotas, `history_months`) | amended | section 9.4, decision 16 |
 | ADR 12.2 and PRIVACY ("Delete my server data" leaves the Mac and Drive copies) | amended | section 4.5: Export first; files removed within 30 days |
 | D44 (auto-delete of inactive accounts after 365 days) | still valid, wider effect | now deletes files too; the emails say so |
 | PB-102 (Verbatim block stays on the Mac) | **overridden** (decision 15) | the block is uploaded with the sheet; the CHANGELOG and docs lines change (section 10) |
-| D57 (GraphRAG fully local, nothing new leaves the Mac) | **overridden for storage, amended for the tip path** | the extracted graph is stored on the server; extraction and the AI route stay local; the tip path has no blocking network call but gets one bounded optional fetch (5.3) |
+| D57 (GraphRAG fully local, nothing new leaves the Mac) | **overridden for storage in M2 and M3, amended for their tip path**; still valid for M1 | the extracted graph is stored on the server; extraction and the AI route stay local; the tip path has no blocking network call but gets one bounded optional fetch (5.3) |
 | PB-52 (G2 store), PB-53 (G3) | **need amendments** | the store interface, the ingest endpoint, the slice as a temporary file (5.6); not rewritten here |
 | GraphRAG G4 (live lookup) | **unblocked, new spec** | on the downloaded slice with a bounded server fallback (5.6) |
-| PB-29 (PWA) | **postponed until after SX3** | depends on the server API of this spec (1) |
+| PB-29 (PWA) | **postponed until after SX3** | depends on the server API of this spec (1); sees only projects in M2 and M3 |
+| Owner addendum 04.12 (three modes, exclusions) | **new** | section 1A; overrides the decisions where they differ |
 | PRIVACY and TERMS | to change | section 10 |
 
 ## 13. Risks
@@ -1065,35 +1369,46 @@ files. Before a project's switch nothing was deleted and the project still works
 | Removing files from cloud-synced or shared folders deletes them for others | never deleted there (4.6) |
 | Old app on a second Mac acts on local files | minimum client version (8.4) |
 | Upload eats bandwidth | never during a call, resumable, paused on metered networks |
+| Pacenote deletes or overwrites a person's own file | `origin` on every object; only `pacenote` files are ever removed or overwritten; byte-identical own-folder test across every switch (2.3, 8.3, 8.5) |
+| An edit made in another app on the M3 copy is lost | the changed version is saved aside for 30 days with a notice before the restore (1A.4) |
+| Sensitive files in a project folder (logs, bank files) reach the server and the team | default exclusions, per-project exclusions, the dry run lists what is excluded and what goes before the first upload (1A.5) |
+| A lead or a colleague assumes team search is complete while some members keep the project in M1 | the M1 notes in the team list, search and call page (1A.6) |
+| The switch back to M1 loses data | every file downloaded and verified before the server copy is deleted; refused while another Mac has `pending` files (1A.3) |
 
 ## 14. Owner decisions 04.12, and open questions
 
 ### 14.1 Owner decisions 04.12
 
 Bohdan answered the decision list of the first version on 04.12. Each answer below is applied in the sections named.
+The addendum of the same day (14.1.1) narrows decisions 1, 3, 6, 7, 7b, 8 and 19 to projects in M2 and M3; the scope is
+noted on each.
 
 1. **Approved: the server is the single source of truth.** No multi-phase rollout and no period with two sources. One
    release switches over: a one-time migration uploads all existing local call and project material, verifies every
    object by checksum against the server, and only then the app works from the server; local originals are removed only
    after their checksum is confirmed. Testing happens during development, not as production phases. Section 8 is rewritten
-   to keep only what protects against data loss (checksum before local delete, resumable upload). The switch is per Mac
-   and per project, which is a reading of "only then the app works from the server" (8.2). (0, 8, 11)
+   to keep only what protects against data loss (checksum before local delete, resumable upload). With the addendum the
+   migration runs per project when it enters M2 or M3, and existing projects stay in M1 until the person chooses (8.0,
+   8.2). (0, 8, 11)
 2. **Storage is hierarchical.** Inside a bucket a tree organization / project / call; separate buckets only where
    retention or location differs (recordings, text, backup in a second location). Access is always enforced by the
    server; clients never hold bucket keys. (2.2)
-3. **Sync is always on.** "Don't sync this call" is removed. Private calls are stored on the server too, visible only to
-   their owner, never to a lead. (3.2, 12)
+3. **Sync is always on** (in M2 and M3). "Don't sync this call" is removed. Private calls are stored on the server too,
+   visible only to their owner, never to a lead. (3.2, 12)
 4. **(a)** Lead policies `share_transcripts` and `share_recordings`, default on for Team and Enterprise, never for
    private calls, every view logged. (3.2)
 5. **(a)** Google Drive upload stays optional, off by default after the switch. (6, item 2)
-6. **(c)** All project folder files of every project go to the server. (2.1, 4.6, 6)
-7. **Nothing is kept on the Mac permanently.** Material is downloaded into a temporary app folder for preparation and for
-   the call and wiped after the call; a call's recording and transcript stay on the Mac only until the server confirms
-   (checksum) it has them. Offline mode is dropped. (4, 7)
-7b. **Preparation:** retrieval runs on the server with no AI (full-text and graph queries pick the relevant material); the
+6. **(c)** All project folder files of every project go to the server (in M2 and M3, minus sync exclusions; the local
+   files stay). (2.1, 4.6, 6, 1A.5)
+7. **Nothing is kept on the Mac permanently** (in M2, for Pacenote's own data; M3 keeps a read-only copy). Material is
+   downloaded into a temporary app folder for preparation and for the call and wiped after the call; a call's recording
+   and transcript stay on the Mac only until the server confirms (checksum) it has them. Offline mode is dropped (for M2
+   and M3). (4, 7)
+7b. **Preparation** (in M2 and M3): retrieval runs on the server with no AI (full-text and graph queries pick the relevant material); the
    Mac downloads only that selection and runs the AI step with the person's own AI account. During a call a question not
    covered by the prepared material makes the app query the server. (5.1 to 5.3)
-8. **(a)** is **superseded by decision 19** (the graph lives on the server): the local snapshot is removed. (2.1, 5.6)
+8. **(a)** is **superseded by decision 19** (the graph lives on the server): the local snapshot is removed in M2; M3
+   keeps a read-only graph file of the person's own items, and M1 keeps the local store as its graph. (2.1, 1A.4, 5.6)
 9. **(a)** Voice prints stay on the Mac only. (2.4, 4.4)
 10. **Team search.** A person preparing for a call in a project searches the transcripts and material of every member of
     that project (permission = project membership). Server full-text search, no AI; semantic search later. (3.2, 5.4)
@@ -1108,13 +1423,33 @@ Bohdan answered the decision list of the first version on 04.12. Each answer bel
     admin console. (9.4)
 17. **(a)** Files are uploaded as they are; PRIVACY is updated (section 10). (2.4)
 18. **(a)** Researched web pages are uploaded as owner-only objects; the docs line is updated. (2.1, 3.2, section 10)
-19. **GraphRAG.** Extraction runs on the Mac that recorded the call, with the person's own AI account (no server AI, no
+19. **GraphRAG** (in M2 and M3; M1 stays local, 5.6). Extraction runs on the Mac that recorded the call, with the person's own AI account (no server AI, no
     server AI cost); the extracted graph is uploaded and stored on the server; the server stores and queries the graph
     without AI; for a call the Mac downloads the project's graph slice into the temporary folder with the other material.
     How the G0 gold set and the CQ metrics keep working and what this changes for G4 is in 5.6. (5.5, 5.6)
 
 Also decided: **PB-29 (PWA) is postponed until after SX3**; it is named as a dependency where this spec touches the phone
 (1, 12).
+
+#### 14.1.1 Owner addendum 04.12 (later the same day; overrides the list above where it differs)
+
+- **A1. Three storage modes.** M1 Local only: the Mac is the source of truth as today (local graph, nothing new on the
+  server; lead transcript view and project team search do not include this data, and the app says so). M2 Server only:
+  decisions 1 to 19, nothing kept on the Mac beyond the temporary call folder and unconfirmed recordings. M3 Server as the
+  source of truth plus a full local copy in a normal visible folder that other apps (for example Claude Cowork skills)
+  can read; the copy is read-only for other apps, any local change is overwritten from the server, edits happen only
+  through Pacenote. (1A.1, 1A.4)
+- **A2. Mode choice** per project, with an account default and a one-click "same mode for all my projects". (1A.2, 8.0)
+- **A3. Organizations can forbid M1** for their projects. (1A.2)
+- **A4. Switching between modes** is described, including what happens to the data from M1 to M2 or M3 and back.
+  (1A.3)
+- **A5. Sync exclusions.** Inside a synced project the person can exclude folders and file patterns; sensible defaults
+  (log folders and `*.log`, large archives, files above a size limit, as parameters) editable per project; excluded files
+  are never uploaded, never searched on the server and never seen by the team. (1A.5)
+- **A6. Pacenote never deletes or moves files in the person's own project folder that Pacenote did not create**, in any
+  mode; in M2 "nothing on the Mac" applies to Pacenote's own data (calls, transcripts, sheets, briefs, notes, graph).
+  (2.3 `origin`, 4.6, 8.2, 8.3)
+- **A7. Exclusion UI and texts EN/UK.** (1A.6)
 
 ### 14.2 Open questions for Bohdan
 
@@ -1131,19 +1466,28 @@ Only points the decisions above do not settle. Each has a recommendation.
 3. **Colleagues' text reaches the preparing person's AI account** (3.2). Should an organization be able to switch the
    project-member search off? Recommendation: yes, an organization policy `project_member_search`, default on for org
    projects, so decision 10 holds by default and an organization can opt out.
-4. **The person's own documents in a plain local folder** are removed after upload by the literal wording of decision 1
-   (4.6). Also, in a **cloud-synced or shared folder** (Google Drive for desktop, iCloud, a shared D40 folder) the app
-   never deletes, so call files stay on the Mac there: an exception to decisions 1 and 7 (a delete would propagate to
-   other people). Recommendation: remove only what Pacenote created (calls, register, `.work`) in plain local folders,
-   leave the person's own documents where they are after the upload, and keep the cloud-synced and shared exception.
-5. **Retention clock for migrated recordings** (6, item 7). Recommendation: start it at the migration date, so old
+4. **Retention clock for migrated recordings** (6, item 7). Recommendation: start it at the migration date, so old
    recordings are not deleted the moment they are uploaded; the notice and Export apply.
-6. **Backfill extraction of old calls** (5.5). Recommendation: automatic in the background for the last 90 days under the
+5. **Backfill extraction of old calls** (5.5). Recommendation: automatic in the background for the last 90 days under the
    person's cost ceiling, older calls on request, with the estimated cost shown first.
-7. **Should a local delete also wait for the backup copy** (`backup_verified_at`, at most one night; 8.3)? Decision 1
+6. **Should a local delete also wait for the backup copy** (`backup_verified_at`, at most one night; 8.3)? Decision 1
    names only the checksum. Recommendation: yes, it costs at most a night and covers a bucket loss in that window.
-8. **Is the sales pilot team a paying team?** Decision 13 requires the DPA before the first paying team. If the pilot is
+7. **Is the sales pilot team a paying team?** Decision 13 requires the DPA before the first paying team. If the pilot is
    unpaid it could use the switch release first. Recommendation: still sign a short DPA or pilot agreement before their
    real calls are uploaded; it is client data of a real company.
-9. **Starting numbers.** Confirm or change the quotas of 9.4 and the workspace limit `workspace_max_days` = 7 (4.2).
-   Recommendation: keep them; the quotas are editable in the staff console without a release, and the workspace limit is a client setting changed in a release.
+8. **Today's summary sync in M1** (D30: per project, off by default, "Don't sync this call"; summaries, decisions,
+   tasks and the sheet copy to the server). "M1 as today" keeps it; "nothing new on the server" does not forbid it.
+   Recommendation: keep it unchanged in M1, so a lead still sees summaries of a rep who chose M1, and the M1 notes say
+   that transcripts and recordings are not shared.
+9. **What the M3 copy holds in an org project** (1A.4). Option (a): only the person's own material (the design here);
+   (b): also colleagues' shared project files and non-private transcripts the person may open. Recommendation: (a);
+   (b) would put colleagues' text into a folder every app on the Mac can read, beyond what decision 10 allows, and they
+   would not know.
+10. **Which mode the first-start screen preselects for existing users** (8.0). Nothing moves until the person confirms,
+    so this is only the suggested answer. Options: M1 (nothing changes), M2 (decisions 1 to 19), M3 (server plus the
+    folder they know). Recommendation: M3 for existing users (closest to today: the project folder and the paths other
+    apps read stay, and the server becomes the source), M2 as the default for new accounts (1A.2).
+11. **Whose choice is the mode of an org project** (1A.2). Option (a): each member for their own material (the reading
+    here); (b): one mode for the whole project, set by the project owner or the organization admin. Recommendation: (a),
+    with the organization's power to forbid M1 as the team-level control; (b) would let one person move a colleague's
+    calls to or off the server.
