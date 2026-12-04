@@ -103,6 +103,7 @@ def leftovers(st, words=WORDS_GONE):
         "claim": "SELECT coalesce(value, '') || ' ' || subject_id FROM claim", "evidence": "SELECT quote FROM evidence",
         "edge": "SELECT src_id || ' ' || dst_id FROM edge", "segment_cache": "SELECT output FROM segment_cache",
         "topic_sentence": "SELECT text FROM topic_sentence", "pm_override": "SELECT coalesce(value, '') FROM pm_override",
+        "topic": "SELECT label FROM topic",
     }
     for t, q in checks.items():
         for (v,) in st.q(q):
@@ -112,6 +113,8 @@ def leftovers(st, words=WORDS_GONE):
         for w in words:
             if st.q("SELECT rowid FROM snippet_fts WHERE snippet_fts MATCH ?", (w,)):
                 out.setdefault("snippet_fts", []).append(w)
+            if st.q("SELECT rowid FROM topic_fts WHERE topic_fts MATCH ?", (w,)):
+                out.setdefault("topic_fts", []).append(w)
     return out
 
 
@@ -284,6 +287,76 @@ def test_register_items_of_a_deleted_call_leave_the_fold(env):
     with reg.open("a", encoding="utf-8") as f:
         f.write(json.dumps({"v": 1, "op": "move", "id": ids[0], "to": "", "reason": "deleted", "at": "2026-12-05T10:00:00Z"}) + "\n")
     assert [it["id"] for it in CM.fold([json.loads(ln) for ln in reg.read_text(encoding="utf-8").splitlines()])] == [ids[1]]
+
+
+def add_topic(st, label, members, sentences, sources):
+    """A summarised topic as topics.detect and summarise write it: members with weights, cited sentences (in
+    topic_fts), the sources it read; state ready."""
+    with st.conn:
+        tid = st.conn.execute("INSERT INTO topic(label, client_set, member_hash, state, summary_at) VALUES (?, '', ?,"
+                              " 'ready', ?)", (label, "h-" + label, S.now_utc())).lastrowid
+        st.conn.executemany("INSERT INTO topic_member(topic_id, entity_id, weight) VALUES (?,?,?)",
+                            [(tid, e, w) for e, w in members])
+        for i, (text, claim_value) in enumerate(sentences):
+            sid = st.conn.execute("INSERT INTO topic_sentence(topic_id, ord, text) VALUES (?,?,?)", (tid, i, text)).lastrowid
+            cid = st.one("SELECT id FROM claim WHERE value=?", (claim_value,))[0]
+            st.conn.execute("INSERT INTO topic_cite(sentence_id, target, target_id) VALUES (?, 'claim', ?)", (sid, cid))
+            st.conn.execute("INSERT INTO topic_input(topic_id, target, target_id) VALUES (?, 'claim', ?)", (tid, cid))
+            if st.fts:
+                st.conn.execute("INSERT INTO topic_fts(rowid, text) VALUES (?,?)", (sid, text))
+        for sid in sources:
+            st.conn.execute("INSERT INTO topic_source(topic_id, source_id) VALUES (?,?)", (tid, sid))
+    return tid
+
+
+def test_topics_go_stale_and_lose_only_what_the_call_said(env):
+    """Spec 4.4 Pacenote step 3: the topic sentences that cite the deleted call go, the topics go `stale`. A topic
+    held up by other calls stays (relabelled when its label named an entity of the deleted call alone); a topic held
+    only by the call's own entities goes whole, so its label keeps none of the call's words; an unrelated topic is
+    untouched."""
+    root = env
+    st = setup_store(root)
+    llm_claim(st, "{}/{}.md".format(FOLDER_GONE, GONE), "we adopt the Osprey plan", "e-osprey", "Osprey")
+    gone_src = st.one("SELECT id FROM source WHERE uri=?", ("{}/{}.md".format(FOLDER_GONE, GONE),))[0]
+    kept_src = st.one("SELECT id FROM source WHERE uri=?", ("{}/{}.md".format(FOLDER_KEPT, KEPT),))[0]
+    mixed = add_topic(st, "albatross", [("e-albatross", 5.0), ("e-gannet", 1.0)],
+                      [("The Albatross status came up.", "Albatross"), ("The Gannet status holds.", "Gannet")],
+                      [gone_src, kept_src])
+    own = add_topic(st, "osprey", [("e-osprey", 3.0), ("e-albatross", 2.0)],
+                    [("Osprey and Albatross go together.", "Osprey")], [gone_src])
+    other = add_topic(st, "gannet", [("e-gannet", 1.0), ("me", 1.0)], [("Gannet is on track.", "Gannet")], [kept_src])
+
+    IG.forget(st, [GONE])
+
+    t = st.one("SELECT label, state FROM topic WHERE id=?", (mixed,))
+    assert t is not None, "a topic other calls back stays"
+    assert t["state"] == "stale"
+    assert t["label"] == "gannet"
+    assert [r[0] for r in st.q("SELECT text FROM topic_sentence WHERE topic_id=?", (mixed,))] == ["The Gannet status holds."]
+    assert [r[0] for r in st.q("SELECT entity_id FROM topic_member WHERE topic_id=?", (mixed,))] == ["e-gannet"]
+    assert st.one("SELECT 1 FROM topic WHERE id=?", (own,)) is None
+    assert st.one("SELECT state FROM topic WHERE id=?", (other,))[0] == "ready"
+    assert [r[0] for r in st.q("SELECT text FROM topic_sentence WHERE topic_id=?", (other,))] == ["Gannet is on track."]
+    assert leftovers(st) == {}
+
+
+def test_forget_drops_an_alias_seen_only_in_the_call(env):
+    """A model-made alias of an entity that stays, seen only in the deleted call, goes with the forget itself (not
+    only at the next vacuum), so the name the call used is not left on the surviving entity."""
+    root = env
+    st = setup_store(root)
+    sn = st.one("SELECT sn.id FROM snippet sn JOIN revision rv ON rv.id=sn.revision_id JOIN source s ON"
+                " s.id=rv.source_id WHERE s.call_key=? LIMIT 1", (GONE,))[0]
+    sn_kept = st.one("SELECT sn.id FROM snippet sn JOIN revision rv ON rv.id=sn.revision_id JOIN source s ON"
+                     " s.id=rv.source_id WHERE s.call_key=? LIMIT 1", (KEPT,))[0]
+    with st.conn:
+        for a, s in (("puffin bird", sn), ("gannet bird", sn_kept)):
+            st.conn.execute("INSERT INTO alias(alias_norm, entity_id, origin, status) VALUES (?, 'e-gannet', 'llm',"
+                            " 'active')", (a,))
+            st.conn.execute("INSERT INTO alias_seen VALUES (?, 'e-gannet', ?)", (a, s))
+    IG.forget(st, [GONE])
+    assert [r[0] for r in st.q("SELECT alias_norm FROM alias WHERE entity_id='e-gannet'")] == ["gannet bird"]
+    assert leftovers(st) == {}
 
 
 def test_vacuum_purges_a_forgotten_source_left_with_text(env):

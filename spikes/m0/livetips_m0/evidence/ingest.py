@@ -1163,10 +1163,11 @@ def forget(store: S.Store, calls) -> dict:
 
 def purge_forgotten(store: S.Store) -> dict:
     """The text of forgotten calls out of the store, modeled on the revoked purge of vacuum: the revisions with their
-    snippets, every claim and edge they quote (with all its evidence, as for a revoked file), the topics that read or
-    cite them (deleted whole: the next detect builds them again from what is left), the extraction cache rows of their
-    segments, the call's register events and task entities, and every entity the call alone made (its decisions and
-    risks, model-made names seen only in it). The FTS index is rebuilt. A no-op when nothing is left to purge."""
+    snippets, every claim and edge they quote (with all its evidence, as for a revoked file), the topic sentences that
+    cite a purged fact (the topics go `stale`; a topic held only by the call's own entities goes whole, _forget_topics),
+    the extraction cache rows of their segments, the call's register events and task entities, every entity the call
+    alone made (its decisions and risks, model-made names seen only in it) and the model-made aliases seen only in it.
+    The FTS index is rebuilt. A no-op when nothing is left to purge."""
     rep = {"revisions": 0, "snippets": 0, "claims": 0, "edges": 0, "entities": 0, "topics": 0}
     stems = forgotten_calls(store)
     if not stems:
@@ -1179,7 +1180,7 @@ def purge_forgotten(store: S.Store) -> dict:
     for r in reg:
         try:
             e = json.loads(r["locator"]).get("event")
-        except ValueError:
+        except (ValueError, TypeError, AttributeError):
             e = None
         if isinstance(e, dict):
             events.append((r["id"], e))
@@ -1190,7 +1191,7 @@ def purge_forgotten(store: S.Store) -> dict:
         return rep
     c = store.conn
     with c:
-        for t in ("_frev", "_fsn", "_fent", "_ftask", "_gone", "_fdel", "_ftop"):
+        for t in _FORGET_TEMPS:
             c.execute("DROP TABLE IF EXISTS temp.{}".format(t))
         c.execute("CREATE TEMP TABLE _frev(id INTEGER PRIMARY KEY)")
         c.executemany("INSERT INTO _frev VALUES (?)", [(x,) for x in revs])
@@ -1213,20 +1214,16 @@ def purge_forgotten(store: S.Store) -> dict:
             c.execute("INSERT OR IGNORE INTO _fent SELECT {} FROM edge WHERE id IN (SELECT target_id FROM _gone"
                       " WHERE target='edge')".format(col))
         c.execute("DELETE FROM _fent WHERE id IN ('me') OR id IN (SELECT id FROM entity WHERE origin='voices')")
-        # topics that read or cite any of it, or hold one of these entities: deleted whole
+        # topics that read or cite any of it go `stale` (spec 4.4 step 3, as vacuum does for a revoked file); the
+        # sentences citing a purged fact go whole. Captured before the cites go.
         c.execute("CREATE TEMP TABLE _ftop(id INTEGER PRIMARY KEY)")
         c.execute("INSERT OR IGNORE INTO _ftop SELECT topic_id FROM topic_source WHERE source_id IN"
                   " (SELECT id FROM source WHERE state='forgotten')")
-        for t in ("topic_input", "topic_cite"):
-            col = "topic_id" if t == "topic_input" else "(SELECT topic_id FROM topic_sentence ts WHERE ts.id=x.sentence_id)"
-            c.execute("INSERT OR IGNORE INTO _ftop SELECT {} FROM {} x JOIN _gone g ON g.target=x.target AND"
-                      " g.target_id=x.target_id".format(col, t))
-        c.execute("INSERT OR IGNORE INTO _ftop SELECT topic_id FROM topic_member WHERE entity_id IN (SELECT id FROM _fent)"
-                  " OR entity_id IN (SELECT id FROM _ftask)")
-        if store.fts:
-            for r in c.execute("SELECT id, text FROM topic_sentence WHERE topic_id IN (SELECT id FROM _ftop)").fetchall():
-                c.execute("INSERT INTO topic_fts(topic_fts, rowid, text) VALUES ('delete', ?, ?)", (r[0], r[1]))
-        rep["topics"] = c.execute("DELETE FROM topic WHERE id IN (SELECT id FROM _ftop)").rowcount
+        c.execute("INSERT OR IGNORE INTO _ftop SELECT x.topic_id FROM topic_input x JOIN _gone g ON g.target=x.target AND"
+                  " g.target_id=x.target_id")
+        c.execute("CREATE TEMP TABLE _fsent(id INTEGER PRIMARY KEY)")
+        c.execute("INSERT OR IGNORE INTO _fsent SELECT x.sentence_id FROM topic_cite x JOIN _gone g ON g.target=x.target"
+                  " AND g.target_id=x.target_id")
         # every claim and edge a forgotten snippet quotes goes with all its evidence (as for a revoked file)
         for t in ("evidence", "topic_cite", "topic_input"):
             c.execute("DELETE FROM {t} WHERE EXISTS (SELECT 1 FROM _gone g WHERE g.target={t}.target AND"
@@ -1247,23 +1244,62 @@ def purge_forgotten(store: S.Store) -> dict:
                   " AND NOT EXISTS (SELECT 1 FROM entity_rev er WHERE er.entity_id=f.id)"
                   " AND NOT EXISTS (SELECT 1 FROM claim cl WHERE cl.subject_id=f.id)"
                   " AND NOT EXISTS (SELECT 1 FROM alias_seen a WHERE a.entity_id=f.id)")
-        c.execute("DELETE FROM topic_member WHERE entity_id IN (SELECT id FROM _fdel)")
         for col in ("src_id", "dst_id"):
             rep["edges"] += c.execute("DELETE FROM edge WHERE {} IN (SELECT id FROM _fdel)".format(col)).rowcount
-        for t in ("evidence", "topic_cite", "topic_input"):
-            c.execute("DELETE FROM {t} WHERE (target='claim' AND target_id NOT IN (SELECT id FROM claim)) OR"
-                      " (target='edge' AND target_id NOT IN (SELECT id FROM edge))".format(t=t))
         rep["claims"] += c.execute("DELETE FROM claim WHERE subject_id IN (SELECT id FROM _fdel)").rowcount
+        # the second wave: a sentence citing a fact of those entities goes too, its topic goes stale
+        orphan = ("(target='claim' AND target_id NOT IN (SELECT id FROM claim)) OR"
+                  " (target='edge' AND target_id NOT IN (SELECT id FROM edge))")
+        c.execute("INSERT OR IGNORE INTO _fsent SELECT sentence_id FROM topic_cite WHERE " + orphan)
+        c.execute("INSERT OR IGNORE INTO _ftop SELECT topic_id FROM topic_input WHERE " + orphan)
+        for t in ("evidence", "topic_cite", "topic_input"):
+            c.execute("DELETE FROM {} WHERE {}".format(t, orphan))
+        rep["topics"] = _forget_topics(store)
         c.execute("UPDATE claim SET said_by=NULL WHERE said_by IN (SELECT id FROM _fdel)")
         c.execute("UPDATE evidence SET said_by=NULL WHERE said_by IN (SELECT id FROM _fdel)")
         c.execute("UPDATE entity SET merged_into=NULL WHERE merged_into IN (SELECT id FROM _fdel)")
         c.execute("DELETE FROM pm_override WHERE target='entity' AND target_key IN (SELECT id FROM _fdel)")
         rep["entities"] = c.execute("DELETE FROM entity WHERE id IN (SELECT id FROM _fdel)").rowcount
+        # a model-made alias of a surviving entity seen only in the call goes now, not at the next vacuum
+        c.execute("DELETE FROM alias WHERE origin='llm' AND entity_id IN (SELECT id FROM _fent) AND NOT EXISTS"
+                  " (SELECT 1 FROM alias_seen s WHERE s.alias_norm=alias.alias_norm AND s.entity_id=alias.entity_id)")
         if store.fts:
             c.execute("INSERT INTO snippet_fts(snippet_fts) VALUES ('rebuild')")
-        for t in ("_frev", "_fsn", "_fent", "_ftask", "_gone", "_fdel", "_ftop"):
+        for t in _FORGET_TEMPS:
             c.execute("DROP TABLE IF EXISTS temp.{}".format(t))
     return rep
+
+
+_FORGET_TEMPS = ("_frev", "_fsn", "_fent", "_ftask", "_gone", "_fdel", "_ftop", "_fsent", "_flost")
+
+
+def _forget_topics(store: S.Store) -> int:
+    """Inside purge_forgotten's transaction, after _fsent (the sentences citing a purged fact), _ftop (the topics that
+    read the call) and _fdel are built: those sentences go (with their topic_fts rows), the call's own entities and
+    register items leave every topic; a topic left with no member goes whole, so its label keeps none of the call's
+    words; every other touched topic goes `stale` for the next summarise and, when it lost a member, takes the name of
+    its top remaining member (topics._label). Returns the number of topics deleted."""
+    c = store.conn
+    gone_m = "entity_id IN (SELECT id FROM _fdel) OR entity_id IN (SELECT id FROM _ftask)"
+    c.execute("CREATE TEMP TABLE _flost AS SELECT DISTINCT topic_id AS id FROM topic_member WHERE " + gone_m)
+    c.execute("INSERT OR IGNORE INTO _ftop SELECT id FROM _flost")
+    c.execute("INSERT OR IGNORE INTO _ftop SELECT topic_id FROM topic_sentence WHERE id IN (SELECT id FROM _fsent)")
+    c.execute("DELETE FROM topic_member WHERE " + gone_m)
+    empty = [r[0] for r in c.execute("SELECT id FROM _ftop WHERE NOT EXISTS (SELECT 1 FROM topic_member m WHERE"
+                                     " m.topic_id=_ftop.id)").fetchall()]
+    if store.fts:
+        for r in c.execute("SELECT id, text FROM topic_sentence WHERE id IN (SELECT id FROM _fsent) OR topic_id IN"
+                           " (SELECT id FROM _ftop WHERE NOT EXISTS (SELECT 1 FROM topic_member m WHERE"
+                           " m.topic_id=_ftop.id))").fetchall():
+            c.execute("INSERT INTO topic_fts(topic_fts, rowid, text) VALUES ('delete', ?, ?)", (r[0], r[1]))
+    c.execute("DELETE FROM topic_sentence WHERE id IN (SELECT id FROM _fsent)")
+    c.executemany("DELETE FROM topic WHERE id=?", [(t,) for t in empty])
+    c.execute("UPDATE topic SET state='stale' WHERE state='ready' AND id IN (SELECT id FROM _ftop)")
+    for (tid,) in c.execute("SELECT id FROM _flost WHERE id IN (SELECT id FROM topic)").fetchall():
+        top = c.execute("SELECT m.entity_id, en.name FROM topic_member m LEFT JOIN entity en ON en.id=m.entity_id"
+                        " WHERE m.topic_id=? ORDER BY m.weight DESC, m.entity_id LIMIT 1", (tid,)).fetchone()
+        c.execute("UPDATE topic SET label=? WHERE id=?", ((top[1] or top[0])[:120], tid))
+    return len(empty)
 
 
 def _reconcile(store: S.Store) -> bool:

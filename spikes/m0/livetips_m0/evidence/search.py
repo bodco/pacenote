@@ -96,7 +96,10 @@ def prepare(store: S.Store, scope: Optional[dict], as_of: Optional[str], exclude
         reg = []
         for r in store.q("SELECT sn.id, sn.locator FROM snippet sn JOIN revision rv ON rv.id=sn.revision_id JOIN source s"
                          " ON s.id=rv.source_id WHERE s.kind='register'"):
-            e = json.loads(r["locator"]).get("event")
+            try:
+                e = json.loads(r["locator"]).get("event")
+            except (ValueError, TypeError, AttributeError):
+                e = None
             if isinstance(e, dict):
                 reg.append((r["id"], e))
         ids = IG.forgotten_item_ids([e for _i, e in reg], forgot)
