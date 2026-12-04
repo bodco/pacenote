@@ -13,8 +13,11 @@ final class FakeDeleteExecutor: DeleteStepExecutor {
     var firstJournal: DeleteJournal?
     var firstLedger: DeletedCallLedger?
     let dir: URL
+    /// Called at the start of each step (a check can change the files on disk between steps).
+    var onRun: ((DeletePlace) -> Void)?
     init(dir: URL, answers: [DeletePlace: DeleteStepResult] = [:]) { self.dir = dir; self.answers = answers }
     func run(_ place: DeletePlace, ids: DeleteIDs, callKey: String) -> DeleteStepResult {
+        onRun?(place)
         if calls.isEmpty {
             firstJournal = DeleteStore.readJournal(dir: dir)
             firstLedger = DeleteStore.readLedger(dir: dir)
@@ -230,6 +233,69 @@ func callDeleteRunPB6() {
     expect(DeleteStore.readLedger(dir: dir)?.row(key3)?.mark(.notion) == nil, "PB-6 T2: a skipped step leaves no pending mark")
     _ = wait { done in CallDeleteRunner.cancel(entryID: fourth.id, dir: dir) { done($0 ? .ran(fourth) : .refused(.writeFailed)) } }
     expect(DeleteStore.readLedger(dir: dir)?.row(key3) == nil, "PB-6 T2: a row with nothing deleted goes with Cancel")
+
+    // a ledger write lost after a step: the journal says deleted, the ledger still says pending. Cancel and Retry
+    // repair the ledger from the journal first, so a deleted place never loses its mark.
+    func lostWrite(_ k: String, plan: [DeletePlace], results: [String: DeleteStepResult]) -> DeleteJournalEntry {
+        var e = DeleteJournalEntry(callKey: k, project: "acme", title: "Lost write", plan: plan, ids: ids)
+        e.results = results
+        var j = DeleteStore.readJournal(dir: dir) ?? DeleteJournal()
+        j.entries.append(e)
+        var l = DeleteStore.readLedger(dir: dir) ?? DeletedCallLedger()
+        var marks: [String: DeleteLedgerMark] = [:]
+        for p in e.plan { marks[p.rawValue] = DeleteLedgerMark(state: .pending, at: Date()) }
+        l.rows.append(DeletedCallRow(key: k, places: marks))
+        expect(DeleteStore.writeJournal(j, dir: dir) && DeleteStore.writeLedger(l, dir: dir), "PB-6 T2: the lost-write fixture is written")
+        return e
+    }
+    func cancelSync(_ id: String) -> Bool {
+        entry(wait { done in CallDeleteRunner.cancel(entryID: id, dir: dir) { done($0 ? .ran(first) : .refused(.writeFailed)) } }) != nil
+    }
+    let key11 = "2026-12-04-1610-lost-cancel"
+    let e11 = lostWrite(key11, plan: [.notion, .hubspot], results: ["hubspot": .deleted, "notion": .failed("no access")])
+    expect(cancelSync(e11.id), "PB-6 T2: Cancel after a lost ledger write succeeds")
+    let l11 = DeleteStore.readLedger(dir: dir)
+    expect(l11?.isDeleted(key11, .hubspot) == true && l11?.row(key11)?.mark(.hubspot)?.ids["hubspotCallID"] == "901",
+           "PB-6 T2: Cancel keeps a place the journal says was deleted even when its ledger write was lost")
+    expect(l11?.row(key11)?.mark(.notion) == nil, "PB-6 T2: Cancel still drops the pending mark of the failed place")
+    expect(DeleteStore.readJournal(dir: dir)?.entries.contains { $0.id == e11.id } == false, "PB-6 T2: Cancel removes that journal entry")
+
+    let key12 = "2026-12-04-1620-lost-retry"
+    let e12 = lostWrite(key12, plan: [.notion, .hubspot], results: ["hubspot": .deleted, "notion": .failed("no access")])
+    let f12 = FakeDeleteExecutor(dir: dir)
+    _ = wait { CallDeleteRunner.retry(entryID: e12.id, dir: dir, executor: f12, done: $0) }
+    expect(f12.calls.map(\.place) == [.notion], "PB-6 T2: Retry after a lost ledger write runs the failed step only: \(f12.calls.map(\.place))")
+    expect(f12.firstLedger?.isDeleted(key12, .hubspot) == true,
+           "PB-6 T2: Retry repairs the ledger from the journal before the first step")
+    expect(DeleteStore.readLedger(dir: dir)?.isDeleted(key12, .hubspot) == true, "PB-6 T2: after Retry the lost place is deleted in the ledger")
+
+    let key13 = "2026-12-04-1630-lost-record"
+    let e13 = lostWrite(key13, plan: [.notion, .local, .pacenote],
+                        results: ["notion": .failed("no access"), "local": .deleted, "pacenote": .deleted])
+    expect(cancelSync(e13.id), "PB-6 T2: Cancel after a lost record write succeeds")
+    expect(DeleteStore.readLedger(dir: dir)?.isFinal(key13, .pacenote) == true && DeleteStore.readLedger(dir: dir)?.isDeleted(key13, .local) == true,
+           "PB-6 T2: Cancel repairs a lost full delete of the record as final")
+
+    let key14 = "2026-12-04-1640-lost-hide"
+    let e14 = lostWrite(key14, plan: [.notion, .pacenote], results: ["notion": .failed("no access"), "pacenote": .deleted])
+    expect(cancelSync(e14.id), "PB-6 T2: Cancel after a lost hide write succeeds")
+    expect(DeleteStore.readLedger(dir: dir)?.isDeleted(key14, .pacenote) == true && DeleteStore.readLedger(dir: dir)?.isFinal(key14, .pacenote) == false,
+           "PB-6 T2: Cancel repairs a lost hide as a hide, not a full delete")
+
+    // within a run: a ledger write lost after one step is repaired by the write after the next step
+    let key15 = "2026-12-04-1650-lost-in-run"
+    let f15 = FakeDeleteExecutor(dir: dir)
+    f15.onRun = { p in
+        guard p == .notion, var l = DeleteStore.readLedger(dir: dir), let i = l.rows.firstIndex(where: { $0.key == key15 }) else { return }
+        l.rows[i].places[DeletePlace.hubspot.rawValue] = DeleteLedgerMark(state: .pending, at: Date())   // the hubspot write "was lost"
+        _ = DeleteStore.writeLedger(l, dir: dir)
+    }
+    let e15 = DeleteJournalEntry(callKey: key15, project: "acme", title: "Lost in run", plan: [.hubspot, .notion], ids: ids)
+    _ = wait { CallDeleteRunner.start(e15, dir: dir, executor: f15, done: $0) }
+    expect(f15.calls.map(\.place) == [.hubspot, .notion], "PB-6 T2: the lost-in-run fixture runs both steps")
+    expect(DeleteStore.readLedger(dir: dir)?.isDeleted(key15, .hubspot) == true,
+           "PB-6 T2: the ledger write after the next step repairs a deleted place whose write was lost")
+    expect(DeleteStore.readJournal(dir: dir)?.entries.contains { $0.id == e15.id } == false, "PB-6 T2: that run leaves no journal entry")
 
     // a crash mid-run: an entry on disk whose later steps have no result; Retry runs those (and only those)
     let key4 = "2026-12-04-1700-demo"

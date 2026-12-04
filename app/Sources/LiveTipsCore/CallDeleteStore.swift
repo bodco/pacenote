@@ -235,6 +235,22 @@ public struct DeletedCallLedger: Codable, Equatable, Sendable {
     mutating func dropPending(_ key: String, _ p: DeletePlace) {
         change(key) { r in if r.places[p.rawValue]?.state == .pending { r.places[p.rawValue] = nil } }
     }
+    /// Brings the row in line with the journal entry's results: a done place is set deleted, a skipped one loses its
+    /// pending mark. It repairs a ledger write lost after a step, so Cancel and Retry never drop a deleted place.
+    /// The plan is in `CallDelete.order`, so `local` is settled before the record.
+    mutating func reconcile(_ e: DeleteJournalEntry, at: Date) {
+        for p in e.plan {
+            guard let r = e.result(p) else { continue }
+            if r.isDone {
+                // the record step is a full delete when local is in the plan or its files are already deleted
+                // (then the sheet has no local row and the plan is `pacenote` alone, but no unhide is left, D1)
+                let full = p == .pacenote && (e.plan.contains(.local) || isDeleted(e.callKey, .local))
+                setDeleted(e.callKey, p, ids: e.ids.remote(p), at: at, full: full)
+            } else if r == .skipped {
+                dropPending(e.callKey, p)   // nothing deleted and nothing to retry
+            }
+        }
+    }
 }
 
 /// The two files. `read*` returns an empty value for a missing file and nil for one that cannot be read or decoded:
@@ -345,6 +361,7 @@ public enum CallDeleteRunner {
         guard let journal = DeleteStore.readJournal(dir: dir) else { return .refused(.journalUnreadable) }
         guard var ledger = DeleteStore.readLedger(dir: dir) else { return .refused(.ledgerUnreadable) }
         guard var e = journal.entries.first(where: { $0.id == entryID }) else { return .refused(.notFound) }
+        ledger.reconcile(e, at: Date())   // a ledger write lost after an earlier step is repaired first
         for p in e.toRun where ledger.isFinal(e.callKey, p) { e.results[p.rawValue] = .alreadyGone }
         let todo = e.toRun
         ledger.markPending(e.callKey, todo, at: Date())
@@ -356,6 +373,9 @@ public enum CallDeleteRunner {
         if Thread.isMainThread { return false }
         guard var journal = DeleteStore.readJournal(dir: dir), var ledger = DeleteStore.readLedger(dir: dir),
               let e = journal.entries.first(where: { $0.id == entryID }) else { return false }
+        // the places the journal says were deleted are set first, so a ledger write lost after a step does not let
+        // the next line drop the mark of a place that is really gone
+        ledger.reconcile(e, at: Date())
         for p in e.plan { ledger.dropPending(e.callKey, p) }
         journal.entries.removeAll { $0.id == entryID }
         // the ledger first: if the journal write then fails, the entry is still there to cancel again
@@ -371,11 +391,8 @@ public enum CallDeleteRunner {
             let r = executor.run(p, ids: e.ids, callKey: e.callKey)
             e.results[p.rawValue] = r
             if var l = DeleteStore.readLedger(dir: dir) {
-                // the record step is a full delete when local is in the plan or its files are already deleted
-                // (then the sheet has no local row and the plan is `pacenote` alone, but no unhide is left, D1)
-                let full = p == .pacenote && (e.plan.contains(.local) || l.isDeleted(e.callKey, .local))
-                if r.isDone { l.setDeleted(e.callKey, p, ids: e.ids.remote(p), at: Date(), full: full) }
-                else if r == .skipped { l.dropPending(e.callKey, p) }   // nothing deleted and nothing to retry
+                // every result so far, not only this step's: a later write repairs an earlier one that was lost
+                l.reconcile(e, at: Date())
                 _ = DeleteStore.writeLedger(l, dir: dir)
             }
             saveEntry(e, keep: true, dir: dir)
