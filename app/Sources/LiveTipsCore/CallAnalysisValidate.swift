@@ -187,9 +187,16 @@ extension CallAnalysis {
         return r.split(separator: " ").joined(separator: " ")
     }
 
-    /// The first `max` whitespace-separated words, joined by one space.
+    /// At most `max` words, counted both ways: the first `max` whitespace-separated words, joined by one space, then the
+    /// longest of their prefixes whose normalized form also has at most `max` words (a word joined with "-", "/" or "."
+    /// is several words there). Empty when even the first word is over the cap.
     static func words(_ s: String, max: Int) -> String {
-        s.split(whereSeparator: \.isWhitespace).prefix(max).joined(separator: " ")
+        let toks = s.split(whereSeparator: \.isWhitespace).prefix(max)
+        for k in stride(from: toks.count, to: 0, by: -1) {
+            let cand = toks.prefix(k).joined(separator: " ")
+            if normalized(cand).split(separator: " ").count <= max { return cand }
+        }
+        return ""
     }
 
     /// At most `max` Unicode scalars, cut at the last space before the cap when the cap falls inside a word.

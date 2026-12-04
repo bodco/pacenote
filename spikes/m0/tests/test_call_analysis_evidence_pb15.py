@@ -5,7 +5,7 @@ outside the five of 4.3 on a kept criterion makes the whole answer malformed (as
 import json
 
 from conftest import FIX
-from livetips_m0.call_analysis import (EXPLANATION_MAX_CHARS, ask_validated, parse_answer, validate)
+from livetips_m0.call_analysis import (EXPLANATION_MAX_CHARS, ask_validated, normalized, parse_answer, validate)
 
 T = json.loads((FIX / "call_analysis_evidence_cases.json").read_text(encoding="utf-8"))
 
@@ -25,9 +25,10 @@ def test_caps():
     for c in T["cases"]:
         for row in _validate(parse_answer(c["answer"]))["criteria"]:
             assert len(row["explanation"]) <= EXPLANATION_MAX_CHARS
-            assert len(row["better"].split()) <= 25
+            # caps count words of the normalized form too: a word joined with "-", "/" or "." is several words
+            assert len(row["better"].split()) <= 25 and len(normalized(row["better"]).split()) <= 25
             assert len(row["evidence"]) <= 2
-            assert all(len(e["quote"].split()) <= 20 for e in row["evidence"])
+            assert all(len(e["quote"].split()) <= 20 and len(normalized(e["quote"]).split()) <= 20 for e in row["evidence"])
             assert set(row) == {"criterion", "level", "code", "explanation", "evidence", "better"}
 
 

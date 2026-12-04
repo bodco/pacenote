@@ -95,8 +95,21 @@ def normalized(s):
     return " ".join("".join(c if unicodedata.category(c) in _KEEP_CATEGORIES else " " for c in s).split())
 
 
+# Unicode White_Space, the set Swift's Character.isWhitespace uses (str.split also splits on U+001C to U+001F); used by
+# the quote and better word caps only
+_WS = re.compile(r"[\t\n\v\f\r \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+")
+
+
 def _words(s, n):
-    return " ".join(s.split()[:n])
+    """At most n words, counted both ways: the first n whitespace-separated words, then the longest of their prefixes
+    whose normalized form also has at most n words (a word joined with "-", "/" or "." is several words there). Empty
+    when even the first word is over the cap."""
+    toks = [t for t in _WS.split(s) if t][:n]
+    for k in range(len(toks), 0, -1):
+        cand = " ".join(toks[:k])
+        if len(normalized(cand).split()) <= n:
+            return cand
+    return ""
 
 
 def _cap(s, n):

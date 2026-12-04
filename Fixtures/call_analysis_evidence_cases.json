@@ -362,6 +362,93 @@
     "state": "thin_evidence",
     "score": null
    }
+  },
+  {
+   "name": "a quote or better joined with hyphens, slashes or dots counts its normalized words: a word over the cap is dropped, the words before it stay",
+   "answer": "{\"criteria\": [{\"criterion\": \"goal\", \"level\": 1, \"explanation\": \"Joined.\", \"evidence\": [{\"quote\": \"We-will-review-the-open-questions-next-week-and-I-will-send-the-full-list-to-everyone-on-the-team-after-this-call-today.\"}], \"better\": \"Say the goal first: w1-w2-w3-w4-w5-w6-w7-w8-w9-w10-w11-w12-w13-w14-w15-w16-w17-w18-w19-w20-w21-w22-w23-w24-w25-w26-w27-w28-w29-w30\"}, {\"criterion\": \"heard\", \"level\": 0, \"explanation\": \"Missed.\", \"evidence\": []}, {\"criterion\": \"decisions\", \"level\": 2, \"explanation\": \"Joined.\", \"evidence\": [{\"quote\": \"We/will/review/the/open/questions/next/week/and/I/will/send/the/full/list/to/everyone/on/the/team/after/this/call/today.\"}]}, {\"criterion\": \"tasks\", \"level\": 1, \"explanation\": \"Joined.\", \"evidence\": [{\"quote\": \"We.will.review.the.open.questions.next.week.and.I.will.send.the.full.list.to.everyone.on.the.team.after.this.call.today.\"}]}, {\"criterion\": \"open_questions\", \"level\": 2, \"explanation\": \"Cut.\", \"evidence\": [{\"quote\": \"We will review the open questions next week and I/will/send/the/full/list/to/everyone/on/the/team/after/this/call/today.\"}]}, {\"criterion\": \"recap\", \"level\": 2, \"explanation\": \"Short.\", \"evidence\": [{\"quote\": \"Let me recap: launch March-3rd, notes by Friday.\"}]}]}",
+   "expect": {
+    "criteria": [
+     {
+      "criterion": "goal",
+      "level": "not_observed",
+      "code": "no_evidence",
+      "explanation": "Joined.",
+      "evidence": [],
+      "better": "Say the goal first:"
+     },
+     {
+      "criterion": "agenda",
+      "level": "not_observed",
+      "code": "",
+      "explanation": "",
+      "evidence": [],
+      "better": ""
+     },
+     {
+      "criterion": "heard",
+      "level": 0,
+      "code": "",
+      "explanation": "Missed.",
+      "evidence": [],
+      "better": ""
+     },
+     {
+      "criterion": "decisions",
+      "level": "not_observed",
+      "code": "no_evidence",
+      "explanation": "Joined.",
+      "evidence": [],
+      "better": ""
+     },
+     {
+      "criterion": "tasks",
+      "level": "not_observed",
+      "code": "no_evidence",
+      "explanation": "Joined.",
+      "evidence": [],
+      "better": ""
+     },
+     {
+      "criterion": "open_questions",
+      "level": 2,
+      "code": "",
+      "explanation": "Cut.",
+      "evidence": [
+       {
+        "quote": "We will review the open questions next week and",
+        "t": "00:05:00"
+       }
+      ],
+      "better": ""
+     },
+     {
+      "criterion": "recap",
+      "level": 2,
+      "code": "",
+      "explanation": "Short.",
+      "evidence": [
+       {
+        "quote": "Let me recap: launch March-3rd, notes by Friday.",
+        "t": "00:04:00"
+       }
+      ],
+      "better": ""
+     },
+     {
+      "criterion": "off_topic",
+      "level": "not_observed",
+      "code": "",
+      "explanation": "",
+      "evidence": [],
+      "better": ""
+     }
+    ],
+    "summary": "",
+    "went_well": [],
+    "next_time": [],
+    "state": "thin_evidence",
+    "score": null
+   }
   }
  ],
  "malformed": [

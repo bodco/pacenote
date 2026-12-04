@@ -9266,8 +9266,11 @@ func callAnalysisEvidencePB15() {
         let got = run.json as NSDictionary, want = ((c["expect"] as? [String: Any]) ?? [:]) as NSDictionary
         expect(got.isEqual(to: want as! [AnyHashable: Any]), "PB-15 A3: \(n)\n got \(got)\n want \(want)")
         for r in run.criteria {
+            // the word caps hold on the normalized form too: a word joined with "-", "/" or "." is several words there
+            let nw = { (s: String) in C.normalized(s).split(separator: " ").count }
             expect(r.explanation.unicodeScalars.count <= C.explanationMaxChars && r.better.split(whereSeparator: \.isWhitespace).count <= C.betterMaxWords
-                   && r.evidence.count <= C.maxEvidence && r.evidence.allSatisfy { $0.quote.split(whereSeparator: \.isWhitespace).count <= C.quoteMaxWords },
+                   && nw(r.better) <= C.betterMaxWords && r.evidence.count <= C.maxEvidence
+                   && r.evidence.allSatisfy { $0.quote.split(whereSeparator: \.isWhitespace).count <= C.quoteMaxWords && nw($0.quote) <= C.quoteMaxWords },
                    "PB-15 A3: \(n) \(r.key) within the caps")
         }
     }
