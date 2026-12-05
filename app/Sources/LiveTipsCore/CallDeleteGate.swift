@@ -35,7 +35,8 @@ public enum DeleteManualStep: Equatable, Sendable {
 
 public enum CallDeleteGate {
     /// The one decision. `ledger` nil means it could not be read. `place` nil is a copy that has no place of its own in
-    /// the ledger (the Google Drive upload, D3; the HubSpot tasks after a call until T9): only a `local` row blocks it.
+    /// the ledger (the Google Drive upload, D3): only a `local` row blocks it. The extras have their own marks (T9,
+    /// `decide(_:key:extras:)`).
     public static func decide(_ ledger: DeletedCallLedger?, key: String, place: DeletePlace?) -> DeleteGateDecision {
         guard let ledger else { return .unreadable }
         guard let row = ledger.row(key) else { return .allow }
@@ -79,6 +80,35 @@ public enum CallDeleteGate {
         // the journal first: if the ledger write then fails, the mark stays and the write stays blocked (fail closed)
         return DeleteStore.writeJournal(journal, dir: dir) && DeleteStore.writeLedger(ledger, dir: dir)
     }
+
+    /// PB-6 T9: the same decision for the pages and activities made from the call (D2): the `notionExtras` mark stops
+    /// the decision and risk add, the `hubspotExtras` mark the tasks, notes, Meeting and contacts. A call whose files
+    /// were chosen for deletion makes none of them again.
+    public static func decide(_ ledger: DeletedCallLedger?, key: String, extras s: ExtraSystem) -> DeleteGateDecision {
+        guard let ledger else { return .unreadable }
+        guard let row = ledger.row(key) else { return .allow }
+        if row.mark(.local) != nil { return .callDeleted }
+        guard let m = row.extrasMark(s) else { return .allow }
+        return m.state == .deleted ? .deleted(m.at) : .pending
+    }
+
+    /// Off the main thread only, like `checkNow(key:place:dir:)`.
+    public static func checkNow(key: String, extras s: ExtraSystem, dir: URL) -> DeleteGateDecision {
+        if Thread.isMainThread { return .unreadable }
+        return decide(DeleteStore.readLedger(dir: dir), key: key, extras: s)
+    }
+
+    /// PB-6 T9: the "Send it again?" Yes for a system's extras: lifts that mark of this call from the ledger and the
+    /// system from the call's journal entry; the places and the other system stay. Only a mark deleted for good is
+    /// lifted. Off the main thread only; false when nothing was lifted or a file could not be read or written.
+    public static func liftExtrasNow(key: String, extras s: ExtraSystem, dir: URL) -> Bool {
+        if Thread.isMainThread { return false }
+        guard var ledger = DeleteStore.readLedger(dir: dir), var journal = DeleteStore.readJournal(dir: dir) else { return false }
+        guard case .deleted = decide(ledger, key: key, extras: s) else { return false }
+        journal.lift(key, extras: s)
+        ledger.change(key) { r in r.places[s.ledgerKey] = nil }
+        return DeleteStore.writeJournal(journal, dir: dir) && DeleteStore.writeLedger(ledger, dir: dir)
+    }
 }
 
 extension DeletedCallLedger {
@@ -95,6 +125,15 @@ extension DeleteJournal {
             entries[i].plan.removeAll { $0 == p }
             entries[i].results[p.rawValue] = nil
         }
-        entries.removeAll { $0.callKey == key && $0.plan.isEmpty }
+        entries.removeAll { $0.callKey == key && $0.plan.isEmpty && $0.extras.isEmpty }
+    }
+
+    /// T9: takes a system's extras out of this call's entries (the system and its items' results).
+    mutating func lift(_ key: String, extras s: ExtraSystem) {
+        for i in entries.indices where entries[i].callKey == key {
+            for x in entries[i].items(s) { entries[i].extraResults[CallDelete.extraKey(x)] = nil }
+            entries[i].extras.removeAll { $0 == s }
+        }
+        entries.removeAll { $0.callKey == key && $0.plan.isEmpty && $0.extras.isEmpty }
     }
 }

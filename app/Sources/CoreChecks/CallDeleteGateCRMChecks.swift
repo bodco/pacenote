@@ -197,7 +197,7 @@ func callDeleteGateCRMWritersPB6() {
     expect(callers == ["CRMFlow.swift CRMCallSync.log(": 1, "CRMDealsFlow.swift CRMCallDeal.write(": 1], "PB-6 T4b: the app's Call writers: \(callers)")
     expect(ungated.isEmpty, "PB-6 T4b: every Call write passes the gate of the call's stem: \(ungated)")
 
-    // the automatic HubSpot writers: Auto's people before the Call, the tasks after the call (local only until T9)
+    // the automatic HubSpot writers: Auto's people before the Call, the tasks after the call (their extras mark: T9 checks)
     let flow = read(app, "CRMFlow.swift")
     let send = body(flow, "@MainActor private static func send(_ file: String, source: String, bound: String?)")
     expect(before(send, "CallWriteGate.auto(file: file, place: nil", "CRMPeopleFlow.auto("),

@@ -174,8 +174,10 @@ final class HubSpotTasks: ObservableObject {
     func afterCall(file: String) {
         let dest = destination
         Task {
-            // PB-6 T4b: a call whose files were deleted makes no tasks by itself (the tasks' own ledger mark comes in T9)
+            // PB-6 T4b: a call whose files were deleted makes no tasks by itself
             guard await CallWriteGate.auto(file: file, place: nil, what: "hubspot tasks") else { return }
+            // PB-6 T9: nor one whose HubSpot extras were deleted (the ledger's `hubspotExtras`)
+            guard await CallWriteGate.autoExtras(file: file, system: .hubspot, what: "hubspot tasks") else { return }
             await flow.afterCall(file: file, folder: CallLayout.liveFolder(of: file), destination: dest, draft: draft)
         }
     }

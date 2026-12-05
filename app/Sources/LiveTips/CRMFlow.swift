@@ -201,7 +201,9 @@ enum CRMCallLogger {
             // itself is checked against its own HubSpot place inside its turn)
             guard await CallWriteGate.auto(file: file, place: nil, what: "hubspot auto") else { return ("", saved) }
             let cfg = SettingsWindow.model.config.crm
-            if cfg.autoCreateContacts || cfg.autoCreateCompanies || (cfg.autoCreateLeads && cfg.proposeLeads) {
+            // PB-6 T9: contacts deleted with the call's HubSpot extras are not made again by Auto (the Call still goes)
+            let people = cfg.autoCreateContacts || cfg.autoCreateCompanies || (cfg.autoCreateLeads && cfg.proposeLeads)
+            if people, await CallWriteGate.autoExtras(file: file, system: .hubspot, what: "hubspot auto people") {
                 // before the Call, so it gets them; nothing is created into another portal's link (the Call below checks
                 // the portal again and refuses the same way)
                 do {
@@ -533,9 +535,15 @@ struct CRMUpdateView: View {
 
     func apply() {
         // PB-6 T4b: a Call deleted from HubSpot asks "Send it again?" first (only Yes lifts it); a call whose files were
-        // deleted gets nothing. The other rows are not stopped by the Call's own place (extras are T9).
+        // deleted gets nothing. The other rows are not stopped by the Call's own place.
         let callOn = plan?.rows.first(where: { $0.id == "call" })?.on == true
-        CallWriteGate.manual(file: file, place: .hubspot, writesPlace: callOn, origin: .window) { applyNow() }
+        // PB-6 T9: a row that makes an object (a note, the transcript note, a task, a Meeting, a ticked person) asks again
+        // when the call's HubSpot extras were deleted; the Call, the deal and the Email are not extras
+        let makes = plan?.rows.contains(where: { $0.on && !["call", "deal", "email"].contains($0.id) }) == true
+            || people.rows.contains(where: \.on)
+        CallWriteGate.manual(file: file, place: .hubspot, writesPlace: callOn, origin: .window) {
+            CallWriteGate.manualExtras(file: file, system: .hubspot, makes: makes, origin: .window) { applyNow() }
+        }
     }
 
     func applyNow() {

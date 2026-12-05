@@ -9,7 +9,8 @@ import Foundation
 //   that stop re-creation (T4a, T4b) read it. Only an explicit PM action lifts a place from it. The record place
 //   says whether it was a hide (`pacenote` alone, reversible) or part of a full delete (`full`, with `local`).
 // The real steps (Notion, HubSpot, server, local files, the record) come in T5 to T7c; here they are a protocol.
-// The extras of D2: their ids are in the journal (`DeleteIDs.extras`, T8); their run and ledger marks come in T9.
+// The extras of D2: their ids are in the journal (`DeleteIDs.extras`, T8); T9 runs them before their parent place, keeps
+// a result per item and the `notionExtras` / `hubspotExtras` marks in the ledger row.
 
 /// How one step ended (4.3 step 4). Written as `{"status": ..., "reason": ...}` so later tasks can add fields.
 public enum DeleteStepResult: Equatable, Sendable, Codable {
@@ -128,11 +129,18 @@ public struct DeleteJournalEntry: Codable, Equatable, Sendable {
     public var ids: DeleteIDs
     /// Result per place raw value. A place of the plan with no result has not run yet (or a crash stopped the run).
     public var results: [String: DeleteStepResult]
+    /// T9: the systems whose "Also delete what this call made" box was ticked, in `CallDelete.extrasOrder`. Their items
+    /// are the journal's copy in `ids.extras`; a system with no item there is not kept.
+    public var extras: [ExtraSystem]
+    /// T9: result per extra item (`CallDelete.extraKey`). An item with no result has not run yet.
+    public var extraResults: [String: DeleteStepResult]
 
     public init(callKey: String, project: String, title: String, plan: [DeletePlace], ids: DeleteIDs,
-                id: String = UUID().uuidString, created: Date = Date()) {
+                extras: [ExtraSystem] = [], id: String = UUID().uuidString, created: Date = Date()) {
         self.id = id; self.callKey = callKey; self.project = project; self.title = title; self.created = created
         self.plan = CallDelete.order.filter(plan.contains); self.ids = ids; self.results = [:]
+        self.extras = CallDelete.extrasOrder.filter { s in extras.contains(s) && ids.extras.contains { $0.system == s } }
+        self.extraResults = [:]
     }
 
     public init(from decoder: Decoder) throws {
@@ -146,6 +154,9 @@ public struct DeleteJournalEntry: Codable, Equatable, Sendable {
         plan = CallDelete.order.filter(p.contains)
         ids = c.lenient(.ids, DeleteIDs())
         results = c.lenient(.results, [:])
+        let x = c.lenient(.extras, [String]()).compactMap(ExtraSystem.init(rawValue:))
+        extras = CallDelete.extrasOrder.filter(x.contains)
+        extraResults = c.lenient(.extraResults, [:])
     }
 
     public func result(_ p: DeletePlace) -> DeleteStepResult? { results[p.rawValue] }
@@ -154,6 +165,16 @@ public struct DeleteJournalEntry: Codable, Equatable, Sendable {
     public var toRun: [DeletePlace] {
         plan.filter { p in result(p).map(\.isFailed) ?? true }
     }
+
+    /// T9: the items of one ticked system (none when its box was off).
+    public func items(_ s: ExtraSystem) -> [DeleteExtra] { extras.contains(s) ? ids.extras.filter { $0.system == s } : [] }
+    public func result(_ x: DeleteExtra) -> DeleteStepResult? { extraResults[CallDelete.extraKey(x)] }
+    /// T9: the extra items Retry runs: failed or never run, in `extras` order.
+    public var toRunExtras: [DeleteExtra] {
+        extras.flatMap { items($0) }.filter { x in result(x).map(\.isFailed) ?? true }
+    }
+    /// Something is left to run or retry; the entry stays in the journal while this is true.
+    public var hasWork: Bool { !toRun.isEmpty || !toRunExtras.isEmpty }
 }
 
 public struct DeleteJournal: Codable, Equatable, Sendable {
@@ -200,6 +221,13 @@ public struct DeletedCallRow: Codable, Equatable, Sendable {
         places = c.lenient(.places, [:])
     }
     public func mark(_ p: DeletePlace) -> DeleteLedgerMark? { places[p.rawValue] }
+    /// T9: the mark of a system's extras (`notionExtras`, `hubspotExtras`), kept beside the places.
+    public func extrasMark(_ s: ExtraSystem) -> DeleteLedgerMark? { places[s.ledgerKey] }
+}
+
+extension ExtraSystem {
+    /// The extras mark's name in a ledger row (spec 4.3): `notionExtras`, `hubspotExtras`. Never a place's raw value.
+    public var ledgerKey: String { rawValue + "Extras" }
 }
 
 /// The deleted-call ledger. It survives success, restart and a Put Back; the journal entry does not.
@@ -251,19 +279,34 @@ public struct DeletedCallLedger: Codable, Equatable, Sendable {
     /// Marks the places pending; a place already deleted stays deleted (an earlier hide stays a hide until the record
     /// step of the full delete succeeds, so a Cancel keeps it).
     mutating func markPending(_ key: String, _ places: [DeletePlace], at: Date) {
-        change(key) { r in for p in places where r.places[p.rawValue] == nil { r.places[p.rawValue] = DeleteLedgerMark(state: .pending, at: at) } }
+        markPending(key, raw: places.map(\.rawValue), at: at)
     }
     /// Sets the place deleted for good; the first deletion date stays. The one change of a deleted mark: a hide of the
     /// record becomes a full delete (never the other way).
     mutating func setDeleted(_ key: String, _ p: DeletePlace, ids: [String: String], at: Date, full: Bool = false) {
-        change(key) { r in
-            if let old = r.places[p.rawValue], old.state == .deleted, old.full || !full { return }
-            r.places[p.rawValue] = DeleteLedgerMark(state: .deleted, at: at, ids: ids, full: full)
-        }
+        setDeleted(key, raw: p.rawValue, ids: ids, at: at, full: full)
     }
     /// Drops a pending mark; a deleted place is never dropped here.
-    mutating func dropPending(_ key: String, _ p: DeletePlace) {
-        change(key) { r in if r.places[p.rawValue]?.state == .pending { r.places[p.rawValue] = nil } }
+    mutating func dropPending(_ key: String, _ p: DeletePlace) { dropPending(key, raw: p.rawValue) }
+
+    // The same by mark name, for the places and (T9) the extras marks (`ExtraSystem.ledgerKey`).
+    mutating func markPending(_ key: String, raw: [String], at: Date) {
+        change(key) { r in for k in raw where r.places[k] == nil { r.places[k] = DeleteLedgerMark(state: .pending, at: at) } }
+    }
+    mutating func setDeleted(_ key: String, raw k: String, ids: [String: String], at: Date, full: Bool = false) {
+        change(key) { r in
+            if let old = r.places[k], old.state == .deleted, old.full || !full { return }
+            r.places[k] = DeleteLedgerMark(state: .deleted, at: at, ids: ids, full: full)
+        }
+    }
+    mutating func dropPending(_ key: String, raw k: String) {
+        change(key) { r in if r.places[k]?.state == .pending { r.places[k] = nil } }
+    }
+
+    /// T9: the ids the ledger keeps for a system's deleted extras ("type/id", comma separated); names stay in the journal.
+    static func extrasIDs(_ items: [DeleteExtra]) -> [String: String] {
+        let s = items.map { $0.type + "/" + $0.id }.joined(separator: ",")
+        return s.isEmpty ? [:] : ["items": s]
     }
     /// Brings the row in line with the journal entry's results: a done place is set deleted, a skipped one loses its
     /// pending mark. It repairs a ledger write lost after a step, so Cancel and Retry never drop a deleted place.
@@ -279,6 +322,28 @@ public struct DeletedCallLedger: Codable, Equatable, Sendable {
             } else if r == .skipped {
                 dropPending(e.callKey, p)   // nothing deleted and nothing to retry
             }
+        }
+        // T9: a system's extras are deleted for good when every item is deleted or already gone; while one failed or
+        // has not run, the mark stays pending (it blocks re-creation and waits for Retry or Cancel)
+        for s in e.extras {
+            let items = e.items(s)
+            let rs = items.map { e.result($0) }
+            guard !rs.isEmpty else { continue }
+            if rs.allSatisfy({ $0?.isDone == true }) {
+                setDeleted(e.callKey, raw: s.ledgerKey, ids: Self.extrasIDs(items), at: at)
+            } else if rs.allSatisfy({ $0 == .skipped }) {
+                dropPending(e.callKey, raw: s.ledgerKey)
+            }
+        }
+    }
+
+    /// T9, Cancel: a system with at least one item gone stays marked deleted (the next automatic run would make that
+    /// item again); a system with none gone loses its pending mark.
+    mutating func settleExtras(_ e: DeleteJournalEntry, at: Date) {
+        for s in e.extras {
+            let gone = e.items(s).filter { e.result($0)?.isDone == true }
+            if gone.isEmpty { dropPending(e.callKey, raw: s.ledgerKey) }
+            else { setDeleted(e.callKey, raw: s.ledgerKey, ids: Self.extrasIDs(gone), at: at) }
         }
     }
 }
@@ -328,6 +393,15 @@ public enum DeleteStore {
 /// CoreChecks use a fake. Called on `DeleteStore.queue`, never on the main thread; it may wait for the network.
 public protocol DeleteStepExecutor: AnyObject {
     func run(_ place: DeletePlace, ids: DeleteIDs, callKey: String) -> DeleteStepResult
+    /// T9: the extras of one system, from the journal's copy only; one result per item, in the items' order.
+    func runExtras(_ system: ExtraSystem, items: [DeleteExtra], callKey: String) -> [DeleteStepResult]
+}
+
+extension DeleteStepExecutor {
+    /// An executor that does not run extras deletes none: every item is failed and left to Retry.
+    public func runExtras(_ system: ExtraSystem, items: [DeleteExtra], callKey: String) -> [DeleteStepResult] {
+        items.map { _ in .failed("not supported") }
+    }
 }
 
 /// Why a run did not start. Nothing was deleted in any of these cases.
@@ -364,19 +438,21 @@ public enum CallDeleteRunner {
     /// The run itself. Refused on the main thread; call it on `DeleteStore.queue`.
     public static func runNow(_ entry: DeleteJournalEntry, dir: URL, executor: DeleteStepExecutor) -> DeleteRunOutcome {
         if Thread.isMainThread { return .refused(.mainThread) }
-        guard !entry.plan.isEmpty else { return .refused(.emptyPlan) }
+        guard !entry.plan.isEmpty || !entry.extras.isEmpty else { return .refused(.emptyPlan) }
         guard var journal = DeleteStore.readJournal(dir: dir) else { return .refused(.journalUnreadable) }
         guard var ledger = DeleteStore.readLedger(dir: dir) else { return .refused(.ledgerUnreadable) }
         guard !journal.entries.contains(where: { $0.callKey == entry.callKey }) else { return .refused(.alreadyPending) }
         var e = entry
-        e.results = [:]
-        // a place already deleted for this key never runs again (a second run after full success sends nothing)
+        e.results = [:]; e.extraResults = [:]
+        // a place already deleted for this key never runs again (a second run after full success sends nothing).
+        // Extras always run: an item that is gone reads as gone, and after a Cancel the failed ones still exist.
         for p in e.plan where ledger.isFinal(e.callKey, p) { e.results[p.rawValue] = .alreadyGone }
         let todo = e.toRun
-        guard !todo.isEmpty else { return .ran(e) }
+        guard e.hasWork else { return .ran(e) }
         // the journal entry and the pending marks are on disk before the first step
         journal.entries.append(e)
         ledger.markPending(e.callKey, todo, at: Date())
+        ledger.markPending(e.callKey, raw: pendingExtras(e), at: Date())
         guard DeleteStore.writeJournal(journal, dir: dir) else { return .refused(.writeFailed) }
         guard DeleteStore.writeLedger(ledger, dir: dir) else {
             journal.entries.removeAll { $0.id == e.id }
@@ -395,8 +471,15 @@ public enum CallDeleteRunner {
         for p in e.toRun where ledger.isFinal(e.callKey, p) { e.results[p.rawValue] = .alreadyGone }
         let todo = e.toRun
         ledger.markPending(e.callKey, todo, at: Date())
+        ledger.markPending(e.callKey, raw: pendingExtras(e), at: Date())
         guard DeleteStore.writeLedger(ledger, dir: dir) else { return .refused(.writeFailed) }
         return .ran(execute(e, todo, dir: dir, executor: executor))
+    }
+
+    /// T9: the extras marks a run sets pending: the systems with an item left to run.
+    static func pendingExtras(_ e: DeleteJournalEntry) -> [String] {
+        let left = Set(e.toRunExtras.map(\.system))
+        return e.extras.filter(left.contains).map(\.ledgerKey)
     }
 
     public static func cancelNow(entryID: String, dir: URL) -> Bool {
@@ -407,6 +490,7 @@ public enum CallDeleteRunner {
         // the next line drop the mark of a place that is really gone
         ledger.reconcile(e, at: Date())
         for p in e.plan { ledger.dropPending(e.callKey, p) }
+        ledger.settleExtras(e, at: Date())
         journal.entries.removeAll { $0.id == entryID }
         // the ledger first: if the journal write then fails, the entry is still there to cancel again
         return DeleteStore.writeLedger(ledger, dir: dir) && DeleteStore.writeJournal(journal, dir: dir)
@@ -415,11 +499,12 @@ public enum CallDeleteRunner {
     /// Runs `todo` in `CallDelete.order`; one failure does not stop the rest. After each step the journal entry and
     /// the ledger row are written (a damaged file is left as it is). The entry leaves the journal when nothing is left
     /// to retry; its ledger row stays.
+    /// T9: each system's extras run right before their parent place (4.3 step 3: HubSpot extras, the Call, Notion extras,
+    /// the call page, ...), whether or not that place is in the plan, and only the items still to run.
     static func execute(_ entry: DeleteJournalEntry, _ todo: [DeletePlace], dir: URL, executor: DeleteStepExecutor) -> DeleteJournalEntry {
         var e = entry
-        for p in CallDelete.order where todo.contains(p) {
-            let r = executor.run(p, ids: e.ids, callKey: e.callKey)
-            e.results[p.rawValue] = r
+        let todoX = e.toRunExtras
+        func persist() {
             if var l = DeleteStore.readLedger(dir: dir) {
                 // every result so far, not only this step's: a later write repairs an earlier one that was lost
                 l.reconcile(e, at: Date())
@@ -427,7 +512,21 @@ public enum CallDeleteRunner {
             }
             saveEntry(e, keep: true, dir: dir)
         }
-        saveEntry(e, keep: !e.toRun.isEmpty, dir: dir)
+        let parent: [DeletePlace: ExtraSystem] = [.hubspot: .hubspot, .notion: .notion]
+        for p in CallDelete.order {
+            if let s = parent[p] {
+                let items = todoX.filter { $0.system == s }
+                if !items.isEmpty {
+                    let rs = executor.runExtras(s, items: items, callKey: e.callKey)
+                    for (i, x) in items.enumerated() { e.extraResults[CallDelete.extraKey(x)] = i < rs.count ? rs[i] : .failed("no result") }
+                    persist()
+                }
+            }
+            guard todo.contains(p) else { continue }
+            e.results[p.rawValue] = executor.run(p, ids: e.ids, callKey: e.callKey)
+            persist()
+        }
+        saveEntry(e, keep: e.hasWork, dir: dir)
         return e
     }
 

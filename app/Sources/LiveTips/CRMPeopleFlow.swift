@@ -45,7 +45,8 @@ enum CRMPeopleFlow {
     }
 
     /// Undo of a created company, contact or lead: it leaves the link too, so the next Apply proposes it again.
-    static func forget(type: String, id: String, in l: CRMLink) -> CRMLink {
+    /// PB-6 T9: nonisolated (a value change only), so the delete step of a call's extras uses it off the main actor.
+    nonisolated static func forget(type: String, id: String, in l: CRMLink) -> CRMLink {
         var n = l
         if type == "companies" && n.companyId == id { n.companyId = ""; n.companyName = "" }
         if type == "companies" { n.companyIds.removeAll { $0 == id } }

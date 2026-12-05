@@ -304,7 +304,8 @@ struct CallPageView: View {
         }
         .sheet(item: $riskAsk) { r in
             PageConfirmSheet(title: L("risk.confirm.title"), text: L("risk.confirm.body", ["risk": r.text, "project": proj?.name ?? ""]),
-                             go: L("risk.add"), onCancel: { riskAsk = nil }, onGo: { riskAsk = nil; addRiskNow(r.text, proj) })
+                             go: L("risk.add"), onCancel: { riskAsk = nil },
+                             onGo: { riskAsk = nil; CallWriteGate.manualExtras(file: file, system: .notion, origin: .window) { addRiskNow(r.text, proj) } })
         }
     }
         .trackScreen("call_page", sub: tab, o: CallSyncService.shared.callOrg(of: file))
@@ -1464,7 +1465,10 @@ struct CallPageView: View {
         PageCard(spacing: 2) {
             PageSectionHead(title: L("call.page.decisions"), count: decs.isEmpty ? "" : "\(decs.count)") {
                 if hasDB && pending.count > 1 {
-                    Button(L("dec.addAll", ["n": "\(pending.count)"])) { addDecisions(pending, proj, owners: o) }
+                    // PB-6 T9: decision pages deleted with the call ask "Send it again?" first
+                    Button(L("dec.addAll", ["n": "\(pending.count)"])) {
+                        CallWriteGate.manualExtras(file: file, system: .notion, origin: .window) { addDecisions(pending, proj, owners: o) }
+                    }
                         .buttonStyle(.pnBar).disabled(!adding.isEmpty)
                 }
             }
@@ -1478,7 +1482,7 @@ struct CallPageView: View {
             ForEach(Array(decs.enumerated()), id: \.offset) { i, d in
                 let url = page.notionURL("decisions", d)
                 let add = PageRowAction(title: L("dec.add"), icon: "checkmark.seal", enabled: hasDB && !adding.contains(d), note: reason,
-                                        run: { _ in addDecisions([d], proj, owners: o) })
+                                        run: { _ in CallWriteGate.manualExtras(file: file, system: .notion, origin: .window) { addDecisions([d], proj, owners: o) } })
                 EditableRow(text: d, copy: d,
                             menu: (url == nil ? [add] : []) + [saveCardAction("", d, root: root), .separator,
                                   PageRowAction(title: L("callEdit.delete"), destructive: true, run: { _ in

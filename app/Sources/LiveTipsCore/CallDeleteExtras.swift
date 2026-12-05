@@ -4,7 +4,7 @@ import Foundation
 // docs/specs/PB-6-delete-call-everywhere.md, 4.1 Extras, 4.2, 4.3). Pure logic over what the caller read off the main
 // thread: `.notion.json` (the decision and risk pages decision_notion and risk_notion made) and `.crm-log.json` (what
 // Pacenote created in HubSpot). Listed by name, default keep, one box per system. Nothing here writes or calls the
-// network; T9 deletes them and adds their ledger marks.
+// network; T9 deletes them (CallDeleteExtrasRun.swift) and adds their ledger marks (CallDeleteStore.swift).
 
 /// A system whose extras can be deleted with the call. Raw values go into the plan and the retry journal.
 public enum ExtraSystem: String, Codable, CaseIterable, Sendable {
@@ -158,4 +158,7 @@ extension CallDelete {
     static func enabledExtras(_ groups: [DeleteExtrasGroup]) -> Set<ExtraSystem> {
         Set(groups.filter(\.enabled).map(\.system))
     }
+
+    /// T9: an item's name in the journal's results: "system/type/id".
+    public static func extraKey(_ x: DeleteExtra) -> String { x.system.rawValue + "/" + x.type + "/" + x.id }
 }
