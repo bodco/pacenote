@@ -976,8 +976,8 @@ def register_events_at(store: S.Store, as_of: Optional[str], passing: bool = Fal
     for r in rows:
         if as_of and (r["said_at"] or "") > as_of:
             continue
-        e = json.loads(r["locator"]).get("event")
-        if isinstance(e, dict):
+        e = locator_event(r["locator"])
+        if e is not None:
             events.append(e)
     return events
 
@@ -1143,6 +1143,28 @@ def forgotten_calls(store: S.Store) -> set:
     return out
 
 
+def locator_event(locator) -> Optional[dict]:
+    """The event object of a register snippet's locator, or None when the locator is not JSON, not an object or holds
+    no event object (the one parser of register locators: search, the purge, the fold)."""
+    try:
+        e = json.loads(locator).get("event")
+    except (ValueError, TypeError, AttributeError):
+        return None
+    return e if isinstance(e, dict) else None
+
+
+def register_snippet_events(store: S.Store) -> list:
+    """(snippet id, event) of every register snippet, all revisions, whose locator holds an event object (search's
+    deny list and the purge); a bad locator is skipped."""
+    out = []
+    for r in store.q("SELECT sn.id, sn.locator FROM snippet sn JOIN revision rv ON rv.id=sn.revision_id JOIN source s"
+                     " ON s.id=rv.source_id WHERE s.kind='register'"):
+        e = locator_event(r["locator"])
+        if e is not None:
+            out.append((r["id"], e))
+    return out
+
+
 def forget(store: S.Store, calls) -> dict:
     """`evidence forget --calls`: the calls deleted with their files (the app sends the full list of its deleted-call
     ledger). The list only grows: a key is never lifted here, so a forgotten call never comes back by itself (owner
@@ -1173,17 +1195,7 @@ def purge_forgotten(store: S.Store) -> dict:
     if not stems:
         return rep
     revs = [r[0] for r in store.q("SELECT rv.id FROM revision rv JOIN source s ON s.id=rv.source_id WHERE s.state='forgotten'")]
-    reg_snips, task_ids = [], set()
-    reg = store.q("SELECT sn.id, sn.locator FROM snippet sn JOIN revision rv ON rv.id=sn.revision_id JOIN source s"
-                  " ON s.id=rv.source_id WHERE s.kind='register'")
-    events = []
-    for r in reg:
-        try:
-            e = json.loads(r["locator"]).get("event")
-        except (ValueError, TypeError, AttributeError):
-            e = None
-        if isinstance(e, dict):
-            events.append((r["id"], e))
+    events = register_snippet_events(store)
     task_ids = forgotten_item_ids([e for _i, e in events], stems)
     reg_snips = [i for i, e in events if str(e.get("id")) in task_ids]
     tasks_left = [t for t in task_ids if store.one("SELECT 1 FROM entity WHERE id=?", (t,))]

@@ -371,3 +371,45 @@ def test_vacuum_purges_a_forgotten_source_left_with_text(env):
     CLI.vacuum(st)
     assert rows_of(st, GONE) == 0
     assert leftovers(st) == {}
+
+
+def test_status_lists_the_forgotten_calls(env, capsys):
+    """Fix round 2: the app compares its ledger with `status` and sends the forget again (at launch, when project
+    memory is turned on) for any call the store does not list yet."""
+    root = env
+    setup_store(root, "p-st")
+    assert CLI.main(["status", "--project-uid", "p-st", "--root", str(root)]) == 0
+    assert json.loads(capsys.readouterr().out.strip().splitlines()[-1])["forgotten_calls"] == []
+    assert CLI.main(["forget", "--project-uid", "p-st", "--root", str(root), "--calls", GONE + ".app.md",
+                     "--request-id", "f-st"]) == 0
+    capsys.readouterr()
+    assert CLI.main(["status", "--project-uid", "p-st", "--root", str(root)]) == 0
+    assert json.loads(capsys.readouterr().out.strip().splitlines()[-1])["forgotten_calls"] == [GONE]
+    # the app's ledger keys are bare stems ("2026-12-01-1000-weekly"): one comes back unchanged, so a launch that
+    # compares the ledger with status sends nothing again once the store holds it
+    assert CLI.main(["forget", "--project-uid", "p-st", "--root", str(root), "--calls", json.dumps([KEPT]),
+                     "--request-id", "f-st2"]) == 0
+    capsys.readouterr()
+    assert CLI.main(["status", "--project-uid", "p-st", "--root", str(root)]) == 0
+    assert json.loads(capsys.readouterr().out.strip().splitlines()[-1])["forgotten_calls"] == [GONE, KEPT]
+
+
+def test_register_events_skip_a_bad_locator(env):
+    """Fix round 2: one parser of the register locators for search and the purge; a locator that is not JSON, not an
+    object or has no event dict is skipped, never an error."""
+    root = env
+    st = setup_store(root, "p-loc")
+    good = st.q("SELECT sn.id FROM snippet sn JOIN revision rv ON rv.id=sn.revision_id JOIN source s"
+                " ON s.id=rv.source_id WHERE s.kind='register'")
+    assert good, "the fixture has register snippets"
+    before = IG.register_snippet_events(st)
+    assert before and all(isinstance(e, dict) for _i, e in before)
+    bad = good[0][0]
+    with st.conn:
+        st.conn.execute("UPDATE snippet SET locator=? WHERE id=?", ("not json", bad))
+    assert bad not in {i for i, _e in IG.register_snippet_events(st)}
+    with st.conn:
+        st.conn.execute("UPDATE snippet SET locator=? WHERE id=?", ("[1, 2]", bad))
+    assert bad not in {i for i, _e in IG.register_snippet_events(st)}
+    assert IG.forget(st, [GONE])["calls"] == 1                    # the purge runs over the bad locator
+    SE.search(st, "Kestrel")                                       # and so does search with a queued forget

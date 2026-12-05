@@ -10,6 +10,8 @@ import LiveTipsCore
 /// - with the files deleted, project memory forgets the call and purges its text (`evidence forget` with the
 ///   ledger's full list, then `vacuum`). Without local it is today's hide: nothing is purged.
 /// - local chosen but failed: the hide now and a failed row, so Retry runs this step again once the files are gone.
+/// A forget that did not reach a store (memory off, a quit before it ran, no history row) goes again from the ledger at
+/// launch and when memory is turned on (`EvidenceService.resendForgotten`).
 enum CallDeletePacenote {
     static let localNotDone = "the call's files are not in the Trash yet"
 
@@ -24,7 +26,11 @@ enum CallDeletePacenote {
                 return fs
             }
         }
-        guard let file = files.first else { return step == .waitForLocal ? .failed(localNotDone) : .alreadyGone }
+        guard let file = files.first else {
+            // no history row (already removed): the files are still gone, so project memory forgets the call all the same
+            if step == .full { EvidenceService.resendForgotten() }
+            return step == .waitForLocal ? .failed(localNotDone) : .alreadyGone
+        }
         CommitmentRegister.removeCall(file, folder: (CallReassign.root(of: file) as NSString).appendingPathComponent("live"))
         switch step {
         case .full:

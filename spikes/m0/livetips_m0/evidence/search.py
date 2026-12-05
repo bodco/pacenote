@@ -93,15 +93,7 @@ def prepare(store: S.Store, scope: Optional[dict], as_of: Optional[str], exclude
     if forgot:
         c.executemany("INSERT OR IGNORE INTO _deny SELECT id FROM source WHERE call_key=?", [(s,) for s in forgot])
         # and the register events of the items that call added (the register is one source of the whole project)
-        reg = []
-        for r in store.q("SELECT sn.id, sn.locator FROM snippet sn JOIN revision rv ON rv.id=sn.revision_id JOIN source s"
-                         " ON s.id=rv.source_id WHERE s.kind='register'"):
-            try:
-                e = json.loads(r["locator"]).get("event")
-            except (ValueError, TypeError, AttributeError):
-                e = None
-            if isinstance(e, dict):
-                reg.append((r["id"], e))
+        reg = IG.register_snippet_events(store)
         ids = IG.forgotten_item_ids([e for _i, e in reg], forgot)
         c.executemany("INSERT OR IGNORE INTO _dsn VALUES (?)", [(i,) for i, e in reg if str(e.get("id")) in ids])
     if stems:

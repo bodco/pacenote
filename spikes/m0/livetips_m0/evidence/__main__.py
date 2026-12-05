@@ -102,7 +102,9 @@ def cmd_status(a) -> dict:
            "segments_truncated": c("SELECT count(DISTINCT seg_hash) FROM run_item WHERE error LIKE 'truncated%'"),
            "last_extract": dict(st.one("SELECT id, status, route, model, usd, pct_before, pct_after, seconds, error, ended_at FROM run"
                                        " WHERE kind='extract' ORDER BY id DESC LIMIT 1") or {}),
-           "applied_requests": sorted(st.applied_ids()), "pending_requests": [r["request_id"] for r in st.pending_requests()]}
+           "applied_requests": sorted(st.applied_ids()), "pending_requests": [r["request_id"] for r in st.pending_requests()],
+           # PB-6: the deleted calls this store forgot; the app sends the forget again for a ledger key not listed here
+           "forgotten_calls": sorted(st.meta_json("forgotten_calls", []) or [])}
     if a.request_id:
         out["request"] = {"id": a.request_id, "applied": a.request_id in st.applied_ids()}
     if not st.fts:

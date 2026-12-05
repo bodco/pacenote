@@ -189,6 +189,10 @@ public struct EvidenceRequests: Codable, Equatable {
 
     public static func isExclude(_ r: Request) -> Bool { r.args.count > 2 && r.args[2] == "exclude" }
 
+    /// PB-6 T6: a new forget carries the ledger's full list (it only grows), so it replaces every unapplied older one.
+    public mutating func dropForgets() { pending.removeAll { Self.isForget($0) } }
+    public static func isForget(_ r: Request) -> Bool { r.args.count > 2 && r.args[2] == "forget" }
+
     /// After the project's memory is deleted: the sent requests go with the store, the revoked list stays (a document
     /// that lost access must not come back as active in the next index).
     public func afterDelete() -> EvidenceRequests {
@@ -413,6 +417,15 @@ public enum EvidenceLists {
     public static func resync(passedHidden: [String], passedRevoked: [String], hidden: [String], revoked: [String])
         -> (hidden: [String]?, revoked: [String]?) {
         (Set(passedHidden) == Set(hidden) ? nil : hidden.sorted(), Set(passedRevoked) == Set(revoked) ? nil : revoked.sorted())
+    }
+
+    /// PB-6 T6: the deleted-call ledger's forgotten calls a store does not list yet (`forgotten_calls` of `evidence
+    /// status`; no store, or an engine from before the list, lists none). Not empty: the forget goes again with the
+    /// full list, at launch and whenever project memory is turned on, so a call deleted while memory was off, a forget
+    /// lost to a quit, or a record step that found no history row still leaves project memory.
+    public static func forgetMissing(ledger: [String], status: [String: Any]) -> [String] {
+        let have = Set((status["forgotten_calls"] as? [String]) ?? [])
+        return ledger.filter { !have.contains($0) }
     }
 
     /// Stored page folders of this project's sheets outside the project folder (`<sheet state>/web/<site>`).

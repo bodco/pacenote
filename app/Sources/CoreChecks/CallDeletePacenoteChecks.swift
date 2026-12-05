@@ -68,6 +68,40 @@ func callDeletePacenotePB6() {
     expect(EvidenceCommand.forget(t, calls: [], requestID: "r-2") == nil, "PB-6 T6: nothing to forget sends nothing")
     expect(Array(EvidenceCommand.vacuum(t).prefix(3)) == ["-m", "livetips_m0.evidence", "vacuum"], "PB-6 T6: the vacuum after it")
 
+    // fix round 2: the forget goes again from the ledger to a store that does not list every forgotten call (memory
+    // was off at the delete, a quit before it ran, no history row); a store listing them all gets nothing
+    let keys = l.forgottenKeys
+    expect(EvidenceLists.forgetMissing(ledger: keys, status: [:]) == keys,
+           "PB-6 T6: no store (or an older engine) lists none: the full forget goes")
+    expect(EvidenceLists.forgetMissing(ledger: keys, status: ["forgotten_calls": ["2026-11-30-1000-intro"]]) == ["2026-12-01-1000-weekly"],
+           "PB-6 T6: a call deleted while memory was off is missing from the store")
+    expect(EvidenceLists.forgetMissing(ledger: keys, status: ["forgotten_calls": keys + ["2026-10-01-1000-older"]]).isEmpty,
+           "PB-6 T6: a store that lists every ledger key gets no forget")
+    var reqs = EvidenceRequests()
+    reqs.add(.init(id: "r-old", args: a, sentAt: now))
+    reqs.add(.init(id: "x-1", args: EvidenceCommand.exclude(t, hidden: [], revoked: nil, requestID: "x-1") ?? [], sentAt: now))
+    reqs.dropForgets()
+    expect(reqs.pending.map(\.id) == ["x-1"], "PB-6 T6: a fresh forget with the full list replaces an unapplied older one only")
+    // the path: every worker start (launch, the flag turned on, also with the timer already running) resends from the
+    // ledger, and a full record step with no history row does too
+    let appDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("LiveTips")
+    let svc = (try? String(contentsOf: appDir.appendingPathComponent("EvidenceService.swift"), encoding: .utf8)) ?? ""
+    let rec = (try? String(contentsOf: appDir.appendingPathComponent("CallDeletePacenote.swift"), encoding: .utf8)) ?? ""
+    if let s = svc.range(of: "func startWorker() {"), let r = svc.range(of: "Self.resendForgotten()", range: s.upperBound..<svc.endIndex),
+       let g = svc.range(of: "guard timer == nil", range: s.upperBound..<svc.endIndex) {
+        expect(r.lowerBound < g.lowerBound, "PB-6 T6: startWorker resends the forget before the timer guard")
+    } else {
+        expect(false, "PB-6 T6: startWorker resends the forgotten calls")
+    }
+    if let s = svc.range(of: "static func resendForgotten()"), let q = svc.range(of: "DeleteStore.queue.async", range: s.upperBound..<svc.endIndex),
+       let r = svc.range(of: "DeleteStore.readLedger(dir: AppPaths.support)?.forgottenKeys", range: s.upperBound..<svc.endIndex) {
+        expect(q.lowerBound < r.lowerBound, "PB-6 T6: the resend reads the ledger on DeleteStore.queue")
+    } else {
+        expect(false, "PB-6 T6: resendForgotten reads the ledger's forgotten calls")
+    }
+    expect(rec.contains("if step == .full { EvidenceService.resendForgotten() }"),
+           "PB-6 T6: a full record step with no history row still sends the forget")
+
     // the register: the deleted call's items leave it (op move, empty to, reason deleted), others stay, append-only
     let root = NSTemporaryDirectory() + "pb6-t6-\(UUID().uuidString)"
     defer { try? fm.removeItem(atPath: root) }
