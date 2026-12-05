@@ -7,7 +7,7 @@ import SwiftUI
 /// 1. the busy check (4.3 step 1): a live call, notes in work, a Notion write or fill, a sync of this call refuse;
 /// 2. the facts, read without writing anything: the files by key, the sidecars, the sync state and the ledger's
 ///    journal on `DeleteStore.queue` (never on the main thread); the account and the HubSpot portal from the network;
-/// 3. the sheet (`CallDeleteSheet`, LiveTipsCore) and, after the red Delete button, the runner with the live executor;
+/// 3. the sheet (`CallDeleteSheet`, LiveTipsCore) and, after the Delete button, the runner with the live executor;
 /// 4. the result (`CallDeleteResult`) with Retry and Stop retrying; a deletion left in the journal (a failed run, a
 ///    crash) opens straight on its result.
 /// Nothing is written before the Delete button. Logs name the call by `AppLog.stem`, never by title.
@@ -164,7 +164,7 @@ final class CallDeleteFlow: ObservableObject {
 
     // MARK: run, retry, stop
 
-    /// The red Delete button: the journal entry, then the runner on the delete queue.
+    /// The Delete button: the journal entry, then the runner on the delete queue.
     func startDelete() {
         guard case .sheet(let s) = phase, let e = s.entry(callKey: callKey, project: project, ids: ids) else { return }
         if let b = busyText(crmKey: e.ids.hubspotCallKey) { phase = .refused(b); return }       // nothing written yet

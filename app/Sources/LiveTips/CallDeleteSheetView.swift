@@ -57,7 +57,7 @@ struct CallDeleteMessage: View {
     }
 }
 
-/// The sheet: one row per place, the "Made from this call" blocks, Cancel (the default) and the red Delete.
+/// The sheet: one row per place, the "Made from this call" blocks, Cancel (the default) and Delete in the square Pacenote primary style (design B1, B2: never red).
 struct CallDeleteSheetView: View {
     let sheet: CallDeleteSheet
     var toggle: (DeletePlace, Bool) -> Void = { _, _ in }

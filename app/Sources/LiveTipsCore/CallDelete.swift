@@ -186,7 +186,7 @@ public enum CallDelete {
         return DeletePlan(steps: order.filter { c.contains($0) }, extras: extrasOrder.filter { x.contains($0) })
     }
 
-    /// The red Delete button is enabled only when the plan has something to run (a place or an extras box counts).
+    /// The Delete button is enabled only when the plan has something to run (a place or an extras box counts).
     public static func canConfirm(_ s: DeleteSelection, options: [DeleteOption], extras: [DeleteExtrasGroup] = []) -> Bool {
         !plan(s, options: options, extras: extras).isEmpty
     }

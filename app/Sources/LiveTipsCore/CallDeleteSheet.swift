@@ -3,7 +3,7 @@ import Foundation
 // PB-6 "Delete a call everywhere", T10a: the view model of the sheet and of its result (spec
 // docs/specs/PB-6-delete-call-everywhere.md, 4.2, 4.3 step 5, section 6). Pure: the app gathers `DeleteFacts` off the
 // main thread, this file turns them into rows with string keys, keeps the ticks valid (through `CallDelete`), builds
-// the journal entry the red Delete button starts, and turns a journal entry into result rows with Retry. Nothing here
+// the journal entry the Delete button starts, and turns a journal entry into result rows with Retry. Nothing here
 // reads a file, writes or calls the network; the views (LiveTips/CallDeleteSheetView.swift) only draw what it says.
 
 /// A string of the sheet: an i18n key and its arguments. A step's own reason with no key (`raw`) is shown as it is.
@@ -130,7 +130,7 @@ public struct CallDeleteSheet: Equatable, Sendable {
     /// With the local files ticked the sheet says they stay in the Trash until it is emptied (section 5).
     public var trashNote: Bool { selection.chosen.contains(.local) && options.contains { $0.place == .local && $0.enabled } }
     public var plan: DeletePlan { CallDelete.plan(selection, options: options, extras: groups) }
-    /// The red Delete button: a place or an extras box ticked.
+    /// The Delete button: a place or an extras box ticked.
     public var canConfirm: Bool { !plan.isEmpty }
 
     public mutating func toggle(_ p: DeletePlace, on: Bool) { selection = CallDelete.toggle(selection, p, on: on, options: options) }
