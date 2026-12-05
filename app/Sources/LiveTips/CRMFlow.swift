@@ -142,7 +142,8 @@ enum CRMCallLogger {
         try await CRMCallSync.log(entry, connector: c, fallback: CRMSyncLog.retryTarget(bound: bound, target(link)),
                                   allowed: allowed, checked: attempt.record,
                                   load: { CRMLink.load(base: base).map { CRMSyncLog.retryTarget(bound: bound, target($0)) } },
-                                  save: { id in var d = CRMLink.load(base: base) ?? link; d.callId = id; d.save(base: base) })
+                                  save: { id in var d = CRMLink.load(base: base) ?? link; d.callId = id; d.save(base: base) },
+                                  requireTarget: true)     // PB-175: never a Call with no contact, company or deal
     }
 
     nonisolated static func target(_ l: CRMLink) -> CRMCallTarget {
@@ -183,6 +184,12 @@ enum CRMCallLogger {
     @MainActor static func run(_ file: String, source: String, portal bound: String? = nil) async -> (line: String, saved: Bool) {
         let r = await send(file, source: source, bound: bound)
         // Auto's result and its Retry live in the sync log, and Auto has no window: an unsaved line gets a notice
+        // PB-175: Auto found nothing to log the Call to: say so (the call page has the picker)
+        // (a call never linked by Refresh gets the same text: after the call, Refresh in Start call no longer helps)
+        if source == "auto" && (r.line == L("crm.pick.noTarget") || (r.line == L("crm.update.noLink") && SettingsWindow.model.config.crm.autoWrites(.calls))) {
+            let result = CRMPickerFlow.gap(file: file) != nil ? L("crm.pick.noTarget") : r.line     // only when the page offers the picker
+            NoticeCenter.shared.post(L("crm.log.autoNotice", ["call": CallPageView.title(file), "result": result]), level: .warning)
+        }
         if source == "auto" && !r.saved {
             let result = r.line.isEmpty ? L("crm.updated", ["crm": "HubSpot"]) : r.line
             NoticeCenter.shared.post(L("crm.log.autoNotice", ["call": CallPageView.title(file), "result": CRMSyncRecorder.status(result, saved: false)]), level: .warning)
@@ -226,6 +233,9 @@ enum CRMCallLogger {
             return ("", saved)
         } catch let e as CRMError where e.code == CRMCallSync.notAllowedCode && e.scope == "auto" {
             return ("", saved)       // the switch was turned off while the write waited: nothing sent, nothing logged
+        } catch let e as CRMError where CRMTargetGap.isGap(e) {
+            // PB-175: nothing sent and no failed sync line (there is nothing to retry): the call page offers the picker
+            return (L("crm.pick.noTarget"), saved)
         } catch let e as CRMError where bound != nil && e.code == CRMPortal.mismatchCode {
             return (L("crm.log.otherPortal"), saved)     // Retry for another portal: nothing sent, the line stays as it is
         } catch {
@@ -614,16 +624,19 @@ struct CRMUpdateView: View {
                 undoUntil = done.isEmpty ? nil : Date().addingTimeInterval(CRMSyncLog.applyUndoSeconds)
                 let cause = (error as? CRMCallDeal.Partial)?.cause ?? error
                 let mismatch = (cause as? CRMError)?.code == CRMPortal.mismatchCode
+                let gap = CRMTargetGap.isGap(cause)     // PB-175: no contact, company or deal: nothing sent, the picker is the way on
                 needsRelink = mismatch && retryPortal == nil
-                status = mismatch ? (retryPortal == nil ? L("crm.relink.needed") : L("crm.log.otherPortal")) : ((error as? CRMError)?.message ?? error.localizedDescription)
-                // a portal mismatch sent nothing for its row (Relink, not Retry, is the way on, so no failed line), but
-                // rows written before it (a note before a Call relinked meanwhile) still get their lines (fix round 9)
-                if !mismatch || !done.isEmpty {
-                    let saved = CRMSyncRecorder.applied(plan: p, portal: l.portalId, done: done, error: mismatch ? nil : status, failed: mismatch ? nil : sending,
+                status = gap ? L("crm.pick.noTarget")
+                    : mismatch ? (retryPortal == nil ? L("crm.relink.needed") : L("crm.log.otherPortal")) : ((error as? CRMError)?.message ?? error.localizedDescription)
+                // a portal mismatch (or a call with no target) sent nothing for its row (Relink or the picker, not Retry,
+                // is the way on, so no failed line), but rows written before it (a note) still get their lines (fix round 9)
+                let quiet = mismatch || gap
+                if !quiet || !done.isEmpty {
+                    let saved = CRMSyncRecorder.applied(plan: p, portal: l.portalId, done: done, error: quiet ? nil : status, failed: quiet ? nil : sending,
                                                         stem: base, source: source, revisions: revs)
                     status = CRMSyncRecorder.status(status, saved: saved)
                 }
-                AnalyticsTracker.shared.error("crm", Analytics.errorCode(message: status), provider: "hubspot")   // S5: code only
+                if !gap { AnalyticsTracker.shared.error("crm", Analytics.errorCode(message: status), provider: "hubspot") }   // S5: code only
             }
             busy = false
         }
