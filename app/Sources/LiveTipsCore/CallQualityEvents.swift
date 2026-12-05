@@ -209,3 +209,20 @@ public enum CallQualityEvents {
         if let i = int(v) { p[k] = clamp(i, hi) }
     }
 }
+
+/// PB-177: the one definition of "asks" of a call. Questions put to the PM from the situation rows of the tips file
+/// (an "update" is a turn, not a question), distinct by their lowercased, whitespace-collapsed text. The quality file
+/// (quality.py `asks`) counts them the same way, and `call_ended` takes its `asks` from here, so the two events agree.
+/// Before, `call_ended.asks` counted the questions the PM typed in the tips window (that count is `ask_typed`).
+public struct CallAsks {
+    public private(set) var seen = Set<String>()
+    public init() {}
+    public var count: Int { seen.count }
+    public mutating func add(row: [String: Any]) {
+        guard row["kind"] as? String == "situation", let asks = row["asks"] as? [Any] else { return }
+        for case let a as [String: Any] in asks where a["type"] as? String != "update" {
+            let k = ((a["what"] as? String) ?? "").lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            if !k.isEmpty { seen.insert(k) }
+        }
+    }
+}

@@ -159,3 +159,15 @@ func callUsagePB170() {
     expect((m["sent"] as? [String: Any])?["call_usage"] as? String == "x" && ((m["sent"] as? [String: Any])?["tip_scored"] as? Int) == 2,
            "pb170: markSent keeps the call_usage marker")
 }
+
+/// PB-177: call_ended.asks and call_quality.asks are one count (quality.py `asks`: distinct questions, no updates).
+func callAsksPB177() {
+    var c = CallAsks()
+    let row1 = #"{"kind":"situation","asks":[{"what":"Confirm the release date","type":"question"},{"what":"Share  the agenda","type":"request"},{"what":"Your update","type":"update"}]}"#
+    let row2 = #"{"kind":"situation","asks":[{"what":"confirm the release   date","type":"question","unheard":true},{"what":"Who signs?","type":"question"}]}"#
+    let card = #"{"kind":"tip","uid":"t1","asks":[{"what":"x"}]}"#
+    for r in [row1, row2, row1, card] {
+        if let d = (try? JSONSerialization.jsonObject(with: Data(r.utf8))) as? [String: Any] { c.add(row: d) }
+    }
+    expect(c.count == 3, "pb177: distinct asks, updates and non-situation rows not counted, a replay does not double")
+}
