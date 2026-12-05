@@ -209,3 +209,34 @@ public enum CallQualityEvents {
         if let i = int(v) { p[k] = clamp(i, hi) }
     }
 }
+
+/// PB-177: the one definition of "asks" of a call. Questions put to the PM from the situation rows of the tips file
+/// (an "update" is a turn, not a question), distinct by their lowercased, whitespace-collapsed text. The quality file
+/// (quality.py `asks`) counts them the same way over the whole tips file, and `call_ended` takes its `asks` from
+/// `count(tipsFile:)` at the end of the call (not from the tips window, which may be closed), so the two events agree.
+/// Before, `call_ended.asks` counted the questions the PM typed in the tips window (that count is `ask_typed`).
+public struct CallAsks {
+    /// The asks of a whole tips file (report.py `jl`: a line that is not a JSON object, such as a half-written last
+    /// line, is skipped; no file is 0). The engine may still be writing: a tail cut inside a character spoils only that
+    /// line, not the file. Reads the file: call it off the main thread.
+    public static func count(tipsFile: String) -> Int {
+        guard let data = FileManager.default.contents(atPath: tipsFile) else { return 0 }
+        let text = String(decoding: data, as: UTF8.self)
+        var c = CallAsks()
+        for line in text.split(whereSeparator: \.isNewline) {
+            if let d = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] { c.add(row: d) }
+        }
+        return c.count
+    }
+
+    public private(set) var seen = Set<String>()
+    public init() {}
+    public var count: Int { seen.count }
+    public mutating func add(row: [String: Any]) {
+        guard row["kind"] as? String == "situation", let asks = row["asks"] as? [Any] else { return }
+        for case let a as [String: Any] in asks where a["type"] as? String != "update" {
+            let k = ((a["what"] as? String) ?? "").lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            if !k.isEmpty { seen.insert(k) }
+        }
+    }
+}

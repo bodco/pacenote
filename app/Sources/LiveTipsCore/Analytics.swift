@@ -332,6 +332,17 @@ public enum Analytics {
         return ["n": min(n, 100), "gap_min": min(max(gapMin, 0), 1440), "end_reason": ["meeting_end", "up_next", "orphan"].contains(reason) ? reason : "end_call"]
     }
 
+    /// call_ended's properties. PB-177: `asks` is `CallAsks.count(tipsFile:)` of the call, the number call_quality has.
+    public static func callEnded(minutes: Int, tips: Int, rated: Int, asks: Int, recorded: Bool, lines: Int? = nil,
+                                 stopMs: Int? = nil, brief: String? = nil, resumed: Int = 0) -> [String: Any] {
+        var p: [String: Any] = ["minutes": min(max(minutes, 0), 1440), "tips": tips, "rated": rated,
+                                "asks": min(max(asks, 0), 100_000), "recorded": recorded]
+        if let b = brief { p["brief"] = b }                                  // PB-89: none, chosen, auto, late
+        if let l = lines { p["lines"] = min(max(l, 0), 100_000) }            // 0.24.1 (F7): 0 = nothing was recorded
+        if let s = stopMs { p["stop_ms"] = min(max(s, 0), 3_600_000) }
+        return callEndedResumed(p, resumed: resumed)                         // PB-130: parts 2 and later
+    }
+
     /// PB-130: call_ended of part 2 and later carries the continue count (0 is not sent).
     public static func callEndedResumed(_ p: [String: Any], resumed: Int) -> [String: Any] {
         guard resumed > 0 else { return p }

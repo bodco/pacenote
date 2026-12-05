@@ -159,3 +159,42 @@ func callUsagePB170() {
     expect((m["sent"] as? [String: Any])?["call_usage"] as? String == "x" && ((m["sent"] as? [String: Any])?["tip_scored"] as? Int) == 2,
            "pb170: markSent keeps the call_usage marker")
 }
+
+/// PB-177: call_ended.asks is the count call_quality has (quality.py `asks` over the whole tips file), taken from the
+/// file at the end of the call, not from what the tips window saw (a closed or never opened window gave 0). The fixture
+/// is shared with spikes/m0/tests/test_call_ended_asks_pb177.py.
+func callAsksPB177() {
+    let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let fx = (try? Data(contentsOf: repo.appendingPathComponent("spikes/m0/tests/fixtures/call_asks_pb177.json")))
+        .flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] } ?? [:]
+    let lines = fx["lines"] as? [String] ?? [], want = fx["asks"] as? Int ?? -1
+    expect(lines.count == 5 && want == 3, "pb177: the shared fixture is read")
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("pb177-\(UUID().uuidString)")
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let tips = dir.appendingPathComponent("2026-12-04-1539-weekly-sync.app.tips.jsonl").path
+    try? lines.joined(separator: "\n").write(toFile: tips, atomically: true, encoding: .utf8)
+    let asks = CallAsks.count(tipsFile: tips)
+    expect(asks == want, "pb177: the whole tips file is counted as quality.py counts it (distinct, no updates, bad lines skipped)")
+    let p = Analytics.callEnded(minutes: 28, tips: 0, rated: 0, asks: asks, recorded: true, lines: 412, brief: "chosen")
+    expect(p["asks"] as? Int == 3 && p["tips"] as? Int == 0, "pb177: call_ended carries the file's asks with no tips window")
+    expect(CallAsks.count(tipsFile: dir.appendingPathComponent("none.tips.jsonl").path) == 0, "pb177: no tips file is 0 asks")
+    // the engine is still writing: a tail cut inside a two-byte character spoils that line only
+    var cut = Data((lines.prefix(4).joined(separator: "\n") + "\n").utf8)
+    cut.append(Data(#"{"kind": "situation", "asks": [{"what": "Mike, "#.utf8) + [0xD0])
+    try? cut.write(to: URL(fileURLWithPath: tips))
+    expect(CallAsks.count(tipsFile: tips) == 3, "pb177: a tail cut mid-character does not zero the count")
+    let q = Analytics.callEnded(minutes: 2000, tips: 1, rated: 1, asks: -1, recorded: false, stopMs: 9_000_000, resumed: 2)
+    expect(q["minutes"] as? Int == 1440 && q["asks"] as? Int == 0 && q["stop_ms"] as? Int == 3_600_000
+           && q["resumed"] as? Int == 2 && q["lines"] == nil && q["brief"] == nil, "pb177: the payload keeps the clamps call_ended had")
+
+    // The app target is not linked into CoreChecks: pin that the end of the call passes the file and the tracker counts it.
+    let src = repo.appendingPathComponent("app/Sources/LiveTips")
+    let engine = (try? String(contentsOf: src.appendingPathComponent("CallEngine.swift"), encoding: .utf8)) ?? ""
+    let tracker = (try? String(contentsOf: src.appendingPathComponent("AnalyticsTracker.swift"), encoding: .utf8)) ?? ""
+    expect(engine.contains(#"tipsFile: file.map { CallLayout.sidecar(of: $0, ".tips.jsonl") }"#),
+           "pb177: CallEngine hands call_ended the tips file quality.py reads")
+    expect(tracker.contains("CallAsks.count(tipsFile: $0)") && tracker.contains("Analytics.callEnded(") && !tracker.contains("asks += 1"),
+           "pb177: the tracker counts the file, not the window or the typed questions")
+}
