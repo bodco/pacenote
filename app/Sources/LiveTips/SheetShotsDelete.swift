@@ -4,7 +4,8 @@ import SwiftUI
 
 // PB-6 T10a: the "Delete call…" window in the states the task asks the gate's appshots for (`--render-sheet-shots`,
 // prefix `delete-call`; `LT_SHEETSHOTS_ONLY=delete-call` draws only these): the defaults, unreachable rows, the "Made
-// from this call" lists, and a result with a failed row and Retry. Fixed view models from demo facts: nothing is read
+// from this call" lists, a result with a failed row and Retry, and (T10b, design B3) a long call title, the refusal
+// message and a result where every place went through. EN and UK, light and dark (`SheetShots.ukDark`). Fixed view models from demo facts: nothing is read
 // from disk, nothing runs. Demo data only (Northwind Sales, Mike Carter, Emily Parker); the ids are made up.
 extension SheetShots {
     func deleteCallScenes() -> [Scene] {
@@ -58,6 +59,24 @@ extension SheetShots {
             e.results = ["hubspot": .deleted, "notion": .failed(CallDeleteNotion.noAccess), "server": .alreadyGone,
                          "local": .deleted, "pacenote": .deleted]
             e.extraResults = ["hubspot/tasks/T1": .deleted, "hubspot/notes/N1": .failed(CallDeleteExtrasRun.changed)]
+            return .result(CallDeleteResult(e), running: false)
+        })
+        // PB-6 T10b (design B3): a long call title with the extras lists, the refusal message while a CRM write runs,
+        // and a result where every place went through (Done only, no Retry). The window is a fixed 540 wide, so no narrow scene.
+        let long = "Quarterly planning review with Emily Parker and the Northwind Sales leadership team: budget, hiring and the pilot rollout"
+        s.append(scene("long-title", height: 900) {
+            var sh = CallDeleteSheet(title: long, facts: extras, localBytes: 1_214_500_000)
+            sh.toggleExtras(.hubspot, on: true)
+            return .sheet(sh)
+        })
+        s.append(scene("refused", height: 240) {
+            .refused(L("call.delete.busy", ["what": L("call.delete.busy.crm")]))
+        })
+        s.append(scene("result-done", height: 600) {
+            var ids = DeleteIDs(); ids.notionPageID = page; ids.notionKind = .ownPage
+            var e = DeleteJournalEntry(callKey: "demo", project: "Northwind Sales", title: long,
+                                       plan: [.hubspot, .notion, .server, .local, .pacenote], ids: ids, extras: [])
+            e.results = ["hubspot": .deleted, "notion": .deleted, "server": .deleted, "local": .deleted, "pacenote": .deleted]
             return .result(CallDeleteResult(e), running: false)
         })
         return s

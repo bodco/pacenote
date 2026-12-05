@@ -430,6 +430,9 @@ final class SheetShots: NSObject, NSApplicationDelegate {
 
     // MARK: run
 
+    /// Scene prefixes drawn in Ukrainian dark too (Settings > Project memory, "Delete call…").
+    static let ukDark = ["settings-memory", "delete-call"]
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         ShotDemoState.apply()       // PB-2: fixed component and permission state
@@ -442,8 +445,8 @@ final class SheetShots: NSObject, NSApplicationDelegate {
             for t in themes {
                 queue.append { [unowned self] in theme = t; NSApp.appearance = NSAppearance(named: t == "dark" ? .darkAqua : .aqua); next(0.3) }
                 for sc in scenes() where only.isEmpty || only.split(separator: ",").contains(where: { sc.name.hasPrefix(String($0)) }) {
-                    // PB-158: Ukrainian dark only for Settings > Project memory (the other sets stay as they were)
-                    if lang == "uk" && t == "dark" && !sc.name.hasPrefix("settings-memory") { continue }
+                    // PB-158, PB-6: Ukrainian dark only for these sets (the others stay as they were)
+                    if lang == "uk" && t == "dark" && !Self.ukDark.contains(where: { sc.name.hasPrefix($0) }) { continue }
                     queue.append { [unowned self] in shoot(sc, suffix: "-" + t + (lang == "uk" ? "-uk" : "")) }
                 }
             }
