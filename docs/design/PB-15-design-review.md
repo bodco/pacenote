@@ -7,6 +7,8 @@ No PB-15 gate folder or PNG exists under `~/code/Bodco/Pacenote/private/team/sho
 
 Re-checked after fix round 1 (2f0e3228): it touches only the Python bench, its synthetic calls and docs EN/UK. No Swift or tips/ file changed, so no UI diff is expected. The shots folder is still empty.
 
+Re-checked after fix round 2 (1c50cb65): it touches only `run.py`, the replay test and docs EN/UK (bench docs, no UI text). No Swift or tips/ file changed. The shots folder still has no PNG, so there is no `diff/` to judge.
+
 ## Checked in code and copy
 - Square buttons: Copy and Delete analysis are `.buttonStyle(.link)`; the row toggles are `.plain`. No custom rounding, no capsules. OK.
 - No NSAlert. Deleting an analysis uses the in-window `confirmationDialog`, the same pattern as the other local deletes in the app (call delete, custom block delete, project removal). Not an NSAlert. OK.
