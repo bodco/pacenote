@@ -405,12 +405,22 @@ final class CallEngine {
             let lastKnownFile = self?.lastFile
             Self.statusQueue.async {
                 let ended = !p.isRunning
-                let st = EngineStatus.load(path: path)
+                var st = EngineStatus.load(path: path)
+                // PB-172: a recorder that died in the model load left its status live; close it at once (the load it
+                // died in still counts for the NothingRecorded reason and rec_model_load ok=false)
+                var diedLoading = false
+                if ended, DeadCall.closeIfDead(statusPath: path, engineRunning: false) {
+                    diedLoading = st.state == "loading_model"; st.state = "stopped"
+                }
                 // A last known file is captured on main before the status read starts.
                 let saved = ended && (st.file ?? lastKnownFile).map { FileManager.default.fileExists(atPath: $0) } == true
                 DispatchQueue.main.async {
                     state.reading = false
                     guard let self, t.isValid, self.poll === t else { return }
+                    if diedLoading {
+                        self.sawLoading = true
+                        if self.loadingSince == nil { self.loadingSince = self.usageStart ?? Date() }
+                    }
                     self.pollTick(t, st, state, ended: ended, saved: saved)
                 }
             }
@@ -543,7 +553,11 @@ final class CallEngine {
             }
             NotificationCenter.default.post(name: CallEngine.callEnded, object: nil, userInfo: info)
             if let file = st.file ?? self.lastFile {
-                if p.resume != nil {
+                if DeadCall.skipsNotes(lines: lines) {
+                    // PB-172: nothing was recorded (the recorder ended in the model load): no notes, no Notion page, no judge.
+                    // The call page shows why (NothingRecorded).
+                    AppLog.app("call: no lines, the notes after the call are skipped")
+                } else if p.resume != nil {
                     // PB-130 (R2): the entry written by partEnded drives it (rebuild, or only the held add; nothing
                     // for a project without the AI permission); today's three calls never run for a continued part
                     MainActor.assumeIsolated { self.runRebuild(file: file) }
@@ -1646,6 +1660,17 @@ final class CallEngine {
         }
     }
 
+    /// PB-172: orphan cleanup at launch: a status still live after a recorder that died (force quit, a crash in the model
+    /// load) is closed off the main thread, so Home shows no running call; `then` runs on the main thread afterwards (a
+    /// continued part left open takes its finish there).
+    func closeDeadCallAtLaunch(then: @escaping @MainActor () -> Void) {
+        let status = statusPath
+        Self.statusQueue.async {
+            if DeadCall.closeIfDead(statusPath: status, engineRunning: false) { AppLog.app("launch: closed the status of a dead call") }
+            DispatchQueue.main.async { MainActor.assumeIsolated { then() } }
+        }
+    }
+
     func stop(done: (@MainActor () -> Void)? = nil) {
         stopAt = Date()
         lastCallSummary = ""
@@ -1656,12 +1681,25 @@ final class CallEngine {
             defer { if let done { DispatchQueue.main.async { done() } } }
             let state = EngineStatus.load(path: status).state
             AppLog.app("call: End call pressed (state \(state))")
+            // PB-172: End call always closes: a recorder that is gone leaves a live status behind, which is closed now
+            // (Home, the menu and the tips window stop showing a running call at once)
+            let alive = process?.isRunning == true
+            if DeadCall.closeIfDead(statusPath: status, engineRunning: alive) {
+                AppLog.app("call: End call closed a call whose recorder was gone (state \(state))")
+                return
+            }
             if let process, !process.isRunning { return }
             FileManager.default.createFile(atPath: stopFile, contents: Data())
             // The recorder does not read its stop file until the speech model is loaded.
-            if state == "loading_model", let process, process.isRunning {
-                AppLog.app("call: stopped during the model load")
-                process.terminate()
+            if state == "loading_model" {
+                if let process, process.isRunning {
+                    AppLog.app("call: stopped during the model load")
+                    process.terminate()
+                } else if process == nil {
+                    // an orphan recorder of an earlier app run: no poll watches it, so End call closes its status itself
+                    let closed = DeadCall.stopOrphan(statusPath: status)
+                    AppLog.app("call: stopped an orphan recorder during the model load (status closed: \(closed))")
+                }
             }
         }
     }
