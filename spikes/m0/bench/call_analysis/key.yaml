@@ -1,0 +1,40 @@
+# PB-15 A10: the human-written key of the call analysis quality replay (spec docs/specs/PB-15-call-analysis-presets.md,
+# section 9). Synthetic calls only, written for this bench; never a recorded call of a real person (owner rule, task
+# A10). Names: Mike and Emily only.
+#
+# status: draft until Bohdan has read the calls and the levels below; a replay against a draft key is never a go
+# (run.py bar: key_approved). Set `approved` only on his word.
+#
+# Per call: id, file (calls/<id>.md, the app's raw transcript layout, "Me" is the person who recorded it), preset,
+# method (Sales only, a method of rules/sales.yaml), synthetic: true, and key: one row per criterion of the preset
+# (method criteria as method.<method>.<key>, a hard flag left out):
+#   level   2, 1, 0, na or not_observed: what a careful reviewer gives
+#   na_ok   true when "na" is a fair answer here (default: true only when level is na); a model "na" elsewhere is na misuse
+#   why     one line, for the reviewer
+schema_version: 1
+status: draft
+calls:
+  - id: regular-weekly-beta
+    file: calls/regular-weekly-beta.md
+    preset: regular
+    synthetic: true
+    key:
+      goal: {level: 2, why: "The first line names the goal: the beta date and who owns the rollout."}
+      agenda: {level: 2, why: "Three topics named, and the pricing page is moved to the end."}
+      everyone_heard: {level: 2, why: "Asks Emily for her view by name; no monologues."}
+      decisions: {level: 2, why: "\"So we decided: the beta goes out on March 16 with the export fix included.\""}
+      tasks: {level: 1, why: "Two tasks have an owner and a day; the logs task has an owner and no date."}
+      open_questions: {level: 2, why: "The annual plans question is parked for Thursday's call with sales."}
+      recap: {level: 0, why: "The call ends with thanks, no recap and no next step said back."}
+  - id: support-export-uk
+    file: calls/support-export-uk.md
+    preset: support
+    synthetic: true
+    key:
+      problem_restated: {level: 2, why: "Restates the problem as a question and the customer confirms."}
+      clarifying_questions: {level: 2, why: "Asks the size and whether one month exports, which finds the cause."}
+      empathy: {level: 2, why: "Acknowledges the three days without the report before explaining."}
+      cause_or_workaround: {level: 2, why: "Names the cause (size) and gives the quarterly export workaround."}
+      confirmed: {level: 2, why: "The customer tries two quarters on the call and confirms it works."}
+      expectations: {level: 1, why: "Says the fix comes in one of the next updates, with no time."}
+      escalation: {level: na, why: "Solved on the call with the workaround; the bug fix itself is still pending, so 0 is arguable (for review)."}
