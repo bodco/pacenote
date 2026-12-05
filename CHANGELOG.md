@@ -23,6 +23,15 @@ Pacenote. Earlier versions are described in the commit messages and in
   also shows on a call without an analysis, so you can start one. Texts in English and Ukrainian. Tests: CoreChecks
   `callAnalysisAgainPB15`.
 
+- **Call analysis in the guide, the principle amended, What's new (PB-15).** The user guide has a new section 14.1z17
+  in English and Ukrainian: the six standards, what the Analysis tab shows, how quotes are checked and the percent is
+  computed, when the analysis runs and on which AI, projects that keep call text on this Mac, and that in this release
+  only you see it and nothing of it goes to Pacenote's server. The 0.8.7 principle "never score people" now reads:
+  tips never score people; the call analysis scores a call against a standard, after the call and never during it.
+  The guide says plainly that the analysis runs after each call by itself for members of an organization (off in a
+  personal space until turned on), about one request per call to your own AI. What's new has a note about the
+  Analysis tab. Tests: `spikes/m0/tests/test_docs_call_analysis_pb15.py`.
+
 - **A fixed demo state for the native screenshots (PB-2, release tooling).** `--shots` and `--render-sheet-shots` now
   use a frozen clock (Wednesday 18 Nov 2026 10:25 local time, also inside the tips page), draw live timers and brand
   animations as a still frame, show a fixed component and permission state instead of probing this Mac, start from
