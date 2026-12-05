@@ -1,5 +1,5 @@
 """PB-15 A10 (spec docs/specs/PB-15-call-analysis-presets.md, section 9 "Quality replay", task A10): the bench's budget
-guard and judge harness on two synthetic calls, with stub providers (no model call, no spend). Also the prompt parity
+guard and judge harness on the 12 synthetic calls of the key (2 per preset), with stub providers (no model call, no spend). Also the prompt parity
 table: the replay sends byte for byte the prompt of the app's job (CoreChecks callAnalysisPromptPB15 reads the same
 Fixtures/call_analysis_prompt_cases.json). Synthetic data only, never real calls; names Mike and Emily."""
 import importlib.util
@@ -98,21 +98,42 @@ def answers_by_call(calls, **kw):
 
 # --- synthetic only ----------------------------------------------------------------------------------------------------
 
-def test_two_synthetic_calls_with_a_full_draft_key(bench, calls):
+def test_twelve_synthetic_calls_two_per_preset_with_a_full_draft_key(bench, calls):
     key = bench.load_key()
     assert key["status"] == "draft"                          # never approved by an agent
-    assert [c["id"] for c in calls] == ["regular-weekly-beta", "support-export-uk"]
-    presets = bench.load_presets()
+    assert len(calls) == 12 and len({c["id"] for c in calls}) == 12
+    assert {p: sum(1 for c in calls if c["preset"] == p) for p in bench.PRESETS} == {p: 2 for p in bench.PRESETS}
+    assert sorted(c["method"] for c in calls if c["preset"] == "sales") == ["general", "spiced"]
+    levels = set()
     for c in calls:
         assert c["synthetic"] is True and not c["too_short"]
-        crit = [x for x in presets[c["preset"]]["criteria"] if x.get("kind") != "flag"]
-        assert list(c["key"]) == [x["key"] for x in crit]    # every scored criterion, in file order
-        for x in crit:
-            row = c["key"][x["key"]]
-            assert row["level"] in (0, 1, 2, "na", "not_observed")
+        scored = [i for i in c["items"] if not i["flag"]]
+        assert list(c["key"]) == [i["key"] for i in scored]  # every scored criterion, method ones first, in order
+        for i in scored:
+            row = c["key"][i["key"]]
+            assert row["level"] in (0, 1, 2, "na", "not_observed") and row["why"]
             if row["level"] == "na":
-                assert x.get("na_allowed") is True            # the key never says na where the preset forbids it
+                assert i["na_allowed"] is True                # the key never says na where the preset forbids it
+            levels.add(row["level"])
+        # the stubs find a call by its first line
+        assert sum(1 for o in calls if o["lines"][0]["text"] == c["lines"][0]["text"]) == 1
+    assert levels == {0, 1, 2, "na", "not_observed"}
     assert {c["lang"] for c in calls} == {"en", "uk"}
+    assert sum(1 for c in calls if c["lang"] == "uk") >= 5
+    # the Recruiting calls carry the hard flag the bench must handle (left out of the key, never scored)
+    assert any(i["flag"] for c in calls if c["preset"] == "recruiting" for i in c["items"])
+
+
+def test_calls_name_only_mike_and_emily(calls):
+    """Owner rule: example names are American only, Mike and Emily. Any capitalized Latin word inside a sentence is a
+    name unless it is a known word."""
+    known = {"Mike", "Emily", "Excel", "March", "April", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday"}
+    for c in calls:
+        for ln in c["lines"]:
+            for sentence in re.split(r"[.?!:;]\s+", ln["text"]):
+                for word in sentence.split()[1:]:                # the first word of a sentence is capitalized anyway
+                    m = re.match(r"([A-Z][a-z]+)", word)
+                    assert not m or m.group(1) in known, (c["id"], word)
 
 
 def test_only_the_benchs_own_synthetic_calls_are_read(bench, tmp_path):
@@ -132,7 +153,7 @@ def test_bench_files_have_no_long_dash(bench):
 
 
 def test_a_sales_call_gets_its_methods_criteria_first(bench):
-    """The next calls include two Sales calls: their criteria come from rules/sales.yaml as the app gets them
+    """The two Sales calls (General and SPICED): their criteria come from rules/sales.yaml as the app gets them
     (CallAnalysisService: key, name, explain in the call's language), with keys method.<method>.<key>."""
     presets = bench.load_presets()
     sales = yaml.safe_load((ROOT / "rules/sales.yaml").read_text(encoding="utf-8"))
@@ -147,6 +168,16 @@ def test_a_sales_call_gets_its_methods_criteria_first(bench):
             assert [i["key"] for i in its][len(m):] == [c["key"] for c in presets["sales"]["criteria"]]
             assert all(i["weight"] == 3 for i in its[:len(m)])
     assert CA.items(presets["sales"], "", [], "en") is None       # never a Sales run without its method
+
+
+def test_method_criteria_are_the_engines_as_the_app_gets_them(bench):
+    """CallAnalysisService takes the method's criteria from `livetips_m0.sales --methods`: the bench reads the same."""
+    import types
+    from livetips_m0 import sales
+    rules = types.SimpleNamespace(sales=yaml.safe_load((ROOT / "rules/sales.yaml").read_text(encoding="utf-8")))
+    for lang in ("en", "uk"):
+        for m in sales.methods_json(rules, lang)["methods"]:
+            assert bench.method_criteria(m["key"], lang) == m["criteria"], (lang, m["key"])
 
 
 def test_bench_provider_pins_the_route_and_the_model(bench, monkeypatch):
@@ -285,19 +316,40 @@ def test_answers_that_match_the_key_pass_every_quality_check(bench, calls):
     assert m["judges"]["api:claude-opus-5-5"]["usable"] == 1.0 and m["judges_agree"] == 1.0
     checks = res["bar"]["checks"]
     assert checks["agreement"] and checks["na"] and checks["quotes"] and checks["better"] and checks["no_failed_runs"]
-    # two draft calls are never a go: the bar needs 12 calls, 2 per preset, and an approved key
-    assert checks["twelve_calls"] is False and checks["key_approved"] is False and res["bar"]["met"] is False
+    # the 12 calls cover the bar's set and two different judges; a draft key is never a go
+    assert checks["twelve_calls"] is True and checks["two_judges"] is True and checks["completed"] is True
+    assert checks["key_approved"] is False and res["bar"]["met"] is False
+    assert [k for k, v in checks.items() if not v] == ["key_approved"]
 
 
 def test_the_bar_is_met_only_with_twelve_calls_two_per_preset_and_an_approved_key(bench, calls):
     res, _ = run_live(bench, calls, answers_by_call(calls))
     presets = ["regular", "sales", "project", "cs", "recruiting", "support"]
     full = [{"id": "{}-{}".format(p, i), "preset": p} for p in presets for i in (1, 2)]
-    assert bench.bar(res["metrics"], full, "approved", "done")["met"] is True
-    assert bench.bar(res["metrics"], full, "draft", "done")["met"] is False
-    assert bench.bar(res["metrics"], full[:-1], "approved", "done")["met"] is False
-    assert bench.bar(res["metrics"], full[:-1] + [{"id": "x", "preset": "regular"}], "approved", "done")["met"] is False
-    assert bench.bar(res["metrics"], full, "approved", "stopped")["met"] is False
+    m = res["metrics"]
+    assert bench.bar(m, full, "approved", "done", ANALYZER, JUDGES)["met"] is True
+    assert bench.bar(m, full, "draft", "done", ANALYZER, JUDGES)["met"] is False
+    assert bench.bar(m, full[:-1], "approved", "done", ANALYZER, JUDGES)["met"] is False
+    assert bench.bar(m, full[:-1] + [{"id": "x", "preset": "regular"}], "approved", "done", ANALYZER, JUDGES)["met"] is False
+    assert bench.bar(m, full, "approved", "stopped", ANALYZER, JUDGES)["met"] is False
+
+
+def test_the_bar_needs_two_different_judges_neither_the_analyzer(bench, calls):
+    """Section 9 asks for two judges: one judge, the same judge twice (on any route), three judges or the analyzer's
+    own model as a judge never meet the bar, however good the metrics."""
+    res, _ = run_live(bench, calls, answers_by_call(calls))
+    full = [{"id": "{}-{}".format(p, i), "preset": p} for p in bench.PRESETS for i in (1, 2)]
+    for judges in ([JUDGES[0]], [JUDGES[0], JUDGES[0]], ["api:claude-opus-5-5", "code:claude-opus-5-5"],
+                   [JUDGES[0], ANALYZER], ["code:claude-sonnet-5-5", JUDGES[1]], JUDGES + ["gemini:gemini-3-pro"], []):
+        b = bench.bar(res["metrics"], full, "approved", "done", ANALYZER, judges)
+        assert b["met"] is False and b["checks"]["two_judges"] is False, judges
+    assert bench.bar(res["metrics"], full, "approved", "done", ANALYZER, JUDGES)["checks"]["two_judges"] is True
+    # a replay run with one judge still runs (a debug run), but its bar is never met
+    pv, _s = providers(answers_by_call(calls))
+    one = bench.run(calls, ANALYZER, [JUDGES[0]], providers=pv, max_usd=5.0, live=True)
+    assert one["state"] == "done" and one["bar"]["checks"]["two_judges"] is False and one["bar"]["met"] is False
+    same = bench.run(calls, ANALYZER, [ANALYZER, JUDGES[1]], providers=pv, max_usd=5.0, live=True)
+    assert same["bar"]["checks"]["two_judges"] is False
 
 
 def test_levels_off_by_two_steps_break_agreement(bench, calls):
@@ -312,7 +364,7 @@ def test_levels_off_by_two_steps_break_agreement(bench, calls):
 def test_na_where_the_key_does_not_allow_it_is_counted(bench, calls):
     res, _ = run_live(bench, calls, answers_by_call(calls, na_on="goal"))
     m = res["metrics"]
-    assert m["na_misuse"] == 1 and res["bar"]["checks"]["na"] is False
+    assert m["na_misuse"] == sum(1 for c in calls if "goal" in c["key"]) == 2 and res["bar"]["checks"]["na"] is False
     # the validator already turns it into not_observed (goal has no na_allowed); the misuse is the model's raw answer
     assert {"call": "regular-weekly-beta", "criterion": "goal", "key": 2, "model": "not_observed"} in m["disagreements"]
 
@@ -359,7 +411,8 @@ def test_thin_evidence_share_and_threshold_sweep(bench, calls):
     res, _ = run_live(bench, calls, answers_by_call(calls))
     t = res["metrics"]["thin"]
     assert set(t["sweep"]) == {"0.3", "0.4", "0.5", "0.6"} and t["threshold"] == 0.5
-    assert t["share"] == t["sweep"]["0.5"] == 0.0 and len(t["observed_share"]) == len(calls)
+    assert t["share"] == t["sweep"]["0.5"] and len(t["observed_share"]) == len(calls)
+    assert t["share"] == round(sum(1 for o in t["observed_share"] if o < 0.5) / len(calls), 4)
     # every level not_observed: thin at every threshold
     def none(user):
         call = next(c for c in calls if c["lines"][0]["text"] in user)
@@ -391,3 +444,34 @@ def test_results_hold_no_call_text_and_no_paths(bench, calls, tmp_path, monkeypa
     assert "Because of the line" not in text and "Next time say" not in text and "A short call" not in text
     assert ":\\" not in text and "/Users/" not in text and "/home/" not in text
     assert "| Agreement within one step |" in bench.table(res)
+
+
+def test_thin_evidence_share_follows_a_threshold_outside_the_sweep(bench, calls, monkeypatch):
+    """Decision 16 may move the threshold to a value the sweep does not list: the share and the table label follow it."""
+    monkeypatch.setattr(CA, "THIN_NUM", 9)
+    monkeypatch.setattr(CA, "THIN_DEN", 20)
+    res, _ = run_live(bench, calls, answers_by_call(calls))
+    t = res["metrics"]["thin"]
+    assert t["threshold"] == 0.45 and "0.45" not in t["sweep"] and t["share"] is not None
+    assert t["share"] == round(sum(1 for o in t["observed_share"] if o * 20 < 9) / len(calls), 4)
+    assert "| thin_evidence share at 45% |" in bench.table(res)
+
+
+def test_quotes_and_na_on_a_hard_flag_are_counted(bench, calls):
+    """A flag is not in the key and never scored, but an invented quote or an "na" on it is still the model's error."""
+    rec = next(c for c in calls if c["id"] == "recruiting-backend-screen")
+    flag = next(i["key"] for i in rec["items"] if i["flag"])
+    base = answers_by_call(calls)
+
+    def analysis(user):
+        a = json.loads(base(user))
+        if rec["lines"][0]["text"] in user:
+            a["criteria"].append({"criterion": flag, "level": "na", "evidence": [
+                {"quote": "tell me about your religion and your plans", "t": "10:02:18"},
+                {"quote": "Do you have kids?", "t": "10:02:18"}]})
+        return json.dumps(a)
+    res, _ = run_live(bench, calls, analysis)
+    m = res["metrics"]
+    assert m["invented_quotes"] == 1 and m["na_misuse"] == 1
+    assert m["agreement"] == 1.0                              # the flag is never scored against the key
+    assert flag not in {d["criterion"] for d in m["disagreements"]}

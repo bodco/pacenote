@@ -10,17 +10,19 @@ validated run is then checked against the human-written key (key.yaml) and by tw
   invented quotes  raw evidence quotes not found in the transcript (counted before the validator drops them)
   better usable    of the criteria where a better phrase is due (level 0, 1 or not_observed), the share whose phrase
                    both judges call usable; an empty phrase or a malformed judge answer counts as not usable
-  thin evidence    observed weight over applicable weight per run, the share under 50% and a small sweep (Decision 16)
+  thin evidence    observed weight over applicable weight per run, the share the app marks thin_evidence (its threshold,
+                   now 50%) and a small sweep (Decision 16)
   stability        with --repeat 2 or more: the share of criteria whose levels stay within one step across repeats
 
-The bar of section 9: 12 calls, 2 per preset, an approved key, every run finished, agreement at least 80%, no na
-misuse, no invented quote, better usable at least 70%. Two calls never meet it.
+The bar of section 9: 12 calls, 2 per preset, an approved key, two judges (two different models, neither the
+analyzer's), every run finished, agreement at least 80%, no na misuse, no invented quote, better usable at least 70%.
 
 Budget guard (the style of rules/quality.yaml): a dry run by default (the plan and its worst-case cost, no request);
 --live sends. Before the first request the worst case (each analysis twice, each judge once) is priced with
 livetips_m0.cost; over --max-usd, over --max-requests, or a model with no price on a metered route: refused, nothing
 sent. During the run the spend is counted from what the route reports and the run stops before a request that would
-pass the cap. Account routes (code, codex) have no spend; only the request cap guards them.
+pass the cap. The cap is checked against the estimate of the next request, so one request that costs more than its
+estimate can end a little over it. Account routes (code, codex) have no spend; only the request cap guards them.
 
 Synthetic data only: the calls are read only from calls/ next to this file, each marked synthetic in the key; there is
 no option for another path. The results (results/replay-<date>.json) hold ids, levels, codes, numbers and models,
@@ -323,7 +325,7 @@ def agree(key_level, model_level):
 
 def metrics(calls, records, judges, repeat):
     by_id = {c["id"]: c for c in calls}
-    total = agreed = na_misuse = quotes = invented = failed = 0
+    total = agreed = na_misuse = quotes = invented = failed = thin_runs = 0
     disagreements, due_rows, observed = [], [], []
     judge_stats = {j: {"usable": 0, "supported": 0, "rows": 0, "errors": 0} for j in judges}
     judge_errors = 0
@@ -342,8 +344,10 @@ def metrics(calls, records, judges, repeat):
                 agreed += 1
             else:
                 disagreements.append({"call": call["id"], "criterion": k, "key": row["level"], "model": lv})
-        for k, o in _raw_first(rec["raw"], set(call["key"])).items():
-            if o.get("level") == "na" and not call["key"][k]["na_ok"]:
+        # every criterion of the run, hard flags too: a flag is never in the key (never scored), and "na" is never
+        # fair on it (the prompt asks for 0 or 2), but its quotes count like any other
+        for k, o in _raw_first(rec["raw"], {i["key"] for i in call["items"]}).items():
+            if o.get("level") == "na" and not (call["key"].get(k) or {}).get("na_ok"):
                 na_misuse += 1
             ev = o.get("evidence")
             for e in ev if isinstance(ev, list) else []:
@@ -354,6 +358,7 @@ def metrics(calls, records, judges, repeat):
                           call["duration_s"], call["own_lines"])
         if sc["state"] != "too_short" and sc["applicable"] > 0:
             observed.append(round(sc["observed"] / sc["applicable"], 4))
+            thin_runs += 1 if sc["state"] == "thin_evidence" else 0
         verdicts = rec.get("judges") or {}
         for j in judges:
             v = verdicts.get(j)
@@ -375,8 +380,9 @@ def metrics(calls, records, judges, repeat):
         st["usable"] = round(sum(1 for d in due_rows if d[j]) / due, 4) if due else None
         st["supported"] = round(st["supported"] / st["rows"], 4) if st["rows"] else None
     thin = {"threshold": CA.THIN_NUM / CA.THIN_DEN, "observed_share": observed,
-            "sweep": {str(t): (round(sum(1 for o in observed if o < t) / len(observed), 4) if observed else None) for t in SWEEP}}
-    thin["share"] = thin["sweep"].get(str(thin["threshold"]))
+            "sweep": {str(t): (round(sum(1 for o in observed if o < t) / len(observed), 4) if observed else None) for t in SWEEP},
+            # at the app's own threshold, whatever it is set to: the runs the app would mark thin_evidence
+            "share": round(thin_runs / len(observed), 4) if observed else None}
     return {
         "criteria": total, "agreement": round(agreed / total, 4) if total else None, "disagreements": disagreements,
         "na_misuse": na_misuse, "quotes": quotes, "invented_quotes": invented, "failed_runs": failed,
@@ -404,10 +410,18 @@ def stability(calls, records):
     return round(ok / n, 4) if n else None
 
 
-def bar(m, calls, key_status, state):
+def two_judges(analyzer, judges):
+    """Section 9 asks for two judges: exactly two different models, neither the analyzer's model (the same model on
+    another route is the same judge)."""
+    models = [_split(j)[1] for j in judges]
+    return len(models) == 2 and len(set(models)) == 2 and _split(analyzer)[1] not in models
+
+
+def bar(m, calls, key_status, state, analyzer, judges):
     """The bar of spec section 9; met only when every check holds."""
     count = Counter(c["preset"] for c in calls)
     checks = {
+        "two_judges": two_judges(analyzer, judges),
         "twelve_calls": len(calls) == PER_PRESET * len(PRESETS) and all(count[p] == PER_PRESET for p in PRESETS),
         "key_approved": key_status == "approved",
         "completed": state == "done",
@@ -473,7 +487,7 @@ def run(calls, analyzer=ANALYZER, judges=JUDGES, providers=None, max_usd=3.0, ma
     res.update(state=state, why=why, requests_sent=meter.sent, usd=round(meter.usd, 6), metrics=m, per_call=per_call,
                answered_by={k: sorted(v) for k, v in meter.seen.items()},
                usd_per_analysis=round(sum(ok_usd) / len(ok_usd), 6) if ok_usd else None,
-               bar=bar(m, calls, key_status, state))
+               bar=bar(m, calls, key_status, state, analyzer, judges))
     return res
 
 
@@ -504,7 +518,8 @@ def table(res):
         ("Better phrase usable (both judges)", _pct(m.get("better_usable")), ">= 70%"),
         ("Judges agree on usable", _pct(m.get("judges_agree")), "reported"),
         ("Failed runs", m.get("failed_runs"), "0"),
-        ("thin_evidence share at 50%", _pct((m.get("thin") or {}).get("share")), "reported (Decision 16)"),
+        ("thin_evidence share at {}".format(_pct((m.get("thin") or {}).get("threshold"))),
+         _pct((m.get("thin") or {}).get("share")), "reported (Decision 16)"),
         ("Stability across repeats", _pct(m.get("stability")), "reported"),
         ("Spend", "${:.4f} in {} requests".format(res.get("usd", 0.0), res.get("requests_sent", 0)),
          "<= ${}".format(res.get("max_usd"))),
@@ -541,7 +556,9 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="PB-15 A10: call analysis quality replay (synthetic calls only)")
     ap.add_argument("--live", action="store_true", help="send the requests (default: a dry run with the plan and cost)")
     ap.add_argument("--analyzer", default=ANALYZER, help="route:model of the analysis (default %(default)s)")
-    ap.add_argument("--judge", action="append", help="route:model of a judge, twice (default: {})".format(", ".join(JUDGES)))
+    ap.add_argument("--judge", action="append",
+                    help="route:model of a judge, given twice: two different models, neither the analyzer's (default: {}); "
+                         "any other count runs but never meets the bar".format(", ".join(JUDGES)))
     ap.add_argument("--max-usd", type=float, default=3.0)
     ap.add_argument("--max-requests", type=int, default=120)
     ap.add_argument("--repeat", type=int, default=1, help="run each call this many times (2 measures stability)")
