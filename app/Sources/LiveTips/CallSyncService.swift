@@ -432,31 +432,64 @@ final class CallSyncService: ObservableObject {
 
     /// 0.12.1 (B8): removes the server's copy of one call (DELETE /v1/calls/{id}); the files on this Mac stay. The call
     /// is never sent again by itself. Returns the error to show, nil when done.
+    /// PB-6 T7c: a thin wrapper over `deleteServerCopy`: the ids come from the state file and the signed-in user is
+    /// trusted (the state does not record who sent the call). A running sync is said, never a quiet "done".
     func deleteFromServer(_ t: String) async -> String? {
         let path = CallSync.statePath(transcript: t)
-        guard !running.contains(t) else { return nil }
         // PB-164 (fix round 5): read off the main thread; an unreadable state is an error to show, never a quiet "done"
         let st: CallSync.State
         switch await onStateQueue({ CallSync.State.read(path) }) {
         case .failed, .missing: return L("sync.readFailed")
         case .state(let s): st = s
         }
-        guard CallSync.canDelete(st), !running.contains(t) else { return nil }
-        running.insert(t)
-        defer { running.remove(t); if syncAgain.remove(t) != nil { sync(t) } }
-        do {
-            let me = await PacenoteAccount.shared.meNow()
-            let home = me?.org(st.orgID)?.isPersonal ?? true
-            let (d, c) = try await PacenoteAccount.shared.api("DELETE", "/v1/calls/" + st.callID + CallSync.orgQuery(home ? "" : st.orgID))
-            let (next, err) = CallSync.afterDelete(st, status: c, problem: Self.problemText(d, c))
-            // PB-164 (fix round 3): written with the PM's latest Private and Don't sync, on the state queue
-            let r = await onStateQueue { CallSync.commit(next, path: path, started: st) }
-            guard let saved = r.saved else { return L("sync.saveFailed") }
-            cacheState(saved, for: t)
-            return err
-        } catch {
-            return error.localizedDescription
+        guard CallSync.canDelete(st) else { return nil }     // already removed: nothing on the server to delete
+        let out = await deleteServerCopy(callID: st.callID, orgID: st.orgID, statePath: path, userID: nil, transcript: t)
+        switch out.result {
+        case .busy: return L("call.delete.serverBusy")
+        case .failed(let why):
+            if why == CallDeleteServer.otherAccount { return L("call.delete.serverOtherAccount") }
+            if why == CallDeleteServer.signedOut { return L("call.delete.serverSignIn") }
+            return why
+        case .deleted, .alreadyGone:
+            // the server copy is gone; a state not written means the call page would still offer the delete
+            if out.state == .failed { return L("sync.saveFailed") }
+            return nil
         }
+    }
+
+    /// PB-6 T7c: the one server delete (spec PB-6 4.4 Server) for the sheet's step (ids from the journal, `userID` the
+    /// user snapshotted when the PM confirmed) and for "Delete from server…" (`userID` nil). The logic is
+    /// `CallDeleteServer.run` (LiveTipsCore, CoreChecks 5); this hands it the account, the server and the sync's
+    /// `running` set: a call that is syncing is `busy` at once (no wait: the sync may wait for the delete queue), and a
+    /// sync asked for meanwhile runs after it, where the ledger gate stops it. `transcript`: the call's transcript when
+    /// the caller knows it (the key of `running`); else it is found by the state path among the records.
+    func deleteServerCopy(callID: String, orgID: String, statePath: String, userID: String?, transcript: String? = nil,
+                          abandoned: @escaping () -> Bool = { false }) async -> ServerDeleteOutcome {
+        let t = transcript ?? CallHistory.shared.records.first { CallSync.statePath(transcript: $0.file) == statePath }?.file ?? statePath
+        let io = CallDeleteServer.IO(
+            claim: { await self.claimDelete(t) },
+            release: { await self.releaseDelete(t) },
+            me: { await PacenoteAccount.shared.meNow() },
+            send: { path in
+                let (d, c) = try await PacenoteAccount.shared.api("DELETE", path)
+                return (c, await CallSyncService.problemText(d, c))
+            },
+            abandoned: abandoned)
+        let out = await CallDeleteServer.run(callID: callID, orgID: orgID, userID: userID, statePath: statePath, io: io)
+        if case .written(let saved)? = out.state { cacheState(saved, for: t) }
+        if out.state == .failed { AppLog.app("sync: call state not saved after the server delete") }
+        return out
+    }
+
+    private func claimDelete(_ t: String) -> Bool {
+        guard !running.contains(t) else { return false }
+        running.insert(t)
+        return true
+    }
+
+    private func releaseDelete(_ t: String) {
+        running.remove(t)
+        if syncAgain.remove(t) != nil { sync(t) }
     }
 
     /// PB-164 (fix round 3): the end of a sync is written on the state queue with the PM's latest Private and Don't

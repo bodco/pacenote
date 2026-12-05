@@ -3782,7 +3782,9 @@ to Pacenote server on (below). Audio and transcripts stay on your Mac.
   the server. A call goes after it ends and again when its notes or Sheet change (only the changed parts); without a
   network it waits for the next time. The call page shows a line under the header: synced (when), syncing, not synced yet
   or the error (with **Sync now**), not synced for this call, or deleted on another device. **Delete from server…** in a
-  call page's menu removes that call's copy from the server for good (the files on your Mac and in Drive stay);
+  call page's menu removes that call's copy from the server for good (the files on your Mac and in Drive stay). For a
+  call of an organization you are not signed in to, it says "Signed in to a different account" and sends nothing; while
+  the call is syncing it says "A sync of this call is running" and deletes nothing, so try again in a moment;
   **Export server data…** in Settings > Account saves everything of yours on the server as a zip (JSON and one Markdown
   file per call). When your plan's server storage is full, the sync line says so. Never audio, video, transcripts, names from the transcript, voice prints or
   live tips.

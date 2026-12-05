@@ -5,6 +5,11 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Delete from server says when a sync is running (PB-6).** "Delete from server…" on a call that was syncing at that
+  moment quietly did nothing; it now says "A sync of this call is running" and deletes nothing, so you can try again.
+  For a call of an organization you are not signed in to, it now says "Signed in to a different account" and sends
+  nothing, and a call whose organization cannot be named in the request is never deleted from your personal space
+  instead. Test: CoreChecks `callDeleteServerPlacePB6`.
 - **Undo of the tasks added after a call now shows in the call's HubSpot sync log (PB-6).** When the toast's Undo
   deletes the tasks Pacenote added to HubSpot after a call, their lines in the call's sync log now say undone (also
   for a delete that waited offline and went through later), and an undo line is added. A task HubSpot refused to
