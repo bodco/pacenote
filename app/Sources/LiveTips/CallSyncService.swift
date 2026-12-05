@@ -467,7 +467,7 @@ final class CallSyncService: ObservableObject {
                           abandoned: @escaping () -> Bool = { false }) async -> ServerDeleteOutcome {
         let t = transcript ?? CallHistory.shared.records.first { CallSync.statePath(transcript: $0.file) == statePath }?.file ?? statePath
         let io = CallDeleteServer.IO(
-            claim: { await self.claimDelete(t) },
+            claimCall: { await self.claimDelete(t) },
             release: { await self.releaseDelete(t) },
             me: { await PacenoteAccount.shared.meNow() },
             send: { path in

@@ -60,19 +60,21 @@ public enum CallDeleteServer {
     public static let badOrg = "the organization of this call is not known"
     public static let timedOut = "the Pacenote server did not answer in time"
 
-    /// What the operation needs from the app. `claim` checks the call is not syncing and marks it busy, without waiting;
-    /// `release` is called once after a successful claim. `send` sends DELETE to the path and returns the status and the
-    /// server's problem text. `abandoned` is asked right before the DELETE: a step that stopped waiting sends nothing.
+    /// What the operation needs from the app. `claimCall` checks the call is not syncing and marks it busy, without
+    /// waiting; `release` is called once after a successful claim. `send` sends DELETE to the path and returns the status
+    /// and the server's problem text. `abandoned` is asked right before the DELETE: a step that stopped waiting sends
+    /// nothing. `claimCall`, `release` and `abandoned` match no function of the app: the main-thread guard resolves
+    /// `io.x(` by name (`me` and `send` it skips as too short or too generic).
     public struct IO {
-        public var claim: () async -> Bool
+        public var claimCall: () async -> Bool
         public var release: () async -> Void
         public var me: () async -> PacenoteServer.Me?
         public var send: (String) async throws -> (Int, String)
         public var abandoned: () -> Bool
-        public init(claim: @escaping () async -> Bool, release: @escaping () async -> Void,
+        public init(claimCall: @escaping () async -> Bool, release: @escaping () async -> Void,
                     me: @escaping () async -> PacenoteServer.Me?, send: @escaping (String) async throws -> (Int, String),
                     abandoned: @escaping () -> Bool = { false }) {
-            self.claim = claim; self.release = release; self.me = me; self.send = send; self.abandoned = abandoned
+            self.claimCall = claimCall; self.release = release; self.me = me; self.send = send; self.abandoned = abandoned
         }
     }
 
@@ -109,7 +111,7 @@ public enum CallDeleteServer {
 
     /// The operation. Never on the main thread's file system: the state is read and written on `CallSync.stateQueue`.
     public static func run(callID: String, orgID: String, userID: String?, statePath: String, io: IO) async -> ServerDeleteOutcome {
-        guard await io.claim() else { return ServerDeleteOutcome(result: .busy) }
+        guard await io.claimCall() else { return ServerDeleteOutcome(result: .busy) }
         let out = await claimed(callID: callID, orgID: orgID, userID: userID, statePath: statePath, io: io)
         await io.release()
         return out

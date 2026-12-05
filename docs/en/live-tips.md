@@ -3814,8 +3814,8 @@ Settings > Call recording > Google Drive.
   under the same id, so links stay. Renaming the call also renames its recording in Drive.
 - **Required by your organization.** When an organization you belong to in Pacenote requires the transcript in Drive,
   the switch is locked on For every call with "Required by <organization>".
-- Removing a call from Home only hides it, so its Drive files stay. Asking to move them to the trash comes with real
-  deletion of calls, later.
+- Removing a call from Home only hides it, so its Drive files stay. **Delete call…** (14.1z17) does not delete them
+  either in this version; a Drive row in its sheet comes later.
 
 ### 14.1z5 Organizations, private calls and a safer preparation (0.17.0, beta, server 0.6.0)
 
@@ -4419,6 +4419,54 @@ The model is WeSpeaker ResNet34-LM trained on VoxCeleb, CC BY 4.0.
   old and the new text). Product analytics get only the event `prompt_additions` with the prompt and whether it now
   has additions, never the text. The additions themselves are in `state/prompt-additions.json`.
   Neither file goes into Help > Export diagnostics.
+
+### 14.1z17 Delete a call everywhere (PB-6, beta)
+
+- **Where.** **Delete call…** in a call page's `...` menu and in the menu of a call on Home, in Past calls and in the
+  Volya lists, next to **Hide here**. Hide here stays the quick way to take a call out of Pacenote's lists only (no
+  file and no copy elsewhere is touched); **Delete from server…** stays for the server copy alone.
+- **The sheet.** It lists only the places where this call has a copy, each with its own tick: **Pacenote (lists,
+  search, project memory)**; **Files on this Mac** with their count and size, moved to the Trash (ticking it also
+  ticks Pacenote); the **Notion page** (moved to Notion's trash) or, when Pacenote wrote into a page of yours,
+  **Pacenote's section on the Notion page** (the page itself stays); the **HubSpot call activity**; the **Copy on the
+  Pacenote server**. Pacenote, the files and the server copy are ticked by default; Notion and HubSpot need your tick.
+  You may tick only Notion or only HubSpot and keep the call in Pacenote. A place that has a copy but cannot be reached
+  now (Notion or HubSpot not connected, HubSpot connected to another portal, signed out or signed in to a different
+  account) is shown greyed out with the reason and a link to the right Settings tab, never hidden, so you know a copy
+  remains.
+  The Notion page of a call written before this version cannot be confirmed as the call's own page: its row offers
+  Open in Notion, and you delete it there. Nothing is deleted until you press **Delete**; Cancel is the default.
+- **Made from this call.** Under the places the sheet lists, by name, what Pacenote created from the call: decision
+  and risk pages in Notion; tasks, notes, the Meeting and contacts in HubSpot (older entries by type and date; the first
+  10, then "and N more"). One box per system, **Also delete what this call made in Notion** and **Also delete what this
+  call made in HubSpot**, off by default; with the box off the sheet says "These stay in Notion." (or HubSpot). Contacts
+  may be linked to other calls and deals: delete them only if they were made by mistake. A HubSpot task, note or
+  contact changed in HubSpot since Pacenote wrote it is not deleted: its row fails with Open in HubSpot. Never deleted
+  here: HubSpot companies, leads, deal changes and the logged email, a Meeting you picked, Notion tasks made from your
+  commitments, and the recording and transcript in Google Drive.
+- **When the call is busy.** During a live call, while its meeting notes are made, or while its Notion page, a sync
+  or a HubSpot update of it is running, the sheet says "This call is still being written (...). Try again in a
+  minute." and deletes nothing.
+- **Result.** One row per place and per item: Deleted, Already gone, Failed with the reason, or Not run. Places in
+  Notion, HubSpot and on the server go first, the files on this Mac last, and one failure does not stop the rest.
+  **Retry** runs only what failed (also when the files are already in the Trash); **Stop retrying** gives up on the
+  rest; **Done** closes. A Notion page Pacenote can no longer open is Failed, not Already gone, because it may only
+  have lost access to it.
+- **Trash and Put Back.** The files stay in the Trash until you empty it. On a disk with no Trash the row fails and
+  nothing is erased instead. Putting the files back from the Trash does not bring the call back: it stays out of the
+  lists, search, project memory, sync and both integrations. Notion and HubSpot may keep what was deleted in their own
+  trash for a while.
+- **Not sent again.** Pacenote remembers on this Mac which places a call was deleted from and never writes it there
+  again by itself: no new Notion page, HubSpot activity, server copy or Drive upload, and no new decision or risk pages,
+  tasks or contacts when you deleted those. After the files are deleted, nothing of that call is sent anywhere by
+  itself. When you start such a write by hand, Pacenote first asks "This call was deleted from Notion on (date). Send
+  it again?"; only **Send again** lets that one place get the call again.
+- **Your data.** Deleting sends Notion, HubSpot and the Pacenote server only the ids of what is deleted, never the
+  transcript. The list of deleted calls (`deleted-calls.json`: the call's key, which holds its date and a short form
+  of its title, the places, the dates and the remote ids) is kept for good, so the call is never sent again. The list
+  of deletions to retry (`delete-journal.json`: the ids, the call's title and the names of the items made from it) is
+  cleared when nothing is left to retry. Both stay in the app's folder on this Mac and are never sent; logs name a
+  call by a short tag, never by its title. See [PRIVACY](../../PRIVACY.md).
 
 ### 14.2 After the call: the meeting page in Notion
 

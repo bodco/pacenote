@@ -33,7 +33,7 @@ func callDeleteServerPlacePB6() async {
         var me: PacenoteServer.Me?
         func io(abandoned: @escaping () -> Bool = { false }) -> CallDeleteServer.IO {
             CallDeleteServer.IO(
-                claim: { self.lock.withLock { () -> Bool in if self.busy { return false }; self.claimed += 1; return true } },
+                claimCall: { self.lock.withLock { () -> Bool in if self.busy { return false }; self.claimed += 1; return true } },
                 release: { self.lock.withLock { self.released += 1 } },
                 me: { self.lock.withLock { self.me } },
                 send: { path in self.lock.withLock { () -> (Int, String) in self.sent.append("DELETE " + path); return (self.status, self.problem) } },
@@ -232,7 +232,7 @@ func callDeleteServerPlaceAppPB6() {
     let copy = body("func deleteServerCopy(callID: String, orgID: String, statePath: String")
     expect(copy.contains("CallDeleteServer.run(callID: callID, orgID: orgID, userID: userID, statePath: statePath"),
            "PB-6 T7c: deleteServerCopy runs the one server operation")
-    expect(copy.contains("claim: { await self.claimDelete(t) }") && !copy.contains("return nil"),
+    expect(copy.contains("claimCall: { await self.claimDelete(t) }") && !copy.contains("return nil"),
            "PB-6 T7c: deleteServerCopy claims the call on the sync's running set and never returns a quiet nil")
     let claim = body("private func claimDelete(_ t: String) -> Bool")
     expect(claim.contains("guard !running.contains(t) else { return false }") && claim.contains("running.insert(t)") && !claim.contains("await"),
@@ -257,6 +257,11 @@ func callDeleteServerPlaceAppPB6() {
     func label(_ d: MainThreadCallGraph.Decl) -> String { (d.owner.isEmpty ? "" : d.owner + ".") + d.name }
     for name in ["CallDeleteServerStep.run", "CallDeleteServer.run"] {
         expect(decls.contains { label($0) == name && !$0.nested }, "PB-6 T7c: the guard indexes \(name)")
+    }
+    // fix round 2: `io.x(` has an unknown receiver, so the guard resolves it to every function named x; the IO members
+    // that pass that filter must name no function of the app (`claim` matched NotionAuth.claim, a false path)
+    for member in ["claimCall", "release", "abandoned"] {
+        expect(!decls.contains { $0.name == member }, "PB-6 T7c: no function of the app is named \(member) (the IO member would alias it)")
     }
     for h in MainThreadCallGraph.hits(sources: tree, roots: ["CallDeleteServerStep.run", "CallDeleteServer.run"]) {
         expect(false, "PB-6 T7c: \(h.root) touches the file system on the main thread: \(h.path)")
