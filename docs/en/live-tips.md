@@ -2214,7 +2214,7 @@ associated with the matched contacts, the company and the open deal. No transcri
 call's own id with the call, so applying again, or the Auto switch, updates the same HubSpot Call instead of adding a
 second one. A Call is never logged to a guess: when the call's event has no guests, or no guest email matches a HubSpot
 contact (and there is no company or deal either), nothing is sent. The call page then shows a HubSpot line that says
-why (no guests, or no match) with Pick contact or company: search HubSpot by name, email or company, choose one record,
+why (no guests, no match, or only that there is no contact yet when the calendar event is no longer loaded) with Pick contact or company: search HubSpot by name, email or company, choose one record,
 and the Call is logged to exactly that record. Auto tells you with a notice when it finds nothing to log to.
 One rare case still makes a second Call: HubSpot creates the Call but its answer is lost, and you apply
 again before HubSpot's search shows the new Call; the Call text carries `Pacenote call id`, so a search in HubSpot

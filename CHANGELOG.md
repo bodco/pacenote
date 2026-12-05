@@ -9,7 +9,9 @@ Pacenote. Earlier versions are described in the commit messages and in
   whose guests match no HubSpot contact, used to log nothing and say nothing. Pacenote now never logs such a call to
   a guess (no contact, company or deal means no HubSpot Call). The call page shows a HubSpot line that says why (no
   guests, or no guest matches) and Pick contact or company: search HubSpot (read only), choose a record, and the Call
-  is logged to exactly that record. Auto shows a notice when it has nothing to log to. English and Ukrainian texts;
+  is logged to exactly that record. Auto shows a notice when it has nothing to log to, and Apply in Update HubSpot says
+  the same instead of leaving a failed line to retry. When the calendar event is no longer loaded, the line does not
+  claim the event had no guests. English and Ukrainian texts;
   docs EN and UK (section on the call in HubSpot). Checked with `swift run CoreChecks` (`crmPicker`); the call page
   line itself is a SwiftUI view not checked here.
 

@@ -16,6 +16,20 @@ public enum CRMTargetGap {
         return has ? nil : (guests == 0 ? .noGuests : .noMatch)
     }
 
+    /// How many guests the call's calendar event has (the PM left out), or nil when that is not known: no saved
+    /// occurrence, or the event is not among the loaded calendar events (outside the calendar window, or not loaded yet).
+    /// An event that is not found never counts as "no guests".
+    public static func guests(occurrence: String, event: (names: [String], emails: [String])?) -> Int? {
+        guard !occurrence.isEmpty, let event else { return nil }
+        return CRMPeople.participants(names: event.names, emails: event.emails).count
+    }
+
+    /// The write was refused because the call has no target (nothing was sent): the picker, not Retry, is the way on.
+    public static func isGap(_ error: Error) -> Bool {
+        guard let e = error as? CRMError else { return false }
+        return e.code == noTargetCode && e.scope == "target"
+    }
+
     public static func error() -> CRMError {
         CRMError(code: noTargetCode, message: "No HubSpot contact, company or deal is chosen for this call. Pick one on the call page.", scope: "target")
     }

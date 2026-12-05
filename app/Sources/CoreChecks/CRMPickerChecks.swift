@@ -51,6 +51,19 @@ func crmPicker() async {
     do { _ = try await CRMCallDeal.write(log, connector: hs, queue: CRMCallQueue(), fallback: (CRMCallTarget(portalId: "500", callKey: key), ""),
                                          load: { nil }, save: { _, _ in }, requireTarget: true) } catch { err2 = error as? CRMError }
     expect(err2?.code == CRMTargetGap.noTargetCode && t.calls.calls.isEmpty && t.calls.log.isEmpty, "picker: the deal-aware write refuses it too")
+    // fix round 1: an event that is not among the loaded calendar events is "not known", never "no guests"
+    expect(CRMTargetGap.guests(occurrence: "ev1", event: nil) == nil
+           && CRMTargetGap.reason(targets: [], guests: CRMTargetGap.guests(occurrence: "ev1", event: nil)) == .unknown,
+           "picker: an event outside the calendar window is not reported as having no guests")
+    expect(CRMTargetGap.guests(occurrence: "", event: (["Mike Brown"], ["mike@northwind.example"])) == nil, "picker: no saved occurrence: guests not known")
+    expect(CRMTargetGap.guests(occurrence: "ev1", event: ([], [])) == 0
+           && CRMTargetGap.reason(targets: [], guests: CRMTargetGap.guests(occurrence: "ev1", event: ([], []))) == .noGuests,
+           "picker: a found event with no invitees is the no-guests reason")
+    expect(CRMTargetGap.guests(occurrence: "ev1", event: (["Mike Brown", "Emily Clark"], ["mike@northwind.example", "emily@northwind.example"])) == 2
+           && CRMTargetGap.reason(targets: [], guests: 2) == .noMatch, "picker: a found event with guests is the no-match reason")
+    // the Apply window and the Call send() treat the refusal the same way (no failed line, no Retry)
+    expect(CRMTargetGap.isGap(CRMTargetGap.error()) && !CRMTargetGap.isGap(CRMError(code: CRMTargetGap.noTargetCode, message: "x"))
+           && !CRMTargetGap.isGap(CRMError(code: CRMPortal.mismatchCode, message: "x", scope: "portal")), "picker: only the target refusal is the gap")
     expect(CRMTargetGap.reason(targets: [], guests: nil) == .unknown && CRMTargetGap.reason(targets: [CRMRef("companies", "C9")], guests: nil) == nil,
            "picker: guests not known gives the neutral reason")
 

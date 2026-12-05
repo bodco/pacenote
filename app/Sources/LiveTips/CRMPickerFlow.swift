@@ -7,14 +7,17 @@ import LiveTipsCore
 enum CRMPickerFlow {
     /// Why the call has no HubSpot target, or nil (not connected, no CRM use of this call, or it has a target).
     /// Shown only when the PM uses HubSpot for this call: its link file exists (Refresh ran) or Auto logging is on.
-    @MainActor static func gap(file: String) -> CRMTargetGap.Reason? {
+    /// `events`: the calendar events to look the call's event up in (the publisher's new value when the calendar reloads).
+    @MainActor static func gap(file: String, events: [CalendarService.CalEvent]? = nil) -> CRMTargetGap.Reason? {
         guard CRMService.shared.connected else { return nil }
         let base = file.hasSuffix(".md") ? String(file.dropLast(3)) : file
         let link = CRMLink.load(base: base)
         guard link != nil || SettingsWindow.model.config.crm.autoWrites(.calls) else { return nil }
         let l = link ?? CRMLink()
-        return CRMTargetGap.reason(targets: CRMCallLogger.refs(l) + l.contactIds.map { CRMRef("contacts", $0) },
-                                   guests: l.occurrence.isEmpty ? nil : CRMPeopleFlow.participants(file: file, link: l).count)
+        // an event outside the loaded calendar window (or a calendar not loaded yet) is "not known", never "no guests"
+        let ev = l.occurrence.isEmpty ? nil : (events ?? CalendarService.shared.events).first(where: { ([$0.id] + $0.copies).contains(l.occurrence) })
+        return CRMTargetGap.reason(targets: CRMCallLogger.refs(l),
+                                   guests: CRMTargetGap.guests(occurrence: l.occurrence, event: ev.map { ($0.attendees, $0.emails) }))
     }
 
     /// Stores the picked record in the call's link (a link of another portal is not kept) and logs the Call.
@@ -59,18 +62,25 @@ struct CRMNoTargetLine: View {
     @Environment(\.pnTheme) private var t
 
     var body: some View {
-        Group {
+        // a container that always exists, so the task runs even while there is nothing to show
+        VStack(alignment: .leading, spacing: 8) {
             if let r = reason {
-                VStack(alignment: .leading, spacing: 8) {
-                    PageStatusLine(key: "HubSpot", kind: .notReady, value: L(r == .noGuests ? "crm.pick.noGuests" : r == .noMatch ? "crm.pick.noMatch" : "crm.pick.unknown")) {
-                        Button(L(open ? "crm.pick.hide" : "crm.pick.button")) { open.toggle() }.buttonStyle(.pnRow)
-                    }
-                    if open { picker }
-                    if !status.isEmpty { Text(status).font(t.homeText(13)).foregroundStyle(PN.C.text3) }
+                PageStatusLine(key: "HubSpot", kind: .notReady, value: L(r == .noGuests ? "crm.pick.noGuests" : r == .noMatch ? "crm.pick.noMatch" : "crm.pick.unknown")) {
+                    Button(L(open ? "crm.pick.hide" : "crm.pick.button")) { open.toggle() }.buttonStyle(.pnRow)
                 }
+                if open { picker }
             }
+            // also after a successful pick, when the reason is gone ("Logged to HubSpot.")
+            if !status.isEmpty { Text(status).font(t.homeText(13)).foregroundStyle(PN.C.text3) }
         }
-        .task(id: file) { reason = CRMPickerFlow.gap(file: file) }
+        .task(id: file) {
+            // another call's page: nothing of the previous call's picker stays
+            status = ""; open = false; query = ""; contacts = []; companies = []
+            reason = CRMPickerFlow.gap(file: file)
+        }
+        // the calendar loads (or reloads) after the page opened: the guests may be known now (@Published sends the new
+        // array before the property changes, so it is passed in)
+        .onReceive(CalendarService.shared.$events.dropFirst()) { evs in if !busy { reason = CRMPickerFlow.gap(file: file, events: evs) } }
     }
 
     private var picker: some View {
