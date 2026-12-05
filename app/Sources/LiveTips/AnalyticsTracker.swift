@@ -309,7 +309,6 @@ final class AnalyticsTracker {
     private(set) var callOrg: String?
     private var callEndedAt = Date.distantPast
     private var callCounts = (tips: 0, rated: 0)
-    private var callAsks = CallAsks()          // PB-177: the questions put to the PM, counted as the quality file does
     private var seenTips = Set<String>()      // review 17.11: a reopened tips window reads the file from the start again
     private(set) var callProvider = "none"     // S5: the live route's provider, for tip_shown, first_tip and answer_tip
 
@@ -327,7 +326,7 @@ final class AnalyticsTracker {
         // PB-164 (fix round 8): the registry and the settings as decoded (no file read on the main thread)
         let proj = dir.isEmpty ? nil : ProjectRegistryStore.shared.registry.projects.first { $0.root == dir }
         callOrg = Self.orgFor(project: proj)
-        callCounts = (0, 0); callAsks = CallAsks(); seenTips = []; callProvider = Analytics.provider(route: tipsRoute)
+        callCounts = (0, 0); seenTips = []; callProvider = Analytics.provider(route: tipsRoute)
         let rec = AppConfigStore.shared.config.recording.auto
         var p: [String: Any] = ["type": Analytics.callType(request["call_type"] as? String),
                                 "sales": ((request["sales"] as? [String: Any])?["enabled"] as? Bool) ?? false,
@@ -343,19 +342,23 @@ final class AnalyticsTracker {
     /// seen (part 1 tips replayed from the tips file are not counted again), the call's organization stays.
     func callResumed(n: Int?, gapMin: Int, reason: String) {
         guard let p = Analytics.callResumed(n: n, gapMin: gapMin, reason: reason) else { return }
-        callCounts = (0, 0)       // PB-177: callAsks stays (whole call, as call_quality counts it; its dedup absorbs a replay)
+        callCounts = (0, 0)
         track("call_resumed", p, o: callOrg)
         begin("first_tip")
     }
 
-    func callEnded(minutes: Int, recorded: Bool, lines: Int? = nil, stopMs: Int? = nil, brief: String? = nil, resumed: Int = 0) {
-        var p: [String: Any] = ["minutes": min(max(minutes, 0), 1440), "tips": callCounts.tips, "rated": callCounts.rated,
-                                "asks": callAsks.count, "recorded": recorded]
-        if let b = brief { p["brief"] = b }                                  // PB-89: none, chosen, auto, late
-        if let l = lines { p["lines"] = min(max(l, 0), 100_000) }            // 0.24.1 (F7): 0 = nothing was recorded
-        if let s = stopMs { p["stop_ms"] = min(max(s, 0), 3_600_000) }
-        p = Analytics.callEndedResumed(p, resumed: resumed)                  // PB-130: parts 2 and later
-        track("call_ended", p, o: callOrg)
+    /// PB-177: `tipsFile` = the call's tips file (the one quality.py reads); its asks are counted off the main thread,
+    /// with the counters and the organization taken now (an Up next start may reset them before the event goes). On a
+    /// continued call `asks` is the whole call's (as call_quality has it); minutes, tips and rated are this part's.
+    func callEnded(minutes: Int, recorded: Bool, lines: Int? = nil, stopMs: Int? = nil, brief: String? = nil, resumed: Int = 0,
+                   tipsFile: String?) {
+        let counts = callCounts, org = callOrg
+        DispatchQueue.global(qos: .utility).async {
+            let asks = tipsFile.map { CallAsks.count(tipsFile: $0) } ?? 0
+            let p = Analytics.callEnded(minutes: minutes, tips: counts.tips, rated: counts.rated, asks: asks, recorded: recorded,
+                                        lines: lines, stopMs: stopMs, brief: brief, resumed: resumed)
+            AnalyticsTracker.onMain { AnalyticsTracker.shared.track("call_ended", p, o: org) }
+        }
         timers["first_tip|"] = nil; timers["answer_tip|"] = nil
         callEndedAt = Date()          // the organization stays for the call's late events (orgFor), until the next call
     }
@@ -422,7 +425,6 @@ final class AnalyticsTracker {
     /// resets); each card once, by its uid.
     static let notCards: Set<String> = ["retract", "context_reset", "notice"]
     func tipLine(_ d: [String: Any]) {
-        callAsks.add(row: d)                   // PB-177: situation rows carry no uid, so before the card guard
         guard let raw = d["kind"] as? String, let uid = Analytics.shownTipUid(d) else { return }
         let kind = Analytics.snake(raw)
         guard (Analytics.catalog.values["tip_shown.kind"] ?? []).contains(kind), !Self.notCards.contains(kind),

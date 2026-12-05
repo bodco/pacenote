@@ -23,8 +23,8 @@ What each number covers (the notes that rules/quality.yaml > local leaves to thi
 - Adoption reads the inbox (ratings, the last per card) and .actions.jsonl (hide and pin, written by the tips window:
   a short hash of every card id, never the text).
 - asks are questions to the PM, from the situation rows (asks_open and asks_muted from the last one, as the call
-  page). typed is the PM's own typed questions (call_ended.asks): the inbox lines the engine takes as an ask or a
-  find, without the app's "refresh context", the old "off topic" and Shorter, which is counted as shorter
+  page; call_ended.asks is the same count, PB-177). typed is the PM's own typed questions (the ask_typed events):
+  the inbox lines the engine takes as an ask or a find, without the app's "refresh context", the old "off topic" and Shorter, which is counted as shorter
   (request_kind, checked against live.py).
 - With --write it merges format_version, rules_version, app_version, call and local into the quality file; the
   sections other steps own (eligibility, judge, sent) are kept as they are. It writes no eligibility, so main's
@@ -226,7 +226,7 @@ def request_kind(text: str) -> str:
     """What one inbox text line is, by the rules of live.handle_request (the engine) plus the window's Shorter:
     sos (HELP NOW), refresh (the app or the window reloads the context), off_topic (the old Not this topic button,
     nothing for the engine), shorter, typed (a question the PM typed: an ask or a find, what the window's ask action
-    writes and call_ended.asks counts), or "" for a line the engine drops. tests/test_quality_pb91.py checks it
+    writes and ask_typed counts), or "" for a line the engine drops. tests/test_quality_pb91.py checks it
     against live.handle_request."""
     low = str(text or "").strip().lower()
     if not low or (low.startswith("find:") and not low[5:].strip()):

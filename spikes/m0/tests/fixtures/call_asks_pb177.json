@@ -1,0 +1,11 @@
+{
+ "_note": "PB-177: lines of a tips file. call_ended.asks (CallAsks.count, CoreChecks callAsksPB177) and call_quality.asks (quality.asks over report.jl) must both give `asks`. The tips window never saw these lines; the last line is half written.",
+ "lines": [
+  "{\"kind\": \"situation\", \"asks\": [{\"what\": \"Confirm the release date\", \"type\": \"question\"}, {\"what\": \"Share  the agenda\", \"type\": \"request\"}, {\"what\": \"Your update\", \"type\": \"update\"}]}",
+  "{\"kind\": \"tip\", \"uid\": \"t1\", \"text\": \"Mike asked about the release date\", \"asks\": [{\"what\": \"x\"}]}",
+  "{\"kind\": \"situation\", \"asks\": [{\"what\": \"confirm the release   date\", \"type\": \"question\", \"unheard\": true}, {\"what\": \"Who signs off, Emily?\", \"type\": \"question\"}]}",
+  "{\"kind\": \"situation\", \"asks\": [{\"what\": \"Confirm the release date\", \"type\": \"question\"}, {\"what\": \"   \", \"type\": \"question\"}]}",
+  "{\"kind\": \"situation\", \"asks\": [{\"what\": \"Half written"
+ ],
+ "asks": 3
+}
