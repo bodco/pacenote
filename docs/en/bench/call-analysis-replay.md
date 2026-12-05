@@ -57,6 +57,9 @@ Defaults: the analysis on `api:claude-sonnet-5-5` (the app's model), judges `api
 The dry run of the 12 calls plans 48 requests with a worst case of $1.71, and $3.42 with `--repeat 2`. The key comes from the environment as for any
 run of the core (`CLAUDE_API`, `OPENAI_API_KEY`), never from a file in the repo.
 
+Exit code: 0 for a dry run or a live run that meets the bar, 1 for a live run that does not (stopped, or a check
+failed), 2 when the run is refused before any request.
+
 ## State (05.12)
 
 - 12 synthetic calls, 2 per preset (Sales with the General and SPICED methods), 7 in English and 5 in Ukrainian,

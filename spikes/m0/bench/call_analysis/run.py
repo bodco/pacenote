@@ -574,7 +574,7 @@ def main(argv=None):
         return 0 if res["state"] == "dry_run" else 2
     print(table(res))
     print(save(res, a.tag).relative_to(HERE))
-    return 0
+    return 0 if res["bar"]["met"] else 1                         # a gate can read the outcome from the exit code
 
 
 if __name__ == "__main__":

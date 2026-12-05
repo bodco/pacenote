@@ -98,9 +98,10 @@ def answers_by_call(calls, **kw):
 
 # --- synthetic only ----------------------------------------------------------------------------------------------------
 
-def test_twelve_synthetic_calls_two_per_preset_with_a_full_draft_key(bench, calls):
+def test_twelve_synthetic_calls_two_per_preset_with_a_full_key(bench, calls):
     key = bench.load_key()
-    assert key["status"] == "draft"                          # never approved by an agent
+    # an agent never approves the key (a process rule); Bohdan's approval must not turn this test red
+    assert key["status"] in ("draft", "approved")
     assert len(calls) == 12 and len({c["id"] for c in calls}) == 12
     assert {p: sum(1 for c in calls if c["preset"] == p) for p in bench.PRESETS} == {p: 2 for p in bench.PRESETS}
     assert sorted(c["method"] for c in calls if c["preset"] == "sales") == ["general", "spiced"]
@@ -302,9 +303,36 @@ def test_an_answer_from_another_route_or_model_stops_the_run(bench, calls):
 # --- judge harness and the bar -----------------------------------------------------------------------------------------
 
 def run_live(bench, calls, analysis, judge=None, **kw):
+    """A live run on stubs against a draft key, whatever status key.yaml has in the repo at the moment."""
     pv, s = providers(analysis, judge)
+    kw.setdefault("key_status", "draft")
     res = bench.run(calls, ANALYZER, JUDGES, providers=pv, max_usd=5.0, live=True, **kw)
     return res, s
+
+
+def test_the_checks_do_not_read_the_repos_key_status(bench, calls, monkeypatch):
+    """Bohdan setting `status: approved` in key.yaml must not turn the bench's own tests red."""
+    approved = {**bench.load_key(), "status": "approved"}
+    monkeypatch.setattr(bench, "load_key", lambda: approved)
+    test_twelve_synthetic_calls_two_per_preset_with_a_full_key(bench, calls)
+    test_answers_that_match_the_key_pass_every_quality_check(bench, calls)
+    res, _ = run_live(bench, calls, answers_by_call(calls))
+    assert res["key_status"] == "draft" and res["bar"]["checks"]["key_approved"] is False
+    res, _ = run_live(bench, calls, answers_by_call(calls), key_status="approved")
+    assert res["bar"]["met"] is True
+
+
+def test_the_exit_code_is_zero_only_when_the_bar_is_met(bench, calls, monkeypatch):
+    KEY = bench.load_key()
+    pv, s = providers(answers_by_call(calls))
+    monkeypatch.setattr(bench, "bench_provider", lambda spec: s)
+    monkeypatch.setattr(bench, "save", lambda res, tag="": bench.HERE / "results" / "x.json")
+    for status, code in (("draft", 1), ("approved", 0)):
+        monkeypatch.setattr(bench, "load_key", lambda st=status: {**KEY, "status": st})
+        assert bench.main(["--live", "--max-usd", "5"]) == code, status
+    monkeypatch.setattr(bench, "load_key", lambda: {**KEY, "status": "approved"})
+    assert bench.main([]) == 0                                    # the dry run sends nothing and is not a failure
+    assert bench.main(["--live", "--max-usd", "0.01"]) == 2       # refused over the cap
 
 
 def test_answers_that_match_the_key_pass_every_quality_check(bench, calls):
