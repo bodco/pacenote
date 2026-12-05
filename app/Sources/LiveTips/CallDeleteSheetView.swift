@@ -163,10 +163,13 @@ struct CallDeleteSheetView: View {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(deleteText(i.type)).font(PN.Font.caption.weight(.semibold)).foregroundStyle(PN.C.text2)
                 let name = CallDeleteResultView.itemName(i.name, at: i.at)
-                if let u = URL(string: i.url), !i.url.isEmpty {
+                if i.open == nil, let u = URL(string: i.url), !i.url.isEmpty {
                     Button(name) { NSWorkspace.shared.open(u) }.buttonStyle(.link).font(PN.Font.caption).lineLimit(1)
                 } else {
                     Text(name).font(PN.Font.caption).foregroundStyle(i.enabled ? PN.C.text : PN.C.text3).lineLimit(1)
+                }
+                if let o = i.open, let u = URL(string: i.url) {
+                    Button(deleteText(o)) { NSWorkspace.shared.open(u) }.buttonStyle(.link).font(PN.Font.caption)
                 }
             }
             if let w = i.why {
@@ -197,7 +200,14 @@ struct CallDeleteResultView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             line(deleteText(r.label), r.state, bold: true)
                             ForEach(Array(r.items.enumerated()), id: \.offset) { _, i in
-                                line(deleteText(i.type) + " · " + Self.itemName(i.name, at: i.at), i.state, bold: false).padding(.leading, 22)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    line(deleteText(i.type) + " · " + Self.itemName(i.name, at: i.at), i.state, bold: false)
+                                    if let o = i.open, let u = URL(string: i.url) {
+                                        Button(deleteText(o)) { NSWorkspace.shared.open(u) }.buttonStyle(.link).font(PN.Font.caption)
+                                            .padding(.leading, 24)
+                                    }
+                                }
+                                .padding(.leading, 22)
                             }
                         }
                     }

@@ -78,6 +78,8 @@ public struct DeleteFacts: Equatable {
     public var hubspotLog: [CRMSyncEntry]? = []
     /// The portal of the connected HubSpot key (`CRMPortal`), "" when not connected or not known.
     public var hubspotPortal = ""
+    /// That portal's data region (HubSpot's `dataHostingLocation`), for the Open in HubSpot links; "" when not known.
+    public var hubspotRegion = ""
     public init() {}
 }
 

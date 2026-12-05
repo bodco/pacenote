@@ -31,6 +31,9 @@ final class CallDeleteFlow: ObservableObject {
 
     init(file: String) { self.file = file }
 
+    /// A run or a Retry of this flow is going (its result is still coming).
+    var isRunning: Bool { if case .result(_, true) = phase { return true }; return false }
+
     /// A flow that shows a fixed phase (the shot harness); it never loads or runs.
     init(file: String, shot: Phase) { self.file = file; phase = shot }
 
@@ -39,7 +42,7 @@ final class CallDeleteFlow: ObservableObject {
     func loadSheet() {
         let file = file
         let record = CallHistory.shared.records.first { $0.file == file }
-        if let b = busyText() { phase = .refused(b); return }
+        if let b = busyText(crmKey: "") { phase = .refused(b); return }
         let title = record?.title ?? CallPageView.title(file)
         let notionURL = record?.notionURL ?? ""
         let pageID = record?.notionPageID, created = record?.notionCreated
@@ -54,23 +57,29 @@ final class CallDeleteFlow: ObservableObject {
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     if let e = disk.pending { self.phase = .result(CallDeleteResult(e), running: false); return }
+                    // the HubSpot call key is known only now (.crm.json): a CRM write of this call refuses too
+                    if let b = self.busyText(crmKey: disk.link?.callKey ?? "") { self.phase = .refused(b); return }
                     Task { @MainActor in
-                        let portal = hubspotConnected && disk.needsPortal ? await Self.hubspotPortalNow() : ""
+                        var portal: (id: String, region: String) = ("", "")
+                        if hubspotConnected && disk.needsPortal { portal = await Self.hubspotPortalNow() }
                         self.build(title: title, notionURL: notionURL, pageID: pageID, created: created, notionConnected: notionConnected,
-                                   hubspotConnected: hubspotConnected, portal: portal, me: me, disk: disk)
+                                   hubspotConnected: hubspotConnected, portal: portal.id, region: portal.region, me: me, disk: disk)
                     }
                 }
             }
         }
     }
 
-    /// 4.3 step 1: the call is live, its notes are in work, its Notion page is being written or filled, or it syncs.
+    /// 4.3 step 1: the call is live, its notes are in work, its Notion page is being written or filled, it syncs, or a
+    /// HubSpot write of it is waiting or running (`crmKey`: the HubSpot call key of `.crm.json`, the `CRMCallQueue`
+    /// turn of Auto, Apply, Relink, people and timeline; or the HubSpot tasks after the call).
     /// Asked when the sheet opens and again right before a run or a Retry starts. In the PM's words, nil when free.
-    func busyText() -> String? {
+    func busyText(crmKey: String) -> String? {
         let notesBusy = CallEngine.notesInWork.contains(CallNotes.path(file))
         let notionBusy = CallEngine.notionWrites.contains(file) || CallEngine.notionFills.contains(file)
+        let crmBusy = CRMCallQueue.shared.isBusy(crmKey) || CRMCallLogger.isWriting(file: file) || HubSpotTasks.afterCallRunning.contains(file)
         guard let b = CallDeleteSheet.busy(live: CallReassignService.shared.isLive(file), notes: notesBusy, notion: notionBusy,
-                                           sync: CallSyncService.shared.running.contains(file)) else { return nil }
+                                           sync: CallSyncService.shared.running.contains(file), crm: crmBusy) else { return nil }
         return L(b.key, ["what": L(b.args["what"] ?? "")])
     }
 
@@ -109,14 +118,17 @@ final class CallDeleteFlow: ObservableObject {
         return d
     }
 
-    /// The portal of the connected HubSpot key, "" when it cannot be read (the rows then say so).
-    nonisolated static func hubspotPortalNow() async -> String {
-        guard let hs = await MainActor.run(body: { CRMService.shared.connector() as? HubSpotConnector }) else { return "" }
-        return (try? await hs.portalId()) ?? ""
+    /// The portal of the connected HubSpot key, "" when it cannot be read (the rows then say so), and its data region
+    /// for the Open in HubSpot links ("" when not known: the default host).
+    nonisolated static func hubspotPortalNow() async -> (id: String, region: String) {
+        guard let hs = await MainActor.run(body: { CRMService.shared.connector() as? HubSpotConnector }) else { return ("", "") }
+        guard let id = try? await hs.portalId(), !id.isEmpty else { return ("", "") }
+        let region = (try? await hs.portal())?.region ?? ""
+        return (id, region)
     }
 
     private func build(title: String, notionURL: String, pageID: String?, created: Bool?, notionConnected: Bool,
-                       hubspotConnected: Bool, portal: String, me: PacenoteServer.Me?, disk d: Disk) {
+                       hubspotConnected: Bool, portal: String, region: String, me: PacenoteServer.Me?, disk d: Disk) {
         var f = DeleteFacts()
         f.recordExists = CallHistory.shared.records.contains { CallDeleteLocal.key($0.file) == d.key }
         f.localFiles = d.local.count
@@ -128,6 +140,7 @@ final class CallDeleteFlow: ObservableObject {
         f.hubspotLogged = CallDeleteSheet.hubspotLogged(callId: f.hubspotCallID, log: d.log)
         f.hubspotConnected = hubspotConnected
         f.hubspotPortal = portal
+        f.hubspotRegion = region
         f.hubspotPortalOK = CRMPortal.matches(link: d.link?.portalId ?? "", current: portal)
         f.serverState = d.state
         f.me = me
@@ -154,7 +167,7 @@ final class CallDeleteFlow: ObservableObject {
     /// The red Delete button: the journal entry, then the runner on the delete queue.
     func startDelete() {
         guard case .sheet(let s) = phase, let e = s.entry(callKey: callKey, project: project, ids: ids) else { return }
-        if let b = busyText() { phase = .refused(b); return }       // nothing written yet
+        if let b = busyText(crmKey: e.ids.hubspotCallKey) { phase = .refused(b); return }       // nothing written yet
         AppLog.app("delete: started places=\(e.plan.map(\.rawValue).joined(separator: ",")) extras=\(e.extras.map(\.rawValue).joined(separator: ",")) call=\(AppLog.stem(file))")
         phase = .result(CallDeleteResult(e), running: true)
         CallDeleteRunner.start(e, dir: AppPaths.support, executor: LiveDeleteExecutor()) { [weak self] out in
@@ -165,7 +178,7 @@ final class CallDeleteFlow: ObservableObject {
     /// Retry: every failed row and item of the entry, with the journal's ids.
     func retryDelete() {
         guard case .result(let r, false) = phase else { return }
-        if let b = busyText() { NoticeCenter.shared.post(b, level: .error); return }    // the entry stays for a later Retry
+        if let b = busyText(crmKey: r.entry.ids.hubspotCallKey) { NoticeCenter.shared.post(b, level: .error); return }    // the entry stays for a later Retry
         phase = .result(r, running: true)
         CallDeleteRunner.retry(entryID: r.entry.id, dir: AppPaths.support, executor: LiveDeleteExecutor()) { [weak self] out in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.finished(out, entry: r.entry) } }
@@ -243,9 +256,16 @@ final class LiveDeleteExecutor: DeleteStepExecutor {
 enum DeleteCallPanel {
     static var window: NSWindow?
 
+    /// Flows whose run is still going: opening "Delete call…" again for that call shows the same run (no Retry on an
+    /// entry that is still running).
+    static var live: [String: CallDeleteFlow] = [:]
+
     static func show(file: String) {
         window?.close()
-        let flow = CallDeleteFlow(file: file)
+        live = live.filter { $0.value.isRunning }
+        let running = live[file]
+        let flow = running ?? CallDeleteFlow(file: file)
+        live[file] = flow
         let w = NSWindow(contentViewController: NSHostingController(rootView: Localized { CallDeleteView(flow: flow) }))
         w.styleMask = [.titled, .closable]
         w.title = L("call.delete.title")
@@ -256,6 +276,6 @@ enum DeleteCallPanel {
         window = w
         w.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        flow.loadSheet()
+        if running == nil { flow.loadSheet() }
     }
 }

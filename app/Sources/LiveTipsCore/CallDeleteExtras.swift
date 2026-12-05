@@ -99,7 +99,9 @@ extension CallDelete {
     /// `ok` and not `undone`, of `hubspotExtraTypes` only. Only the create line's own `undone` counts: an `undo` line
     /// can belong to a later update of the same object (the object is still there). Updates (a deal, a contact's
     /// fields, a Meeting the PM picked) are never listed: Pacenote did not make that object.
-    public static func hubspotExtras(_ log: [CRMSyncEntry]) -> [DeleteExtra] {
+    /// Each item carries its page in HubSpot (`hubspotURL`), built from the item's own portal; `region` is the data
+    /// region of `connected` (the connected portal) and is used only for items of that portal.
+    public static func hubspotExtras(_ log: [CRMSyncEntry], connected: String = "", region: String = "") -> [DeleteExtra] {
         func key(_ e: CRMSyncEntry) -> String { e.object + "/" + e.hubspotId }
         var latest: [String: CRMSyncEntry] = [:], order: [String] = []
         for e in log where hubspotExtraTypes.contains(e.object) && e.action == "create" && e.ok {
@@ -108,9 +110,22 @@ extension CallDelete {
         }
         return order.compactMap { k -> DeleteExtra? in
             guard let e = latest[k], !e.undone else { return nil }
+            let url = hubspotURL(type: e.object, portal: e.portal, region: e.portal == connected ? region : "", id: e.hubspotId)
             return DeleteExtra(system: .hubspot, type: e.object, id: e.hubspotId, name: e.object == "notes" ? "" : e.label,
-                               portal: e.portal, revision: e.revision, at: e.at)
+                               url: url, portal: e.portal, revision: e.revision, at: e.at)
         }
+    }
+
+    /// PB-6 T10a fix round 2 (spec 4.1, 4.2, 4.4): the page of a HubSpot item, for Open in HubSpot. Tasks use the task
+    /// view (`CRMTasks.url`); contacts, notes and meetings their record page (object types 0-1, 0-46, 0-47). The EU
+    /// data region has its own app host. "" with no portal or id. The note and meeting pages are NOT VERIFIED on a
+    /// test portal (QA).
+    public static func hubspotURL(type: String, portal: String, region: String, id: String) -> String {
+        guard !portal.isEmpty, !id.isEmpty else { return "" }
+        if type == "tasks" { return CRMTasks.url(portal: portal, region: region, id: id) }
+        guard let object = ["contacts": "0-1", "notes": "0-46", "meetings": "0-47"][type] else { return "" }
+        let host = region.lowercased().hasPrefix("eu") ? "app-eu1.hubspot.com" : "app.hubspot.com"
+        return "https://\(host)/contacts/\(portal)/record/\(object)/\(id)"
     }
 
     /// The "Made from this call" groups, Notion then HubSpot, each only when it has something to show.
@@ -133,7 +148,7 @@ extension CallDelete {
             out.append(DeleteExtrasGroup(system: .hubspot, items: [], why: .extrasLogUnreadable))
             return out
         }
-        let found = hubspotExtras(log)
+        let found = hubspotExtras(log, connected: f.hubspotPortal, region: f.hubspotRegion)
         if !found.isEmpty {
             let items = found.map { x -> DeleteExtra in
                 var x = x

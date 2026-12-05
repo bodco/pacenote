@@ -130,8 +130,11 @@ public enum CRMUndo {
 public actor CRMCallQueue {
     public static let shared = CRMCallQueue()
     private var tails: [String: Task<Void, Never>] = [:]
+    private let active = CRMBusyKeys()
     public init() {}
     public func run<T>(_ key: String, _ op: @escaping () async throws -> T) async throws -> T {
+        active.enter(key)
+        defer { active.leave(key) }
         let prev = tails[key]
         let job = Task { () async throws -> T in _ = await prev?.value; return try await op() }
         let tail = Task { _ = try? await job.value }
@@ -140,6 +143,23 @@ public actor CRMCallQueue {
         if tails[key] == tail { tails[key] = nil }
         return try r.get()
     }
+
+    /// PB-6 T10a fix round 2 (spec 4.3 step 1): a CRM write of this call key is waiting for its turn or running. Asked
+    /// from the main thread by the Delete call sheet; never waits. An empty key is never busy.
+    public nonisolated func isBusy(_ key: String) -> Bool { !key.isEmpty && active.contains(key) }
+}
+
+/// The keys with a CRM write in `CRMCallQueue` (waiting or running), counted, readable without the actor.
+final class CRMBusyKeys: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count: [String: Int] = [:]
+    func enter(_ k: String) { lock.lock(); count[k, default: 0] += 1; lock.unlock() }
+    func leave(_ k: String) {
+        lock.lock(); defer { lock.unlock() }
+        let n = (count[k] ?? 1) - 1
+        count[k] = n > 0 ? n : nil
+    }
+    func contains(_ k: String) -> Bool { lock.lock(); defer { lock.unlock() }; return count[k] != nil }
 }
 
 /// H2: what a Call write needs from the call's stored link, read when its turn comes: the stored Call id, the portal

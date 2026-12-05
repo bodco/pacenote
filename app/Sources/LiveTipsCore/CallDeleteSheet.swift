@@ -40,6 +40,10 @@ public struct DeleteSheetItem: Equatable, Sendable {
     public var url: String
     public var enabled: Bool
     public var why: DeleteText?
+    public var system: ExtraSystem = .notion
+    /// HubSpot: "Open in HubSpot" beside the item (any item with a link: one to delete, a contact to delete by hand,
+    /// one of another portal). A Notion item's name is its link.
+    public var open: DeleteText? { system == .hubspot && !url.isEmpty ? DeleteText("htask.open") : nil }
 }
 
 /// One system's "Also delete what this call made in …" box with its items.
@@ -119,7 +123,8 @@ public struct CallDeleteSheet: Equatable, Sendable {
     }
 
     static func item(_ x: DeleteExtra) -> DeleteSheetItem {
-        DeleteSheetItem(type: typeText(x.type), name: x.name, at: x.at, url: x.url, enabled: x.enabled, why: x.why.map(whyText))
+        DeleteSheetItem(type: typeText(x.type), name: x.name, at: x.at, url: x.url, enabled: x.enabled, why: x.why.map(whyText),
+                        system: x.system)
     }
 
     /// With the local files ticked the sheet says they stay in the Trash until it is emptied (section 5).
@@ -193,8 +198,9 @@ public struct CallDeleteSheet: Equatable, Sendable {
     }
 
     /// 4.3 step 1: the sheet does not open while the call is still being written; the word for what is running.
-    public static func busy(live: Bool, notes: Bool, notion: Bool, sync: Bool) -> DeleteText? {
-        let what = live ? "live" : notes ? "notes" : notion ? "notion" : sync ? "sync" : nil
+    /// `crm`: a HubSpot write of this call is waiting or running (its `CRMCallQueue` key, or the tasks after the call).
+    public static func busy(live: Bool, notes: Bool, notion: Bool, sync: Bool, crm: Bool) -> DeleteText? {
+        let what = live ? "live" : notes ? "notes" : notion ? "notion" : sync ? "sync" : crm ? "crm" : nil
         return what.map { DeleteText("call.delete.busy", ["what": "call.delete.busy." + $0]) }
     }
 
@@ -204,7 +210,7 @@ public struct CallDeleteSheet: Equatable, Sendable {
         "call.delete.notion", "call.delete.notionSection", "call.delete.notionUnconfirmed", "call.delete.hubspot",
         "call.delete.server", "call.delete.serverSignIn", "call.delete.serverOtherAccount", "call.delete.serverBusy",
         "call.delete.external", "call.delete.unavailable", "call.delete.busy", "call.delete.busy.live", "call.delete.busy.notes",
-        "call.delete.busy.notion", "call.delete.busy.sync", "call.delete.confirm", "call.delete.result", "call.delete.done",
+        "call.delete.busy.notion", "call.delete.busy.sync", "call.delete.busy.crm", "htask.open","call.delete.confirm", "call.delete.result", "call.delete.done",
         "call.delete.gone", "call.delete.failed", "call.delete.skipped", "call.delete.running", "call.delete.retry",
         "call.delete.finish", "call.delete.cancelRetry", "call.delete.loading", "call.delete.refused", "call.delete.trashNote",
         "call.delete.noTrash", "call.delete.extras.title", "call.delete.extras.notion", "call.delete.extras.hubspot",
@@ -237,6 +243,14 @@ public struct DeleteResultItem: Equatable, Sendable {
     public var name: String
     public var at: Date?
     public var state: DeleteRowState
+    /// The item's page as the journal copied it at confirm time ("" in an entry written before the link).
+    public var url: String = ""
+    public var system: ExtraSystem = .hubspot
+    /// A failed item (changed since Pacenote wrote it, no access) links to its page: Open in HubSpot or Open in Notion.
+    public var open: DeleteText? {
+        guard case .failed = state, !url.isEmpty else { return nil }
+        return DeleteText(system == .hubspot ? "htask.open" : "home.recent.notion")
+    }
 }
 
 /// One line of the result: a place, or a system's extras with a line per item.
@@ -266,7 +280,8 @@ public struct CallDeleteResult: Equatable, Sendable {
         }
         let extras = ExtraSystem.allCases.filter(entry.extras.contains).map { s -> DeleteResultRow in
             let items = entry.items(s).map { x in
-                DeleteResultItem(type: CallDeleteSheet.typeText(x.type), name: x.name, at: x.at, state: DeleteRowState(entry.result(x)))
+                DeleteResultItem(type: CallDeleteSheet.typeText(x.type), name: x.name, at: x.at, state: DeleteRowState(entry.result(x)),
+                                 url: x.url, system: x.system)
             }
             return DeleteResultRow(place: nil, system: s, label: DeleteText("call.delete.extras." + s.rawValue),
                                    state: Self.sum(items.map(\.state)), items: items)

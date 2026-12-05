@@ -411,6 +411,7 @@ No long dashes in either language. New keys in `Resources/i18n/en.json` and `uk.
 | `call.delete.external` | Needs your tick | Потрібна ваша позначка |
 | `call.delete.unavailable` | Not available: {why} | Недоступно: {why} |
 | `call.delete.busy` | This call is still being written ({what}). Try again in a minute. | Цей дзвінок ще записується ({what}). Спробуйте за хвилину. |
+| `call.delete.busy.crm` | HubSpot is being updated | оновлюється HubSpot |
 | `call.delete.confirm` | Delete | Видалити |
 | `call.delete.result` | Result | Результат |
 | `call.delete.done` | Deleted | Видалено |
@@ -435,7 +436,10 @@ No long dashes in either language. New keys in `Resources/i18n/en.json` and `uk.
 | `call.delete.type.meeting` | Meeting | Зустріч |
 | `call.delete.type.contact` | Contact | Контакт |
 
-A Notion 404 reuses the existing `callEdit.err.noAccess` text.
+A Notion 404 reuses the existing `callEdit.err.noAccess` text. Open in HubSpot reuses `htask.open`; a failed Notion
+item reuses `home.recent.notion`. The HubSpot links (`CallDelete.hubspotURL`): tasks use the task view, contacts,
+notes and meetings their record page (`/contacts/{portal}/record/{0-1|0-46|0-47}/{id}`, the EU host for an EU
+portal). Open item for QA: the note and meeting record pages are not verified on a test portal.
 
 ## 7. Tests that will prove it
 

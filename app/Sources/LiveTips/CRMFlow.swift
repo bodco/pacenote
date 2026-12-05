@@ -106,6 +106,14 @@ extension CRMService {
 /// H2: the Call engagement of a finished call, from the call page as edited. Nothing from the transcript.
 @MainActor
 enum CRMCallLogger {
+    /// PB-6 T10a fix round 2 (spec 4.3 step 1): the calls (by base) whose Auto run, Apply, Meeting pick or Undo is going,
+    /// from the first request to the last sync log line (those lines are written after the `CRMCallQueue` turns).
+    /// "Delete call…" refuses while its call is here.
+    private(set) static var writing: [String: Int] = [:]
+    static func begin(_ base: String) { writing[base, default: 0] += 1 }
+    static func end(_ base: String) { let n = (writing[base] ?? 1) - 1; writing[base] = n > 0 ? n : nil }
+    static func isWriting(file: String) -> Bool { writing[file.hasSuffix(".md") ? String(file.dropLast(3)) : file] != nil }
+
     /// The call key, stored at once, so Auto, an open Update window and its Relink queue under the same one. H3: taken
     /// before any async step, as the people write and Relink use the queue too.
     static func keyed(base: String, _ link: CRMLink) -> CRMLink {
@@ -193,6 +201,7 @@ enum CRMCallLogger {
 
     @MainActor private static func send(_ file: String, source: String, bound: String?) async -> (line: String, saved: Bool) {
         let base = file.hasSuffix(".md") ? String(file.dropLast(3)) : file
+        begin(base); defer { end(base) }      // PB-6 T10a: Delete call refuses until the last sync line is written
         guard var l = CRMLink.load(base: base), let c = CRMService.shared.connector() else { return (L("crm.update.noLink"), true) }
         l = keyed(base: base, l)     // H3: before the people write, so it queues with an open window's Apply and Relink
         var saved = true
@@ -555,7 +564,9 @@ struct CRMUpdateView: View {
         l = CRMCallLogger.keyed(base: base, l); link = l      // H3: one queue key with Auto and Relink, before any write
         let dealFields = dm.fields(for: l.dealId)      // H4: ticked suggestions and a stage of the deal's own pipeline; evidence is never part of it
         busy = true; status = L("crm.writing")
+        CRMCallLogger.begin(base)      // PB-6 T10a: Delete call refuses until the last sync line is written
         Task {
+            defer { CRMCallLogger.end(base) }
             var done: [CRMUndoItem] = []
             var peopleLabels: [String: String] = [:]       // PB-6 T8: the created contacts' names for their sync log lines
             var fields = 0
@@ -668,7 +679,9 @@ struct CRMUpdateView: View {
         l = CRMCallLogger.keyed(base: base, l); link = l      // H3: one queue key with Auto, Apply and Relink
         m.target = target; m.targetPortal = pickPortal       // written only in the portal that offered it
         busy = true; status = L("crm.writing")
+        CRMCallLogger.begin(base)      // PB-6 T10a: Delete call refuses until the sync line is written
         Task {
+            defer { CRMCallLogger.end(base) }
             let t = await CRMTimelineLogger.apply(w, connector: c, meeting: m, email: nil, base: base, link: l, refs: CRMCallLogger.refs(l)) { $0 == "meeting" }
             // an open Undo of another portal is not joined: each record is undone only in the portal it was written in
             if (undoUntil ?? .distantPast) <= Date() || (!t.portal.isEmpty && undoPortal != t.portal) { undo = []; undoRevisions = [:] }
@@ -740,7 +753,9 @@ struct CRMUpdateView: View {
         let items = undo, portal = undoPortal, revs = undoRevisions; undo = []; undoUntil = nil
         let base = base, key = CRMCallLogger.keyed(base: base, link ?? CRMLink()).callKey
         let o = CRMUndoOutcomes()
+        CRMCallLogger.begin(base)      // PB-6 T10a: Delete call refuses until the undo lines are written
         Task {
+            defer { CRMCallLogger.end(base) }
             let r = await CRMCallLogger.undo(items, portal: portal, base: base, key: key, connector: c,
                                              check: CRMSyncLog.undoCheck(revision: { revs[$0.type + "/" + $0.id] ?? "" }, deadline: deadline, connector: c),
                                              result: { it, err in o.record(it, err, stem: base, source: "click") })

@@ -120,6 +120,30 @@ func callDeleteSheetPB6() {
     let hand = CallDeleteSheet(title: "x", facts: f, contactsByHand: true)
     let hc = block(.hubspot, hand)?.items.first { $0.type.key == "call.delete.type.contact" }
     expect(hc?.enabled == false && hc?.why?.key == "call.delete.extras.contactByHand", "PB-6 T10a: by hand, a contact is disabled and says to delete it in HubSpot")
+    expect(hc?.open == DeleteText("htask.open") && hc?.url == "https://app.hubspot.com/contacts/500/record/0-1/P1",
+           "PB-6 T10a r2: a contact to delete by hand has Open in HubSpot: \(hc?.url ?? "")")
+
+    // MARK: Open in HubSpot (4.1, 4.2, 4.4, D2.4): every HubSpot item links to its page, from its own portal
+    let hitems = block(.hubspot)?.items ?? []
+    expect(hitems.map(\.url) == ["https://app.hubspot.com/tasks/500/view/all/task/T1", "https://app.hubspot.com/contacts/500/record/0-46/N1",
+                                 "https://app.hubspot.com/contacts/500/record/0-1/P1"],
+           "PB-6 T10a r2: HubSpot items carry their page: \(hitems.map(\.url))")
+    expect(hitems.allSatisfy { $0.open == DeleteText("htask.open") }, "PB-6 T10a r2: each HubSpot item shows Open in HubSpot")
+    expect(block(.notion)?.items.allSatisfy { $0.open == nil } == true, "PB-6 T10a r2: a Notion item's name is its link, no extra Open")
+    var eu = f; eu.hubspotRegion = "eu1"
+    expect(block(.hubspot, CallDeleteSheet(title: "x", facts: eu))?.items.first?.url == "https://app-eu1.hubspot.com/tasks/500/view/all/task/T1",
+           "PB-6 T10a r2: an EU portal links to the EU host")
+    var otherPortal = f; otherPortal.hubspotLog = [line("meetings", "create", "M7", 1, label: "Weekly sync", portal: "777")]
+    otherPortal.hubspotRegion = "eu1"
+    let om = block(.hubspot, CallDeleteSheet(title: "x", facts: otherPortal))?.items.first
+    expect(om?.enabled == false && om?.url == "https://app.hubspot.com/contacts/777/record/0-47/M7" && om?.open != nil,
+           "PB-6 T10a r2: an item of another portal links to its own portal (not the connected one's region): \(om?.url ?? "")")
+    expect(CallDelete.hubspotURL(type: "notes", portal: "", region: "", id: "N1") == "" && CallDelete.hubspotURL(type: "contacts", portal: "500", region: "", id: "") == ""
+           && CallDelete.hubspotURL(type: "deals", portal: "500", region: "", id: "D1") == "",
+           "PB-6 T10a r2: no portal, no id or another type gives no link")
+    var noPortal = f; noPortal.hubspotLog = [line("tasks", "create", "T8", 1, label: "x", portal: "")]
+    let np = block(.hubspot, CallDeleteSheet(title: "x", facts: noPortal))?.items.first
+    expect(np?.url == "" && np?.open == nil, "PB-6 T10a r2: an item with no portal shows no link")
 
     // MARK: the journal entry the confirm button starts: plan in order, extras copied, ids kept, nothing before
     var go = s
@@ -142,13 +166,34 @@ func callDeleteSheetPB6() {
            "PB-6 T10a: only a Call line with no stored id counts as logged")
 
     // MARK: busy refusal (4.3 step 1)
-    expect(CallDeleteSheet.busy(live: false, notes: false, notion: false, sync: false) == nil, "PB-6 T10a: nothing running, the sheet opens")
-    expect(CallDeleteSheet.busy(live: true, notes: true, notion: false, sync: false) == DeleteText("call.delete.busy", ["what": "call.delete.busy.live"]),
+    expect(CallDeleteSheet.busy(live: false, notes: false, notion: false, sync: false, crm: false) == nil, "PB-6 T10a: nothing running, the sheet opens")
+    expect(CallDeleteSheet.busy(live: true, notes: true, notion: false, sync: false, crm: true) == DeleteText("call.delete.busy", ["what": "call.delete.busy.live"]),
            "PB-6 T10a: a live call refuses first")
-    expect(CallDeleteSheet.busy(live: false, notes: false, notion: false, sync: true)?.args["what"] == "call.delete.busy.sync"
-           && CallDeleteSheet.busy(live: false, notes: true, notion: false, sync: false)?.args["what"] == "call.delete.busy.notes"
-           && CallDeleteSheet.busy(live: false, notes: false, notion: true, sync: false)?.args["what"] == "call.delete.busy.notion",
+    expect(CallDeleteSheet.busy(live: false, notes: false, notion: false, sync: true, crm: true)?.args["what"] == "call.delete.busy.sync"
+           && CallDeleteSheet.busy(live: false, notes: true, notion: false, sync: false, crm: false)?.args["what"] == "call.delete.busy.notes"
+           && CallDeleteSheet.busy(live: false, notes: false, notion: true, sync: false, crm: false)?.args["what"] == "call.delete.busy.notion",
            "PB-6 T10a: each running job has its word")
+    expect(CallDeleteSheet.busy(live: false, notes: false, notion: false, sync: false, crm: true) == DeleteText("call.delete.busy", ["what": "call.delete.busy.crm"]),
+           "PB-6 T10a r2: a CRM write of this call refuses with its own word")
+
+    // the CRM queue says which call keys have a write waiting or running, without waiting itself
+    final class Hold: @unchecked Sendable {
+        let lock = NSLock(); var k: CheckedContinuation<Void, Never>?; var opened = false
+        func wait() async { await withCheckedContinuation { c in lock.lock(); if opened { lock.unlock(); c.resume() } else { k = c; lock.unlock() } } }
+        func open() { lock.lock(); opened = true; let c = k; k = nil; lock.unlock(); c?.resume() }
+    }
+    let q = CRMCallQueue(), hold = Hold(), ended = DispatchSemaphore(value: 0)
+    expect(!q.isBusy("crm-key-1") && !q.isBusy(""), "PB-6 T10a r2: an idle queue is not busy")
+    Task.detached { _ = try? await q.run("crm-key-1") { await hold.wait() }; ended.signal() }
+    var seen = false
+    for _ in 0..<300 where !seen { seen = q.isBusy("crm-key-1"); if !seen { Thread.sleep(forTimeInterval: 0.01) } }
+    expect(seen && !q.isBusy("crm-key-2") && !q.isBusy(""), "PB-6 T10a r2: a write in its turn makes only its call key busy")
+    hold.open()
+    expect(ended.wait(timeout: .now() + 5) == .success && !q.isBusy("crm-key-1"), "PB-6 T10a r2: the key is free once the write ends")
+    struct Boom: Error {}
+    let thrown = DispatchSemaphore(value: 0)
+    Task.detached { _ = try? await q.run("crm-key-3") { () async throws -> Int in throw Boom() }; thrown.signal() }
+    expect(thrown.wait(timeout: .now() + 5) == .success && !q.isBusy("crm-key-3"), "PB-6 T10a r2: a write that throws frees its key")
 
     // MARK: the result: a row per place and per extras system, failed rows say why, Retry only while something failed
     var r = DeleteJournalEntry(callKey: "k", project: "acme", title: "Weekly sync", plan: [.hubspot, .notion, .local, .pacenote],
@@ -170,6 +215,16 @@ func callDeleteSheetPB6() {
     expect(xr?.items.map(\.state) == [.done, .failed(DeleteText("call.delete.extras.changed")), .gone],
            "PB-6 T10a: each item has its own result line: \(xr?.items.map(\.state) ?? [])")
     expect(xr?.state == .failed(DeleteText("call.delete.extras.changed")), "PB-6 T10a: a system with a failed item is a failed row")
+    expect(xr?.items[1].open == DeleteText("htask.open") && xr?.items[1].url == "https://app.hubspot.com/contacts/500/record/0-46/N1",
+           "PB-6 T10a r2: a changed item fails with Open in HubSpot, from the journal's copy")
+    expect(xr?.items[0].open == nil && xr?.items[2].open == nil, "PB-6 T10a r2: deleted and gone items have no Open link")
+    var oldEntry = r; oldEntry.ids.extras = oldEntry.ids.extras.map { var x = $0; x.url = ""; return x }
+    expect(CallDeleteResult(oldEntry).rows.first { $0.system == .hubspot }?.items.allSatisfy { $0.open == nil } == true,
+           "PB-6 T10a r2: an entry written before the link shows no Open link")
+    var nIDs = DeleteIDs(); nIDs.extras = [DeleteExtra(system: .notion, type: "decisions", id: "page-d1", name: "x", url: "https://www.notion.so/d1")]
+    var nFail = DeleteJournalEntry(callKey: "k", project: "", title: "t", plan: [], ids: nIDs, extras: [.notion])
+    nFail.extraResults = ["notion/decisions/page-d1": .failed("no access to the Notion page")]
+    expect(CallDeleteResult(nFail).rows.first?.items.first?.open == DeleteText("home.recent.notion"), "PB-6 T10a r2: a failed Notion item opens in Notion")
     expect(res.canRetry, "PB-6 T10a: Retry shows while something failed")
     expect(!res.trashNote, "PB-6 T10a: no Trash line when the files did not move")
     expect(CallDeleteResult.reason("a sync of this call is running") == DeleteText("call.delete.serverBusy")
@@ -224,7 +279,22 @@ func callDeleteSheetPB6() {
            && flow.contains("CallDeleteNotionStep.run(") && flow.contains("CallDeleteHubSpotStep.run(") && flow.contains("CallDeleteServerStep.run("),
            "PB-6 T10a: the live executor reaches every step and the extras")
     expect(!flow.contains("removeItem"), "PB-6 T10a: the sheet's flow never erases a file")
-    expect(flow.components(separatedBy: "busyText()").count - 1 >= 3, "PB-6 T10a: the busy check runs at open, before the run and before Retry")
+    for call in ["busyText(crmKey: \"\")", "busyText(crmKey: disk.link?.callKey ?? \"\")", "busyText(crmKey: e.ids.hubspotCallKey)",
+                 "busyText(crmKey: r.entry.ids.hubspotCallKey)"] {
+        expect(flow.components(separatedBy: call).count - 1 == 1, "PB-6 T10a r2: the busy check runs once at \(call)")
+    }
+    expect(flow.components(separatedBy: "busyText(").count - 1 == 5, "PB-6 T10a r2: the busy check is declared once and asked at open (twice), before the run and before Retry")
+    expect(flow.contains("CRMCallQueue.shared.isBusy(crmKey)") && flow.contains("CRMCallLogger.isWriting(file: file)")
+           && flow.contains("HubSpotTasks.afterCallRunning.contains(file)"),
+           "PB-6 T10a r2: the busy check reads the CRM queue, the Auto and Apply runs and the after-call HubSpot tasks")
+    let crmSrc = src("CRMFlow.swift")
+    expect(crmSrc.contains("begin(base); defer { end(base) }") && crmSrc.components(separatedBy: "CRMCallLogger.begin(base)").count - 1 == 3
+           && crmSrc.components(separatedBy: "defer { CRMCallLogger.end(base) }").count - 1 == 3,
+           "PB-6 T10a r2: Auto, Apply, the Meeting pick and Undo mark their call until the last sync line")
+    let tasksSrc = src("HubSpotTasks.swift")
+    expect(tasksSrc.contains("Self.afterCallRunning.insert(file)") && tasksSrc.contains("defer { Self.afterCallRunning.remove(file) }"),
+           "PB-6 T10a r2: the after-call HubSpot tasks mark their call while they run")
+    expect(flow.contains("if running == nil { flow.loadSheet() }"), "PB-6 T10a r2: opening again during a run shows that run, not a new sheet")
 
     // MARK: main thread (4.6, test 12): opening, confirming, retrying and stopping reach no file and wait for nothing
     let srcRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()

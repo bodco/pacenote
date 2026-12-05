@@ -4950,6 +4950,7 @@
  "call.delete.busy.notes": "нотатки зустрічі ще готуються",
  "call.delete.busy.notion": "сторінка Notion ще записується",
  "call.delete.busy.sync": "триває синхронізація",
+ "call.delete.busy.crm": "оновлюється HubSpot",
  "call.delete.confirm": "Видалити",
  "call.delete.result": "Результат",
  "call.delete.done": "Видалено",

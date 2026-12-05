@@ -4950,6 +4950,7 @@
  "call.delete.busy.notes": "meeting notes are being made",
  "call.delete.busy.notion": "the Notion page is being written",
  "call.delete.busy.sync": "a sync is running",
+ "call.delete.busy.crm": "HubSpot is being updated",
  "call.delete.confirm": "Delete",
  "call.delete.result": "Result",
  "call.delete.done": "Deleted",
