@@ -144,6 +144,16 @@ public enum CallAnalysisTeamType {
         }
     }
 
+    /// A9: the call's resolution and the person's team presets in one step, the same for the job (CallAnalysisService)
+    /// and the call page's menu, so what the menu says and what the run stores never diverge. `personalChoice` is ""
+    /// until Settings > Team exists (A19).
+    public static func forCall(project: Project?, me: PacenoteServer.Me?, stored: String, onServer: Bool,
+                               personalChoice: String = "", rules: CallAnalysisPresets.File) -> (resolved: Resolved, teamPresets: [String]) {
+        let call = callOrg(project: project, me: me, stored: stored, onServer: onServer)
+        let r = resolve(project: project, call: call, personalChoice: personalChoice, rules: rules)
+        return (r, teamPresets(resolved: r, call: call, rules: rules))
+    }
+
     static func fallbackPreset(_ rules: CallAnalysisPresets.File) -> String {
         rules.preset("regular") != nil ? "regular" : (rules.preset(rules.defaultPreset) != nil ? rules.defaultPreset : rules.presets.first?.key ?? "regular")
     }

@@ -13,6 +13,16 @@ Pacenote. Earlier versions are described in the commit messages and in
   analysis runs, or when it could not run (no AI connected, a project that keeps call text on this Mac, the AI's
   error), the tab says so. Texts in English and Ukrainian. Tests: CoreChecks `callAnalysisSectionPB15`.
 
+- **Analyse a call again, switch between runs, delete an analysis (PB-15).** The Analysis tab has **Analyse again
+  with...** (**Analyse with...** before the first run): the presets of your teams come first, the call's current
+  standard is marked with where it came from, and every other standard is labelled "For me only". With two runs or
+  more, **Analyses of this call** switches between them (up to 5 are kept). **Delete analysis** removes every run of
+  the call from this Mac after a confirmation; the call itself stays. Both wait while a run of the call is going. The
+  first time an analysis appears where it runs on its own, a note says it sends the transcript to your own AI, about
+  one request per call. Settings > AI > After the call has the switch **Analyze each call after it ends**. The tab now
+  also shows on a call without an analysis, so you can start one. Texts in English and Ukrainian. Tests: CoreChecks
+  `callAnalysisAgainPB15`.
+
 - **A fixed demo state for the native screenshots (PB-2, release tooling).** `--shots` and `--render-sheet-shots` now
   use a frozen clock (Wednesday 18 Nov 2026 10:25 local time, also inside the tips page), draw live timers and brand
   animations as a still frame, show a fixed component and permission state instead of probing this Mac, start from

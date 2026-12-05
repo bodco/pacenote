@@ -30,6 +30,13 @@ final class CallAnalysisService: ObservableObject {
     @Published private(set) var runningFile: String?
     /// The last outcome per call file in this session (a failed run writes no file; A8 shows it).
     @Published private(set) var last: [String: CallAnalysisJob.Result] = [:]
+    /// A9: the calls with a run queued or in progress; their page's menu and delete wait (a second click would be a
+    /// second paid request, a delete mid-run would see its file written again).
+    @Published private(set) var pending: Set<String> = []
+    /// A9: the calls whose last outcome in `last` came from "Analyse again with..." (its skips are not silent).
+    @Published private(set) var lastRerun: Set<String> = []
+
+    func busy(_ file: String) -> Bool { pending.contains(file) || runningFile == file }
 
     /// After the call (automatic run): `analysis.auto` and the other rules are checked by the job itself. `apiAllowed`:
     /// the call's own project permission as the call end knew it; false there or in the registry keeps the call local.
@@ -43,9 +50,37 @@ final class CallAnalysisService: ObservableObject {
         enqueue(Job(file: file, trigger: .rerun, preset: preset, apiAllowed: nil), delay: 0)
     }
 
+    /// A9: the call's preset and the person's team presets for the page's "Analyse again with...", by the same helper and
+    /// the same inputs as `runJob`, so the menu's "For me only" is what the run stores.
+    func resolution(_ file: String) -> (resolved: CallAnalysisRuns.Resolved, teamPresets: [String]) {
+        let st = CallSyncService.shared.cachedState(for: file) ?? CallSync.State()
+        return CallAnalysisTeamType.forCall(project: PyTool.project(of: file).project, me: PacenoteAccount.shared.me,
+                                            stored: st.orgID, onServer: !st.callID.isEmpty, rules: callAnalysisRules)
+    }
+
+    /// A9 (7.3): delete the call's analysis on this Mac (every run; the server copy is A15). Not while a run of this
+    /// call is queued or in progress. The page reloads through `finished`.
+    func delete(file: String) {
+        guard !busy(file) else { return }
+        pending.insert(file)
+        BackgroundIO.saveQueue.async {
+            let r = Result { try CallAnalysisRuns.delete(transcript: file) }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self.pending.remove(file)
+                    self.last[file] = nil
+                    if case .failure(let e) = r { AppLog.app("call analysis: delete failed \(e) call=\(AppLog.stem(file))") }
+                    else { AppLog.app("call analysis: deleted call=\(AppLog.stem(file))") }
+                    NotificationCenter.default.post(name: Self.finished, object: file)
+                }
+            }
+        }
+    }
+
     private func enqueue(_ job: Job, delay: Double) {
         guard !job.file.isEmpty, !queue.contains(job) else { return }
         queue.append(job)
+        pending.insert(job.file)
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.pump() }
     }
 
@@ -71,8 +106,10 @@ final class CallAnalysisService: ObservableObject {
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     self.last[job.file] = r
+                    if job.trigger == .rerun { self.lastRerun.insert(job.file) } else { self.lastRerun.remove(job.file) }
                     self.running = false
                     self.runningFile = nil
+                    if !self.queue.contains(where: { $0.file == job.file }) { self.pending.remove(job.file) }
                     AppLog.app("call analysis: \(job.trigger.rawValue) \(r.code) call=\(AppLog.stem(job.file))")
                     NotificationCenter.default.post(name: Self.finished, object: job.file)
                     self.pump()
@@ -89,9 +126,7 @@ final class CallAnalysisService: ObservableObject {
         guard let md = try? String(contentsOfFile: file, encoding: .utf8) else { return .failed(code: "no_transcript", why: "") }
         let rules = CallAnalysisPresets.parse(rulesText())
         let tr = CallAnalysisJob.Transcript.parse(md: md, me: PyTool.meLabel)
-        let callOrg = CallAnalysisTeamType.callOrg(project: project, me: me, stored: stored, onServer: onServer)
-        let resolved = CallAnalysisTeamType.resolve(project: project, call: callOrg, personalChoice: "", rules: rules)
-        let teamPresets = CallAnalysisTeamType.teamPresets(resolved: resolved, call: callOrg, rules: rules)
+        let (resolved, teamPresets) = CallAnalysisTeamType.forCall(project: project, me: me, stored: stored, onServer: onServer, rules: rules)
         guard let preset = rules.preset(chosen ?? resolved.preset) else { return .failed(code: "no_preset", why: chosen ?? resolved.preset) }
         // A6: the project's AI permission first, a rejected key is not an AI to use
         let usable = AIKeyRejected.usable(connected, rejected: AIRoute.rejected())

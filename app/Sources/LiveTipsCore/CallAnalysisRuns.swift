@@ -185,6 +185,21 @@ public enum CallAnalysisRuns {
         return runs
     }
 
+    /// A9 (7.3): the person deletes the analysis of the call on this Mac, all its runs (so no older team-preset run
+    /// becomes the shareable one in its place). The server copy is A15's DELETE. Returns false when there was nothing
+    /// to delete; a file that does not read (another format, a newer app) is never removed (`unreadable`).
+    @discardableResult
+    public static func delete(transcript: String, fm: FileManager = .default) throws -> Bool {
+        let p = path(transcript: transcript)
+        switch load(path: p, fm: fm) {
+        case .missing: return false
+        case .unreadable: throw WriteError.unreadable
+        case .runs: break
+        }
+        do { try fm.removeItem(atPath: p) } catch { throw WriteError.writeFailed(error.localizedDescription) }
+        return true
+    }
+
     // MARK: time
 
     static func stamp(_ d: Date) -> String {

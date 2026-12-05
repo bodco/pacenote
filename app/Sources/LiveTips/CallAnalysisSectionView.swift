@@ -12,18 +12,39 @@ func L(_ t: CallAnalysisSection.Text) -> String { L(t.key, t.args) }
 /// criterion with its level mark and a one-line explanation, a click opens the quotes (their times jump to the
 /// transcript) and the "You could say" phrase with a copy button; a raised hard flag as a note for the person only;
 /// what went well and what to say differently next time; who else sees it. What is shown comes from LiveTipsCore
-/// CallAnalysisSection (CoreChecks callAnalysisSectionPB15); this view only draws it. The latest run is shown; the
-/// switcher, "Analyse again with..." and delete are A9.
+/// CallAnalysisSection (CoreChecks callAnalysisSectionPB15); this view only draws it.
+/// A9 (5.2, 7.3, 5.4; CoreChecks callAnalysisAgainPB15): the latest run is shown, a switcher picks an earlier one;
+/// "Analyse again with..." lists the person's team presets first and labels the rest "For me only"; "Delete analysis"
+/// removes every run of the call from this Mac after a confirmation; the first-run note shows once.
 struct CallAnalysisSectionView: View {
+    let file: String
     let runs: [CallAnalysisRuns.Stored]
     let rules: CallAnalysisPresets.File
     let status: CallAnalysisSection.Text?
     /// A quote's time: the transcript at that line.
     let jump: (String) -> Void
     @ObservedObject private var sm = SalesMethods.shared
+    @ObservedObject private var service = CallAnalysisService.shared
+    @ObservedObject private var cfg = AppConfigStore.shared
     @State private var open = Set<String>()
     @State private var copied = ""
+    /// The run picked in the switcher (nil: the latest).
+    @State private var picked: String?
+    @State private var confirmDelete = false
+    /// The call whose page showed the first-run note: it stays there for this page view, then never again.
+    @State private var firstRunShownFor: String?
     @Environment(\.pnTheme) private var t
+
+    /// A run of this call is queued or in progress, or the call is still on: the menu and delete wait.
+    private var busy: Bool { service.busy(file) || (CallEngine.shared.isRunning && CallEngine.shared.lastFile == file) }
+
+    private var firstRunNote: CallAnalysisSection.Text? {
+        if firstRunShownFor == file { return CallAnalysisSection.Text("analysis.first_run") }
+        if SheetShots.active || ShotDemo.active { return nil }      // offscreen pictures: a fixed page, no config write
+        let c = cfg.config
+        let auto = CallAnalysisJob.autoOn(setting: c.analysisAuto, memberOfOrganization: CallAnalysisJob.memberOfOrganization(PacenoteAccount.shared.me))
+        return CallAnalysisSection.firstRun(seen: c.analysisFirstRunSeen, autoOn: auto, hasRuns: !runs.isEmpty)
+    }
 
     /// The Sales method's criterion names by their run key ("method.<method>.<key>").
     private var methodNames: [String: String] {
@@ -38,7 +59,13 @@ struct CallAnalysisSectionView: View {
                 Text(L(s)).font(t.homeText(14)).foregroundStyle(PN.C.text2)
                     .fixedSize(horizontal: false, vertical: true).padding(.bottom, 16)
             }
-            if let run = runs.first {
+            if let note = firstRunNote {
+                Text(L(note)).font(t.homeText(14)).foregroundStyle(PN.C.text2)
+                    .fixedSize(horizontal: false, vertical: true).pageTint().padding(.bottom, 16)
+                    .onAppear { markFirstRunSeen() }
+            }
+            controls
+            if let run = CallAnalysisSection.selected(runs, id: picked) {
                 let v = CallAnalysisSection.shown(run, rules: rules, lang: L10n.lang, methodNames: methodNames)
                 header(v)
                 ForEach(v.rows, id: \.key) { r in row(r) }
@@ -50,7 +77,72 @@ struct CallAnalysisSectionView: View {
             }
         }
         .frame(maxWidth: 760, alignment: .leading)
-        .onAppear { if runs.first?.preset == "sales" { sm.load() } }
+        .onAppear { if runs.contains(where: { $0.preset == "sales" }) { sm.load() } }
+        .onChange(of: runs.first?.id) { _, _ in       // a new run or a delete: the latest; a Sales rerun needs the method's names
+            picked = nil; open = []
+            if runs.first?.preset == "sales" { sm.load() }
+        }
+        .onChange(of: picked) { _, _ in open = [] }
+        .confirmationDialog(L("analysis.delete.confirm"), isPresented: $confirmDelete) {
+            Button(L("analysis.delete"), role: .destructive) { service.delete(file: file) }
+            Button(L("common.cancel"), role: .cancel) {}
+        }
+    }
+
+    /// The run switcher (two runs or more), "Analyse again with..." and "Delete analysis", in one line.
+    @ViewBuilder private var controls: some View {
+        let sw = CallAnalysisSection.switcher(runs)
+        let shownID = CallAnalysisSection.selected(runs, id: picked)?.id
+        let res = service.resolution(file)
+        HStack(spacing: 14) {
+            if !sw.isEmpty {
+                Menu {
+                    ForEach(sw, id: \.id) { i in
+                        let line = L(i.label(name: rules.preset(i.preset) == nil ? i.preset : L(i.nameKey), time: Self.time(i.at)))
+                        Button { picked = i.latest ? nil : i.id } label: {
+                            if i.id == shownID { Label(line, systemImage: "checkmark") } else { Text(line) }
+                        }
+                    }
+                } label: { Text(L("analysis.runs")) }
+                .menuStyle(.borderlessButton).fixedSize()
+            }
+            Menu {
+                ForEach(CallAnalysisSection.menu(resolved: res.resolved, teamPresets: res.teamPresets, rules: rules), id: \.preset) { m in
+                    let line = m.note.map { L(m.nameKey) + ", " + L($0) } ?? L(m.nameKey)
+                    Button { service.again(file: file, preset: m.preset) } label: {
+                        if m.current { Label(line, systemImage: "checkmark") } else { Text(line) }
+                    }
+                }
+            } label: { Text(L(CallAnalysisSection.menuTitle(hasRuns: !runs.isEmpty))) }
+            .menuStyle(.borderlessButton).fixedSize()
+            .disabled(busy || rules.presets.isEmpty)
+            Spacer(minLength: 8)
+            if !runs.isEmpty {
+                Button(L("analysis.delete")) { confirmDelete = true }
+                    .buttonStyle(.link).font(t.homeText(13)).disabled(busy)
+            }
+        }
+        .font(t.homeText(13))
+        .padding(.bottom, 16)
+    }
+
+    private static func time(_ d: Date) -> String {
+        let f = DateFormatter()
+        f.dateStyle = .medium; f.timeStyle = .short
+        f.locale = Locale(identifier: L10n.lang == "uk" ? "uk_UA" : "en_US")
+        return f.string(from: d)
+    }
+
+    /// Shown once: the flag is saved the first time the note appears; the note stays for this page view.
+    private func markFirstRunSeen() {
+        guard firstRunShownFor == nil, !SheetShots.active, !ShotDemo.active else { return }
+        firstRunShownFor = file
+        BackgroundIO.saveQueue.async {
+            var c = AppConfig.load(from: AppPaths.config)
+            guard !c.analysisFirstRunSeen else { return }
+            c.analysisFirstRunSeen = true
+            try? c.save(to: AppPaths.config)
+        }
     }
 
     /// The standard's name with the percent on the right; under it the source and, without a percent, the state.

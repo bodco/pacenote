@@ -170,8 +170,14 @@ public enum CallAnalysisSection {
     /// The job's state line: running first, then the last outcome of this session (a run that ended without a
     /// result writes no file). Outcomes with no text of 10.1 (`auto_off`, `has_run`, `month_cap`,
     /// `no_method_criteria`, a written run) show nothing.
-    public static func status(running: Bool, last: CallAnalysisJob.Result?) -> Text? {
+    /// A9: `rerun`, the last job was the person's "Analyse again with...": a run skipped by the monthly cap or for want
+    /// of the Sales method's criteria says it did not finish, so the click never seems to do nothing.
+    public static func status(running: Bool, last: CallAnalysisJob.Result?, rerun: Bool = false) -> Text? {
         if running { return Text("analysis.running") }
+        switch last {
+        case .skipped(let c)? where rerun && rerunSkips.contains(c): return Text("analysis.failed_plain")
+        default: break
+        }
         switch last {
         case .failed(let code, let why)?:
             // only these carry the AI's own words; a local error (write_failed, no_preset, ...) is never quoted as the AI's
@@ -184,11 +190,75 @@ public enum CallAnalysisSection {
         }
     }
 
+    /// Skips that end a rerun with no run and no text of their own.
+    static let rerunSkips: Set<String> = ["month_cap", "no_method_criteria"]
+
     /// The failed codes of CallAnalysisJob whose `why` is the AI's own answer.
     static let aiCodes: Set<String> = ["key_rejected", "no_credit", "route_failed"]
 
-    /// The section (a tab of the call page) shows with a stored run or a state line, else not at all.
-    public static func visible(hasRuns: Bool, status: Text?) -> Bool { hasRuns || status != nil }
+    /// The section (a tab of the call page) shows with a stored run, a state line, or (A9) a call that can be analyzed,
+    /// so "Analyse with..." is reachable before the first run and after a delete; else not at all.
+    public static func visible(hasRuns: Bool, status: Text?, canAnalyse: Bool = false) -> Bool { hasRuns || status != nil || canAnalyse }
+
+    // MARK: A9 "Analyse again with...", the run switcher, the first-run note
+
+    /// One entry of "Analyse again with..." (5.2): the preset, the source its run gets, the current preset of the call
+    /// marked with its source line, every run that is never shared labelled "For me only" (Decision 2 (b)).
+    public struct MenuItem: Equatable, Sendable {
+        public var preset: String, nameKey: String
+        public var source: CallAnalysisRuns.Source
+        public var current: Bool
+        /// Under the name: the current preset's source (7.4), or "For me only".
+        public var note: Text?
+    }
+
+    /// The person's team presets first (`team_choice`), then the rest of the file's presets; the sources are the ones
+    /// `CallAnalysisRuns.source` stores (A5 `again`), so the menu and the stored run never disagree.
+    public static func menu(resolved: CallAnalysisRuns.Resolved, teamPresets: [String], rules: CallAnalysisPresets.File) -> [MenuItem] {
+        CallAnalysisTeamType.again(resolved: resolved, teamPresets: teamPresets, rules: rules).map { o in
+            MenuItem(preset: o.preset, nameKey: "preset." + o.preset, source: o.source, current: o.current,
+                     note: o.forMeOnly ? Text("analysis.for_me") : (o.current ? sourceText(o.source) : nil))
+        }
+    }
+
+    /// "Analyse again with..." once the call has a run, "Analyse with..." before the first one.
+    public static func menuTitle(hasRuns: Bool) -> Text { Text(hasRuns ? "analysis.again" : "analysis.run_with") }
+
+    /// One entry of the run switcher.
+    public struct SwitchItem: Equatable, Sendable {
+        public var id: String, preset: String, nameKey: String
+        public var at: Date
+        public var forMeOnly: Bool, latest: Bool
+        /// "Support, 10:30" (`name`: the standard's name in the interface language, `time`: the run's time as shown).
+        public func label(name: String, time: String) -> Text {
+            Text(forMeOnly ? "analysis.run_label.for_me" : "analysis.run_label", ["preset": name, "time": time])
+        }
+    }
+
+    /// The runs of the call, latest first, as the file keeps them; empty with fewer than two (nothing to switch).
+    public static func switcher(_ runs: [CallAnalysisRuns.Stored]) -> [SwitchItem] {
+        guard runs.count > 1 else { return [] }
+        return runs.enumerated().map { i, r in
+            SwitchItem(id: r.id, preset: r.preset, nameKey: "preset." + r.preset, at: r.at, forMeOnly: r.forMeOnly, latest: i == 0)
+        }
+    }
+
+    /// The run the page shows: the one picked by id, else (none picked, or it is gone) the latest.
+    public static func selected(_ runs: [CallAnalysisRuns.Stored], id: String?) -> CallAnalysisRuns.Stored? {
+        runs.first { $0.id == id } ?? runs.first
+    }
+
+    /// The first-run note of 5.4 (Decision 6 (a)): shown once, with the first run, only where analysis runs on its own
+    /// after each call (its text says so).
+    public static func firstRun(seen: Bool, autoOn: Bool, hasRuns: Bool) -> Text? {
+        !seen && autoOn && hasRuns ? Text("analysis.first_run") : nil
+    }
+
+    /// The keys A9 shows (CoreChecks callAnalysisAgainPB15).
+    public static let againKeys: [String] = [
+        "analysis.again", "analysis.run_with", "analysis.run_label", "analysis.run_label.for_me", "analysis.runs",
+        "analysis.first_run", "analysis.delete", "analysis.delete.confirm", "analysis.auto", "analysis.auto.help",
+    ]
 
     /// Every key the section looks up (CoreChecks: in en.json and uk.json with the same placeholders).
     public static let keys: [String] = [
@@ -199,5 +269,5 @@ public enum CallAnalysisSection {
         "analysis.source.project", "analysis.source.team", "analysis.source.no_team", "analysis.source.many_teams",
         "analysis.source.personal", "analysis.running", "analysis.failed", "analysis.failed_plain", "analysis.flag",
         "preset.regular", "preset.sales", "preset.project", "preset.cs", "preset.recruiting", "preset.support",
-    ]
+    ] + againKeys
 }

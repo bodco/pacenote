@@ -115,7 +115,7 @@ final class CallPageModel: ObservableObject {
             let nLinks = NotionCallLinks.all(path)
             let aRuns: [CallAnalysisRuns.Stored]
             if case .runs(let r) = CallAnalysisRuns.load(path: CallAnalysisRuns.path(transcript: path)) { aRuns = r } else { aRuns = [] }
-            let aRules = aRuns.isEmpty ? CallAnalysisPresets.File() : callAnalysisRules
+            let aRules = callAnalysisRules      // PB-15 A9: also without a run, for "Analyse with..."
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self, self.seq == mySeq else { return }
@@ -266,7 +266,7 @@ struct CallPageView: View {
                         case "sales":
                             salesSection(cardRoot(proj, ws))
                         case "analysis":
-                            CallAnalysisSectionView(runs: page.analysisRuns, rules: page.analysisRules, status: analysisStatus) { at in
+                            CallAnalysisSectionView(file: file, runs: page.analysisRuns, rules: page.analysisRules, status: analysisStatus) { at in
                                 transcriptAt = at; tab = "transcript"
                             }
                         case "discussed":
@@ -670,12 +670,14 @@ struct CallPageView: View {
         [("summary", L("page.tab.summary")), ("discussed", L("page.sum.discussed")), ("decisions", L("page.tab.decisions")), ("tasks", L("page.tab.nextSteps")),
          ("risks", L("page.tab.risks")), ("followup", L("page.tab.followup")), ("transcript", L("call.page.transcript"))]
             + (hasSales ? [("sales", L("sales.section"))] : [])
-            + (CallAnalysisSection.visible(hasRuns: !page.analysisRuns.isEmpty, status: analysisStatus) ? [("analysis", L("analysis.title"))] : [])
+            + (CallAnalysisSection.visible(hasRuns: !page.analysisRuns.isEmpty, status: analysisStatus,
+                                           canAnalyse: !(CallEngine.shared.isRunning && CallEngine.shared.lastFile == file)
+                                               && !page.analysisRules.presets.isEmpty) ? [("analysis", L("analysis.title"))] : [])   // PB-15 A9
     }
 
     /// PB-15 A8: the analysis job's state line for this call (running, or how the last run of this session ended).
     private var analysisStatus: CallAnalysisSection.Text? {
-        CallAnalysisSection.status(running: analysis.runningFile == file, last: analysis.last[file])
+        CallAnalysisSection.status(running: analysis.runningFile == file, last: analysis.last[file], rerun: analysis.lastRerun.contains(file))
     }
 
     /// "2/4": the criteria of the sales method known so far (board SL).
