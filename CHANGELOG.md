@@ -5,6 +5,14 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Call analysis on the call page (PB-15).** A call with an analysis gets an **Analysis** tab: the standard it was
+  analyzed against and where it came from, the percent of the standard (or why there is none: too little of the call,
+  too little evidence, no criterion applied), one row per criterion with its level mark and a one-line explanation, and
+  a click on a row opens the quotes (their times open the transcript there) and a "You could say" phrase to copy. Below
+  are what went well and what to say differently next time, and the line "Only you see this analysis". While the
+  analysis runs, or when it could not run (no AI connected, a project that keeps call text on this Mac, the AI's
+  error), the tab says so. Texts in English and Ukrainian. Tests: CoreChecks `callAnalysisSectionPB15`.
+
 - **A fixed demo state for the native screenshots (PB-2, release tooling).** `--shots` and `--render-sheet-shots` now
   use a frozen clock (Wednesday 18 Nov 2026 10:25 local time, also inside the tips page), draw live timers and brand
   animations as a still frame, show a fixed component and permission state instead of probing this Mac, start from

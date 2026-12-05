@@ -8,7 +8,7 @@ import LiveTipsCore
 /// needs (the transcript, the preset resolved by A5, the route plan of A6, the month's spend) and sends each request
 /// on one pinned route through livetips_m0.call_analysis --ask. The call page (A8) reads the runs file and `last`.
 @MainActor
-final class CallAnalysisService {
+final class CallAnalysisService: ObservableObject {
     static let shared = CallAnalysisService()
     /// The after-call jobs (notes, follow-up, Notion tasks at 40 s) go first, as for the tip judge.
     static let delayAfterCall = 60.0
@@ -26,8 +26,10 @@ final class CallAnalysisService {
     }
     private var queue: [Job] = []
     private var running = false
+    /// The call whose run is in progress (A8: "Analyzing the call on your AI..." on its page).
+    @Published private(set) var runningFile: String?
     /// The last outcome per call file in this session (a failed run writes no file; A8 shows it).
-    private(set) var last: [String: CallAnalysisJob.Result] = [:]
+    @Published private(set) var last: [String: CallAnalysisJob.Result] = [:]
 
     /// After the call (automatic run): `analysis.auto` and the other rules are checked by the job itself. `apiAllowed`:
     /// the call's own project permission as the call end knew it; false there or in the registry keeps the call local.
@@ -55,6 +57,7 @@ final class CallAnalysisService {
         }
         let job = queue.removeFirst()
         running = true
+        runningFile = job.file
         // in-memory values only on the main thread; files are read off it
         let c = AppConfigStore.shared.config
         let me = PacenoteAccount.shared.me
@@ -69,6 +72,7 @@ final class CallAnalysisService {
                 MainActor.assumeIsolated {
                     self.last[job.file] = r
                     self.running = false
+                    self.runningFile = nil
                     AppLog.app("call analysis: \(job.trigger.rawValue) \(r.code) call=\(AppLog.stem(job.file))")
                     NotificationCenter.default.post(name: Self.finished, object: job.file)
                     self.pump()
