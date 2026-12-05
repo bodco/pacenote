@@ -2212,7 +2212,11 @@ time, duration, direction (Settings > Integrations > HubSpot, default Outbound),
 names, the call page's Summary, the next steps, and a link back to the call (the Notion page when there is one),
 associated with the matched contacts, the company and the open deal. No transcript text is sent. Pacenote keeps the
 call's own id with the call, so applying again, or the Auto switch, updates the same HubSpot Call instead of adding a
-second one. One rare case still makes a second Call: HubSpot creates the Call but its answer is lost, and you apply
+second one. A Call is never logged to a guess: when the call's event has no guests, or no guest email matches a HubSpot
+contact (and there is no company or deal either), nothing is sent. The call page then shows a HubSpot line that says
+why (no guests, or no match) with Pick contact or company: search HubSpot by name, email or company, choose one record,
+and the Call is logged to exactly that record. Auto tells you with a notice when it finds nothing to log to.
+One rare case still makes a second Call: HubSpot creates the Call but its answer is lost, and you apply
 again before HubSpot's search shows the new Call; the Call text carries `Pacenote call id`, so a search in HubSpot
 finds both. The company, deal and contacts you link with Refresh in Start call go to the recorded call you start
 from that window (Refresh saves them with the preparation you chose, else the planned one). The link goes with the

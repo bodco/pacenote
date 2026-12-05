@@ -428,6 +428,7 @@ struct CallPageView: View {
     @ViewBuilder private func statusLines(_ o: CallOutcome) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             CallPageSyncLine(sync: sync)       // 0.8.7 (E5)
+            CRMNoTargetLine(file: file)        // PB-175: no HubSpot contact or company for this call: why, and a picker
             CallConsentLine(file: file)        // 0.13.0 (B8 part 2): the consent record of the call
             RecordingRow(file: file)           // 0.9.5: the call recording, if there is one
             ServerSyncRow(file: file)          // 0.12.1 (B8): the call's copy on the Pacenote server

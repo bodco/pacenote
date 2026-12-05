@@ -425,7 +425,8 @@ public enum CRMCallDeal {
                              fallback: (target: CRMCallTarget, managed: String),
                              allowed: @escaping () async -> Bool = { true }, checked: @escaping (String) -> Void = { _ in },
                              load: @escaping () -> (target: CRMCallTarget, managed: String)?,
-                             save: @escaping (_ callId: String, _ managed: String) -> Void) async throws -> Move {
+                             save: @escaping (_ callId: String, _ managed: String) -> Void,
+                             requireTarget: Bool = false) async throws -> Move {
         try await queue.run(entry.key) {
             guard await allowed() else { throw CRMError(code: CRMCallSync.notAllowedCode, message: "", scope: "auto") }
             let loaded = load()
@@ -435,6 +436,8 @@ public enum CRMCallDeal {
             guard t.callKey == entry.key, t.portalId == fallback.target.portalId else {
                 throw CRMError(code: CRMPortal.mismatchCode, message: "This call was linked again while it was written. Try again.", scope: "portal")
             }
+            // PB-175: a call with no contact, company or deal is never logged to a guess: the PM picks one first
+            guard !requireTarget || CRMTargetGap.reason(targets: t.associations, guests: 0) == nil else { throw CRMTargetGap.error() }
             checked(t.portalId)
             try await CRMPortal.verify(link: t.portalId, connector: c)
             var savedOnce = false

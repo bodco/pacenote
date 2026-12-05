@@ -142,7 +142,8 @@ enum CRMCallLogger {
         try await CRMCallSync.log(entry, connector: c, fallback: CRMSyncLog.retryTarget(bound: bound, target(link)),
                                   allowed: allowed, checked: attempt.record,
                                   load: { CRMLink.load(base: base).map { CRMSyncLog.retryTarget(bound: bound, target($0)) } },
-                                  save: { id in var d = CRMLink.load(base: base) ?? link; d.callId = id; d.save(base: base) })
+                                  save: { id in var d = CRMLink.load(base: base) ?? link; d.callId = id; d.save(base: base) },
+                                  requireTarget: true)     // PB-175: never a Call with no contact, company or deal
     }
 
     nonisolated static func target(_ l: CRMLink) -> CRMCallTarget {
@@ -183,6 +184,10 @@ enum CRMCallLogger {
     @MainActor static func run(_ file: String, source: String, portal bound: String? = nil) async -> (line: String, saved: Bool) {
         let r = await send(file, source: source, bound: bound)
         // Auto's result and its Retry live in the sync log, and Auto has no window: an unsaved line gets a notice
+        // PB-175: Auto found nothing to log the Call to: say so (the call page has the picker)
+        if source == "auto" && (r.line == L("crm.pick.noTarget") || (r.line == L("crm.update.noLink") && SettingsWindow.model.config.crm.autoWrites(.calls))) {
+            NoticeCenter.shared.post(L("crm.log.autoNotice", ["call": CallPageView.title(file), "result": r.line]), level: .warning)
+        }
         if source == "auto" && !r.saved {
             let result = r.line.isEmpty ? L("crm.updated", ["crm": "HubSpot"]) : r.line
             NoticeCenter.shared.post(L("crm.log.autoNotice", ["call": CallPageView.title(file), "result": CRMSyncRecorder.status(result, saved: false)]), level: .warning)
@@ -226,6 +231,9 @@ enum CRMCallLogger {
             return ("", saved)
         } catch let e as CRMError where e.code == CRMCallSync.notAllowedCode && e.scope == "auto" {
             return ("", saved)       // the switch was turned off while the write waited: nothing sent, nothing logged
+        } catch let e as CRMError where e.code == CRMTargetGap.noTargetCode && e.scope == "target" {
+            // PB-175: nothing sent and no failed sync line (there is nothing to retry): the call page offers the picker
+            return (L("crm.pick.noTarget"), saved)
         } catch let e as CRMError where bound != nil && e.code == CRMPortal.mismatchCode {
             return (L("crm.log.otherPortal"), saved)     // Retry for another portal: nothing sent, the line stays as it is
         } catch {

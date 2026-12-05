@@ -5,6 +5,14 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **A call with no HubSpot contact says so and lets you pick one (PB-175).** A call from an event with no guests, or
+  whose guests match no HubSpot contact, used to log nothing and say nothing. Pacenote now never logs such a call to
+  a guess (no contact, company or deal means no HubSpot Call). The call page shows a HubSpot line that says why (no
+  guests, or no guest matches) and Pick contact or company: search HubSpot (read only), choose a record, and the Call
+  is logged to exactly that record. Auto shows a notice when it has nothing to log to. English and Ukrainian texts;
+  docs EN and UK (section on the call in HubSpot). Checked with `swift run CoreChecks` (`crmPicker`); the call page
+  line itself is a SwiftUI view not checked here.
+
 - **Token numbers per role for every call (PB-170, telemetry).** To measure the cost of a call hour before any price
   is public (PB-126 decision 6), Pacenote now sends one `call_usage` event per call: its length and, for each role
   (the preparation the call used, live classify, live tips, the call picture, the repeated request of a slow answer,
