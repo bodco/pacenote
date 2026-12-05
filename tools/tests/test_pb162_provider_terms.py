@@ -1,4 +1,4 @@
-"""PB-162 T0: section 11 of the AI routes spec records a verdict per provider."""
+"""PB-162 T0 and T0b: section 11 of the AI routes spec records a verdict per provider."""
 import re
 from pathlib import Path
 
@@ -31,6 +31,22 @@ def test_three_providers_with_verdict_date_and_url():
         assert re.search(r"\d{4}-\d{2}-\d{2}", c[2]), name
         assert c[4].strip("*").lower() in VERDICTS, name
         assert c[5], name
+
+
+def test_each_provider_has_read_date_and_real_clause():
+    for name, c in rows().items():
+        assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", c[2]), (name, "date must be only the read date")
+        clause = c[3].lower()
+        assert len(c[3]) >= 60, (name, "clause too short")
+        assert not clause.startswith(("none", "not read", "n/a", "-")), name
+        assert "not read" not in clause and "not fetched" not in clause, name
+
+
+def test_risk_accepted_paragraph_and_later_route():
+    text = section11()
+    assert "Risk accepted by the owner" in text
+    assert "apps_plan_accounts" in text
+    assert "Sign in with ChatGPT" in text
 
 
 def test_flag_off_unless_allowed():
