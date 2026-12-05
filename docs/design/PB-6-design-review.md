@@ -42,6 +42,9 @@ list. That is the right input, but a re-check of `private/team/shots/` found no 
 Re-check at HEAD `be971380` (2026-12-05): `private/team/shots/` still holds no PNG and no `*delete*` file exists under
 `private/team/`. B3 is unchanged.
 
+Re-check at HEAD `314bd0e9` (2026-12-05): same result, no PNG under `private/team/shots/`, no `*delete*` file under
+`private/team/`. B3 is unchanged.
+
 ## Next
 
 Run the gate so the delete-call scenes render. Design then reads them and proposes the baseline approve to Bohdan
