@@ -118,6 +118,7 @@ func callDeleteGateWritersPB6() {
     ]
     // not a call page write, by file: site count and why
     let other: [String: (Int, String)] = [
+        "CallDeleteNotionStep.swift": (1, "the Notion place of Delete call (T7a): archives the call's own page or Pacenote's section, never writes the PM's page"),
         "CallEngine.swift": (1, "GET /users/me after a writer 401 (a read)"),
         "CallExport.swift": (5, "Export: a new page from the export editor on the PM's click, never by notionURL"),
         "CallPage.swift": (3, "decision and risk pages (D2 extras, gated in T9)"),

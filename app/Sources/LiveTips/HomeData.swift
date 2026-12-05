@@ -583,6 +583,18 @@ final class CallHistory: ObservableObject {
         }
     }
 
+    /// PB-6 T7a: after the Notion place of "Delete call…" is deleted (or found in Notion's trash), every record of the
+    /// key that links that page loses the link: url, page id and created together, so the call page shows no Notion
+    /// line. The ids stay in the deleted-call ledger. A record that links another page keeps it.
+    func clearNotion(key: String, pageID: String) {
+        let page = CallDelete.notionID(pageID)
+        let files = records.filter {
+            CallDeleteLocal.key($0.file) == key && !page.isEmpty
+                && (CallDelete.notionID($0.notionURL ?? "") == page || CallDelete.notionID($0.notionPageID ?? "") == page)
+        }.map(\.file)
+        for f in files { update(f) { $0.notionURL = nil; $0.notionPageID = nil; $0.notionCreated = nil } }
+    }
+
     /// PB-6 T3: the page a wrapup_notion write reported (CallDelete.notionCapture).
     func setNotion(file: String, capture c: NotionPageCapture) {
         setNotion(file: file, url: c.url, pageID: c.pageID, created: c.created)
