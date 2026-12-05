@@ -390,6 +390,7 @@ final class SheetShots: NSObject, NSApplicationDelegate {
         s += researchScenes()      // PB-37 (G6): the Research this website panel (SheetShotsResearch.swift)
         s += b7bScenes()
         s += memoryScenes()        // PB-158: Settings > AI > Project memory (SheetShotsMemory.swift)
+        s += deleteCallScenes()    // PB-6 T10a: the Delete call window (SheetShotsDelete.swift)
         s += d3Scenes()
         return s
     }

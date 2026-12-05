@@ -1,0 +1,261 @@
+import AppKit
+import LiveTipsCore
+import SwiftUI
+
+/// PB-6 T10a: "Delete call…" (spec docs/specs/PB-6-delete-call-everywhere.md, 4.2, 4.3). One small window per call,
+/// opened from the call page's menu and the Home, Past calls and Volya lists:
+/// 1. the busy check (4.3 step 1): a live call, notes in work, a Notion write or fill, a sync of this call refuse;
+/// 2. the facts, read without writing anything: the files by key, the sidecars, the sync state and the ledger's
+///    journal on `DeleteStore.queue` (never on the main thread); the account and the HubSpot portal from the network;
+/// 3. the sheet (`CallDeleteSheet`, LiveTipsCore) and, after the red Delete button, the runner with the live executor;
+/// 4. the result (`CallDeleteResult`) with Retry and Stop retrying; a deletion left in the journal (a failed run, a
+///    crash) opens straight on its result.
+/// Nothing is written before the Delete button. Logs name the call by `AppLog.stem`, never by title.
+@MainActor
+final class CallDeleteFlow: ObservableObject {
+    enum Phase {
+        case loading
+        /// Nothing was deleted: the reason, already in the PM's language.
+        case refused(String)
+        case sheet(CallDeleteSheet)
+        case result(CallDeleteResult, running: Bool)
+    }
+
+    let file: String
+    @Published var phase: Phase = .loading
+    /// What the confirm button needs besides the sheet: the call's key and project and the places' ids.
+    private var callKey = ""
+    private var project = ""
+    private var ids = DeleteIDs()
+    var onClose: () -> Void = {}
+
+    init(file: String) { self.file = file }
+
+    /// A flow that shows a fixed phase (the shot harness); it never loads or runs.
+    init(file: String, shot: Phase) { self.file = file; phase = shot }
+
+    // MARK: open
+
+    func loadSheet() {
+        let file = file
+        let record = CallHistory.shared.records.first { $0.file == file }
+        if let b = busyText() { phase = .refused(b); return }
+        let title = record?.title ?? CallPageView.title(file)
+        let notionURL = record?.notionURL ?? ""
+        let pageID = record?.notionPageID, created = record?.notionCreated
+        let notionConnected = NotionAuth.connected, hubspotConnected = CRMService.shared.connected
+        // the account as the app holds it (loaded at launch by the sync); asking the server here would read files on the
+        // main thread. Not known yet: the server row says to sign in and is not ticked; the step checks the account again
+        let me = PacenoteAccount.shared.signedIn ? PacenoteAccount.shared.me : nil
+        project = record?.project ?? ""
+        let support = AppPaths.support
+        DeleteStore.queue.async {
+            let disk = Self.readDisk(file: file, support: support)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    if let e = disk.pending { self.phase = .result(CallDeleteResult(e), running: false); return }
+                    Task { @MainActor in
+                        let portal = hubspotConnected && disk.needsPortal ? await Self.hubspotPortalNow() : ""
+                        self.build(title: title, notionURL: notionURL, pageID: pageID, created: created, notionConnected: notionConnected,
+                                   hubspotConnected: hubspotConnected, portal: portal, me: me, disk: disk)
+                    }
+                }
+            }
+        }
+    }
+
+    /// 4.3 step 1: the call is live, its notes are in work, its Notion page is being written or filled, or it syncs.
+    /// Asked when the sheet opens and again right before a run or a Retry starts. In the PM's words, nil when free.
+    func busyText() -> String? {
+        let notesBusy = CallEngine.notesInWork.contains(CallNotes.path(file))
+        let notionBusy = CallEngine.notionWrites.contains(file) || CallEngine.notionFills.contains(file)
+        guard let b = CallDeleteSheet.busy(live: CallReassignService.shared.isLive(file), notes: notesBusy, notion: notionBusy,
+                                           sync: CallSyncService.shared.running.contains(file)) else { return nil }
+        return L(b.key, ["what": L(b.args["what"] ?? "")])
+    }
+
+    /// What the sheet reads from disk, off the main thread.
+    struct Disk: @unchecked Sendable {
+        var key = ""
+        var pending: DeleteJournalEntry?
+        var local = CallLocalFiles(key: "")
+        var blocksPageID = ""
+        var blocks: [String: Any]?
+        var notionLinks: Data?
+        var link: CRMLink?
+        var log: [CRMSyncEntry]? = []
+        var statePath = ""
+        var state: CallSync.State?
+        /// The HubSpot portal is asked only when something of the call is in HubSpot.
+        var needsPortal: Bool { !(link?.callId ?? "").isEmpty || !(link?.callKey ?? "").isEmpty || !(log ?? []).isEmpty }
+    }
+
+    nonisolated static func readDisk(file: String, support: URL) -> Disk {
+        var d = Disk()
+        d.key = CallDeleteLocal.key(file)
+        // a deletion of this call still in the journal (failed or stopped by a crash): its result, with Retry
+        d.pending = DeleteStore.readJournal(dir: support)?.entries.first { $0.callKey == d.key && $0.hasWork }
+        if d.pending != nil { return d }
+        d.local = CallDeleteLocal.select(transcript: file) ?? CallLocalFiles(key: d.key)
+        d.blocksPageID = ResumableCall.recordedPageID(transcript: file)
+        let blocksPath = CallLayout.sidecar(of: file, ".notion-blocks.json")
+        d.blocks = FileManager.default.contents(atPath: blocksPath).flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
+        d.notionLinks = FileManager.default.contents(atPath: CallLayout.sidecar(of: file, ".notion.json"))
+        let base = file.hasSuffix(".md") ? String(file.dropLast(3)) : file
+        d.link = CRMLink.load(base: base)
+        d.log = CRMSyncLog.read(path: CRMSyncLog.path(stem: base))
+        d.statePath = CallSync.statePath(transcript: file)
+        d.state = CallSync.State.load(d.statePath)
+        return d
+    }
+
+    /// The portal of the connected HubSpot key, "" when it cannot be read (the rows then say so).
+    nonisolated static func hubspotPortalNow() async -> String {
+        guard let hs = await MainActor.run(body: { CRMService.shared.connector() as? HubSpotConnector }) else { return "" }
+        return (try? await hs.portalId()) ?? ""
+    }
+
+    private func build(title: String, notionURL: String, pageID: String?, created: Bool?, notionConnected: Bool,
+                       hubspotConnected: Bool, portal: String, me: PacenoteServer.Me?, disk d: Disk) {
+        var f = DeleteFacts()
+        f.recordExists = CallHistory.shared.records.contains { CallDeleteLocal.key($0.file) == d.key }
+        f.localFiles = d.local.count
+        f.notionURL = notionURL
+        f.notionConnected = notionConnected
+        let kind = CallDelete.notionKind(notionURL: notionURL, pageID: pageID, created: created, blocksPageID: d.blocksPageID)
+        f.notionKind = kind == .unconfirmed ? nil : kind
+        f.hubspotCallID = d.link?.callId ?? ""
+        f.hubspotLogged = CallDeleteSheet.hubspotLogged(callId: f.hubspotCallID, log: d.log)
+        f.hubspotConnected = hubspotConnected
+        f.hubspotPortal = portal
+        f.hubspotPortalOK = CRMPortal.matches(link: d.link?.portalId ?? "", current: portal)
+        f.serverState = d.state
+        f.me = me
+        f.notionExtras = CallDelete.notionExtras(d.notionLinks)
+        f.hubspotLog = d.log
+        callKey = d.key
+        var i = DeleteIDs()
+        i.files = d.local.files
+        if !notionURL.isEmpty { i = CallDeleteNotion.journalIDs(i, notionURL: notionURL, kind: kind, blocksRecord: d.blocks) }
+        if let l = d.link { i = CallDeleteHubSpot.journalIDs(i, callId: l.callId, portalId: l.portalId, callKey: l.callKey) }
+        if let s = d.state { i = CallDeleteServer.journalIDs(i, state: s, statePath: d.statePath, me: me) }
+        ids = i
+        phase = .sheet(CallDeleteSheet(title: title, facts: f, localBytes: d.local.bytes))
+    }
+
+    // MARK: the sheet's ticks
+
+    func toggle(_ p: DeletePlace, on: Bool) { if case .sheet(var s) = phase { s.toggle(p, on: on); phase = .sheet(s) } }
+    func toggleExtras(_ x: ExtraSystem, on: Bool) { if case .sheet(var s) = phase { s.toggleExtras(x, on: on); phase = .sheet(s) } }
+    func expand(_ x: ExtraSystem) { if case .sheet(var s) = phase { s.expand(x); phase = .sheet(s) } }
+
+    // MARK: run, retry, stop
+
+    /// The red Delete button: the journal entry, then the runner on the delete queue.
+    func startDelete() {
+        guard case .sheet(let s) = phase, let e = s.entry(callKey: callKey, project: project, ids: ids) else { return }
+        if let b = busyText() { phase = .refused(b); return }       // nothing written yet
+        AppLog.app("delete: started places=\(e.plan.map(\.rawValue).joined(separator: ",")) extras=\(e.extras.map(\.rawValue).joined(separator: ",")) call=\(AppLog.stem(file))")
+        phase = .result(CallDeleteResult(e), running: true)
+        CallDeleteRunner.start(e, dir: AppPaths.support, executor: LiveDeleteExecutor()) { [weak self] out in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.finished(out, entry: e) } }
+        }
+    }
+
+    /// Retry: every failed row and item of the entry, with the journal's ids.
+    func retryDelete() {
+        guard case .result(let r, false) = phase else { return }
+        if let b = busyText() { NoticeCenter.shared.post(b, level: .error); return }    // the entry stays for a later Retry
+        phase = .result(r, running: true)
+        CallDeleteRunner.retry(entryID: r.entry.id, dir: AppPaths.support, executor: LiveDeleteExecutor()) { [weak self] out in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.finished(out, entry: r.entry) } }
+        }
+    }
+
+    /// Stop retrying: the journal entry goes; the ledger keeps what was deleted.
+    func stopRetry() {
+        guard case .result(let r, false) = phase else { return }
+        phase = .result(r, running: true)
+        CallDeleteRunner.cancel(entryID: r.entry.id, dir: AppPaths.support) { [weak self] ok in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    if ok { self.onClose() } else { self.phase = .result(r, running: false) }
+                }
+            }
+        }
+    }
+
+    private func finished(_ out: DeleteRunOutcome, entry: DeleteJournalEntry) {
+        switch out {
+        case .ran(let e):
+            phase = .result(CallDeleteResult(e), running: false)
+            let failed = e.plan.filter { e.result($0)?.isFailed == true }.map(\.rawValue)
+            AppLog.app("delete: finished failed=\(failed.joined(separator: ",")) call=\(AppLog.stem(file))")
+            // the record is gone from the lists: the call page of this call goes back
+            if let r = e.result(.pacenote), r.isDone, HomeNav.shared.path.last == .call(file) { HomeNav.shared.back() }
+        case .refused(.alreadyPending):
+            // another run of this call is in the journal: show it, with its Retry
+            let key = entry.callKey, support = AppPaths.support
+            DeleteStore.queue.async {
+                let e = DeleteStore.readJournal(dir: support)?.entries.first { $0.callKey == key }
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { self.phase = e.map { .result(CallDeleteResult($0), running: false) } ?? .refused(Self.refusal(.notFound)) }
+                }
+            }
+        case .refused(let why):
+            AppLog.app("delete: refused \(why.rawValue) call=\(AppLog.stem(file))")
+            phase = .refused(Self.refusal(why))
+        }
+    }
+
+    /// Why a run did not start, in the PM's words. Nothing was deleted in any of these cases.
+    static func refusal(_ r: DeleteRefusal) -> String {
+        let k: String
+        switch r {
+        case .journalUnreadable, .ledgerUnreadable: k = "call.delete.why.listUnreadable"
+        case .writeFailed, .mainThread: k = "call.delete.why.listNotSaved"
+        case .notFound, .alreadyPending, .emptyPlan: k = "call.delete.why.nothingToRun"
+        }
+        return L("call.delete.refused", ["why": L(k)])
+    }
+}
+
+/// The real steps of a deletion, on `DeleteStore.queue` (the runner calls them there, never on the main thread).
+final class LiveDeleteExecutor: DeleteStepExecutor {
+    func run(_ place: DeletePlace, ids: DeleteIDs, callKey: String) -> DeleteStepResult {
+        switch place {
+        case .hubspot: return CallDeleteHubSpotStep.run(ids: ids, callKey: callKey)
+        case .notion: return CallDeleteNotionStep.run(ids: ids, callKey: callKey)
+        case .server: return CallDeleteServerStep.run(ids: ids, callKey: callKey)
+        case .local: return CallDeleteLocal.trash(files: ids.files, callKey: callKey)
+        case .pacenote: return CallDeletePacenote.run(callKey: callKey, dir: AppPaths.support)
+        }
+    }
+
+    func runExtras(_ system: ExtraSystem, items: [DeleteExtra], callKey: String) -> [DeleteStepResult] {
+        CallDeleteExtrasStep.run(system: system, items: items, callKey: callKey)
+    }
+}
+
+/// The small window of "Delete call…", one at a time, like Change project.
+@MainActor
+enum DeleteCallPanel {
+    static var window: NSWindow?
+
+    static func show(file: String) {
+        window?.close()
+        let flow = CallDeleteFlow(file: file)
+        let w = NSWindow(contentViewController: NSHostingController(rootView: Localized { CallDeleteView(flow: flow) }))
+        w.styleMask = [.titled, .closable]
+        w.title = L("call.delete.title")
+        w.isReleasedWhenClosed = false
+        w.level = .floating
+        flow.onClose = { [weak w] in w?.close() }
+        w.center()
+        window = w
+        w.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        flow.loadSheet()
+    }
+}

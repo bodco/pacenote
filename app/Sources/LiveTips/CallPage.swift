@@ -1164,6 +1164,8 @@ struct CallPageView: View {
                 }
                 Button(L("call.page.transcript")) { TranscriptWindow.show(file: file) }
                 if let r = record, Self.series(of: r).count > 1 { Button(L("call.page.series", ["n": "\(Self.series(of: r).count)"])) { SeriesWindow.show(record: r) } }
+                // PB-6 T10a: the call everywhere (Pacenote, files, Notion, HubSpot, server), from one sheet
+                if record != nil { Button(L("call.delete.menu")) { DeleteCallPanel.show(file: file) } }
                 Divider()
                 // 0.8.7 (I5, L2): Update <CRM> is always listed; without a connection it leads to Settings
                 if CRMService.shared.connected {

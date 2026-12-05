@@ -329,8 +329,10 @@ Steps:
     the team environment, so the check was not run. The fallback is built behind
     `CallDelete.contactsByHand` (`CallDeleteExtras.swift`, off): on, contacts are listed disabled with
     `DeleteWhy.extraContactByHand` (string `call.delete.extras.contactByHand`, Open in HubSpot) and never reach the
-    journal. Off is data-safe: a moved `updatedAt` gives a failed "changed" row, never a delete. Open item for T10a and
-    QA: run the check on a test portal and turn the switch on if `updatedAt` moves. `delete(type:id:)` per item; a 404 after the portal check is `already gone`. Each deleted item is marked `undone`
+    journal. Off is data-safe: a moved `updatedAt` gives a failed "changed" row, never a delete. **T10a status: still not
+    verified** (no test portal in the team environment); the sheet draws the switched-on contact row (disabled, "Delete
+    it by hand in HubSpot", CoreChecks `callDeleteSheetPB6`). Open item for QA: run the check on a test portal and turn
+    the switch on if `updatedAt` moves. `delete(type:id:)` per item; a 404 after the portal check is `already gone`. Each deleted item is marked `undone`
     in `.crm-log.json` when the file still exists. A contact is deleted only when ticked like the rest, never
     merged or archived otherwise.
   - Each item is its own result line under the system's row; Retry runs only the failed items.
