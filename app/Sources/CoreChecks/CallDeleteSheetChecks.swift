@@ -296,6 +296,14 @@ func callDeleteSheetPB6() {
            "PB-6 T10a r2: the after-call HubSpot tasks mark their call while they run")
     expect(flow.contains("if running == nil { flow.loadSheet() }"), "PB-6 T10a r2: opening again during a run shows that run, not a new sheet")
 
+    // MARK: design r2: the confirm action uses the square Pacenote primary style, never a red or system prominent button
+    let sheetView = src("CallDeleteSheetView.swift")
+    let confirmLine = sheetView.components(separatedBy: "\n").first { $0.contains("L(\"call.delete.confirm\")") } ?? ""
+    expect(confirmLine.contains("Button(L(\"call.delete.confirm\"), action: confirm).buttonStyle(.pnPrimary)") && !confirmLine.contains("role:"),
+           "PB-6 design r2: Delete call is a .pnPrimary button with no destructive role")
+    expect(!sheetView.contains(".borderedProminent") && !sheetView.contains(".tint(PN.C.danger)"),
+           "PB-6 design r2: the sheet has no red tint and no system prominent button")
+
     // MARK: main thread (4.6, test 12): opening, confirming, retrying and stopping reach no file and wait for nothing
     let srcRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
     let tree = MainThreadCallGraph.sources(root: srcRoot)

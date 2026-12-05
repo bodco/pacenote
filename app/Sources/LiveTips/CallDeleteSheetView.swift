@@ -93,8 +93,7 @@ struct CallDeleteSheetView: View {
             HStack(spacing: 10) {
                 Spacer()
                 Button(L("common.cancel"), action: cancel).buttonStyle(.pnSecondary).keyboardShortcut(.defaultAction)
-                Button(role: .destructive, action: confirm) { Text(L("call.delete.confirm")).padding(.horizontal, 6) }
-                    .buttonStyle(.borderedProminent).tint(PN.C.danger).disabled(!sheet.canConfirm)
+                Button(L("call.delete.confirm"), action: confirm).buttonStyle(.pnPrimary).disabled(!sheet.canConfirm)
                     .help(deleteText(sheet.subtitle))
             }
             .padding(.horizontal, 22).padding(.vertical, 14)
