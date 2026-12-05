@@ -43,7 +43,7 @@ QUESTION_ANY_EVENT = (
     "question from it); why = what the sources say; "
     "phrase = the answer the PM can say or add, short answer first; note = the source. "
     "If nothing here answers it, do NOT invent and do NOT plain-skip: return "
-    "{{\"skip\": true, \"reason\": \"not in context\", \"heard\": \"<the question itself in one short sentence, tips language, without who asks>\", "
+    "{{\"skip\": true, \"reason\": \"not in context\", \"heard\": \"<the question itself in one short sentence, in the language it was said (never translated), without who asks>\", "
     "\"who\": \"<who asked>\", \"search\": \"<what to find in the project: earlier calls, notes, tickets>\"}}. "
     "Plain skip only when it was already answered aloud, is small talk, or the speaker answered it himself.")
 
@@ -78,8 +78,13 @@ def event_for(trigger: str, who: str = "", topic: str = "", passages: str = "", 
     ev += " " + NAMES_RULE
     if lang:
         # Z3 (2026-11-14): a primer came in English on a Ukrainian call; gist, why and items follow the tips window
-        ev += (" Write gist, why and items in {}; phrase in the language of the call (the Phrase language below "
-               "when given), not in {} unless they are the same.").format(lang, lang)
+        # PB-169: every text field, also the word "asks" of the gist template, and a source in another language
+        ev += (" Write gist, why, items and note in {lang}; phrase in the language of the call (the Phrase language below "
+               "when given), not in {lang} unless they are the same. A passage, file or English source does not change "
+               "the language: write its facts in {lang} and quote file names and source titles as they are.").format(lang=lang)
+        if trigger == "question_any":
+            ev += (" In the gist write the word 'asks' in {lang} and quote the question in the language it was said, "
+                   "never translated.").format(lang=lang)
     if passages:
         ev += "\n\nPROJECT PASSAGES (searched just now, newest first; facts only from here, the brief or the transcript):\n" + passages
     return ev

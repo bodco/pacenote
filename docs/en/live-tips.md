@@ -366,7 +366,11 @@ the language the other side just spoke (the language of the moment), else the la
 of the last 20 lines were spoken in. Only that one language is accepted, also right after a
 switch. The gist, the detail and the note stay in the tips language: never wholly in the other
 language and never two languages in one line (a quote of what was said, names, product terms
-and file names do not count). Every tip and answer the model writes is checked before it shows,
+and file names do not count). The same holds for an answer built from a source in another
+language (PB-169): the facts are written in the tips language, a source title is quoted as it
+is, a bullet of an answer card wholly in the other language is not shown (a bullet with English
+terms stays), and the question on the card is quoted as it was said, never translated (on a
+long line, the question itself). Every tip and answer the model writes is checked before it shows,
 on every path (tips, topic cards, Help now, your questions, project search):
 
 - a phrase in the wrong language is dropped, the card stays without it;
