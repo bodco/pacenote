@@ -427,6 +427,9 @@ public struct AppConfig: Codable, Equatable {
     /// PB-149 (owner 29.11): Settings > AI > Tips > Agreement check, a card when the other side contradicts an earlier
     /// agreement. On by default; when turned off, nothing of the check runs in a call.
     public var agreementCheck = true
+    /// PB-15 A7 (spec 5.4, Decision 6 (a)): the person's own call analysis after each call (`analysis.auto`). nil until
+    /// the person sets it: then on for a member of an organization, off in a personal space (CallAnalysisJob.autoOn).
+    public var analysisAuto: Bool? = nil
     /// 2026-10-26 (owner): consent when a recording starts, both off by default. Say: macOS speaks the
     /// message through the speakers so the others hear it via the microphone. Chat: the message is copied
     /// for the meeting chat (paste it with Command-V).
@@ -522,6 +525,7 @@ public struct AppConfig: Codable, Equatable {
         answerAny = (try? c.decode(Bool.self, forKey: .answerAny)) ?? d.answerAny
         tipFrequency = TipFrequency.clean((try? c.decode(String.self, forKey: .tipFrequency)) ?? d.tipFrequency)
         agreementCheck = (try? c.decode(Bool.self, forKey: .agreementCheck)) ?? d.agreementCheck
+        analysisAuto = (try? c.decodeIfPresent(Bool.self, forKey: .analysisAuto)) ?? nil
         consentSay = (try? c.decode(Bool.self, forKey: .consentSay)) ?? d.consentSay
         consentChat = (try? c.decode(Bool.self, forKey: .consentChat)) ?? d.consentChat
         consentTextEN = (try? c.decode(String.self, forKey: .consentTextEN)) ?? d.consentTextEN

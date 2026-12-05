@@ -3,10 +3,14 @@ per-criterion levels and the preset's weights, never read from the model. The sa
 app/Sources/LiveTipsCore/CallAnalysis.swift (CallAnalysis.runScore); both run the table
 Fixtures/call_analysis_score_cases.json (pytest test_call_analysis_pb15, CoreChecks callAnalysisScorePB15).
 Change the rule, both and the table together.
-PB-15 A3 adds the answer schema, the evidence validator and the retry-once rule (validate, ask_validated) below."""
+PB-15 A3 adds the answer schema, the evidence validator and the retry-once rule (validate, ask_validated) below.
+PB-15 A7 adds ask_once and the command line the app's job (CallAnalysisJob) sends each request through."""
+import argparse
 import json
 import re
+import sys
 import unicodedata
+from pathlib import Path
 
 # too_short: under 3 minutes, or under 10 lines of the person's own speech
 MIN_DURATION_S = 180
@@ -253,3 +257,50 @@ def ask_validated(ask, criteria, lines, roles, duration_s, own_lines):
         if run is not None:
             return {"ok": True, "run": run, "attempts": attempt}
     return {"ok": False, "code": INVALID_ANSWER, "attempts": 2}
+
+
+# --- PB-15 A7: one request of the job --------------------------------------------------------------------------------
+METERED_ROUTES = ("api", "openai", "gemini")
+
+
+def ask_once(system, user, model, max_tokens=4000, provider=None):
+    """One request on the route the app pinned (LT_AI_ROUTE, LT_AI_AUTO=0, LT_AI_CHAIN with that route only). No retry
+    and no switch here: the app's job does both by its own rules (route plan, retry once, end at once on a rejected
+    key). Returns {"ok": True, "text", "model", "route", "usd"} (usd only for a metered route) or {"ok": False,
+    "error"} with the AI's own error text, which the app classifies."""
+    if provider is None:
+        from .routing import provider_from_env
+        provider = provider_from_env(timeout=180.0)
+    try:
+        c = provider.complete(model=model, system=[{"text": system}], user=user, max_tokens=max_tokens, cache_ttl=None)
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "error": str(e)[:500]}
+    if c.error:
+        return {"ok": False, "error": str(c.error)[:500]}
+    route = getattr(c, "route", "") or "api"
+    usd = None
+    if route in METERED_ROUTES:
+        from .cost import cost_usd
+        usd = cost_usd(c.model or model, c.input_tokens, c.cache_write_5m, c.cache_write_1h, c.cache_read, c.output_tokens)
+    return {"ok": True, "text": c.text or "", "model": c.model or model, "route": route, "usd": usd}
+
+
+def main(argv=None, provider=None):
+    ap = argparse.ArgumentParser(description="PB-15 A7: one call analysis request on the pinned route")
+    ap.add_argument("--ask", action="store_true", required=True)
+    ap.add_argument("--prompt", required=True, help='JSON file {"system": ..., "user": ...}, written by the app')
+    ap.add_argument("--model", default="claude-sonnet-5-5")
+    ap.add_argument("--max-tokens", type=int, default=4000)
+    a = ap.parse_args(argv)
+    try:
+        p = json.loads(Path(a.prompt).read_text(encoding="utf-8"))
+        system, user = str(p["system"]), str(p["user"])
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        print(json.dumps({"ok": False, "error": "prompt not read: " + type(e).__name__}))
+        return 2
+    print(json.dumps(ask_once(system, user, a.model, a.max_tokens, provider), ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
