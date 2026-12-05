@@ -1,43 +1,44 @@
 # PB-6: design review after code (Delete call everywhere)
 
-Role: Design, step "after code". Branch `team/PB-6-t10b-strings-docs`, HEAD `71a21120`.
+Role: Design, step "after code". Branch `team/PB-6-t10b-strings-docs`, HEAD `76fdb9c2` (design fix round 2).
 
 ## Evidence
 
-- Gate screenshots: not available. `private/team/shots/` holds no PB-6 gate folder this session (glob found nothing,
-  and listing outside the worktree is not allowed). No PNG was read, so nothing below is judged from a render.
-- Read instead: `app/Sources/LiveTips/CallDeleteSheetView.swift` and `SheetShotsDelete.swift` (the delete-call scenes:
-  `defaults`, `unreachable`, `extras`, `result`). Nothing was run or launched (L33, L38).
+- Gate screenshots: still not available. `private/team/shots/` has no PB-6 folder and no `*delete*` PNG anywhere under
+  `private/team/` (glob found nothing). No PNG was read, so nothing below is judged from a render.
+- Read instead: `app/Sources/LiveTips/CallDeleteSheetView.swift`. Nothing was run or launched (L33, L38).
 
 ## Owner UI rules, checked in code
 
 | Rule | Result |
 |---|---|
-| No NSAlert | OK: no NSAlert in the Delete call files; the flow is an in-window sheet. |
-| US example names only | OK: scenes use Mike Carter, Emily Parker, Mike Brown, Northwind Sales, `example.com`. |
+| No NSAlert | OK: in-window sheet only. |
+| US example names only | OK in the delete-call scenes (Mike, Emily, `example.com`). |
 | No em dash | OK in the Delete call UI files. |
-| Square buttons | Not verifiable without a render. Secondary uses `.pnSecondary`, but the confirm button uses `.borderedProminent`, which is rounded on macOS unless overridden. |
-| No red for actions | **Fails.** `CallDeleteSheetView.swift:96-97`: confirm is `role: .destructive` with `.tint(PN.C.danger)`. |
+| Square buttons | OK in code: confirm, Retry and Done use `.pnPrimary` (line 96, 231, 233); no `.borderedProminent`. |
+| No red for actions | OK: confirm has no `.destructive` role and no danger tint. Danger color remains only on the status word of a failed row (lines 246, 276). That is a status, not an action, so it is allowed. |
 
-## Blockers
+## Previous blockers
 
-1. **B1: red action button.** "Delete call" is tinted with the danger color. Owner rule: no red for actions. Use the
-   normal ink or amber primary treatment; the weight comes from the confirm step and the list of places, not from color.
-   Drop `.tint(PN.C.danger)`. Check that `role: .destructive` does not re-tint on the Mac.
-2. **B2: button shape.** `.borderedProminent` is not the square Pacenote style. Use the project square primary style
-   (the counterpart of `.pnSecondary`) so Cancel and Delete call match.
-3. **B3: no rendered evidence.** The four scenes (`defaults`, `unreachable`, `extras`, `result`) must go through the gate
-   and be read by Design: long text (project and call titles), narrow width, light and dark, EN and UK (UK strings are
-   longer), the empty and error states of the result view. Until then Design cannot approve baselines.
+- B1 (red confirm button): fixed in `76fdb9c2`.
+- B2 (non-square style): fixed in `76fdb9c2`.
+- B3 (no rendered evidence): still open.
+
+## Blocking list
+
+1. **B3: no rendered evidence.** The delete-call scenes (`defaults`, `unreachable`, `extras`, `result`) have not
+   produced gate PNGs. Needed: light and dark, EN and UK (UK is longer), long project and call titles, narrow width,
+   and the failed and empty states of the result view. Until the gate renders them and Design reads them, baselines
+   cannot be approved and the visual check of the square button cannot be confirmed.
 
 ## Not blocking
 
-- `Cancel` carries the default-action shortcut, which is the safe choice for a destructive sheet. Keep it.
-- `.help` tooltip on the confirm button repeats the subtitle; fine.
+- Cancel carries the default action on the confirm sheet: safe choice, keep.
+- On the result view Retry and Done both use `.keyboardShortcut(.defaultAction)`; fine while only one is visible at a time.
 
 ## Next
 
-Dev fixes B1 and B2, the gate renders the delete-call scenes, Design reads them (B3) and then proposes the baseline
-approve for Bohdan in Questions for client.
+Run the gate so the delete-call scenes render. Design then reads them and proposes the baseline approve to Bohdan
+in Questions for client.
 
 Verdict: CHANGES
