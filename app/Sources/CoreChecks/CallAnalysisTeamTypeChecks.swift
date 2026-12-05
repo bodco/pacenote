@@ -42,6 +42,9 @@ func callAnalysisTeamTypePB15() {
             org("initech", "Initech", "team", block("regular", "org_default_many_teams",
                 teams: [["id": "t3", "team_type": "support"], ["id": "t4", "team_type": "sales"], ["id": "t5", "team_type": "astrology"],
                         ["id": "t6", "team_type": "sales"], "support"])),
+            org("hooli", "Hooli", "team", block("regular", "org_default_no_team", teams: [["id": "t7", "team_type": "sales"]])),
+            org("umbrella", "Umbrella", "team", block("support", "team",
+                teams: [["id": "t8", "team_type": "support"], ["id": "t9", "team_type": "sales"]])),
             org("oldco", "Oldco", "team", nil),
             org("weird1", "Weird", "team", block("support", "project")),
             org("weird2", "Weird", "team", block("support", "person_choice")),
@@ -67,8 +70,8 @@ func callAnalysisTeamTypePB15() {
         p.orgID = org; p.orgProjectID = linked; p.orgProjectOrg = linkedOrg
         return p
     }
-    func resolve(_ p: Project?, stored: String = "", choice: String = "", in m: PacenoteServer.Me? = me) -> R {
-        T.resolve(project: p, org: T.org(project: p, me: m, stored: stored), personalChoice: choice, rules: rules)
+    func resolve(_ p: Project?, stored: String = "", onServer: Bool = false, choice: String = "", in m: PacenoteServer.Me? = me) -> R {
+        T.resolve(project: p, call: T.callOrg(project: p, me: m, stored: stored, onServer: onServer), personalChoice: choice, rules: rules)
     }
     func check(_ got: R, _ preset: String, _ source: CallAnalysisRuns.Source, _ why: String) {
         expect(got == R(preset: preset, source: source), "PB-15 A5: \(why) gives \(preset) / \(source.rawValue) (\(got.preset) / \(got.source.rawValue))")
@@ -107,14 +110,29 @@ func callAnalysisTeamTypePB15() {
     check(resolve(project(org: "oldco"), choice: "sales"), "regular", .regularFallback, "an older server")
     check(resolve(project(linked: "op1", linkedOrg: "oldco")), "regular", .regularFallback, "an org project with no block")
     check(resolve(project(linked: "op1", linkedOrg: "acme"), in: nil), "regular", .regularFallback, "signed out, an org project")
+    // no account known (signed out, never fetched): any organization id on this Mac is an organization call with no
+    // block, since personal and team cannot be told apart there (fails closed)
+    check(resolve(project(org: "acme"), choice: "sales", in: nil), "regular", .regularFallback, "signed out, a project moved to an organization")
+    check(resolve(project(org: "p1"), choice: "sales", in: nil), "regular", .regularFallback, "signed out, a project moved to an id not known as personal")
+    check(resolve(project(), stored: "acme", choice: "sales", in: nil), "regular", .regularFallback, "signed out, a call stored in an organization")
+    check(resolve(nil, stored: "acme", choice: "sales", in: nil), "regular", .regularFallback, "signed out, no project, a stored organization")
+    check(resolve(project(), choice: "sales", in: nil), "sales", .personal, "signed out, no organization at all")
+    // synced before 0.17.0: always the personal organization (orgForCall), even for a project moved later
+    check(resolve(project(org: "acme"), onServer: true, choice: "cs", in: nil), "cs", .personal, "signed out, a call synced before 0.17.0")
+    check(resolve(project(org: "acme"), onServer: true, choice: "cs"), "cs", .personal, "a call synced before 0.17.0")
     // a team organization the person left: the call goes home to the personal space (orgForCall), so rule 5
     check(resolve(project(org: "gone"), stored: "gone", choice: "project"), "project", .personal, "an organization the person left")
 
     // the presets of the person's teams count only where the call resolved by membership
-    func teams(_ p: Project?, stored: String = "") -> [String] {
-        let o = T.org(project: p, me: me, stored: stored)
-        return T.teamPresets(resolved: T.resolve(project: p, org: o, personalChoice: "", rules: rules), org: o, rules: rules)
+    func teams(_ p: Project?, stored: String = "", in m: PacenoteServer.Me? = me) -> [String] {
+        let o = T.callOrg(project: p, me: m, stored: stored, onServer: false)
+        return T.teamPresets(resolved: T.resolve(project: p, call: o, personalChoice: "", rules: rules), call: o, rules: rules)
     }
+    expect(teams(project(org: "acme"), in: nil).isEmpty && teams(nil, stored: "initech", in: nil).isEmpty,
+           "PB-15 A5: signed out, no team presets")
+    // a block whose team list contradicts its source never adds a team_choice run
+    expect(teams(project(org: "hooli")).isEmpty, "PB-15 A5: no team but teams listed: no team presets (\(teams(project(org: "hooli"))))")
+    expect(teams(project(org: "umbrella")) == ["support"], "PB-15 A5: one team type but other types listed: only the resolved one (\(teams(project(org: "umbrella"))))")
     expect(teams(project(org: "initech")) == ["support", "sales"], "PB-15 A5: many teams, known types once each in order (\(teams(project(org: "initech"))))")
     expect(teams(project(org: "acme")) == ["support"], "PB-15 A5: one team")
     expect(teams(project(org: "globex")).isEmpty, "PB-15 A5: no team")
@@ -123,11 +141,12 @@ func callAnalysisTeamTypePB15() {
            "PB-15 A5: personal space, older server and a refused answer: no team presets")
 
     // "Analyse again with...": team presets first, marked team_choice; the call's own preset keeps its source
-    func again(_ p: Project?) -> [T.Option] {
-        let o = T.org(project: p, me: me)
-        let r = T.resolve(project: p, org: o, personalChoice: "", rules: rules)
-        return T.again(resolved: r, teamPresets: T.teamPresets(resolved: r, org: o, rules: rules), rules: rules)
+    func again(_ p: Project?, in m: PacenoteServer.Me? = me) -> [T.Option] {
+        let o = T.callOrg(project: p, me: m, stored: "", onServer: false)
+        let r = T.resolve(project: p, call: o, personalChoice: "", rules: rules)
+        return T.again(resolved: r, teamPresets: T.teamPresets(resolved: r, call: o, rules: rules), rules: rules)
     }
+    expect(!again(project(org: "initech"), in: nil).contains { $0.source == .teamChoice }, "PB-15 A5: signed out, no team_choice in the menu")
     let many = again(project(org: "initech"))
     expect(many.map(\.preset) == ["support", "sales", "regular", "project", "cs", "recruiting"],
            "PB-15 A5: many teams, team presets first (\(many.map(\.preset)))")
@@ -146,9 +165,9 @@ func callAnalysisTeamTypePB15() {
     expect(fb.first { $0.current }?.source == .regularFallback && fb.filter { !$0.current }.allSatisfy(\.forMeOnly),
            "PB-15 A5: rule 6, any other preset is person_choice")
     // the menu and the stored run agree
-    let o = T.org(project: project(org: "initech"), me: me)
-    let r = T.resolve(project: project(org: "initech"), org: o, personalChoice: "", rules: rules)
-    let tp = T.teamPresets(resolved: r, org: o, rules: rules)
+    let o = T.callOrg(project: project(org: "initech"), me: me, stored: "", onServer: false)
+    let r = T.resolve(project: project(org: "initech"), call: o, personalChoice: "", rules: rules)
+    let tp = T.teamPresets(resolved: r, call: o, rules: rules)
     for opt in many {
         expect(CallAnalysisRuns.source(preset: opt.preset, resolved: r, teamPresets: tp) == opt.source, "PB-15 A5: \(opt.preset) menu and run agree")
     }

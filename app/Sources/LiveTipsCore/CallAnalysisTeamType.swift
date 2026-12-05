@@ -5,10 +5,11 @@ import Foundation
 /// and 6 (an organization call with no `analysis` block yet: Regular, `regular_fallback`); rules 2 to 4 (membership)
 /// are the server's answer in the `/v1/me` block, taken as given but only when it is one of those three sources and a
 /// preset of rules/call-analysis.yaml, else rule 6 (fails closed: never a shareable source by guess, never "the first
-/// team"). Checked by CoreChecks callAnalysisTeamTypePB15.
+/// team"). With no account known (signed out, never fetched) any organization id the call has on this Mac gives rule 6,
+/// since a personal and a team organization cannot be told apart there. Checked by CoreChecks callAnalysisTeamTypePB15.
 ///
-/// The block, per organization in `/v1/me` (contract for server task S2; A13 adds `policy`, `evidence_since`, the
-/// epoch and the cache):
+/// The block, per organization in `/v1/me` (contract in the spec, 7.4, for server task S2; A13 adds `policy`,
+/// `evidence_since`, the epoch and the cache):
 ///
 ///     "analysis": {"preset": {"key": "support", "source": "team"},
 ///                  "teams": [{"id": "t1", "team_type": "support"}],
@@ -50,23 +51,46 @@ public enum CallAnalysisTeamType {
         return Block(preset: (p["key"] as? String) ?? "", source: (p["source"] as? String) ?? "", teamPresets: teams, projectTypes: projects)
     }
 
-    /// The organization a call belongs to: the one its sync goes to (`PacenoteServer.orgForCall`: the project's
-    /// `homeOrg`, else the default organization), so resolution and sync never disagree. nil when the account is not
-    /// known (signed out, never fetched).
-    public static func org(project: Project?, me: PacenoteServer.Me?, stored: String = "", onServer: Bool = false) -> PacenoteServer.Org? {
-        guard let me else { return nil }
-        return me.org(PacenoteServer.orgForCall(stored: stored, onServer: onServer, linkedOrg: project?.homeOrg ?? "", me: me))
+    /// The organization a call belongs to, as far as the Mac knows it.
+    public enum CallOrg: Equatable {
+        /// The account is known: the organization the call's sync goes to (nil when there is none).
+        case known(PacenoteServer.Org?)
+        /// The account is not known (signed out, `/v1/me` never fetched): the call's organization id from what is on
+        /// this Mac, "" when it goes to the personal space by default. Personal or team cannot be told apart here.
+        case unknownAccount(id: String)
+
+        public var org: PacenoteServer.Org? { if case .known(let o) = self { return o }; return nil }
     }
 
-    /// The call's preset and source (7.4), first match wins. `org` is the call's organization (`org(project:me:)`),
+    /// The organization a call belongs to: the one its sync goes to (`PacenoteServer.orgForCall`: the stored one,
+    /// else the personal one for a call synced before 0.17.0, else the project's `homeOrg`, else the default
+    /// organization), so resolution and sync never disagree. With no account known, the same order on what is stored on
+    /// this Mac.
+    public static func callOrg(project: Project?, me: PacenoteServer.Me?, stored: String, onServer: Bool) -> CallOrg {
+        guard let me else {
+            if !stored.isEmpty { return .unknownAccount(id: stored) }
+            if onServer { return .unknownAccount(id: "") }      // synced before 0.17.0: always the personal organization
+            return .unknownAccount(id: project?.homeOrg ?? "")
+        }
+        return .known(me.org(PacenoteServer.orgForCall(stored: stored, onServer: onServer, linkedOrg: project?.homeOrg ?? "", me: me)))
+    }
+
+    /// The call's preset and source (7.4), first match wins. `call` is the call's organization (`callOrg`),
     /// `personalChoice` the person's choice in Settings > Team for the personal space.
-    public static func resolve(project: Project?, org: PacenoteServer.Org?, personalChoice: String, rules: CallAnalysisPresets.File) -> Resolved {
+    public static func resolve(project: Project?, call: CallOrg, personalChoice: String, rules: CallAnalysisPresets.File) -> Resolved {
         let known = Set(rules.presets.map(\.key))
         let regular = Resolved(preset: fallbackPreset(rules), source: .regularFallback)
-        guard let org else {
-            // no account known: an organization project means an organization call with no block (rule 6)
-            if project?.linkedToOrgProject == true { return regular }
-            return personal(personalChoice, rules: rules)
+        let org: PacenoteServer.Org
+        switch call {
+        case .unknownAccount(let id):
+            // no account known: any organization id (stored, moved or linked project) may be a team organization, so
+            // the call is an organization call with no block (rule 6, fails closed); none at all is the personal space
+            return id.isEmpty ? personal(personalChoice, rules: rules) : regular
+        case .known(nil):
+            // no organization in /v1/me for the call: an organization project still means an organization call (rule 6)
+            return project?.linkedToOrgProject == true ? regular : personal(personalChoice, rules: rules)
+        case .known(let o?):
+            org = o
         }
         if org.isPersonal { return personal(personalChoice, rules: rules) }                      // rule 5
         guard let b = org.analysis else { return regular }                                         // rule 6
@@ -83,12 +107,19 @@ public enum CallAnalysisTeamType {
     /// The presets of the person's teams that count as team presets of this call (`team_choice` on a re-analysis):
     /// only when the call resolved by membership (7.4 rules 2 to 4). Empty for a project's preset, the personal space
     /// and the fallback, so there a run with another preset is "For me only". Known keys only, no repeats, in the
-    /// block's order.
-    public static func teamPresets(resolved: Resolved, org: PacenoteServer.Org?, rules: CallAnalysisPresets.File) -> [String] {
-        guard serverSources.contains(resolved.source), let org, !org.isPersonal, let b = org.analysis else { return [] }
+    /// block's order. The list must agree with the source: none with `org_default_no_team`, only the resolved preset
+    /// with `team` (all the person's teams share it), so a contradictory block never adds a shareable run.
+    public static func teamPresets(resolved: Resolved, call: CallOrg, rules: CallAnalysisPresets.File) -> [String] {
+        guard serverSources.contains(resolved.source), let org = call.org, !org.isPersonal, let b = org.analysis else { return [] }
         let known = Set(rules.presets.map(\.key))
         var out: [String] = []
-        for t in b.teamPresets where known.contains(t) && !out.contains(t) { out.append(t) }
+        for t in b.teamPresets where known.contains(t) && !out.contains(t) {
+            switch resolved.source {
+            case .orgDefaultNoTeam: continue
+            case .team where t != resolved.preset: continue
+            default: out.append(t)
+            }
+        }
         return out
     }
 
