@@ -1,6 +1,6 @@
 # PB-6: design review after code (Delete call everywhere)
 
-Role: Design, step "after code". Branch `team/PB-6-t10b-strings-docs`, HEAD `76fdb9c2` (design fix round 2).
+Role: Design, step "after code". Branch `team/PB-6-t10b-strings-docs`, HEAD `680873fa` (fix round 3: shot scenes for B3).
 
 ## Evidence
 
@@ -30,6 +30,9 @@ Role: Design, step "after code". Branch `team/PB-6-t10b-strings-docs`, HEAD `76f
    produced gate PNGs. Needed: light and dark, EN and UK (UK is longer), long project and call titles, narrow width,
    and the failed and empty states of the result view. Until the gate renders them and Design reads them, baselines
    cannot be approved and the visual check of the square button cannot be confirmed.
+
+Round 3 added the scenes (long title, refusal message, all-done result, Ukrainian dark) and a pytest pinning the scene
+list. That is the right input, but a re-check of `private/team/shots/` found no PNGs, so B3 stays open.
 
 ## Not blocking
 
