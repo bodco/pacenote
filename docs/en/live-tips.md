@@ -1735,7 +1735,8 @@ limits, no key) and the API key (billed per token). Then each job picks its way 
 | During the call | API key | Fast: prompt caching, a second request when Claude is slow. **Claude account** is there too, marked "not recommended": each request starts a few seconds later, and an hour of a call is hundreds of requests from the plan's limits. Good as a backup when the API credit runs out |
 | After the call | Claude account | Summary and Notion page, follow-up email, call memory, rehearsal, the tip judge: not time-critical |
 
-Models live only here: the call form no longer has its own tip model.
+Models live only here: the call form no longer has its own tip model. On Claude (the account or the API key),
+**After the call** has no model choice: the summary and analysis are written with Sonnet (PB-126).
 
 **The tip model.** Haiku is the recommended model for tips during the call (owner decision of 29.10.2026,
 measured on a 14-minute recording: Haiku $0.05, median 1.6 s, 40% of tips on time; Sonnet $0.27, 2.0 s, 100% on

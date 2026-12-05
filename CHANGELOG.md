@@ -46,6 +46,11 @@ Pacenote. Earlier versions are described in the commit messages and in
   is closed, so Home shows no running call. A live recorder of another run is never
   closed behind its back. A call with 0 lines gets no notes after the call, no Notion page and no judge; its page shows
   why nothing was recorded. Tests: CoreChecks `deadCallPB172`.
+
+- **The unused after-call Claude model picker is gone (PB-126).** On Claude (the account or the API key) the
+  after-call notes (summary and analysis) have run on Sonnet since PB-127, whatever Settings > AI > After the call >
+  Model showed, so that picker changed nothing. It is removed; the section now says the notes are written with
+  Sonnet. The OpenAI and Gemini model choices for this job stay. Saved configs still load as before.
 - **A fixed demo state for the native screenshots (PB-2, release tooling).** `--shots` and `--render-sheet-shots` now
   use a frozen clock (Wednesday 18 Nov 2026 10:25 local time, also inside the tips page), draw live timers and brand
   animations as a still frame, show a fixed component and permission state instead of probing this Mac, start from

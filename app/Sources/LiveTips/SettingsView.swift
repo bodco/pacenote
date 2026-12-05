@@ -1123,8 +1123,8 @@ struct SettingsView: View {
                     GeminiModelPicker(selection: $model.config.ai.geminiAfter, job: "after")
                 } else if run("after") == AIRoute.local {
                     LocalModelRow()
-                } else if !run("after").isEmpty {      // nothing connected for the job: no models to pick
-                    ModelPicker(title: L("set.model"), selection: $model.config.models.analysis, choices: model.modelChoices, provider: .claude).help(L("set.summaryAndAnalysisNot"))
+                } else if !run("after").isEmpty {      // PB-126 (owner, 04.12): no model picker, the notes always run on Sonnet (CallEngine)
+                    Text(L("set.summaryAndAnalysisNot")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
                 }
             } header: { Text(L("ai.job.after")).settingsAnchor("ai.after") } footer: {
                 Text(L("ai.after.footer")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
