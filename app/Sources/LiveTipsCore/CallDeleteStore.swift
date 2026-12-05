@@ -61,6 +61,9 @@ public struct DeleteIDs: Codable, Equatable, Sendable {
     public var notionSubpageIDs: [String] = []
     public var hubspotCallID = ""
     public var hubspotPortalID = ""
+    /// T7b: the HubSpot call key of `.crm.json` (`CRMLink.callKey`): the Call's `hs_call_external_id` and its
+    /// `CRMCallQueue` turn. Not the ledger's call key.
+    public var hubspotCallKey = ""
     public var serverCallID = ""
     public var serverOrgID = ""
     /// `me.userID` when the PM confirmed; the server step checks the account against it (4.4 Server).
@@ -82,6 +85,7 @@ public struct DeleteIDs: Codable, Equatable, Sendable {
         notionSubpageIDs = c.lenient(.notionSubpageIDs, [])
         hubspotCallID = c.lenient(.hubspotCallID, "")
         hubspotPortalID = c.lenient(.hubspotPortalID, "")
+        hubspotCallKey = c.lenient(.hubspotCallKey, "")
         serverCallID = c.lenient(.serverCallID, "")
         serverOrgID = c.lenient(.serverOrgID, "")
         serverUserID = c.lenient(.serverUserID, "")
@@ -103,7 +107,7 @@ public struct DeleteIDs: Codable, Equatable, Sendable {
         case .notion:
             all = ["notionPageID": notionPageID, "notionKind": notionKind?.rawValue ?? "",
                    "notionBlockIDs": notionBlockIDs.joined(separator: ","), "notionSubpageIDs": notionSubpageIDs.joined(separator: ",")]
-        case .hubspot: all = ["hubspotCallID": hubspotCallID, "hubspotPortalID": hubspotPortalID]
+        case .hubspot: all = ["hubspotCallID": hubspotCallID, "hubspotPortalID": hubspotPortalID, "hubspotCallKey": hubspotCallKey]
         case .server: all = ["serverCallID": serverCallID, "serverOrgID": serverOrgID, "serverUserID": serverUserID]
         case .local, .pacenote: all = [:]
         }
