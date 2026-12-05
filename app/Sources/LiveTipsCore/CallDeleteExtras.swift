@@ -74,6 +74,12 @@ extension CallDelete {
     /// The HubSpot objects that are extras. The Call is the `hubspot` place; deals, companies, leads and the Email stay.
     public static let hubspotExtraTypes = ["tasks", "notes", "meetings", "contacts"]
 
+    /// Spec 4.4 fallback: when logging the Call or a note against a contact moves its `updatedAt`, every contact reads
+    /// as changed, so contacts are listed disabled (`extraContactByHand`, Open in HubSpot, delete by hand) instead of
+    /// dropping the revision check. NOT VERIFIED on a test portal (T9 had no test portal); T10a and QA close it and
+    /// turn this on if `updatedAt` moves. Off is still safe: a moved revision gives a failed "changed" row, never a delete.
+    public static let contactsByHand = false
+
     /// The decision and risk pages of `.notion.json` (`{kind: {key: {id, url}}}`), by kind then name. A missing or
     /// damaged file lists nothing.
     public static func notionExtras(_ data: Data?) -> [DeleteExtra] {
@@ -112,7 +118,8 @@ extension CallDelete {
     /// - HubSpot: connected and the connected portal known; an item of another portal (or with no id) is disabled;
     ///   an unreadable log is a disabled group with no items, never an empty list.
     /// The groups do not depend on the call page or the Call place: each can go without the other.
-    public static func extras(_ f: DeleteFacts) -> [DeleteExtrasGroup] {
+    /// - Contacts with `contactsByHand`: listed disabled, never in the journal.
+    public static func extras(_ f: DeleteFacts, contactsByHand byHand: Bool = CallDelete.contactsByHand) -> [DeleteExtrasGroup] {
         var out: [DeleteExtrasGroup] = []
         if !f.notionExtras.isEmpty {
             let items = f.notionExtras.map { x -> DeleteExtra in
@@ -131,6 +138,7 @@ extension CallDelete {
             let items = found.map { x -> DeleteExtra in
                 var x = x
                 x.why = x.id.isEmpty ? .extraNoID : (x.portal.isEmpty || x.portal != f.hubspotPortal ? .extraOtherPortal : nil)
+                if x.why == nil, byHand, x.type == "contacts" { x.why = .extraContactByHand }
                 x.reachable = x.why == nil
                 return x
             }

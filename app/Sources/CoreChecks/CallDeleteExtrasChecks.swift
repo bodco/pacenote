@@ -140,6 +140,25 @@ func callDeleteExtrasPB6() {
     expect(other?.enabled == false && other?.why == .extraOtherPortal, "PB-6 T8: an item of another portal is listed disabled")
     expect(group(.hubspot)?.enabled == true, "PB-6 T8: HubSpot extras can be ticked when connected to their portal")
 
+    // T9 fix round 1: the contacts fallback of spec 4.4 (contacts listed disabled, delete by hand in HubSpot)
+    expect(!CallDelete.contactsByHand, "PB-6 T9: contacts are deleted with the revision check until a test portal shows updatedAt moves")
+    let byHand = CallDelete.extras(f, contactsByHand: true)
+    let handP1 = group(.hubspot, byHand)?.items.first { $0.id == "P1" }
+    expect(handP1?.enabled == false && handP1?.why == .extraContactByHand, "PB-6 T9: with the fallback on, a contact is listed disabled (by hand)")
+    let handOthers: [DeleteWhy?] = (group(.hubspot, byHand)?.items ?? []).filter { $0.type != "contacts" }.map(\.why)
+    let plainOthers: [DeleteWhy?] = (group(.hubspot)?.items ?? []).filter { $0.type != "contacts" }.map(\.why)
+    expect(!plainOthers.isEmpty && handOthers == plainOthers, "PB-6 T9: the fallback leaves tasks, notes and Meetings as they were")
+    let handTick = CallDelete.toggleExtras(DeleteSelection(), .hubspot, on: true, groups: byHand)
+    expect(!CallDelete.journalExtras(handTick, groups: byHand).contains { $0.type == "contacts" }, "PB-6 T9: a by-hand contact never reaches the journal")
+    var onlyContacts = f; onlyContacts.notionExtras = []
+    onlyContacts.hubspotLog = [line("contacts", "create", "P1", 12, label: "Emily Clark")]
+    expect(group(.hubspot, CallDelete.extras(onlyContacts, contactsByHand: true))?.enabled == false
+           && group(.hubspot, CallDelete.extras(onlyContacts, contactsByHand: false))?.enabled == true,
+           "PB-6 T9: a HubSpot group of contacts only cannot be ticked with the fallback on")
+    let offWhy: [DeleteWhy?] = (group(.hubspot, CallDelete.extras(f, contactsByHand: false))?.items ?? []).map(\.why)
+    let defWhy: [DeleteWhy?] = (group(.hubspot)?.items ?? []).map(\.why)
+    expect(!defWhy.isEmpty && offWhy == defWhy, "PB-6 T9: with the fallback off the groups are as before")
+
     var unread = f; unread.hubspotLog = nil
     let ug = group(.hubspot, CallDelete.extras(unread))
     expect(ug != nil && ug?.items.isEmpty == true && ug?.why == .extrasLogUnreadable && ug?.enabled == false,

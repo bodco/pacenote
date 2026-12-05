@@ -29,6 +29,8 @@ public enum DeleteWhy: String, Codable, Sendable {
     case extrasLogUnreadable    // call.delete.extras.logUnreadable: the call's .crm-log.json cannot be read
     case extraNoID              // an entry with no id: listed, never executed
     case extraOtherPortal       // written to another HubSpot portal than the connected one (or the portal is unknown)
+    // T9, spec 4.4 fallback: call.delete.extras.contactByHand, with Open in HubSpot (delete by hand)
+    case extraContactByHand
 }
 
 /// One row of the sheet. A place is listed when it `exists`; it can be ticked only when it is also `reachable`.

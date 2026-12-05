@@ -325,7 +325,12 @@ Steps:
     lists it by name, so the PM decides. To verify on a test portal at the code step: whether logging the Call or a
     note against a contact moves the contact's `updatedAt`. If it does, every contact would read as changed; the
     fallback is to list contacts disabled with Open in HubSpot (delete by hand) and say so in the sheet, rather than
-    drop the revision check. `delete(type:id:)` per item; a 404 after the portal check is `already gone`. Each deleted item is marked `undone`
+    drop the revision check. **T9 status: not verified.** No HubSpot test portal credentials are available to
+    the team environment, so the check was not run. The fallback is built behind
+    `CallDelete.contactsByHand` (`CallDeleteExtras.swift`, off): on, contacts are listed disabled with
+    `DeleteWhy.extraContactByHand` (string `call.delete.extras.contactByHand`, Open in HubSpot) and never reach the
+    journal. Off is data-safe: a moved `updatedAt` gives a failed "changed" row, never a delete. Open item for T10a and
+    QA: run the check on a test portal and turn the switch on if `updatedAt` moves. `delete(type:id:)` per item; a 404 after the portal check is `already gone`. Each deleted item is marked `undone`
     in `.crm-log.json` when the file still exists. A contact is deleted only when ticked like the rest, never
     merged or archived otherwise.
   - Each item is its own result line under the system's row; Retry runs only the failed items.
@@ -619,8 +624,8 @@ reaches the PM until T10b.
 | T7b | **HubSpot place**: Call delete with `CRMPortal.verify`, the per-call `CRMCallQueue` turn, the external-id search on 404; `callId` cleared after. | CoreChecks 7 | T2, T4b | app |
 | T7c | **Server place**: `CallSyncService.deleteServerCopy(callID:orgID:statePath:)` with the account and org check, `ServerDeleteResult`, "Delete from server…" as a thin wrapper. | CoreChecks 5 | T2, T4b | app |
 | T8 | **Extras model and listing (D2)**: `DeleteExtra`, reading `.notion.json` and `.crm-log.json` (created only; no Call, deals, companies, leads or Email; empty ids disabled; the unreadable log row), default keep, the journal copy of the ids; a `label` field on new `CRMSyncEntry` lines (never a note's text); a `create` log line from the automatic HubSpot task add if it has none. | CoreChecks 15 | T1, T2 | app |
-| T9 | **Extras execution and their re-creation block (D2)**: Notion pages archived and their `.notion.json` entries removed, the decision snapshot refreshed; HubSpot items with the portal and revision check, marked `undone`; ledger `notionExtras` and `hubspotExtras` checked in `NotionAutoAdd.afterCall`, `HubSpotTasks.afterCall` and the CRM update. The contacts `updatedAt` check on a test portal is done here. | CoreChecks 16, 17 | T4a, T4b, T7a, T7b, T8 | app |
-| T10a | **Sheet and result view**: the sheet with the places and the "Made from this call" group, the result sheet with Retry per row and per item, `Delete call…` on the call page and in the Home, Past calls and Volya lists. Visual check by the gate's appshots and Design. | Appshots of the sheet (defaults, unreachable rows, extras listed, a result with a failed row) | T5, T6, T7a, T7b, T7c, T9 | app |
+| T9 | **Extras execution and their re-creation block (D2)**: Notion pages archived and their `.notion.json` entries removed, the decision snapshot refreshed; HubSpot items with the portal and revision check, marked `undone`; ledger `notionExtras` and `hubspotExtras` checked in `NotionAutoAdd.afterCall`, `HubSpotTasks.afterCall` and the CRM update. The contacts `updatedAt` check on a test portal is done here (not verified in T9, see the status note in 4.4 Extras; the fallback switch `CallDelete.contactsByHand` is built). | CoreChecks 16, 17 | T4a, T4b, T7a, T7b, T8 | app |
+| T10a | **Sheet and result view**: the sheet with the places and the "Made from this call" group, the result sheet with Retry per row and per item, `Delete call…` on the call page and in the Home, Past calls and Volya lists. Visual check by the gate's appshots and Design. Open from T9: the contacts `updatedAt` check on a test portal (4.4 Extras status note) and, if it moves, `CallDelete.contactsByHand` on with the disabled contact row. | Appshots of the sheet (defaults, unreachable rows, extras listed, a result with a failed row) | T5, T6, T7a, T7b, T7c, T9 | app |
 | T10b | **Strings and docs**: en and uk keys together, the `PRIVACY.md` and `PRIVACY.uk.md` line, user docs EN/UK, CHANGELOG (Unreleased). | CoreChecks 13 | T10a | app |
 
 Order: T1; then T2 and T3 (in parallel); then T4a, T4b, T5 and T8 (in parallel); then T6, T7a, T7b and T7c; then

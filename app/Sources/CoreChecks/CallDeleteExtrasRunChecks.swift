@@ -328,6 +328,10 @@ func callDeleteExtrasRunAppPB6() {
     let flow = read("CRMFlow.swift")
     let send = body(flow, "@MainActor private static func send(_ file: String, source: String, bound: String?)")
     expect(before(send, "CallWriteGate.autoExtras(file: file, system: .hubspot", "CRMPeopleFlow.auto("), "PB-6 T9: Auto makes no contacts for deleted extras")
+    // fix round 1: only contacts are extras (spec D2); companies and leads still go
+    expect(send.contains("callWritten: cfg.autoWrites(.calls), contacts: contacts)")
+           && body(read("CRMPeopleFlow.swift"), "static func auto(file: String").contains("contacts: cfg.autoCreateContacts && contacts,"),
+           "PB-6 T9: the extras gate stops Auto's contacts only, not companies or leads")
     expect(body(flow, "    func apply() {").contains("CallWriteGate.manualExtras(file: file, system: .hubspot, makes: makes, origin: .window) { applyNow() }"),
            "PB-6 T9: Apply asks Send it again? when a row would make an object again")
     let lifting = ((try? FileManager.default.contentsOfDirectory(atPath: app.path)) ?? []).filter { read($0).contains("CallDeleteGate.liftExtrasNow(") }

@@ -201,14 +201,17 @@ enum CRMCallLogger {
             // itself is checked against its own HubSpot place inside its turn)
             guard await CallWriteGate.auto(file: file, place: nil, what: "hubspot auto") else { return ("", saved) }
             let cfg = SettingsWindow.model.config.crm
-            // PB-6 T9: contacts deleted with the call's HubSpot extras are not made again by Auto (the Call still goes)
-            let people = cfg.autoCreateContacts || cfg.autoCreateCompanies || (cfg.autoCreateLeads && cfg.proposeLeads)
-            if people, await CallWriteGate.autoExtras(file: file, system: .hubspot, what: "hubspot auto people") {
+            // PB-6 T9: contacts deleted with the call's HubSpot extras are not made again by Auto (the Call, companies and
+            // leads still go: they are not extras, spec D2)
+            var contacts = false
+            if cfg.autoCreateContacts { contacts = await CallWriteGate.autoExtras(file: file, system: .hubspot, what: "hubspot auto contacts") }
+            let people = contacts || cfg.autoCreateCompanies || (cfg.autoCreateLeads && cfg.proposeLeads)
+            if people {
                 // before the Call, so it gets them; nothing is created into another portal's link (the Call below checks
                 // the portal again and refuses the same way)
                 do {
                     try await CRMPortal.verify(link: l.portalId, connector: c)
-                    let a = await CRMPeopleFlow.auto(file: file, link: l, connector: c, name: "", callWritten: cfg.autoWrites(.calls))
+                    let a = await CRMPeopleFlow.auto(file: file, link: l, connector: c, name: "", callWritten: cfg.autoWrites(.calls), contacts: contacts)
                     l = a.link
                     // one line per person made; a create HubSpot refused gets a failed line (a relink meanwhile: Relink, no line)
                     let refused = a.failure.flatMap { $0.scope == "portal" ? nil : $0.message }
