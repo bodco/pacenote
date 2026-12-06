@@ -89,6 +89,11 @@ extension TeamView {
             .filter { !$0.isEmpty }.joined(separator: " · ")
         return VRow(title: who + " · " + title, sub: sub) {
             HStack(spacing: VM.tight) {
+                if let c = store.chip(i) {        // PB-15 A17: the Score chip
+                    let name = c.presetNameKey.map { L($0) } ?? c.preset
+                    VChip(text: L(c.text(name: name)), small: true).help(L("analysis.preset", ["preset": name]))
+                        .accessibilityLabel(L("teamtab.analysis.score") + ": " + L(c.text(name: name)))
+                }
                 if let s = i.salesShare { VChip(text: L("team.sales.share", ["share": SalesScore.percent(s)]), small: true).help(L("team.sales.share.help")) }
                 if i.hasSheet { VChip(text: L("team.mark.sheet"), small: true) }
                 if i.hasRecording { VChip(text: L("team.mark.rec"), small: true) }

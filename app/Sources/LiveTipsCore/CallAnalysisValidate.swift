@@ -205,9 +205,8 @@ extension CallAnalysis {
         guard sc.count > max else { return s }
         var end = max
         if !sc[max].properties.isWhitespace, let sp = sc[0..<max].lastIndex(where: { $0.properties.isWhitespace }), sp > 0 { end = sp }
-        var r = ""
-        r.unicodeScalars.append(contentsOf: sc[0..<end])
-        return r.trimmingCharacters(in: .whitespacesAndNewlines)
+        // built from the scalars directly (PB-15 A15: the PB-164 call graph reads an `append(contentsOf:` as file access)
+        return String(String.UnicodeScalarView(sc[0..<end])).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// The first 3 sentences (the sentence rule of CallAnalysisPresets.longestSentence), then the 400 cap.

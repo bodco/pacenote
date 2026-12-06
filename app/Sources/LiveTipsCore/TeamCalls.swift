@@ -163,6 +163,8 @@ public enum TeamCalls {
         public var seriesKey: String
         /// PB-113 (SX6): plan vs fact of a sales call (the server's copy of the sales part), nil for other calls
         public var salesShare: Double? = nil
+        /// PB-15 A17: the call's shared analysis (preset, state, score) when the list carries it (TeamCallAnalysis)
+        public var analysis: TeamCallAnalysis.Summary? = nil
     }
 
     static func item(_ o: [String: Any]) -> Item? {
@@ -174,7 +176,8 @@ public enum TeamCalls {
                     hasSummary: (o["has_summary"] as? Bool) == true, hasSheet: (o["has_sheet"] as? Bool) == true,
                     hasRecording: (o["has_recording"] as? Bool) == true, hasTranscript: (o["has_transcript"] as? Bool) == true,
                     seriesKey: (o["series_key"] as? String) ?? "",
-                    salesShare: (o["sales_plan_share"] as? Double) ?? (o["sales_plan_share"] as? Int).map(Double.init))
+                    salesShare: (o["sales_plan_share"] as? Double) ?? (o["sales_plan_share"] as? Int).map(Double.init),
+                    analysis: TeamCallAnalysis.summary(o["call_analysis"]))
     }
 
     private static func obj(_ d: Data) -> [String: Any]? { (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] }

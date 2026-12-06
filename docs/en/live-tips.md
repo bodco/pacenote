@@ -2126,7 +2126,7 @@ A questioning method suggests
 the next question of its sequence. Challenger tracks your own moves: a step counts as done when you made it and the
 client reacted, and the tip says "Not done yet: Teach"; it is never a score of the seller.
 
-**The principle, amended with call analysis (PB-15).** 0.8.7 said Pacenote never scores people. It now reads: Tips never score people; the call analysis scores a call against a standard, after the call and never during it. The score belongs to the call and the standard, not to the person. In this release only you see the analysis of your own calls, and you can turn the automatic run off (section 14.1z17).
+**The principle, amended with call analysis (PB-15).** 0.8.7 said Pacenote never scores people. It now reads: Tips never score people; the call analysis scores a call against a standard, only where the team turns it on, after the call and never during it. The score belongs to the call and the standard, not to the person. You always see the analysis of your own calls (in a personal space you turn it on yourself), and you can turn the automatic run off (section 14.1z17). Your team lead sees it only when an owner, admin or C-level of your organization turns on the lead's view of call analysis (off by default): the scores and criteria, or also the evidence once you have been told in the app, in the Team tab, with averages in name order unless the lead sorts them and no ranks (sections 14.1z17 and 14.1z5).
 
 During the call the Deal tab shows each criterion as unknown, partly or known with what was said; a click changes
 the state. For every method except Essentials a chip like "BANT 2/4" sits in the header. Sales tips: objection, qualify,
@@ -3846,7 +3846,8 @@ teams, organization projects and invites are managed in the Pacenote console, no
   it is on the server; if you leave an organization (or it is deleted), its calls come back to your personal space.
 - **Who sees a call.** Next to a call (the call page) and its Meeting Sheet a small line says who else sees it:
   "Visible to your team lead", "Visible to leadership" or both. They see the notes, decisions, tasks and the Meeting
-  Sheet, never the transcript, audio or tips.
+  Sheet, never the transcript, audio or tips. The call's analysis (PB-15) they see only while the organization's lead
+  view of call analysis is on, and its own line under the Analysis tab says how much (section 14.1z17).
 - **Team tab (0.20.0, server 0.12.0).** A team lead, and C-level on Enterprise, get a **Team** tab in the Home
   header next to Console (plans with the team view). It lists the calls of the people you see: the members of the
   teams you lead, or everyone in the organization for C-level. Filters: the period (7, 30 or 90 days, this quarter or
@@ -3862,13 +3863,34 @@ teams, organization projects and invites are managed in the Pacenote console, no
   in the period you picked (the latest 2000 calls; pick a shorter period for more). The team's calls are kept in
   memory only and never written to your Mac.
 - **Sales scorecard in the Team tab (PB-113).** A sales call that is not private also sends the server its score by
-  the method: each criterion's score with its short quote (at most 20 words) and time, plan vs fact, whether the next
-  step has a date and an owner, and the kinds of the deal risks. Never what is known, the objections, the next step's
-  text, date or owner or the stakeholders' names; a short quote is what was said on the call, so it may still hold a name.
+  the method: each criterion's score and time, plan vs fact, whether the next step has a date and an owner, and the
+  kinds of the deal risks. Never a quote, what is known, the objections, the next step's text, date or owner or the
+  stakeholders' names. Until PB-15 each score also went with its short quote (at most 20 words); now the quotes stay
+  on your Mac (your own Sales card keeps them), the next sync of each sales call replaces the server copy, and the
+  colleague's Sales card shows the times without quotes.
   The colleague's call page then has a **Sales** section with that scorecard and the deal risk kinds, a call row shows "plan 50%", and above
   the list **Sales calls: plan vs fact by rep** shows each person's share and its trend by week for the calls in the
   list. It scores the call against the method, not the person. It needs a server that keeps the sales part; an older
   server skips it and the rest of the call syncs as before.
+- **Call analysis in the Team tab (PB-15).** Only while your organization's lead view of call analysis is "Scores and
+  criteria" or "Scores, criteria and evidence", and only for a team lead or C-level: an owner or admin who leads no
+  team sees no analysis. A call row shows the shared analysis as the standard and the percent, for example "Support
+  78%", or "No score" when the analysis gave none; this needs a server that sends it with the call list, until then
+  the rows show no score. A private call never shows one. The
+  colleague's call page has an **Analysis** tab: the standard and its percent (or why there is none) and each
+  criterion with its level mark. At "Scores, criteria and evidence", for a call that carries it, a click on a criterion
+  shows its explanation, the quotes with their times (plain text, there is no link to a transcript) and the suggested
+  phrase; a call that was shared with scores only says "Scores only for this call". Never the analysis's own summary,
+  what went well, what to say differently, or a note only the person sees. The tab is read when you open it, and that read is a
+  line in the person's "Who viewed my calls". At "Nothing" the Team tab has no analysis.
+- **Average score by person in the Team overview (PB-15).** Under the same rules, the Overview has the card **Average
+  score by person**: one column per standard, never mixed, and for each person the average of their scored calls of the
+  period with the number of calls, for example "74%, 9 calls". Calls the analysis gave no score are counted apart ("3
+  without a score"); a person with no scored call shows "No score". People are listed by name. A click on a standard's
+  header sorts by its average (high to low, low to high, then back to names); that order lasts while the Overview is
+  open and is never saved. There are no rank numbers and no "top" or "best" labels. The server computes the averages
+  from what you may read, so private calls and removed analyses never count. It needs a server with call analysis
+  averages; until then the card does not show.
 - **Who viewed my calls (0.20.0).** When a team lead or C-level sees your calls, Settings > Account > **Who viewed my
   calls** lists who opened which of your calls in the last 90 days. Opening a colleague's call, the team overview
   (once a day) and each search are recorded on the server; a search is recorded with the number of results, never
@@ -4470,8 +4492,10 @@ The model is WeSpeaker ResNet34-LM trained on VoxCeleb, CC BY 4.0.
   to you as a note on that criterion: "Only you see this note. It is never scored or shared."
 - **When it runs.** After the call notes are written, never holding them up, on your own After the call AI and the
   switching order you set in Settings > AI. The switch is Settings > AI > After the call > **Analyze each call after
-  it ends**: on by default when you are a member of an organization, off in a personal space until you turn it on.
-  With it off, start one from the call's Analysis tab with **Analyse with...**. The first automatic run shows a note
+  it ends**: on by default when your organization has set a standard (a team type, an organization default other
+  than Regular, or the type of an organization project), off otherwise and in a personal space until you turn it on.
+  With a Pacenote server that does not send these settings yet, it is on for every member of an organization. With it
+  off, start one from the call's Analysis tab with **Analyse with...**. The first automatic run shows a note
   once: it sends the transcript to your own AI, about one request per call. A long call is cut to about 24,000
   characters (the start, the end and the lines around decisions and tasks). On API keys the job has a monthly cap of
   its own (now $2); a rejected key or no credit ends the run at once with the AI's own words.
@@ -4479,17 +4503,63 @@ The model is WeSpeaker ResNet34-LM trained on VoxCeleb, CC BY 4.0.
   when automatic switching would fall to one. A model on this Mac is not used for analysis until it passes the
   quality replay, so the tab says "This project keeps call text on this Mac. Analysis needs an AI that runs here, and
   none is ready." With no AI connected it says "Connect an AI to analyze this call."
-- **Which standard.** The type of your team and of an organization project are set on Pacenote's server, which sends
-  them in a later release (with the lead's view). Until then a call is analyzed against Regular; pick another standard
-  with **Analyse again with...**.
+- **Which standard.** The type of your team, the organization default and the type of an organization project are
+  set on Pacenote's server and come with your account. An organization project with a type decides first; else your
+  team's type (one team, or teams that share a type); else the organization default, when you are in no team or in
+  teams with different types (the tab then says why). A call in your personal space is analyzed against Regular for
+  now. Pacenote
+  keeps the last settings it received, so a Mac without a connection analyzes against the same standard. When the
+  server has sent none yet, a call is analyzed against Regular; pick another standard with **Analyse again with...**.
+- **Settings > Team (PB-15).** A team lead, admin, owner or C-level of a team organization gets a **Team** page in
+  Settings (the Settings search finds it by "team type", "standard", "lead" or "evidence"). With more than one such
+  organization, pick it on top. **Team type** sets the standard of each team you may set: a team lead the teams they
+  lead, an owner, admin or C-level every team; each team has the six standards and "Organization default", with a one
+  line "when to use" under it. An owner, admin or C-level also sets the **Organization default** and the **Lead's view
+  of call analysis**: a switch that is off ("Nothing", the default for every organization) and turns the view on at
+  Scores and criteria; once it is on, choose Scores and criteria or Scores, criteria and evidence. Choosing evidence opens a confirmation that says what team leads will see; **Share evidence** stays off until
+  you tick "I confirm our people have been told and we may use call content for coaching.", and Cancel keeps the level
+  as it was. Going down to scores or Nothing needs no confirmation. Turning the view on needs a plan with the Team tab;
+  without it only Nothing (and going down) can be chosen, and the page says so. A member who opens the page from the
+  search sees "Only team leads, admins, owners and C-level can change this." The page reads the settings from Pacenote's
+  server when it opens, the server checks every change again and records who made it, and this Mac follows the new
+  level at once. The same controls are in the console. Until the owner sets it up, Home shows the owner "Call analysis
+  is available. Set it up" with **Set up...** (opens this page) and **Not now** (hides it for that organization on this
+  Mac).
 - **Analyse again, runs, delete.** **Analyse again with...** lists the six standards: your teams' first, the call's
   current one marked with where it came from, and every other one labelled "For me only". Each run is one more
   request to your AI. With two runs or more, **Analyses of this call** switches between them (up to 5 are kept).
-  **Delete analysis** removes every run of the call from this Mac after a confirmation; the call itself stays.
-- **Who sees it.** "Only you see this analysis." In this release nothing of the analysis goes to Pacenote's server:
-  the transcript goes only to your own AI, as for the call notes, and the runs stay on this Mac in the call's
-  `.work/` folder (`<call>.analysis.json`). The lead's view of a team's analyses comes in a later release, off for
-  every organization until an owner, admin or C-level turns it on; this section will then say what it shows.
+  **Delete analysis** removes every run of the call from this Mac after a confirmation; the call itself stays. A copy
+  shared with your team lead is then removed from Pacenote's server at the next sync.
+- **Who sees it.** A line under the analysis says who else sees it. "Only you see this analysis." while your
+  organization's lead view of call analysis is off (the default for every organization), in your personal space, for a
+  private call, a call of a project that does not sync to Pacenote's server, a call deleted from the server (here or on
+  another device), a "For me only" run and an older run than
+  the call's latest one with its standard. Then nothing of it goes to Pacenote's server: the transcript goes only to
+  your own AI, as for the call notes, and the runs stay on this Mac in the call's `.work/` folder
+  (`<call>.analysis.json`). When an owner, admin or C-level turns the lead view on, the line says "Your team lead sees
+  the score and the criteria, never quotes or explanations." If they also turn on evidence, Home and each call page
+  show a notice of it with **Got it**; once you click it, a call made after the switch says "Your team lead sees the
+  score, the criteria, the quotes, the explanations and the suggested phrases." Until you click it, and for projects
+  that keep call text on this Mac, your calls share scores only. A new switch to evidence shows the notice again.
+- **What reaches Pacenote's server (PB-15).** Nothing while the **Lead's view of call analysis** is "Nothing". At
+  "Scores and criteria" the sync of a call that is not private sends its latest run with the call's team standard:
+  the standard and where it came from, the run's time, the state, the percent, and for each criterion its level, the
+  times of its quotes and a code. At "Scores, criteria and evidence" a qualifying call (made after evidence was turned
+  on, the notice confirmed with **Got it**, a project that allows its call text to your AI) also sends each
+  criterion's explanation (at most 3 sentences and 400 characters), up to 2 quotes of at most 20 words each with their
+  times, and the suggested phrase (at most 25 words); any other call sends scores and criteria only, and your lead
+  sees "Scores only for this call". At no level does it send the transcript, the analysis's summary, "What went well",
+  "Say differently next time", a name or a hard flag. Quotes and explanations can hold what other people on the call
+  said. Your team lead (and C-level on Enterprise) sees it in the Team tab (section 14.1z5): the call row, the
+  colleague's Analysis tab and "Average score by person", never as a rank; each time they open the analysis of a call
+  it is a line in your **Who viewed my calls**. Making the call private or **Delete analysis** removes the server copy
+  at the next sync, and the server also removes it from a call made private. When the view goes to "Nothing" the
+  server stops showing it at once and removes the organization's copies within 24 hours; when it goes down from
+  evidence to scores, the text goes within 24 hours and the numbers stay. Turning evidence on again starts from that
+  day, so text of earlier calls never comes back. This needs a server with call analysis; an older server skips the
+  part and the rest of the call syncs as before. Whether call content may be used for coaching is the employer's
+  decision: the confirmation for evidence asks the person who turns it on to confirm that people were told. The
+  privacy policy (PRIVACY.md) says the same.
 - **Quality.** The analysis is checked against a human-written key on 12 synthetic calls before release:
   docs/en/bench/call-analysis-replay.md.
 

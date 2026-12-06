@@ -4524,7 +4524,7 @@ func settingsSearchD2() {
     }
     let en = load("en"), uk = load("uk")
     let es = SettingsSearch.entries
-    let panes: Set<String> = ["account", "general", "projects", "sheet", "recording", "transcription", "integrations", "ai", "modules", "components", "usage", "help", "about"]
+    let panes: Set<String> = ["account", "team", "general", "projects", "sheet", "recording", "transcription", "integrations", "ai", "modules", "components", "usage", "help", "about"]
     expect(Set(es.map(\.id)).count == es.count, "d2: search ids are unique")
     for e in es {
         expect(panes.contains(e.pane), "d2: \(e.id) pane \(e.pane) exists")
@@ -8709,8 +8709,8 @@ func salesPrepPB112() {
 salesPrepPB112()
 
 /// PB-113 (SX6, rules/sales.yaml > after_call > method_score): the score by the method gives the same answers as the
-/// Python one on the shared table (Fixtures/sales_score_cases.json); the sales part for the Team tab (short quotes,
-/// nothing for a private call or Sales off, a server without the part is skipped); the per-rep trend.
+/// Python one on the shared table (Fixtures/sales_score_cases.json); the sales part for the Team tab (no quotes since
+/// PB-15 A12, nothing for a private call or Sales off, a server without the part is skipped); the per-rep trend.
 func salesScorePB113() {
     let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent().appendingPathComponent("Fixtures/sales_score_cases.json")
@@ -8739,7 +8739,7 @@ func salesScorePB113() {
                                       .init(kind: "next_step", key: "", what: "")], "PB-113: next call \(SalesScore.nextCall(d))")
     d["objections"] = (0..<9).map { ["what": "o\($0)"] }
     expect(SalesScore.nextCall(d).count == 5 && SalesScore.nextCall(d).last?.kind == "next_step", "PB-113: at most 5, next step kept")
-    // the sales part: scores and short quotes only; private or no file: none
+    // the sales part: scores and times only; private or no file: none
     let long = (0..<30).map { "w\($0)" }.joined(separator: " ")
     let file: [String: Any] = ["method": "bant", "plan": ["budget"], "next_step": ["what": "Demo with Emily", "due": "Thu after David's review", "owner": "Emily"],
                                "criteria": [["criterion": "budget", "state": "known", "what": "40k approved by the board", "quote": long, "t": "00:04:12"],
@@ -8748,8 +8748,8 @@ func salesScorePB113() {
     let fd = CallSync.json(file)
     guard let b = CallSync.salesBody(fd, isPrivate: false) else { expect(false, "PB-113: a sales file gives a part"); return }
     let crit = (b["criteria"] as? [[String: Any]]) ?? []
-    expect(((crit.first?["quote"] as? String) ?? "").split(separator: " ").count == 20 && crit.first?["score"] as? Int == 2
-           && crit.last?["score"] is NSNull, "PB-113: part has scores, a 20-word quote, N/A as null")
+    expect(crit.allSatisfy { $0["quote"] == nil } && crit.first?["t"] as? String == "00:04:12" && crit.first?["score"] as? Int == 2
+           && crit.last?["score"] is NSNull, "PB-113: part has scores and times, no quote (PB-15 A12), N/A as null")
     let text = String(data: CallSync.json(b), encoding: .utf8) ?? ""
     expect(!text.contains("40k approved") && !text.contains("Emily") && !text.contains("Mike") && !text.contains("Price is high")
            && !text.contains("David"), "PB-113: the part has no what is known, no names, no objections, no next step due text")
@@ -9335,10 +9335,17 @@ callAnalysisMalformedPB15()
 callAnalysisRoutePB15()
 callAnalysisRerunPB15()
 callAnalysisTeamTypePB15()
+callAnalysisMeBlockPB15()
 callAnalysisJobPB15()
 callAnalysisSectionPB15()
 callAnalysisAgainPB15()
 callAnalysisPromptPB15()
+callAnalysisPayloadPB15()
+callAnalysisOldServerPB15()
+callAnalysisRevokePB15()
+callAnalysisNoticePB15()
+callAnalysisVisibilityPB15()
+callAnalysisTeamSettingsPB15()
 indexLocationPB168()
 upNextWindowPB163()
 notionMirrorBuiltinPB167()

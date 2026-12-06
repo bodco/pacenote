@@ -167,6 +167,21 @@ public enum CallAnalysisSection {
         return Text(policy == .evidence && evidenceQualifies ? "analysis.sees_evidence" : "analysis.sees_scores")
     }
 
+    /// A16 (7.3): the line for the run `shown` on the call page, by the rules the sync applies (CallAnalysisSync), so it
+    /// never says more or less than what is sent. Only the run the sync takes (the latest team-preset run, with a body
+    /// the server accepts) of a call that syncs (`synced`: a project synced to the server, the call not skipped) reaches
+    /// the lead, at the level `CallAnalysisSync.detail` gives; everything else, also an older team-preset run picked in
+    /// the switcher, is "Only you see this analysis". `block` is nil in a personal space.
+    public static func sees(shown: CallAnalysisRuns.Stored, runs: [CallAnalysisRuns.Stored], synced: Bool,
+                            block: CallAnalysisTeamType.Block?, isPrivate: Bool, apiAllowed: Bool, start: Date?,
+                            noticeConfirmed: Bool, rules: CallAnalysisPresets.File) -> Text {
+        guard synced, CallAnalysisRuns.shareable(runs)?.id == shown.id,
+              let d = CallAnalysisSync.detail(block: block, isPrivate: isPrivate, apiAllowed: apiAllowed, start: start,
+                                              noticeConfirmed: noticeConfirmed),
+              CallAnalysisSync.body(runs: runs, detail: d, rules: rules) != nil else { return Text("analysis.sees_none") }
+        return sees(policy: d == .evidence ? .evidence : .scores, run: shown, privateCall: isPrivate, evidenceQualifies: d == .evidence)
+    }
+
     /// The job's state line: running first, then the last outcome of this session (a run that ended without a
     /// result writes no file). Outcomes with no text of 10.1 (`auto_off`, `has_run`, `month_cap`,
     /// `no_method_criteria`, a written run) show nothing.

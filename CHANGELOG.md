@@ -5,6 +5,69 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **The lead's view of call analysis in the guide and the privacy policy (PB-15).** The privacy policy (English and
+  Ukrainian) has a Call analysis paragraph: the transcript never reaches Pacenote's server; with the lead's view on, the
+  server gets the scores and criterion levels of your shared analyses, and only with evidence turned on and after you
+  were told in the app also the explanations, short quotes (at most 20 words) and suggested phrases of later calls,
+  never of private calls or projects that keep call text on your Mac; how the copy is removed; and the principle "tips
+  never score people; the call analysis scores a call against a standard, only where the team turns it on". The guide
+  (section 14.1z17) says what reaches the server at each level and how it is removed, "Who sees a call" points to it,
+  and the 0.8.7 principle no longer says only you see the analysis. What's new has a note for team leads, the roadmap
+  lists call analysis for 0.29. Tests: `spikes/m0/tests/test_docs_call_analysis_lead_pb15.py`.
+
+- **Settings > Team for call analysis (PB-15).** A team lead, admin, owner or C-level gets a Team page in Settings
+  (also in the Settings search): the team type of each team they may set (a lead their own teams), and for an owner,
+  admin or C-level the organization default and the lead's view of call analysis (a switch that turns it on at Scores
+  and criteria, then Scores and criteria or Scores, criteria and evidence). Evidence asks for a confirmation whose Share evidence button stays off until its box
+  is ticked; going down needs none; turning the view on needs a plan with the Team tab. A member who opens the page sees
+  who can change it. The owner sees "Call analysis is available. Set it up" on Home until the view is set or Not now.
+  Needs a server with the call analysis settings. Texts in English and Ukrainian. Tests: CoreChecks
+  `callAnalysisTeamSettingsPB15`.
+
+- **Average score by person in the Team overview (PB-15).** For a team lead or C-level, while the organization's lead
+  view of call analysis is on: the Overview has the card "Average score by person", one column per standard, each
+  person's average of their scored calls with the number of calls ("74%, 9 calls"), the calls without a score counted
+  apart ("3 without a score") and "No score" for a person with none. People are in name order; a click on a standard's
+  header sorts by it while the Overview is open, and that order is never saved. No rank numbers or "top" labels. Needs a
+  server that sends the averages. Texts in English and Ukrainian. Tests: CoreChecks `callAnalysisVisibilityPB15`
+  (overview part).
+
+- **Call analysis in the Team tab: the call rows and the colleague's call page (PB-15).** For a team lead or C-level,
+  while the organization's lead view of call analysis is on (an owner or admin who leads no team sees none): a call
+  row shows the shared analysis as "Support 78%" or "No score", never for a private call (this needs a server that
+  sends it with the call list; until then rows show no score); the colleague's call page has an **Analysis** tab with the standard, the percent or the state and each
+  criterion's level. At evidence, for a call that carries it, a criterion opens its explanation, the quotes with plain
+  times and the suggested phrase; a call shared at scores says "Scores only for this call". The tab is read only when
+  opened (that read is a "Who viewed my calls" line). At "Nothing" the Team tab shows no analysis. Texts in English
+  and Ukrainian. Tests: CoreChecks `callAnalysisVisibilityPB15` (calls part).
+
+- **The Analysis tab says who else sees it, and the evidence notice (PB-15).** The line under a call's analysis now
+  follows your organization's lead view of call analysis and what the sync really sends: "Your team lead sees the score
+  and the criteria, never quotes or explanations." at scores; "Your team lead sees the score, the criteria, the quotes,
+  the explanations and the suggested phrases." at evidence for a call that qualifies (made after evidence was turned
+  on, notice confirmed, a project that allows its call text to your AI); "Only you see this analysis." otherwise (lead
+  view off, personal space, a private call, a call that does not sync, a "For me only" run or an older run). When an
+  organization turns on evidence, Home and each call page show "Your organization now shares the evidence of call
+  analysis with your team lead..." with **Got it**, until you click it and once more after each new switch to
+  evidence; until then your calls share scores only. With several organizations at evidence one **Got it** confirms
+  them all. Texts in English and Ukrainian. Tests: CoreChecks `callAnalysisNoticePB15`.
+
+- **Call analysis uses your organization's standard, also offline (PB-15).** The app now reads the call analysis
+  settings Pacenote's server sends with your account: the standard resolved for you, your teams' types, the type of
+  each organization project, the organization default, and the lead-view level with its date and epoch. A call in an
+  organization is analyzed against that standard instead of Regular. Pacenote keeps the last settings it received for
+  the signed-in account (removed at sign-out), so a Mac without a connection analyzes against the same standard. The
+  default of **Analyze each call after it ends** follows them too: on when your organization has set a team type, an
+  organization default other than Regular or an organization project's type, off otherwise; with a server that does
+  not send them yet it stays on for every member of an organization. Tests: CoreChecks `callAnalysisMeBlockPB15` and
+  `callAnalysisTeamTypePB15`.
+
+- **The Sales scorecard sends no quotes (PB-15).** The scorecard a sales call sends for the Team tab now carries each
+  criterion's score and time without its quote, for every call and organization. Your own Sales card on the Mac keeps
+  the quotes; the next sync of each sales call replaces the server copy, and a lead's Sales card in the Team tab shows
+  the times without quotes, also for a copy an older app sent. Tests: CoreChecks `callAnalysisPayloadPB15` (the sales
+  half) and `salesScorePB113`.
+
 - **A call with no HubSpot contact says so and lets you pick one (PB-175).** A call from an event with no guests, or
   whose guests match no HubSpot contact, used to log nothing and say nothing. Pacenote now never logs such a call to
   a guess (no contact, company or deal means no HubSpot Call). The call page shows a HubSpot line that says why (no
@@ -78,9 +141,10 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 - **Call analysis in the guide, the principle amended, What's new (PB-15).** The user guide has a new section 14.1z17
   in English and Ukrainian: the six standards, what the Analysis tab shows, how quotes are checked and the percent is
-  computed, when the analysis runs and on which AI, projects that keep call text on this Mac, and that in this release
-  only you see it and nothing of it goes to Pacenote's server. The 0.8.7 principle "never score people" now reads:
-  tips never score people; the call analysis scores a call against a standard, after the call and never during it.
+  computed, when the analysis runs and on which AI, projects that keep call text on this Mac, and that only you see it
+  unless your organization turns on the lead's view. The 0.8.7 principle "never score people" now reads: tips never
+  score people; the call analysis scores a call against a standard, only where the team turns it on, after the call
+  and never during it.
   The guide says plainly that the analysis runs after each call by itself for members of an organization (off in a
   personal space until turned on), about one request per call to your own AI. What's new has a note about the
   Analysis tab. Tests: `spikes/m0/tests/test_docs_call_analysis_pb15.py`.

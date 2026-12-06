@@ -8,15 +8,18 @@ import Foundation
 /// team"). With no account known (signed out, never fetched) any organization id the call has on this Mac gives rule 6,
 /// since a personal and a team organization cannot be told apart there. Checked by CoreChecks callAnalysisTeamTypePB15.
 ///
-/// The block, per organization in `/v1/me` (contract in the spec, 7.4, for server task S2; A13 adds `policy`,
-/// `evidence_since`, the epoch and the cache):
+/// The block, per team organization in `/v1/me` (server task S2, openapi `MeAnalysis`; `null` in a personal space). The
+/// spec's 7.4 example lists the content; the keys are the server's (A13):
 ///
-///     "analysis": {"preset": {"key": "support", "source": "team"},
-///                  "teams": [{"id": "t1", "team_type": "support"}],
-///                  "projects": [{"id": "op1", "team_type": "sales"}]}
+///     "analysis": {"policy": "scores", "evidence_since": null, "epoch": 3, "default_preset": "regular",
+///                  "preset": "support", "preset_source": "team",
+///                  "team_types": [{"team_id": "t1", "team_type": "support"}],
+///                  "project_types": [{"project_id": "op1", "team_type": "sales"}]}
 ///
-/// `preset` is the person's resolved preset (rules 2 to 4), `teams` the team types of the person's teams, `projects`
-/// the team type of each organization project that has one.
+/// `preset` is the person's resolved preset (rules 2 to 4), `team_types` the effective team types of the person's teams
+/// (a team with no type of its own shows the organization default), `project_types` the type of each organization
+/// project the person sees (`null`: no override). `policy`, `evidence_since` and `epoch` are the lead-view policy of 6.1
+/// and 6.5. The app keeps the last answer for an offline Mac (CallAnalysisMeCache).
 public enum CallAnalysisTeamType {
     public typealias Resolved = CallAnalysisRuns.Resolved
     public typealias Source = CallAnalysisRuns.Source
@@ -24,31 +27,86 @@ public enum CallAnalysisTeamType {
     /// The sources the server may answer (rules 2 to 4).
     public static let serverSources: Set<Source> = [.team, .orgDefaultNoTeam, .orgDefaultManyTeams]
 
-    /// The `analysis` block of one organization in `/v1/me`, as far as resolution needs it.
+    /// The organization's lead-view policy (6.1).
+    public enum Policy: String, Equatable, Sendable { case off, scores, evidence }
+
+    /// The `analysis` block of one organization in `/v1/me`.
     public struct Block: Equatable, Sendable {
         /// The server's resolved preset and its source, as sent ("" when missing).
         public var preset = "", source = ""
         /// The team types of the person's teams in this organization, as sent.
         public var teamPresets: [String] = []
-        /// Organization project id (lowercased) -> its team type.
+        /// Organization project id (lowercased) -> its team type (only the projects that have one).
         public var projectTypes: [String: String] = [:]
-        public init(preset: String = "", source: String = "", teamPresets: [String] = [], projectTypes: [String: String] = [:]) {
+        /// A13: the lead-view policy; `off` when unknown or missing, `scores` for `evidence` without a readable
+        /// `evidence_since` (fails closed: no text is ever shared on a guess).
+        public var policy: Policy = .off
+        /// A13: the moment `evidence` took effect; nil at the other levels.
+        public var evidenceSince: Date?
+        /// A13: the policy epoch (6.5); 0 when missing.
+        public var epoch = 0
+        /// A13: the organization default preset, as sent ("" when missing).
+        public var defaultPreset = ""
+        public init(preset: String = "", source: String = "", teamPresets: [String] = [], projectTypes: [String: String] = [:],
+                    policy: Policy = .off, evidenceSince: Date? = nil, epoch: Int = 0, defaultPreset: String = "") {
             self.preset = preset; self.source = source; self.teamPresets = teamPresets
             self.projectTypes = Dictionary(projectTypes.map { ($0.key.lowercased(), $0.value) }, uniquingKeysWith: { a, _ in a })
+            self.policy = policy; self.evidenceSince = policy == .evidence ? evidenceSince : nil
+            self.epoch = epoch; self.defaultPreset = defaultPreset
+        }
+
+        /// Decision 6 (a): the organization has set a team type, an organization default or an organization project's
+        /// type. The block gives effective types, so a team whose type equals the default, and a default of Regular,
+        /// count as not set (Regular is what an organization starts with).
+        public var setsStandard: Bool {
+            let def = defaultPreset.isEmpty ? "regular" : defaultPreset
+            return def != "regular" || teamPresets.contains { $0 != def } || !projectTypes.isEmpty
+        }
+
+        /// The block in the server's shape, for the cache (`block` reads it back).
+        public var json: [String: Any] {
+            var o: [String: Any] = ["policy": policy.rawValue, "epoch": epoch, "default_preset": defaultPreset,
+                                    "preset": preset, "preset_source": source,
+                                    "team_types": teamPresets.map { ["team_type": $0] },
+                                    "project_types": projectTypes.keys.sorted().map { ["project_id": $0, "team_type": projectTypes[$0] ?? ""] }]
+            o["evidence_since"] = evidenceSince.map { CallAnalysisTeamType.isoString($0) } ?? NSNull()
+            return o
         }
     }
 
-    /// The block of an organization entry of `/v1/me`; nil when there is none (an older server).
+    /// The block of an organization entry of `/v1/me`; nil when there is none (an older server, a personal space).
     public static func block(_ v: Any?) -> Block? {
         guard let o = v as? [String: Any] else { return nil }
-        let p = (o["preset"] as? [String: Any]) ?? [:]
-        let teams = ((o["teams"] as? [Any]) ?? []).compactMap { ($0 as? [String: Any])?["team_type"] as? String }
+        let teams = ((o["team_types"] as? [Any]) ?? []).compactMap { ($0 as? [String: Any])?["team_type"] as? String }
         var projects: [String: String] = [:]
-        for e in (o["projects"] as? [Any]) ?? [] {
-            guard let d = e as? [String: Any], let id = d["id"] as? String, !id.isEmpty, let t = d["team_type"] as? String else { continue }
+        for e in (o["project_types"] as? [Any]) ?? [] {
+            guard let d = e as? [String: Any], let id = d["project_id"] as? String, !id.isEmpty,
+                  let t = d["team_type"] as? String, !t.isEmpty else { continue }
             projects[id.lowercased()] = projects[id.lowercased()] ?? t
         }
-        return Block(preset: (p["key"] as? String) ?? "", source: (p["source"] as? String) ?? "", teamPresets: teams, projectTypes: projects)
+        var policy = (o["policy"] as? String).flatMap(Policy.init(rawValue:)) ?? .off
+        let since = serverDate(o["evidence_since"])
+        if policy == .evidence && since == nil { policy = .scores }
+        let epoch = (o["epoch"] as? NSNumber).flatMap { CFGetTypeID($0) == CFBooleanGetTypeID() ? nil : $0.intValue } ?? 0
+        return Block(preset: (o["preset"] as? String) ?? "", source: (o["preset_source"] as? String) ?? "", teamPresets: teams,
+                     projectTypes: projects, policy: policy, evidenceSince: since, epoch: max(epoch, 0),
+                     defaultPreset: (o["default_preset"] as? String) ?? "")
+    }
+
+    /// A server time: Python's `isoformat()` (microseconds, `+00:00`) or any ISO 8601 form with or without a fraction.
+    /// The fraction is cut to milliseconds, which every ISO8601DateFormatter reads.
+    static func serverDate(_ v: Any?) -> Date? {
+        guard var s = v as? String, !s.isEmpty else { return nil }
+        if let r = s.range(of: #"\.[0-9]+"#, options: .regularExpression) {
+            let digits = s[r].dropFirst()
+            s.replaceSubrange(r, with: "." + String((digits + "000").prefix(3)))
+        }
+        return PacenoteServer.isoDate(s)
+    }
+
+    static func isoString(_ d: Date) -> String {
+        let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f.string(from: d)
     }
 
     /// The organization a call belongs to, as far as the Mac knows it.

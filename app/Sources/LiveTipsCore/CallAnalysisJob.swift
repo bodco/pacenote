@@ -25,12 +25,23 @@ public enum CallAnalysisJob {
     // MARK: Decision 6 (a), the release-1 rule of 5.4
 
     /// The person is a member of an organization (any organization of `/v1/me` that is not the personal space). Release
-    /// 1 uses this in place of "the organization has set a team type" (A13 switches to the block's answer).
+    /// 1 used this in place of "the organization has set a team type"; the app now uses `autoDefault` (A13).
     public static func memberOfOrganization(_ me: PacenoteServer.Me?) -> Bool { me?.orgs.contains { !$0.isPersonal } ?? false }
 
     /// `analysis.auto` as the person left it, else the default: on for a member of an organization, off in a personal
     /// space until turned on.
     public static func autoOn(setting: Bool?, memberOfOrganization: Bool) -> Bool { setting ?? memberOfOrganization }
+
+    /// A13 (release 2): the default of Decision 6 (a) from the `/v1/me` `analysis` block: on when an organization of the
+    /// person has set a team type, an organization default or an organization project's type (`Block.setsStandard`);
+    /// an organization with no block (a server before S2) keeps the release-1 rule (a member: on); a personal space
+    /// alone is off. The lead-view policy plays no part (6.1). `me` is the live `/v1/me` or its cache.
+    public static func autoDefault(_ me: PacenoteServer.Me?) -> Bool {
+        me?.orgs.contains { o in !o.isPersonal && (o.analysis?.setsStandard ?? true) } ?? false
+    }
+
+    /// `analysis.auto` as the person left it, else the default of `autoDefault`.
+    public static func autoOn(setting: Bool?, me: PacenoteServer.Me?) -> Bool { setting ?? autoDefault(me) }
 
     /// The call's AI permission for the route plan (A6): the call end's own flag and the project registry's; false from
     /// either wins (fails closed, a registry miss never opens the cloud); nil when neither knows (no project: allowed).

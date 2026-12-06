@@ -19,12 +19,23 @@ func callAnalysisTeamTypePB15() {
     expect(rules.presets.map(\.key) == ["regular", "sales", "project", "cs", "recruiting", "support"], "PB-15 A5: the six presets")
 
     // a canned /v1/me: personal space, one team (Acme), no team (Globex), teams of different types (Initech), an older
-    // server without the block (Oldco), and a block whose answer is not one of rules 2 to 4 (Weird)
+    // server without the block (Oldco), and a block whose answer is not one of rules 2 to 4 (Weird). A13: the block in
+    // the server's own shape (S2, server openapi MeAnalysis): flat `preset` and `preset_source`, `team_types` with
+    // `team_id`, `project_types` with `project_id` (the spec's 7.4 example lists the content, not the keys)
     func block(_ key: Any?, _ source: Any?, teams: [Any] = [], projects: [Any] = []) -> [String: Any] {
-        var p: [String: Any] = [:]
-        if let key { p["key"] = key }
-        if let source { p["source"] = source }
-        return ["policy": "off", "epoch": 1, "preset": p, "teams": teams, "projects": projects]
+        var b: [String: Any] = ["policy": "off", "evidence_since": NSNull(), "epoch": 1, "default_preset": "regular"]
+        if let key { b["preset"] = key }
+        if let source { b["preset_source"] = source }
+        func renamed(_ list: [Any], _ id: String) -> [Any] {
+            list.map { e -> Any in
+                guard var d = e as? [String: Any] else { return e }
+                if let v = d.removeValue(forKey: "id") { d[id] = v }
+                return d
+            }
+        }
+        b["team_types"] = renamed(teams, "team_id")
+        b["project_types"] = renamed(projects, "project_id")
+        return b
     }
     func org(_ id: String, _ name: String, _ kind: String, _ analysis: Any?) -> [String: Any] {
         var o: [String: Any] = ["id": id, "name": name, "kind": kind, "org_role": "member", "plan": "team"]
@@ -59,7 +70,8 @@ func callAnalysisTeamTypePB15() {
 
     // the block read from /v1/me
     expect(me.org("acme")?.analysis == T.Block(preset: "support", source: "team", teamPresets: ["support", "support"],
-                                                projectTypes: ["op1": "sales", "op2": "astrology", "op4": "recruiting"]),
+                                                projectTypes: ["op1": "sales", "op2": "astrology", "op4": "recruiting"],
+                                                policy: .off, evidenceSince: nil, epoch: 1, defaultPreset: "regular"),
            "PB-15 A5: the block of /v1/me (\(String(describing: me.org("acme")?.analysis)))")
     expect(me.org("oldco")?.analysis == nil && me.org("weird8")?.analysis == nil, "PB-15 A5: no block from an older server")
     expect(PacenoteServer.me(["user": ["email": "a@b.c"], "organizations": [["id": "o1", "kind": "team"]]])?.orgs.first?.analysis == nil,

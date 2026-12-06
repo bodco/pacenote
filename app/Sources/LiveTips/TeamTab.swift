@@ -37,6 +37,21 @@ final class TeamStore: ObservableObject {
     @Published private(set) var projects: [ProjectRef] = []
     struct ProjectRef: Identifiable, Hashable { let id: String; let name: String }
     @Published private(set) var types: [String] = []
+    /// PB-15 A17: the call analysis rules file (standard and criterion names), read off the main thread at the first start.
+    @Published private(set) var analysisRules: CallAnalysisPresets.File?
+    /// PB-15 A18: "Average score by person" from the overview's `analysis` block (nil: no card). Its order is not kept here.
+    @Published private(set) var averages: TeamCallAnalysis.Averages?
+
+    /// PB-15 A17: the level the Team tab shows call analysis at for this organization (nil: none, Decision 3 (a), off).
+    static func analysisLevel(_ orgID: String) -> CallAnalysisTeamType.Policy? {
+        TeamCallAnalysis.level(orgs.first { $0.id == orgID })
+    }
+
+    /// PB-15 A17: the Score chip of a row ("Support 78%", "No score"), nil when nothing shows.
+    func chip(_ i: TeamCalls.Item) -> TeamCallAnalysis.Chip? {
+        guard let r = analysisRules else { return nil }
+        return TeamCallAnalysis.chip(i, level: Self.analysisLevel(orgID), rules: r)
+    }
 
     private init() {
         NotificationCenter.default.addObserver(forName: PacenoteAccount.orgsChanged, object: nil, queue: .main) { _ in
@@ -59,20 +74,21 @@ final class TeamStore: ObservableObject {
 
     /// Signed out or the organizations changed: nothing of the team's stays in memory.
     func clear() {
-        people = nil; items = []; next = nil; overview = nil; hits = nil; problem = nil; projects = []; types = []
+        people = nil; items = []; next = nil; overview = nil; averages = nil; hits = nil; problem = nil; projects = []; types = []
         if !Self.orgs.contains(where: { $0.id == orgID }) { orgID = Self.orgs.first?.id ?? "" }
     }
 
     func start() async {
         if orgID.isEmpty || !Self.orgs.contains(where: { $0.id == orgID }) { orgID = Self.orgs.first?.id ?? "" }
         guard !orgID.isEmpty else { return }
+        if analysisRules == nil { analysisRules = await Task.detached { callAnalysisRules }.value }
         if people == nil { await loadPeople() }
         await reload()
     }
 
     func switchOrg(_ id: String) async {
         orgID = id; person = ""; team = ""; project = ""; type = ""; series = ""; query = ""
-        people = nil; hits = nil
+        people = nil; hits = nil; averages = nil
         await start()
     }
 
@@ -122,7 +138,10 @@ final class TeamStore: ObservableObject {
         guard !loading, !orgID.isEmpty else { return }
         loading = true; defer { loading = false }
         guard let r = await get(TeamCalls.overviewPath(org: orgID, filter: filter)) else { return }
-        if r.1 == 200, let o = TeamCalls.overview(r.0) { overview = o } else { failed(r.0, r.1) }
+        if r.1 == 200, let o = TeamCalls.overview(r.0) {
+            overview = o
+            averages = analysisRules.flatMap { TeamCallAnalysis.averages(r.0, level: Self.analysisLevel(orgID), rules: $0) { self.person($0) } }
+        } else { failed(r.0, r.1) }
     }
 
     func runSearch() async {
@@ -290,7 +309,7 @@ struct TeamView: View {
                     let trend = TeamCalls.salesTrend(store.items)
                     if !trend.isEmpty { TeamSalesTrendView(trend: trend) }
                     ForEach(store.items) { i in
-                        TeamCallRow(item: i).contentShape(Rectangle())
+                        TeamCallRow(item: i, chip: store.chip(i)).contentShape(Rectangle())
                             .onTapGesture { open(i, section: "summary", from: "team_calls") }
                             .contextMenu {
                                 if !i.seriesKey.isEmpty {
@@ -318,7 +337,7 @@ struct TeamView: View {
             } else {
                 List(hits) { h in
                     VStack(alignment: .leading, spacing: 4) {
-                        TeamCallRow(item: h.call)
+                        TeamCallRow(item: h.call, chip: store.chip(h.call))
                         HStack(alignment: .top, spacing: 6) {
                             Text(L("team.field." + h.field)).pnLabel().foregroundStyle(PN.C.text3)
                             Text(h.snippet).font(PN.Font.caption).foregroundStyle(PN.C.text2).lineLimit(2)
@@ -340,6 +359,8 @@ struct TeamView: View {
 
 struct TeamCallRow: View {
     let item: TeamCalls.Item
+    /// PB-15 A17: the Score chip ("Support 78%", "No score"), nil when the Team tab shows no analysis for this call.
+    var chip: TeamCallAnalysis.Chip? = nil
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -360,6 +381,7 @@ struct TeamCallRow: View {
             }
             Spacer()
             HStack(spacing: 6) {
+                if let c = chip { TeamAnalysisChipText(chip: c).foregroundStyle(PN.C.text2) }
                 if let s = item.salesShare {      // PB-113 (SX6)
                     Text(L("team.sales.share", ["share": SalesScore.percent(s)])).help(L("team.sales.share.help"))
                 }
@@ -392,6 +414,81 @@ struct TeamSalesTrendView: View {
             Text(L("team.sales.trend.note")).font(PN.Font.caption).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true)
         }
         .padding(.vertical, 6)
+    }
+}
+
+/// PB-15 A18 (7.2, Decision 5 (b)): "Average score by person", one column per standard, never mixed. People in name order;
+/// a click on a standard's header sorts by its average (high to low, low to high, back to name). The order is this view's
+/// own state: it lasts while the Overview is open and is never saved. Plain text only: no rank, no colour by value, no
+/// mark of the highest or lowest person.
+struct TeamAnalysisAveragesView: View {
+    let averages: TeamCallAnalysis.Averages
+    @State private var sort: TeamCallAnalysis.AverageSort = .name
+
+    private func columnName(_ c: TeamCallAnalysis.AverageColumn) -> String { c.presetNameKey.map { L($0) } ?? c.preset }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(L("teamtab.overview.average")).pnSection().foregroundStyle(PN.C.text)
+            // a long list (C-level across teams) scrolls inside the card so the usage table below keeps its room
+            ViewThatFits(in: .vertical) {
+                grid
+                ScrollView { grid }.frame(height: 220)
+            }
+        }
+        .padding(.vertical, 6)
+    }
+
+    private var grid: some View {
+        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 4) {
+            GridRow {
+                Button { sort = .name } label: { header(L("team.col.person"), on: sort == .name, arrow: nil) }
+                    .buttonStyle(.plain)
+                if averages.columns.isEmpty {
+                    // nobody has a run yet: one Score column of "No score"
+                    header(L("teamtab.analysis.score"), on: false, arrow: nil)
+                }
+                ForEach(averages.columns) { c in
+                    Button { sort = TeamCallAnalysis.nextSort(sort, preset: c.preset) } label: { header(columnName(c), on: isSorted(c), arrow: arrow(c)) }
+                        .buttonStyle(.plain)
+                        .help(L("teamtab.analysis.score"))
+                        .accessibilityLabel(L("teamtab.analysis.score") + ": " + columnName(c))
+                }
+            }
+            ForEach(TeamCallAnalysis.sorted(averages, by: sort)) { r in
+                GridRow {
+                    Text(r.name.isEmpty ? L("team.someone") : r.name).font(PN.Font.body).foregroundStyle(PN.C.text).lineLimit(1)
+                    if averages.columns.isEmpty { cell(r, "") }
+                    ForEach(averages.columns) { c in cell(r, c.preset) }
+                }
+            }
+        }
+    }
+
+    private func cell(_ r: TeamCallAnalysis.AverageRow, _ preset: String) -> some View {
+        HStack(spacing: 6) {
+            Text(L(r.value(preset))).foregroundStyle(PN.C.text2)
+            if let u = r.unscoredText(preset) { Text(L(u)).foregroundStyle(PN.C.text3) }
+        }
+        .font(PN.Font.caption)
+    }
+
+    private func isSorted(_ c: TeamCallAnalysis.AverageColumn) -> Bool {
+        if case let .score(p, _) = sort { return p == c.preset }
+        return false
+    }
+
+    private func arrow(_ c: TeamCallAnalysis.AverageColumn) -> String? {
+        if case let .score(p, d) = sort, p == c.preset { return d ? "chevron.down" : "chevron.up" }
+        return nil
+    }
+
+    private func header(_ text: String, on: Bool, arrow: String?) -> some View {
+        HStack(spacing: 3) {
+            Text(text).pnLabel().foregroundStyle(on ? PN.C.text : PN.C.text3)
+            if let arrow { Image(systemName: arrow).font(.system(size: 9)).foregroundStyle(PN.C.text3) }
+        }
+        .contentShape(Rectangle())
     }
 }
 
@@ -430,6 +527,10 @@ struct TeamOverviewView: View {
             if let o = store.overview {
                 summary(o.team).padding(.horizontal, 20).padding(.top, 12)
                 weeks(o.weeks).padding(.horizontal, 20)
+                // PB-15 A18: gated at draw time too, like the row chip, so a policy turned off hides it at once
+                if let a = store.averages, !a.rows.isEmpty, TeamStore.analysisLevel(store.orgID) != nil {
+                    TeamAnalysisAveragesView(averages: a).padding(.horizontal, 20)
+                }
                 Table(rows, sortOrder: $order) {
                     TableColumn(L("team.col.person"), value: \TeamOverviewRow.name)
                     TableColumn(L("team.col.calls"), value: \TeamOverviewRow.calls) { Text("\($0.calls)") + Text($0.n.privateCalls > 0 ? " (\($0.n.privateCalls))" : "").foregroundColor(PN.C.text3) }
@@ -482,10 +583,28 @@ struct TeamCallPage: View {
     @State var section: String
     @State private var detail: TeamCalls.Detail?
     @State private var problem: String?
+    /// PB-15 A17: the analysis answer, read once when the Analysis tab is opened (a served read is a "Who viewed" line).
+    @State private var analysisData: Data?
+    @State private var analysisRules: CallAnalysisPresets.File?
+    @State private var analysisAsked = false
+    @State private var analysisDone = false
+    @State private var analysisProblem: String?
+    @ObservedObject private var sm = SalesMethods.shared
 
-    /// PB-113 (SX6): a sales call also has its scorecard
+    /// PB-15 A17: the level the Team tab shows call analysis at here (nil: none).
+    private var level: CallAnalysisTeamType.Policy? { TeamStore.analysisLevel(orgID) }
+
+    /// PB-113 (SX6): a sales call also has its scorecard; PB-15 A17: an Analysis tab at `scores` and `evidence`
     private func sections(_ d: TeamCalls.Detail) -> [String] {
         ["summary", "decisions", "tasks", "risks", "sheet", "people"] + (d.sales == nil ? [] : ["sales"])
+            + (TeamCallAnalysis.tab(level: level, isPrivate: d.isPrivate) ? ["analysis"] : [])
+    }
+
+    /// The Sales method's criterion names by their run key ("method.<method>.<key>"), as on the person's own page.
+    private var methodNames: [String: String] {
+        var m: [String: String] = [:]
+        for meth in sm.methods { for c in meth.criteria where !c.name.isEmpty { m["method.\(meth.key).\(c.key)"] = c.name } }
+        return m
     }
 
     var body: some View {
@@ -512,6 +631,7 @@ struct TeamCallPage: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(PN.C.bg)
         .task { await load() }
+        .onChange(of: section) { _, s in if s == "analysis" { Task { await loadAnalysis() } } }
         .trackScreen("team_call_page", sub: section, o: orgID)
     }
 
@@ -520,6 +640,36 @@ struct TeamCallPage: View {
             let (d, c) = try await PacenoteAccount.shared.api("GET", "/v1/calls/" + callID + "?" + TeamCalls.query([("org_id", orgID)]))
             if c == 200, let x = TeamCalls.detail(d) { detail = x } else { problem = L("team.err.server", ["text": PacenoteServer.problem(d, status: c)]) }
         } catch { problem = L("team.err.network") }
+        if section == "analysis" { await loadAnalysis() }
+    }
+
+    /// PB-15 A17: `GET /v1/calls/{id}/analysis`, once, only when the level allows it and the call is not private. Not
+    /// served (404), the plan (403), an older server (405) or a gone call (410): "Nothing here", no error.
+    private func loadAnalysis() async {
+        guard !analysisAsked, let d = detail, TeamCallAnalysis.fetches(level: level, isPrivate: d.isPrivate) else { return }
+        analysisAsked = true
+        defer { analysisDone = true }
+        if analysisRules == nil { analysisRules = await Task.detached { callAnalysisRules }.value }
+        sm.load()
+        do {
+            let (data, c) = try await PacenoteAccount.shared.api("GET", TeamCallAnalysis.path(org: orgID, call: callID))
+            if c == 200 { analysisData = data } else if !TeamCallAnalysis.quietMiss(c) {
+                analysisProblem = L("team.err.server", ["text": PacenoteServer.problem(data, status: c)])
+            }
+        } catch { analysisProblem = L("team.err.network") }
+    }
+
+    @ViewBuilder private func analysis(_ d: TeamCalls.Detail) -> some View {
+        if let p = analysisProblem {
+            Text(p).font(PN.Font.body).foregroundStyle(PN.C.danger)
+        } else if let data = analysisData, let rules = analysisRules,
+                  let v = TeamCallAnalysis.shown(data, level: level, isPrivate: d.isPrivate, rules: rules, lang: L10n.lang, methodNames: methodNames) {
+            TeamAnalysisCard(v: v)
+        } else if analysisDone || !TeamCallAnalysis.fetches(level: level, isPrivate: d.isPrivate) {
+            muted(L("team.none"))
+        } else {
+            PNSpinner(size: 16)
+        }
     }
 
     private func head(_ d: TeamCalls.Detail) -> some View {
@@ -563,6 +713,7 @@ struct TeamCallPage: View {
         case "people": people(d)
         case "sales":
             if let c = d.sales { TeamSalesCard(card: c) } else { muted(L("team.none")) }
+        case "analysis": analysis(d)
         default:
             if d.summary.isEmpty { muted(L("team.none")) } else {
                 Text((try? AttributedString(markdown: d.summary, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
@@ -625,8 +776,8 @@ struct TeamCallPage: View {
 }
 
 /// PB-113 (SX6): the scorecard of a colleague's sales call, read only: each criterion's score 0/1/2 (N/A when
-/// skipped) with its short quote (at most 20 words, D49) and time, plan vs fact, the next step's state and the kinds
-/// of the deal risks.
+/// skipped) with its time, plan vs fact, the next step's state and the kinds of the deal risks. No quotes (PB-15 A12,
+/// Decision 15 (a)): the person's own Sales card on the Mac keeps them.
 struct TeamSalesCard: View {
     let card: SalesScore.Card
     @ObservedObject private var sm = SalesMethods.shared
@@ -638,8 +789,8 @@ struct TeamSalesCard: View {
             ForEach(Array(card.rows.enumerated()), id: \.offset) { _, r in
                 VStack(alignment: .leading, spacing: 2) {
                     Text(head(r, method)).font(PN.Font.body)
-                    if !r.quote.isEmpty {
-                        Text(quote(r)).font(PN.Font.caption).foregroundStyle(PN.C.text2).textSelection(.enabled)
+                    if !r.t.isEmpty {
+                        Text(String(r.t.prefix(8))).font(PN.Font.caption).foregroundStyle(PN.C.text2)
                     }
                 }
             }
@@ -664,9 +815,81 @@ struct TeamSalesCard: View {
         let score: String = r.score.map { L("sales.score", ["score": "\($0)"]) } ?? L("sales.score.na")
         return name + ": " + score
     }
+}
 
-    private func quote(_ r: SalesScore.Row) -> String {
-        "\u{201C}" + r.quote + "\u{201D}" + (r.t.isEmpty ? "" : " " + String(r.t.prefix(8)))
+/// PB-15 A17 (spec 7.2, 10.4): the Score chip of a team call row, "Support 78%" or "No score"; the standard's name on hover.
+struct TeamAnalysisChipText: View {
+    let chip: TeamCallAnalysis.Chip
+    var body: some View {
+        let name = chip.presetNameKey.map { L($0) } ?? chip.preset
+        Text(L(chip.text(name: name))).monospacedDigit()
+            .help(L("analysis.preset", ["preset": name]))
+            .accessibilityLabel(L("teamtab.analysis.score") + ": " + L(chip.text(name: name)))
+    }
+}
+
+/// PB-15 A17 (spec 7.2, 10.4): the analysis of a colleague's call, read only. The standard and its percent (or the state),
+/// the criteria with their level marks and names. At `evidence`, for a call that carries it, a click on a criterion shows
+/// its explanation, the quotes with their times as plain text (the lead has no transcript) and the better phrase; a call
+/// read at `scores` under `evidence` says "Scores only for this call". What is shown comes from TeamCallAnalysis
+/// (CoreChecks callAnalysisVisibilityPB15); this view only draws it.
+struct TeamAnalysisCard: View {
+    let v: TeamCallAnalysis.Shown
+    @State private var open = Set<String>()
+
+    var body: some View {
+        let name = v.presetNameKey.map { L($0) } ?? v.preset
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(L("analysis.preset", ["preset": name])).pnSection()
+                Spacer()
+                if v.score != nil, let h = v.headline { Text(L(h)).font(PN.Font.body).monospacedDigit() }
+            }
+            if v.score == nil, let h = v.headline { Text(L(h)).font(PN.Font.body).foregroundStyle(PN.C.text2) }
+            if let n = v.note { Text(L(n)).font(PN.Font.caption).foregroundStyle(PN.C.text3) }
+            ForEach(v.rows, id: \.key) { r in row(r) }
+        }
+    }
+
+    @ViewBuilder private func row(_ r: CallAnalysisSection.Row) -> some View {
+        let more = v.withEvidence && (!r.explanation.isEmpty || !r.evidence.isEmpty || !r.better.isEmpty)
+        let isOpen = open.contains(r.key)
+        VStack(alignment: .leading, spacing: 4) {
+            Button {
+                if isOpen { open.remove(r.key) } else { open.insert(r.key) }
+            } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    AnalysisLevelMark(glyph: r.glyph)
+                    Text(r.name).font(PN.Font.body).foregroundStyle(PN.C.text)
+                    Spacer(minLength: 8)
+                    if more {
+                        Image(systemName: isOpen ? "chevron.up" : "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(PN.C.text3)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!more)
+            .accessibilityElement(children: .combine)
+            .accessibilityValue(L(r.glyph.labelKey))
+            if isOpen && more {
+                VStack(alignment: .leading, spacing: 6) {
+                    if !r.explanation.isEmpty { Text(r.explanation).font(PN.Font.caption).foregroundStyle(PN.C.text2) }
+                    ForEach(Array(r.evidence.enumerated()), id: \.offset) { _, q in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\u{201C}" + q.quote + "\u{201D}").font(PN.Font.body).textSelection(.enabled)
+                            if !q.t.isEmpty { Text(L(q.label)).font(PN.Font.caption).foregroundStyle(PN.C.text3) }
+                        }
+                    }
+                    if !r.better.isEmpty {
+                        Text(L("analysis.better")).font(PN.Font.caption).foregroundStyle(PN.C.text3)
+                        Text(r.better).font(PN.Font.body).textSelection(.enabled)
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.leading, 20)
+            }
+        }
     }
 }
 
