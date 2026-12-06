@@ -118,7 +118,7 @@ public enum CallAnalysisSync {
 /// PB-15 A14 (6.1 item 3, 10.1 `analysis.evidence_notice`): whether the person has seen and confirmed the notice of the
 /// `evidence` level on this Mac. Kept per person, per organization and per exact `evidence_since`, so a new raise to
 /// `evidence` (a new `evidence_since`) needs a new confirmation; until then the person's calls sync at `scores`. The app
-/// keeps it at `<app root>/state/evidence-notice.json`; the "Got it" button that writes it is A16. A file of another
+/// keeps it at `<app root>/state/evidence-notice.json`; the "Got it" button of A16 writes it. A file of another
 /// person is never read and is replaced, not added to.
 public enum CallAnalysisNotice {
     public static let file = "evidence-notice.json"
@@ -138,6 +138,39 @@ public enum CallAnalysisNotice {
         let o: [String: Any] = ["v": version, "user_id": userID.lowercased(), "confirmed": e]
         return try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys])
     }
+
+    // MARK: A16 the notice on Home and on the call page (6.1 "Notice, for each person", CoreChecks callAnalysisNoticePB15)
+
+    /// One team organization whose `evidence` level the person has not confirmed yet.
+    public struct Pending: Equatable, Sendable {
+        public var orgID: String, since: Date
+        public init(orgID: String, since: Date) { self.orgID = orgID; self.since = since }
+    }
+
+    /// The organizations the notice shows for: a team organization of `/v1/me` at `evidence` (with its `evidence_since`)
+    /// that `userID` has not confirmed on this Mac. There is no way to refuse it: it shows until confirmed, and once more
+    /// for each new `evidence_since`. Empty without a known person (a confirmation could never be written).
+    public static func pending(_ data: Data?, me: PacenoteServer.Me?, userID: String) -> [Pending] {
+        guard let me, !userID.isEmpty else { return [] }
+        return me.orgs.compactMap { o in
+            guard !o.isPersonal, let b = o.analysis, b.policy == .evidence, let since = b.evidenceSince,
+                  !confirmed(data, userID: userID, orgID: o.id, since: since) else { return nil }
+            return Pending(orgID: o.id, since: since)
+        }
+    }
+
+    /// "Got it": the file with every shown organization confirmed (the notice's text names none, so one click is for
+    /// all of them). nil without a person; with nothing pending, the file as it is.
+    public static func confirmingAll(_ data: Data?, userID: String, _ pending: [Pending]) -> Data? {
+        guard !userID.isEmpty else { return nil }
+        var d = data
+        for p in pending { d = confirming(d, userID: userID, orgID: p.orgID, since: p.since) }
+        return d
+    }
+
+    /// The keys the notice and the 7.3 lines show (en.json and uk.json together).
+    public static let keys = ["analysis.evidence_notice", "analysis.evidence_notice.ok", "analysis.sees_none",
+                              "analysis.sees_scores", "analysis.sees_evidence"]
 
     static func entries(_ data: Data?, userID: String) -> [String: String] {
         guard let data, !userID.isEmpty, let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],

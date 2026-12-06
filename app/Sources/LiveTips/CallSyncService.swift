@@ -119,6 +119,10 @@ final class CallSyncService: ObservableObject {
         NotificationCenter.default.addObserver(forName: PacenoteAccount.analysisPolicyChanged, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { CallSyncService.shared.sweep() }
         }
+        // PB-15 A16 (6.1): the evidence notice confirmed (on disk): qualifying calls now send their evidence
+        NotificationCenter.default.addObserver(forName: CallAnalysisNoticeStore.confirmed, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { CallSyncService.shared.sweep() }
+        }
         // PB-15 A15 (7.3): a new run or the analysis deleted on this Mac: the call's part follows (a DELETE after a delete)
         NotificationCenter.default.addObserver(forName: CallAnalysisService.finished, object: nil, queue: .main) { n in
             guard let file = n.object as? String, !file.isEmpty else { return }

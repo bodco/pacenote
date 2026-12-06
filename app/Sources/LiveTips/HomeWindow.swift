@@ -150,6 +150,7 @@ struct HomeView: View {
     @AppStorage("homeCallFilter") var callFilterRaw = TeamCalendar.Filter.mine.rawValue
     @ObservedObject var homeTeam = HomeTeamStore.shared
     @AppStorage(TeamCalendar.noticeKey) var teamCalNoticeSeenBy = ""     // the Home line goes once this account saw it
+    @ObservedObject var analysisNotice = CallAnalysisNoticeStore.shared   // PB-15 A16: the evidence notice until "Got it"
     var callFilter: TeamCalendar.Filter { TeamCalendar.filter(callFilterRaw, lead: TeamStore.visible) }
 
     var status: EngineStatus { liveStore.status }
@@ -202,6 +203,7 @@ struct HomeView: View {
         if !note.isEmpty || updates.newVersion != nil || (auto.suggestion != nil && !live) { return true }
         guard acct.signedIn else { return false }
         if !acct.invites.isEmpty || (!TeamCalendar.noticeSeen(teamCalNoticeSeenBy, me: TeamCalendarSync.me) && TeamCalendarHomeLine.shows(acct)) { return true }
+        if EvidenceNoticeHomeLine.shows(acct) { return true }      // PB-15 A16
         let done = OrgSetupMemory.done
         return acct.me?.orgs.contains { OrgSetup.offered($0, done: done) } ?? false
     }
@@ -408,6 +410,7 @@ struct HomeView: View {
             InvitesHomeLine()     // 0.17.0 (B6b): "Mike invited you to Acme · Join…"
             OrgSetupHomeLine()    // 0.17.0 (5.3): "Acme is ready. Set it up…" for its owner
             TeamCalendarHomeLine()   // PB-115: once, "Your team lead sees your calendar"
+            EvidenceNoticeHomeLine() // PB-15 A16: "Your organization now shares the evidence..." until Got it
             if !note.isEmpty { Text(note).font(t.homeText(14)).foregroundStyle(PN.C.notreadyText) }
         }
         .padding(.horizontal, 32).padding(.top, 20)

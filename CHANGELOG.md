@@ -5,6 +5,17 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **The Analysis tab says who else sees it, and the evidence notice (PB-15).** The line under a call's analysis now
+  follows your organization's lead view of call analysis and what the sync really sends: "Your team lead sees the score
+  and the criteria, never quotes or explanations." at scores; "Your team lead sees the score, the criteria, the quotes,
+  the explanations and the suggested phrases." at evidence for a call that qualifies (made after evidence was turned
+  on, notice confirmed, a project that allows its call text to your AI); "Only you see this analysis." otherwise (lead
+  view off, personal space, a private call, a call that does not sync, a "For me only" run or an older run). When an
+  organization turns on evidence, Home and each call page show "Your organization now shares the evidence of call
+  analysis with your team lead..." with **Got it**, until you click it and once more after each new switch to
+  evidence; until then your calls share scores only. With several organizations at evidence one **Got it** confirms
+  them all. Texts in English and Ukrainian. Tests: CoreChecks `callAnalysisNoticePB15`.
+
 - **Call analysis uses your organization's standard, also offline (PB-15).** The app now reads the call analysis
   settings Pacenote's server sends with your account: the standard resolved for you, your teams' types, the type of
   each organization project, the organization default, and the lead-view level with its date and epoch. A call in an

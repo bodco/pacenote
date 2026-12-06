@@ -4467,10 +4467,16 @@ The model is WeSpeaker ResNet34-LM trained on VoxCeleb, CC BY 4.0.
   current one marked with where it came from, and every other one labelled "For me only". Each run is one more
   request to your AI. With two runs or more, **Analyses of this call** switches between them (up to 5 are kept).
   **Delete analysis** removes every run of the call from this Mac after a confirmation; the call itself stays.
-- **Who sees it.** "Only you see this analysis." In this release nothing of the analysis goes to Pacenote's server:
-  the transcript goes only to your own AI, as for the call notes, and the runs stay on this Mac in the call's
-  `.work/` folder (`<call>.analysis.json`). The lead's view of a team's analyses comes in a later release, off for
-  every organization until an owner, admin or C-level turns it on; this section will then say what it shows.
+- **Who sees it.** A line under the analysis says who else sees it. "Only you see this analysis." while your
+  organization's lead view of call analysis is off (the default for every organization), in your personal space, for a
+  private call, a call of a project that does not sync to Pacenote's server, a "For me only" run and an older run than
+  the call's latest one with its standard. Then nothing of it goes to Pacenote's server: the transcript goes only to
+  your own AI, as for the call notes, and the runs stay on this Mac in the call's `.work/` folder
+  (`<call>.analysis.json`). When an owner, admin or C-level turns the lead view on, the line says "Your team lead sees
+  the score and the criteria, never quotes or explanations." If they also turn on evidence, Home and each call page
+  show a notice of it with **Got it**; once you click it, a call made after the switch says "Your team lead sees the
+  score, the criteria, the quotes, the explanations and the suggested phrases." Until you click it, and for projects
+  that keep call text on this Mac, your calls share scores only. A new switch to evidence shows the notice again.
 - **Quality.** The analysis is checked against a human-written key on 12 synthetic calls before release:
   docs/en/bench/call-analysis-replay.md.
 

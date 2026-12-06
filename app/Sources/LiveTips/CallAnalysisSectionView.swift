@@ -26,6 +26,9 @@ struct CallAnalysisSectionView: View {
     @ObservedObject private var sm = SalesMethods.shared
     @ObservedObject private var service = CallAnalysisService.shared
     @ObservedObject private var cfg = AppConfigStore.shared
+    @ObservedObject private var sync = CallSyncService.shared
+    @ObservedObject private var acct = PacenoteAccount.shared
+    @ObservedObject private var notice = CallAnalysisNoticeStore.shared
     @State private var open = Set<String>()
     @State private var copied = ""
     /// The run picked in the switcher (nil: the latest).
@@ -44,6 +47,21 @@ struct CallAnalysisSectionView: View {
         let c = cfg.config
         let auto = CallAnalysisJob.autoOn(setting: c.analysisAuto, me: PacenoteAccount.shared.analysisMe)
         return CallAnalysisSection.firstRun(seen: c.analysisFirstRunSeen, autoOn: auto, hasRuns: !runs.isEmpty)
+    }
+
+    /// A16 (7.3): who else sees the shown run, from the same inputs the sync uses (CallSyncService.run): the call's
+    /// organization by the order of its sync (offline, the last `/v1/me`), no block in a personal space, the call's private
+    /// mark, the project's AI permission, the call's start and the person's notice confirmation.
+    private func seesLine(_ run: CallAnalysisRuns.Stored) -> CallAnalysisSection.Text {
+        if SheetShots.active || ShotDemo.active { return CallAnalysisSection.Text("analysis.sees_none") }   // a fixed page
+        let st = sync.cachedState(for: file) ?? CallSync.State()
+        let project = sync.project(for: file)
+        let org = CallAnalysisTeamType.callOrg(project: project, me: acct.analysisMe, stored: st.orgID, onServer: !st.callID.isEmpty).org
+        let block = (org?.isPersonal ?? true) ? nil : org?.analysis
+        let start = CallHistory.shared.records.first { $0.file == file }?.start ?? CallHistory.startFromName(file)
+        let confirmed = notice.isConfirmed(userID: acct.session?.userID ?? "", orgID: org?.id ?? "", since: block?.evidenceSince)
+        return CallAnalysisSection.sees(shown: run, runs: runs, synced: project != nil && !st.skip, block: block, isPrivate: st.isPrivate,
+                                        apiAllowed: project?.apiAllowed ?? false, start: start, noticeConfirmed: confirmed, rules: rules)
     }
 
     /// The Sales method's criterion names by their run key ("method.<method>.<key>").
@@ -72,7 +90,7 @@ struct CallAnalysisSectionView: View {
                 ForEach(v.flags, id: \.key) { r in flag(r) }
                 highlights(L("analysis.went_well"), v.wentWell, phrase: false)
                 highlights(L("analysis.next_time"), v.nextTime, phrase: true)
-                Text(L(CallAnalysisSection.sees(policy: nil, run: run, privateCall: false, evidenceQualifies: false)))
+                Text(L(seesLine(run)))
                     .font(t.homeText(13)).foregroundStyle(PN.C.text3).fixedSize(horizontal: false, vertical: true).padding(.top, 20)
             }
         }
