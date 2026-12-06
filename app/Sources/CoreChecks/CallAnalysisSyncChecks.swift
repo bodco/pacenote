@@ -53,7 +53,7 @@ func callAnalysisPayloadAnalysisPB15() {
     // the result carries what must never leave (summary, went well, next time, a raised flag, a stray field)
     let longExplanation = String(repeating: "The candidate described ownership with a clear example and numbers. ", count: 9)
     let teamRun: [String: Any] = [
-        "id": "6a1f0d4e-2b7c-4c11-9a52-0e8f3b1d7c21", "at": "2026-12-03T10:30:00Z", "preset": "recruiting",
+        "id": "22222222-2222-2222-2222-222222222222", "at": "2026-12-03T10:30:00Z", "preset": "recruiting",
         "preset_source": "team", "route": "claude", "model": "m",
         "result": [
             "criteria": [
@@ -75,7 +75,7 @@ func callAnalysisPayloadAnalysisPB15() {
         ],
     ]
     let meRun: [String: Any] = [
-        "id": "0b9e2c55-7d41-4f0a-8c3e-6a2d9f1e4b70", "at": "2026-12-03T11:00:00Z", "preset": "sales",
+        "id": "44444444-4444-4444-4444-444444444444", "at": "2026-12-03T11:00:00Z", "preset": "sales",
         "preset_source": "person_choice", "route": "claude", "model": "m",
         "result": [
             "criteria": [["criterion": "pain_value", "level": 1, "code": "", "explanation": "Private reading of the call.",
@@ -107,7 +107,7 @@ func callAnalysisPayloadAnalysisPB15() {
     let scoresData = CallSync.json(scores)
     expect(Set(scores.keys) == ["run_id", "preset", "preset_source", "run_at", "state", "score", "criteria"],
            "PB-15 A14: the scores body's fields \(scores.keys.sorted())")
-    expect(scores["run_id"] as? String == "6a1f0d4e-2b7c-4c11-9a52-0e8f3b1d7c21" && scores["preset"] as? String == "recruiting"
+    expect(scores["run_id"] as? String == "22222222-2222-2222-2222-222222222222" && scores["preset"] as? String == "recruiting"
            && scores["preset_source"] as? String == "team" && scores["run_at"] as? String == "2026-12-03T10:30:00Z"
            && scores["state"] as? String == "scored" && scores["score"] as? Int == 71,
            "PB-15 A14: the latest team-preset run, never the newer For me only run")
@@ -118,7 +118,7 @@ func callAnalysisPayloadAnalysisPB15() {
     expect(crit.count == 3 && crit.first?["level"] as? Int == 2 && crit[1]["level"] as? String == "not_observed" && crit[1]["code"] as? String == "no_evidence"
            && crit[2]["level"] as? String == "na", "PB-15 A14: levels and codes as stored")
     let allowedScores: Set<String> = ["run_id", "preset", "preset_source", "run_at", "state", "score", "criteria", "criterion", "level", "t", "code",
-                                      "6a1f0d4e-2b7c-4c11-9a52-0e8f3b1d7c21", "recruiting", "team", "2026-12-03T10:30:00Z", "scored",
+                                      "22222222-2222-2222-2222-222222222222", "recruiting", "team", "2026-12-03T10:30:00Z", "scored",
                                       "goal", "agenda", "recap", "not_observed", "no_evidence", "na", "", "00:00:20", "00:03:05"]
     expect(strings(scores).allSatisfy(allowedScores.contains), "PB-15 A14: every string at scores is a key, enum, code, id or time \(Set(strings(scores)).subtracting(allowedScores))")
     let never: Set<String> = ["explanation", "evidence", "better", "quote", "summary", "went_well", "next_time", "speaker", "name", "unlawful_questions"]
@@ -159,7 +159,7 @@ func callAnalysisPayloadAnalysisPB15() {
         expect(b.map(CallSync.json) == scoresData, "PB-15 A14: \(what) sends the scores body")
     }
     // the notice-confirmed state on this Mac: per person, organization and exact evidence_since
-    let org = "11111111-2222-3333-4444-555555555555"
+    let org = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
     expect(!CallAnalysisNotice.confirmed(nil, userID: "u1", orgID: org, since: since), "PB-15 A14: no notice file: not confirmed")
     let file = CallAnalysisNotice.confirming(nil, userID: "u1", orgID: org, since: since)
     expect(CallAnalysisNotice.confirmed(file, userID: "u1", orgID: org, since: since), "PB-15 A14: confirmed for this evidence_since")
@@ -167,10 +167,10 @@ func callAnalysisPayloadAnalysisPB15() {
     expect(!CallAnalysisNotice.confirmed(file, userID: "u1", orgID: org, since: since.addingTimeInterval(3600)),
            "PB-15 A14: a new evidence_since needs a new confirmation")
     expect(!CallAnalysisNotice.confirmed(file, userID: "u2", orgID: org, since: since), "PB-15 A14: another person's confirmation does not count")
-    expect(!CallAnalysisNotice.confirmed(file, userID: "u1", orgID: "99999999-2222-3333-4444-555555555555", since: since),
+    expect(!CallAnalysisNotice.confirmed(file, userID: "u1", orgID: "99999999-9999-9999-9999-999999999999", since: since),
            "PB-15 A14: another organization's confirmation does not count")
     expect(!CallAnalysisNotice.confirmed(file, userID: "u1", orgID: org, since: nil), "PB-15 A14: no evidence_since: never confirmed")
-    let two = CallAnalysisNotice.confirming(file, userID: "u1", orgID: "99999999-2222-3333-4444-555555555555", since: since)
+    let two = CallAnalysisNotice.confirming(file, userID: "u1", orgID: "99999999-9999-9999-9999-999999999999", since: since)
     expect(CallAnalysisNotice.confirmed(two, userID: "u1", orgID: org, since: since), "PB-15 A14: a second organization keeps the first")
     expect(!CallAnalysisNotice.confirmed(CallAnalysisNotice.confirming(file, userID: "u2", orgID: org, since: since), userID: "u1", orgID: org, since: since),
            "PB-15 A14: another person's confirmation replaces the file, never adds to it")
@@ -204,7 +204,7 @@ func callAnalysisPayloadAnalysisPB15() {
     let salesKeys = (rules.preset("sales")?.criteria.map(\.key) ?? [])
         + ["goals", "plans", "challenges", "timeline", "budget", "authority", "negative_consequences", "positive_implications"]
     func run(_ preset: String, _ keys: [String]) -> [String: Any] {
-        ["id": "3c2d1e0f-1111-4a2b-9c3d-4e5f6a7b8c9d", "at": "2026-12-04T09:00:00Z", "preset": preset, "preset_source": "project",
+        ["id": "66666666-6666-6666-6666-666666666666", "at": "2026-12-04T09:00:00Z", "preset": preset, "preset_source": "project",
          "route": "claude", "model": "m",
          "result": ["criteria": keys.map { ["criterion": $0, "level": 1, "code": "", "explanation": "Covered in the call.",
                                            "evidence": [["quote": "if security signs off", "t": "00:04:12"]], "better": "Ask for the date."] },

@@ -21,18 +21,22 @@ func callAnalysisRevokePB15() {
     }
     let rules = CallAnalysisPresets.parse(text)
 
-    func run(_ id: String, at: String, level: Int = 2) -> [String: Any] {
-        ["id": id, "at": at, "preset": "regular", "preset_source": "team", "route": "claude", "model": "m",
+    func run(_ id: String, at: String, level: Int = 2, source: String = "team") -> [String: Any] {
+        ["id": id, "at": at, "preset": "regular", "preset_source": source, "route": "claude", "model": "m",
          "result": ["criteria": [["criterion": "goal", "level": level, "code": "", "explanation": "Mike named the goal at the start.",
                                   "evidence": [["quote": "the goal today is to agree the pilot", "t": "00:00:20"]], "better": ""]],
                     "summary": "s", "went_well": [], "next_time": [], "state": "scored", "score": level == 2 ? 100 : 50]]
     }
-    let runID = "6a1f0d4e-2b7c-4c11-9a52-0e8f3b1d7c21", runAt = "2026-12-03T10:30:00Z"
+    let runID = "22222222-2222-2222-2222-222222222222", runAt = "2026-12-03T10:30:00Z"
     let runs = CallAnalysisRuns.decode(CallSync.json(["version": 1, "runs": [run(runID, at: runAt)]])) ?? []
     expect(runs.count == 1 && runs.first?.shareable == true, "PB-15 A15: the fixture run reads")
-    let newer = CallAnalysisRuns.decode(CallSync.json(["version": 1, "runs": [run("0b9e2c55-7d41-4f0a-8c3e-6a2d9f1e4b70", at: "2026-12-05T09:00:00Z", level: 1)]])) ?? []
+    // a "For me only" re-analysis (person_choice) is never the shareable run (5.2, 7.3)
+    let forMeOnly = CallAnalysisRuns.decode(CallSync.json(["version": 1, "runs": [run("33333333-3333-3333-3333-333333333333", at: "2026-12-04T11:00:00Z",
+                                                                                       source: "person_choice")]])) ?? []
+    expect(forMeOnly.count == 1 && forMeOnly.first?.shareable == false, "PB-15 A15: the For me only fixture run reads and is not shareable")
+    let newer = CallAnalysisRuns.decode(CallSync.json(["version": 1, "runs": [run("44444444-4444-4444-4444-444444444444", at: "2026-12-05T09:00:00Z", level: 1)]])) ?? []
 
-    let org = "11111111-2222-3333-4444-555555555555", callID = "c0ffee00-1111-2222-3333-444444444444"
+    let org = "11111111-1111-1111-1111-111111111111", callID = "55555555-5555-5555-5555-555555555555"
     let since = Date(timeIntervalSince1970: 1_796_000_000), start = since.addingTimeInterval(3 * 86400)
     func block(_ p: CallAnalysisTeamType.Policy, epoch: Int = 2) -> Block {
         Block(preset: "regular", source: "team", policy: p, evidenceSince: since, epoch: epoch)
@@ -89,7 +93,8 @@ func callAnalysisRevokePB15() {
             ("policy off", call(block(.off, epoch: 3))),
             ("call made private", call(block(lvl == "scores" ? .scores : .evidence), isPrivate: true)),
             ("analysis deleted", call(block(lvl == "scores" ? .scores : .evidence), runs: .missing)),
-            ("only For me only runs left", call(block(.scores), runs: .runs([]))),
+            ("only For me only runs left", call(block(.scores), runs: .runs(forMeOnly))),
+            ("no runs left", call(block(.scores), runs: .runs([]))),
             ("call moved to the personal space", call(nil, personal: true)),
         ]
         for (what, c) in cases {
@@ -167,8 +172,8 @@ func callAnalysisRevokePB15() {
             return #"{"detail": "stale", "rev": 9, "deleted": \#(deleted), "run_id": \#(i), "run_at": \#(a)}"#
         }
         let cases: [(String, String, [(Int, String, [String: String])], Int, Bool)] = [
-            ("the server's run is newer", stale(false, "aaaaaaaa-1111-2222-3333-444444444444", "2026-12-04T08:00:00+00:00"), [], 1, false),
-            ("our run is newer", stale(false, "aaaaaaaa-1111-2222-3333-444444444444", "2026-12-01T08:00:00+00:00"), [(200, #"{"rev": 10}"#, [:])], 2, true),
+            ("the server's run is newer", stale(false, "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "2026-12-04T08:00:00+00:00"), [], 1, false),
+            ("our run is newer", stale(false, "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "2026-12-01T08:00:00+00:00"), [(200, #"{"rev": 10}"#, [:])], 2, true),
             ("the same run", stale(false, runID, "2026-12-03T10:30:00+00:00"), [(200, #"{"rev": 10}"#, [:])], 2, true),
             ("a tombstone", stale(true, nil, nil), [], 1, false),
         ]
