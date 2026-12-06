@@ -4672,7 +4672,9 @@ address", `references/sweep.md`, `references/presentation.md`).
    said. The window shows it as a status line ("👂 topic · who · yours / not yours"), an "On me" panel
    (open asks in red, your actions with dates), and the speech card with said points struck through;
    when you are asked for your update the speech opens on top ("Your turn"). A new open ask to you that
-   no tip covered gets one red tip.
+   no tip covered gets one red tip. That tip starts as soon as the picture's asks are written (PB-174), not after
+   the whole picture: on a sales call the rest of the picture takes several more seconds. A line said before the
+   ~10 s are over gets its picture when they are, also when nobody speaks after it.
 27. **Less noise.** Heard-question lines and unasked fact cards are no longer shown in the stream (facts
    stay in the field search); a prepared card shows once in 10 minutes and not on someone else's topic;
    "Fix it / You can add" tips during other people's talk are off by default (`proactive`); "Who is

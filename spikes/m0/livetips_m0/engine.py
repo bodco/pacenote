@@ -32,7 +32,7 @@ from .cost import cost_usd
 from .prompt import disabled_triggers
 from .providers import HedgedProvider
 from .signals import Detector
-from .situation import jaccard, next_situation
+from .situation import jaccard, next_situation, fresh_asks, streamed_head, _dicts_with
 from .transcript import Line, s_to_hms
 
 WORD = re.compile(r"\w+", re.UNICODE)
@@ -758,9 +758,11 @@ def find_item(obj: dict, srcs: List[str], text: str, src: str, done: float, uk: 
     return {k: v for k, v in item.items() if v not in ("", [], None)}
 
 
-def ask_span(line: Line, a: dict, now: float) -> dict:
+def ask_span(line: Line, a: dict, now: float, perf: Optional[dict] = None) -> dict:
+    """perf (PB-174): the call picture's stage times (sit_start, sit_asks_at, sit_early), so a replay splits an ask's
+    lag into the wait for the picture, the picture's own model call and the tip (latency_audit asks)."""
     return {"line_id": line.line_id, "src": line.t, "speaker": line.speaker, "seg_end": line.seg_end,
-            "written": line.written, "available_at": now, "route": "situation",
+            "written": line.written, "available_at": now, "route": "situation", **(perf or {}),
             "event": "Open {} to the PM from {}: {}. Give the PM the answer or the next step: gist = what is asked, "
                      "phrase = a ready sentence, items = 1-2 facts from the brief, fact book or call. Skip if the PM "
                      "already answered.".format(a.get("type", "question"), a.get("who", "someone"), a.get("what", "")),
@@ -1045,6 +1047,9 @@ class Engine:
         self.sit_interval = cfg.get("situation_interval_s", 10)
         self.sit_enabled = cfg.get("situation", True) and bool(self.models.get("classify"))
         self.sit_asks_tipped = set()
+        self.sit_heads: Dict[int, tuple] = {}    # PB-174: last new line id -> (revision, streamed head) until it is in
+        self.sit_on_text = None                  # PB-174: the running picture round's stream callback
+        self.sit_waiting: Optional[bool] = None  # PB-174: a line not yet due waits for tick() (True: a strong one)
         self.mute_spans: List[list] = []         # PB-104: [[start, end or None], ...] HH:MM:SS, the PM's mic muted in Pacenote
         self.speech_items: List[str] = []
         self.speech_item: Optional[dict] = None
@@ -1611,9 +1616,9 @@ class Engine:
         _, tail = self._windows(line)
         return ["[{}] {}: {}".format(h.t, self.speakers.who(h), h.text) for h in tail][-60:]
 
-    def _state(self) -> dict:
+    def _state(self, sit_head: Optional[dict] = None) -> dict:
         """tips_given carries the numbers already shown (review 2026-10-23: "63 h" was shown three times
-        because the state held only gists)."""
+        because the state held only gists). sit_head (PB-174): the streamed picture of an early ask tip."""
         with self.lock:
             recent = [t for t in self.tips if not t.get("partial")][-10:]
         given = []
@@ -1624,7 +1629,7 @@ class Engine:
         rated = [r for r in getattr(self, "tip_ratings", {}).values() if r["verdict"] != "used"][-8:]
         if rated:                    # 0.9.4 (rules/learning.yaml > tip_rating): the PM's ratings in this call
             st["pm_ratings"] = [{k: v for k, v in r.items() if v} for r in rated]
-        sit = self.situation
+        sit = sit_head or self.situation
         if sit:
             st["situation"] = {"topic": sit.get("topic", ""), "owner": sit.get("owner", ""), "mine": sit.get("mine"),
                                "open_asks_to_pm": [a.get("what", "") for a in sit.get("asks") or [] if not a.get("unheard")][:4]}   # PB-104
@@ -1763,7 +1768,8 @@ class Engine:
     def _call(self, role: str, line: Line, event: str, on_text=None, provider=None, model=None):
         if role == "tip" and meeting_role(self.meta()) == "interviewer":
             event += INTERVIEWER_ROLE_NOTE
-        user = self.prompt.user(role, event, self._tail(line), self._state(), self._earlier(line))
+        user = self.prompt.user(role, event, self._tail(line), self._state(self._sit_head(line) if role == "tip" else None),
+                                self._earlier(line))
         max_tokens = self.cfg.get("max_tokens", {}).get(role, 60 if role == "classify" else 300)
         extra = (self.cfg.get("request_extra") or {}).get(role)
         # 2026-11-06 (owner): a typed question goes to the preparation's model (provider + model given)
@@ -3773,14 +3779,34 @@ class Engine:
         strong = strong_line(line, sig)
         since = None if self.sit_last_at is None else now - self.sit_last_at
         if not situation_due(since, self.sit_interval, strong):
+            with self.lock:                   # PB-174: tick() runs it when the interval is over, not the next line
+                self.sit_waiting = bool(self.sit_waiting) or strong
             return
+        self._start_situation(now)
+
+    def _start_situation(self, now: float) -> None:
         with self.lock:
+            self.sit_waiting = None
             if self.sit_busy:
                 self.sit_pending = True
                 return
             self.sit_busy = True
             self.sit_last_at = now
         self.futures.append(self.pool.submit(self._run_situation))
+
+    def tick(self) -> None:
+        """PB-174 (lag): called by the live loop and the replay every fraction of a second. A line that came before
+        the picture's interval was over (an ask said 8 s after the last round) used to wait for the next line said
+        after it, seconds later or never on a pause; now its round starts when the interval is over. Same interval,
+        same limits: at most one round per interval, never two at once."""
+        if not self.sit_enabled or self.sit_waiting is None or self.sit_busy or not self.cfg.get("situation_tick", True):
+            return
+        if self.paused or self._budget_stops() or self.tips_off():
+            return
+        now = self.clock()
+        since = None if self.sit_last_at is None else now - self.sit_last_at
+        if situation_due(since, self.sit_interval, bool(self.sit_waiting)):
+            self._start_situation(now)
 
     def _run_situation(self) -> None:
         try:
@@ -3797,6 +3823,7 @@ class Engine:
             self.sit_pending = False
         if again:
             with self.lock:
+                self.sit_waiting = None       # this round reads every new line, the waiting ones too
                 self.sit_busy = True
                 self.sit_last_at = self.clock()
             self.futures.append(self.pool.submit(self._run_situation))
@@ -3809,37 +3836,94 @@ class Engine:
         new = [h for h in hist if h.line_id > last_done]
         if not new:
             return
-        obj = self._situation_ask([h for h in hist if h.line_id <= last_done][-12:], new)
+        perf = {"sit_start": self.clock()}
+        on_head = None
+        if self.cfg.get("situation_stream_asks", True):
+            # PB-174 (lag): the asks are the fifth key of the picture; the rest (actions, decisions, the sales blocks)
+            # streams on for seconds. An ask's answer tip starts as soon as the asks are complete in the stream.
+            on_head = functools.partial(self._early_asks, hist, new, revision, perf)
+        self.sit_on_text = on_head        # one round at a time (sit_busy); _situation_ask keeps its two arguments
+        try:
+            obj = self._situation_ask([h for h in hist if h.line_id <= last_done][-12:], new)
+        finally:
+            self.sit_on_text = None
+        perf.setdefault("sit_asks_at", self.clock())
         if revision != self.context_revision:
             return
         if not isinstance(obj, dict):
             return
         pm_words = sum(len(h.text.split()) for h in new if h.speaker == "me")
-        self._apply_situation(obj, hist, new, pm_words, revision)
+        self._apply_situation(obj, hist, new, pm_words, revision, perf)
 
-    def _apply_situation(self, obj, hist, new, pm_words, revision):
+    def _apply_situation(self, obj, hist, new, pm_words, revision, perf=None):
         # Revision check and every derived local write form one transaction. No model/network wait here.
         with self.lock:
             if revision != self.context_revision:
                 return
             sit = next_situation(obj, self.situation or {}, pm_words, new[-1].t_s, self.cfg.get("ask_ttl_s", 360))
             self._publish_situation(sit, new[-1].line_id)
+            self.sit_heads.clear()                      # the whole picture is in: tips read it, not a streamed head
             self._maybe_primer(sit, new[-1])
-            self._asks_to_tips(sit, hist)
+            self._asks_to_tips(sit, hist, dict(perf or {}, sit_early=False))
             self._agenda_from_model(obj)
             self._commitments_done(obj)
             self._risk_cards(sit)
             self._conflict_cards(obj)
 
+    def _early_asks(self, hist: List[Line], new: List[Line], revision: int, perf: dict, buf: str) -> None:
+        """PB-174 (lag): the streamed picture's asks, once complete, go to their answer tips at once, by the same rules
+        as the whole picture (_asks_to_tips: once per ask, the other side's line, not stale, not tipped); the whole
+        picture later finds them taken. The tip's state reads this head (topic, owner, mine, open asks), as it would
+        read the published picture."""
+        if "sit_asks_at" in perf:
+            return
+        try:
+            self._early_asks_now(hist, new, revision, perf, buf)
+        except Exception as e:  # noqa: BLE001  (never into the provider's stream: the whole picture still comes)
+            perf.setdefault("sit_asks_at", self.clock())
+            self.out_timing.write({"outcome": "early_asks_error", "error": repr(e)[:200], "emit_at": self.clock()})
+
+    def _early_asks_now(self, hist: List[Line], new: List[Line], revision: int, perf: dict, buf: str) -> None:
+        head = streamed_head(buf)
+        if head is None:
+            return
+        perf["sit_asks_at"] = self.clock()
+        with self.lock:
+            if revision != self.context_revision:
+                return
+            asks = fresh_asks(_dicts_with(head.get("asks"), "what", limit=6), new[-1].t_s, self.cfg.get("ask_ttl_s", 360))
+            if not asks:
+                return
+            sit = dict(self.situation or {}, asks=asks)
+            if "topic" in head:                         # the keys before the asks parsed: the head's own picture
+                sit.update(topic=str(head.get("topic") or "")[:80], owner=str(head.get("owner") or "")[:40],
+                           mine=bool(head.get("mine")))
+            self.sit_heads[new[-1].line_id] = (revision, self.mark_unheard(sit))
+            self._asks_to_tips({"asks": asks}, hist, dict(perf, sit_early=True))
+
+    def _sit_head(self, line: Line) -> Optional[dict]:
+        """The streamed picture a tip on this line reads while the whole one is still coming (PB-174), else None. A
+        head of an earlier context (a correction, a new brief) is never read."""
+        with self.lock:
+            if not self.sit_heads:
+                return None
+            last = max(self.sit_heads)
+            revision, sit = self.sit_heads[last]
+            ok = revision == self.context_revision and last > self.sit_last_line and line.line_id <= last
+            return sit if ok else None
+
     def _situation_ask(self, ctx: List[Line], new: List[Line]):
-        """One model call for the picture of the call; returns its JSON (or None) and logs what it cost."""
+        """One model call for the picture of the call; returns its JSON (or None) and logs what it cost. The stream
+        goes to sit_on_text (PB-174: the round's early asks)."""
+        on_text = self.sit_on_text
         c = self._bill(self.provider.complete(model=self.models["classify"], system=[{"text": self._situation_system()}],
                                               user=self._situation_user(ctx, new),
                                               max_tokens=self.cfg.get("situation_max_tokens", 900), cache_ttl=None,
-                                              extra=(self.cfg.get("request_extra") or {}).get("classify")))
+                                              extra=(self.cfg.get("request_extra") or {}).get("classify"),
+                                              on_text=on_text))
         self.out_llm.write({"at": s_to_hms(self.clock()), "role": "situation", "model": c.model, "line_id": new[-1].line_id,
-                            "total_ms": c.ms(c.t_done), "input": c.input_tokens, "output": c.output_tokens,
-                            "usd": c.usd, "error": c.error, "route": getattr(c, "route", None),
+                            "total_ms": c.ms(c.t_done), "ttft_ms": c.ms(c.t_first_token), "input": c.input_tokens,
+                            "output": c.output_tokens, "usd": c.usd, "error": c.error, "route": getattr(c, "route", None),
                             "incomplete": c.incomplete, "text_head": None if c.error else c.text[:160]})
         return first_json(c.text) if not c.error else None
 
@@ -3953,14 +4037,14 @@ class Engine:
             hms = s_to_hms(self.clock())
             self.out_tips.write(dict(self.sales.item(), schema_version=1, engine="app", t=hms, at=hms))
 
-    def _asks_to_tips(self, sit: dict, hist: List[Line]) -> None:
+    def _asks_to_tips(self, sit: dict, hist: List[Line], perf: Optional[dict] = None) -> None:
         """A new open question or request to the PM that no tip covered yet (a third-person request, an
         implicit question) gets one red "answer" tip, once per ask."""
         for a in sit.get("asks") or []:
             line = self._ask_line(a, hist)
             if line is None:
                 continue
-            self._submit_tip(line, "direct_question", ask_span(line, a, self.clock()))
+            self._submit_tip(line, "direct_question", ask_span(line, a, self.clock(), perf))
             # 2026-10-27 (owner): with no preparation, a question to the PM also starts a search of the project
             # folder at once, so the answer may be there before the PM has to ask for it.
             if a.get("type") == "question" and (getattr(self.prompt, "_brief", "") or "(no brief)").strip() == "(no brief)":

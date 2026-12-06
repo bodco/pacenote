@@ -5,6 +5,20 @@ Pacenote. Earlier versions are described in the commit messages and in
 
 ## Unreleased
 
+- **Answers to questions come sooner (PB-174).** A question or request to you that only the call picture catches
+  (said in the third person, or with no "you" in it) waited for two things. First, the whole picture: on a sales call
+  the picture goes on with actions, decisions and deal fields after the asks. The answer tip now starts as soon as
+  the picture's asks are written in its stream, with the same model, prompt and rules, and reads the picture's new
+  topic and asks as before. Second, a line said before the picture's 10 s interval was over waited for the next line
+  said after it (on a pause, for as long as the pause). The picture now runs when the interval is over; still at most
+  one picture per interval, never two at once. Measured on the synthetic bench (`python -m livetips_m0.ask_lag_bench`:
+  an invented 9-minute sales call and a fake model that streams 110 tokens a second, so the numbers are the bench's,
+  not a real model's): answers to these asks went from p50 15 s, p90 17 s to p50 8 s, p90 9 s; with a question to
+  the room a few seconds before each ask (`--busy`) from p50 20 s, p90 26 s (3 of 13 asks answered) to p50 13 s,
+  p90 16 s (13 of 13). What is left is the client's own sentence and speech recognition (5.8 s p50 on the bench,
+  counted from the start of the line) and the picture's interval. `latency_audit` now splits an ask's lag into these
+  stages (`asks`), from new fields on its timing row. Docs EN and UK (section on the call picture).
+
 - **A call with no HubSpot contact says so and lets you pick one (PB-175).** A call from an event with no guests, or
   whose guests match no HubSpot contact, used to log nothing and say nothing. Pacenote now never logs such a call to
   a guess (no contact, company or deal means no HubSpot Call). The call page shows a HubSpot line that says why (no

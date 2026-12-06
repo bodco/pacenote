@@ -352,6 +352,8 @@ class LiveRun:
         if self.t_in:
             for raw in self.t_in.read():
                 handle_inbox(self.eng, raw)
+        if hasattr(self.eng, "tick"):
+            self.eng.tick()                              # PB-174: the call picture runs when its interval is over
 
     def read_timing(self) -> None:
         for raw in self.t_tm.read():
